@@ -23,7 +23,7 @@ type WebOperationCode =
   | "WEB_TARGET_NOT_ACTIONABLE"
   | "WEB_TEXT_REQUIRED"
   | "WEB_TEXT_UNAVAILABLE"
-  | "WEB_VALUE_PROTECTED_OR_UNAVAILABLE";
+  | "WEB_VALUE_UNAVAILABLE";
 
 export class WebOperationError extends Error {
   constructor(readonly code: WebOperationCode) {
@@ -126,7 +126,7 @@ export class WebPage {
         webActive(this.lifecycle);
         if (!snapshot.complete || snapshot.total !== 1 || snapshot.elements.length !== 1) throw new WebOperationError("WEB_TARGET_MISSING_OR_AMBIGUOUS");
         const element = snapshot.elements[0];
-        if (!element.enabled || element.sensitive || operation === "web.fill" && !element.editable)
+        if (!element.enabled || operation === "web.fill" && !element.editable)
           throw new WebOperationError("WEB_TARGET_NOT_ACTIONABLE");
         if (!snapshot.binding.nativeObservationId) throw new WebOperationError("WEB_NATIVE_OBSERVATION_REQUIRED");
         return snapshot;
@@ -188,8 +188,8 @@ export class WebLocator {
     return elements[0];
   }
   async count(): Promise<number> { return (await this.read()).length; }
-  async textContent(): Promise<string> { const element = await this.one(); if (!element.textComplete || element.sensitive) throw new WebOperationError("WEB_TEXT_UNAVAILABLE"); return element.text; }
-  async inputValue(): Promise<string> { const element = await this.one(); if (!element.valueAvailable || element.sensitive || typeof element.value !== "string") throw new WebOperationError("WEB_VALUE_PROTECTED_OR_UNAVAILABLE"); return element.value; }
+  async textContent(): Promise<string> { const element = await this.one(); if (!element.textComplete) throw new WebOperationError("WEB_TEXT_UNAVAILABLE"); return element.text; }
+  async inputValue(): Promise<string> { const element = await this.one(); if (!element.valueAvailable || typeof element.value !== "string") throw new WebOperationError("WEB_VALUE_UNAVAILABLE"); return element.value; }
   async isVisible(): Promise<boolean> { const elements = await this.read(); if (!elements.length) return false; if (elements.length !== 1) throw new WebOperationError("WEB_TARGET_AMBIGUOUS"); return elements[0].visible; }
   async isEnabled(): Promise<boolean> { return (await this.one()).enabled; }
   async isEditable(): Promise<boolean> { return (await this.one()).editable; }

@@ -2,6 +2,7 @@ package workersup
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"encoding/json"
@@ -158,7 +159,7 @@ func TestActualCollectedFlowsCompileCanonicalSelectorsBeforePublication(t *testi
 			if err = os.MkdirAll(filepath.Join(root, "node_modules", "@vilox"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "wright")); err != nil {
+			if err = os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "test")); err != nil {
 				t.Fatal(err)
 			}
 			badSource := `{"case":"bad RE2","requires":{},"steps":[{"tap":{"text":{"mode":"regex","pattern":"(?<=a)b"}}}]}`
@@ -171,14 +172,14 @@ func TestActualCollectedFlowsCompileCanonicalSelectorsBeforePublication(t *testi
 				switch mode {
 				case "asset":
 					runtimeTestFile(t, root, "case.flow.yaml", badSource)
-					body = "import {test,flow} from '@vilox/wright';test('asset',{requires:{}},async()=>{await flow('case.flow.yaml')});"
+					body = "import {test,flow} from '@vilox/test';test('asset',{requires:{}},async()=>{await flow('case.flow.yaml')});"
 				case "exported":
 					body, err = supervisor.ExportFlow(context.Background(), badSource, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
 				case "dynamic":
-					body = "import {test,inlineFlow} from '@vilox/wright';test('dynamic',{requires:{}},async()=>{await inlineFlow(" + quotedRuntimeTestJSON(badSource) + ")});"
+					body = "import {test,inlineFlow} from '@vilox/test';test('dynamic',{requires:{}},async()=>{await inlineFlow(" + quotedRuntimeTestJSON(badSource) + ")});"
 				}
 				runtimeTestFile(t, root, "case.vilox.ts", body)
 			}
@@ -233,7 +234,7 @@ func TestActualCollectedFlowsCompileCanonicalSelectorsBeforePublication(t *testi
 
 func TestFlowSelectorSnapshotTamperingCannotKeepItsOldHash(t *testing.T) {
 	snapshot := flowSelectorSnapshot(t, []any{flowSelectorAssetDeclaration()})
-	value := map[string]any{"manifest": []any{map[string]any{"testId": "test"}}, "assets": snapshot.Assets, "flowSelectors": snapshot.FlowSelectors}
+	value := map[string]any{"protocolVersion": contracts.ProtocolVersion, "manifest": []any{map[string]any{"testId": "test"}}, "assets": snapshot.Assets, "flowSelectors": snapshot.FlowSelectors}
 	prefix, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)

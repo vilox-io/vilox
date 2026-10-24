@@ -63,7 +63,9 @@ final class DemoNetworkClient {
             guard credential.address == proxyAddress, credential.expiresAt > Date().timeIntervalSince1970 else { throw DemoNetworkError.authentication }
             request.setValue("Basic " + Data(("vilox:" + credential.token).utf8).base64EncodedString(), forHTTPHeaderField: "Proxy-Authorization")
         }
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw DemoNetworkError.response }
         guard (200..<300).contains(response.statusCode) else { throw DemoNetworkError.http(response.statusCode) }
         guard data.count <= 65536 else { throw DemoNetworkError.response }

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import { parseFlow, flowToTS, installRuntime, makeContext, executeFlow } from "../dist/index.js";
+import { nativeOutcome } from "./native-host.mjs";
 import { collect } from "../dist/runner.js";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
@@ -16,7 +17,7 @@ const flow = (target = selector) => JSON.stringify({ case: "canonical Flow", req
 async function project(run) {
   const root = await mkdtemp("/tmp/vilox-flow-selectors-");
   await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-  await symlink(sdk, join(root, "node_modules/@vilox/wright"));
+  await symlink(sdk, join(root, "node_modules/@vilox/test"));
   try { return await run(root); } finally { await rm(root, { recursive: true, force: true }); }
 }
 async function freeze(root, parameters) {
@@ -42,16 +43,16 @@ test("direct Flow, frozen Flow assets and exported TS declare exact static sourc
     const direct = await freeze(root, { entryPoints: [], flowSource: source });
     assert.deepEqual(direct.value.flowSelectors, [{ kind: "asset", path: "case.flow.yaml", sourceHash: hash(source), selectors: [selector, selector, selector, selector] }]);
     await writeFile(join(root, "saved.flow.yaml"), source);
-    await writeFile(join(root, "asset.vilox.ts"), "import {test,flow} from '@vilox/wright';test('asset',{requires:{shown:'ui'}},async()=>{await flow('saved.flow.yaml')});");
+    await writeFile(join(root, "asset.vilox.ts"), "import {test,flow} from '@vilox/test';test('asset',{requires:{shown:'ui'}},async()=>{await flow('saved.flow.yaml')});");
     const asset = await freeze(root, { entryPoints: ["asset.vilox.ts"] });
     assert.deepEqual(asset.value.flowSelectors, [{ ...direct.value.flowSelectors[0], path: "saved.flow.yaml" }]);
     assert.equal(Buffer.from(asset.value.assets["saved.flow.yaml"].base64, "base64").toString(), source);
     await writeFile(join(root, "same-bytes.txt"), source);
     await writeFile(join(root, "second.flow.yaml"), source);
-    await writeFile(join(root, "two-assets.vilox.ts"), "import {test,asset,flow} from '@vilox/wright';asset('same-bytes.txt');test('two assets',{requires:{shown:'ui'}},async()=>{await flow('saved.flow.yaml');await flow('second.flow.yaml')});");
+    await writeFile(join(root, "two-assets.vilox.ts"), "import {test,asset,flow} from '@vilox/test';asset('same-bytes.txt');test('two assets',{requires:{shown:'ui'}},async()=>{await flow('saved.flow.yaml');await flow('second.flow.yaml')});");
     const distinctPaths = await freeze(root, { entryPoints: ["two-assets.vilox.ts"] });
     assert.deepEqual(distinctPaths.value.flowSelectors.map(value => value.path), ["saved.flow.yaml", "second.flow.yaml"], "equal content was guessed to come from an unrelated asset");
-    await writeFile(join(root, "spelled-path.vilox.ts"), "import {test,flow} from '@vilox/wright';test('spelled path',{requires:{shown:'ui'}},async()=>{await flow('./saved.flow.yaml')});");
+    await writeFile(join(root, "spelled-path.vilox.ts"), "import {test,flow} from '@vilox/test';test('spelled path',{requires:{shown:'ui'}},async()=>{await flow('./saved.flow.yaml')});");
     const spelled = await freeze(root, { entryPoints: ["spelled-path.vilox.ts"] });
     assert.equal(spelled.value.flowSelectors[0].path, "./saved.flow.yaml");
     await writeFile(join(root, "export.vilox.ts"), flowToTS(source));
@@ -59,7 +60,7 @@ test("direct Flow, frozen Flow assets and exported TS declare exact static sourc
     assert.deepEqual(exported.value.flowSelectors, [{ kind: "inline", source, sourceHash: hash(source), selectors: [selector, selector, selector, selector] }]);
     assert.deepEqual(exported.value.assets, {});
     assert.ok(Object.hasOwn(exported.value.sourceGraph, "export.vilox.ts"));
-    await writeFile(join(root, "none.vilox.ts"), "import {test} from '@vilox/wright';test('plain',{requires:{}},async()=>{});");
+    await writeFile(join(root, "none.vilox.ts"), "import {test} from '@vilox/test';test('plain',{requires:{}},async()=>{});");
     const none = await freeze(root, { entryPoints: ["none.vilox.ts"] });
     assert.deepEqual(none.value.flowSelectors, [], "a previous collection leaked into this snapshot");
   });
@@ -68,7 +69,7 @@ test("direct Flow, frozen Flow assets and exported TS declare exact static sourc
 test("a Flow parsed at module evaluation is frozen by content rather than a guessed module path", async () => {
   await project(async root => {
     const source = flow();
-    await writeFile(join(root, "parsed.vilox.ts"), `import {test,parseFlow} from '@vilox/wright';const source=${JSON.stringify(source)};const doc=parseFlow(source);doc.steps.length=0;test('parsed',{requires:{}},async()=>{});`);
+    await writeFile(join(root, "parsed.vilox.ts"), `import {test,parseFlow} from '@vilox/test';const source=${JSON.stringify(source)};const doc=parseFlow(source);doc.steps.length=0;test('parsed',{requires:{}},async()=>{});`);
     const collected = await freeze(root, { entryPoints: ["parsed.vilox.ts"] });
     assert.deepEqual(collected.value.flowSelectors, [{ kind: "inline", source, sourceHash: hash(source), selectors: [selector, selector, selector, selector] }], "later document edits changed compiler declarations");
   });
@@ -81,7 +82,7 @@ test("Flow execution sends the same compound AST to every Engine selector consum
     const server = http.createServer((request, response) => {
       let raw = ""; request.on("data", bytes => raw += bytes); request.on("end", () => {
         const call = JSON.parse(raw).params; calls.push(call);
-        const result = call.operation === "observe" ? { obsId: `obs-${++sequence}`, treeStructure: "hierarchical", treeComplete: true, captureSeq: String(sequence), deviceId: "device", appContext: "app", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, privacyFingerprint: "b".repeat(64), inputStateHash: "state", afterSettled: true, keyboardVisible: false, viewport: { physicalSize: [400, 800] }, tree: [{ nodeId: "current", id: "Engine chooses this node", text: "", enabled: true, visible: true, sensitive: false, bounds: [0, 0, 300, 50] }] }
+        const result = call.operation === "native.action" ? nativeOutcome(call) : call.operation === "observe" ? { obsId: `obs-${++sequence}`, treeStructure: "hierarchical", treeComplete: true, captureSeq: String(sequence), deviceId: "device", appContext: "app", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, inputStateHash: "state", afterSettled: true, keyboardVisible: false, viewport: { physicalSize: [400, 800] }, tree: [{ nodeId: "current", id: "Engine chooses this node", text: "", enabled: true, visible: true, bounds: [0, 0, 300, 50] }] }
           : call.operation === "resolve" ? { observationId: call.params.observationId, results: call.params.queries.map(query => ({ queryId: query.queryId, nodeIds: ["current"], complete: true, unavailableReasons: [] })) }
           : { settlement: "settled_ok", status: "pass" };
         response.end(JSON.stringify({ result }));
@@ -89,15 +90,12 @@ test("Flow execution sends the same compound AST to every Engine selector consum
     });
     await new Promise(resolve => server.listen(socket, resolve));
     installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "compound.flow.yaml", projectConfig: { run: { timeouts: { actionability: "1s" } } }, signal: new AbortController().signal, fenced: false, frozen: true, token: "isolated", socket, workspaceId: "workspace", attemptId: "attempt" });
-    const { context, cleanup } = await makeContext({ options: { requires: { shown: "ui" } } }, {});
+    const { context, cleanup } = await makeContext({ options: { requires: { shown: "ui" } } });
     try {
       await executeFlow(parseFlow(flow()), context, {});
-      const resolutions = calls.filter(call => call.operation === "resolve");
-      assert.equal(resolutions.length, 4);
-      assert.ok(resolutions.every(call => JSON.stringify(call.params.queries[0].selector) === JSON.stringify(selector)));
-      for (const operation of ["wait", "check.ui"]) assert.deepEqual(calls.find(call => call.operation === operation).params.selector, selector);
-      for (const operation of ["tap", "type"]) assert.deepEqual(calls.find(call => call.operation === operation).params.selector, { nodeId: "current" });
-      assert.equal(calls.find(call => call.operation === "type").params.replace, false);
+      assert.deepEqual(calls.map(call=>call.operation),["native.action","wait","native.action","check.ui"]);
+      assert.ok(calls.every(call=>JSON.stringify(call.params.selector)===JSON.stringify(selector)));
+      assert.equal(calls.filter(call=>call.operation==="native.action")[1].params.replace,false);
     } finally { await cleanup(); await new Promise(resolve => server.close(resolve)); }
   });
 });
@@ -105,7 +103,7 @@ test("Flow execution sends the same compound AST to every Engine selector consum
 test("runtime-only inline Flow is not promised static validation and Engine rejection stops before native input", async () => {
   await project(async root => {
     const source = flow({ text: { mode: "regex", pattern: "(?<=a)b" } });
-    await writeFile(join(root, "dynamic.vilox.ts"), `import {test,inlineFlow} from '@vilox/wright';test('dynamic',{requires:{shown:'ui'}},async()=>{await inlineFlow(${JSON.stringify(source)})});`);
+    await writeFile(join(root, "dynamic.vilox.ts"), `import {test,inlineFlow} from '@vilox/test';test('dynamic',{requires:{shown:'ui'}},async()=>{await inlineFlow(${JSON.stringify(source)})});`);
     const frozen = await freeze(root, { entryPoints: ["dynamic.vilox.ts"] });
     assert.deepEqual(frozen.value.flowSelectors, []);
     const calls = [], socket = join(root, "engine.sock");
@@ -113,8 +111,8 @@ test("runtime-only inline Flow is not promised static validation and Engine reje
       let raw = ""; request.on("data", bytes => raw += bytes); request.on("end", () => {
         const call = JSON.parse(raw).params; calls.push(call);
         response.setHeader("content-type", "application/json");
-        if (call.operation === "resolve") return response.end(JSON.stringify({ error: { code: "SELECTOR_REGEX_INVALID", message: "SELECTOR_REGEX_INVALID" } }));
-        response.end(JSON.stringify({ result: { obsId: "obs", treeStructure: "hierarchical", treeComplete: true, captureSeq: "1", deviceId: "device", appContext: "app", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, privacyFingerprint: "b".repeat(64), inputStateHash: "state", afterSettled: true, keyboardVisible: false, viewport: { physicalSize: [400, 800] }, tree: [] } }));
+        if (call.operation === "native.action") return response.end(JSON.stringify({ error: { code: "SELECTOR_REGEX_INVALID", message: "SELECTOR_REGEX_INVALID" } }));
+        response.end(JSON.stringify({ result: { obsId: "obs", treeStructure: "hierarchical", treeComplete: true, captureSeq: "1", deviceId: "device", appContext: "app", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, inputStateHash: "state", afterSettled: true, keyboardVisible: false, viewport: { physicalSize: [400, 800] }, tree: [] } }));
       });
     });
     await new Promise(resolve => server.listen(socket, resolve));
@@ -125,8 +123,8 @@ test("runtime-only inline Flow is not promised static validation and Engine reje
       assert.equal(exit, 1, stdout + stderr);
       const outcome = JSON.parse(stdout.trim());
       assert.equal(outcome.status, "error"); assert.equal(outcome.error, "SELECTOR_REGEX_INVALID");
-      assert.deepEqual(calls.map(call => call.operation), ["observe", "resolve"]);
-      assert.deepEqual(calls[1].params.queries[0].selector, { text: { mode: "regex", pattern: "(?<=a)b" } });
+      assert.deepEqual(calls.map(call => call.operation), ["native.action"]);
+      assert.deepEqual(calls[0].params.selector, { text: { mode: "regex", pattern: "(?<=a)b" } });
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
 });

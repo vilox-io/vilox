@@ -127,10 +127,10 @@ func webMatches(view contracts.WebInspection, matcher string, expected any) (boo
 		v, ok := expected.(string)
 		// Layout whitespace belongs to rendered text semantics. Normalize both
 		// sides here; raw evidence and input-value comparisons remain exact.
-		return ok && e.TextComplete && !e.Sensitive && strings.Join(strings.Fields(e.Text), " ") == strings.Join(strings.Fields(v), " "), ok && e.TextComplete && !e.Sensitive
+		return ok && e.TextComplete && strings.Join(strings.Fields(e.Text), " ") == strings.Join(strings.Fields(v), " "), ok && e.TextComplete
 	case "value":
 		v, ok := expected.(string)
-		return ok && e.ValueAvailable && !e.Sensitive && e.Value != nil && *e.Value == v, ok && e.ValueAvailable && !e.Sensitive && e.Value != nil
+		return ok && e.ValueAvailable && e.Value != nil && *e.Value == v, ok && e.ValueAvailable && e.Value != nil
 	case "enabled":
 		v, ok := expected.(bool)
 		return ok && e.Enabled == v, ok

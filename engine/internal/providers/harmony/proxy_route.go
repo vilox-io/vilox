@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -17,13 +18,27 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
 		return nil, err
 	}
-	boot, err := p.Boot(ctx, device)
-	if err != nil || device.BootIdentity != "" && boot != device.BootIdentity {
-		return nil, proxyroute.Reject("HARMONY_PROXY_REVERSE_BOOT_UNCONFIRMED")
-	}
 	host, err := proxyroute.TCPPort(hostAddress)
 	if err != nil || devicePort < 1024 || devicePort > 65535 {
 		return nil, proxyroute.Reject("HARMONY_PROXY_REVERSE_PORT_INVALID")
+	}
+	metadata := map[string]string{"target": device.DebugTarget, "deviceNode": "tcp:" + strconv.FormatInt(devicePort, 10), "hostNode": host, "direction": "reverse"}
+	if device.Kind == "simulator" {
+		runtime, err := p.proxyRuntime(ctx, device)
+		if err != nil {
+			return nil, proxyroute.Reject("HARMONY_PROXY_REVERSE_RUNTIME_UNCONFIRMED")
+		}
+		raw, err := json.Marshal(runtime)
+		if err != nil {
+			return nil, err
+		}
+		metadata["runtime"] = string(raw)
+	} else {
+		boot, err := p.Boot(ctx, device)
+		if err != nil || device.BootIdentity != "" && boot != device.BootIdentity {
+			return nil, proxyroute.Reject("HARMONY_PROXY_REVERSE_BOOT_UNCONFIRMED")
+		}
+		metadata["boot"] = boot
 	}
 	remote := "tcp:" + strconv.FormatInt(devicePort, 10)
 	mappings, err := p.proxyInventory(ctx, device.DebugTarget)
@@ -34,7 +49,22 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 	if err != nil || found || proxyroute.HDCUnambiguous(mappings, device.DebugTarget, remote, host) != nil {
 		return nil, proxyroute.Reject("HARMONY_PROXY_REVERSE_ALREADY_PRESENT")
 	}
-	return map[string]string{"target": device.DebugTarget, "boot": boot, "deviceNode": remote, "hostNode": host, "direction": "reverse"}, nil
+	return metadata, nil
+}
+
+// The official simulator's host process is its carrier incarnation. It is
+// measured through the same disk/listener/kernel checks as runtime recovery;
+// a missing guest boot nonce is neither a guessed boot nor a physical-device
+// fallback. No native control preparation is required for a proxy route.
+func (p *Provider) proxyRuntime(ctx context.Context, device contracts.Device) (providers.SimulatorRuntime, error) {
+	snapshot, err := p.InspectRuntimeRecovery(ctx, device, nil)
+	if err != nil {
+		return providers.SimulatorRuntime{}, err
+	}
+	if snapshot.State != "Booted" || snapshot.Instance.Validate(device) != nil {
+		return providers.SimulatorRuntime{}, errors.New("HARMONY_PROXY_REVERSE_RUNTIME_UNCONFIRMED")
+	}
+	return snapshot.Instance, nil
 }
 
 func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyroute.Mapping, error) {
@@ -53,15 +83,29 @@ func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyro
 func (p *Provider) verifyProxyRoute(ctx context.Context, route proxyroute.Route) (string, string, error) {
 	host, err := proxyroute.TCPPort(route.HostAddress)
 	device, deviceErr := proxyroute.TCPPort(route.ProxyAddress)
-	if err != nil || deviceErr != nil || route.Metadata["hostNode"] != host || route.Metadata["deviceNode"] != device || route.Metadata["direction"] != "reverse" || route.Metadata["target"] != route.DebugTarget || !bootUUID.MatchString(route.Metadata["boot"]) || route.BootIdentity != "" && route.BootIdentity != route.Metadata["boot"] {
+	if err != nil || deviceErr != nil || route.Metadata["hostNode"] != host || route.Metadata["deviceNode"] != device || route.Metadata["direction"] != "reverse" || route.Metadata["target"] != route.DebugTarget {
 		return "", "", errors.New("HARMONY_PROXY_REVERSE_OWNER_INVALID")
 	}
 	target := proxyroute.Device(route)
 	if err := p.verifyDeviceIdentity(ctx, target); err != nil {
 		return "", "", err
 	}
-	if boot, err := p.Boot(ctx, target); err != nil || boot != route.Metadata["boot"] {
-		return "", "", errors.New("HARMONY_PROXY_REVERSE_BOOT_CHANGED")
+	if target.Kind == "simulator" {
+		var expected providers.SimulatorRuntime
+		if route.Metadata["boot"] != "" || contracts.DecodeJSON([]byte(route.Metadata["runtime"]), &expected) != nil || expected.Validate(target) != nil {
+			return "", "", errors.New("HARMONY_PROXY_REVERSE_OWNER_INVALID")
+		}
+		current, err := p.proxyRuntime(ctx, target)
+		if err != nil || current != expected {
+			return "", "", errors.New("HARMONY_PROXY_REVERSE_RUNTIME_CHANGED")
+		}
+	} else {
+		if route.Metadata["runtime"] != "" || !bootUUID.MatchString(route.Metadata["boot"]) || route.BootIdentity != "" && route.BootIdentity != route.Metadata["boot"] {
+			return "", "", errors.New("HARMONY_PROXY_REVERSE_OWNER_INVALID")
+		}
+		if boot, err := p.Boot(ctx, target); err != nil || boot != route.Metadata["boot"] {
+			return "", "", errors.New("HARMONY_PROXY_REVERSE_BOOT_CHANGED")
+		}
 	}
 	return device, host, nil
 }

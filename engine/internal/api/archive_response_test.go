@@ -25,7 +25,7 @@ func TestArchiveReadRetainsSharedBudgetUntilHTTPWriterCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Evidence, err = evidence.New(s.Store, s.Privacy)
+	s.Evidence, err = evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestArchiveReadRetainsSharedBudgetUntilHTTPWriterCompletes(t *testing.T) {
 	if _, err := rand.Read(data); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := s.Evidence.ExportDownload(ctx, "w", "run", "archive-reader", "share", map[string]any{"body": base64.StdEncoding.EncodeToString(data)}, "")
+	archive, err := s.Evidence.ExportDownload(ctx, "w", "run", "archive-reader", map[string]any{"body": base64.StdEncoding.EncodeToString(data)})
 	if err != nil || archive.ByteLength <= archive.ChunkBytes {
 		t.Fatal(archive, err)
 	}

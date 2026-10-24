@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -13,15 +14,14 @@ const require = createRequire(path.resolve(here, '../../../worker/package.json')
 const { build } = require('esbuild');
 const native = path.resolve(here, '../entry/src/main/ets/native');
 const bundle = await build({
-  stdin: { contents: "export { NativeServer } from './NativeServer'; export { JournalReadFailure, JournalReadStage } from './Journal'; export { journalChecksum, JournalChecksumStage, JournalChecksumFailure } from './JournalDigest'; export { CaptureStage, NativeObservationFailure, ObservationFailureCode } from './NativeReadError';", resolveDir: native, loader: 'ts' },
+  stdin: { contents: "export { NativeServer } from './NativeServer'; export { SchemaValidator } from './SchemaValidator'; export { JournalReadFailure, JournalReadStage } from './Journal'; export { journalChecksum, JournalChecksumStage, JournalChecksumFailure } from './JournalDigest'; export { CaptureStage, NativeObservationFailure, ObservationFailureCode } from './NativeReadError';", resolveDir: native, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   loader: { '.ets': 'ts' }, resolveExtensions: ['.ets', '.ts', '.js'],
   plugins: [{ name: 'isolated-sdk-fixtures', setup(builder) {
-    builder.onResolve({ filter: /^\.\/(NativeExecutor|LocalRuntime|SchemaValidator)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+    builder.onResolve({ filter: /^\.\/(NativeExecutor|LocalRuntime)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents:
-      args.path === './NativeExecutor' ? 'export class NativeExecutor { capabilities() { return {}; } async observe() { throw fixture.observationFailure ?? new Error("unexpected observe"); } async execute() { fixture.nativeCalls++; throw new Error("unexpected input"); } }' :
-      args.path === './LocalRuntime' ? 'export const LocalRuntime = { record() {} };' :
-      'export class SchemaValidator { validate() {} }', loader: 'js' }));
+      args.path === './NativeExecutor' ? 'export class NativeExecutor { capabilities() { return {}; } async observe() { throw fixture.observationFailure ?? new Error("unexpected observe"); } async candidate() { throw fixture.observationFailure ?? new Error("unexpected candidate"); } async execute() { fixture.nativeCalls++; throw new Error("unexpected input"); } }' :
+      'export const LocalRuntime = { record() {} };', loader: 'js' }));
     builder.onResolve({ filter: /^@ohos\./ }, args => ({ path: args.path, namespace: 'sdk' }));
     builder.onLoad({ filter: /.*/, namespace: 'sdk' }, args => ({ contents:
       args.path === '@ohos.file.fs' ? 'export default fixture.fs;' :
@@ -34,6 +34,7 @@ const bundle = await build({
   } }],
 });
 const secret = 'private-token-cookie-password-input';
+const schema = fs.readFileSync(path.resolve(here, '../../../contracts/schema.json'), 'utf8');
 
 function checksum(proof) {
   const values = ['vilox-journal-v1', proof.journalInstanceId, proof.providerInstance, proof.fenceEpoch, proof.fenceSeq,
@@ -124,7 +125,7 @@ function harness() {
   });
   const source = module.exports;
   const server = new source.NativeServer({ deviceId: 'device-fixture', controllerBinding: 'binding-' + secret,
-    port: 1, listenHost: '127.0.0.1', allowedApps: [] }, '/files', '/cache', '{}');
+    port: 1, listenHost: '127.0.0.1', allowedApps: [], harmonyUiTestBackend: 'extension' }, '/files', schema, {});
   const journal = server.journal;
   const input = { inputId: 'input-fixture', payloadHash: 'a'.repeat(64), controllerBinding: 'binding-' + secret,
     epoch: journal.epoch, providerInstance: journal.providerInstance, journalInstanceId: journal.journalInstance, operation: 'tap', params: {} };
@@ -148,7 +149,7 @@ function harness() {
       async close() { closes++; failure('response-close'); },
     };
     server.accept(connection);
-    const encoded = JSON.stringify(body);
+    const encoded = typeof body === 'string' ? body : JSON.stringify(body);
     const wire = 'POST ' + route + ' HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(encoded) + '\r\n\r\n' + encoded;
     callbacks.get('message')({ message: new TextEncoder().encode(wire).buffer });
     await new Promise(setImmediate);
@@ -174,6 +175,84 @@ test('successful journal HTTP response preserves exact proof bytes and performs 
   assert.equal(h.fixture.proofCalls, 1); assert.equal(h.fixture.cryptoCalls, h.beforeCrypto + 1);
   assert.deepEqual(h.events.slice(h.beforeEvents), ['acquire:vilox-native-epoch.lock', 'unlock:vilox-native-epoch.lock', 'close:vilox-native-epoch.lock']);
   assert.deepEqual(h.logs, []); h.unchanged();
+});
+
+function inputCommand(h) {
+  return { protocolVersion: '1.0.0', inputId: randomUUID(), payloadHash: 'a'.repeat(64),
+    controllerBinding: h.journal.controller, epoch: h.journal.epoch, providerInstance: h.journal.providerInstance,
+    journalInstanceId: h.journal.journalInstance, operation: 'tap', params: { app: 'test.app', selector: { nodeId: '1:0' } },
+    observation: { captureSeq: '1', epoch: h.journal.epoch, providerInstance: h.journal.providerInstance,
+      appContext: 'test.app', viewport: { physicalSize: [100, 200], logicalSize: [100, 200], transform: [1, 0, 0, 1, 0, 0], orientation: 'portrait' } } };
+}
+
+test('native input accepts a capture reference and never traverses a 21-level host UI tree', async () => {
+  const h = harness(), validator = new h.source.SchemaValidator(schema);
+  let node = { nodeId: '21', text: 'Agree', class: 'Button', bounds: [0, 0, 100, 100], enabled: true };
+  for (let depth = 20; depth >= 0; depth--) node = { ...node, nodeId: String(depth), children: [node] };
+  const observation = { ...inputCommand(h).observation, tree: [node], screenshotRef: 'host-only', contentHash: 'host-only',
+    origin: { holdId: 'host-hold', connectionHash: 'b'.repeat(64) }, obsId: 'host-observation', deviceId: 'device-fixture',
+    studioStart: '2026-10-22T00:00:00Z', studioEnd: '2026-10-22T00:00:01Z', afterSettled: true,
+    studioInstanceId: 'host-studio', inputStateHash: 'c'.repeat(64), treeStructure: 'hierarchical' };
+  const command = inputCommand(h);
+  command.observation = { captureSeq: observation.captureSeq, epoch: observation.epoch,
+    providerInstance: observation.providerInstance, appContext: observation.appContext, viewport: observation.viewport };
+  assert.doesNotThrow(() => validator.validate('NativeCommand', command));
+  assert.throws(() => validator.validate('NativeCommand', { ...command, observation }), /unknown protocol field/);
+  // Reproduce the actual defect with the former complete-Observation input
+  // contract, retaining the exact validator and its unchanged depth budget.
+  const previousContract = JSON.parse(schema);
+  previousContract.$defs.NativeCommand.properties.observation = { $ref: '#/$defs/Observation' };
+  assert.throws(() => new h.source.SchemaValidator(JSON.stringify(previousContract)).validate('NativeCommand',
+    { ...command, observation }), /protocol nesting budget/);
+  const result = await h.request('/v1/input', command);
+  assert.match(result.sends[0], /^HTTP\/1.1 200 OK/);
+  assert.equal(h.fixture.nativeCalls, 0); // Existing unknown lane still rejects dispatch.
+  assert.ok(Buffer.byteLength(JSON.stringify(command)) < 1200);
+});
+
+test('new malformed input gets an exact pre-admission refusal, without a receipt or journal mutation', async () => {
+  const h = harness(), command = inputCommand(h);
+  command.params.unrecognized = true;
+  const result = await h.request('/v1/input', command);
+  assert.equal(result.sends.length, 1); assert.match(result.sends[0], /^HTTP\/1.1 400 Bad Request/);
+  const refusal = JSON.parse(result.sends[0].split('\r\n\r\n')[1]);
+  assert.deepEqual(refusal, { code: 'NATIVE_INPUT_NOT_ADMITTED', method: 'input', inputId: command.inputId,
+    payloadHash: command.payloadHash, controllerBinding: command.controllerBinding, epoch: command.epoch,
+    providerInstance: command.providerInstance, journalInstanceId: command.journalInstanceId, operation: command.operation });
+  assert.equal(refusal.source, undefined); assert.equal(refusal.outcome, undefined); assert.equal(refusal.seq, undefined);
+  h.unchanged();
+});
+
+test('existing IDs, wrong native identity and unreadable journal never promise no admission', async () => {
+  for (const mutation of ['inputId', 'controllerBinding', 'providerInstance', 'journalInstanceId', 'epoch', 'unreadable', 'incomplete']) {
+    const h = harness(), command = inputCommand(h); command.params.unrecognized = true;
+    if (mutation === 'inputId') command.inputId = 'input-fixture';
+    else if (mutation === 'unreadable') h.fixture.faults.add('checksum');
+    else if (mutation === 'incomplete') h.journal.broken = true;
+    else command[mutation] = 'wrong';
+    const result = await h.request('/v1/input', command);
+    assert.equal(result.sends.length, 1);
+    assert.deepEqual(JSON.parse(result.sends[0].split('\r\n\r\n')[1]), { code: 'NATIVE_REQUEST_INVALID', method: 'input' });
+    h.unchanged();
+  }
+});
+
+test('malformed JSON has an explicit request error without inventing an input identity', async () => {
+  const h = harness(), result = await h.request('/v1/input', '{?');
+  assert.deepEqual(JSON.parse(result.sends[0].split('\r\n\r\n')[1]), { code: 'NATIVE_REQUEST_INVALID', method: 'input' });
+  h.unchanged();
+});
+
+test('journal admission and executor failures remain uncertain and cannot enter the validation-refusal path', async () => {
+  for (const stage of ['admit', 'dispatch']) {
+    const h = harness(), command = inputCommand(h);
+    if (stage === 'admit') h.journal.admit = () => { throw new Error('admission persistence unknown'); };
+    else h.journal.finish(h.journal.entries.get('input-fixture'), 'native_settled_error', 'completed fixture');
+    const result = await h.request('/v1/input', command);
+    assert.equal(result.sends.length, 0); assert.equal(result.closes, 1);
+    assert.equal(h.fixture.nativeCalls, stage === 'dispatch' ? 1 : 0);
+    if (stage === 'dispatch') assert.equal(h.journal.entries.get(command.inputId).outcome, 'in_flight');
+  }
 });
 
 test('only a typed observation failure emits the canonical HTTP read error; no input is settled or replayed', async () => {
@@ -224,6 +303,20 @@ test('successful observation emits no failure diagnostics and performs no input 
   const result = await h.request('/v1/observe');
   assert.equal(result.sends.length,1); assert.match(result.sends[0],/^HTTP\/1.1 200 OK/);
   assert.deepEqual(h.logs,[]); h.unchanged();
+});
+
+test('candidate read errors retain the exact canonical method and never settle input', async () => {
+  for (const code of ['CaptureChanged', 'Busy', 'CaptureFailed']) {
+    const h = harness();
+    h.fixture.observationFailure = new h.source.NativeObservationFailure(h.source.ObservationFailureCode[code]);
+    const result = await h.request('/v1/candidate');
+    assert.equal(result.sends.length, 1);
+    assert.deepEqual(JSON.parse(result.sends[0].split('\r\n\r\n')[1]), {code: h.source.ObservationFailureCode[code], method: 'candidate'});
+    assert.equal(result.closes, 1); h.unchanged();
+  }
+  const h = harness(); h.fixture.observationFailure = new Error('NATIVE_OBSERVATION_CAPTURE_CHANGED ' + secret);
+  const result = await h.request('/v1/candidate');
+  assert.equal(result.sends.length, 0); assert.equal(result.closes, 1); h.unchanged();
 });
 
 for (const [fault, stage] of [['lock-open', 'JOURNAL_LOCK'], ['lock-acquire', 'JOURNAL_LOCK'],

@@ -19,7 +19,6 @@ struct BusinessView: View {
     @State private var status = "Business: idle"
     @State private var pending = false
     @State private var operation: Task<Void, Never>?
-    @FocusState private var focused: String?
 
     var body: some View {
         ScrollView {
@@ -27,12 +26,12 @@ struct BusinessView: View {
                 Button("Back", action: back).accessibilityIdentifier("vilox-close-business")
                 Text("Business network").font(.title2).accessibilityIdentifier("business-title")
                 Text(status).accessibilityIdentifier("business-status")
-                TextField("Fixture username", text: $username).textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused, equals: "username").accessibilityIdentifier("username")
-                SecureField("Fixture password", text: $password).textFieldStyle(.roundedBorder).focused($focused, equals: "password").onSubmit { focused = nil }.accessibilityIdentifier("password")
+                TextField("Fixture username", text: $username, onCommit: DemoKeyboard.dismiss).textFieldStyle(RoundedBorderTextFieldStyle()).autocapitalization(.none).disableAutocorrection(true).accessibilityIdentifier("username")
+                SecureField("Fixture password", text: $password, onCommit: DemoKeyboard.dismiss).textFieldStyle(RoundedBorderTextFieldStyle()).accessibilityIdentifier("password")
                 Button("Log in") { operation = Task { await login() } }.disabled(pending).accessibilityIdentifier("login")
                 Text(greeting).accessibilityIdentifier("greeting")
                 Text(badge).accessibilityIdentifier("badge")
-                TextField("Search fixture catalog", text: $query).textFieldStyle(.roundedBorder).autocorrectionDisabled().focused($focused, equals: "search").onSubmit { focused = nil }.accessibilityIdentifier("search-input")
+                TextField("Search fixture catalog", text: $query, onCommit: DemoKeyboard.dismiss).textFieldStyle(RoundedBorderTextFieldStyle()).disableAutocorrection(true).accessibilityIdentifier("search-input")
                 Button("Search") { operation = Task { await search() } }.disabled(pending).accessibilityIdentifier("search-submit")
                 Text(count.map { "Results: \($0)" } ?? "Results: idle").accessibilityIdentifier("search-count")
                 if count == 0 { Text("没有找到结果").accessibilityIdentifier("empty-state") }
@@ -42,7 +41,7 @@ struct BusinessView: View {
     }
 
     @MainActor private func login() async {
-        focused = nil; pending = true; status = "Business: pending"
+        DemoKeyboard.dismiss(); pending = true; status = "Business: pending"
         defer { pending = false }
         do {
             let client = try DemoNetworkClient()
@@ -58,7 +57,7 @@ struct BusinessView: View {
     }
 
     @MainActor private func search() async {
-        focused = nil; pending = true; count = nil; items = []; status = "Business: pending"
+        DemoKeyboard.dismiss(); pending = true; count = nil; items = []; status = "Business: pending"
         defer { pending = false }
         do {
             guard !token.isEmpty else { throw DemoNetworkError.http(401) }

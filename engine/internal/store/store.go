@@ -25,13 +25,14 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB       *sql.DB
-	readDB   *sql.DB
-	Root     string
-	mu       sync.Mutex
-	wake     chan struct{}
-	failed   atomic.Bool
-	evidence EvidenceState
+	DB             *sql.DB
+	readDB         *sql.DB
+	Root           string
+	mu             sync.Mutex
+	wake           chan struct{}
+	failed         atomic.Bool
+	durabilityDone chan struct{}
+	evidence       EvidenceState
 }
 type Doc struct {
 	Kind, ID, Workspace string
@@ -68,12 +69,12 @@ func Open(root string) (*Store, error) {
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(ON)"}}))
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(OFF)"}}))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
+	s := &Store{DB: db, Root: root, wake: make(chan struct{}), durabilityDone: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
 	if err = verifyWriterSettings(db); err != nil {
 		db.Close()
 		return nil, err
@@ -101,7 +102,15 @@ func Open(root string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err = s.installStudioHistory(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.installOwnerIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installInputState(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -110,6 +119,18 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	if err = s.installNetworkIndex(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installEndpointIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installRuntimeIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installRecoveryIndexes(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -474,7 +495,7 @@ func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
 
 func (s *Store) recordWriteError(err error) {
 	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		s.failed.Store(true)
+		s.QuarantineWrites()
 	}
 }
 
@@ -487,4 +508,12 @@ func (s *Store) DispatchError() error {
 	return nil
 }
 
-func (s *Store) QuarantineWrites() { s.failed.Store(true) }
+// DurabilityDone closes when this store can no longer admit durable writes.
+// Waiting producers use the notification rather than polling DispatchError.
+func (s *Store) DurabilityDone() <-chan struct{} { return s.durabilityDone }
+
+func (s *Store) QuarantineWrites() {
+	if s.failed.CompareAndSwap(false, true) {
+		close(s.durabilityDone)
+	}
+}

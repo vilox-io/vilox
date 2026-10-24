@@ -99,7 +99,7 @@ func frozenScopeDefinition(t *testing.T, config map[string]any, scope string) wo
 		t.Fatal(err)
 	}
 	definition := workersup.Definition{WorkspaceID: "scope-workspace", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Manifest: snapshot.Manifest, Config: config}
-	definition.DefinitionHash = workersup.DefinitionIdentity(definition.WorkspaceID, definition.SnapshotHash, definition.Runtime, nil)
+	definition.DefinitionHash = workersup.DefinitionIdentity(definition.WorkspaceID, definition.SnapshotHash, nil)
 	return definition
 }
 
@@ -127,7 +127,7 @@ func TestFrozenNetworkScopeRejectionsPrecedeAcquisition(t *testing.T) {
 			// No downstream Worker/Authority/Net exists: validation must return
 			// before even inspecting a runtime or acquiring a network/device owner.
 			o := &Orchestrator{Store: db}
-			_, err = o.Start(context.Background(), definition.WorkspaceID, definition.DefinitionHash, []string{"unreached-device"}, "draft", false, false)
+			_, err = o.Start(context.Background(), definition.WorkspaceID, definition.DefinitionHash, []string{"unreached-device"}, "draft", false, nil)
 			if err == nil || err.Error() != scenario.code {
 				t.Fatal("invalid frozen scope reached resource admission", err)
 			}

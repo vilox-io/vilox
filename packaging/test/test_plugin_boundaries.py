@@ -32,7 +32,6 @@ class PluginBoundaryTests(unittest.TestCase):
 
     def rewrite_manifest(self, selected, manifest):
         plugin.write_json(selected / 'runtime/manifest.json', manifest)
-        plugin.configure_entry(selected, selected / 'runtime')
 
     def test_inventory_binds_real_skill_icon_metadata_and_notices(self):
         selected = self.fixture()
@@ -149,18 +148,21 @@ class PluginBoundaryTests(unittest.TestCase):
 
     def test_dynamic_configuration_remains_exact_and_validates_runtime_identity(self):
         selected = self.fixture()
+        build_id = plugin.read_json(selected / 'runtime/manifest.json')['buildId']
         for name, value, error in [
             ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': 'wrong', 'args': ['mcp']}}}, 'MCP command'),
             ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']},
                                          'extra': {'command': 'wrong'}}}, 'MCP command'),
             ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']}},
                            'extra': True}, 'MCP command'),
-            ('.codex-plugin/installation.json', {'runtime': 'relative', 'manifestSha256': '0' * 64}, 'runtime identity differs'),
+            ('.codex-plugin/installation.json', {'runtime': 'relative', 'buildId': build_id, 'installationId': ''}, 'runtime identity differs'),
             ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime/../runtime'),
-                                                'manifestSha256': plugin.digest(selected / 'runtime/manifest.json')}, 'runtime identity differs'),
-            ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime'), 'manifestSha256': '0' * 64}, 'runtime identity differs'),
-            ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime'), 'manifestSha256': plugin.digest(selected / 'runtime/manifest.json'),
-                                                'extra': True}, 'routing configuration'),
+                                                'buildId': build_id, 'installationId': ''}, 'runtime identity differs'),
+            ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime'), 'buildId': 'different', 'installationId': ''}, 'runtime identity differs'),
+            ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime'), 'buildId': build_id,
+                                                'installationId': 'different'}, 'runtime identity differs'),
+            ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime'), 'buildId': build_id,
+                                                'installationId': '', 'extra': True}, 'routing configuration'),
         ]:
             path = selected / name
             raw = path.read_bytes()
@@ -174,19 +176,47 @@ class PluginBoundaryTests(unittest.TestCase):
     def test_external_immutable_runtime_and_runtime_only_app_are_supported(self):
         selected = self.fixture()
         external = self.folder / 'immutable-runtime'
-        shutil.copytree(selected / 'runtime', external)
+        material_fixture.installed_runtime(selected, external)
         plugin.configure_entry(selected, external)
         with contextlib.redirect_stdout(io.StringIO()):
             receipt = plugin.verify(selected)
             material = prepare.checked_plugin(selected)
         self.assertEqual(receipt['mcp']['command'], str(external / 'bin/vilox'))
         app_runtime = self.folder / 'Vilox Studio.app/Contents/Resources/runtime'
-        shutil.copytree(external, app_runtime)
+        shutil.copytree(selected / 'runtime', app_runtime)
         prepare.verify_material(material, app_runtime)
         self.assertFalse((app_runtime.parent / 'skills').exists())
 
 
 class PluginFreshnessTests(unittest.TestCase):
+    def test_stale_harmony_bridge_stops_packaging_before_copy_or_compilation(self):
+        with tempfile.TemporaryDirectory(prefix='vilox-plugin-harmony-freshness-') as temporary:
+            root = Path(temporary) / 'source'
+            (root / 'contracts').mkdir(parents=True)
+            (root / 'contracts/generate.py').write_text("import sys\nassert sys.argv[1:]==['--check']\n")
+            (root / 'scripts').mkdir()
+            (root / 'scripts/build-harmony.py').write_text(
+                "import sys\nassert sys.argv[1:]==['--bridge-only','--check-bridge']\nsys.exit(19)\n")
+            output = Path(temporary) / 'candidate'
+            before = {'sourceTreeSha256': 'a' * 64, 'files': []}
+            with patch.object(plugin, 'ROOT', root), patch.object(plugin.SOURCES, 'manifest', return_value=before), \
+                    patch.object(sys, 'argv', ['plugin.py', 'build', '--output', str(output)]), \
+                    patch.object(plugin, 'run', wraps=plugin.run) as commands, \
+                    patch.object(plugin.shutil, 'copytree') as copied, patch.object(plugin, 'sign_binaries') as signed:
+                with self.assertRaises(subprocess.CalledProcessError) as rejected:
+                    plugin.main()
+                self.assertEqual(rejected.exception.returncode, 19)
+                self.assertEqual([call.args[0] for call in commands.call_args_list], [
+                    ['python3', root / 'contracts/generate.py', '--check'],
+                    ['python3', root / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge']])
+                copied.assert_not_called()
+                signed.assert_not_called()
+            self.assertEqual(plugin.read_json(output / 'source-before.json'), before)
+            self.assertEqual(plugin.read_json(output / 'source-after.json'), before)
+            self.assertFalse(plugin.read_json(output / 'build-error.json')['installable'])
+            self.assertFalse((output / 'build-receipt.json').exists())
+            self.assertFalse((output / 'plugin').exists())
+
     def test_rejected_generator_stops_before_all_compilation_and_success_receipts(self):
         for source_changes in [False, True]:
             with self.subTest(source_changes=source_changes), tempfile.TemporaryDirectory(prefix='vilox-plugin-freshness-') as temporary:

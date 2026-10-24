@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
-	"math"
 	"strconv"
 )
 
@@ -29,34 +28,12 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {
 		return errors.New("NATIVE_SCREENSHOT_INVALID")
 	}
-	numbers := func(key string, count int) ([]float64, bool) {
-		raw, err := json.Marshal(o.Viewport[key])
-		var values []float64
-		if err != nil || json.Unmarshal(raw, &values) != nil || len(values) != count {
-			return nil, false
-		}
-		for _, v := range values {
-			if math.IsNaN(v) || math.IsInf(v, 0) {
-				return nil, false
-			}
-		}
-		return values, true
+	width, height, err := validateViewport(o.Viewport)
+	if err != nil {
+		return err
 	}
-	size, ok := numbers("physicalSize", 2)
-	if !ok || size[0] != float64(config.Width) || size[1] != float64(config.Height) {
+	if width != config.Width || height != config.Height {
 		return errors.New("NATIVE_SCREENSHOT_GEOMETRY_MISMATCH")
-	}
-	logical, ok := numbers("logicalSize", 2)
-	if !ok || logical[0] <= 0 || logical[1] <= 0 {
-		return errors.New("NATIVE_LOGICAL_GEOMETRY_INVALID")
-	}
-	transform, ok := numbers("transform", 6)
-	if !ok || math.Abs(transform[0]*transform[3]-transform[1]*transform[2]) < 1e-9 {
-		return errors.New("NATIVE_TRANSFORM_INVALID")
-	}
-	orientation, _ := o.Viewport["orientation"].(string)
-	if orientation != "portrait" && orientation != "landscape" || orientation == "landscape" && size[0] <= size[1] || orientation == "portrait" && size[0] > size[1] {
-		return errors.New("NATIVE_ORIENTATION_MISMATCH")
 	}
 	if err := validateObservationTree(o.Tree, o.TreeStructure, config.Width, config.Height); err != nil {
 		return err

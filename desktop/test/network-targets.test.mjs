@@ -31,16 +31,16 @@ const sessions = [session("A", { mockRevision: "old-revision" }), session("B"), 
 const devices = ["A", "B", "C"].map((name) => ({ deviceId: `device-${name}`, alias: `Phone ${name}` }));
 const selected = () => sessions.slice(0, 2).map((item) => selectNetworkTarget(item, "project"));
 const rules = [{ id: "search-empty", action: "mock", status: 200, body: "[]" }];
-const reviewId = "review-current-draft";
-const receipt = (results) => ({ mockSetId: "mockset-shared", revision: "same-revision", rulesHash: "same-revision", state: "partial", results });
+const revision = "review-current-draft";
+const receipt = (results) => ({ mockSetId: "mockset-shared", ruleRevision: revision, revision: "same-revision", rulesHash: "same-revision", state: "partial", results });
 
 test("A and B receive one explicit shared revision while capture-only C is absent from the request", async () => {
   const calls = [];
-  const result = await applyNetworkTargets("project", selected(), sessions, reviewId, async (...args) => {
+  const result = await applyNetworkTargets("project", selected(), sessions, revision, async (...args) => {
     calls.push(args);
     return receipt([{ sessionId: "session-A", state: "applied", generation: "3" }, { sessionId: "session-B", state: "applied", generation: "3" }]);
   });
-  assert.deepEqual(calls, [["network.apply", "project", { sessionIds: ["session-A", "session-B"], expectedGenerations: { "session-A": "2", "session-B": "2" }, reviewId }]]);
+  assert.deepEqual(calls, [["network.apply", "project", { sessionIds: ["session-A", "session-B"], expectedGenerations: { "session-A": "2", "session-B": "2" }, revision }]]);
   assert.equal(result.results.length, 2);
   assert.equal(calls[0][2].sessionIds.includes("session-C"), false);
 });
@@ -57,7 +57,7 @@ test("editing source A is local and applying only selected B never edits A or ca
   function editor() {
     return elements(SessionRuleEditor({ session: sessions[0], online: true, source, notice: "",
       change(value) { source = value; reviewed = false; }, review() { reviewed = true; }, applyDisabled: !reviewed,
-      apply: () => applyNetworkTargets("project", onlyB, sessions, reviewId, async (...args) => {
+      apply: () => applyNetworkTargets("project", onlyB, sessions, revision, async (...args) => {
         calls.push(args); return receipt([{ sessionId: "session-B", state: "applied", generation: "3" }]);
       }) }));
   }
@@ -71,16 +71,16 @@ test("editing source A is local and applying only selected B never edits A or ca
   const apply = editor().filter((node) => node.type === "button")[1];
   assert.equal(apply.props.disabled, false);
   await apply.props.onClick();
-  assert.deepEqual(calls, [["network.apply", "project", { sessionIds: ["session-B"], expectedGenerations: { "session-B": "2" }, reviewId }]]);
+  assert.deepEqual(calls, [["network.apply", "project", { sessionIds: ["session-B"], expectedGenerations: { "session-B": "2" }, revision }]]);
   assert.equal(sessions[0].generation, "2"); assert.deepEqual(sessions[0].rules, []); assert.deepEqual(sessions[2].rules, []);
 });
 
 test("there is no default apply-all and no call is made for empty or duplicate targets", async () => {
   let calls = 0;
   const invoke = async () => { calls++; };
-  await assert.rejects(applyNetworkTargets("project", [], sessions, reviewId, invoke), /明确选择/);
-  await assert.rejects(applyNetworkTargets("project", [selected()[0], selected()[0]], sessions, reviewId, invoke), /重复/);
-  await assert.rejects(applyNetworkTargets("project", selected(), sessions, "", invoke), /先审查/);
+  await assert.rejects(applyNetworkTargets("project", [], sessions, revision, invoke), /明确选择/);
+  await assert.rejects(applyNetworkTargets("project", [selected()[0], selected()[0]], sessions, revision, invoke), /重复/);
+  await assert.rejects(applyNetworkTargets("project", selected(), sessions, "", invoke), /先保存/);
   assert.equal(calls, 0);
   const html = renderToStaticMarkup(createElement(NetworkApplyTargets, { workspace: "project", sessions, devices, sourceId: "session-A", selected: [], online: true, toggle() {}, clear() {} }));
   assert.doesNotMatch(html, /checked=""/);
@@ -94,11 +94,11 @@ test("the selected generation remains frozen and all ownership or binding change
   for (const patch of changes) {
     const latest = [{ ...sessions[0], ...patch }, ...sessions.slice(1)];
     assert.equal(networkTargetChanged(selected()[0], latest, "project"), true, JSON.stringify(patch));
-    assert.throws(() => networkApplyParams("project", selected(), latest, reviewId), /已变化/);
+    assert.throws(() => networkApplyParams("project", selected(), latest, revision), /已变化/);
     assert.equal(selected()[0].generation, "2");
   }
-  assert.throws(() => networkApplyParams("project", selected(), sessions.slice(1), reviewId), /已变化/);
-  assert.throws(() => networkApplyParams("other", selected(), sessions, reviewId), /不属于当前项目/);
+  assert.throws(() => networkApplyParams("project", selected(), sessions.slice(1), revision), /已变化/);
+  assert.throws(() => networkApplyParams("other", selected(), sessions, revision), /不属于当前项目/);
 });
 
 test("borrowed, inaccessible and inactive targets are visibly unavailable instead of being silently included", () => {
@@ -117,16 +117,16 @@ test("a stale selected target can be unchecked but cannot be treated as an updat
   assert.match(html, /已选 generation 2/); assert.match(html, /所选事实已变化/);
   assert.equal((html.match(/checked=""/g) ?? []).length, 2);
   assert.doesNotMatch(html, /type="checkbox" disabled="" checked=""/);
-  assert.throws(() => networkApplyParams("project", selected(), latest, reviewId), /已变化/);
+  assert.throws(() => networkApplyParams("project", selected(), latest, revision), /已变化/);
 });
 
 test("partial and pending outcomes retain per-device receipts and never advertise full application", async () => {
   const expected = receipt([{ sessionId: "session-A", state: "applied", generation: "3" },
     { sessionId: "session-B", state: "pending_unbound", generation: "3", error: "resume_failed" }]);
-  const result = await applyNetworkTargets("project", selected(), sessions, reviewId, async () => expected);
+  const result = await applyNetworkTargets("project", selected(), sessions, revision, async () => expected);
   assert.equal(result, expected);
   const html = renderToStaticMarkup(createElement(NetworkApplyReceipt, { result, devices, sessions }));
-  for (const text of ["mockset-shared", "same-revision", "Phone A", "Phone B", "修订已保存，绑定未生效", "resume_failed", "不会自动重试"])
+  for (const text of ["mockset-shared", revision, "Phone A", "Phone B", "修订已保存，绑定未生效", "resume_failed", "不会自动重试"])
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /所有所选会话均返回已应用回执/);
 });
@@ -135,7 +135,7 @@ test("a result for C or missing/duplicate target receipts stays unconfirmed inst
   for (const results of [[], [{ sessionId: "session-A", state: "applied" }],
     [{ sessionId: "session-A", state: "applied" }, { sessionId: "session-C", state: "applied" }],
     [{ sessionId: "session-A", state: "applied" }, { sessionId: "session-A", state: "applied" }]])
-    await assert.rejects(applyNetworkTargets("project", selected(), sessions, reviewId, async () => receipt(results)), /响应与所选目标不一致/);
+    await assert.rejects(applyNetworkTargets("project", selected(), sessions, revision, async () => receipt(results)), /响应与所选目标不一致/);
 });
 
 const request = { method: "network.apply", workspaceId: "project", requestId: "original-apply-request" };
@@ -153,7 +153,7 @@ test("exact direct and outer receipt errors retain known outcomes and the origin
     { sessionId: "session-B", state: "not_started", error: "request_cancelled" }]);
     const error = unpersistedError(value, outerCode);
     let calls = 0;
-    const result = await applyNetworkTargets("project", selected(), sessions, reviewId, async (method) => {
+    const result = await applyNetworkTargets("project", selected(), sessions, revision, async (method) => {
       assert.equal(method, "network.apply"); calls++; throw error;
     });
     assert.equal(calls, 1);
@@ -172,7 +172,7 @@ test("exact direct and outer receipt errors retain known outcomes and the origin
 test("even all-applied receipts cannot advertise overall success when receipt persistence is unconfirmed", async () => {
   const value = { ...receipt([{ sessionId: "session-A", state: "applied", generation: "3" },
     { sessionId: "session-B", state: "applied", generation: "3" }]), state: "applied" };
-  const result = await applyNetworkTargets("project", selected(), sessions, reviewId, async () => { throw unpersistedError(value); });
+  const result = await applyNetworkTargets("project", selected(), sessions, revision, async () => { throw unpersistedError(value); });
   const html = renderToStaticMarkup(createElement(NetworkApplyReceipt, { result, devices, sessions }));
   assert.match(html, /回执存储未确认/);
   assert.match(html, /不能视为整体成功/);
@@ -193,7 +193,7 @@ test("receipt errors cannot adopt foreign, missing, duplicate or inconsistent ta
     { ...valid, state: "applied" },
   ]) {
     let calls = 0;
-    await assert.rejects(applyNetworkTargets("project", selected(), sessions, reviewId, async () => {
+    await assert.rejects(applyNetworkTargets("project", selected(), sessions, revision, async () => {
       calls++; throw unpersistedError(value, "MUTATION_RESULT_NOT_DURABLE");
     }), /响应与所选目标不一致/);
     assert.equal(calls, 1);
@@ -217,7 +217,7 @@ test("ordinary errors, unrelated codes and malformed nesting cannot supply a tru
     new StudioError(operationError.code, "wrong method", data, { ...request, method: "network.open" }),
   ]) {
     let calls = 0;
-    await assert.rejects(applyNetworkTargets("project", selected(), sessions, reviewId, async () => { calls++; throw error; }), (actual) => actual === error);
+    await assert.rejects(applyNetworkTargets("project", selected(), sessions, revision, async () => { calls++; throw error; }), (actual) => actual === error);
     assert.equal(calls, 1);
   }
 });

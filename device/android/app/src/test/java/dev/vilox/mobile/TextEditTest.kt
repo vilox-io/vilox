@@ -19,10 +19,10 @@ class TextEditTest {
     @Test fun appendPreservesEntireUnicodeValueRegardlessOfCaret() {
         assertEquals("前缀👩🏽‍💻e\u0301后缀", TextEdit.value(false, "前缀👩🏽‍💻e\u0301", "后缀", false))
     }
-    @Test fun sensitiveReplacementDoesNotDependOnMaskedOriginal() {
+    @Test fun protectedReplacementDoesNotDependOnOSDisplayValue() {
         assertEquals("新密码🔑", TextEdit.value(true, "••••", "新密码🔑", true))
     }
-    @Test fun sensitiveAppendCannotMistakeMaskedTextForOriginal() {
+    @Test fun protectedAppendCannotMistakeOSDisplayTextForOriginal() {
         assertThrows(IllegalArgumentException::class.java) { TextEdit.value(false, "••••", "x", true) }
         assertThrows(IllegalArgumentException::class.java) { TextEdit.value(false, "", "x", true) }
     }

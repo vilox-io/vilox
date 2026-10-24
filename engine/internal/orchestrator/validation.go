@@ -34,7 +34,7 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 		}
 	}
 	artifacts := d.Config["frozenInstallArtifacts"]
-	if workersup.DefinitionIdentity(d.WorkspaceID, d.SnapshotHash, d.Runtime, artifacts) != d.DefinitionHash {
+	if workersup.DefinitionIdentity(d.WorkspaceID, d.SnapshotHash, artifacts) != d.DefinitionHash {
 		return errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	if artifacts != nil {

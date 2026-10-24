@@ -230,7 +230,7 @@ case "$1 $2" in
  "simctl list") cat simulators.json ;;
  "simctl spawn") [ "$3" = '` + simulatorID + `' ] || exit 2; cat processes.txt ;;
  "simctl get_app_container") [ "$3" = '` + simulatorID + `' ] || exit 2; cat container.txt ;;
- "simctl terminate") [ "$3" = '` + simulatorID + `' ] && [ "$4" = dev.vilox.mobile.xctrunner ] || exit 2; printf 'PID\tStatus\tLabel\n' > processes.txt ;;
+ "simctl terminate") [ "$3" = '` + simulatorID + `' ] && [ "$4" = dev.vilox.automation.xctrunner ] || exit 2; printf 'PID\tStatus\tLabel\n' > processes.txt ;;
  *) exit 3 ;;
 esac
 `
@@ -251,8 +251,8 @@ func prepFixture(t *testing.T) (*Provider, contracts.PreparationRecord, provider
 	}
 	products := filepath.Join(root, "products")
 	runner := filepath.Join(products, "Debug-iphonesimulator", "ViloxAutomation-Runner.app")
-	writeBundle(t, runner, simulatorRunnerID, "iPhoneSimulator", 7, macho.CpuArm64)
-	writeBundle(t, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"), "dev.vilox.mobile", "iPhoneSimulator", 7, macho.CpuArm64)
+	writeBundle(t, runner, runnerBundleID, "iPhoneSimulator", 7, macho.CpuArm64)
+	writeBundle(t, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"), "dev.vilox.automation", "iPhoneSimulator", 7, macho.CpuArm64)
 	writeBundle(t, filepath.Join(products, "Debug-iphonesimulator", "ViloxMobile.app"), "dev.vilox.mobile", "iPhoneSimulator", 7, macho.CpuArm64)
 	descriptor := filepath.Join(products, "simulator.xctestrun")
 	config := map[string]any{"ViloxAutomation": map[string]any{"TestHostPath": "__TESTROOT__/Debug-iphonesimulator/ViloxAutomation-Runner.app", "TestBundlePath": "__TESTHOST__/PlugIns/ViloxAutomation.xctest", "UITargetAppPath": "__TESTROOT__/Debug-iphonesimulator/ViloxMobile.app"}}
@@ -298,7 +298,7 @@ func TestPreparationPinsSimulatorMaterialDestinationAndSeparateOwnedResources(t 
 
 func TestPreparationRejectsExistingRunnerAndWrongSelectedUUID(t *testing.T) {
 	p, record, prep, root := prepFixture(t)
-	os.WriteFile(filepath.Join(root, "processes.txt"), []byte("PID\tStatus\tLabel\n77\t0\tUIKitApplication:dev.vilox.mobile.xctrunner[fixture]\n"), 0600)
+	os.WriteFile(filepath.Join(root, "processes.txt"), []byte("PID\tStatus\tLabel\n77\t0\tUIKitApplication:dev.vilox.automation.xctrunner[fixture]\n"), 0600)
 	if _, err := p.PlanPreparation(context.Background(), record, prep); err == nil {
 		t.Fatal("existing producer overwritten")
 	}
@@ -325,7 +325,7 @@ func TestWrongPlatformResetRejectsBeforeAnyUninstallCommand(t *testing.T) {
 func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *testing.T) {
 	p, record, _, root := prepFixture(t)
 	bundle := filepath.Join(root, "Devices", simulatorID, "data", "Containers", "Bundle", "Application", "installation", "ViloxAutomation-Runner.app")
-	executable := writeBundle(t, bundle, simulatorRunnerID, "iPhoneSimulator", 7, macho.CpuArm64)
+	executable := writeBundle(t, bundle, runnerBundleID, "iPhoneSimulator", 7, macho.CpuArm64)
 	digest, err := providers.ArtifactHash(executable)
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *
 	resource := contracts.ResourceClosure{ResourceID: "prepare:ios_simulator_process", Kind: "ios_simulator_process", OwnerID: "prepare", DeviceID: "device"}
 	record.Resources = []contracts.ResourceClosure{{Kind: "native_launcher", Status: "closed"}, resource}
 	os.WriteFile(filepath.Join(root, "container.txt"), []byte(bundle+"\n"), 0600)
-	os.WriteFile(filepath.Join(root, "processes.txt"), []byte("PID\tStatus\tLabel\n77\t0\tUIKitApplication:dev.vilox.mobile.xctrunner[fixture]\n"), 0600)
+	os.WriteFile(filepath.Join(root, "processes.txt"), []byte("PID\tStatus\tLabel\n77\t0\tUIKitApplication:dev.vilox.automation.xctrunner[fixture]\n"), 0600)
 	p.processTool = filepath.Join(root, "ps")
 	script := "#!/bin/sh\nprintf '%s\\n' '77 Tue Oct 20 10:00:00 2026 " + executable + "'\n"
 	os.WriteFile(p.processTool, []byte(script), 0700)
@@ -354,7 +354,7 @@ func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *
 	}
 	commands, _ = os.ReadFile(filepath.Join(root, "commands"))
 	for _, line := range strings.Split(strings.TrimSpace(string(commands)), "\n") {
-		if strings.Contains(line, "terminate") && line != "simctl terminate "+simulatorID+" "+simulatorRunnerID {
+		if strings.Contains(line, "terminate") && line != "simctl terminate "+simulatorID+" "+runnerBundleID {
 			t.Fatal("foreign target or App command", line)
 		}
 	}
@@ -364,10 +364,10 @@ func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *
 }
 
 func TestSimulatorRunnerInventoryNeverTreatsQueuedOrMalformedJobAsClosed(t *testing.T) {
-	if pid, scheduled, err := parseRunnerInventory([]byte("PID Status Label\n- 0 UIKitApplication:dev.vilox.mobile.xctrunner[queued]\n")); err != nil || pid != "" || !scheduled {
+	if pid, scheduled, err := parseRunnerInventory([]byte("PID Status Label\n- 0 UIKitApplication:dev.vilox.automation.xctrunner[queued]\n")); err != nil || pid != "" || !scheduled {
 		t.Fatal(pid, scheduled, err)
 	}
-	for _, raw := range []string{"", "PID Status Label\ninvalid\n", "PID Status Label\n1 0 UIKitApplication:dev.vilox.mobile.xctrunner[a]\n2 0 UIKitApplication:dev.vilox.mobile.xctrunner[b]\n"} {
+	for _, raw := range []string{"", "PID Status Label\ninvalid\n", "PID Status Label\n1 0 UIKitApplication:dev.vilox.automation.xctrunner[a]\n2 0 UIKitApplication:dev.vilox.automation.xctrunner[b]\n"} {
 		if _, _, err := parseRunnerInventory([]byte(raw)); err == nil {
 			t.Fatal("unconfirmed process inventory accepted")
 		}

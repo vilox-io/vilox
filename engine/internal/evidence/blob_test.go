@@ -10,7 +10,7 @@ import (
 )
 
 func TestMaximumCapturedBodyRoundTripsBesideSmallStages(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	body := bytes.Repeat([]byte("x"), contracts.MaxCapturedBodyBytes)
 	var workers sync.WaitGroup
@@ -19,14 +19,14 @@ func TestMaximumCapturedBodyRoundTripsBesideSmallStages(t *testing.T) {
 		workers.Add(1)
 		go func(index int) {
 			defer workers.Done()
-			_, release, err := ev.PutPinned(ctx, "w", "response_body", []byte(fmt.Sprintf("small-%d", index)), true, "unmasked")
+			_, release, err := ev.PutPinned(ctx, "w", "response_body", []byte(fmt.Sprintf("small-%d", index)))
 			if release != nil {
 				release()
 			}
 			errors <- err
 		}(i)
 	}
-	item, release, err := ev.PutPinned(ctx, "w", "response_body", body, true, "unmasked")
+	item, release, err := ev.PutPinned(ctx, "w", "response_body", body)
 	if err != nil {
 		t.Fatal("canonical maximum body was silently unsupported", len(body), err)
 	}
@@ -38,9 +38,9 @@ func TestMaximumCapturedBodyRoundTripsBesideSmallStages(t *testing.T) {
 			t.Fatal("small traffic failed beside maximum object", err)
 		}
 	}
-	actual, _, releaseRead, err := ev.ReadOwned(ctx, item.EvidenceID, "w", "test-reader", true)
+	actual, _, releaseRead, err := ev.ReadOwned(ctx, item.EvidenceID, "w")
 	if err != nil || !bytes.Equal(actual, body) {
-		t.Fatal("maximum object did not survive SQL/AES/read-copy path", len(actual), err)
+		t.Fatal("maximum object did not survive SQLite/read-copy path", len(actual), err)
 	}
 	releaseRead()
 	if _, err := ev.Verify(ctx, item.EvidenceID, "w"); err != nil {
@@ -49,8 +49,8 @@ func TestMaximumCapturedBodyRoundTripsBesideSmallStages(t *testing.T) {
 }
 
 func TestReadCopyReservationsAreSharedBoundedAndReleasedOnce(t *testing.T) {
-	ev, _, _ := policyStore(t)
-	size := int64(contracts.MaxCapturedBodyBytes + 28)
+	ev, _ := evidenceFixture(t)
+	size := int64(contracts.MaxCapturedBodyBytes)
 	first, err := ev.reserveRead("w", size, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -79,10 +79,10 @@ func TestReadCopyReservationsAreSharedBoundedAndReleasedOnce(t *testing.T) {
 }
 
 func TestReusedHashVerifiesFullStoredContentBeforeNewReceipt(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	body := []byte("shared public object")
-	item, err := ev.Put(ctx, "w", "author_note", body, false, "masked")
+	item, err := ev.Put(ctx, "w", "author_note", body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestReusedHashVerifiesFullStoredContentBeforeNewReceipt(t *testing.T) {
 	if _, err := ev.DB.DB.ExecContext(ctx, "UPDATE evidence_objects SET data=? WHERE hash=?", corrupt, item.Hash); err != nil {
 		t.Fatal(err)
 	}
-	if _, release, err := ev.PutPinned(ctx, "w", "author_note", body, false, "masked"); err == nil || release != nil {
+	if _, release, err := ev.PutPinned(ctx, "w", "author_note", body); err == nil || release != nil {
 		t.Fatal("same hash/size hid corrupt shared bytes")
 	}
 	rows, err := ev.DB.List(ctx, "evidence", "w")

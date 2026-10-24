@@ -2,11 +2,9 @@ package authority
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 )
@@ -22,14 +20,8 @@ func (a *Authority) InputRequestHash(workspace string, request map[string]any) (
 	if err != nil {
 		return "", err
 	}
-	key, err := a.Privacy.WorkspaceKey(workspace)
-	if err != nil {
-		return "", err
-	}
-	digest := hmac.New(sha256.New, key)
-	digest.Write([]byte("vilox-authored-input-v1\x00"))
-	digest.Write(encoded)
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	raw, _ := json.Marshal([]any{"vilox-authored-input-v1", workspace, json.RawMessage(encoded)})
+	return digest.Hash(raw), nil
 }
 
 func sameInputRequest(input contracts.NativeInput, hold contracts.Hold, attempt, payloadHash, requestHash string) bool {
@@ -81,5 +73,5 @@ func (a *Authority) InputForRequest(ctx context.Context, workspace, hold, attemp
 	if err != nil {
 		return contracts.NativeInput{}, err
 	}
-	return a.input(ctx, workspace, hold, attempt, id, operation, params, observationID, hash)
+	return a.input(ctx, workspace, hold, attempt, id, operation, params, observationID, hash, nil, false)
 }

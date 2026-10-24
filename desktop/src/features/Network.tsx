@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { parseNetworkRules } from "../network-rules";
+import { mockStateSelections, reusableRuleRevision, type MockStateChoice } from "../network-state";
+import { FrozenMockStates, MockSequenceEditor, MockStatePanel } from "./NetworkState";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../bridge";
 import { deviceLabel } from "../device-state";
 import { appendNetworkRuleDraft, flowJSONPatchRule } from "../network-rules";
@@ -57,12 +60,13 @@ export function SessionRuleEditor({ session, online, source, notice, change, rev
   const omitted = session?.rulesOmitted === true;
   const disabled = !online || !session || omitted;
   return <>
-    <p className="muted">{omitted ? rulesUnavailable : "编辑只修改本地草稿；先审查，再明确应用到勾选会话。编辑或改变样本后需重新审查，离开页面或切换来源后草稿不保留。未勾选的会话保持原规则。"}</p>
+    <p className="muted">{omitted ? rulesUnavailable : "编辑只修改本地草稿；保存的修订可明确应用到勾选会话。审查是只读预览，不消耗状态序号。未勾选的会话保持原规则；未改动草稿可复用同一已保存修订。"}</p>
     {!omitted && notice && <p className="notice" role="status">{notice}</p>}
     <textarea className="code-editor rules" aria-label="Mock 规则 JSON" value={omitted ? "" : source}
       placeholder={omitted ? "规则正文未提供" : undefined} disabled={disabled} onChange={(event) => change(event.target.value)} />
     {!omitted && <GRPCMockTerminalEditor source={source} disabled={disabled} change={change} />}
-    <button disabled={disabled || reviewing} onClick={review}>{reviewing ? "正在审查草稿…" : "审查草稿"}</button>
+    {!omitted && <MockSequenceEditor source={source} disabled={disabled} change={change} />}
+    <button disabled={disabled || reviewing} onClick={review}>{reviewing ? "正在预览草稿…" : "预览草稿（可选）"}</button>
     <button className="primary" disabled={disabled || applyDisabled} onClick={apply}>应用到勾选会话</button>
   </>;
 }
@@ -89,7 +93,7 @@ export function NetworkReviewReceipt({ review, expired = false }: { review: Netw
   return <div className="notice notice-block" role="status">
     <h3>草稿离线审查{expired ? " · 已过期，请重新审查" : ""}</h3>
     <p>仅完成规则语义校验和所选原始请求的匹配回放；没有发送真实请求、执行 body 变换或验证设备与后端，不能视为实战通过。</p>
-    <dl><dt>审查 ID</dt><dd><code>{review.reviewId}</code></dd><dt>规则 hash</dt><dd><code>{review.rulesHash}</code></dd>
+    <dl><dt>预览 ID</dt><dd><code>{review.reviewId}</code></dd><dt>规则 hash</dt><dd><code>{review.rulesHash}</code></dd>
       <dt>协议 hash</dt><dd><code>{review.schemaHash}</code></dd><dt>规则数</dt><dd>{review.ruleCount}</dd>
       <dt>有效期</dt><dd>{date(review.createdAt)} ～ {date(review.expiresAt)}</dd></dl>
     <h4>审查局限</h4>
@@ -113,7 +117,7 @@ export function NetworkApplyTargets({ workspace, sessions, devices, sourceId, se
       const changed = target && networkTargetChanged(target, sessions, workspace);
       return <label className="check-label" key={session.sessionId}>
         <input type="checkbox" checked={!!target} disabled={!online || !!reason && !target} onChange={() => toggle(session)} />
-        <span>{deviceLabel(devices.find((device) => device.deviceId === session.deviceId), session.deviceId)}
+        <span>{session.deviceId ? deviceLabel(devices.find((device) => device.deviceId === session.deviceId), session.deviceId) : "独立网络会话"}
           {session.sessionId === sourceId ? "（当前编辑来源）" : ""}
           <small>{session.sessionId} · generation {session.generation} · Mock revision {session.mockRevision ?? session.rulesHash ?? "未绑定 MockSet"}</small>
           {target && <small>已选 generation {target.generation} · revision {target.mockRevision ?? target.rulesHash ?? "未绑定 MockSet"}</small>}
@@ -129,7 +133,7 @@ export function NetworkApplyReceipt({ result, devices, sessions }: { result: Net
   const labels: Record<string, string> = { applied: "已应用", pending_unbound: "修订已保存，绑定未生效", committed_unconfirmed: "本次修订已提交，当前绑定或归属未确认", not_started: "取消前未开始处理此目标", failed: "应用失败" };
   const unpersisted = result.receiptPersisted === false;
   return <div className="notice notice-block" role={unpersisted ? "alert" : "status"}>
-    <p>MockSet <code>{result.mockSetId}</code> · revision <code>{result.revision}</code> · {result.state}</p>
+    <p>已保存规则 <code>{result.ruleRevision}</code> · MockSet <code>{result.mockSetId}</code> · {result.state}</p>
     {unpersisted ? <>
       <p className="warning-text">回执存储未确认。以下仅为本次操作的已知结果，不能视为整体成功。请按原请求读回并核对各会话；禁止自动重试。</p>
       {result.request ? <details open><summary>原请求定位符 · request.status 只读查询</summary>
@@ -140,7 +144,7 @@ export function NetworkApplyReceipt({ result, devices, sessions }: { result: Net
     <ul>{result.results.map((item) => {
       const session = sessions.find((candidate) => candidate.sessionId === item.sessionId);
       const device = devices.find((candidate) => candidate.deviceId === session?.deviceId);
-      return <li key={item.sessionId}>{deviceLabel(device, session?.deviceId ?? item.sessionId)} · {item.sessionId}：{labels[item.state] ?? item.state}
+      return <li key={item.sessionId}>{deviceLabel(device, session?.deviceId || item.sessionId)} · {item.sessionId}：{labels[item.state] ?? item.state}
         {item.generation && ` · generation ${item.generation}`}{item.error && ` · ${item.error}`}</li>;
     })}</ul>
   </div>;
@@ -177,6 +181,11 @@ export function NetworkPage({
   const detailGeneration = useRef(0);
   const evidenceRequest = useRef(0);
   const [rules, setRules] = useState("[]");
+  const [savedDraft, setSavedDraft] = useState<{ workspace: string; sessionId: string; canonical: string; revision: string } | null>(null);
+  const [stateChoices, setStateChoices] = useState<MockStateChoice[]>([]);
+  const [savingRules, setSavingRules] = useState(false);
+  const savingRulesRef = useRef(false);
+  const ruleDraftVersion = useRef(0);
   const [ca, setCA] = useState("");
   const [snapshots, setSnapshots] = useState<NetworkSnapshot[]>([]);
   const [historyCursor, setHistoryCursor] = useState("");
@@ -206,7 +215,7 @@ export function NetworkPage({
     reviewPendingRef.current = null;
     setReviewed(null); setReviewError(null); setReviewPending(null);
   }
-  function setRuleDraft(value: string) { invalidateReview(); rulesRef.current = value; setRules(value); }
+  function setRuleDraft(value: string) { invalidateReview(); ruleDraftVersion.current++; setStateChoices([]); rulesRef.current = value; setRules(value); }
   const [bulkResult, setBulkResult] = useState<{ workspace: string; sourceId: string; result: NetworkApplyResult } | null>(null);
   const [targetSelection, setTargetSelection] = useState<{ key: string; targets: NetworkTarget[] }>({ key: "", targets: [] });
   const [selectionNotice, setSelectionNotice] = useState("");
@@ -223,7 +232,8 @@ export function NetworkPage({
   const snapshot = selectedSnapshot?.snapshotId === snapshotId && selectedSnapshot.workspaceId === workspace ? selectedSnapshot : snapshots.find((item) => item.snapshotId === snapshotId && item.workspaceId === workspace);
   const currentSession = sessions.find((item) => item.workspaceId === workspace && item.sessionId === (snapshot?.sessionId ?? session?.sessionId)) ?? session;
   const rulesOmitted = currentSession?.rulesOmitted === true;
-  applyScope.current = [workspace, snapshotId, currentSession?.sessionId, online].join("\n");
+  applyScope.current = [workspace, snapshotId, currentSession?.sessionId, online, ruleDraftVersion.current].join("\n");
+  const draftRevision = useMemo(() => { try { return reusableRuleRevision(workspace, rules, currentSession, savedDraft); } catch { return ""; } }, [workspace, rules, currentSession?.sessionId, currentSession?.ruleRevision, currentSession?.rulesHash, savedDraft]);
   const selectionKey = [workspace, snapshotId, currentSession?.sessionId, currentSession?.generation, currentSession?.bindingId, currentSession?.borrowedBy, online].join("\n");
   const selectedTargets = targetSelection.key === selectionKey ? targetSelection.targets : [];
   const staleTargets = selectedTargets.some((target) => networkTargetChanged(target, sessions, workspace));
@@ -290,7 +300,7 @@ export function NetworkPage({
     setEvidenceError("");
     setEvidence({}); setEvidenceLoading(reference);
     try {
-      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference, raw: true });
+      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
       if (active()) setEvidence({ [reference]: value });
     } catch (error) {
       if (active()) setEvidenceError(error instanceof Error ? error.message : "证据读取失败");
@@ -307,7 +317,7 @@ export function NetworkPage({
     try {
       const rule = await flowMockRule(flow, workspace, async (reference) => {
         if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 Mock 读取。");
-        const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference, raw: true });
+        const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
         if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 Mock 读取。");
         return value;
       });
@@ -328,13 +338,13 @@ export function NetworkPage({
     const active = () => current(version) && generation === detailGeneration.current && detailId.current === flow.flowId && rawAvailable.current;
     const rule = await flowJSONPatchRule(flow, workspace, async (reference) => {
       if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 JSON 编辑读取。");
-      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference, raw: true });
+      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
       if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 JSON 编辑读取。");
       return value;
     }, direction, patches);
     if (!active()) return;
     setRuleDraft(appendNetworkRuleDraft(rulesRef.current, rule));
-    setDraftNotice("JSON patch 已写入规则草稿；请复核操作顺序和匹配条件，审查后再应用到所选会话。");
+    setDraftNotice("JSON patch 已写入规则草稿；请复核操作顺序和匹配条件，保存修订后明确应用到所选会话。");
     setDetail(null);
   }
   useEffect(() => {
@@ -437,17 +447,31 @@ export function NetworkPage({
       if (current(version) && request === historyRequest.current) { setSnapshots(previous => [...previous, ...value.snapshots]); setHistoryCursor(value.nextCursor); }
     } finally { if (mounted.current) setPageBusy(false); }
   }
+  async function saveRuleRevision() {
+    if (!currentSession || !online || !rawAvailable.current) throw new Error(rulesUnavailable);
+    if (savingRulesRef.current) throw new Error("规则正在保存，请等待此请求完成。");
+    const owner = applyScope.current;
+    const canonical = JSON.stringify(parseNetworkRules(rules));
+    savingRulesRef.current = true; setSavingRules(true);
+    try {
+      const saved = await call<{ revision: string; workspaceId: string }>("network.rules.save", workspace, { rules: JSON.parse(canonical) });
+      if (saved.workspaceId !== workspace || !saved.revision) throw new Error("规则版本身份不一致。");
+      if (mounted.current && applyScope.current === owner) setSavedDraft({ workspace, sessionId: currentSession.sessionId, canonical, revision: saved.revision });
+      return saved.revision;
+    } finally { savingRulesRef.current = false; if (mounted.current) setSavingRules(false); }
+  }
   async function applyRulesToSelectedSessions() {
     if (!session || applyingRef.current || !online) return;
     if (!rawAvailable.current) throw new Error(rulesUnavailable);
-    if (!currentReviewDraft.current || reviewScope.current.version !== currentReviewDraft.current.version || !networkReviewMatches(reviewed, currentReviewDraft.current))
-      throw new Error("当前草稿尚未审查、已变化或审查已过期；请重新审查后明确应用。");
-    const reviewId = reviewed.review.reviewId;
+    parseNetworkRules(rules);
     const owner = applyScope.current;
     applyingRef.current = true;
     setApplying(true);
     try {
-      const result = await applyNetworkTargets(workspace, selectedTargets, sessions, reviewId, call);
+      const revision = reusableRuleRevision(workspace, rules, currentSession, savedDraft) || await saveRuleRevision();
+      if (!mounted.current || applyScope.current !== owner) return;
+      const selections = mockStateSelections(revision, selectedTargets, stateChoices);
+      const result = await applyNetworkTargets(workspace, selectedTargets, sessions, revision, call, selections);
       if (mounted.current && applyScope.current === owner) {
         setBulkResult({ workspace, sourceId: session.sessionId, result });
         setTargetSelection({ key: "", targets: [] });
@@ -513,10 +537,10 @@ export function NetworkPage({
             }}
           >
             <strong>
-              {deviceLabel(devices.find((d) => d.deviceId === s.deviceId), s.deviceId)}
+              {s.deviceId ? deviceLabel(devices.find((d) => d.deviceId === s.deviceId), s.deviceId) : "独立网络会话"}
             </strong>
             <small>
-              {names[s.state] ?? s.state} · 修订 {s.generation}
+              {s.address} · {names[s.state] ?? s.state} · 修订 {s.generation}
             </small>
             <span>
               {s.state === "ended" ? "会话已关闭" : s.state === "paused" ? "监听已暂停" : s.borrowedBy
@@ -538,8 +562,9 @@ export function NetworkPage({
                 const routeRequest: ProxyRouteRequest | undefined = routeKind === "reverse"
                   ? { kind: "reverse", devicePort: Number(f.get("devicePort")) }
                   : routeKind === "direct" ? { kind: "direct", ...(f.get("advertiseHost") ? { advertiseHost: String(f.get("advertiseHost")) } : {}) } : undefined;
+                if (routeRequest && !f.get("device")) throw new Error("设备连接方式需要明确选择关联设备；电脑客户端请选择只开启代理。");
                 const value = await call<Session>("network.open", workspace, {
-                  deviceId: f.get("device"),
+                  ...(f.get("device") ? { deviceId: f.get("device") } : {}),
                   listenAddress: f.get("listen"),
                   sourceAddress: f.get("source"),
                   rules: [],
@@ -554,8 +579,9 @@ export function NetworkPage({
             }}
           >
             <label>
-              设备
-              <select name="device" required>
+              关联设备（可选）
+              <select name="device" defaultValue="">
+                <option value="">无关联设备 / 电脑客户端</option>
                 {devices.map((d) => (
                   <option value={d.deviceId} key={d.deviceId}>
                     {deviceLabel(d)} · {d.platform}
@@ -568,13 +594,13 @@ export function NetworkPage({
               <input name="listen" required placeholder="192.168.1.2:端口" />
             </label>
             <label>
-              设备源 IP
+              客户端源 IP
               <input name="source" required placeholder="192.168.1.3" />
             </label>
             <label>
-              手机连接方式
+              客户端连接方式
               <select name="routeKind" defaultValue="manual">
-                <option value="manual">只开启代理，手动配置手机</option>
+                <option value="manual">只开启代理，手动配置客户端</option>
                 <option value="direct">直连 Mac（局域网 / iOS 模拟器）</option>
                 <option value="reverse">ADB / HDC 反向端口映射</option>
               </select>
@@ -592,14 +618,14 @@ export function NetworkPage({
           </form>
         </details>
         {currentSession && <div className="details-card">
-          <h3>手机代理连接</h3>
+          <h3>客户端代理连接</h3>
           {routeError && <p role="status" className="warning-text">{routeError}</p>}
           {route ? <>
             <p>{route.kind === "reverse" ? "反向映射" : "直连"} · {route.state}</p>
             <code>{route.proxyAddress}</code>
             {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
             <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
-          </> : !currentSession.routeId && <p className="muted">代理监听独立开启，手机端由你手动配置。</p>}
+          </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
         </div>}
         <button
           disabled={!online}
@@ -627,7 +653,7 @@ export function NetworkPage({
             key={item.snapshotId}
             onClick={() => { setSelectedSnapshot(item); setSnapshotId(item.snapshotId); setDetail(null); }}
           >
-            <strong>{deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId)}</strong>
+            <strong>{item.deviceId ? deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId) : "独立网络会话"}</strong>
             <small>{date(item.createdAt)} · 修订 {item.generation}</small>
             <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state as keyof typeof snapshotState]}</span>
           </button>
@@ -641,7 +667,7 @@ export function NetworkPage({
           {snapshotId && <button disabled={!online || pageBusy} onClick={() => void perform(async () => { setHistoryRevision(value => value + 1); await refreshFlows(); })}>刷新此快照</button>}
           {!snapshotId && <div className="actions">
             <button disabled={!online || !session || capturing} onClick={() => void perform(() => refreshFlows())}>刷新流量</button>
-            <button disabled={!online || !session || capturing || !!session.borrowedBy} onClick={() => void perform(captureSnapshot, "已保存当前时点的脱敏流量快照。")}>{capturing ? "正在保存…" : "保存快照"}</button>
+            <button disabled={!online || !session || capturing || !!session.borrowedBy} onClick={() => void perform(captureSnapshot, "已保存当前时点的流量快照。")}>{capturing ? "正在保存…" : "保存快照"}</button>
           </div>}
         </div>
         <p className="muted">
@@ -655,6 +681,7 @@ export function NetworkPage({
             {snapshot.state === "captured" && <p className="muted">这是单个时点记录；之后的流量不会追加到此记录。</p>}
             {snapshot.state === "sealing" && <p className="warning-text">仍在等待原绑定的流量生产者关闭，尚未封存。</p>}
             {snapshot.state === "unresolved" && <p className="warning-text">原绑定的流量收尾未决；此记录不能作为完整封存结果。</p>}
+            <FrozenMockStates snapshot={snapshot.mockState} />
           </div>
         ) : <p className="warning-text" role="status">所选历史快照不可用；没有替换成当前会话。</p> : session && (
           <div className="network-status">
@@ -668,6 +695,8 @@ export function NetworkPage({
           </div>
         )}
         {loadError && <p className="warning-text" role="status">{loadError}</p>}
+        {!snapshotId && currentSession && <MockStatePanel session={currentSession} online={online} select={choice => setStateChoices(previous => [...previous.filter(item => item.pin.ruleId !== choice.pin.ruleId), choice])} />}
+        {!snapshotId && stateChoices.length > 0 && <p role="status">下次应用的明确状态选择：{stateChoices.map(choice => `${choice.pin.ruleId} / 代次 ${choice.pin.generation}`).join("；")}。当前绑定尚未切换。<button onClick={() => setStateChoices([])}>清除选择</button></p>}
         {!snapshotId && session && <p className="muted">显示此会话所有 Mock 修订的流量。分页固定本次列表范围；进行中的内容可继续更新，刷新会重新取得列表范围。</p>}
         {flowResult.key === viewKey && flowResult.nextCursor && <button disabled={!online || pageBusy} onClick={() => void perform(() => refreshFlows(true))}>{pageBusy ? "正在读取…" : "加载更多流量"}</button>}
         <div className="table-scroll">
@@ -722,7 +751,7 @@ export function NetworkPage({
             <button className="subtle" onClick={() => setDetail(null)}>
               {snapshotId ? "← 返回快照信息" : "← 编辑规则"}
             </button>
-            <p className="muted">列表只包含摘要。下面明确读取完整已存元数据，需要原文读取权限；保存时已脱敏的内容不会变回未脱敏内容。实际保存的原始地址、请求／响应头和正文通过下方交换与正文证据读取；不会用截断地址生成 Mock。</p>
+            <p className="muted">列表展示请求摘要。下方可读取完整已存元数据，以及原始地址、请求／响应头和正文证据；不会用截断地址生成 Mock。</p>
             <button disabled={!online || rulesOmitted || metadataBusy} onClick={() => void readMetadata()}>{metadataBusy ? "正在读取完整已存元数据…" : "读取完整已存元数据"}</button>
             {metadataBusy && <><p role="status">已读取 {metadataProgress.loaded} / {metadataProgress.total || "待确认"} bytes（上限 128 MiB）</p><button onClick={() => { metadataRequest.current++; metadataAbort.current?.abort(); metadataAbort.current = null; setMetadataProgress(null); }}>取消后续读取</button></>}
             {metadataError && <p role="alert" className="warning-text">{metadataError}</p>}
@@ -758,7 +787,9 @@ export function NetworkPage({
           <>
             <SessionRuleEditor session={currentSession?.workspaceId === workspace ? currentSession : null} online={online} source={currentSession?.workspaceId === workspace ? rules : ""} notice={draftNotice} change={setRuleDraft}
               review={() => void reviewRules()} reviewing={reviewing || applying}
-              apply={() => void perform(applyRulesToSelectedSessions)} applyDisabled={!validReview || !selectedTargets.length || staleTargets || applying || reviewing} />
+              apply={() => void perform(applyRulesToSelectedSessions)} applyDisabled={!selectedTargets.length || staleTargets || applying || reviewing || savingRules} />
+            <button disabled={!online || !currentSession || rulesOmitted || applying || savingRules} onClick={() => void perform(async () => { await saveRuleRevision(); }, "规则修订已保存，当前会话未切换。")}>{savingRules ? "正在保存…" : "保存为新修订（不应用）"}</button>
+            {draftRevision && <p>本草稿复用已保存修订 <code>{draftRevision}</code>。再次保存为新修订会得到独立的共享状态。</p>}
             <NetworkReviewSamples flows={flows} selected={sampleIds} disabled={!online || !currentSession || rulesOmitted || applying}
               toggle={(flowId) => { invalidateReview(); setSampleSelection({ key: reviewKey, ids: sampleIds.includes(flowId) ? sampleIds.filter((id) => id !== flowId) : [...sampleIds, flowId] }); }}
               clear={() => { invalidateReview(); setSampleSelection({ key: reviewKey, ids: [] }); }} />

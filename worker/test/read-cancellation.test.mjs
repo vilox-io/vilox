@@ -5,6 +5,7 @@ import { getEventListeners } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nativeOutcome } from "./native-host.mjs";
 import { installRuntime, makeContext, executeRegistration } from "../dist/index.js";
 
 function deferred() {
@@ -50,7 +51,7 @@ async function engine(t, handle = () => {}) {
   });
   async function context(runtime) {
     installRuntime(runtime);
-    const value = await makeContext({ options: { requires: {} } }, {});
+    const value = await makeContext({ options: { requires: {} } });
     t.after(value.cleanup);
     return value.context;
   }
@@ -126,23 +127,25 @@ const waits = {
   }),
 };
 for (const [name, wait] of Object.entries(waits)) {
-  for (const external of [false, true]) {
-    test(`${name} ${external ? "external abort" : "local budget"} closes observation with no further read or input`, async t => {
-      const host = await engine(t), controller = new AbortController(), state = host.state("attempt", controller);
-      const context = await host.context(state);
-      const operation = wait(context);
-      const outcome = name === "collect" && !external
-        ? operation.then(result => assert.equal(result.reason, "timeout"))
-        : assert.rejects(operation, error => name === "collect"
-          ? ["COLLECT_ABORTED", "ACTIONABILITY_ABORTED"].includes(error.code) && error.partial.reason === "aborted"
-          : error.code === (external ? "ACTIONABILITY_ABORTED" : name === "scroll" ? "LOCATOR_SCROLL_TIMEOUT" : "ACTIONABILITY_TIMEOUT"));
-      const call = await bounded(host.arrived);
-      if (external) controller.abort();
-      await bounded(outcome); await bounded(call.closed);
-      assert.equal(call.response.writableFinished, false);
-      assert.equal(call.request.socket.destroyed, true);
-      await noPending(state); onlyObserve(host.calls);
-      assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  for (const external of [false,true]) {
+    test(`${name} drains its one Engine-owned deadline/cancellation result`,async t=>{
+      const host=await engine(t),controller=new AbortController(),state=host.state("attempt",controller);
+      const context=await host.context(state);
+      let finished=false;
+      const operation=wait(context).finally(()=>{finished=true});
+      const outcome=assert.rejects(operation,error=>error.code===(external?"NATIVE_OPERATION_CANCELLED":"NATIVE_OPERATION_TIMEOUT"));
+      const call=await bounded(host.arrived);
+      assert.equal(call.payload.params.operation,name==="actionable"?"native.action":`native.${name}`);
+      assert.equal(call.payload.params.params.timeoutMs,150);
+      if(external)controller.abort();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(finished,false,"Worker returned before Engine settled its owned operation");
+      assert.equal(call.request.socket.destroyed,false);
+      const partial={coverage:"partial",reason:external?"aborted":"timeout",range:{startObserved:false,endObserved:false,direction:"up"},pages:0,rows:[],observationIds:[]};
+      reply(call,nativeOutcome(call.payload.params,{status:"failed",code:external?"NATIVE_OPERATION_CANCELLED":"NATIVE_OPERATION_TIMEOUT",...(name==="collect"?{collect:partial}:{})}));
+      await bounded(outcome);await bounded(call.closed);await noPending(state);
+      assert.equal(host.calls.length,1,"Worker retried an owned operation");
+      assert.equal(getEventListeners(controller.signal,"abort").length,0);
     });
   }
 }
@@ -174,18 +177,13 @@ test("already dispatched native input still waits for settlement after the attem
   assert.equal(call.payload.params.operation, "key");
 });
 
-test("a timed out actionability read drains before lifecycle cleanup instead of hanging", async t => {
-  const host = await engine(t), state = host.state();
-  delete state.execution;
-  installRuntime(state);
-  let after = false;
-  const failures = await bounded(executeRegistration({
-    options: { requires: {} }, hooks: [{ stage: "afterEach", fn: async () => { after = true; } }],
-    fn: context => context.ui.getByTestId("button").click(),
-  }, {}));
-  assert.deepEqual(failures, [{ stage: "body", index: 0, code: "ACTIONABILITY_TIMEOUT" }]);
-  assert.equal(after, true);
-  await bounded(host.calls[0].closed);
-  await noPending(state); onlyObserve(host.calls);
-  assert.equal(state.execution.phase, "closed");
+test("an Engine timeout drains before lifecycle cleanup",async t=>{
+  const host=await engine(t,call=>reply(call,nativeOutcome(call.payload.params,{status:"failed",code:"NATIVE_OPERATION_TIMEOUT"})));
+  const state=host.state();delete state.execution;installRuntime(state);
+  let after=false;
+  const failures=await bounded(executeRegistration({options:{requires:{}},hooks:[{stage:"afterEach",fn:async()=>{after=true}}],fn:context=>context.ui.getByTestId("button").click()}));
+  assert.deepEqual(failures,[{stage:"body",index:0,code:"NATIVE_OPERATION_TIMEOUT"}]);
+  assert.equal(after,true);await bounded(host.calls[0].closed);await noPending(state);
+  assert.equal(host.calls.length,1);assert.equal(host.calls[0].payload.params.operation,"native.action");
+  assert.equal(state.execution.phase,"closed");
 });

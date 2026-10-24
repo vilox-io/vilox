@@ -25,12 +25,8 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 	if !found {
 		return contracts.CheckResult{}, errors.New("CHECK_NOT_FROZEN")
 	}
-	pc, _, err := o.privacyBoundary(ctx, workspace)
-	if err != nil {
-		return contracts.CheckResult{}, err
-	}
 	request := executedCheckRequest{"agent.check", params}
-	assertion := captureExecutedAssertion(pc, contracts.CheckResult{ObligationID: id, Source: "visual"}, request)
+	assertion := captureExecutedAssertion(contracts.CheckResult{ObligationID: id, Source: "visual"}, request)
 	if assertion.State != "available" {
 		return o.recordCheckMethod(ctx, w, a, id, "visual", "model-review", "model_review", "unverified", nil, "executed assertion is not reviewable", request)
 	}
@@ -43,7 +39,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 	if err != nil {
 		return o.recordCheckMethod(ctx, w, a, id, "visual", "model-review", "model_review", "unverified", refs, "reviewer unavailable", executedCheckRequest{"agent.check", params})
 	}
-	decision, err := o.Model.Review(ctx, workspace, a.AttemptID, config, session, refs, "Evaluate this fixed author expectation against the supplied current observation: "+expectation, pc.Fingerprint())
+	decision, err := o.Model.Review(ctx, workspace, a.AttemptID, config, session, refs, "Evaluate this fixed author expectation against the supplied current observation: "+expectation)
 	status, message := "unverified", "reviewer unavailable or evidence unverified"
 	if err == nil && validateAgentEvidenceRefs(decision, refs) == nil {
 		cited, _ := decision["evidenceRefs"].([]any)

@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	testdevice "dev.vilox/engine/internal/testsupport/device"
@@ -25,12 +24,11 @@ func selectorResolverFixture(t *testing.T) (*Orchestrator, contracts.Attempt, co
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := authority.New(s, ev, priv, []providers.Provider{p})
+	a := authority.New(s, ev, []providers.Provider{p})
 	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}}); err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
+	"errors"
 	"sort"
 	"time"
 )
@@ -49,7 +51,25 @@ func (o *Orchestrator) closeRunDevice(ctx context.Context, r contracts.Run, devi
 		return &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "device finalization interrupted: " + err.Error()}
 	}
 	defer leave()
-	_, networkErr := o.Net.CloseRun(ctx, device, r.RunID)
+	return o.finalizeRunDevice(ctx, r, device, hold)
+}
+
+// The caller owns the run/device completion gate. Journal settlement, App
+// retirement and owner release stay ordered under that same gate in recovery.
+func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, device string, hold contracts.Hold) *contracts.ResourceClosure {
+	_, networkErr := o.Net.CloseRun(ctx, r.WorkspaceID, r.NetworkSessions[device], device, r.RunID)
+	if networkErr == nil {
+		current, readErr := o.Authority.Device(ctx, device)
+		if readErr != nil {
+			networkErr = readErr
+		} else if current.Fenced && current.HoldID == hold.HoldID {
+			// A terminal journal may settle inputs before other owned producers
+			// close. Retain the fence until those producers actually retire.
+			if err := o.Authority.Reconcile(ctx, r.WorkspaceID, current); err != nil && !errors.Is(err, authority.ErrOwnerResourcesUnresolved) {
+				networkErr = err
+			}
+		}
+	}
 	if networkErr == nil {
 		networkErr = o.retireNetworkClients(ctx, r, device, hold)
 	}
@@ -91,14 +111,18 @@ func (o *Orchestrator) closeRunDevice(ctx context.Context, r contracts.Run, devi
 	}
 	// A released owner cannot fail later and leave manual traffic running
 	// while it still owns native control. Restoration has its own receipt.
-	sessions, readErr := o.Net.Sessions(ctx, r.WorkspaceID)
-	if readErr != nil {
+	sessionID := r.NetworkSessions[device]
+	if sessionID == "" {
 		return nil
 	}
-	for _, session := range sessions {
-		if session.DeviceID != device || session.BorrowedBy != r.RunID {
-			continue
-		}
+	var session contracts.NetworkSession
+	if _, err := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &session); err != nil {
+		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + sessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "selected network session unavailable for restoration"}
+	}
+	if session.DeviceID != device {
+		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + sessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "selected network session device identity changed"}
+	}
+	if session.BorrowedBy == r.RunID {
 		_, restoreErr := o.resumeOwnedNetwork(ctx, r.WorkspaceID, session)
 		resource := contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + session.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "closed", ProofRef: "manual-session-restored:" + session.SessionID + ":" + session.Generation}
 		if restoreErr != nil {

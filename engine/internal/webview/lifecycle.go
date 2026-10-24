@@ -91,10 +91,19 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 	if workspace == "" || attempt == "" {
 		return errors.New("WEBVIEW_ATTEMPT_REQUIRED")
 	}
-	m.openMu.Lock()
-	defer m.openMu.Unlock()
 	m.mu.Lock()
 	m.closedAttempts[attemptKey(workspace, attempt)] = true
+	pending := []<-chan struct{}{}
+	for _, opening := range m.openings {
+		if opening.scope.WorkspaceID == workspace && opening.scope.AttemptID == attempt {
+			pending = append(pending, opening.done)
+		}
+	}
+	m.mu.Unlock()
+	if err := waitBrowserOpenings(ctx, pending); err != nil {
+		return err
+	}
+	m.mu.Lock()
 	browsers := make([]*browserOwner, 0, len(m.allBrowsers))
 	for browser := range m.allBrowsers {
 		if browser.scope.WorkspaceID == workspace && browser.scope.AttemptID == attempt {

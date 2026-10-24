@@ -27,13 +27,13 @@ func (o *Orchestrator) artifactScreenshot(ctx context.Context, workspace string,
 	if len(nodes) != 1 || !authority.Visible(nodes[0]) {
 		return nil, errors.New("SCREENSHOT_TARGET_UNAVAILABLE")
 	}
-	data, item, release, err := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, workspace, a.AttemptID, false)
+	data, item, release, err := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, workspace)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if item.Kind != "screenshot" || item.Sensitive || item.Mask != "masked" {
-		return nil, errors.New("SCREENSHOT_MASK_UNVERIFIED")
+	if item.Kind != "screenshot" {
+		return nil, errors.New("SCREENSHOT_SOURCE_UNVERIFIED")
 	}
 	full, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -53,23 +53,7 @@ func (o *Orchestrator) artifactScreenshot(ctx context.Context, workspace string,
 	if encoded.Len() > 8<<20 {
 		return nil, errors.New("SCREENSHOT_BUDGET_EXCEEDED")
 	}
-	if err := o.verifyObservationPrivacy(ctx, workspace, observation); err != nil {
-		return nil, err
-	}
 	return map[string]any{"base64": base64.StdEncoding.EncodeToString(encoded.Bytes()), "evidenceId": item.EvidenceID, "bounds": b}, nil
-}
-
-func (o *Orchestrator) verifyObservationPrivacy(ctx context.Context, workspace string, observations ...contracts.Observation) error {
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
-	if err != nil {
-		return err
-	}
-	for _, observation := range observations {
-		if observation.PrivacyFingerprint != pc.Fingerprint() {
-			return errors.New("OBSERVATION_PRIVACY_CHANGED")
-		}
-	}
-	return o.checkPrivacyRevision(ctx, guard)
 }
 
 func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
@@ -84,12 +68,12 @@ func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a c
 		if !contains(current.EvidenceRefs, ref) || contentType != "image/png" {
 			return nil, errors.New("ATTACHMENT_SOURCE_NOT_FROM_ATTEMPT")
 		}
-		data, item, release, err := o.Evidence.ReadOwned(ctx, ref, workspace, a.AttemptID, false)
+		data, item, release, err := o.Evidence.ReadOwned(ctx, ref, workspace)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
-		if item.Kind != "screenshot" || item.Sensitive || item.Mask != "masked" {
+		if item.Kind != "screenshot" {
 			return nil, errors.New("ATTACHMENT_SOURCE_UNVERIFIED")
 		}
 		config, err := png.DecodeConfig(bytes.NewReader(data))
@@ -108,7 +92,7 @@ func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a c
 		if contentType != "text/plain" && contentType != "application/json" {
 			return nil, errors.New("ATTACHMENT_CONTENT_UNSUPPORTED")
 		}
-		item, releaseEvidence, err := o.Evidence.PutPinned(ctx, workspace, "author_attachment", []byte(getString(params, "text")), false, "masked")
+		item, releaseEvidence, err := o.Evidence.PutPinned(ctx, workspace, "author_attachment", []byte(getString(params, "text")))
 		if err != nil {
 			return nil, err
 		}
@@ -119,11 +103,11 @@ func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a c
 	if err := contracts.Validate("AttemptAttachment", attachment); err != nil {
 		return nil, errors.New("INVALID_ATTACHMENT_METADATA")
 	}
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(pc.RedactValue(attachment))
+	raw, err := json.Marshal(attachment)
 	if err != nil {
 		return nil, err
 	}

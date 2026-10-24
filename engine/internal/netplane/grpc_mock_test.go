@@ -6,7 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -175,7 +175,7 @@ func TestGRPCMockTLSH2ActualWireMatchesImmutableEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.mu.Lock()
-			ca := n.listeners["device"].CA
+			ca := n.listeners[session.SessionID].CA
 			n.mu.Unlock()
 			roots := x509.NewCertPool()
 			if !roots.AppendCertsFromPEM(ca.PEM) {
@@ -215,7 +215,7 @@ func TestGRPCMockTLSH2ActualWireMatchesImmutableEvidence(t *testing.T) {
 				t.Fatal("terminal metadata emitted in wrong block", response.Header, response.Trailer)
 			}
 			flow := savedFlow(t, n, "w")
-			if flow.Lifecycle != "closed" || flow.Incomplete || flow.Truncated || flow.GrpcStatus != tc.status || flow.GrpcStatusMessage != "fixture%20message%25" || flow.DeliveredResponseHash != privacy.Hash(body) || flow.DeliveredResponseSize != strconv.Itoa(len(body)) {
+			if flow.Lifecycle != "closed" || flow.Incomplete || flow.Truncated || flow.GrpcStatus != tc.status || flow.GrpcStatusMessage != "fixture%20message%25" || flow.DeliveredResponseHash != digest.Hash(body) || flow.DeliveredResponseSize != strconv.Itoa(len(body)) {
 				t.Fatal("actual wire and Flow disagree", flow)
 			}
 			exchange := decodedExchange(t, n, flow)
@@ -276,7 +276,7 @@ func TestGRPCErrorMockSharedRevisionHasIndependentDeviceEvidence(t *testing.T) {
 			t.Fatal("missing independent activated binding", s, result)
 		}
 		n.mu.Lock()
-		ca := n.listeners[s.DeviceID].CA
+		ca := n.listeners[s.SessionID].CA
 		n.mu.Unlock()
 		roots := x509.NewCertPool()
 		if !roots.AppendCertsFromPEM(ca.PEM) {
@@ -312,7 +312,7 @@ func TestGRPCErrorMockSharedRevisionHasIndependentDeviceEvidence(t *testing.T) {
 			t.Fatal(flows, err)
 		}
 		f := flows[0]
-		if ids[f.FlowID] || f.BindingID != s.BindingID || f.DeviceID != s.DeviceID || f.GrpcStatus != "14" || f.RuleID != rule.ID || f.DeliveredResponseHash != privacy.Hash(nil) || f.Incomplete {
+		if ids[f.FlowID] || f.BindingID != s.BindingID || f.DeviceID != s.DeviceID || f.GrpcStatus != "14" || f.RuleID != rule.ID || f.DeliveredResponseHash != digest.Hash(nil) || f.Incomplete {
 			t.Fatal("cross-device or incomplete evidence", f)
 		}
 		ids[f.FlowID] = true

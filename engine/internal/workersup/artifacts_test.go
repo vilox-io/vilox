@@ -28,21 +28,21 @@ func TestInstallTargetSetFreezesExactRuntimeAndSurvivesSourceChange(t *testing.T
 		t.Fatal(err)
 	}
 	config["frozenInstallArtifacts"] = frozen
-	sim, err := InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "simulator"})
+	sim, err := contracts.InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "simulator"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	physical, err := InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "physical"})
+	physical, err := contracts.InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "physical"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sim["sha256"] == physical["sha256"] {
 		t.Fatal("runtime selectors lost")
 	}
-	if _, err = InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "unknown"}); err == nil {
+	if _, err = contracts.InstallArtifactFor(config, contracts.Device{Platform: "ios", Kind: "unknown"}); err == nil {
 		t.Fatal("unknown runtime consumed an arbitrary IPA")
 	}
-	if _, err = InstallArtifactFor(config, contracts.Device{Platform: "android", Kind: "physical"}); err == nil {
+	if _, err = contracts.InstallArtifactFor(config, contracts.Device{Platform: "android", Kind: "physical"}); err == nil {
 		t.Fatal("declared install silently omitted for unmatched target")
 	}
 	_ = os.WriteFile(filepath.Join(root, "simulator.ipa"), []byte("changed"), 0600)

@@ -61,7 +61,7 @@ func TestHTTP1BidirectionalUploadRetainsWriterUntilItsActualCompletion(t *testin
 		t.Fatal("early application response did not reach client", string(first), err)
 	}
 	n.mu.Lock()
-	active := n.listeners["device"].current.Active.Load()
+	active := n.listeners[session.SessionID].current.Active.Load()
 	n.mu.Unlock()
 	if active < 2 {
 		t.Fatal("RoundTrip response incorrectly settled its active request writer", active)

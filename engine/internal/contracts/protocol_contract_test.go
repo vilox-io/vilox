@@ -17,7 +17,7 @@ func TestProtocolContractsCoverAttemptAndNetworkLifecycles(t *testing.T) {
 		{"hold observe", "manual.observe", map[string]any{"holdId": "hold-1"}},
 		{"admitted input", "manual.input", map[string]any{"holdId": "hold-1", "inputId": "input-1", "operation": "tap", "params": map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}}},
 		{"unknown reconcile", "input.reconcile", map[string]any{"deviceId": "device-1"}},
-		{"network CAS", "network.apply", map[string]any{"sessionIds": []any{"session-1", "session-2"}, "expectedGenerations": map[string]any{"session-1": "3", "session-2": "7"}, "reviewId": "review-current"}},
+		{"network CAS", "network.apply", map[string]any{"sessionIds": []any{"session-1", "session-2"}, "expectedGenerations": map[string]any{"session-1": "3", "session-2": "7"}, "revision": "review-current"}},
 		{"attempt tap", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "tap", "params": map[string]any{"inputId": "input-1", "selector": map[string]any{"nodeId": "login"}}}},
 		{"attempt agent query", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "agent.query", "params": map[string]any{"instruction": "read the badge", "schema": map[string]any{"type": "object"}}}},
 		{"attempt drag", "attempt.op", map[string]any{"attemptId": "a", "operation": "drag", "params": map[string]any{"inputId": "i", "from": []int{1, 2}, "to": []int{3, 4}}}},
@@ -40,7 +40,7 @@ func TestProtocolContractsCoverAttemptAndNetworkLifecycles(t *testing.T) {
 	if err := Validate("method:attempt.op", map[string]any{"attemptId": "a", "operation": "tap", "params": map[string]any{"selector": map[string]any{"id": "x"}}}); err == nil {
 		t.Fatal("attempt operation without input identity was accepted")
 	}
-	if err := Validate("method:network.apply", map[string]any{"sessionIds": []any{"session-1"}, "expectedGenerations": map[string]any{}, "reviewId": "review-1"}); err != nil {
+	if err := Validate("method:network.apply", map[string]any{"sessionIds": []any{"session-1"}, "expectedGenerations": map[string]any{}, "revision": "review-1"}); err != nil {
 		t.Fatalf("reviewed rule set should remain a valid CAS application: %v", err)
 	}
 	if err := Validate("method:network.apply", map[string]any{"sessionIds": []any{"session-1"}, "expectedGenerations": map[string]any{"session-1": "1"}, "rules": []any{}}); err == nil {

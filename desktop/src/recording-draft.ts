@@ -175,7 +175,7 @@ export function createRecordingDraft(owner: { workspaceId: string; deviceId: str
         if (outcome.settlement !== "settled_ok" || admission.step === null) {
           healthy = false;
           update({ state: "failed", message: outcome.settlement !== "settled_ok" ? "设备操作未成功结算；录制已停止，本步未写入，先前草稿保留。" :
-            "此操作无法唯一定位或涉及敏感输入；录制已停止，本步未写入，先前草稿保留。" });
+            "此操作无法唯一定位或表示为可回放步骤；录制已停止，本步未写入，先前草稿保留。" });
           return;
         }
         if (steps.length >= 1000) { healthy = false; update({ state: "failed", message: "录制已达 1000 步；已保存草稿保留，本步未写入。" }); return; }

@@ -10,14 +10,14 @@ import { collect } from "../dist/runner.js";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
 const rule = id => [{ id, action: "pass" }];
-const source = `import {test} from '@vilox/wright';
+const source = `import {test} from '@vilox/test';
 test('network scope', {requires:{}, network:{scope:'shared',vars:{action:'mock',path:'profile'}}}, async()=>{});`;
 
 async function collectProject({ project = {}, supplied = {}, suppliedJSON, mockset, mocksetSource, projectSource, testSource = source, cli = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "vilox-mock-scopes-"));
   try {
     await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-    await symlink(sdk, join(root, "node_modules/@vilox/wright"));
+    await symlink(sdk, join(root, "node_modules/@vilox/test"));
     if (mockset !== undefined || mocksetSource !== undefined) {
       await writeFile(join(root, "set.yaml"), mocksetSource ?? JSON.stringify(mockset));
       project = { ...project, network: { mockset: "set.yaml" } };
@@ -111,7 +111,7 @@ test("named scopes keep project to MockSet to request precedence and exact froze
 });
 
 test("capture-only config has no implicit global rule and explicit empty named scopes stay empty", async () => {
-  const testSource = "import {test} from '@vilox/wright'; test('capture-only',{requires:{traffic:'network'}},async()=>{});";
+  const testSource = "import {test} from '@vilox/test'; test('capture-only',{requires:{traffic:'network'}},async()=>{});";
   const without = await collectProject({ testSource });
   assert.ok(!Object.hasOwn(without.config, "mockScopes"));
   assert.ok(!Object.hasOwn(without.config, "rules"));

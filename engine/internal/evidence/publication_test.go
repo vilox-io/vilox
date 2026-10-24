@@ -3,7 +3,6 @@ package evidence
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -15,51 +14,31 @@ import (
 	"time"
 )
 
-type publicationBlockingKeys struct {
-	privacy.KeyStore
-	mu      sync.Mutex
-	reads   int
-	blockAt int
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (k *publicationBlockingKeys) Get(name string) ([]byte, error) {
-	k.mu.Lock()
-	blocked := false
-	if name == "workspace/w" {
-		k.reads++
-		blocked = k.reads == k.blockAt
-	}
-	k.mu.Unlock()
-	if blocked {
-		close(k.entered)
-		<-k.release
-	}
-	return k.KeyStore.Get(name)
-}
-
 func TestAcceptedPublicationCancellationWaitsForReceiptAndCloseReportsPending(t *testing.T) {
-	ev, _, keys := policyStore(t)
-	hook := &publicationBlockingKeys{KeyStore: keys, blockAt: 2, entered: make(chan struct{}), release: make(chan struct{})}
-	var unblockOnce sync.Once
-	unblock := func() { unblockOnce.Do(func() { close(hook.release) }) }
+	ev, _ := evidenceFixture(t)
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(proceed) }) }
 	defer unblock()
-	ev.Privacy = privacy.New(hook)
+	build := func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+		close(entered)
+		<-proceed
+		return nil, nil, nil
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		_, release, err := ev.PutPinned(ctx, "w", "response_body", []byte("accepted but not published"), true, "unmasked")
+		_, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("accepted but not published")}}, build)
 		if release != nil {
 			release()
 		}
 		result <- err
 	}()
 	select {
-	case <-hook.entered:
+	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("publication did not reach accepted preparation")
+		t.Fatal("publication did not reach preparation")
 	}
 	cancel()
 	select {
@@ -74,70 +53,74 @@ func TestAcceptedPublicationCancellationWaitsForReceiptAndCloseReportsPending(t 
 	}
 	unblock()
 	if err := <-result; !errors.Is(err, context.Canceled) {
-		t.Fatal("cancelled prepublication did not return its actual rejection", err)
+		t.Fatal("missing actual rejection", err)
 	}
 	if err := ev.Close(context.Background()); err != nil || !ev.publisher.Drained() {
 		t.Fatal(err)
 	}
 	rows, err := ev.DB.List(context.Background(), "evidence", "w")
 	if err != nil || len(rows) != 0 {
-		t.Fatal("cancelled stage fabricated available evidence", len(rows), err)
+		t.Fatal("cancelled stage published evidence", len(rows), err)
 	}
-	if _, _, err = ev.PutPinned(context.Background(), "w", "response_body", nil, true, "unmasked"); err == nil {
+	if _, _, err = ev.PutPinned(context.Background(), "w", "response_body", nil); err == nil {
 		t.Fatal("closed publisher admitted new work")
 	}
 }
 
 func TestStoreCloseDrainsItsSharedPublisherBeforeClosingDatabase(t *testing.T) {
-	ev, _, keys := policyStore(t)
-	hook := &publicationBlockingKeys{KeyStore: keys, blockAt: 2, entered: make(chan struct{}), release: make(chan struct{})}
-	ev.Privacy = privacy.New(hook)
-	second, err := New(ev.DB, ev.Privacy)
+	ev, _ := evidenceFixture(t)
+	second, err := New(ev.DB)
 	if err != nil || second.publisher != ev.publisher {
-		t.Fatal("facades did not share one publication lifecycle", err)
+		t.Fatal("facades do not share publisher", err)
 	}
-	var unblockOnce sync.Once
-	unblock := func() { unblockOnce.Do(func() { close(hook.release) }) }
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(proceed) }) }
 	defer unblock()
+	build := func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+		close(entered)
+		<-proceed
+		return nil, nil, nil
+	}
 	result := make(chan error, 1)
 	go func() {
-		_, release, err := second.PutPinned(context.Background(), "w", "response_body", []byte("accepted before Store.Close"), true, "unmasked")
+		_, release, err := second.PutStagePinned(context.Background(), "w", []StageWrite{{Kind: "response_body", Body: []byte("accepted before Store.Close")}}, build)
 		if release != nil {
 			release()
 		}
 		result <- err
 	}()
 	select {
-	case <-hook.entered:
+	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("accepted preparation never reached the owned barrier")
+		t.Fatal("preparation barrier not reached")
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- ev.DB.Close() }()
 	select {
 	case err := <-closed:
-		t.Fatal("Store.Close skipped a live accepted producer", err)
+		t.Fatal("Store.Close skipped producer", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	var workspace contracts.Workspace
 	if _, err := ev.DB.Get(context.Background(), "workspace", "w", &workspace); err != nil {
-		t.Fatal("database closed before producer drain", err)
+		t.Fatal("database closed before drain", err)
 	}
 	unblock()
 	if err := <-result; err != nil {
-		t.Fatal("accepted pre-close job lost its actual receipt", err)
+		t.Fatal(err)
 	}
 	if err := <-closed; err != nil || !ev.publisher.Drained() {
-		t.Fatal("store did not complete the shared drain", err)
+		t.Fatal(err)
 	}
 }
 
 func TestConcurrentStagesKeepSharedObjectWhenOneMetadataGuardFails(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	body := []byte("shared immutable public object")
 	missing := int64(1)
-	buildBad := func(items []contracts.EvidenceItem, pc *privacy.Context) ([]store.Doc, []store.EventData, error) {
+	buildBad := func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		return []store.Doc{{Kind: "missing", ID: "absent", Workspace: "w", Expected: &missing, ReadOnly: true}}, nil, nil
 	}
 	type receipt struct {
@@ -147,11 +130,11 @@ func TestConcurrentStagesKeepSharedObjectWhenOneMetadataGuardFails(t *testing.T)
 	}
 	bad, good := make(chan receipt, 1), make(chan receipt, 1)
 	go func() {
-		items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "author_note", Body: body, Mask: "masked"}}, buildBad)
+		items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "author_note", Body: body}}, buildBad)
 		bad <- receipt{items, release, err}
 	}()
 	go func() {
-		items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "author_note", Body: body, Mask: "masked"}}, nil)
+		items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "author_note", Body: body}}, nil)
 		good <- receipt{items, release, err}
 	}()
 	a, b := <-bad, <-good
@@ -159,7 +142,7 @@ func TestConcurrentStagesKeepSharedObjectWhenOneMetadataGuardFails(t *testing.T)
 		t.Fatal(a.err, b.err)
 	}
 	defer b.release()
-	data, _, err := readTest(t, ev, ctx, b.items[0].EvidenceID, "w", "reader", false)
+	data, _, err := readTest(t, ev, ctx, b.items[0].EvidenceID, "w")
 	if err != nil || string(data) != string(body) {
 		t.Fatal("failed stage unlinked another publisher's object", string(data), err)
 	}
@@ -172,7 +155,7 @@ func TestConcurrentStagesKeepSharedObjectWhenOneMetadataGuardFails(t *testing.T)
 func TestStageBuilderCrossWorkspaceCollisionPublishesNothingAndDoesNotPoisonNeighbor(t *testing.T) {
 	for _, useExpected := range []bool{false, true} {
 		t.Run(fmt.Sprintf("expected=%t", useExpected), func(t *testing.T) {
-			ev, _, _ := policyStore(t)
+			ev, _ := evidenceFixture(t)
 			ctx := context.Background()
 			if err := ev.DB.Put(ctx, "flow", "foreign-flow", "other-project", map[string]any{"value": "owner"}); err != nil {
 				t.Fatal(err)
@@ -182,14 +165,14 @@ func TestStageBuilderCrossWorkspaceCollisionPublishesNothingAndDoesNotPoisonNeig
 			if err != nil {
 				t.Fatal(err)
 			}
-			build := func([]contracts.EvidenceItem, *privacy.Context) ([]store.Doc, []store.EventData, error) {
+			build := func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 				doc := store.Doc{Kind: "flow", ID: "foreign-flow", Workspace: "w", Value: map[string]any{"value": "collision"}}
 				if useExpected {
 					doc.Expected = &revision
 				}
 				return []store.Doc{doc}, []store.EventData{{Workspace: "w", Kind: "must-not-notify"}}, nil
 			}
-			writes := []StageWrite{{Kind: "author_note", Body: []byte("not-owned-by-other-project"), Mask: "masked"}}
+			writes := []StageWrite{{Kind: "author_note", Body: []byte("not-owned-by-other-project")}}
 			if items, release, err := ev.PutStagePinned(ctx, "w", writes, build); !errors.Is(err, store.ErrConflict) || len(items) != 0 || release != nil {
 				t.Fatal("scope collision got a partial success receipt", items, err)
 			}
@@ -210,12 +193,12 @@ func TestStageBuilderCrossWorkspaceCollisionPublishesNothingAndDoesNotPoisonNeig
 }
 
 func TestStagePublishesParentAndEvidenceAtomicallyAndPinsAfterCommit(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
-	build := func(items []contracts.EvidenceItem, pc *privacy.Context) ([]store.Doc, []store.EventData, error) {
+	build := func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		return []store.Doc{{Kind: "flow", ID: "stage-flow", Workspace: "w", Value: map[string]any{"bodyRef": items[0].EvidenceID, "lifecycle": "closed"}}}, []store.EventData{{Workspace: "w", Kind: "flow.updated", Subject: "stage-flow"}}, nil
 	}
-	items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("raw"), Sensitive: true, Mask: "unmasked"}}, build)
+	items, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("raw")}}, build)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +210,7 @@ func TestStagePublishesParentAndEvidenceAtomicallyAndPinsAfterCommit(t *testing.
 	if err = ev.Collect(ctx, "w", time.Now().Add(8*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = readTest(t, ev, ctx, items[0].EvidenceID, "w", "reader", true); err != nil {
+	if _, _, err = readTest(t, ev, ctx, items[0].EvidenceID, "w"); err != nil {
 		t.Fatal("committed stage lacked its atomic pin", err)
 	}
 	release()
@@ -237,7 +220,7 @@ func TestStagePublishesParentAndEvidenceAtomicallyAndPinsAfterCommit(t *testing.
 }
 
 func TestActualSQLiteFullNeverPublishesAndFencesLaterJobs(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	var pages int
 	if err := ev.DB.DB.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err != nil {
@@ -246,7 +229,7 @@ func TestActualSQLiteFullNeverPublishesAndFencesLaterJobs(t *testing.T) {
 	if _, err := ev.DB.DB.ExecContext(ctx, fmt.Sprintf("PRAGMA max_page_count=%d", pages+1)); err != nil {
 		t.Fatal(err)
 	}
-	_, release, err := ev.PutPinned(ctx, "w", "response_body", []byte(strings.Repeat("x", 1<<20)), true, "unmasked")
+	_, release, err := ev.PutPinned(ctx, "w", "response_body", []byte(strings.Repeat("x", 1<<20)))
 	if err == nil || release != nil || ev.DB.DispatchError() == nil {
 		t.Fatal("actual SQLITE_FULL got a success receipt", err)
 	}
@@ -258,15 +241,15 @@ func TestActualSQLiteFullNeverPublishesAndFencesLaterJobs(t *testing.T) {
 	if err = ev.DB.DB.QueryRowContext(ctx, "SELECT count(*) FROM evidence_objects").Scan(&objects); err != nil || objects != 0 {
 		t.Fatal(objects, err)
 	}
-	if _, _, err = ev.PutPinned(ctx, "w", "response_body", []byte("later"), true, "unmasked"); err == nil {
+	if _, _, err = ev.PutPinned(ctx, "w", "response_body", []byte("later")); err == nil {
 		t.Fatal("storage fence bypassed")
 	}
 }
 
 func TestPendingUniqueQuotaAndMemoryBudgetsAreBounded(t *testing.T) {
-	ev, w, _ := policyStore(t)
+	ev, w := evidenceFixture(t)
 	ctx := context.Background()
-	w.Privacy = map[string]any{"maxBytes": "1048576"}
+	w.Evidence = map[string]any{"maxBytes": "1048576"}
 	if err := ev.DB.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +258,7 @@ func TestPendingUniqueQuotaAndMemoryBudgetsAreBounded(t *testing.T) {
 	releases := make(chan func(), 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, release, err := ev.PutPinned(ctx, "w", "author_note", body, false, "masked")
+			_, release, err := ev.PutPinned(ctx, "w", "author_note", body)
 			if release != nil {
 				releases <- release
 			}
@@ -302,17 +285,17 @@ func TestPendingUniqueQuotaAndMemoryBudgetsAreBounded(t *testing.T) {
 	if pending != 0 {
 		t.Fatal("terminal producer left pending quota", pending)
 	}
-	if _, _, err = ev.PutPinned(ctx, "w", "response_body", make([]byte, contracts.MaxWorkspaceEvidencePublishMemoryBytes+1), true, "unmasked"); err == nil {
+	if _, _, err = ev.PutPinned(ctx, "w", "response_body", make([]byte, contracts.MaxWorkspaceEvidencePublishMemoryBytes+1)); err == nil {
 		t.Fatal("unbounded memory publication admitted")
 	}
 }
 
 func TestStageEightWritesAreCompleteAndNinthIsRejectedWithoutTruncation(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	writes := []StageWrite{}
 	for i := 0; i < contracts.MaxEvidenceStageWrites; i++ {
-		writes = append(writes, StageWrite{Kind: "author_note", Body: []byte(fmt.Sprintf("stage item %d", i)), Mask: "masked"})
+		writes = append(writes, StageWrite{Kind: "author_note", Body: []byte(fmt.Sprintf("stage item %d", i))})
 	}
 	items, release, err := ev.PutStagePinned(ctx, "w", writes, nil)
 	if err != nil || len(items) != contracts.MaxEvidenceStageWrites {
@@ -320,12 +303,12 @@ func TestStageEightWritesAreCompleteAndNinthIsRejectedWithoutTruncation(t *testi
 	}
 	defer release()
 	for i, item := range items {
-		data, _, err := readTest(t, ev, ctx, item.EvidenceID, "w", "reader", false)
+		data, _, err := readTest(t, ev, ctx, item.EvidenceID, "w")
 		if err != nil || string(data) != fmt.Sprintf("stage item %d", i) {
 			t.Fatal("stage silently omitted a write", i, err)
 		}
 	}
-	writes = append(writes, StageWrite{Kind: "author_note", Body: []byte("ninth"), Mask: "masked"})
+	writes = append(writes, StageWrite{Kind: "author_note", Body: []byte("ninth")})
 	if _, release, err := ev.PutStagePinned(ctx, "w", writes, nil); err == nil || release != nil {
 		t.Fatal("oversized stage partially published", err)
 	}
@@ -336,11 +319,11 @@ func TestStageEightWritesAreCompleteAndNinthIsRejectedWithoutTruncation(t *testi
 }
 
 func TestStageBuilderCannotForgeEvidenceOrRetainUnboundedMetadata(t *testing.T) {
-	for _, mode := range []string{"evidence", "evidence_policy", "workspace", "oversized", "cycle", "nan", "invalid-json", "invalid-number", "invalid-map"} {
+	for _, mode := range []string{"evidence", "evidence_capture", "workspace", "oversized", "cycle", "nan", "invalid-json", "invalid-number", "invalid-map"} {
 		t.Run(mode, func(t *testing.T) {
-			ev, _, _ := policyStore(t)
+			ev, _ := evidenceFixture(t)
 			ctx := context.Background()
-			build := func(items []contracts.EvidenceItem, pc *privacy.Context) ([]store.Doc, []store.EventData, error) {
+			build := func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 				kind := mode
 				var value any = map[string]any{"madeBy": "builder"}
 				if mode == "oversized" {
@@ -365,7 +348,7 @@ func TestStageBuilderCannotForgeEvidenceOrRetainUnboundedMetadata(t *testing.T) 
 				}
 				return []store.Doc{{Kind: kind, ID: "forged", Workspace: "w", Value: value}}, nil, nil
 			}
-			if _, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("owned"), Sensitive: true, Mask: "unmasked"}}, build); err == nil || release != nil {
+			if _, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("owned")}}, build); err == nil || release != nil {
 				t.Fatal("unsafe stage builder was published", err)
 			}
 			for _, kind := range []string{"evidence", "flow"} {
@@ -382,26 +365,25 @@ func TestStageBuilderCannotForgeEvidenceOrRetainUnboundedMetadata(t *testing.T) 
 }
 
 func TestPublicationMemoryCountsRetainedInputAndPreparedOutput(t *testing.T) {
-	// Sensitive publication keeps the accepted input alive while the AEAD
-	// output is prepared; neither half may disappear from the same budget.
+	// Publication accounts for retained source and driver copies together.
 	body := make([]byte, contracts.MaxWorkspaceEvidencePublishMemoryBytes/2)
-	if _, err := publicationBudget([]publicationWrite{{StageWrite: StageWrite{Body: body, Sensitive: true}}}); err == nil {
-		t.Fatal("input plus encrypted output exceeded the workspace budget")
+	if _, err := publicationBudget([]publicationWrite{{StageWrite: StageWrite{Body: body}}}); !errors.Is(err, ErrPublicationCapacity) {
+		t.Fatal("input plus prepared output exceeded the workspace budget without a capacity refusal", err)
 	}
 }
 
 func TestPublicationCapacityCountsStagesIndependentlyOfEightWrites(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	writes := make([]StageWrite, contracts.MaxEvidenceStageWrites)
 	for i := range writes {
-		writes[i] = StageWrite{Kind: "author_note", Body: []byte(fmt.Sprintf("capacity-item-%d", i)), Mask: "masked"}
+		writes[i] = StageWrite{Kind: "author_note", Body: []byte(fmt.Sprintf("capacity-item-%d", i))}
 	}
 	unblock := make(chan struct{})
 	var once sync.Once
 	releaseBuilders := func() { once.Do(func() { close(unblock) }) }
 	defer releaseBuilders()
-	build := func([]contracts.EvidenceItem, *privacy.Context) ([]store.Doc, []store.EventData, error) {
+	build := func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		<-unblock
 		return nil, nil, nil
 	}
@@ -436,17 +418,26 @@ func TestPublicationCapacityCountsStagesIndependentlyOfEightWrites(t *testing.T)
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if _, _, err := ev.PutStagePinned(ctx, "w", writes, build); err == nil {
-		t.Fatal("publisher admitted a sixty-fifth active stage")
-	}
+	extra := make(chan error, 1)
+	go func() {
+		_, release, err := ev.PutStagePinned(ctx, "w", writes, build)
+		if release != nil {
+			release()
+		}
+		extra <- err
+	}()
+	waitPublicationCounts(t, ev.publisher, contracts.MaxEvidencePublishJobs, 1)
 	releaseBuilders()
 	for i := 0; i < contracts.MaxEvidencePublishJobs; i++ {
 		if err := <-results; err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := publicationResult(t, extra); err != nil {
+		t.Fatal("bounded waiting stage failed after capacity release", err)
+	}
 	rows, err := ev.DB.List(ctx, "evidence", "w")
-	if err != nil || len(rows) != contracts.MaxEvidencePublishJobs*contracts.MaxEvidenceStageWrites {
+	if err != nil || len(rows) != (contracts.MaxEvidencePublishJobs+1)*contracts.MaxEvidenceStageWrites {
 		t.Fatal("bounded queue lost committed evidence", len(rows), err)
 	}
 }

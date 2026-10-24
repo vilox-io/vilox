@@ -127,7 +127,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 func (p *Provider) ClosePreparationResource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error) {
 	return "isolated-test-closed", nil
 }
-func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.Seq++
@@ -138,13 +138,25 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 	readNodes := func() []contracts.UINode {
 		nodes := []contracts.UINode{}
 		for i, id := range []string{"login", "username", "password", "greeting", "badge", "save"} {
-			nodes = append(nodes, contracts.UINode{NodeID: id, ID: id, Text: texts[id], Package: "dev.vilox.fixture", Bounds: []int64{20, int64(40 + i*60), 300, int64(90 + i*60)}, Sensitive: id == "password", Enabled: true, Clickable: true, Visible: func() *bool { v := true; return &v }(), Children: []contracts.UINode{}})
+			nodes = append(nodes, contracts.UINode{NodeID: id, ID: id, Text: texts[id], Package: "dev.vilox.fixture", Bounds: []int64{20, int64(40 + i*60), 300, int64(90 + i*60)}, Enabled: true, Clickable: true, Visible: func() *bool { v := true; return &v }(), Children: []contracts.UINode{}})
 		}
 		return nodes
 	}
 	// Independent materializations of the isolated fixture state, never device
 	// acceptance or a production fallback for missing native bookends.
 	nodes := readNodes()
+	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"journalInstanceId": d.JournalInstanceID, "controllerBinding": d.ControllerBinding}, "peerTree": readNodes()})
+	if err != nil {
+		return providers.RawObservation{}, err
+	}
+	complete := true
+	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), ProviderInstance: p.state.Instance, Epoch: d.Epoch}, nil
+}
+func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+	facts, err := p.observationFacts(ctx, d)
+	if err != nil {
+		return facts, err
+	}
 	img := image.NewRGBA(image.Rect(0, 0, 360, 640))
 	for y := 0; y < 640; y++ {
 		for x := 0; x < 360; x++ {
@@ -153,12 +165,14 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 	}
 	var b bytes.Buffer
 	png.Encode(&b, img)
-	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"journalInstanceId": d.JournalInstanceID, "controllerBinding": d.ControllerBinding}, "peerTree": readNodes()})
-	if err != nil {
-		return providers.RawObservation{}, err
-	}
-	complete := true
-	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, Screenshot: b.Bytes(), AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), ProviderInstance: p.state.Instance, Epoch: d.Epoch}, nil
+	facts.Screenshot = b.Bytes()
+	return facts, nil
+}
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	facts, err := p.observationFacts(ctx, d)
+	return contracts.NativeCandidate{CaptureSeq: facts.CaptureSeq, Epoch: facts.Epoch, ProviderInstance: facts.ProviderInstance,
+		AppContext: facts.AppContext, Viewport: facts.Viewport, Tree: facts.Tree, TreeStructure: facts.TreeStructure,
+		TreeComplete: true, Source: contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}}, err
 }
 func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
 	if err := contracts.Validate("input:"+c.Operation, c.Params); err != nil {

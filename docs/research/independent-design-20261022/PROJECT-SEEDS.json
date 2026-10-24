@@ -1,0 +1,647 @@
+{
+  "note": "Address inventory only. Inclusion means prior reference, not recommendation, current availability or a verified capability. Select relevant sources independently and discover others. No previous design conclusions are included.",
+  "projects": [
+    {
+      "repository": "0xNatoshi/jev-codex-router",
+      "url": "https://github.com/0xNatoshi/jev-codex-router",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "url": "https://github.com/AirtestProject/Airtest",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "url": "https://github.com/AirtestProject/Poco",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "alipay/SoloPi",
+      "url": "https://github.com/alipay/SoloPi",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "android/android-test",
+      "url": "https://github.com/android/android-test",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "appium/appium-espresso-driver",
+      "url": "https://github.com/appium/appium-espresso-driver",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "appium/appium-ios",
+      "url": "https://github.com/appium/appium-ios",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "url": "https://github.com/appium/appium-mcp",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "appium/appium-remote-debugger",
+      "url": "https://github.com/appium/appium-remote-debugger",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "url": "https://github.com/appium/appium-uiautomator2-server",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "appium/appium-xcuitest-driver",
+      "url": "https://github.com/appium/appium-xcuitest-driver",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "url": "https://github.com/appium/WebDriverAgent",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "autodevice/autodevice-js",
+      "url": "https://github.com/autodevice/autodevice-js",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "autodevice/swiftclicker",
+      "url": "https://github.com/autodevice/swiftclicker",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "babelcloud/android_world_benchmark",
+      "url": "https://github.com/babelcloud/android_world_benchmark",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "babelcloud/gbox",
+      "url": "https://github.com/babelcloud/gbox",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "bazelbuild/apple_support",
+      "url": "https://github.com/bazelbuild/apple_support",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "bazelbuild/buildtools",
+      "url": "https://github.com/bazelbuild/buildtools",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "bluechips-zhao/DITING",
+      "url": "https://github.com/bluechips-zhao/DITING",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "browserbase/stagehand",
+      "url": "https://github.com/browserbase/stagehand",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "bufbuild/protocompile",
+      "url": "https://github.com/bufbuild/protocompile",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "bytedance/Fastbot_Android",
+      "url": "https://github.com/bytedance/Fastbot_Android",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "bytedance/UI-TARS",
+      "url": "https://github.com/bytedance/UI-TARS",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "bytedance/UI-TARS-desktop",
+      "url": "https://github.com/bytedance/UI-TARS-desktop",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "callstack/agent-device",
+      "url": "https://github.com/callstack/agent-device",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "chrisbanes/haze",
+      "url": "https://github.com/chrisbanes/haze",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "url": "https://github.com/codematrixer/hmdriver2",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "danielealbano/android-remote-control-mcp",
+      "url": "https://github.com/danielealbano/android-remote-control-mcp",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "danielpaulus/go-ios",
+      "url": "https://github.com/danielpaulus/go-ios",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "devagrawal09/jev-review",
+      "url": "https://github.com/devagrawal09/jev-review",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "DeviceFarmer/stf",
+      "url": "https://github.com/DeviceFarmer/stf",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "url": "https://github.com/devicelab-dev/maestro-runner",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "Dimezis/BlurView",
+      "url": "https://github.com/Dimezis/BlurView",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "dmtrKovalenko/odiff",
+      "url": "https://github.com/dmtrKovalenko/odiff",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "doronz88/pymobiledevice3",
+      "url": "https://github.com/doronz88/pymobiledevice3",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "droid-ash/finalrun-agent",
+      "url": "https://github.com/droid-ash/finalrun-agent",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "droidrun/mobile-jev",
+      "url": "https://github.com/droidrun/mobile-jev",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "url": "https://github.com/droidrun/mobilerun",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "url": "https://github.com/droidrun/mobilerun-portal",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "ecnusse/Kea2",
+      "url": "https://github.com/ecnusse/Kea2",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "edgecasehuman/droidsight",
+      "url": "https://github.com/edgecasehuman/droidsight",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "elazarl/goproxy",
+      "url": "https://github.com/elazarl/goproxy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "ellipsis-dev/blink",
+      "url": "https://github.com/ellipsis-dev/blink",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "envoyproxy/envoy",
+      "url": "https://github.com/envoyproxy/envoy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "facebook/idb",
+      "url": "https://github.com/facebook/idb",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "firerpa/lamda",
+      "url": "https://github.com/firerpa/lamda",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "FletchMcKee/liquid",
+      "url": "https://github.com/FletchMcKee/liquid",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "fscarmen/sing-box",
+      "url": "https://github.com/fscarmen/sing-box",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "fullstorydev/grpcurl",
+      "url": "https://github.com/fullstorydev/grpcurl",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "gemini-testing/looks-same",
+      "url": "https://github.com/gemini-testing/looks-same",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "Genymobile/scrcpy",
+      "url": "https://github.com/Genymobile/scrcpy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "google-research/android_world",
+      "url": "https://github.com/google-research/android_world",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "google/Accessibility-Test-Framework-for-Android",
+      "url": "https://github.com/google/Accessibility-Test-Framework-for-Android",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "google/artemis",
+      "url": "https://github.com/google/artemis",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "grpc/grpc",
+      "url": "https://github.com/grpc/grpc",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "grpc/proposal",
+      "url": "https://github.com/grpc/proposal",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "heyjunpenn/awesome-jev",
+      "url": "https://github.com/heyjunpenn/awesome-jev",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "honeynet/droidbot",
+      "url": "https://github.com/honeynet/droidbot",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "httptoolkit/mockttp",
+      "url": "https://github.com/httptoolkit/mockttp",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "HuolalaTech/hadice",
+      "url": "https://github.com/HuolalaTech/hadice",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "hypothesisworks/hypothesis",
+      "url": "https://github.com/hypothesisworks/hypothesis",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "url": "https://github.com/IPADS-SAI/MobiAgent",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "itsmostafa/typesafe-mcp",
+      "url": "https://github.com/itsmostafa/typesafe-mcp",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "jerryjliu/docjev",
+      "url": "https://github.com/jerryjliu/docjev",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "jkudish/jev-mcp",
+      "url": "https://github.com/jkudish/jev-mcp",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "kachetong1314/ninja",
+      "url": "https://github.com/kachetong1314/ninja",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "leancodepl/patrol",
+      "url": "https://github.com/leancodepl/patrol",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "url": "https://github.com/leeguooooo/iphone-use",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "lqqyt2423/go-mitmproxy",
+      "url": "https://github.com/lqqyt2423/go-mitmproxy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "lycorp-jp/sim-use",
+      "url": "https://github.com/lycorp-jp/sim-use",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "lynx-family/lynx",
+      "url": "https://github.com/lynx-family/lynx",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "MadeAgents/mobile-use",
+      "url": "https://github.com/MadeAgents/mobile-use",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "mao026/hon-cli",
+      "url": "https://github.com/mao026/hon-cli",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "microsoft/playwright",
+      "url": "https://github.com/microsoft/playwright",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "microsoft/playwright-mcp",
+      "url": "https://github.com/microsoft/playwright-mcp",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "minitap-ai/mobile-use",
+      "url": "https://github.com/minitap-ai/mobile-use",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "mitmproxy/mitmproxy",
+      "url": "https://github.com/mitmproxy/mitmproxy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "url": "https://github.com/mobile-dev-inc/maestro",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "url": "https://github.com/mobile-next/mobile-mcp",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "url": "https://github.com/mobile-next/mobilecli",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "url": "https://github.com/mobile-next/mobilewright",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "modstart-lib/linkandroid",
+      "url": "https://github.com/modstart-lib/linkandroid",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "mrx1203/hmdriver",
+      "url": "https://github.com/mrx1203/hmdriver",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "mwitkow/grpc-proxy",
+      "url": "https://github.com/mwitkow/grpc-proxy",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "nano-muse/nanoMuse",
+      "url": "https://github.com/nano-muse/nanoMuse",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "url": "https://github.com/openatx/uiautomator2",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "openharmony/accessibility",
+      "url": "https://github.com/openharmony/accessibility",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "openharmony/developtools_hdc",
+      "url": "https://github.com/openharmony/developtools_hdc",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "url": "https://github.com/openharmony/testfwk_arkxtest",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "openharmony/window_window_manager",
+      "url": "https://github.com/openharmony/window_window_manager",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "url": "https://github.com/OpenMinis/iCTRL",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "protocolbuffers/protobuf-go",
+      "url": "https://github.com/protocolbuffers/protobuf-go",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "qkal/Canny",
+      "url": "https://github.com/qkal/Canny",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "QuantumNous/new-api",
+      "url": "https://github.com/QuantumNous/new-api",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "reg-viz/reg-suit",
+      "url": "https://github.com/reg-viz/reg-suit",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "router-for-me/CLIProxyAPI",
+      "url": "https://github.com/router-for-me/CLIProxyAPI",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "schemathesis/schemathesis",
+      "url": "https://github.com/schemathesis/schemathesis",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "ShawnPana/phone-harness",
+      "url": "https://github.com/ShawnPana/phone-harness",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "simular-ai/Agent-S",
+      "url": "https://github.com/simular-ai/Agent-S",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "sinyu1012/proxypin-mcp-workbench",
+      "url": "https://github.com/sinyu1012/proxypin-mcp-workbench",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "software-mansion/argent",
+      "url": "https://github.com/software-mansion/argent",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "sudorandom/fauxrpc",
+      "url": "https://github.com/sudorandom/fauxrpc",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "takahirom/arbigent",
+      "url": "https://github.com/takahirom/arbigent",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "Tencent/GAutomator",
+      "url": "https://github.com/Tencent/GAutomator",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "TencentQQGYLab/AppAgent",
+      "url": "https://github.com/TencentQQGYLab/AppAgent",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "tester-army/e2e",
+      "url": "https://github.com/tester-army/e2e",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "TianyuCodings/JevHarness",
+      "url": "https://github.com/TianyuCodings/JevHarness",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "Visual-Regression-Tracker/backend",
+      "url": "https://github.com/Visual-Regression-Tracker/backend",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "Visual-Regression-Tracker/Visual-Regression-Tracker",
+      "url": "https://github.com/Visual-Regression-Tracker/Visual-Regression-Tracker",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "vostride/agent-qa",
+      "url": "https://github.com/vostride/agent-qa",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "url": "https://github.com/web-infra-dev/midscene",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "WecomTeam/wecom-cli",
+      "url": "https://github.com/WecomTeam/wecom-cli",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "Wei-Shaw/sub2api",
+      "url": "https://github.com/Wei-Shaw/sub2api",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "wix-incubator/DetoxSync",
+      "url": "https://github.com/wix-incubator/DetoxSync",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "wix/Detox",
+      "url": "https://github.com/wix/Detox",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "wuyoscar/jev-skill",
+      "url": "https://github.com/wuyoscar/jev-skill",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "X-PLUG/MobileAgent",
+      "url": "https://github.com/X-PLUG/MobileAgent",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "xinwang-nwpu/jev-mobile",
+      "url": "https://github.com/xinwang-nwpu/jev-mobile",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "yetone/magpie",
+      "url": "https://github.com/yetone/magpie",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "zai-org/Open-AutoGLM",
+      "url": "https://github.com/zai-org/Open-AutoGLM",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "zhihu/appium-harmonyos-driver",
+      "url": "https://github.com/zhihu/appium-harmonyos-driver",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "url": "https://github.com/zhongerxin/iPhone-use",
+      "appearedInUserMessages": true
+    },
+    {
+      "repository": "ziguiway/hmnextauto",
+      "url": "https://github.com/ziguiway/hmnextauto",
+      "appearedInUserMessages": false
+    },
+    {
+      "repository": "zyycn/codex-proxy-rs",
+      "url": "https://github.com/zyycn/codex-proxy-rs",
+      "appearedInUserMessages": true
+    }
+  ],
+  "internalOrAmbiguousNames": [
+    {
+      "name": "哥布林 / GoblinX",
+      "note": "Internal or ambiguous reference; no public URL is assumed."
+    },
+    {
+      "name": "bmitmproxy",
+      "note": "Internal or ambiguous reference; no public URL is assumed."
+    },
+    {
+      "name": "Hassan",
+      "note": "Internal or ambiguous reference; no public URL is assumed."
+    },
+    {
+      "name": "gradation_air",
+      "note": "Internal or ambiguous reference; no public URL is assumed."
+    },
+    {
+      "name": "OOPS",
+      "note": "Internal or ambiguous reference; no public URL is assumed."
+    }
+  ]
+}

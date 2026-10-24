@@ -29,7 +29,7 @@ jobs:
             desktop/package-lock.json
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
-      - run: python3 -m unittest discover -s packaging/test -p test_harmony_build_flow.py
+      - run: python3 -m unittest discover -s packaging/test -p 'test_*.py'
       - run: python3 scripts/coverage-matrix.py --check --check-links
       - run: npm ci && npm test
         working-directory: worker

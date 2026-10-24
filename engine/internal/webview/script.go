@@ -26,7 +26,7 @@ try{
  if(!capture.snapshot.complete || capture.nodes.length!==1 || matches.length!==1 || matches[0]!==capture.nodes[0])throw Error("TARGET_CHANGED_OR_AMBIGUOUS");
  const element=matches[0],before=state(element),expected=capture.snapshot.elements[0];
  before.visible=before.visible&&rootVisible(this,config.rootPath);
- if(!before.enabled || before.sensitive || JSON.stringify(before)!==JSON.stringify(expected))throw Error("TARGET_CHANGED_OR_NOT_ACTIONABLE");
+ if(!before.enabled || JSON.stringify(before)!==JSON.stringify(expected))throw Error("TARGET_CHANGED_OR_NOT_ACTIONABLE");
  if(config.operation==="scroll") {
   if(!rendered(element) || !rootRendered(this,config.rootPath))throw Error("TARGET_NOT_RENDERED");
   effected=true;element.scrollIntoView({block:"center",inline:"center",behavior:"instant"});

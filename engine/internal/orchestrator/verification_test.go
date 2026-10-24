@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/worker"
 	"dev.vilox/engine/internal/workersup"
@@ -28,13 +27,12 @@ func verificationFixture(t *testing.T) (*Orchestrator, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	w := contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Evidence: map[string]any{}}
 	// There is deliberately no available native transport or provider. Planning
 	// must describe this selection without taking control or running an attempt.
 	d := contracts.Device{DeviceID: "android", Platform: "android", Kind: "simulator"}
@@ -48,7 +46,7 @@ func verificationFixture(t *testing.T) (*Orchestrator, string) {
 	// This is a collection-protocol fixture, not device acceptance. The real
 	// Supervisor verifies and publishes its immutable snapshot; no attempt can
 	// run, because this fixture contains only an iOS case and an Android target.
-	script := `import fs from 'node:fs';import {createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
+	script := `import fs from 'node:fs';import {createHash} from 'node:crypto';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
@@ -56,10 +54,10 @@ const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 // even though they never execute an author test or native input.
 const assets={};const flowSelectors=[];
 if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'1.0.0',runtimeHash:JSON.parse(fs.readFileSync(fileURLToPath(new URL('./runtime.json',import.meta.url)))).sdkHash,bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
+const data={version:'1.0.0',protocolVersion:'1.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
 	bootstrap := testworker.Write(t, "export const isolatedCollectionProtocol=true;\n", script)
-	o := New(db, authority.New(db, ev, priv, nil), nil, ev, nil, &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}, priv)
+	o := New(db, authority.New(db, ev, nil), nil, ev, nil, &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap})
 	draft, err := o.SaveDraft(ctx, "w", "", "planned test", "case: planned\nsteps: []\n", "flow", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +109,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockFlow, nil))
 			expected := map[string]any{"empty": "No results"}
 			result, err := o.SubmitVerification(ctx, "w", "Verify search empty state", expected, "", "", selection.devices, nil,
-				"Open Search and submit", proposedScopes(), []string{"search.ts"}, []string{".knowledge"}, false, false, false, nil, gateway)
+				"Open Search and submit", proposedScopes(), []string{"search.ts"}, []string{".knowledge"}, false, nil, false, nil, gateway)
 			if err != nil || result["state"] != "draft" || result["run"] != nil || result["plan"] != nil {
 				t.Fatal("device-free request did not remain a reviewable draft", result, err)
 			}
@@ -183,7 +181,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 	} {
 		t.Run(request.name, func(t *testing.T) {
 			for _, devices := range [][]string{nil, {}} {
-				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, nil, "", nil, nil, nil, request.execute, false, false, nil, nil)
+				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, nil, "", nil, nil, nil, request.execute, nil, false, nil, nil)
 				if submitErr == nil || submitErr.Error() != "VERIFICATION_DEVICES_REQUIRED" || result != nil {
 					t.Fatal("missing explicit target was accepted", result, submitErr)
 				}
@@ -191,7 +189,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 		})
 	}
 	for _, devices := range [][]string{{""}, {"android", "android"}} {
-		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, nil, "", nil, nil, nil, false, false, false, nil, nil); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
+		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, nil, "", nil, nil, nil, false, nil, false, nil, nil); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
 			t.Fatal("invalid explicit device selection accepted for draft", devices, err)
 		}
 	}
@@ -215,7 +213,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 		t.Fatal(err)
 	}
 	for _, selection := range []struct{ caseID, definition string }{{caseID, ""}, {"", version.DefinitionHash}} {
-		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, nil, "", nil, nil, nil, false, false, false, nil, nil)
+		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
 		if err != nil || result["state"] != "planned" {
 			t.Fatal("execute=false did not produce a frozen plan", result, err)
 		}
@@ -240,7 +238,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 	}
 	// Execution remains explicit. This all-skipped fixture produces a real
 	// sealed incomplete run, not a fabricated successful device result.
-	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, false, false, nil, nil)
+	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,16 +268,16 @@ func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, false, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
 	if err == nil || err.Error() != "FROZEN_CASE_REQUIRED" {
 		t.Fatal("unfrozen definition planned as regression", err)
 	}
 	definition.WorkspaceID = "foreign"
-	definition.DefinitionHash = workersup.DefinitionIdentity("foreign", definition.SnapshotHash, definition.Runtime, nil)
+	definition.DefinitionHash = workersup.DefinitionIdentity("foreign", definition.SnapshotHash, nil)
 	if err = o.Store.Put(ctx, "definition", definition.DefinitionHash, "foreign", definition); err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, false, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
 	if err == nil || err.Error() != "FORBIDDEN" {
 		t.Fatal("foreign definition planned", err)
 	}
@@ -321,7 +319,7 @@ func TestPlannerContextIsFrozenByTryAndFreezeAndSurvivesDraftRevision(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"})
+	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +388,7 @@ func TestPlannerContextRejectsDamagedDigestBeforeCollect(t *testing.T) {
 	if _, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID)); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
 		t.Fatal("freeze accepted damaged provenance", err)
 	}
-	if _, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
+	if _, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
 		t.Fatal("try accepted damaged provenance", err)
 	}
 	rows, err := o.Store.List(ctx, "definition", "w")
@@ -402,7 +400,7 @@ func TestPlannerContextRejectsDamagedDigestBeforeCollect(t *testing.T) {
 	}
 }
 
-func TestPlanningContextReportPreservesCausalHashesAndMasksBusinessFields(t *testing.T) {
+func TestPlanningContextReportPreservesCausalHashesAndOriginalBusinessFields(t *testing.T) {
 	ctx := context.Background()
 	o, caseID := verificationFixture(t)
 	refs := []ContextDocument{{Path: ".knowledge/search.md", SHA256: workersup.Hash([]byte("Search behavior")), Text: "Search behavior"}}
@@ -424,25 +422,12 @@ func TestPlanningContextReportPreservesCausalHashesAndMasksBusinessFields(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := o.Workspace(ctx, "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key, secret := range map[string]string{"context": digest[:8], "document": refs[0].SHA256[:8], "business": "Search", "path": "search"} {
-		if err = o.Privacy.Keys.Set("secret/"+key, []byte(secret)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w.Policy["secretRefs"] = []any{"keychain:vilox/context", "keychain:vilox/document", "keychain:vilox/business", "keychain:vilox/path"}
-	if err = o.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
-		t.Fatal(err)
-	}
-	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", false, false)
+	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitVerificationRun(t, o, run.RunID)
-	for _, mode := range []string{"sealed", "protected-view"} {
+	for _, mode := range []string{"sealed", "original-view"} {
 		var report map[string]any
 		if mode == "sealed" {
 			_, err = o.Store.Get(ctx, "report", run.RunID, &report)
@@ -459,11 +444,10 @@ func TestPlanningContextReportPreservesCausalHashesAndMasksBusinessFields(t *tes
 		if planning["contextDigest"] != digest || document["sha256"] != refs[0].SHA256 {
 			t.Fatal(mode, "causal context hashes were changed", planning)
 		}
-		for _, business := range []any{planning["expected"], planning["userPath"], document["text"], document["path"]} {
-			encoded, _ := json.Marshal(business)
-			if strings.Contains(string(encoded), "Search") || strings.Contains(string(encoded), "search") || strings.Contains(string(encoded), digest[:8]) {
-				t.Fatal(mode, "business field bypassed masking", business)
-			}
+		expected, _ := json.Marshal(planning["expected"])
+		if !strings.Contains(string(expected), digest[:8]) || planning["userPath"] != "Search then submit" || document["text"] != "Search behavior" || document["path"] != ".knowledge/search.md" {
+			t.Fatal(mode, "original business content changed", planning)
 		}
+
 	}
 }

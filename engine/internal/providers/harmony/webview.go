@@ -83,8 +83,8 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	if err := a.provider.verifyDeviceIdentity(ctx, d); err != nil {
 		return webview.Owner{}, err
 	}
-	observation, err := a.provider.PlatformProvider.Observe(ctx, d)
-	if err != nil || observation.AppContext != app || observation.ProviderInstance != d.ProviderInstance || observation.Epoch != d.Epoch {
+	foreground, err := a.provider.AppContext(ctx, d)
+	if err != nil || foreground != app {
 		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_FOREGROUND_UNCONFIRMED")
 	}
 	raw, err := a.provider.shell(ctx, d, []string{"ps", "-A", "-o", "PID,UID,NAME"})

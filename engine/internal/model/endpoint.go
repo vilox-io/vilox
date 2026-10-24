@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"crypto/tls"
-	"dev.vilox/engine/internal/privacy"
 	"errors"
 	"net"
 	"net/http"
@@ -24,9 +23,6 @@ func loopbackName(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
-	if c.CredentialRef != "" && !privacy.ValidSecretRef(c.CredentialRef) {
-		return nil, false, errors.New("MODEL_CREDENTIAL_REF_INVALID")
-	}
 	u, err := url.Parse(c.Endpoint)
 	if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, false, errors.New("MODEL_ENDPOINT_INVALID")

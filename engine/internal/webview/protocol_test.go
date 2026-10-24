@@ -97,7 +97,7 @@ func TestCDPDiscoveryRefusesOwnerChangeDuringRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer browser.Close()
-	if targets, err := browser.Targets(context.Background()); err == nil || len(targets) > 0 {
+	if targets, err := browser.Targets(context.Background()); err == nil || len(targets.Targets) > 0 {
 		t.Fatalf("read crossed App process generation: %+v %v", targets, err)
 	}
 }

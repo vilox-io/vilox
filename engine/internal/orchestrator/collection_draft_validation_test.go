@@ -48,7 +48,7 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 				var err error
 				switch path {
 				case "try":
-					_, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"})
+					_, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil)
 				case "freeze-flow", "freeze-typescript":
 					collectionID := ""
 					if path == "freeze-typescript" {

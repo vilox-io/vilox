@@ -177,7 +177,12 @@ func (m *Media) frames(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		releaseNative, e := m.Authority.nativeTurn(ctx, d.DeviceID)
+		if e != nil {
+			return
+		}
 		observation, e := provider.Observe(ctx, d)
+		releaseNative()
 		if e != nil {
 			return
 		}

@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"testing"
 	"time"
@@ -25,12 +24,11 @@ func TestWeakerEvidenceCannotSatisfyFrozenObligation(t *testing.T) {
 	if err = s.Put(ctx, "attempt", "a", "w", a); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &Orchestrator{Store: s, Authority: authority.New(s, ev, priv, nil), Privacy: priv, Evidence: ev}
+	o := &Orchestrator{Store: s, Authority: authority.New(s, ev, nil), Evidence: ev}
 	c, err := o.recordCheck(ctx, contracts.Workspace{WorkspaceID: "w"}, a, "target", "network", "route-only", "pass", []string{"flow"}, "")
 	if err != nil || c.Status != "unverified" {
 		t.Fatal(c, err)

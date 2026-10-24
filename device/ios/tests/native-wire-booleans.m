@@ -14,6 +14,7 @@ typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
 enum { UIInterfaceOrientationPortrait = 1, UIInterfaceOrientationLandscapeRight = 4 };
 
 @protocol XCUIElementSnapshot <NSObject>
+@property(nonatomic, readonly, copy) NSArray<id<XCUIElementSnapshot>> *children;
 @property(nonatomic, readonly) CGRect frame;
 @property(nonatomic, readonly, copy) id value;
 @property(nonatomic, readonly, copy) NSString *identifier;
@@ -91,6 +92,7 @@ static NSError *ViloxEventError(NSString *reason) {
 @end
 
 @interface SnapshotFixture : NSObject <XCUIElementSnapshot>
+@property(nonatomic, copy) NSArray<id<XCUIElementSnapshot>> *children;
 @property(nonatomic) CGRect frame;
 @property(nonatomic, copy) id value;
 @property(nonatomic, copy) NSString *identifier;
@@ -104,9 +106,19 @@ static NSError *ViloxEventError(NSString *reason) {
 @property(nonatomic, strong) AXFixture *accessibilityElement;
 @property(nonatomic, copy) NSDictionary *additionalAttributes;
 @property(nonatomic, strong) HitFixture *hit;
+@property(nonatomic) NSUInteger hitPointReads;
+@property(nonatomic) BOOL forbidHitPoint;
+@property(nonatomic) BOOL hideHitPoint;
 @end
 @implementation SnapshotFixture
-- (id)hitPoint:(NSError **)error { (void)error; return self.hit; }
+- (id)hitPoint:(NSError **)error {
+    (void)error; self.hitPointReads++;
+    if (self.forbidHitPoint) [NSException raise:@"ForbiddenHitPoint" format:@"readiness read a hit point"];
+    return self.hit;
+}
+- (BOOL)respondsToSelector:(SEL)selector {
+    return !(self.hideHitPoint && selector == @selector(hitPoint:)) && [super respondsToSelector:selector];
+}
 @end
 
 @interface NativeWireEvents : NSObject
@@ -284,14 +296,45 @@ int main(void) {
         for (NSNumber *hittable in @[@YES, @NO]) {
             hit.hittable = hittable.boolValue;
             NSError *error = nil;
-            NSDictionary *facts = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, &error);
+            NSDictionary *facts = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, &error);
             require(facts != nil && error == nil, @"actual snapshot producer captures both native hit states");
             requireBoolean(facts, @"hittable", hittable.boolValue);
             require((facts[@"hitPoint"] != NSNull.null) == hittable.boolValue, @"clickability remains tied to captured native point");
         }
         snapshot.hit = nil;
-        NSDictionary *withoutHit = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, nil);
+        NSDictionary *withoutHit = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, nil);
         requireBoolean(withoutHit, @"hittable", NO);
+        // Execute the production hierarchy and facts code over many visible
+        // native nodes. Readiness must never even require the hitPoint ABI.
+        SnapshotFixture *readinessRoot = textSnapshot(@"root", NO, NO);
+        readinessRoot.elementType = XCUIElementTypeOther;
+        readinessRoot.accessibilityElement.elementID = 999;
+        readinessRoot.additionalAttributes = @{@"visible": @YES};
+        readinessRoot.hideHitPoint = YES; readinessRoot.forbidHitPoint = YES;
+        NSMutableArray *children = [NSMutableArray new];
+        for (NSUInteger index = 0; index < 50; index++) {
+            SnapshotFixture *child = textSnapshot(@"complete value", NO, YES);
+            child.accessibilityElement.elementID = index + 100;
+            child.additionalAttributes = @{@"visible": @YES};
+            child.hideHitPoint = YES; child.forbidHitPoint = YES;
+            [children addObject:child];
+        }
+        readinessRoot.children = children;
+        NSArray *readyFacts = ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyReadiness,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil);
+        require(readyFacts.count == 51 && readinessRoot.hitPointReads == 0, @"readiness materializes the complete hierarchy with no hit-point calls");
+        for (NSUInteger index = 0; index < children.count; index++) {
+            require(((SnapshotFixture *)children[index]).hitPointReads == 0, @"readiness never faults any child hit-point getter");
+            require(readyFacts[index + 1][@"hittable"] == nil && readyFacts[index + 1][@"hitPoint"] == nil,
+                    @"unknown readiness clickability never becomes known false or a fabricated point");
+            requireBoolean(readyFacts[index + 1], @"visible", YES);
+        }
+        readinessRoot.hideHitPoint = NO;
+        NSError *fullError = nil;
+        require(ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyComplete,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], &fullError) == nil && fullError,
+            @"complete captures still require the actual hit-point read and reject its native failure");
+        require(readinessRoot.hitPointReads == 1, @"the full path still invokes its exact hit-point getter");
         XCUIApplication *app = [XCUIApplication new]; app.frame = CGRectMake(0, 0, 390, 844);
         app.interfaceOrientation = UIInterfaceOrientationPortrait;
         for (NSNumber *state in @[@(XCUIApplicationStateRunningForeground), @(XCUIApplicationStateRunningBackground)]) {

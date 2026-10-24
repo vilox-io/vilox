@@ -5,7 +5,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"fmt"
 	"io"
@@ -20,7 +19,7 @@ import (
 	"time"
 )
 
-// This baseline includes real TCP proxying, encrypted immutable BLOBs,
+// This baseline includes real TCP proxying, original immutable BLOBs,
 // SQLite FULL/fullfsync group commits, and final flow publication. It deliberately
 // measures the product capture path rather than an in-memory transport stub.
 func BenchmarkHTTPProxyCaptureAndPersist(b *testing.B) {
@@ -33,15 +32,14 @@ func BenchmarkHTTPProxyCaptureAndPersist(b *testing.B) {
 				}
 				b.Cleanup(func() { db.Close() })
 				ctx := context.Background()
-				if err := db.Put(ctx, "workspace", "bench", "bench", contracts.Workspace{WorkspaceID: "bench", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+				if err := db.Put(ctx, "workspace", "bench", "bench", contracts.Workspace{WorkspaceID: "bench", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 					b.Fatal(err)
 				}
-				priv := privacy.New(privacy.NewMemoryKeys())
-				events, err := evidence.New(db, priv)
+				events, err := evidence.New(db)
 				if err != nil {
 					b.Fatal(err)
 				}
-				n := New(db, events, priv)
+				n := New(db, events)
 				b.Cleanup(func() { n.Close() })
 				body := bytes.Repeat([]byte{'x'}, size)
 				origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +64,7 @@ func BenchmarkHTTPProxyCaptureAndPersist(b *testing.B) {
 					}
 				}
 				for i := 0; i < preload; i++ {
-					if _, err := events.Put(ctx, "bench", "benchmark_history", body, true, "unmasked"); err != nil {
+					if _, err := events.Put(ctx, "bench", "benchmark_history", body); err != nil {
 						b.Fatal(err)
 					}
 				}

@@ -4,4 +4,5 @@ export interface Bootstrap {
   port: number;
   listenHost: string;
   allowedApps: Array<string>;
+  harmonyUiTestBackend: string;
 }

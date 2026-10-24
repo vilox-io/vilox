@@ -6,14 +6,14 @@
 
 | 来源能力 | 最终归属 | 当前实现 | 处理决定 |
 |---|---|---|---|
-| ViloxWright `test` / Flow / data / fixture | `@vilox/wright`（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 测试作者包；目标复用独立 Device/Network SDK，基础操作不依赖它 |
-| Wright Locator / auto-wait / expect | Go Device actionability + SDK Locator 门面 | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 当前等待分布在 TS/Go；目标统一迁至 Go Device，SDK 不再另有等待 owner；输入仍以 inputId 单次准入 |
-| 原生复合定位、属性和正则 | Engine canonical Selector + Wright AST | `engine/internal/authority/selector.go`, `worker/src/selector.ts` | Go RE2 是唯一匹配器；JS 不解释原生查询；未知事实不变成未找到 |
-| OCR / Screen 文本定位 | Engine 本地 Apple Vision + Wright Screen | `engine/internal/screentext/`, `engine/internal/orchestrator/screentext.go`, `worker/src/screen.ts` | 只读取实际 masked 截图；同帧条件、图像哈希、行框与证据绑定；非 macOS 明确不可用 |
-| 跨页结构数据采集 | Wright collect，输入仍由 Engine 准入 | `worker/src/collect.ts`, `worker/src/index.ts` | 必须证明起止边界、稳定键及连续顺序重叠；限页、冲突或未知操作保留 partial，不能当全量 |
-| Wright Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
-| Wright report / evidence / verdict | Engine sealed report + Desktop view | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
-| 独立 Device SDK / lease / observation / native input | Go Device（Authority + platform Providers） | `engine/internal/authority/`, `engine/internal/providers/` | 独立薄 SDK 尚未拆出；设备权威不下沉到 Worker/SDK，不保留第二份 lease/input journal |
+| 内置测试 API `test` / Flow / data / fixture | 内置测试作者 API（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 随共同底座提供的作者工具链；复用 Go 领域 API，基础操作不依赖 Test |
+| 作者 Locator / auto-wait / expect | Go Device actionability + 作者 Locator 门面 | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 当前等待分布在 TS/Go；目标统一迁至 Go Device，作者客户端不再另有等待 owner；输入仍以 inputId 单次准入 |
+| 原生复合定位、属性和正则 | Engine canonical Selector + 作者 Selector AST | `engine/internal/selector/parse.go`, `engine/internal/selector/resolve.go`, `worker/src/selector.ts` | Go RE2 是唯一匹配器；JS 不解释原生查询；未知事实不变成未找到 |
+| OCR / Screen 文本定位 | Engine 本地 Apple Vision + 作者 Screen 门面 | `engine/internal/screentext/`, `engine/internal/orchestrator/screentext.go`, `worker/src/screen.ts` | 只读取实际 masked 截图；同帧条件、图像哈希、行框与证据绑定；非 macOS 明确不可用 |
+| 跨页结构数据采集 | 作者 collect，输入仍由 Engine 准入 | `worker/src/collect.ts`, `worker/src/index.ts` | 必须证明起止边界、稳定键及连续顺序重叠；限页、冲突或未知操作保留 partial，不能当全量 |
+| 作者 Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
+| 作者 report / evidence / verdict | Engine sealed report + Mac App 视图 | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
+| 独立 Device SDK / lease / observation / native input | Go Device（Authority + platform Providers） | `engine/internal/authority/`, `engine/internal/providers/` | 独立 npm SDK 不列为本版发行要求；CLI/MCP/本机 API 可独立复用，设备权威不下沉到 Worker/客户端，不保留第二份 lease/input journal |
 | Android driver / WebView / wireless | Android Provider + `device/android` | `engine/internal/providers/android/`, `device/android/` | 官方 adb/UiAutomation 适配；无线身份必须重新核对 |
 | iOS XCTest/WDA execution | iOS Provider + `device/ios` | `engine/internal/providers/ios/`, `device/ios/` | 官方 Xcode/devicectl 优先；不依赖独立状态 App 心跳 |
 | Harmony driver / UiTest | Harmony Provider + `device/harmony` | `engine/internal/providers/harmony/`, `device/harmony/` | 官方 UiTest HAP；不复用来源不明 agent.so |
@@ -21,10 +21,10 @@
 
 ## 本轮目标边界与现状差距
 
-- `@vilox/device`、`@vilox/network` 为独立薄公共 SDK；`@vilox/wright` 为可选测试作者层。私有生成客户端不独立发布产品包。当前只有 Wright，两个 SDK、Go 统一等待与独立基础运行域都尚未完成。
-- NetworkSession/端点为主、device route 可选；当前 `network.open` 仍强制 deviceId。共享不可变 Mock 与独立/显式共享运行状态是目标，不能把现有规则哈希当作有状态 Mock 已实现。
-- 完整 Studio 默认一个 Go 运行时；独立 SDK 可 attach 或显式自有子进程，不以 SDK 包数决定服务数量。自动拉起、空闲退出、跨状态库设备/路由 owner 与恢复、browser principal 均需实际实施。
-- Studio/CLI/MCP 不经 Wright；MCP 手工设备/网络权限缺口要正式修正，不通过旧 alias 或任意 RPC 透传兼容。
+- 取消 `@vilox/device`、`@vilox/network`、`@vilox/test` 三个独立 npm SDK 的发行要求。私有生成客户端与测试作者 API/类型/worker 随共同 CLI/runtime 底座提供，保留固化代码和回归能力；基础复用通过 CLI/MCP/本机 API。已改为私有内置 `@vilox/test`，收集/执行直接绑定同一运行时；编辑器类型接入、Go 统一等待与按需组合仍需继续完成。
+- NetworkSession/端点为主、device route 可选；`network.open` 不要求 deviceId，同设备可建多个独立会话，设备路由仍要求明确关联。Run、草稿试跑、验证和探索通过 `networkSessions: {deviceId: sessionId}` 显式选择并冻结借用；不按设备猜选邻近会话。共享不可变规则与 Mock 状态的生命周期仍须分别核对，不能把规则哈希当作有状态 Mock 验收。
+- CLI/runtime 必须提供；Mac App、Runtime 安装器/MCP 配齐匹配底座，同时保留共用 React 的 Web。每用户一个 Engine/store、多个工作区，按需构造领域；Mac/CLI/MCP 共同启动/复用、Web 共同入口、保持运行直到显式 stop（无 LaunchAgent）及独立恢复目录已有本轮源码与定向检查；实际安装物/跨入口最终验收仍须单独留证。保留 Tauri/Rust 文件/字节薄桥，保留回环 Web 适配器并核对浏览器接入边界，不新增第二 UI。
+- Studio/CLI/MCP 都调用 Engine API，不经测试作者层；`vilox mcp` 是持续 MCP 服务的启动方式，不为每个工具调用再 shell 一次 CLI。MCP 已新增无项目设备/App 管理委托，项目设备变更受 mcp.device 限定；网络和完整 UI 控制的曝光仍待继续完善。旧 MCP alias 与任意 CLI RPC 透传已删除。
 
 ## 调研来源到设计决策
 
@@ -35,7 +35,7 @@
 | proxypin-mcp-workbench | 一个工作台内管理流量、API 资产、场景和 MCP | 独立 Mock MCP、全局规则模式 | `desktop/src/features/Network.tsx`, `network.*` |
 | bmitmproxy / Hassan | Flow→Mock 短路径、匹配解释、请求/响应编辑 | 把 addon 生命周期当宿主 authority | `engine/internal/netplane`, Network inspector |
 | Goblin / HTTP2 代理 | 连接归属、HTTP/2 frame、Mock、设备维度和回放证据 | 未验证的全局代理切换 | `netplane.go`, `proxy.go`, `Flow` schema |
-| MobileRun / Mobilewright / mobile-mcp | 前后 observation、Locator 派生、显式 device target、可见任务卡 | 云账号、模型 thought、隐式 current device、永久坐标兜底 | Worker Locator、Desktop device/task views、Engine task scope |
+| MobileRun / Mobilewright / mobile-mcp | 前后 observation、Locator 派生、显式 device target、带类型资源引用的任务卡视图 | 云账号、模型 thought、隐式 current device、永久坐标兜底 | Device Locator、Desktop 资源视图、Test run/verification scope（无统一 Task 状态机） |
 | iCTRL / MobileRun Portal | 控制、诊断、连接 generation 分离；迟到回调不能污染新连接 | 手机额外 pairing/heartbeat 产品入口、global revoke | Authority lifecycle、provider recovery、Desktop diagnostics |
 
 ## 当前验收状态
@@ -43,10 +43,10 @@
 [requirements.json](requirements.json) 是需求、源码映射与状态的权威来源，[IMPLEMENTATION-MATRIX.md](IMPLEMENTATION-MATRIX.md) 由生成器输出。历史验收值保留为历史记录，缺失收据或没有当前源码身份的记录不作为本轮通过证明。
 
 - 生产设备平台只有 Android、iOS、HarmonyOS。内部 test double 位于 `engine/internal/testsupport/device/`，只由 Go 测试引用；产品没有模拟设备启动、文件凭据或模拟环境配置。
-- 原生构建、真机输入与无线、桌面 WKWebView、发行包和最终父级／独立审核分别留证；当前矩阵未登记收据的条目保持待验证。
+- 原生构建、真机输入与无线、Mac 实际交互/文件导入/流式导出、发行包和最终父级／独立审核分别留证；当前矩阵未登记收据的条目保持待验证。
 - DOM / WebView 专用端口和 JSON 请求／响应结构化 patch 已有实现与合同检查。原 Demo 的 Android Hybrid 表单、frame、shadow 有历史候选执行证据，iOS 三个场景有同源 r13 执行证据；这些只覆盖各自记录的候选，当前根树和 Harmony 仍须分别验证。`data.json` 的冻结作者数据读取不作为 HTTP JSON patch 的证据。
 - beforeEach / afterEach、JSON 数据读取及 Agent.check 已有实现；Worker 生命周期检查覆盖已处理的失败、遗漏 await 和未知输入隔离。最终设备与故障场景仍须用同源候选验证，不能以 API 名称或单元测试存在宣告完成。
-- 普通日志和模型外发保留基础密码／Token／Cookie 脱敏；原始流量可供用户查看。本次不扩张为隐私治理平台。
+- 日志、模型支持的证据类型与界面使用原始内容，不经过脱敏、遮罩或本地加密。
 
 原生观察必须声明 `treeStructure`。Android Accessibility 和 iOS XCTest 返回真实
 `hierarchical` 树；Harmony 通过 UiTest 整树快照保留真实窗口及子节点，并按原生
@@ -100,7 +100,7 @@ Engine 第一次准入解析出的 `nodeId`，重复 inputId 查询不重新解�
 `unavailableFields`，不能把 `[masked]` 当原生值做否定匹配。
 
 OCR 是原截图的只读派生，识别完成不刷新捕获时间。发布前仍核对原控制权、设备
-generation、输入状态和隐私版本；真实点击独立执行原有的新鲜度和输入校验。
+generation 和输入状态；真实点击独立执行原有的新鲜度和输入校验。
 当前已有真实 Apple Vision、SQLite 和证据链的本地集成检查，尚不等于三端截图
 与 OCR 点击的当前候选验收。
 最新候选在本机 accurate/revision 3 的官方 API 独立探针仍失败，旧通过记录不能

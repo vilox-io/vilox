@@ -1,0 +1,218 @@
+package runtimecontrol
+
+import (
+	"context"
+	"dev.vilox/engine/internal/payload"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+type Installed struct {
+	Manifest       string `json:"manifest"`
+	Version        string `json:"version"`
+	BuildID        string `json:"buildId"`
+	InstallationID string `json:"installationId"`
+}
+
+// Install publishes one complete versioned runtime outside App and plugin caches.
+// Reusing a build reads its small manifests, never its full payload contents.
+// Installation does not start an Engine or replace any running payload.
+func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
+	lock, err := p.Lock(ctx, "bootstrap", true)
+	if err != nil {
+		return Installed{}, err
+	}
+	defer lock.Close()
+	return p.install(ctx, source, "")
+}
+
+// The caller holds bootstrap throughout selection and launch. Recovery also
+// requires the exact interrupted instance and the independent engine lock.
+func (p Paths) install(ctx context.Context, source, recoveryID string) (Installed, error) {
+	var zero Installed
+	source, err := filepath.Abs(source)
+	if err != nil {
+		return zero, err
+	}
+	if err = localDirectory(source); err != nil {
+		return zero, err
+	}
+	manifest, err := payload.Load(filepath.Join(source, "manifest.json"))
+	if err != nil {
+		return zero, err
+	}
+	var active Installed
+	reuse := false
+	if readErr := p.Read("active", &active); readErr == nil {
+		if active.BuildID == manifest.BuildID && active.Version == manifest.Version {
+			current, err := payload.Load(active.Manifest)
+			if err != nil {
+				return zero, err
+			}
+			expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
+			if active.InstallationID == "" || active.Manifest != expected || current.Version != active.Version || current.BuildID != active.BuildID || current.InstallationID != active.InstallationID {
+				return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+			}
+			reuse = true
+		}
+	} else if !os.IsNotExist(readErr) {
+		return zero, readErr
+	}
+	if reuse && recoveryID == "" {
+		return active, nil
+	}
+	engineLock, err := p.Lock(ctx, "engine", false)
+	if err != nil {
+		if err.Error() == "RUNTIME_IN_USE" {
+			return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
+		}
+		return zero, err
+	}
+	defer engineLock.Close()
+	var instance Instance
+	err = p.Read("instance", &instance)
+	if recoveryID != "" {
+		if err != nil || instance.RuntimeID != recoveryID {
+			return zero, errors.New("RUNTIME_ID_MISMATCH")
+		}
+		if instance.Phase == "stopped" {
+			return zero, errors.New("RUNTIME_RECOVERY_NOT_REQUIRED")
+		}
+	} else if err == nil && instance.Phase != "stopped" {
+		return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
+	} else if err != nil && !os.IsNotExist(err) {
+		return zero, err
+	}
+	if reuse {
+		return active, nil
+	}
+	versions := filepath.Join(p.Root, "versions")
+	if err = os.MkdirAll(versions, 0700); err != nil {
+		return zero, err
+	}
+	staging, err := os.MkdirTemp(versions, ".install-")
+	if err != nil {
+		return zero, err
+	}
+	defer os.RemoveAll(staging)
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return zero, err
+	}
+	defer sourceRoot.Close()
+	for relative, entry := range manifest.Files {
+		if err = ctx.Err(); err != nil {
+			return zero, err
+		}
+		to := filepath.Join(staging, relative)
+		if err = os.MkdirAll(filepath.Dir(to), 0700); err != nil {
+			return zero, err
+		}
+		if err = copyRuntimeFile(sourceRoot, relative, to, entry.Size); err != nil {
+			return zero, err
+		}
+	}
+	manifest.InstallationID = ID("install")
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return zero, err
+	}
+	if err = writeManifest(filepath.Join(staging, "manifest.json"), raw); err != nil {
+		return zero, err
+	}
+	if _, err = payload.Load(filepath.Join(staging, "manifest.json")); err != nil {
+		return zero, err
+	}
+	if err = syncDirectories(staging); err != nil {
+		return zero, err
+	}
+	destination := filepath.Join(versions, manifest.Version+"-"+manifest.InstallationID)
+	if err = os.Rename(staging, destination); err != nil {
+		return zero, err
+	}
+	directory, err := os.Open(versions)
+	if err != nil {
+		return zero, err
+	}
+	if err = errors.Join(directory.Sync(), directory.Close()); err != nil {
+		return zero, err
+	}
+	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
+	return installed, p.Write("active", installed)
+}
+
+func copyRuntimeFile(source *os.Root, relative, destination string, size int64) error {
+	input, err := source.Open(relative)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != size {
+		return errors.New("RUNTIME_COPY_SOURCE_SIZE_OR_TYPE_INVALID")
+	}
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	copied, copyErr := io.Copy(output, io.LimitReader(input, size+1))
+	if copyErr == nil && copied != size {
+		copyErr = errors.New("RUNTIME_COPY_SIZE_CHANGED")
+	}
+	if copyErr == nil {
+		copyErr = output.Sync()
+	}
+	if copyErr == nil {
+		mode := os.FileMode(0400)
+		if info.Mode()&0111 != 0 {
+			mode = 0500
+		}
+		copyErr = output.Chmod(mode)
+	}
+	return errors.Join(copyErr, output.Close())
+}
+
+func writeManifest(path string, raw []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0400)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(raw)
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
+}
+
+func syncDirectories(root string) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		directory, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		return errors.Join(directory.Sync(), directory.Close())
+	})
+}
+
+func localDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("RUNTIME_SOURCE_DIRECTORY_REQUIRED")
+	}
+	return nil
+}

@@ -8,46 +8,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"sync"
 	"testing"
-	"time"
 )
 
-func TestReviewAdmissionIsBoundedAndPeriodicCollectionReleasesExpiredDrafts(t *testing.T) {
+func TestPreviewDoesNotCreatePersistentQualification(t *testing.T) {
 	n := setupNet(t)
 	ctx := context.Background()
-	var group sync.WaitGroup
-	results := make(chan error, maxWorkspaceReviews+8)
-	for i := 0; i < cap(results); i++ {
-		group.Add(1)
-		go func() { defer group.Done(); _, err := n.Review(ctx, "w", "actor", []Rule{}, nil); results <- err }()
-	}
-	group.Wait()
-	close(results)
-	accepted := 0
-	for err := range results {
-		if err == nil {
-			accepted++
-		} else if err.Error() != "NETWORK_REVIEW_BUDGET" {
+	for i := 0; i < 40; i++ {
+		if _, err := n.Review(ctx, "w", "actor", []Rule{}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if accepted != maxWorkspaceReviews {
-		t.Fatal("draft admission raced past bound", accepted)
-	}
 	rows, err := n.DB.List(ctx, "network_review", "w")
-	if err != nil || len(rows) != accepted {
-		t.Fatal(len(rows), err)
-	}
-	if err := n.CollectReviews(ctx, "w", time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = n.DB.List(ctx, "network_review", "w")
 	if err != nil || len(rows) != 0 {
-		t.Fatal("expired draft records retained", len(rows), err)
-	}
-	if _, err := n.Review(ctx, "w", "actor", []Rule{}, nil); err != nil {
-		t.Fatal("expired drafts still consume budget", err)
+		t.Fatal("preview wrote qualification records", len(rows), err)
 	}
 }
 
@@ -109,12 +83,16 @@ func TestRuleReviewReplaysActualMatchingWithoutChangingAnySession(t *testing.T) 
 			t.Fatal("unreported matcher limitation", code)
 		}
 	}
-	rules[1].Body = "caller mutated after review"
+	saved, err := n.SaveRules(ctx, "w", rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules[1].Body = "caller mutated after save"
 	target, err := n.Open(ctx, Session{WorkspaceID: "w", DeviceID: "target", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := n.ApplyReview(ctx, "w", "reviewer", review.ReviewID, []string{target.SessionID}, map[string]string{target.SessionID: target.Generation})
+	result, err := n.ApplyRevision(ctx, "w", saved.Revision, []string{target.SessionID}, map[string]string{target.SessionID: target.Generation})
 	if err != nil || result["state"] != "applied" {
 		t.Fatal(result, err)
 	}
@@ -122,54 +100,5 @@ func TestRuleReviewReplaysActualMatchingWithoutChangingAnySession(t *testing.T) 
 	_, err = n.DB.Get(ctx, "network_session", target.SessionID, &updated)
 	if err != nil || updated.Rules[1].Body != "mocked" {
 		t.Fatal("review snapshot not immutable", updated, err)
-	}
-}
-
-func TestRuleReviewApplyRejectsForeignExpiredTamperedAndStaleTargets(t *testing.T) {
-	for _, mode := range []string{"actor", "workspace", "expiry", "schema", "rules", "generation"} {
-		t.Run(mode, func(t *testing.T) {
-			n := setupNet(t)
-			ctx := context.Background()
-			s := openMock(t, n, "original")
-			r, err := n.Review(ctx, "w", "actor", []Rule{{ID: "replacement", Action: "mock", Status: 200, Body: "replacement"}}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			workspace, actor, generation := "w", "actor", s.Generation
-			var record reviewRecord
-			_, _ = n.DB.Get(ctx, "network_review", r.ReviewID, &record)
-			switch mode {
-			case "actor":
-				actor = "other"
-			case "workspace":
-				workspace = "other"
-			case "expiry":
-				record.Review.ExpiresAt = time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
-			case "schema":
-				record.Review.SchemaHash = "other"
-			case "rules":
-				record.Rules[0].Body = "not reviewed"
-			case "generation":
-				generation = "stale"
-			}
-			if mode == "expiry" || mode == "schema" || mode == "rules" {
-				if err := n.DB.Put(ctx, "network_review", r.ReviewID, "w", record); err != nil {
-					t.Fatal(err)
-				}
-			}
-			result, err := n.ApplyReview(ctx, workspace, actor, r.ReviewID, []string{s.SessionID}, map[string]string{s.SessionID: generation})
-			if mode == "generation" {
-				if err != nil || result["state"] != "partial" {
-					t.Fatal(result, err)
-				}
-			} else if err == nil {
-				t.Fatal("invalid review applied", mode)
-			}
-			var current Session
-			_, _ = n.DB.Get(ctx, "network_session", s.SessionID, &current)
-			if current.Generation != s.Generation || current.Rules[0].Body != "original" {
-				t.Fatal("rejected review mutated target", current)
-			}
-		})
 	}
 }

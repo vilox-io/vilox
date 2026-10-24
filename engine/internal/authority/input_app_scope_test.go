@@ -2,13 +2,11 @@ package authority
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/testsupport/device"
-	"encoding/hex"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -86,12 +84,8 @@ func TestObservedInputUsesItsAuthorizedAppWithoutChangingRequestIdentity(t *test
 			params := map[string]any{"app": inputScopePrimary, "selector": map[string]any{"id": "login"}}
 			original, _ := json.Marshal(params)
 			requestBytes, _ := json.Marshal(map[string]any{"operation": "tap", "params": params, "observationId": observation.ObsID})
-			key, err := a.Privacy.WorkspaceKey("w")
-			if err != nil {
-				t.Fatal(err)
-			}
-			mac := hmac.New(sha256.New, key)
-			mac.Write(requestBytes)
+			requestDigest := digest.Hash(requestBytes)
+			var err error
 			request := map[string]any{"operation": "agent.targetInput", "targetId": "capture-target", "operationKind": "click"}
 			var first contracts.NativeInput
 			if authored {
@@ -110,7 +104,7 @@ func TestObservedInputUsesItsAuthorizedAppWithoutChangingRequestIdentity(t *test
 			if len(p.commands) != 1 || p.commands[0].Params["app"] != inputScopeSecondary || p.commands[0].Observation.AppContext != inputScopeSecondary || p.commands[0].PayloadHash != first.PayloadHash {
 				t.Fatal("native command lost its actual captured App", p.commands)
 			}
-			if first.PayloadHash != hex.EncodeToString(mac.Sum(nil)) {
+			if first.PayloadHash != requestDigest {
 				t.Fatal("App resolution changed the original request hash")
 			}
 			audit, ok := first.Payload.(map[string]any)

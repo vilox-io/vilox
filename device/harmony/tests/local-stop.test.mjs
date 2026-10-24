@@ -15,12 +15,12 @@ const require = createRequire(path.resolve(here, '../../../worker/package.json')
 const { build } = require('esbuild');
 const native = path.resolve(here, '../entry/src/main/ets/native');
 const bundle = await build({
-  stdin: { contents: "export { Journal, JournalReadFailure, JournalReadStage } from './Journal'; export { FenceFile } from './FenceFile'; export { NativeExecutor } from './NativeExecutor'; export { nativeEditable } from './NativeSemantics'; export { visualGuardBounds } from './VisualGuard'; export { abilityLaunchCommand, abilityLaunchCompletion } from './AbilityLaunch'; export { awaitAbilityForeground } from './AbilityForeground';", resolveDir: native, loader: 'ts' },
+  stdin: { contents: "export { Journal, JournalReadFailure, JournalReadStage } from './Journal'; export { FenceFile } from './FenceFile'; export { NativeUiTest } from './NativeUiTest'; export { NativeExecutor } from './NativeExecutor'; export { nativeEditable } from './NativeSemantics'; export { visualGuardBounds } from './VisualGuard'; export { abilityLaunchCommand, abilityLaunchCompletion } from './AbilityLaunch'; export { awaitAbilityForeground } from './AbilityForeground';", resolveDir: native, loader: 'ts' },
   bundle: true, platform: 'node', format: 'esm', write: false,
   loader: { '.ets': 'ts' }, resolveExtensions: ['.ets', '.ts', '.js'],
   plugins: [{ name: 'local-sdk-adapter', setup(builder) {
     builder.onResolve({ filter: /^\.\/NativeUiTest$/ }, args => ({ path: args.path, namespace: 'bridge' }));
-    builder.onLoad({ filter: /.*/, namespace: 'bridge' }, () => ({ contents: 'export class NativeUiTest { constructor() { return { ...globalThis.__viloxLocalDriver, async cleanup() {} }; } } export class NativeComponent {} export class NativeReadAbandoned extends Error {}', loader: 'js' }));
+    builder.onLoad({ filter: /.*/, namespace: 'bridge' }, () => ({ contents: 'export class NativeUiTest { constructor() { return { ...globalThis.__viloxLocalDriver, accessibilityScope() { return "app"; }, async cleanup() {} }; } } export class NativeComponent {} export class NativeReadAbandoned extends Error {}', loader: 'js' }));
     builder.onResolve({ filter: /^(@ohos\.|@kit\.)/ }, args => ({ path: args.path, namespace: 'sdk' }));
     builder.onLoad({ filter: /.*/, namespace: 'sdk' }, args => ({ contents:
       args.path === '@ohos.net.http' ? 'export default {};' :
@@ -133,7 +133,7 @@ test('visual pixel changes or decode failure reject before dispatch and release 
           async release() { released++; },
         }; },
       };
-      const executor = new source.NativeExecutor(journal, [app], 'b'.repeat(32));
+      const executor = new source.NativeExecutor(journal, [app], new source.NativeUiTest('b'.repeat(32)));
       const png = new Uint8Array(24).fill(1).buffer;
       executor.frames.push({ sequence: '1', app, epoch: journal.epoch, rotation: 0, width: 100, height: 200, nodes: [], targets: [], png });
       const input = { ...command(journal), params: { app, x: 20, y: 30, visualGuard: { bounds: [10, 20, 30, 40] } },
@@ -340,7 +340,7 @@ async function executorHarness(options = {}) {
     if (options.onDelegator) options.onDelegator(journal);
     return delegator;
   };
-  const executor = new source.NativeExecutor(journal, [app], 'b'.repeat(32));
+  const executor = new source.NativeExecutor(journal, [app], new source.NativeUiTest('b'.repeat(32)));
   if (background) executor.frames.push({ sequence: '1', app, epoch: input.epoch, rotation: 0, width: 100, height: 200, nodes: [], targets: [] });
   return { ...h, ...source, journal, input, admitted, calls, reads: () => reads,
     execute: () => executor.execute(input, admitted),

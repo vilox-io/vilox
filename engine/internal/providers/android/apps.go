@@ -1,0 +1,118 @@
+package android
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+)
+
+func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
+	apps := []contracts.InstalledApp{}
+	seen := map[string]bool{}
+	// Android's platform package is named "android". Inventory must include
+	// it even though user-app install/launch validation requires dotted IDs.
+	inventoryID := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$`)
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		id := strings.TrimPrefix(strings.TrimSpace(line), "package:")
+		if !strings.HasPrefix(strings.TrimSpace(line), "package:") || !inventoryID.MatchString(id) || seen[id] {
+			return nil, errors.New("ANDROID_APP_INVENTORY_UNCONFIRMED")
+		}
+		seen[id] = true
+		apps = append(apps, contracts.InstalledApp{AppID: id})
+	}
+	sort.Slice(apps, func(i, j int) bool { return apps[i].AppID < apps[j].AppID })
+	return apps, nil
+}
+
+func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppInventory, error) {
+	t, err := p.pinLifecycleTransport(ctx, d)
+	if err != nil {
+		return contracts.AppInventory{}, err
+	}
+	raw, err := t.shell(ctx, []string{"pm", "list", "packages", "--user", "current"})
+	if err != nil {
+		return contracts.AppInventory{}, err
+	}
+	apps, err := parseApps(raw)
+	if err != nil {
+		return contracts.AppInventory{}, err
+	}
+	if err = t.verify(ctx); err != nil {
+		return contracts.AppInventory{}, err
+	}
+	return contracts.AppInventory{DeviceID: d.DeviceID, Apps: apps, Scope: "current-user-installed-packages", Complete: true, Source: "adb-package-manager", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
+}
+
+func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, file string) (string, error) {
+	aapt, err := androidTool("aapt2")
+	if err != nil {
+		return "", err
+	}
+	raw, err := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", file}})
+	if err != nil {
+		return "", err
+	}
+	matches := regexp.MustCompile(`(?m)^package: name='([^']+)'`).FindAllSubmatch(raw, -1)
+	if len(matches) != 1 || !packageID.MatchString(string(matches[0][1])) {
+		return "", errors.New("APK_PACKAGE_IDENTITY_UNCONFIRMED")
+	}
+	id := string(matches[0][1])
+	return id, nil
+}
+
+func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
+	if err := providers.ValidateAppRequest(r); err != nil {
+		return "", providers.RejectApp(err)
+	}
+	t, err := p.pinLifecycleTransport(ctx, d)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	var args []string
+	switch r.Action {
+	case "install":
+		return p.installApp(ctx, d, r, t, commands)
+	case "uninstall":
+		args = []string{"pm", "uninstall", "--user", "current", r.AppID}
+	case "terminate":
+		args = []string{"am", "force-stop", "--user", "current", r.AppID}
+	case "open-url":
+		args = []string{"am", "start", "-W", "--user", "current", "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
+	case "launch":
+		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", "current", r.AppID})
+		if err != nil {
+			return "", providers.RejectApp(err)
+		}
+		component := ""
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, r.AppID+"/") && regexp.MustCompile(`^[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+$`).MatchString(line) {
+				if component != "" {
+					return "", providers.RejectApp(errors.New("ANDROID_LAUNCH_COMPONENT_AMBIGUOUS"))
+				}
+				component = line
+			}
+		}
+		if component == "" {
+			return "", providers.RejectApp(errors.New("ANDROID_APP_NOT_LAUNCHABLE"))
+		}
+		args = []string{"am", "start", "-W", "--user", "current", "-n", component}
+	}
+	raw, err := commands.Run(ctx, appShellCommand(t, args, 30*time.Second))
+	if err != nil {
+		return "", err
+	}
+	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
+		return "", errors.New("ANDROID_APP_TOOL_RECEIPT_UNCONFIRMED")
+	}
+	if err := t.verify(ctx); err != nil {
+		return "", err
+	}
+	return "adb-" + r.Action + ":" + r.AppID + ":" + sha(raw), nil
+}

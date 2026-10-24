@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -12,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,14 +22,18 @@ type observedProvider struct {
 	missing          map[string]bool
 	offline          map[string]bool
 	discoveryErr     bool
+	discoveryCalls   int
+	probeCalls       map[string]int
 	discoveryEntered chan struct{}
 	discoveryRelease chan struct{}
 	entered          chan struct{}
 	release          chan struct{}
+	finished         chan struct{}
 }
 
 func (p *observedProvider) Discover(ctx context.Context) (providers.Discovery, error) {
 	p.mu.Lock()
+	p.discoveryCalls++
 	failed, entered, release := p.discoveryErr, p.discoveryEntered, p.discoveryRelease
 	p.discoveryEntered = nil
 	missing := make(map[string]bool, len(p.missing))
@@ -63,12 +67,19 @@ func (p *observedProvider) Discover(ctx context.Context) (providers.Discovery, e
 }
 func (p *observedProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
 	p.mu.Lock()
-	offline, entered, release := p.offline[d.DeviceID], p.entered, p.release
+	if p.probeCalls == nil {
+		p.probeCalls = map[string]int{}
+	}
+	p.probeCalls[d.DeviceID]++
+	offline, entered, release, finished := p.offline[d.DeviceID], p.entered, p.release, p.finished
 	if entered != nil {
 		p.entered = nil
 	}
 	p.mu.Unlock()
 	if entered != nil {
+		if finished != nil {
+			defer close(finished)
+		}
 		close(entered)
 		select {
 		case <-release:
@@ -81,6 +92,117 @@ func (p *observedProvider) ProbeControl(ctx context.Context, d contracts.Device)
 	}
 	return p.Multi.ProbeControl(ctx, d)
 }
+
+type unusedInventory struct {
+	providers.Provider
+	calls atomic.Int32
+}
+
+func (p *unusedInventory) Discover(context.Context) (providers.Discovery, error) {
+	p.calls.Add(1)
+	return providers.Discovery{}, errors.New("unrelated platform tool unavailable")
+}
+
+func TestMonitorTouchesOnlyCurrentOwnersAndTheirPlatforms(t *testing.T) {
+	a, p, devices := monitoringSetup(t)
+	ctx := context.Background()
+	first, idle := devices[0], devices[1]
+	if _, err := a.Acquire(ctx, "w", first.DeviceID, "desktop", "manual"); err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range []contracts.Device{first, idle} {
+		current, _ := a.Device(ctx, device.DeviceID)
+		current.Presence.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+		current.Control.CheckedAt = current.Presence.CheckedAt
+		if err := a.Store.Put(ctx, "device", current.DeviceID, "", current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idle, _ = a.Device(ctx, idle.DeviceID)
+	unrelated := &unusedInventory{Provider: p}
+	a.providers["ios"] = unrelated
+	p.mu.Lock()
+	p.discoveryCalls, p.probeCalls = 0, map[string]int{}
+	entered := make(chan struct{})
+	p.discoveryEntered = entered
+	p.mu.Unlock()
+	before, _ := a.Store.Seq(ctx)
+	seq, _ := strconv.ParseInt(before, 10, 64)
+	monitorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); a.Monitor(monitorCtx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	bounded, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	waitDeviceFact(t, bounded, a, seq, first.DeviceID, "device.control_changed")
+	select {
+	case <-entered:
+	case <-bounded.Done():
+		t.Fatal("active platform was not refreshed")
+	}
+	cancel()
+	<-done
+	if unrelated.calls.Load() != 0 {
+		t.Fatal("active Android polled an unrelated unavailable platform")
+	}
+	p.mu.Lock()
+	activeCalls, idleCalls := p.probeCalls[first.DeviceID], p.probeCalls[idle.DeviceID]
+	p.mu.Unlock()
+	if activeCalls == 0 || idleCalls != 0 {
+		t.Fatal("control probes escaped current ownership", activeCalls, idleCalls)
+	}
+	after, err := a.Device(ctx, idle.DeviceID)
+	if err != nil || !reflect.DeepEqual(idle, after) {
+		t.Fatal("background inventory rewrote an idle device", after, err)
+	}
+}
+
+func TestLastOwnerReleaseCancelsAndJoinsItsProbe(t *testing.T) {
+	a, p, devices := monitoringSetup(t)
+	ctx := context.Background()
+	hold, err := a.Acquire(ctx, "w", devices[0].DeviceID, "desktop", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _ := a.Device(ctx, hold.DeviceID)
+	device.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	if err := a.Store.Put(ctx, "device", device.DeviceID, "", device); err != nil {
+		t.Fatal(err)
+	}
+	entered, finished := make(chan struct{}), make(chan struct{})
+	p.mu.Lock()
+	p.entered, p.release, p.finished = entered, make(chan struct{}), finished
+	p.mu.Unlock()
+	monitorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); a.Monitor(monitorCtx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("probe did not start")
+	}
+	if err := a.Release(ctx, "w", hold.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("last owner release left its probe alive")
+	}
+}
+
+func TestFactRefreshUsesMeasuredFreshness(t *testing.T) {
+	now := time.Now()
+	if got := factRefreshAt(now.Format(time.RFC3339Nano), now); !got.Equal(now.Add(monitorRefreshInterval)) {
+		t.Fatal(got)
+	}
+	for _, value := range []string{"", "invalid", now.Add(time.Minute).Format(time.RFC3339Nano)} {
+		if got := factRefreshAt(value, now); !got.Equal(now) {
+			t.Fatal("unconfirmed fact was treated as fresh", got)
+		}
+	}
+}
 func monitoringSetup(t *testing.T) (*Authority, *observedProvider, []contracts.Device) {
 	t.Helper()
 	ctx := context.Background()
@@ -89,8 +211,7 @@ func monitoringSetup(t *testing.T) (*Authority, *observedProvider, []contracts.D
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,9 +221,9 @@ func monitoringSetup(t *testing.T) (*Authority, *observedProvider, []contracts.D
 	}
 	t.Cleanup(p.Close)
 	observed := &observedProvider{Multi: p, missing: map[string]bool{}, offline: map[string]bool{}}
-	a := New(s, ev, priv, []providers.Provider{observed})
+	a := New(s, ev, []providers.Provider{observed})
 	for _, id := range []string{"w", "other"} {
-		if err = s.Put(ctx, "workspace", id, id, contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+		if err = s.Put(ctx, "workspace", id, id, contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -216,7 +337,7 @@ func TestLateHealthResponseCannotReviveReplacementRuntime(t *testing.T) {
 	p.release = release
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before) }()
+	go func() { done <- a.probeControl(ctx, before, false) }()
 	<-entered
 	current, _ := a.Device(ctx, before.DeviceID)
 	current.ProviderInstance = "replacement"
@@ -299,6 +420,14 @@ func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			neighborHold, err := a.Acquire(ctx, "w", neighbor.DeviceID, "neighbor-desktop", "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			neighbor, _ = a.Device(ctx, neighbor.DeviceID)
+			if neighbor.HoldID != neighborHold.HoldID {
+				t.Fatal("neighbor is not an active independent owner")
+			}
 			if err := p.Devices[first.DeviceID].SetInputFault("monitor-unknown", "disconnect"); err != nil {
 				t.Fatal(err)
 			}
@@ -314,6 +443,7 @@ func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
 			beforeHold, _ := a.Hold(ctx, hold.HoldID, "w")
 			beforeInputs, _ := a.Inputs(ctx, hold.OwnerID)
 			neighbor.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+			neighbor.Presence.CheckedAt = neighbor.Control.CheckedAt
 			if err := a.Store.Put(ctx, "device", neighbor.DeviceID, "", neighbor); err != nil {
 				t.Fatal(err)
 			}
@@ -358,11 +488,19 @@ func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
 					t.Fatal("slow inventory never started")
 				}
 			}
-			for range 2 {
+			for check := range 2 {
 				seq = waitDeviceFact(t, bounded, a, seq, neighbor.DeviceID, "device.control_changed")
 				current, err := a.Device(ctx, neighbor.DeviceID)
 				if err != nil || RequireControl(current) != nil || current.HoldID != neighbor.HoldID || current.Fenced != neighbor.Fenced {
 					t.Fatal("independent neighbor control was not refreshed", current, err)
+				}
+				if check == 0 {
+					// A new stale fact wakes an independent active owner without
+					// waiting for the ordinary ten-second refresh boundary.
+					current.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+					if err := a.Store.Put(ctx, "device", current.DeviceID, "", current); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			cancel()
@@ -390,7 +528,7 @@ func TestControlProbeFollowsConnectionWithoutRewritingTaskOrUnknownInput(t *test
 	p.entered, p.release = entered, release
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before) }()
+	go func() { done <- a.probeControl(ctx, before, false) }()
 	<-entered
 	current, _ := a.Device(ctx, before.DeviceID)
 	current.HoldID, current.ActiveInputID, current.Fenced = "new-owner", "uncertain-input", true
@@ -422,7 +560,7 @@ func TestLateFailedControlProbeCannotEraseValidatedNativeObservation(t *testing.
 	p.offline[before.DeviceID] = true
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before) }()
+	go func() { done <- a.probeControl(ctx, before, false) }()
 	<-entered
 	if _, err := a.Observe(ctx, "w", hold.HoldID); err != nil {
 		t.Fatal(err)

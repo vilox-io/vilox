@@ -5,12 +5,11 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"gopkg.in/yaml.v3"
 	"io"
 	"math"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const maxIterationChanges = 8192

@@ -18,8 +18,7 @@ import (
 
 func liveAgentAttempt(t *testing.T) (*Orchestrator, contracts.Workspace, contracts.Attempt) {
 	t.Helper()
-	o, _, w := boundaryOrchestrator(t)
-	w.Policy["modelEgress"] = "local-only"
+	o, w := boundaryOrchestrator(t)
 	ctx := context.Background()
 	if err := o.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
@@ -29,7 +28,7 @@ func liveAgentAttempt(t *testing.T) (*Orchestrator, contracts.Workspace, contrac
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 	if _, err = o.Authority.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +53,7 @@ func liveAgentAttempt(t *testing.T) (*Orchestrator, contracts.Workspace, contrac
 			t.Fatal(err)
 		}
 	}
-	o.Model = model.New(o.Store, o.Privacy, o.Evidence)
+	o.Model = model.New(o.Store, o.Evidence)
 	return o, w, a
 }
 
@@ -68,8 +67,6 @@ func configureAgentModel(t *testing.T, o *Orchestrator, role, endpoint string) {
 
 func TestAgentCheckUsesReviewerEvidenceAndCannotCertifyDeterministicSuccess(t *testing.T) {
 	o, workspace, attempt := liveAgentAttempt(t)
-	_ = o.Privacy.Keys.Set("secret/enum-password", []byte("pass"))
-	workspace.Policy["secretRefs"] = []string{"keychain:vilox/enum-password"}
 	if err := o.Store.Put(context.Background(), "workspace", "w", "w", workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +107,7 @@ func TestAgentCheckUsesReviewerEvidenceAndCannotCertifyDeterministicSuccess(t *t
 		t.Fatal(check, err)
 	}
 	if err := contracts.Validate("CheckResult", check); err != nil {
-		t.Fatal("model control enum changed under business-data redaction", err)
+		t.Fatal("model result violated the typed check contract", err)
 	}
 	if _, err := o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
 		t.Fatal(err)
@@ -118,53 +115,6 @@ func TestAgentCheckUsesReviewerEvidenceAndCannotCertifyDeterministicSuccess(t *t
 	attempt.Lifecycle = "completed"
 	if verdict := Verdict(attempt); verdict.Headline == "pass" {
 		t.Fatal("model check became deterministic success", verdict)
-	}
-}
-
-func TestWatchWithholdsEarlierFramesWhenSensitivePolicyChangesWhileWaiting(t *testing.T) {
-	o, _, attempt := liveAgentAttempt(t)
-	responseSent := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"value\":\"later-secret-991\",\"publicExplanation\":\"fixture\",\"evidenceRefs\":[]}"}}]}`)
-		responseSent <- struct{}{}
-	}))
-	defer server.Close()
-	configureAgentModel(t, o, "planner", server.URL)
-	type outcome struct {
-		value any
-		err   error
-	}
-	done := make(chan outcome, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	go func() {
-		value, err := o.agentWatch(ctx, "w", attempt, map[string]any{"instruction": "read fixture", "schema": map[string]any{"type": "string"}, "durationMs": 2000, "intervalMs": 10000})
-		done <- outcome{value, err}
-	}()
-	select {
-	case <-responseSent:
-	case <-ctx.Done():
-		t.Fatal("watch did not reach its model request")
-	}
-	// The first result has returned from inference; the long sampling interval
-	// leaves an explicit window for a policy update before watch returns.
-	time.Sleep(80 * time.Millisecond)
-	_ = o.Privacy.Keys.Set("secret/new-field", []byte("later-secret-991"))
-	w, err := o.Workspace(ctx, "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Policy["secretRefs"] = []string{"keychain:vilox/new-field"}
-	if err := o.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case result := <-done:
-		if result.err == nil || result.value != nil {
-			t.Fatal("old captured content escaped a changed privacy boundary", result)
-		}
-	case <-ctx.Done():
-		t.Fatal("watch did not finish within its own budget")
 	}
 }
 

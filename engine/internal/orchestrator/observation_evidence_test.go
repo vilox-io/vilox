@@ -37,7 +37,7 @@ func TestAttemptObservationEvidenceSurvivesFailedNativeAction(t *testing.T) {
 				t.Fatalf("%s discarded its source tree/screenshot: %v", operation, attempt.EvidenceRefs)
 			}
 			for _, ref := range attempt.EvidenceRefs {
-				if _, _, err := evidenceRead(t, o.Evidence, ctx, ref, "w", "viewer", false); err != nil {
+				if _, _, err := evidenceRead(t, o.Evidence, ctx, ref, "w"); err != nil {
 					t.Fatalf("linked observation evidence cannot be read: %v", err)
 				}
 			}

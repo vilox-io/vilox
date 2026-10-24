@@ -103,13 +103,11 @@ func (o *Orchestrator) inputVisualTarget(ctx context.Context, principal authz.Pr
 }
 
 func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a contracts.Attempt, source contracts.Observation, result contracts.VisualTargetResult) (contracts.VisualTargetResult, error) {
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return contracts.VisualTargetResult{}, err
 	}
-	if source.PrivacyFingerprint != pc.Fingerprint() {
-		return contracts.VisualTargetResult{}, errors.New("OBSERVATION_PRIVACY_CHANGED")
-	}
+
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return contracts.VisualTargetResult{}, err
 	}
@@ -140,13 +138,11 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 	if strings.TrimSpace(description) == "" {
 		return empty, contracts.Observation{}, errors.New("VISUAL_DESCRIPTION_REQUIRED")
 	}
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return empty, contracts.Observation{}, err
 	}
-	if containsSecretMarker(description) || pc.RedactText(description) != description {
-		return empty, contracts.Observation{}, errors.New("VISUAL_DESCRIPTION_SENSITIVE")
-	}
+
 	source, err := o.agentObservation(ctx, workspace, a)
 	if err != nil {
 		return empty, source, err
@@ -235,7 +231,7 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return empty, source, err
 	}
-	if err := o.checkPrivacyRevision(ctx, guard); err != nil {
+	if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return empty, source, err
 	}
 	return contracts.VisualTargetResult{Description: description, Precision: precision, ObservationID: source.ObsID, CaptureSeq: source.CaptureSeq,
@@ -266,14 +262,11 @@ func (o *Orchestrator) verifyVisualRegion(ctx context.Context, workspace string,
 	if !visualRegionEqual(before, after, bounds) {
 		return errors.New("VISUAL_TARGET_PIXELS_CHANGED")
 	}
-	if err := o.verifyObservationPrivacy(ctx, workspace, source, current); err != nil {
-		return err
-	}
 	return o.Authority.CurrentObservation(ctx, workspace, a.HoldID, current)
 }
 
 func (o *Orchestrator) visualImage(ctx context.Context, workspace, owner string, source contracts.Observation) (image.Image, contracts.EvidenceItem, func(), error) {
-	data, item, release, err := o.Evidence.ReadOwned(ctx, source.ScreenshotRef, workspace, owner, false)
+	data, item, release, err := o.Evidence.ReadOwned(ctx, source.ScreenshotRef, workspace)
 	if err != nil {
 		return nil, item, func() {}, err
 	}
@@ -281,7 +274,7 @@ func (o *Orchestrator) visualImage(ctx context.Context, workspace, owner string,
 		release()
 		return nil, item, func() {}, errors.New(code)
 	}
-	if item.Kind != "screenshot" || item.Mask != "masked" || item.Sensitive || item.Truncated {
+	if item.Kind != "screenshot" || item.Truncated {
 		return fail("VISUAL_SOURCE_UNVERIFIED")
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))

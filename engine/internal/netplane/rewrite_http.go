@@ -75,7 +75,7 @@ func (s *rewriteScope) encodeUnary(raw []byte, encoding string) ([]byte, error) 
 	buffer.data = append(buffer.data, payload...)
 	return buffer.Bytes(), nil
 }
-func (s *rewriteScope) patch(ctx context.Context, rule Rule, raw []byte, contentEncoding, grpcEncoding string) ([]byte, error) {
+func (s *rewriteScope) patch(ctx context.Context, rule Rule, compiled *compiledRule, raw []byte, contentEncoding, grpcEncoding string) ([]byte, error) {
 	body, err := s.decode(ctx, raw, contentEncoding)
 	if err != nil {
 		return nil, err
@@ -90,9 +90,6 @@ func (s *rewriteScope) patch(ctx context.Context, rule Rule, raw []byte, content
 		}
 	}
 	scratch := len(body)*32 + 4096
-	for _, value := range rule.SchemaSources {
-		scratch += len(value) * 8
-	}
 	for _, patch := range rule.Patches {
 		scratch += len(patch.Value) * 8
 	}
@@ -101,11 +98,10 @@ func (s *rewriteScope) patch(ctx context.Context, rule Rule, raw []byte, content
 		return nil, err
 	}
 	defer release()
-	schemas, err := CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
-	if err != nil {
-		return nil, err
+	if compiled == nil || compiled.schemas == nil {
+		return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
 	}
-	message, err := schemas.patchMessage(rule.MessageType, body, rule.Patches)
+	message, err := compiled.schemas.patchMessage(rule.MessageType, body, rule.Patches)
 	if err != nil {
 		return nil, err
 	}

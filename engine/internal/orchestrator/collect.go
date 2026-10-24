@@ -13,7 +13,6 @@ type WorkspaceSnapshot struct {
 	Apps           map[string]string   `json:"apps"`
 	AllowedApps    map[string][]string `json:"allowedApps"`
 	BackendOrigins []string            `json:"backendOrigins"`
-	SecretRefs     []any               `json:"secretRefs"`
 }
 
 func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any, flow string, inputs map[string]string) (workersup.Definition, error) {
@@ -32,7 +31,6 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 		copyConfig[k] = v
 	}
 	snapshot := WorkspaceSnapshot{Apps: w.Apps, AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins}
-	snapshot.SecretRefs, _ = w.Policy["secretRefs"].([]any)
 	copyConfig["workspaceSnapshot"] = snapshot
 	baselines, e := o.Store.List(ctx, "baseline", workspace)
 	if e != nil {
@@ -48,9 +46,6 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 		frozenBaselines[name] = baseline
 	}
 	copyConfig["frozenBaselines"] = frozenBaselines
-	if copyConfig["secrets"] == nil {
-		copyConfig["secrets"] = w.Policy["secrets"]
-	}
 	d, e := o.Workers.Collect(ctx, workspace, w.Root, entries, copyConfig, flow, inputs)
 	if e != nil {
 		return d, e
@@ -96,20 +91,5 @@ func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt,
 	w.Apps = snapshot.Apps
 	w.AllowedApps = snapshot.AllowedApps
 	w.BackendOrigins = snapshot.BackendOrigins
-	currentRefs, _ := w.Policy["secretRefs"].([]any)
-	allowed := []any{}
-	for _, frozen := range snapshot.SecretRefs {
-		for _, current := range currentRefs {
-			if frozen == current {
-				allowed = append(allowed, frozen)
-			}
-		}
-	}
-	policy := map[string]any{}
-	for k, v := range w.Policy {
-		policy[k] = v
-	}
-	policy["secretRefs"] = allowed
-	w.Policy = policy
 	return w, nil
 }

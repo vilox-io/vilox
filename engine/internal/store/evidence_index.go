@@ -70,15 +70,16 @@ func changesEvidence(docs []Doc) bool {
 }
 
 const evidenceIndexSchema = `
-CREATE TABLE evidence_index(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL CHECK(typeof(size)='integer' AND size>=0),sensitive INTEGER NOT NULL,created_ns INTEGER,expires_ns INTEGER,FOREIGN KEY(hash,size) REFERENCES evidence_objects(hash,size));
+CREATE TABLE evidence_index(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL CHECK(typeof(size)='integer' AND size>=0),created_ns INTEGER,expires_ns INTEGER,FOREIGN KEY(hash,size) REFERENCES evidence_objects(hash,size));
 CREATE INDEX evidence_expiry ON evidence_index(workspace,expires_ns,id);
-CREATE INDEX evidence_sensitive_age ON evidence_index(workspace,sensitive,created_ns,id);
+CREATE INDEX evidence_created_age ON evidence_index(workspace,created_ns,id);
 CREATE INDEX evidence_hash ON evidence_index(hash);
 CREATE INDEX evidence_unconfirmed ON evidence_index(workspace) WHERE created_ns IS NULL OR expires_ns IS NULL;
 CREATE TABLE evidence_object_refs(hash TEXT PRIMARY KEY,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0));
 CREATE TABLE evidence_workspace_objects(workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0),PRIMARY KEY(workspace,hash));
 CREATE TABLE evidence_workspace_usage(workspace TEXT PRIMARY KEY,bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=0));
 CREATE TABLE IF NOT EXISTS evidence_reference_revision(workspace TEXT PRIMARY KEY,revision INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS docs_observation_hold ON docs(workspace,json_extract(body,'$.origin.holdId'),id) WHERE kind='observation';
 CREATE TRIGGER evidence_index_insert AFTER INSERT ON evidence_index BEGIN
  SELECT CASE WHEN EXISTS(SELECT 1 FROM evidence_object_refs WHERE hash=NEW.hash AND size!=NEW.size) THEN RAISE(ABORT,'EVIDENCE_OBJECT_SIZE_CONFLICT') END;
  INSERT INTO evidence_workspace_usage(workspace,bytes) VALUES(NEW.workspace,CASE WHEN EXISTS(SELECT 1 FROM evidence_workspace_objects WHERE workspace=NEW.workspace AND hash=NEW.hash) THEN 0 ELSE NEW.size END) ON CONFLICT(workspace) DO UPDATE SET bytes=bytes+excluded.bytes;
@@ -93,13 +94,13 @@ CREATE TRIGGER evidence_index_delete AFTER DELETE ON evidence_index BEGIN
  UPDATE evidence_object_refs SET refs=refs-1 WHERE hash=OLD.hash;
 END;
 CREATE TRIGGER IF NOT EXISTS evidence_doc_delete AFTER DELETE ON docs WHEN OLD.kind='evidence' BEGIN DELETE FROM evidence_index WHERE id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot') AND OLD.workspace!='' BEGIN
+CREATE TRIGGER evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;`
 
@@ -112,7 +113,8 @@ func (s *Store) rebuildEvidenceIndex(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS evidence_index; DROP TABLE IF EXISTS evidence_object_refs; DROP TABLE IF EXISTS evidence_workspace_objects; DROP TABLE IF EXISTS evidence_workspace_usage;`+evidenceIndexSchema); err != nil {
+	if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS evidence_index; DROP TABLE IF EXISTS evidence_object_refs; DROP TABLE IF EXISTS evidence_workspace_objects; DROP TABLE IF EXISTS evidence_workspace_usage;
+DROP TRIGGER IF EXISTS evidence_references_insert; DROP TRIGGER IF EXISTS evidence_references_update; DROP TRIGGER IF EXISTS evidence_references_delete;`+evidenceIndexSchema); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT id,workspace,body FROM docs WHERE kind='evidence'")
@@ -185,7 +187,7 @@ func writeEvidenceIndex(ctx context.Context, tx *sql.Tx, id, workspace string, r
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO evidence_index(id,workspace,hash,size,sensitive,created_ns,expires_ns) VALUES(?,?,?,?,?,?,?)", id, workspace, item.Hash, size, item.Sensitive, created, expires)
+	_, err = tx.ExecContext(ctx, "INSERT INTO evidence_index(id,workspace,hash,size,created_ns,expires_ns) VALUES(?,?,?,?,?,?)", id, workspace, item.Hash, size, created, expires)
 	return err
 }
 
@@ -289,7 +291,7 @@ func (s *Store) EvidenceCandidates(ctx context.Context, workspace string, now ti
 	column, predicate, index := "expires_ns", "i.expires_ns<=?", "evidence_expiry"
 	args := []any{workspace, now.UnixNano()}
 	if quota {
-		column, predicate, index = "created_ns", "i.sensitive=1", "evidence_sensitive_age"
+		column, predicate, index = "created_ns", "1=1", "evidence_created_age"
 		args = []any{workspace}
 	}
 	query := "SELECT d.body,d.revision,i." + column + " FROM evidence_index i INDEXED BY " + index + " JOIN docs d ON d.kind='evidence' AND d.id=i.id WHERE i.workspace=? AND " + predicate

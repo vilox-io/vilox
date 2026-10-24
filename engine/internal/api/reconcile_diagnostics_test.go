@@ -17,6 +17,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
+	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -37,7 +38,7 @@ type reconcileDiagnosticProvider struct {
 	journalEntered, journalRelease chan struct{}
 }
 
-func (p *reconcileDiagnosticProvider) Reattach(ctx context.Context, d contracts.Device, _ map[string]any) (contracts.Device, error) {
+func (p *reconcileDiagnosticProvider) Reattach(ctx context.Context, d contracts.Device, _ contracts.PreparationRecord) (contracts.Device, error) {
 	if p.reattaches.Add(1) == 1 && p.attachEntered != nil {
 		close(p.attachEntered)
 		select {
@@ -177,12 +178,13 @@ func reconcileRPCFixture(t *testing.T) (*Server, string, *reconcileDiagnosticPro
 	}
 	t.Cleanup(func() { base.Close() })
 	provider := &reconcileDiagnosticProvider{Provider: base}
-	ev, err := evidence.New(s.Store, s.Privacy)
+	ev, err := evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Authority = authority.New(s.Store, ev, s.Privacy, []providers.Provider{provider})
-	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, nil, s.Privacy)
+	s.Authority = authority.New(s.Store, ev, []providers.Provider{provider})
+	s.Net = netplane.New(s.Store, ev)
+	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, s.Net, nil)
 	ctx := context.Background()
 	if err = s.Store.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}}); err != nil {
 		t.Fatal(err)
@@ -304,9 +306,10 @@ func TestReconcileRPCConsumesOriginalRunHoldAfterCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, response := recoveryRPCResponse(t, startRecoveryRPC(t, s, token, "input.reconcile", d.DeviceID))
-	// Cancellation notifies the source before the single explicit recovery
-	// fence. Journal reconciliation must still retain an unretired producer.
-	if status != 200 || response.Error.Code != "INPUT_RECONCILE_JOURNAL_FAILED" || provider.reattaches.Load() != 1 || provider.fences.Load() != 1 || provider.queries.Load() != 2 || provider.inputs.Load() != 0 {
+	// Cancellation notifies the source before native recovery. The finalizer
+	// may fence it again while its execution resource remains open; neither
+	// that cleanup attempt nor a terminal journal can release this producer.
+	if status != 200 || response.Error.Code != "INPUT_RECONCILE_JOURNAL_FAILED" || provider.reattaches.Load() != 1 || provider.fences.Load() < 1 || provider.queries.Load() < 2 || provider.inputs.Load() != 0 {
 		t.Fatal("same original run holder did not pass through explicit recovery stages", status, response.Error)
 	}
 	current, err := s.Authority.Device(ctx, d.DeviceID)

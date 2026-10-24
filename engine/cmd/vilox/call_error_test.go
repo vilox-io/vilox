@@ -69,8 +69,8 @@ func TestCLIErrorJSONRetainsRealMutationFailureAndExactRequestStatusLocator(t *t
 
 func TestMCPToolErrorRetainsRealAPIDataAndMutationReference(t *testing.T) {
 	root, secret := testMCPHost(t)
-	script := mcpTool(1, "workspace_select", map[string]any{"workspaceId": "one"}) +
-		mcpTool(2, "verification_submit", map[string]any{"params": map[string]any{"goal": "plan a test", "execute": false}})
+	script := mcpTool(1, "vilox_workspace_select", map[string]any{"workspaceId": "one"}) +
+		mcpTool(2, "vilox_verification_submit", map[string]any{"params": map[string]any{"goal": "plan a test", "execute": false}})
 	replies, _, output := mcpReplies(t, script, "", func() (*client.Client, error) { return root, nil })
 	result, ok := replies[2]["result"].(map[string]any)
 	if !ok || result["isError"] != true {

@@ -10,11 +10,8 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
-	"dev.vilox/engine/internal/store"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
@@ -32,12 +29,97 @@ import (
 type boundKey struct{}
 type boundConn struct {
 	net.Conn
-	binding  *runtimeBinding
-	active   atomic.Int64
-	upgraded atomic.Bool
-	mu       sync.Mutex
-	h2       net.Conn
-	writeMu  sync.Mutex
+	owner           *Netplane
+	listener        *listener
+	binding         *runtimeBinding
+	active          atomic.Int64
+	upgraded        atomic.Bool
+	mu              sync.Mutex
+	draining        bool
+	drainContext    context.Context
+	idle            chan struct{}
+	idleClosed      bool
+	transportActive bool
+	h2              *http.Server
+	h2Done          chan struct{}
+	h2Shutdown      sync.Once
+	writeMu         sync.Mutex
+	closeOnce       sync.Once
+	closeErr        error
+}
+
+// A CONNECT producer owns its tunnel until Serve returns, but only requests
+// and streams count as business work. Seal admission before observing idle so
+// a keepalive request cannot enter the old binding after the drain decision.
+func (c *boundConn) enterRequest() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.draining {
+		return false
+	}
+	c.active.Add(1)
+	c.updateIdle()
+	return true
+}
+
+func (c *boundConn) leaveRequest() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.active.Add(-1)
+	c.updateIdle()
+}
+
+// HTTP/1 StateIdle follows finishRequest's final flush; HTTP/2 uses it when
+// streams retire. H2's separate ServeConn receipt below also covers final
+// buffered END_STREAM/trailers, which may follow the handler's return.
+func (c *boundConn) connectionState(state http.ConnState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.transportActive = state == http.StateActive
+	c.updateIdle()
+}
+func (c *boundConn) updateIdle() {
+	if c.active.Load() == 0 && !c.transportActive {
+		if c.idle == nil {
+			c.idle = make(chan struct{})
+		}
+		if !c.idleClosed {
+			close(c.idle)
+			c.idleClosed = true
+		}
+	} else if c.idle == nil || c.idleClosed {
+		c.idle = make(chan struct{})
+		c.idleClosed = false
+	}
+}
+func (c *boundConn) isIdle() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.active.Load() == 0 && !c.transportActive
+}
+
+func (c *boundConn) beginDrain(ctx context.Context) <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.draining = true
+	c.drainContext = ctx
+	c.updateIdle()
+	return c.idle
+}
+
+// Hijacked HTTP connections never receive StateClosed. Track the actual socket
+// lifetime here for HTTP, CONNECT and WebSocket alike; active handlers retain
+// their independent binding ownership until publication has finished.
+func (c *boundConn) Close() error {
+	c.closeOnce.Do(func() {
+		c.closeErr = c.Conn.Close()
+		if c.closeErr == nil || errors.Is(c.closeErr, net.ErrClosed) {
+			c.owner.mu.Lock()
+			delete(c.listener.conns, c)
+			c.owner.mu.Unlock()
+		}
+	})
+	return c.closeErr
 }
 
 func (c *boundConn) Read(b []byte) (int, error) {
@@ -48,17 +130,22 @@ func (c *boundConn) Read(b []byte) (int, error) {
 		return 0, io.EOF
 	}
 }
-func (c *boundConn) goAway() {
+func (c *boundConn) goAway() <-chan struct{} {
 	c.mu.Lock()
 	h := c.h2
+	done := c.h2Done
+	ctx := c.drainContext
 	c.mu.Unlock()
 	if h == nil {
-		return
+		return nil
 	}
-	locked := h.(*writeConn)
-	locked.mu.Lock()
-	defer locked.mu.Unlock()
-	_ = http2.NewFramer(h.(*writeConn).Conn, nil).WriteGoAway(0x7fffffff, http2.ErrCodeNo, nil)
+	// ConfigureServer registers the actual H2 graceful shutdown with this base
+	// server. Let the protocol owner flush terminal frames and retire its streams;
+	// writing a raw GOAWAY cannot prove those writes have finished.
+	c.h2Shutdown.Do(func() {
+		go func() { _ = h.Shutdown(ctx) }()
+	})
+	return done
 }
 
 type writeConn struct {
@@ -105,7 +192,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			c.Close()
 			continue
 		}
-		bc := &boundConn{Conn: c, binding: current}
+		bc := &boundConn{Conn: c, owner: b.n, listener: b.l, binding: current}
 		b.l.conns[bc] = true
 		b.n.mu.Unlock()
 		return bc, nil
@@ -265,11 +352,11 @@ func grpcFrameCount(raw []byte) int64 {
 	return count
 }
 
-func trailerMap(pc *privacy.Context, h http.Header) map[string]string {
+func trailerMap(h http.Header) map[string]string {
 	if len(h) == 0 {
 		return nil
 	}
-	return headerMap(pc, h)
+	return headerMap(h)
 }
 
 // ruleMatch applies the most specific matching rule. This makes a broad
@@ -326,10 +413,10 @@ func selectRule(rules []Rule, r *http.Request) *Rule {
 	}
 	return selected
 }
-func headerMap(pc *privacy.Context, h http.Header) map[string]string {
+func headerMap(h http.Header) map[string]string {
 	out := map[string]string{}
 	for k, vs := range h {
-		out[k] = pc.Header(k, strings.Join(vs, ", "))
+		out[k] = strings.Join(vs, ", ")
 	}
 	return out
 }
@@ -389,7 +476,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	if e != nil {
 		return
 	}
-	defer func() { raw.Close(); n.mu.Lock(); delete(l.conns, c); n.mu.Unlock() }()
+	defer raw.Close()
 	if _, e = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); e != nil {
 		return
 	}
@@ -403,8 +490,6 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	tlsConn.SetDeadline(time.Time{})
-	c.active.Add(1)
-	defer c.active.Add(-1)
 	n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true})
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme = "https"
@@ -416,14 +501,38 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	})
 	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
 		locked := &writeConn{Conn: tlsConn}
+		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
+		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20}
+		if e = http2.ConfigureServer(base, h2); e != nil {
+			return
+		}
 		c.mu.Lock()
-		c.h2 = locked
+		if c.draining {
+			c.mu.Unlock()
+			return
+		}
+		c.h2Done = make(chan struct{})
+		done := c.h2Done
 		c.mu.Unlock()
-		h2 := http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20}
-		h2.ServeConn(locked, &http2.ServeConnOpts{Context: r.Context(), Handler: handler})
+		defer close(done)
+		h2Handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+			// Handler entry proves ServeConn registered with this configured
+			// server; publishing before registration can lose a concurrent stop.
+			c.mu.Lock()
+			c.h2 = base
+			draining := c.draining
+			c.mu.Unlock()
+			if draining {
+				c.goAway()
+			}
+			handler.ServeHTTP(out, in)
+		})
+		// Use the configured server. x/net's Go1.27 adapter copies BaseConfig
+		// into a separate server, which would detach our shutdown owner.
+		h2.ServeConn(locked, &http2.ServeConnOpts{Context: r.Context(), Handler: h2Handler})
 		return
 	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	server := &http.Server{Handler: handler, ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	_ = server.Serve(&oneListener{conn: tlsConn, done: make(chan struct{})})
 }
 
@@ -659,38 +768,5 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 // Capture uses a fresh workspace context at both admission and persistence.
 // The revision guard prevents a policy update from racing the recorded headers.
 func (n *Netplane) persistFlow(workspace string, flow contracts.Flow) error {
-	ctx := context.Background()
-	var project contracts.Workspace
-	revision, err := n.DB.Get(ctx, "workspace", workspace, &project)
-	if err == nil {
-		var pc *privacy.Context
-		pc, err = n.Privacy.ForWorkspace(project)
-		if err == nil {
-			for name, value := range flow.RequestHeaders {
-				flow.RequestHeaders[name] = pc.Header(name, value)
-			}
-			for name, value := range flow.ResponseHeaders {
-				flow.ResponseHeaders[name] = pc.Header(name, value)
-			}
-			encoded, marshalErr := json.Marshal(pc.RedactValue(flow))
-			if marshalErr == nil {
-				marshalErr = json.Unmarshal(encoded, &flow)
-			}
-			if marshalErr == nil {
-				err = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true}, {Kind: "flow", ID: flow.FlowID, Workspace: workspace, Value: flow}}, "flow.updated", flow.FlowID, nil)
-			} else {
-				err = marshalErr
-			}
-		}
-	}
-	if err == nil {
-		return nil
-	}
-	// Do not retain request metadata under an unknown policy. Keep a literal gap
-	// fact so network checks cannot mistake a dropped capture for a clean run.
-	gap := contracts.Flow{FlowID: flow.FlowID, SessionID: flow.SessionID, Generation: flow.Generation, StreamEvidenceRefs: flow.StreamEvidenceRefs, StreamChunkCount: flow.StreamChunkCount, BindingID: flow.BindingID, DeviceID: flow.DeviceID, Method: flow.Method, URL: "", SourceLevel: flow.SourceLevel, At: flow.At, Protocol: flow.Protocol, MockSetID: flow.MockSetID, MockRevision: flow.MockRevision, Lifecycle: flow.Lifecycle, Incomplete: true, Error: "workspace_privacy_unavailable_or_changed"}
-	if saveErr := n.DB.Put(ctx, "flow", gap.FlowID, workspace, gap); saveErr != nil {
-		return saveErr
-	}
-	return err
+	return n.DB.Put(context.Background(), "flow", flow.FlowID, workspace, flow)
 }

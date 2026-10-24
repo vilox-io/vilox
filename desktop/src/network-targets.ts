@@ -1,10 +1,12 @@
 import type { Session } from "./types";
 import { StudioError, type StudioRequestReference } from "./bridge";
+import type { NetworkMockStateSelection } from "./generated/protocol";
 
-export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "state" | "borrowedBy" | "rulesOmitted">;
+export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "ruleRevision" | "mockStates" | "state" | "borrowedBy" | "rulesOmitted">;
 export type NetworkApplyResult = {
   mockSetId: string;
   revision: string;
+  ruleRevision: string;
   rulesHash: string;
   state: "applied" | "partial";
   results: { sessionId: string; state: "applied" | "pending_unbound" | "committed_unconfirmed" | "not_started" | "failed";
@@ -23,29 +25,31 @@ export function networkTargetReason(session: Session, workspace: string): string
 export function selectNetworkTarget(session: Session, workspace: string): NetworkTarget {
   const reason = networkTargetReason(session, workspace);
   if (reason) throw new Error(`${session.sessionId}: ${reason}`);
-  const { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, state, borrowedBy, rulesOmitted } = session;
-  return { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, state, borrowedBy, rulesOmitted };
+  const { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, borrowedBy, rulesOmitted } = session;
+  return { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, borrowedBy, rulesOmitted };
 }
 export function networkTargetChanged(target: NetworkTarget, sessions: Session[], workspace: string): boolean {
   const session = sessions.find((item) => item.sessionId === target.sessionId && item.workspaceId === workspace);
   return !session || !!networkTargetReason(session, workspace) ||
     JSON.stringify(selectNetworkTarget(session, workspace)) !== JSON.stringify(target);
 }
-export function networkApplyParams(workspace: string, selected: readonly NetworkTarget[], sessions: Session[], reviewId: string): Record<string, unknown> {
-  if (typeof reviewId !== "string" || !reviewId) throw new Error("请先审查当前规则草稿，再明确应用审查结果。");
+export function networkApplyParams(workspace: string, selected: readonly NetworkTarget[], sessions: Session[], revision: string): Record<string, unknown> {
+  if (typeof revision !== "string" || !revision) throw new Error("请先保存当前规则版本，再明确应用。");
   if (!selected.length) throw new Error("请明确选择要应用 Mock 的会话；未选择的设备保持原规则。");
   const ids = selected.map((target) => target.sessionId);
   if (new Set(ids).size !== ids.length || selected.some((target) => target.workspaceId !== workspace))
     throw new Error("Mock 目标不属于当前项目或重复。");
   if (selected.some((target) => networkTargetChanged(target, sessions, workspace)))
     throw new Error("所选会话的修订、绑定或借用状态已变化；请取消后重新选择并复核。");
-  return { sessionIds: ids, expectedGenerations: Object.fromEntries(selected.map((target) => [target.sessionId, target.generation])), reviewId };
+  return { sessionIds: ids, expectedGenerations: Object.fromEntries(selected.map((target) => [target.sessionId, target.generation])), revision };
 }
 export async function applyNetworkTargets(
-  workspace: string, selected: readonly NetworkTarget[], sessions: Session[], reviewId: string,
+  workspace: string, selected: readonly NetworkTarget[], sessions: Session[], revision: string,
   invoke: (method: string, workspace: string, params: Record<string, unknown>) => Promise<NetworkApplyResult>,
+  stateSelections: readonly NetworkMockStateSelection[] = [],
 ): Promise<NetworkApplyResult> {
-  const params = networkApplyParams(workspace, selected, sessions, reviewId);
+  const params = networkApplyParams(workspace, selected, sessions, revision);
+  if (stateSelections.length) params.stateSelections = stateSelections;
   let result: unknown;
   let uncertain: StudioError | undefined;
   try {
@@ -62,17 +66,17 @@ export async function applyNetworkTargets(
     result = data.receipt;
     uncertain = error;
   }
-  const receipt = validateReceipt(result, selected);
+  const receipt = validateReceipt(result, selected, revision);
   if (uncertain) return { ...receipt, receiptPersisted: false, request: uncertain.request };
   return receipt;
 }
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
-function validateReceipt(value: unknown, selected: readonly NetworkTarget[]): NetworkApplyResult {
+function validateReceipt(value: unknown, selected: readonly NetworkTarget[], revision: string): NetworkApplyResult {
   const result = object(value);
   const expected = new Set(selected.map((target) => target.sessionId));
-  if (!result || typeof result.mockSetId !== "string" || !result.mockSetId || typeof result.revision !== "string" || !result.revision ||
+  if (!result || result.ruleRevision !== revision || typeof result.mockSetId !== "string" || !result.mockSetId || typeof result.revision !== "string" || !result.revision ||
       typeof result.rulesHash !== "string" || !result.rulesHash || result.rulesHash !== result.revision ||
       (result.state !== "applied" && result.state !== "partial") ||
       !Array.isArray(result.results) || result.results.length !== expected.size ||

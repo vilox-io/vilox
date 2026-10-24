@@ -22,11 +22,11 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	if m.App.MinAPIVersion < 1 {
 		return errors.New("HAP_MIN_API_UNCONFIRMED")
 	}
-	raw, err := p.shell(ctx, d, []string{"param", "get", "const.ohos.apiversion"})
-	api, e := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || e != nil || api < 1 {
-		return errors.New("HARMONY_TARGET_API_UNCONFIRMED")
+	api, err := p.targetAPI(ctx, d)
+	if err != nil {
+		return err
 	}
+	var raw []byte
 	minimum := m.App.MinAPIVersion
 	// Harmony distribution SDK encodes X.Y.Z * 1000 + OpenHarmony API.
 	if minimum >= 1000000 {
@@ -77,4 +77,13 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 		}
 	}
 	return nil
+}
+
+func (p *Provider) targetAPI(ctx context.Context, d contracts.Device) (int, error) {
+	raw, err := p.shell(ctx, d, []string{"param", "get", "const.ohos.apiversion"})
+	api, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || parseErr != nil || api < 1 {
+		return 0, errors.New("HARMONY_TARGET_API_UNCONFIRMED")
+	}
+	return api, nil
 }

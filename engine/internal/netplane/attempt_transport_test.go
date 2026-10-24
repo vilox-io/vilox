@@ -22,14 +22,14 @@ func TestAttemptEndpointClosesH2AndWebsocketProducers(t *testing.T) {
 			n := setupNet(t)
 			s := openMock(t, n, "manual")
 			ctx := context.Background()
-			if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+			if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 				t.Fatal(err)
 			}
-			b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "stream", endpointTestClient(), nil)
+			b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "stream", endpointTestClient(), "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			endpoint, err := n.ProxyEndpoint(ctx, "w", s.DeviceID, "run", b.BindingID)
+			endpoint, err := n.ProxyEndpoint(ctx, "w", s.SessionID, s.DeviceID, "run", b.BindingID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +50,7 @@ func TestAttemptEndpointClosesH2AndWebsocketProducers(t *testing.T) {
 				roots := x509.NewCertPool()
 				roots.AddCert(origin.Certificate())
 				n.mu.Lock()
-				l := n.listeners[s.DeviceID]
+				l := n.listeners[s.SessionID]
 				l.current.Transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 				clientRoots := x509.NewCertPool()
 				clientRoots.AppendCertsFromPEM(l.CA.PEM)
@@ -101,7 +101,7 @@ func TestAttemptEndpointClosesH2AndWebsocketProducers(t *testing.T) {
 				}
 				downstream = conn
 			}
-			if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "stream"); err != nil {
+			if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "stream"); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -121,12 +121,12 @@ func TestAttemptEndpointClosesH2AndWebsocketProducers(t *testing.T) {
 				t.Fatal("stream endpoint reused")
 			}
 			n.mu.Lock()
-			remaining := len(n.listeners[s.DeviceID].pending)
+			remaining := len(n.listeners[s.SessionID].pending)
 			n.mu.Unlock()
 			if remaining != 0 {
 				t.Fatal("old producer retained", remaining)
 			}
-			if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "next"); err != nil {
+			if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "next"); err != nil {
 				t.Fatal(err)
 			}
 			var closed contracts.Binding

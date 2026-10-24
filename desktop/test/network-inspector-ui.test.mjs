@@ -25,7 +25,7 @@ before(async () => {
 after(async () => { if (temporary) await rm(temporary, { recursive: true }); });
 const flow = { flowId: "flow", lifecycle: "interrupted", requestBodyRef: "req", responseBodyRef: "resp", responseDecodedBodyRef: "decoded", incomplete: true, truncated: true };
 function payload(id, kind, text) {
-  return { item: { workspaceId: "project", evidenceId: id, kind, availability: "available", encrypted: true }, base64: Buffer.from(text).toString("base64") };
+  return { item: { workspaceId: "project", evidenceId: id, kind, availability: "available", }, base64: Buffer.from(text).toString("base64") };
 }
 test("network inspector exposes saved decoded content and websocket frames with explicit partial indicators", () => {
   const payloads = {

@@ -66,10 +66,10 @@ func TestActualWorkerCannotSelectExternalEsbuildOrPreload(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "node_modules/@vilox"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(packageRoot, filepath.Join(root, "node_modules/@vilox/wright")); err != nil {
+	if err := os.Symlink(packageRoot, filepath.Join(root, "node_modules/@vilox/test")); err != nil {
 		t.Fatal(err)
 	}
-	runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/wright';test('verified',{requires:{}},async()=>{});")
+	runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/test';test('verified',{requires:{}},async()=>{});")
 	input, snapshot := filepath.Join(root, "input.json"), filepath.Join(root, "snapshot.json")
 	runtimeTestFile(t, root, "input.json", map[string]any{"root": root, "entryPoints": []string{"case.vilox.ts"}, "config": map[string]any{}})
 	s := &Supervisor{Node: node, Bootstrap: bootstrap}
@@ -81,14 +81,5 @@ func TestActualWorkerCannotSelectExternalEsbuildOrPreload(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("external runtime executed: %v", err)
-	}
-}
-
-func TestIdentityNodeVersionUsesTheSameControlledEnvironment(t *testing.T) {
-	_, node, bootstrap := actualWorkerRuntime(t)
-	t.Setenv("NODE_OPTIONS", "--vilox-unrecognized-option")
-	identity, err := (&Supervisor{Node: node, Bootstrap: bootstrap}).Identity(context.Background())
-	if err != nil || identity.NodeVersion == "" {
-		t.Fatalf("Node version inherited runtime override: %+v %v", identity, err)
 	}
 }

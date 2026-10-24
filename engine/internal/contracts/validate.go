@@ -116,17 +116,3 @@ func Validate(def string, value any) error {
 	}
 	return schema.Validate(decoded)
 }
-
-func MethodSchema(name string) map[string]any {
-	var document map[string]any
-	if json.Unmarshal(schemaBytes, &document) != nil {
-		return nil
-	}
-	methods, _ := document["x-methods"].(map[string]any)
-	method, ok := methods[name].(map[string]any)
-	if !ok {
-		return nil
-	}
-	params, _ := method["params"].(map[string]any)
-	return map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]any{"type": "string"}, "params": params}, "required": []string{"params"}, "additionalProperties": false, "$defs": document["$defs"]}
-}

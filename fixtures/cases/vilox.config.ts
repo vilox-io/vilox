@@ -1,4 +1,4 @@
-import { defineConfig } from '@vilox/wright';
+import { defineConfig } from '@vilox/test';
 
 export default defineConfig({
   app: {

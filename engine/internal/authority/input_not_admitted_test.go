@@ -10,7 +10,7 @@ import (
 )
 
 func TestInputPreparationRefusalIsExplicitWithoutAdmissionOrNativeDispatch(t *testing.T) {
-	for _, reason := range []string{"busy", "missing", "expired", "history", "privacy"} {
+	for _, reason := range []string{"busy", "missing", "expired", "history"} {
 		t.Run(reason, func(t *testing.T) {
 			a, provider, hold := setup(t)
 			ctx := context.Background()
@@ -36,9 +36,6 @@ func TestInputPreparationRefusalIsExplicitWithoutAdmissionOrNativeDispatch(t *te
 				obs.StudioMonotonicEnd = "-6000000000"
 			case "history":
 				obs.InputStateHash = "obsolete-input-history"
-			case "privacy":
-				obs.PrivacyFingerprint = "obsolete-privacy"
-				code = "OBSERVATION_PRIVACY_CHANGED"
 			}
 			if err = a.Store.Put(ctx, "observation", obs.ObsID, "w", obs); err != nil {
 				t.Fatal(err)

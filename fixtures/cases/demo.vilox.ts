@@ -1,7 +1,7 @@
-import { expect, test, type TestContext } from "@vilox/wright";
+import { expect, test, type TestContext } from "@vilox/test";
 
 // This is the original Vilox Demo inventory, migrated to the Engine-owned
-// Wright contract. Each case restarts the same Demo process for its baseline.
+// test author contract. Each case restarts the same Demo process for its baseline.
 async function fresh({ app }: TestContext) {
   await app.terminate();
   await app.launch();

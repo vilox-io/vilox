@@ -18,7 +18,7 @@ func (o *Orchestrator) checkBackend(ctx context.Context, w contracts.Workspace, 
 	if err != nil {
 		return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "backend", "http-response", "unverified", nil, "backend observation unavailable", executedCheckRequest{"check.backend", params})
 	}
-	item, releaseEvidence, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "backend_response", evidenceJSON(map[string]any{"method": "GET", "path": path, "response": exchange.public}), false, "masked")
+	item, releaseEvidence, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "backend_response", evidenceJSON(map[string]any{"method": "GET", "path": path, "response": exchange.public}))
 	if err != nil {
 		return contracts.CheckResult{}, err
 	}

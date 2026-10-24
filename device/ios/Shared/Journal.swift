@@ -197,4 +197,59 @@ final class NativeJournal {
         lock.lock(); defer { lock.unlock() }
         return try fenceFile.locked { try proofUnlocked() }
     }
+
+    /// Only the synchronous request validator may use this read-only proof.
+    /// The journal lock and fence-file lock cover identity, completeness and
+    /// historical ID absence together; no receipt or journal row is created.
+    func provesNotAdmitted(_ command: [String: Any], validate: (String, Any) throws -> Void) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return try fenceFile.locked {
+            guard command["controllerBinding"] as? String == controller,
+                  command["providerInstance"] as? String == providerInstance,
+                  command["journalInstanceId"] as? String == journalInstance else { return false }
+            // Audit raw rows on this exceptional path. Neither a valid JSON
+            // object nor a filtered proof establishes receipt completeness.
+            var admissions: [String: [String: Any]] = [:]
+            let events = try statement("SELECT body FROM events WHERE kind='admitted' ORDER BY seq", [])
+            defer { sqlite3_finalize(events) }
+            var step = sqlite3_step(events)
+            while step == SQLITE_ROW {
+                guard let raw = sqlite3_column_text(events, 0) else { throw ViloxError.invalid("journal admission body") }
+                let row = try jsonObject(Data(String(cString: raw).utf8))
+                try validate("Receipt", row)
+                let id = try required(row, "inputId")
+                guard row["source"] as? String == "device_journal", row["outcome"] as? String == "in_flight",
+                      admissions[id] == nil else { throw ViloxError.invalid("journal admission identity") }
+                admissions[id] = row
+                step = sqlite3_step(events)
+            }
+            guard step == SQLITE_DONE else { throw ViloxError.invalid("journal admission read incomplete") }
+            var ids = Set<String>()
+            let rows = try statement("SELECT id,hash,body FROM inputs", [])
+            defer { sqlite3_finalize(rows) }
+            step = sqlite3_step(rows)
+            while step == SQLITE_ROW {
+                guard let idBytes = sqlite3_column_text(rows, 0), let hashBytes = sqlite3_column_text(rows, 1),
+                      let body = sqlite3_column_text(rows, 2) else { throw ViloxError.invalid("journal receipt body") }
+                let id = String(cString: idBytes), hash = String(cString: hashBytes)
+                let row = try jsonObject(Data(String(cString: body).utf8))
+                try validate("Receipt", row)
+                guard let admitted = admissions[id], row["inputId"] as? String == id,
+                      row["payloadHash"] as? String == hash, row["source"] as? String == "device_journal" else {
+                    throw ViloxError.invalid("journal receipt identity")
+                }
+                for key in ["inputId", "payloadHash", "epoch", "providerInstance", "journalInstanceId"] {
+                    guard try required(row, key) == required(admitted, key) else { throw ViloxError.invalid("journal receipt identity changed") }
+                }
+                ids.insert(id)
+                step = sqlite3_step(rows)
+            }
+            guard step == SQLITE_DONE, ids == Set(admissions.keys) else { throw ViloxError.invalid("journal receipt read incomplete") }
+            let proof = try proofUnlocked()
+            try validate("JournalProof", proof)
+            guard proof["complete"] as? Bool == true,
+                  command["epoch"] as? String == proof["fenceEpoch"] as? String else { return false }
+            return !ids.contains(try required(command, "inputId"))
+        }
+    }
 }

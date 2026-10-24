@@ -1,4 +1,4 @@
-import { expect, test, type TestContext, type WebPage } from '@vilox/wright';
+import { expect, test, type TestContext, type WebPage } from '@vilox/test';
 
 const dom = { source: 'ui' as const, sourceStrength: 'dom-tree' };
 

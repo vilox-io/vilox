@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
-	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -16,8 +15,32 @@ import (
 var createdSession = regexp.MustCompile(`(?m)^Success: created install session \[([0-9]+)\]\s*$`)
 var sessionHeader = regexp.MustCompile(`(?m)^\s{2}Session ([0-9]+):\s*$`)
 var finalStatus = regexp.MustCompile(`mFinalStatus=(-?[0-9]+)(?:mFinalMessage|$)`)
+var installRejection = regexp.MustCompile(`^Failure \[(INSTALL_FAILED_[A-Z0-9_]+)(?::[^\r\n]*)?\]$`)
 
-func (p *Provider) preparationInstall(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+// A PackageManager refusal is useful diagnostics, not permission to replay or
+// to skip closing the recorded session. Truncated or interrupted output cannot
+// establish even this narrower fact.
+func installCommitFailure(out []byte, err error) (providers.PreparationResult, error) {
+	result := providers.PreparationResult{}
+	code := "ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED"
+	raw := strings.TrimSpace(string(out))
+	complete := err == nil
+	var failure *providers.CommandError
+	if errors.As(err, &failure) && failure.ContextErr == nil && failure.Signal == nil && failure.ExitCode > 0 && failure.OutputComplete {
+		complete = true
+		raw = strings.TrimSpace(string(failure.Stdout))
+		if raw == "" {
+			raw = strings.TrimSpace(string(failure.Stderr))
+		}
+	}
+	if match := installRejection.FindStringSubmatch(raw); complete && len(match) == 2 {
+		code = "ANDROID_" + match[1]
+		result.Binding = map[string]any{"installCommitFailure": match[1]}
+	}
+	return result, &providers.PrepareError{Code: code, Cause: err}
+}
+
+func (p *Provider) preparationInstall(ctx context.Context, r contracts.PreparationRecord, index int, transport *lifecycleTransport) (providers.PreparationResult, error) {
 	snapshot := providers.BindingString(r, "artifactSnapshot")
 	if hash, err := providers.ArtifactHash(snapshot); err != nil || hash != providers.Parameter(r, "artifactHash") {
 		return providers.PreparationResult{}, errors.New("PREPARATION_SNAPSHOT_CHANGED")
@@ -28,7 +51,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	}
 	switch r.Steps[index].Kind {
 	case "install_create":
-		out, err := p.shell(ctx, r.BaseDevice, []string{"pm", "install-create", "-r", "--user", providers.BindingString(r, "androidUserId"), "--pkg", "dev.vilox.mobile", "-S", strconv.FormatInt(info.Size(), 10)})
+		out, err := transport.shell(ctx, []string{"pm", "install-create", "-r", "--user", providers.BindingString(r, "androidUserId"), "--pkg", "dev.vilox.mobile", "-S", strconv.FormatInt(info.Size(), 10)})
 		if err != nil {
 			return providers.PreparationResult{}, err
 		}
@@ -50,7 +73,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		if err != nil {
 			return providers.PreparationResult{}, err
 		}
-		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", providers.DebugTarget(r.BaseDevice), "shell", "pm", "install-write", "-S", strconv.FormatInt(info.Size(), 10), session, "base.apk", "-"}, Stdin: bytes, Timeout: time.Minute})
+		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "pm", "install-write", "-S", strconv.FormatInt(info.Size(), 10), session, "base.apk", "-"}, Stdin: bytes, Timeout: time.Minute})
 		if err != nil || !strings.HasPrefix(strings.TrimSpace(string(out)), "Success") {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_WRITE_UNCONFIRMED")
 		}
@@ -67,11 +90,11 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		// into an unknown preparation effect at the generic 30s tool limit.
 		out, err := providers.Run(ctx, providers.Command{
 			Tool:    p.Tool,
-			Args:    []string{"-s", providers.DebugTarget(r.BaseDevice), "shell", "pm", "install-commit", session},
+			Args:    []string{"-t", transport.id, "shell", "pm", "install-commit", session},
 			Timeout: 2 * time.Minute,
 		})
 		if err != nil || strings.TrimSpace(string(out)) != "Success" {
-			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED")
+			return installCommitFailure(out, err)
 		}
 		return providers.PreparationResult{Binding: map[string]any{"installCommitReceipt": "package-session-commit:" + session + ":" + sha(out)}}, nil
 	}
@@ -87,22 +110,29 @@ func finalizedInstallSession(dump, session string) (string, error) {
 	}
 	history := dump[start:]
 	headers := sessionHeader.FindAllStringSubmatchIndex(history, -1)
+	matched := -1
 	for i, h := range headers {
 		if history[h[2]:h[3]] != session {
 			continue
 		}
-		end := len(history)
-		if i+1 < len(headers) {
-			end = headers[i+1][0]
+		if matched >= 0 {
+			return "", errors.New("ANDROID_INSTALL_SESSION_HISTORY_AMBIGUOUS")
 		}
-		block := strings.Join(strings.Fields(history[h[1]:end]), "")
-		status := finalStatus.FindStringSubmatch(block)
-		if !strings.Contains(block, "mDestroyed=true") || len(status) != 2 || status[1] == "0" {
-			return "", errors.New("ANDROID_INSTALL_SESSION_NOT_FINAL")
-		}
-		return "package-installer-final:" + session + ":" + status[1], nil
+		matched = i
 	}
-	return "", errors.New("ANDROID_INSTALL_SESSION_FINAL_RECORD_MISSING")
+	if matched < 0 {
+		return "", errors.New("ANDROID_INSTALL_SESSION_FINAL_RECORD_MISSING")
+	}
+	end := len(history)
+	if matched+1 < len(headers) {
+		end = headers[matched+1][0]
+	}
+	block := strings.Join(strings.Fields(history[headers[matched][1]:end]), "")
+	status := finalStatus.FindStringSubmatch(block)
+	if !strings.Contains(block, "mDestroyed=true") || len(status) != 2 || status[1] == "0" {
+		return "", errors.New("ANDROID_INSTALL_SESSION_NOT_FINAL")
+	}
+	return "package-installer-final:" + session + ":" + status[1], nil
 }
 func (p *Provider) closeInstallSession(ctx context.Context, r contracts.PreparationRecord) (string, error) {
 	session := providers.BindingString(r, "installSessionId")
@@ -112,10 +142,11 @@ func (p *Provider) closeInstallSession(ctx context.Context, r contracts.Preparat
 	if receipt := providers.BindingString(r, "installCommitReceipt"); strings.HasPrefix(receipt, "package-session-commit:"+session+":") {
 		return receipt, nil
 	}
-	if err := p.verifyPreparationIdentity(ctx, r); err != nil {
-		return "", err
+	transport, err := p.verifiedPreparationTransport(ctx, r)
+	if err != nil {
+		return p.finalInstallSessionOnCurrentCarrier(ctx, r, session)
 	}
-	dump, err := p.shell(ctx, r.BaseDevice, []string{"dumpsys", "package", "installs"})
+	dump, err := transport.shell(ctx, []string{"dumpsys", "package", "installs"})
 	if err != nil {
 		return "", err
 	}
@@ -124,9 +155,60 @@ func (p *Provider) closeInstallSession(ctx context.Context, r contracts.Preparat
 	}
 	// Abandon only our durably recorded session; never select another by package,
 	// absence, a timestamp, or a guessed ID. It does not undo an installed package.
-	out, err := p.shell(ctx, r.BaseDevice, []string{"pm", "install-abandon", session})
+	out, err := transport.shell(ctx, []string{"pm", "install-abandon", session})
 	if err != nil || strings.TrimSpace(string(out)) != "Success" {
-		return "", fmt.Errorf("ANDROID_INSTALL_SESSION_CLOSURE_UNCONFIRMED")
+		return "", errors.New("ANDROID_INSTALL_SESSION_CLOSURE_UNCONFIRMED")
 	}
-	return "owned-package-installer-session-abandoned:" + session, nil
+	// Abandon can defer destruction while verification owns the staging files.
+	// Its Success acknowledges the request, not retirement of the installer.
+	dump, err = transport.shell(ctx, []string{"dumpsys", "package", "installs"})
+	if err != nil {
+		return "", err
+	}
+	return finalizedInstallSession(string(dump), session)
+}
+
+// A USB re-enumeration can retire the original transport while the platform
+// finishes its installer session. A newly pinned carrier may only read that
+// exact finalized session on the same hardware, boot and user. It cannot adopt
+// the old transport's authority to abandon a session or continue preparation.
+func (p *Provider) finalInstallSessionOnCurrentCarrier(ctx context.Context, r contracts.PreparationRecord, session string) (string, error) {
+	if _, err := p.preparationTransport(r); err != nil {
+		return "", err
+	}
+	return p.readFinalInstallSession(ctx, r.BaseDevice, providers.BindingString(r, "androidBootIdentity"), providers.BindingString(r, "androidUserId"), session)
+}
+
+// Final history is a read, independent of the original command's transport.
+// Pin the recorded hardware/boot/user on both sides of the exact session read;
+// this carrier never gains authority to mutate or resume the old transaction.
+func (p *Provider) readFinalInstallSession(ctx context.Context, device contracts.Device, boot, user, session string) (string, error) {
+	if id, err := strconv.ParseUint(session, 10, 32); err != nil || id == 0 || strconv.FormatUint(id, 10) != session {
+		return "", errors.New("ANDROID_INSTALL_SESSION_RECEIPT_REQUIRED")
+	}
+	if id, err := strconv.ParseUint(user, 10, 32); err != nil || strconv.FormatUint(id, 10) != user || !bootUUID.MatchString(boot) {
+		return "", errors.New("APP_INSTALL_TRANSACTION_BINDING_INVALID")
+	}
+	transport, err := p.pinTransport(ctx, device, boot)
+	if err != nil {
+		return "", err
+	}
+	if current, err := p.currentUser(ctx, transport); err != nil || current != user {
+		return "", errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
+	}
+	dump, err := transport.shell(ctx, []string{"dumpsys", "package", "installs"})
+	if err != nil {
+		return "", err
+	}
+	proof, err := finalizedInstallSession(string(dump), session)
+	if err != nil {
+		return "", err
+	}
+	if err := transport.verify(ctx); err != nil {
+		return "", err
+	}
+	if current, err := p.currentUser(ctx, transport); err != nil || current != user {
+		return "", errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
+	}
+	return proof, nil
 }

@@ -45,6 +45,7 @@ type Provider interface {
 	ProbeControl(context.Context, contracts.Device) error
 	ValidateInstallArtifact(context.Context, contracts.Device, string, string) error
 	PreparationAdapter
+	ObserveCandidate(context.Context, contracts.Device) (contracts.NativeCandidate, error)
 	Observe(context.Context, contracts.Device) (RawObservation, error)
 	Input(context.Context, contracts.Device, contracts.NativeCommand) (contracts.Receipt, error)
 	Fence(context.Context, contracts.Device, string) (contracts.JournalProof, error)

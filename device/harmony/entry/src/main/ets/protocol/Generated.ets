@@ -49,8 +49,8 @@ export interface Workspace {
   backendOrigins?: Array<string>;
   devices?: Record<string, string>;
   policy: Object;
-  privacy: Object;
   createdAt: string;
+  evidence: Object;
 }
 export interface Hold {
   holdId: string;
@@ -81,6 +81,7 @@ export interface NativeInput {
   partial?: boolean;
   createdAt: string;
   receipt?: Receipt;
+  requestRejection?: NativeInputRejection;
   reconciliations?: Array<Receipt>;
   certaintyMode?: string;
   releaseProofRef?: string;
@@ -159,7 +160,6 @@ export interface Attempt {
   startedAt?: string;
   finishedAt?: string;
   resetReceipt?: string;
-  workerHash?: string;
   definitionHash?: string;
   attachments?: Array<AttemptAttachment>;
   authorFailures?: Array<AuthorFailure>;
@@ -180,6 +180,7 @@ export interface Run {
   cancelRequested?: boolean;
   allowFlaky?: boolean;
   cancelledDeviceIds?: Array<string>;
+  networkSessions?: Record<string, string>;
 }
 export interface NativeCaptureSource {
   journalInstanceId: string;
@@ -211,7 +212,6 @@ export interface Observation {
   afterInput?: string;
   afterSettled: boolean;
   contentHash: string;
-  mask: string;
   tree?: Array<UINode>;
   treeStructure: string;
   screenshotRef?: string;
@@ -219,7 +219,6 @@ export interface Observation {
   studioInstanceId: string;
   inputStateHash: string;
   keyboardVisible?: boolean;
-  privacyFingerprint: string;
   treeComplete?: boolean;
 }
 export interface UINode {
@@ -229,7 +228,6 @@ export interface UINode {
   class?: string;
   package?: string;
   bounds: Array<number>;
-  sensitive: boolean;
   enabled: boolean;
   clickable?: boolean;
   children?: Array<UINode>;
@@ -248,7 +246,7 @@ export interface UINode {
 }
 export interface Binding {
   bindingId: string;
-  deviceId: string;
+  deviceId?: string;
   ownerId: string;
   ownerScope: string;
   scopeHash: string;
@@ -264,11 +262,13 @@ export interface Binding {
   sessionId: string;
   attemptId?: string;
   endpointId?: string;
+  ruleRevision?: string;
+  mockStates?: Array<NetworkMockStatePin>;
 }
 export interface Flow {
   flowId: string;
   bindingId: string;
-  deviceId: string;
+  deviceId?: string;
   method: string;
   url: string;
   status?: number;
@@ -317,6 +317,8 @@ export interface Flow {
   generation: string;
   streamChunkCount?: number;
   streamEvidenceRefs?: Array<string>;
+  ruleRevision?: string;
+  mockState?: NetworkMockDecision;
 }
 export interface EvidenceItem {
   evidenceId: string;
@@ -324,9 +326,6 @@ export interface EvidenceItem {
   kind: string;
   hash: string;
   size: string;
-  sensitive: boolean;
-  encrypted: boolean;
-  mask: string;
   truncated: boolean;
   captureSeq?: string;
   afterInput?: string;
@@ -338,9 +337,7 @@ export interface EvidenceItem {
   createdAt: string;
   expiresAt?: string;
   availability: string;
-  redactedFrom?: string;
   appContext?: string;
-  modelAllowed?: boolean;
 }
 export interface CaseVersion {
   caseId: string;
@@ -385,6 +382,24 @@ export interface APIError {
   message: string;
   data?: Object;
 }
+export interface NativeInputRejection {
+  code: string;
+  method: string;
+  inputId: string;
+  payloadHash: string;
+  controllerBinding: string;
+  epoch: string;
+  providerInstance: string;
+  journalInstanceId: string;
+  operation: string;
+}
+export interface NativeCaptureRef {
+  captureSeq: string;
+  epoch: string;
+  providerInstance: string;
+  appContext: string;
+  viewport: Object;
+}
 export interface NativeCommand {
   protocolVersion: string;
   inputId: string;
@@ -395,8 +410,8 @@ export interface NativeCommand {
   journalInstanceId: string;
   operation: string;
   params: Object;
-  observation?: Observation;
-  secretText?: boolean;
+  observation?: NativeCaptureRef;
+  protectedInput?: boolean;
 }
 export interface JournalProof {
   journalInstanceId: string;
@@ -448,6 +463,7 @@ export interface NetworkRule {
   jsonPatches?: Array<JSONPatchOperation>;
   trailers?: Record<string, Array<string>>;
   grpcTrailersOnly?: boolean;
+  state?: NetworkMockStateSpec;
 }
 export interface PlannedCase {
   title: string;
@@ -549,7 +565,7 @@ export interface AgentWatchResult {
 export interface NetworkSession {
   sessionId: string;
   workspaceId: string;
-  deviceId: string;
+  deviceId?: string;
   generation: string;
   state: string;
   address: string;
@@ -562,6 +578,8 @@ export interface NetworkSession {
   rulesHash?: string;
   rulesOmitted?: boolean;
   routeId?: string;
+  ruleRevision?: string;
+  mockStates?: Array<NetworkMockStatePin>;
 }
 export type AttemptOperationRequest = Object;
 export interface AttemptLaunchParams {
@@ -598,7 +616,7 @@ export interface AttemptTap {
 }
 export interface AttemptTypeParams {
   selector: Selector;
-  text: Object;
+  text: string;
   replace?: boolean;
   inputId: string;
   observationId?: string;
@@ -713,6 +731,8 @@ export interface AttemptObserve {
 }
 export interface AttemptWaitParams {
   selector: Selector;
+  condition?: string;
+  expected?: Object;
   timeoutMs?: number;
 }
 export interface AttemptWait {
@@ -972,7 +992,6 @@ export interface WebElement {
   textComplete: boolean;
   value?: string;
   valueAvailable: boolean;
-  sensitive: boolean;
   enabled: boolean;
   visible: boolean;
   editable: boolean;
@@ -1165,7 +1184,7 @@ export interface NetworkSnapshotSummary {
   snapshotId: string;
   workspaceId: string;
   sessionId: string;
-  deviceId: string;
+  deviceId?: string;
   bindingId: string;
   generation: string;
   reason: string;
@@ -1176,6 +1195,8 @@ export interface NetworkSnapshotSummary {
   revision: string;
   inFlight: number;
   flowCount: number;
+  ruleRevision?: string;
+  mockState?: NetworkMockSnapshot;
 }
 export interface NetworkSnapshotPage {
   snapshots: Array<NetworkSnapshotSummary>;
@@ -1187,7 +1208,7 @@ export interface NetworkStreamChunk {
   flowId: string;
   sessionId: string;
   bindingId: string;
-  deviceId: string;
+  deviceId?: string;
   evidenceId: string;
   at: string;
   hash: string;
@@ -1210,7 +1231,7 @@ export interface NetworkFlowSummary {
   flowId: string;
   sessionId: string;
   bindingId: string;
-  deviceId: string;
+  deviceId?: string;
   generation: string;
   status?: number;
   sourceLevel: string;
@@ -1233,7 +1254,7 @@ export interface NetworkFlowRead {
   flowId: string;
   sessionId: string;
   bindingId: string;
-  deviceId: string;
+  deviceId?: string;
   generation: string;
   workspaceId: string;
   sourceKind: string;
@@ -1469,7 +1490,7 @@ export interface AttemptAgentTargetInputParams {
   targetId: string;
   inputId: string;
   operation: string;
-  text?: Object;
+  text?: string;
   replace?: boolean;
 }
 export interface AttemptAgentLocate {
@@ -1509,8 +1530,8 @@ export interface ModelConfiguration {
   provider: string;
   endpoint: string;
   model: string;
-  credentialRef: string;
   budget: ModelBudget;
+  apiKey: string;
 }
 export interface ModelConfigurationResult {
   workspaceId: string;
@@ -1555,7 +1576,6 @@ export interface ExecutedAgentAssertion {
 }
 export interface ExecutedCheckAssertion {
   state: string;
-  privacyFingerprint?: string;
   reason?: string;
   ui?: ExecutedUIAssertion;
   network?: ExecutedNetworkAssertion;
@@ -1593,4 +1613,266 @@ export interface NetworkEndpointClient {
   appId?: string;
   definitionHash: string;
   clientGeneration: string;
+}
+export interface InstalledApp {
+  appId: string;
+  name?: string;
+  version?: string;
+}
+export interface AppInventory {
+  deviceId: string;
+  apps: Array<InstalledApp>;
+  scope: string;
+  complete: boolean;
+  source: string;
+  observedAt: string;
+}
+export interface AppOperation {
+  operationId: string;
+  deviceId: string;
+  workspaceId: string;
+  principalId: string;
+  action: string;
+  appId?: string;
+  artifactHash?: string;
+  state: string;
+  holdId: string;
+  engineInstance: string;
+  createdAt: string;
+  updatedAt: string;
+  proof?: string;
+  errorCode?: string;
+  requestHash: string;
+  sourceId?: string;
+  deadline?: string;
+  receiptId?: string;
+  resolution?: string;
+}
+export type StudioCollection = string;
+export interface StudioRevisions {
+  runs?: string;
+  drafts?: string;
+  versions?: string;
+  sessions?: string;
+}
+export interface StudioHistoryPage {
+  collection: StudioCollection;
+  revision: string;
+  asOf: string;
+  unchanged: boolean;
+  items?: Array<Object>;
+  nextCursor?: string;
+}
+export interface NativeWaitRequest {
+  selector: Selector;
+  condition?: string;
+  expected?: Object;
+  timeoutMs?: number;
+}
+export interface NativeWaitResult {
+  status: string;
+  code?: string;
+  observation?: Observation;
+  observationRefs: Array<string>;
+  evidenceRefs: Array<string>;
+}
+export interface NativeActionRequest {
+  operationId: string;
+  action: string;
+  selector: Selector;
+  targetSelector?: Selector;
+  text?: string;
+  replace?: boolean;
+  checked?: boolean;
+  scale?: number;
+  durationMs?: number;
+  timeoutMs?: number;
+}
+export interface NativeScrollRequest {
+  operationId: string;
+  selector: Selector;
+  container?: Selector;
+  direction?: string;
+  maxSwipes?: number;
+  timeoutMs?: number;
+}
+export interface NativeCollectField {
+  selector?: Selector;
+  attribute: string;
+}
+export interface NativeCollectRequest {
+  operationId: string;
+  rowSelector: Selector;
+  container: Selector;
+  start: Selector;
+  end: Selector;
+  fields: Record<string, NativeCollectField>;
+  stableKey: string;
+  direction?: string;
+  maxPages?: number;
+  maxItems?: number;
+  timeoutMs?: number;
+}
+export interface NativeCollectedRow {
+  key: string;
+  values: Record<string, Object>;
+  observationIds: Array<string>;
+}
+export interface NativeCollectRange {
+  startObserved: boolean;
+  endObserved: boolean;
+  direction: string;
+}
+export interface NativeCollectResult {
+  coverage: string;
+  reason: string;
+  range: NativeCollectRange;
+  pages: number;
+  rows: Array<NativeCollectedRow>;
+  observationIds: Array<string>;
+}
+export interface NativeOperationOutcome {
+  operationId: string;
+  status: string;
+  code?: string;
+  observationId?: string;
+  observationRefs: Array<string>;
+  inputRefs: Array<string>;
+  evidenceRefs: Array<string>;
+  collect?: NativeCollectResult;
+}
+export type NativeOperationRequest = Object;
+export interface NativeOperationJournal {
+  operationId: string;
+  workspaceId: string;
+  holdId: string;
+  attemptId?: string;
+  deviceId: string;
+  kind: string;
+  requestHash: string;
+  request: NativeOperationRequest;
+  outcome: NativeOperationOutcome;
+  startedAt: string;
+  finishedAt?: string;
+}
+export interface AttemptNativeAction {
+  attemptId: string;
+  operation: Object;
+  params: NativeActionRequest;
+}
+export interface AttemptNativeScroll {
+  attemptId: string;
+  operation: Object;
+  params: NativeScrollRequest;
+}
+export interface AttemptNativeCollect {
+  attemptId: string;
+  operation: Object;
+  params: NativeCollectRequest;
+}
+export interface NativeCandidate {
+  captureSeq: string;
+  epoch: string;
+  providerInstance: string;
+  appContext: string;
+  viewport: Object;
+  tree: Array<UINode>;
+  treeStructure: string;
+  treeComplete: boolean;
+  keyboardVisible?: boolean;
+  source: NativeCaptureSource;
+}
+export interface AppRecoveryPlan {
+  planId: string;
+  operationId: string;
+  deviceId: string;
+  workspaceId: string;
+  createdAt: string;
+  operationRevision: number;
+  status: string;
+  sourceId?: string;
+  reason?: string;
+}
+export interface NetworkMockResponse {
+  status: number;
+  headers?: Record<string, Array<string>>;
+  body?: string;
+  bodyBase64?: string;
+  messageType?: string;
+  schemaSources?: Record<string, string>;
+  schemaRoots?: Array<string>;
+  grpc?: boolean;
+  trailers?: Record<string, Array<string>>;
+  grpcTrailersOnly?: boolean;
+}
+export interface NetworkMockStep {
+  count: number;
+  response: NetworkMockResponse;
+}
+export interface NetworkMockStateSpec {
+  stateId?: string;
+  sequence: Array<NetworkMockStep>;
+  exhaustion: string;
+}
+export interface NetworkMockStatePin {
+  ruleId: string;
+  stateRef: string;
+  generation: string;
+  programHash: string;
+}
+export interface NetworkMockStateSelection {
+  sessionId: string;
+  ruleId: string;
+  stateRef: string;
+  generation: string;
+}
+export interface NetworkMockState {
+  stateRef: string;
+  workspaceId: string;
+  scope: string;
+  ruleRevision: string;
+  stateId?: string;
+  originBindingId?: string;
+  originSessionId?: string;
+  ruleId?: string;
+  programHash: string;
+  headGeneration: string;
+  createdAt: string;
+}
+export interface NetworkMockStateGeneration {
+  stateRef: string;
+  generation: string;
+  allocated: string;
+  createdAt: string;
+}
+export interface NetworkMockStateView {
+  state: NetworkMockState;
+  generation: NetworkMockStateGeneration;
+}
+export interface NetworkMockDecision {
+  stateRef: string;
+  generation: string;
+  ordinal: string;
+  responseIndex: number;
+  outcome: string;
+  exhausted: boolean;
+  programHash: string;
+  ruleRevision: string;
+  ruleId: string;
+  bindingId: string;
+}
+export interface NetworkMockCounterSnapshot {
+  ruleId: string;
+  stateRef: string;
+  generation: string;
+  programHash: string;
+  scope: string;
+  globalAllocated: string;
+  bindingAllocated: string;
+}
+export interface NetworkMockSnapshot {
+  bindingId: string;
+  ruleRevision: string;
+  asOf: string;
+  states: Array<NetworkMockCounterSnapshot>;
 }

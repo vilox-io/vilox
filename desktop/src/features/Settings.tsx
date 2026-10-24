@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../bridge";
+import { EngineSettings } from "./EngineSettings";
 import { APP_PLATFORMS, workspaceApps } from "../workspace-apps";
 import type { Perform, Draft, Session } from "../types";
 import type {
@@ -47,7 +48,7 @@ function configurationResult(value: ModelConfigurationResult, context: ModelCont
     const config = value.config;
     if (!config || config.workspaceId !== context.workspace || config.role !== context.role ||
         !["openai", "anthropic", "local"].includes(config.provider) || typeof config.endpoint !== "string" ||
-        typeof config.model !== "string" || typeof config.credentialRef !== "string" || !config.budget ||
+        typeof config.model !== "string" || typeof config.apiKey !== "string" || !config.budget ||
         modelBudgetFields.some((name) => !Number.isSafeInteger(config.budget[name]) || config.budget[name] < 0) ||
         config.budget.maxSteps < 1 || config.budget.maxSteps > 200 || config.budget.maxTokens < 100 ||
         config.budget.maxWallMs < 1000 || config.budget.maxOutputTokens < 1 || config.budget.maxOutputTokens > 4096)
@@ -66,7 +67,7 @@ export function modelConfigurationParams(form: FormData, result: ModelConfigurat
   }
   return { role: result.role, provider: String(form.get("provider") ?? ""),
     endpoint: String(form.get("endpoint") ?? ""), model: String(form.get("model") ?? ""),
-    credentialRef: String(form.get("credential") ?? ""), budget };
+    apiKey: String(form.get("apiKey") ?? ""), budget };
 }
 
 // The Engine is the configuration owner. A stale role/workspace read cannot
@@ -123,7 +124,7 @@ export function ModelSettingsFields({ result }: { result: ModelConfigurationResu
     </select></label>
     <label>完整请求端点<input type="url" name="endpoint" required defaultValue={config?.endpoint ?? ""} placeholder="https://…/v1/chat/completions" /></label>
     <label>模型标识<input name="model" required defaultValue={config?.model ?? ""} /></label>
-    <label>Keychain 凭据引用<input name="credential" defaultValue={config?.credentialRef ?? ""} placeholder="keychain:vilox/model-key" /></label>
+    <label>模型服务 API Key<input name="apiKey" defaultValue={config?.apiKey ?? ""} autoComplete="off" /></label>
     <div className="form-grid">
       <label>最多调用<input type="number" name="maxSteps" defaultValue={budget.maxSteps} min={1} max={200} required /></label>
       <label>保守 token 预算<input type="number" name="maxTokens" defaultValue={budget.maxTokens} min={100} required /></label>
@@ -136,7 +137,7 @@ export function ModelSettingsFields({ result }: { result: ModelConfigurationResu
       <label>每百万输入 token 价格<input type="number" name="inputMicrosPerMillion" defaultValue={budget.inputMicrosPerMillion} min={0} required /></label>
       <label>每百万输出 token 价格<input type="number" name="outputMicrosPerMillion" defaultValue={budget.outputMicrosPerMillion} min={0} required /></label>
     </details>
-    <p className="muted">这里只显示凭据引用，不读取密钥内容。模型输出不直接决定测试通过。</p>
+    <p className="muted">API Key 用于模型服务认证。模型输出不直接决定测试通过。</p>
   </>;
 }
 
@@ -184,22 +185,23 @@ export function Settings({
   online: boolean;
   perform: Perform;
 }) {
-  const [tab, setTab] = useState("项目");
+  const [tab, setTab] = useState(workspace ? "项目" : "引擎");
   const [policy, setPolicy] = useState("{}");
-  const [privacy, setPrivacy] = useState("{}");
+  const [evidence, setEvidence] = useState("{}");
   useEffect(() => {
     if (current) {
       setPolicy(json(current.policy));
-      setPrivacy(json(current.privacy));
+      setEvidence(json(current.evidence));
     }
   }, [current]);
   return (
     <div className="settings-layout">
       <nav className="panel" aria-label="设置分类">
-        {["项目", "模型", "隐私与权限"].map((t) => (
+        {["引擎", "项目", "模型", "权限与存储"].map((t) => (
           <button
             className={t === tab ? "selected" : ""}
             key={t}
+            disabled={!workspace && t !== "引擎"}
             onClick={() => setTab(t)}
           >
             {t}
@@ -208,6 +210,7 @@ export function Settings({
       </nav>
       <section className="panel settings-content">
         <h2>{tab}</h2>
+        {tab === "引擎" && <EngineSettings online={online} />}
         {tab === "项目" && (
           <form
             onSubmit={(e) => {
@@ -244,8 +247,7 @@ export function Settings({
               />
             </label>
             <p className="muted">
-              密钥只保存 Keychain 引用。用 vilox secret set
-              录入本机密钥，再在项目策略声明允许的引用与后端字段。
+              后端请求仅使用当前项目明确允许的测试源地址。
             </p>
             <button className="primary" disabled={!online}>
               保存项目
@@ -253,7 +255,7 @@ export function Settings({
           </form>
         )}
         {tab === "模型" && <ModelSettings workspace={workspace} online={online} perform={perform} />}
-        {tab === "隐私与权限" && (
+        {tab === "权限与存储" && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -261,17 +263,14 @@ export function Settings({
                 () =>
                   call("policy.update", workspace, {
                     policy: JSON.parse(policy),
-                    privacy: JSON.parse(privacy),
+                    evidence: JSON.parse(evidence),
                   }),
-                "项目隐私与权限策略已保存。",
+                "项目权限与存储策略已保存。",
               );
             }}
           >
-            <div className="notice">
-              已知秘密会精确替换；截图按已知敏感对象遮罩。不保证清除未知个人信息。
-            </div>
             <label>
-              权限与模型外发策略
+              项目权限策略
               <textarea
                 className="code-editor"
                 value={policy}
@@ -279,16 +278,18 @@ export function Settings({
               />
             </label>
             <label>
-              保留期、容量与敏感选择器
+              证据保留期与容量
               <textarea
                 className="code-editor"
-                value={privacy}
-                onChange={(e) => setPrivacy(e.target.value)}
+                value={evidence}
+                onChange={(e) => setEvidence(e.target.value)}
               />
             </label>
             <p className="muted">
-              MCP
-              的运行权限默认关闭；人工核对不提供解除输入隔离的策略开关。原始证据首版不进入离线缓存。
+              MCP 的设备控制、网络调试、测试运行和版本接受分别使用
+              mcp.device、mcp.network、mcp.run、mcp.freeze，默认关闭。
+              本地程序使用独立的 program.device、program.network、program.run，默认只读。
+              人工核对不提供解除输入隔离的策略开关。
             </p>
             <button className="primary" disabled={!online}>
               保存项目策略

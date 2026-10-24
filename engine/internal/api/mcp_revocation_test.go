@@ -11,7 +11,7 @@ func TestMCPViewRevocationAppliesToAlreadyDelegatedCredentials(t *testing.T) {
 	s, _ := testAPI(t)
 	s.Orchestrator = &orchestrator.Orchestrator{Store: s.Store}
 	ctx := context.Background()
-	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{"mcp": map[string]any{"view": true, "run": true}}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{"mcp": map[string]any{"view": true, "run": true}}, Evidence: map[string]any{}}
 	if err := s.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}

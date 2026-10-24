@@ -7,10 +7,9 @@ import (
 )
 
 func TestDefinitionOwnershipIsPartOfFrozenIdentity(t *testing.T) {
-	runtime := RuntimeIdentity{NodeVersion: "v24", SDKHash: "sdk", BootstrapHash: "worker", ProtocolVersion: "1"}
-	one := DefinitionIdentity("one", "same-source", runtime, nil)
-	two := DefinitionIdentity("two", "same-source", runtime, nil)
-	if one == two || one != DefinitionIdentity("one", "same-source", runtime, nil) {
+	one := DefinitionIdentity("one", "same-source", nil)
+	two := DefinitionIdentity("two", "same-source", nil)
+	if one == two || one != DefinitionIdentity("one", "same-source", nil) {
 		t.Fatal("definition identity lost workspace ownership or determinism")
 	}
 }

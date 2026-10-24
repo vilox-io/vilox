@@ -37,8 +37,8 @@ func (n *Netplane) VerifyProxyListener(ctx context.Context, workspace, sessionID
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	l := n.listeners[deviceID]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID {
+	l := n.listeners[sessionID]
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.DeviceID != deviceID {
 		return errors.New("PROXY_ROUTE_LISTENER_UNAVAILABLE")
 	}
 	if l.session.Address == address {
@@ -70,7 +70,7 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 	if err != nil {
 		return err
 	}
-	l := n.listeners[current.DeviceID]
+	l := n.listeners[current.SessionID]
 	if n.shuttingDown || !sameSession(current, expected) || current.State != "active" || current.BorrowedBy != "" || !listenerLive(l) ||
 		l.session.SessionID != current.SessionID || !sameSession(l.session, current) ||
 		route.WorkspaceID != current.WorkspaceID || route.SessionID != current.SessionID || route.DeviceID != current.DeviceID || route.HostAddress != current.Address ||
@@ -140,6 +140,9 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
 		return contracts.ProxyRoute{}, err
 	}
+	if session.DeviceID == "" {
+		return contracts.ProxyRoute{}, errors.New("NETWORK_DEVICE_ASSOCIATION_REQUIRED")
+	}
 	if session.DeviceID != device.DeviceID {
 		return contracts.ProxyRoute{}, errors.New("PROXY_ROUTE_DEVICE_MISMATCH")
 	}
@@ -148,13 +151,13 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 
 // ProxyEndpoint is an attempt-owned view of an already prepared route. It
 // performs no route creation and never changes proxy authentication policy.
-func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, deviceID, runID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
+func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
 	if n.Routes == nil {
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_NOT_ADMITTED")
 	}
 	n.mu.Lock()
-	l := n.listeners[deviceID]
-	if n.shuttingDown || !runEndpointMatches(l, workspace, runID, bindingID) {
+	l := n.listeners[sessionID]
+	if n.shuttingDown || !runEndpointMatches(l, workspace, runID, bindingID) || l.session.DeviceID != deviceID {
 		n.mu.Unlock()
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_NOT_ADMITTED")
 	}

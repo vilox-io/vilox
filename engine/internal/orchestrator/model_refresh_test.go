@@ -59,7 +59,7 @@ func TestModelRefreshRevalidatesRelationshipsBeforeAnyInput(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			o, base, attempt := scopedAttempt(t, "hierarchical")
 			p := &modelRefreshProvider{Provider: base.Provider}
-			o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+			o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 			ctx := context.Background()
 			original, err := o.agentObservation(ctx, "w", attempt)
 			if err != nil {
@@ -84,7 +84,7 @@ func TestModelRefreshRevalidatesRelationshipsBeforeAnyInput(t *testing.T) {
 func TestModelRefreshPreservesPortableQueryAndRebindsOnlyDirectCaptureReference(t *testing.T) {
 	o, base, attempt := scopedAttempt(t, "hierarchical")
 	p := &modelRefreshProvider{Provider: base.Provider}
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 	ctx := context.Background()
 	original, err := o.agentObservation(ctx, "w", attempt)
 	if err != nil {

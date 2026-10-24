@@ -5,17 +5,18 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -31,7 +32,6 @@ type Orchestrator struct {
 	Evidence      *evidence.Store
 	Net           *netplane.Netplane
 	Workers       *workersup.Supervisor
-	Privacy       *privacy.Privacy
 	Model         *model.Gateway
 	mu            sync.Mutex
 	runMu         sync.Mutex
@@ -90,8 +90,8 @@ func (o *Orchestrator) clearAgentModel(attemptID string) {
 	o.agentActions.Delete(attemptID)
 }
 
-func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor, p *privacy.Privacy) *Orchestrator {
-	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, Privacy: p, active: map[string]managedRun{}, deviceCancels: map[string]context.CancelFunc{}}
+func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
+	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceCancels: map[string]context.CancelFunc{}}
 }
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var w contracts.Workspace
@@ -362,7 +362,7 @@ func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, co
 			return false, err
 		}
 	}
-	if original.WorkspaceID != collected.WorkspaceID || original.Runtime != collected.Runtime || !sameVerificationSnapshot(original.Config, collected.Config) || !sameVerificationSnapshot(original.Manifest, collected.Manifest) {
+	if original.WorkspaceID != collected.WorkspaceID || !sameVerificationSnapshot(original.Config, collected.Config) || !sameVerificationSnapshot(original.Manifest, collected.Manifest) {
 		return false, nil
 	}
 	snapshots := []map[string]any{}
@@ -388,11 +388,12 @@ func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, co
 	return sameVerificationSnapshot(snapshots[0], snapshots[1]), nil
 }
 
-func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky, borrow bool) (contracts.Run, error) {
-	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, borrow, nil)
+func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string) (contracts.Run, error) {
+	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, networkSessions, nil)
 }
 
-func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky, borrow bool, admission *runAdmission) (contracts.Run, error) {
+func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, admission *runAdmission) (contracts.Run, error) {
+	networkSessions = maps.Clone(networkSessions)
 	runID := store.ID("run")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -427,17 +428,11 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e := o.validateDefinition(ctx, def, kind); e != nil {
 		return contracts.Run{}, e
 	}
-	identity, e := o.Workers.Identity(ctx)
-	if e != nil {
+
+	if e := o.validateDeviceAdmission(ctx, def, devices, networkSessions); e != nil {
 		return contracts.Run{}, e
 	}
-	if def.Runtime != identity {
-		return contracts.Run{}, errors.New("DEFINITION_RUNTIME_MISMATCH")
-	}
-	if e := o.validateDeviceAdmission(ctx, def, devices); e != nil {
-		return contracts.Run{}, e
-	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, Cleanup: []contracts.ResourceClosure{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}}
 	plan, e := o.planRun(ctx, r, def)
 	if e != nil {
 		return contracts.Run{}, e
@@ -456,9 +451,11 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	launched = true
 	go func() {
 		defer finishRun()
-		o.execute(runCtx, r, def, borrow)
+		o.execute(runCtx, r, def)
 	}()
-	return r, nil
+	result := r
+	result.NetworkSessions = maps.Clone(r.NetworkSessions)
+	return result, nil
 }
 func (o *Orchestrator) Status(ctx context.Context, workspace, id string) (contracts.Run, error) {
 	var r contracts.Run
@@ -484,7 +481,7 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 	}
 	return r, nil
 }
-func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workersup.Definition, borrow bool) {
+func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workersup.Definition) {
 	workspace := r.WorkspaceID
 	// Even a run canceled before its goroutine starts must read its immutable
 	// plan and seal the unstarted matrix, rather than dropping its queued owner.
@@ -558,7 +555,9 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 			finish()
 			return
 		}
-		admittedNetwork[device], err = o.Net.Borrow(ctx, workspace, device, r.RunID, borrow)
+		if sessionID := r.NetworkSessions[device]; sessionID != "" {
+			admittedNetwork[device], err = o.Net.Borrow(ctx, workspace, sessionID, device, r.RunID)
+		}
 		if err != nil {
 			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"manual_network_busy"}, Flags: []string{}})
 			finish()
@@ -705,15 +704,15 @@ func (o *Orchestrator) Report(ctx context.Context, workspace, runID string) (map
 	if report["workspaceId"] != workspace {
 		return nil, errors.New("FORBIDDEN")
 	}
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	view, err := protectedReport(pc, workspace, runID, report)
+	view, err := verifiedReport(workspace, runID, report)
 	if err != nil {
 		return nil, err
 	}
-	if err = o.checkPrivacyRevision(ctx, guard); err != nil {
+	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return nil, err
 	}
 	return view, nil
@@ -812,7 +811,12 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	if _, err := o.Store.Get(ctx, "definition", r.DefinitionHash, &definition); err == nil {
 		definitionAvailable = true
 	}
-	report := map[string]any{"version": "1.0.0", "workspaceId": r.WorkspaceID, "run": r, "attempts": attempts, "sealedAt": r.SealedAt, "notice": "已处理已知政策对象，不保证清除未知个人信息。"}
+	report := map[string]any{"version": "1.0.0", "workspaceId": r.WorkspaceID, "run": r, "attempts": attempts, "sealedAt": r.SealedAt}
+	ruleRevisions, mockStates, err := o.reportMockStates(ctx, r, attempts)
+	if err != nil {
+		return err
+	}
+	report["networkRuleRevisions"], report["mockStateSnapshots"] = ruleRevisions, mockStates
 	if r.Kind == "exploration" {
 		var exploration ExplorationDefinition
 		if _, err := o.Store.Get(ctx, "exploration_definition", r.DefinitionHash, &exploration); err == nil {
@@ -831,22 +835,21 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	report["evidenceManifest"] = manifest
 	report["evidenceIssues"] = issues
 	if definitionAvailable {
-		frozen := map[string]any{"definitionHash": definition.DefinitionHash, "runtime": definition.Runtime, "manifest": definition.Manifest, "workspaceSnapshot": definition.Config["workspaceSnapshot"]}
+		frozen := map[string]any{"definitionHash": definition.DefinitionHash, "manifest": definition.Manifest, "workspaceSnapshot": definition.Config["workspaceSnapshot"]}
 		if planningContext, exists := definition.Config["planningContext"]; exists {
 			frozen["planningContext"] = planningContext
 		}
 		report["definition"] = frozen
 	}
-	pc, guard, e := o.privacyBoundary(ctx, r.WorkspaceID)
+	_, guard, e := o.workspaceBoundary(ctx, r.WorkspaceID)
 	if e != nil {
 		return e
 	}
-	report = pc.RedactReport(report)
 	b, e := json.Marshal(report)
 	if e != nil {
 		return e
 	}
-	report["manifestHash"] = privacy.Hash(b)
+	report["manifestHash"] = digest.Hash(b)
 	report["sealedPayloadBase64"] = base64.StdEncoding.EncodeToString(b)
 	var existing map[string]any
 	if _, e = o.Store.Get(ctx, "report", r.RunID, &existing); e == nil {
@@ -899,11 +902,11 @@ func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID st
 	if e != nil || rel != ".vilox/briefs" {
 		return "", errors.New("BRIEF_PATH_ESCAPES_WORKSPACE")
 	}
-	pc, guard, e := o.privacyBoundary(ctx, workspace)
+	_, guard, e := o.workspaceBoundary(ctx, workspace)
 	if e != nil {
 		return "", e
 	}
-	report, e = protectedReport(pc, workspace, runID, report)
+	report, e = verifiedReport(workspace, runID, report)
 	if e != nil {
 		return "", e
 	}
@@ -911,15 +914,15 @@ func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID st
 	if e != nil {
 		return "", e
 	}
-	text := "# Vilox 修复提案\n\n此文件只描述问题，不修改源码或历史结论。\n\n运行：" + runID + "\n尝试：" + pc.RedactValue(attemptID).(string) + "\n\n```json\n" + string(b) + "\n```\n"
+	text := "# Vilox 修复提案\n\n此文件只描述问题，不修改源码或历史结论。\n\n运行：" + runID + "\n尝试：" + attemptID + "\n\n```json\n" + string(b) + "\n```\n"
 	path := filepath.Join(dir, store.ID("brief")+".md")
-	if e = o.checkPrivacyRevision(ctx, guard); e != nil {
+	if e = o.checkWorkspaceRevision(ctx, guard); e != nil {
 		return "", e
 	}
 	return path, os.WriteFile(path, []byte(text), 0600)
 }
 func (o *Orchestrator) Recover(ctx context.Context) error {
-	rows, e := o.Store.List(ctx, "run", "")
+	rows, e := o.Store.RunsForRecovery(ctx)
 	if e != nil {
 		return e
 	}
@@ -956,7 +959,8 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 				break
 			}
 		}
-		closures, err := o.Store.List(ctx, "closure", r.WorkspaceID)
+		owners := append([]string{r.RunID}, r.AttemptIDs...)
+		closures, err := o.Store.ListOwned(ctx, "closure", r.WorkspaceID, owners...)
 		if err != nil {
 			return err
 		}
@@ -966,9 +970,6 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 				return err
 			}
 			if attempt.SealedAt == "" {
-				if err = o.Auth.RevokeAttempt(ctx, id, r.WorkspaceID); err != nil {
-					return err
-				}
 				attempt.Lifecycle = "host_interrupted"
 				attempt.FinishedAt = r.SealedAt
 				attempt.SealedAt = r.SealedAt

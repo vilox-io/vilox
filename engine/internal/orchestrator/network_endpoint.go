@@ -95,13 +95,10 @@ func (o *Orchestrator) retireNetworkClients(ctx context.Context, r contracts.Run
 	var input contracts.NativeInput
 	_, readErr = o.Store.GetInWorkspace(ctx, "input", inputID, r.WorkspaceID, &input)
 	if errors.Is(readErr, store.ErrNotFound) {
-		if first.RetirementStatus == "unresolved" {
-			return finish(errors.New("NETWORK_CLIENT_RETIREMENT_REQUIRES_RECOVERY"))
-		}
 		// A pinned id that was already claimed by an earlier finalizer is safe to
 		// dispatch only while it has no ledger entry; Authority writes before I/O.
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		input, err = o.Authority.Input(stop, r.WorkspaceID, hold.HoldID, "", inputID, "terminate", map[string]any{"app": first.AppID}, "")
+		input, err = o.Authority.RetireNetworkClient(stop, r.WorkspaceID, hold.HoldID, inputID, first.AppID)
 		cancel()
 	} else {
 		err = readErr

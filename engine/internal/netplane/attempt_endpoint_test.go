@@ -16,11 +16,11 @@ import (
 
 func startEndpoint(t *testing.T, n *Netplane, s Session, run, attempt, body string) (contracts.Binding, contracts.NetworkProxyEndpoint) {
 	t.Helper()
-	b, err := n.ActivateRun(context.Background(), "w", s.DeviceID, run, s.SessionID, attempt, endpointTestClient(), []Rule{{ID: "case", Action: "mock", Status: 200, Body: body}})
+	b, err := n.ActivateRun(context.Background(), "w", s.DeviceID, run, s.SessionID, attempt, endpointTestClient(), "", []Rule{{ID: "case", Action: "mock", Status: 200, Body: body}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := n.ProxyEndpoint(context.Background(), "w", s.DeviceID, run, b.BindingID)
+	e, err := n.ProxyEndpoint(context.Background(), "w", s.SessionID, s.DeviceID, run, b.BindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestAttemptEndpointRejectsOldSocketsAndKeepsSameAttemptRules(t *testing.T) 
 	n := setupNet(t)
 	s := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	first, old := startEndpoint(t, n, s, "run", "first", "old")
@@ -47,7 +47,7 @@ func TestAttemptEndpointRejectsOldSocketsAndKeepsSameAttemptRules(t *testing.T) 
 			io.WriteString(c, prefix)
 		}
 	}
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "first"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "first"); err != nil {
 		t.Fatal(err)
 	}
 	second, next := startEndpoint(t, n, s, "run", "second", "second")
@@ -65,11 +65,11 @@ func TestAttemptEndpointRejectsOldSocketsAndKeepsSameAttemptRules(t *testing.T) 
 		c.Close()
 		t.Fatal("retired endpoint accepted a fresh connection")
 	}
-	rebound, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), []Rule{{ID: "scope", Action: "mock", Status: 200, Body: "scope"}})
+	rebound, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "scope", Action: "mock", Status: 200, Body: "scope"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := n.ProxyEndpoint(ctx, "w", s.DeviceID, "run", rebound.BindingID)
+	after, err := n.ProxyEndpoint(ctx, "w", s.SessionID, s.DeviceID, "run", rebound.BindingID)
 	if err != nil || after.ProxyAddress != next.ProxyAddress || after.EndpointID != next.EndpointID {
 		t.Fatal(after, err)
 	}
@@ -87,11 +87,11 @@ func TestAttemptEndpointRejectsOldSocketsAndKeepsSameAttemptRules(t *testing.T) 
 	if err != nil || len(flows) != 0 {
 		t.Fatal("old traffic entered next binding", flows, err)
 	}
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "second"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "second"); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	if len(n.listeners[s.DeviceID].endpoints) != 0 || len(n.listeners[s.DeviceID].pending) != 0 || len(n.listeners[s.DeviceID].conns) != 0 {
+	if len(n.listeners[s.SessionID].endpoints) != 0 || len(n.listeners[s.SessionID].pending) != 0 || len(n.listeners[s.SessionID].conns) != 0 {
 		t.Fatal("retired runtime retained")
 	}
 	n.mu.Unlock()
@@ -123,12 +123,12 @@ func TestAttemptEndpointAcceptBarrierCannotRetagOldConnection(t *testing.T) {
 	n := setupNet(t)
 	s := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = startEndpoint(t, n, s, "run", "first", "first")
 	n.mu.Lock()
-	l := n.listeners[s.DeviceID]
+	l := n.listeners[s.SessionID]
 	e := l.endpoints["first"]
 	n.mu.Unlock()
 	left, right := net.Pipe()
@@ -144,7 +144,7 @@ func TestAttemptEndpointAcceptBarrierCannotRetagOldConnection(t *testing.T) {
 		result <- err
 	}()
 	<-gate.entered
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "first"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "first"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := startEndpoint(t, n, s, "run", "second", "second")
@@ -188,7 +188,7 @@ func TestAttemptEndpoint300CasesReleaseRuntimeAndRecycleOnlyAfterRunRetirement(t
 			t.Fatal(err)
 		}
 		prepareTestRoute(t, n, s)
-		if _, err := n.Borrow(ctx, "w", s.DeviceID, "scale", true); err != nil {
+		if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "scale"); err != nil {
 			t.Fatal(err)
 		}
 		sessions[i] = s
@@ -203,7 +203,7 @@ func TestAttemptEndpoint300CasesReleaseRuntimeAndRecycleOnlyAfterRunRetirement(t
 				firstAddress = e.ProxyAddress
 			}
 			n.mu.Lock()
-			batch[i] = n.listeners[s.DeviceID].endpoints[attempt]
+			batch[i] = n.listeners[s.SessionID].endpoints[attempt]
 			n.mu.Unlock()
 			if b.EndpointID != e.EndpointID {
 				t.Fatal("runtime endpoint owner changed")
@@ -228,14 +228,14 @@ func TestAttemptEndpoint300CasesReleaseRuntimeAndRecycleOnlyAfterRunRetirement(t
 		}
 		for i, s := range sessions {
 			attempt := fmt.Sprintf("case-%03d", base+i)
-			if err := n.CloseAttempt(ctx, "w", s.DeviceID, "scale", attempt); err != nil {
+			if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "scale", attempt); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := batch[i].net.Accept(); !errors.Is(err, net.ErrClosed) {
 				t.Fatal("listener descriptor survived closure", err)
 			}
 			n.mu.Lock()
-			l := n.listeners[s.DeviceID]
+			l := n.listeners[s.SessionID]
 			remaining := len(l.endpoints) + len(l.pending) + len(l.conns)
 			retired := batch[i].current == nil
 			n.mu.Unlock()
@@ -273,7 +273,7 @@ func TestAttemptEndpoint300CasesReleaseRuntimeAndRecycleOnlyAfterRunRetirement(t
 		t.Fatal("run reservations not recycled", reserved, err)
 	}
 	s := sessions[0]
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "next-run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "next-run"); err != nil {
 		t.Fatal(err)
 	}
 	_, next := startEndpoint(t, n, s, "next-run", "next", "next")

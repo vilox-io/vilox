@@ -58,7 +58,7 @@ func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 }
 
 func TestWebBindingReadStillRejectsChangedAuthority(t *testing.T) {
-	for _, condition := range []string{"epoch", "input-state", "hold", "privacy", "cancelled"} {
+	for _, condition := range []string{"epoch", "input-state", "hold", "cancelled"} {
 		t.Run(condition, func(t *testing.T) {
 			a, _, hold := setup(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -84,15 +84,6 @@ func TestWebBindingReadStillRejectsChangedAuthority(t *testing.T) {
 			case "hold":
 				hold.State = "released"
 				if err := a.Store.Put(ctx, "hold", hold.HoldID, "w", hold); err != nil {
-					t.Fatal(err)
-				}
-			case "privacy":
-				var workspace contracts.Workspace
-				if _, err := a.Store.Get(ctx, "workspace", "w", &workspace); err != nil {
-					t.Fatal(err)
-				}
-				workspace.Privacy = map[string]any{"sensitiveHeaders": []any{"x-new-secret"}}
-				if err := a.Store.Put(ctx, "workspace", "w", "w", workspace); err != nil {
 					t.Fatal(err)
 				}
 			case "cancelled":

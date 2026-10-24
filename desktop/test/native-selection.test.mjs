@@ -3,22 +3,22 @@ import assert from "node:assert/strict";
 import { captureNativeSelection, portableNativeSelector, prepareNativeSelection, rebindNativeSelection, selectedNativeNode } from "../src/native-selection.ts";
 
 const node = (nodeId, id, text = "", extra = {}) => ({
-  nodeId, id, text, sensitive: false, enabled: true, visible: true, clickable: true,
+  nodeId, id, text, enabled: true, visible: true, clickable: true,
   bounds: [0, 0, 100, 100], ...extra,
 });
 const capture = (obsId, ...tree) => ({ obsId, appContext: "dev.vilox.demo", treeComplete: true, tree,
-  deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs", privacyFingerprint: "privacy",
-  origin: { holdId: "hold", connectionHash: "connection" }, mask: "masked", afterSettled: true });
+  deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+  origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true });
 
 test("portable locators cannot use unavailable facts or ignore unknown competing matches", () => {
   const target = node("target", "counter", "");
-  assert.equal(portableNativeSelector({ ...target, id: "[masked]", unavailableFields: ["id"] },
-    [{ ...target, id: "[masked]", unavailableFields: ["id"] }]), null);
+  assert.equal(portableNativeSelector({ ...target, id: "unavailable-value", unavailableFields: ["id"] },
+    [{ ...target, id: "unavailable-value", unavailableFields: ["id"] }]), null);
   assert.equal(portableNativeSelector(target,
-    [target, node("unknown", "[masked]", "", { unavailableFields: ["id"] })]), null);
+    [target, node("unknown", "unavailable-value", "", { unavailableFields: ["id"] })]), null);
   const titled = { ...target, text: "Public title" };
   assert.deepEqual(portableNativeSelector(titled, [titled,
-    node("unknown", "[masked]", "Different title", { unavailableFields: ["id"] })]), { text: "Public title" });
+    node("unknown", "unavailable-value", "Different title", { unavailableFields: ["id"] })]), { text: "Public title" });
   assert.equal(portableNativeSelector({ ...titled, unavailableFields: ["id", "text"] },
     [{ ...titled, unavailableFields: ["id", "text"] }]), null);
 });
@@ -86,25 +86,25 @@ test("missing targets cannot rebind by reused nodeId, tree index or geometry", (
   assert.equal(rebindNativeSelection(selected, "session", capture("obs-two")), null);
 });
 
-test("sensitive text never supplies a portable selection but a unique public ID may", () => {
-  const protectedField = node("one:password", "", "secret", { sensitive: true });
+test("original text supplies a portable selection and a unique ID remains preferred", () => {
+  const protectedField = node("one:password", "", "secret", { });
   const first = capture("obs-one", protectedField);
   const selected = captureNativeSelection("session", first, protectedField.nodeId);
-  assert.equal(selected.selector, null);
+  assert.deepEqual(selected.selector, { text: "secret" });
   assert.equal(selectedNativeNode(selected, "session", first), protectedField);
-  assert.equal(rebindNativeSelection(selected, "session", capture("obs-two", node("two:password", "", "secret", { sensitive: true }))), null);
+  assert.equal(rebindNativeSelection(selected, "session", capture("obs-two", node("two:password", "", "secret", { }))).nodeId, "two:password");
   const withID = capture("obs-one", { ...protectedField, id: "password" });
   const identified = captureNativeSelection("session", withID, protectedField.nodeId);
-  const next = capture("obs-two", node("two:password", "password", "", { sensitive: true }));
+  const next = capture("obs-two", node("two:password", "password", "", { }));
   assert.deepEqual(identified.selector, { id: "password" });
   assert.equal(selectedNativeNode(rebindNativeSelection(identified, "session", next), "session", next), next.tree[0]);
 });
 
-test("a text selector becoming sensitive loses selection instead of matching protected text", () => {
+test("a text selector with the same original value survives capture refresh", () => {
   const first = capture("obs-one", node("one:field", "", "text"));
   const selected = captureNativeSelection("session", first, "one:field");
-  const second = capture("obs-two", node("two:field", "", "text", { sensitive: true }));
-  assert.equal(rebindNativeSelection(selected, "session", second), null);
+  const second = capture("obs-two", node("two:field", "", "text", { }));
+  assert.equal(rebindNativeSelection(selected, "session", second).nodeId, "two:field");
 });
 
 test("session changes cannot adopt a selection even if every capture and target field matches", () => {
@@ -145,15 +145,15 @@ test("refresh keeps the original selector and rejects unknown competitors and in
   assert.equal(captureNativeSelection("session", { ...before, treeComplete: false }, "before:field").selector, null);
 });
 
-test("semantic preparation rejects changed source, input history, privacy or target sensitivity", () => {
+test("semantic preparation rejects changed source, input history or native target semantics", () => {
   const before = capture("before", node("before:field", "username"));
   const intent = captureNativeSelection("session", before, "before:field");
   const after = capture("after", node("after:field", "username"));
-  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash", "privacyFingerprint", "appContext"])
+  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash", "appContext"])
     assert.equal(prepareNativeSelection(intent, "session", before, { ...after, [field]: "changed" }), null, field);
   for (const patch of [{ origin: { ...after.origin, holdId: "other" } }, { origin: { ...after.origin, connectionHash: "other" } },
-    { origin: undefined }, { afterSettled: false }, { mask: "mask_unreliable" },
-    { tree: [node("after:field", "username", "", { sensitive: true })] },
+    { origin: undefined }, { afterSettled: false },
+    { tree: [node("after:field", "username", "", { inputProtection: "protected" })] },
     { tree: [node("after:field", "username", "", { role: "changed" })] }])
     assert.equal(prepareNativeSelection(intent, "session", before, { ...after, ...patch }), null);
   assert.equal(prepareNativeSelection(intent, "session", before, before), null);

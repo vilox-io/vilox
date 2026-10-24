@@ -73,8 +73,12 @@ func Begin(r contracts.PreparationRecord, index int, at string) (contracts.Prepa
 	return next, nil
 }
 
+// StepFailure distinguishes an unconfirmed effect from a platform's explicit
+// terminal failure. A terminal proof must close every resource of that step.
+type StepFailure struct{ Code, Proof string }
+
 // Receipt records a result even after interruption. It cannot make the operation usable.
-func Receipt(r contracts.PreparationRecord, index int, resources []contracts.ResourceClosure, candidate contracts.Device, binding map[string]any, code, at string) (contracts.PreparationRecord, error) {
+func Receipt(r contracts.PreparationRecord, index int, resources []contracts.ResourceClosure, candidate contracts.Device, binding map[string]any, failure *StepFailure, at string) (contracts.PreparationRecord, error) {
 	next, e := Copy(r)
 	if e != nil {
 		return r, e
@@ -85,6 +89,21 @@ func Receipt(r contracts.PreparationRecord, index int, resources []contracts.Res
 	allowed := map[string]bool{}
 	for _, id := range r.Steps[index].ResourceIDs {
 		allowed[id] = true
+	}
+	if failure != nil && failure.Code == "" {
+		return r, errors.New("PREPARATION_FAILURE_CODE_REQUIRED")
+	}
+	if failure != nil && failure.Proof != "" {
+		closed := map[string]bool{}
+		for _, resource := range resources {
+			if resource.Status != "closed" || resource.ProofRef != failure.Proof || closed[resource.ResourceID] {
+				return r, errors.New("PREPARATION_TERMINAL_CLOSURE_UNCONFIRMED")
+			}
+			closed[resource.ResourceID] = true
+		}
+		if len(closed) != len(allowed) {
+			return r, errors.New("PREPARATION_TERMINAL_CLOSURE_UNCONFIRMED")
+		}
 	}
 	for _, v := range resources {
 		if !allowed[v.ResourceID] || v.OwnerID != r.PreparationID || v.DeviceID != r.DeviceID {
@@ -112,11 +131,14 @@ func Receipt(r contracts.PreparationRecord, index int, resources []contracts.Res
 		next.BindingProof[k] = v
 	}
 	next.Steps[index].FinishedAt = at
-	next.Steps[index].ErrorCode = code
 	next.Steps[index].State = "completed"
-	if code != "" {
+	if failure != nil {
+		next.Steps[index].ErrorCode = failure.Code
 		next.Steps[index].State = "unknown"
-		next.ErrorCode = code
+		if failure.Proof != "" {
+			next.Steps[index].State = "failed"
+		}
+		next.ErrorCode = failure.Code
 		if next.State == "preparing" {
 			next.State = "needs_attention"
 		}

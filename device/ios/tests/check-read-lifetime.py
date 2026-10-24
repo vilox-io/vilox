@@ -111,12 +111,12 @@ class Server:
 
 def checks(server):
     total = 0
-    for method in ('observe', 'app-context'):
+    for method in ('observe', 'candidate', 'app-context'):
         before = server.counts()['reads']
         client = server.request(method)
         server.wait('controller-checked')
         result = server.response(client)
-        assert result.get('captureSeq') == '1' if method == 'observe' else result.get('epoch') == 'epoch'
+        assert result.get('captureSeq') == '1' if method != 'app-context' else result.get('epoch') == 'epoch'
         server.drain_main()
         assert server.counts()['reads'] == before + 1
         total += 1
@@ -158,7 +158,7 @@ def checks(server):
         total += 1
 
     declaration = ('X-Vilox-Read-Lifetime: connection',)
-    for method in ('observe', 'app-context'):
+    for method in ('observe', 'candidate', 'app-context'):
         before = server.counts()['reads']
         client = server.request(method, headers=declaration)
         server.wait('controller-checked')

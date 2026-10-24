@@ -5,11 +5,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,10 +28,28 @@ type Principal struct {
 }
 type Auth struct {
 	Store *store.Store
-	Keys  privacy.KeyStore
 }
 
-func New(s *store.Store, k privacy.KeyStore) *Auth { return &Auth{s, k} }
+func New(s *store.Store) *Auth { return &Auth{Store: s} }
+
+// Operator has no bearer credential. Only the private operator transport can
+// construct this principal, after kernel peer verification.
+func (a *Auth) Operator(ctx context.Context) (Principal, error) {
+	p := Principal{ID: "operator_" + strconv.Itoa(os.Getuid()), Kind: "operator", Scopes: []string{"view", "control.manual", "device.manage", "run", "network.manual", "policy.admin", "bootstrap.mcp", "engine.manage"}, Workspaces: []string{"*"}}
+	var current Principal
+	_, err := a.Store.Get(ctx, "principal", p.ID, &current)
+	if err == nil {
+		if current.Kind != "operator" || current.TokenHash != "" || current.Revoked {
+			return Principal{}, errors.New("OPERATOR_IDENTITY_UNAVAILABLE")
+		}
+		return p, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return Principal{}, err
+	}
+	return p, a.Store.Put(ctx, "principal", p.ID, "", p)
+}
+func (p Principal) IsOperator() bool { return p.Kind == "operator" }
 func Token() string {
 	b := make([]byte, 32)
 	if _, e := rand.Read(b); e != nil {
@@ -39,37 +58,14 @@ func Token() string {
 	return hex.EncodeToString(b)
 }
 func Hash(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
+
+// Client issues an automatic connection identity, without a saved bearer credential or OS authorization.
 func (a *Auth) Client(ctx context.Context, id, kind string, scopes []string) (string, error) {
-	key := "client/" + id
-	token, err := a.Keys.Get(key)
-	if errors.Is(err, privacy.ErrKeyNotFound) {
-		token = []byte(Token())
-		if err = a.Keys.Set(key, token); err != nil {
-			return "", err
-		}
-	} else if err != nil {
-		return "", err
-	}
-	var old Principal
-	_, err = a.Store.Get(ctx, "principal", id, &old)
-	if err == nil {
-		if old.Revoked {
-			return "", errors.New("client explicitly revoked")
-		}
-		if subtle.ConstantTimeCompare([]byte(old.TokenHash), []byte(Hash(string(token)))) != 1 {
-			return "", errors.New("client Keychain/engine identity mismatch")
-		}
-		return string(token), nil
-	}
-	if !errors.Is(err, store.ErrNotFound) {
-		return "", err
-	}
-	p := Principal{ID: id, Kind: kind, Scopes: scopes, Workspaces: []string{"*"}, TokenHash: Hash(string(token))}
-	if err = a.Store.Put(ctx, "principal", id, "", p); err != nil {
-		return "", err
-	}
-	return string(token), nil
+	token := Token()
+	p := Principal{ID: id, Kind: kind, Scopes: scopes, Workspaces: []string{"*"}, TokenHash: Hash(token)}
+	return token, a.Store.Batch(ctx, []store.Doc{{Kind: "principal", ID: id, Value: p, CreateOnly: true}}, "", "", nil)
 }
+
 func (a *Auth) Attempt(ctx context.Context, attempt, workspace string) (string, error) {
 	token := Token()
 	p := Principal{ID: store.ID("worker"), Kind: "worker", Scopes: []string{"attempt"}, Workspaces: []string{workspace}, AttemptID: attempt, TokenHash: Hash(token)}
@@ -88,7 +84,7 @@ func (a *Auth) Authenticate(ctx context.Context, header string) (Principal, erro
 		}
 		return zero, err
 	}
-	if subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(hash)) != 1 || p.Revoked {
+	if p.IsOperator() || subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(hash)) != 1 || p.Revoked {
 		return zero, errors.New("UNAUTHENTICATED")
 	}
 	if p.ExpiresAt != "" {
@@ -102,11 +98,35 @@ func (a *Auth) Authenticate(ctx context.Context, header string) (Principal, erro
 		if _, err := a.Store.Get(ctx, "principal", p.ParentID, &parent); err != nil || parent.Revoked {
 			return zero, errors.New("CREDENTIAL_REVOKED")
 		}
+		if p.Kind == "program" {
+			if len(p.Workspaces) != 1 {
+				return zero, errors.New("CREDENTIAL_REVOKED")
+			}
+			current := p.Scopes[:0]
+			for _, scope := range p.Scopes {
+				if parent.Has(scope, p.Workspaces[0]) {
+					current = append(current, scope)
+				}
+			}
+			p.Scopes = current
+		}
 	}
 	return p, nil
 }
 func (a *Auth) RevokeAttempt(ctx context.Context, attempt, workspace string) error {
-	rows, e := a.Store.List(ctx, "principal", workspace)
+	return a.RevokeAttempts(ctx, []string{attempt}, workspace)
+}
+
+// A run's historical attempts share one indexed credential query at recovery.
+func (a *Auth) RevokeAttempts(ctx context.Context, attempts []string, workspace string) error {
+	if len(attempts) == 0 {
+		return nil
+	}
+	owners := make(map[string]bool, len(attempts))
+	for _, attempt := range attempts {
+		owners[attempt] = true
+	}
+	rows, e := a.Store.AttemptPrincipals(ctx, workspace, attempts...)
 	if e != nil {
 		return e
 	}
@@ -115,7 +135,7 @@ func (a *Auth) RevokeAttempt(ctx context.Context, attempt, workspace string) err
 		if e = decode(r, &p); e != nil {
 			return e
 		}
-		if p.AttemptID == attempt && !p.Revoked {
+		if owners[p.AttemptID] && !p.Revoked {
 			p.Revoked = true
 			if e = a.Store.Put(ctx, "principal", p.ID, workspace, p); e != nil {
 				return e
@@ -148,7 +168,7 @@ func (p Principal) Require(scope, workspace string, human bool) error {
 	if !p.Has(scope, workspace) {
 		return fmt.Errorf("FORBIDDEN: %s", scope)
 	}
-	if human && (p.Kind != "desktop" && p.Kind != "cli") {
+	if human && !p.IsOperator() && (p.Kind != "desktop" && p.Kind != "cli") {
 		return errors.New("HUMAN_REQUIRED")
 	}
 	return nil

@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse,hashlib,os,plistlib,shutil,subprocess,tempfile
 
 DISPLAY_NAME='Vilox Mobile'
-RUNNER_ID='dev.vilox.mobile.xctrunner'
+RUNNER_ID='dev.vilox.automation.xctrunner'
 p=argparse.ArgumentParser();p.add_argument('--products',required=True);p.add_argument('--check-only',action='store_true');args=p.parse_args()
 products=Path(args.products).resolve();runner=products/'ViloxAutomation-Runner.app';mobile=products/'ViloxMobile.app'
 def read(bundle):return plistlib.loads((bundle/'Info.plist').read_bytes())

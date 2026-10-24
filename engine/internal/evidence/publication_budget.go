@@ -160,3 +160,37 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 	}
 	return total, nil
 }
+
+// Charge the full initial Flow plus its returned copy, bounded counter work,
+// and maximum decimal decision fields before it can occupy a publisher slot.
+func initialNetworkFlowBudget(start *store.InitialNetworkFlow) (int64, error) {
+	if start == nil {
+		return 0, nil
+	}
+	if start.Flow.MockState != nil {
+		return 0, errors.New("NETWORK_INITIAL_STAGE_INVALID")
+	}
+	charged := *start
+	// Preparation assigns one ev_ + 32-hex identity. Reserve that before
+	// admission too, so its known size does not require a later budget grow.
+	if charged.Flow.ExchangeRef == "" {
+		charged.Flow.ExchangeRef = "ev_00000000000000000000000000000000"
+	}
+	flow := charged.Flow
+	extra := int64(0)
+	if request := start.Mock; request != nil {
+		if len(request.Counts) == 0 || len(request.Counts) > 128 {
+			return 0, errors.New("NETWORK_INITIAL_STAGE_INVALID")
+		}
+		flow.MockState = &contracts.NetworkMockDecision{StateRef: request.Pin.StateRef, Generation: request.Pin.Generation, ProgramHash: request.Pin.ProgramHash, RuleRevision: request.RuleRevision, RuleID: request.Pin.RuleID, BindingID: request.BindingID, Ordinal: "9223372036854775807", ResponseIndex: 127, Outcome: "passThrough", Exhausted: true}
+		extra = 64 << 10 // bounded selected pin/head/generation reads and decision serialization
+	}
+	bytes, err := stageMetadataBudget([]store.Doc{{Value: &charged}, {Value: flow}}, nil)
+	if err != nil {
+		return 0, err
+	}
+	if bytes > int64(contracts.MaxWorkspaceEvidencePublishMemoryBytes)-extra {
+		return 0, errors.New("EVIDENCE_STAGE_METADATA_BUDGET")
+	}
+	return bytes + extra, nil
+}

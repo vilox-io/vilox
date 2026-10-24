@@ -20,17 +20,62 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 )
 
 type Schemas struct{ Files *protoregistry.Files }
 
+var protoCompilers = make(chan struct{}, 2)
+var protoCompileMemory = newCaptureMemory(128<<20, 128<<20)
+
+// Input limits and conservative descriptor/AST reservations bound admitted
+// compiler work. The charge covers both compilation and retained descriptors;
+// it is not a claim that source bytes measure exact Go heap usage.
+func protoSchemaCharge(sources map[string]string, roots []string) (int, error) {
+	if len(sources) == 0 || len(sources) > 256 || len(roots) == 0 || len(roots) > 256 {
+		return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+	}
+	charge := 1 << 20
+	for name, source := range sources {
+		if len(source) > 16<<20 || len(name) > 4096 {
+			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+		charge += (len(name)+len(source))*64 + 32<<10
+		if charge > 128<<20 {
+			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+	}
+	for _, root := range roots {
+		if len(root) > 4096 {
+			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+	}
+	return charge, nil
+}
+
 func CompileProto(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
+	charge, err := protoSchemaCharge(sources, roots)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	select {
+	case protoCompilers <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-protoCompilers }()
+	if !protoCompileMemory.acquire("compiler", charge) {
+		return nil, errors.New("PROTO_COMPILE_MEMORY_BUDGET_EXCEEDED")
+	}
+	defer protoCompileMemory.release("compiler", charge)
 	for n := range sources {
 		if path.Clean(n) != n || strings.HasPrefix(n, "/") || strings.HasPrefix(n, "../") || strings.Contains(n, "\\") {
 			return nil, errors.New("schema import outside frozen asset closure")
 		}
 	}
-	compiler := protocompile.Compiler{Resolver: &protocompile.SourceResolver{Accessor: func(n string) (io.ReadCloser, error) {
+	compiler := protocompile.Compiler{MaxParallelism: 1, Resolver: &protocompile.SourceResolver{Accessor: func(n string) (io.ReadCloser, error) {
 		v, ok := sources[n]
 		if !ok {
 			return nil, fmt.Errorf("frozen schema import missing: %s", n)

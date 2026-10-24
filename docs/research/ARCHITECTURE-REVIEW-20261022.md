@@ -1,6 +1,6 @@
 # Vilox 最终架构讨论与依据
 
-日期：2026-10-22。用户指定 Pi `claude-opus-5-5`、`xhigh`。父线程 Codex GPT 负责需求、源码核对、取舍和文档，Pi 只使用 read/grep/find/ls 做独立规划和审查。没有产品代码修改、构建、设备/模型验收、服务变更或 Git 提交。
+日期：2026-10-22。用户指定 Pi `claude-opus-5-5`、`xhigh`。父线程 Codex GPT 负责需求、源码核对、取舍和文档，Pi 只使用 read/grep/find/ls 做独立规划和审查。最初设计基线及报告均保留；其后版本调整与方案已提交为 `865edb7`。本次续审只改文档，没有产品代码修改、构建、设备/模型验收或服务变更。
 
 唯一目标文档：[FINAL-VILOX-ARCHITECTURE.md](../FINAL-VILOX-ARCHITECTURE.md)。[来源清单](ARCHITECTURE-REVIEW-20261022.sources.json)保存基线、固定 SHA、选读路径、报告哈希和模型配置。原研究总表仍由[调研入口](README.md)管理；项目入表、HEAD 核对、定向源码阅读、全仓审计、运行验证是不同覆盖程度。
 
@@ -11,7 +11,7 @@
 | 议题 | Pi 的初始意见或争议 | 最终取舍与理由 |
 |---|---|---|
 | 公共包 | 第一轮建议 `@vilox/client` 子路径，反对三个 SDK，认为会重复 schema/等待 | 父线程指出重复不是拆包的必然结果；第二轮接受两个薄领域 SDK + Wright，复用私有生成组件。满足用户已提出的独立分发需求，不另增加公开 client/rpc 产品 |
-| Go runtime | 完整产品保持一个 daemon；第三方是否需要独立最小运行 | 一个同源 binary，显式领域组合；基础 runtime 不带 UI/Node，SDK attach 或显式自有 child，不拆三个永久后台服务、不宣传 Node 直接嵌入 Go |
+| Go runtime | 完整产品保持一个 daemon；第三方是否需要独立最小运行 | 前七轮采用显式领域组合；第八九轮改为同源运行时按需 factory 与组件清单，基础安装不带 UI/Node，SDK attach 或显式自有 child，不拆三个永久后台服务、不宣传 Node 直接嵌入 Go |
 | 实例互斥 | 第二轮认为 stateRoot 锁 + 硬件 OS 锁即可，复杂度很小 | 父线程反驳进程死后锁释放不证明原生输入完成；第三轮查源码确认跨 store fence 不可见。增加每硬件持久 owner **引用**，回原 store 恢复，不复制输入日志。路由槽也需跨实例归属 |
 | 原文与权限 | 第二轮建议 browser 默认无 raw、查看需确认 | 父线程拒绝每次查看审批。按工作区已授权能力查看原文；面向模型默认安全视图。浏览器有独立 principal，同源检查，不能借 desktop 全权 token |
 | 等待/定位 | 第一轮提议新增 ui.waitFor/ui.act，TS 与 Go 各有入口 | 原生 Selector/actionability/wait 统一 Go Device；手工/attempt 只换授权上下文。SDK 构造 AST；滚动独立持久输入，unknown 不重试，不引入别名兜底 |
@@ -25,6 +25,8 @@
 第四轮对实际最终稿给出 `changes_requested`：要求补固定 owner 引用位置、版本错配、原库丢失限制、browser human-kind 差距、MCP 默认安全视图，以及 planned 措辞和 Wright 依赖。父线程核对源码后修订，并追加代码组织映射、KeyStore storeId 命名空间、普通透传不加 Mock 状态事务和按需 CA 的差距；修订稿另交 reviewer 复审。审查提到归档文档里旧 iOS 恢复缺口，父线程未把它当当前事实；当前 `runtime_recovery.go` 已有模拟器恢复逻辑，真正未支持的是缺少原 store 的独立接管。
 
 第五轮独立复审给出 `REVIEW_VERDICT: pass`，确认上述修订与目标/现状边界；其本轮源码复核仅覆盖恢复与 Netplane 片段，不等于再次全仓审计。父线程随后发现代码组织表误列了不存在的 `networkcore` 目录，已改为实际 `engine/internal/netplane` 内的协议处理子模块；此项路径校正及本审查记录另做最终增量复审。设计审查通过不代表当前产品、设备、模型或发行验收通过。
+
+第六轮因输出多个 verdict 标记而协议失败，不算有效审查；第七轮重新做限定增量复审，返回 pass。来源清单保留两轮的实际状态、读取范围与报告/结果哈希，不将失败轮次隐去，也不把第七轮扩写为全仓通过。
 
 第二轮任务的两个需求/报告相对路径未被工具找到，所以其需求覆盖不完整。第三轮改为绝对路径，工具事件确认完整读到需求、第一二轮报告及父草案后再讨论；没有把第二轮缺失项算成已审查。每轮请求与实际 outbound payload 均记录 `claude-opus-5-5/xhigh`，不是只改任务标题；这只能证明发出的 model/effort，不能证明提供方内部计算过程。
 
@@ -57,3 +59,23 @@ MobileRun、DITING、Google AndroidWorld、Artemis、Midscene、两个 iphone-us
 - 当前 KeyStore 默认依赖 macOS Keychain；无头/独立运行和 GC 需要明确组合与错误语义，不允许明文兜底。
 
 历史 r27 有真实候选的 CPU/耗时和适用矩阵记录；没有当前源码与旧版/上游的受控同环境对照。本次只完成设计与静态复核，不复写设备、模型或发行验收结论。完整实施差距、性能实验和验收场景集中于最终文档；不使用“9分/90分”代替它们。
+
+## 第八九轮：产品流程与实施合同续审
+
+在 `main@865edb7` 干净工作区继续讨论。第八轮先独立读完整需求/架构/执行细则，再选读当前 App、CLI/MCP、schema、Device/Network UI 与 Worker 导出；第九轮读取完整第八轮报告、父线程预先形成的缺口清单/草案以及代理端点和退役源码片段。没有进行新的上游全仓审计或设备/模型验证。
+
+- 接受简化：单运行时按需 factory + 实际组件清单，撤回 `device/network/all` 子集实例及升级规则；保留独立安装、显式 child、跨库 owner。
+- 补全产品：轻量工作区、资源级 pending、稳定实体导航；工作台聚合已有 verification/run/session，不另立 Task 总状态机；纯 API 测试按资源需求计划，不造设备。
+- 接受有界读取：资源/集合失效事件与分页权威快照、游标缺口恢复，替换每事件 full 历史读取；保留原有迟到/读回/权限校验。
+- 父线程反驳并修正：review 是技术预览，不是人工审批；scope 不能取代 workspace/owner/CAS/世代；手工 Mock 不要求输入 hold；verification 提交不保证已有 runId；不默认创建本机工作区；App ID 输入并非全部必填；共享计数不跨规则 revision 隐式续用；Flow/TS 不是必须让用户二选一的冲突。
+- 操作命名继续统一：命名 RPC/CLI/MCP/SDK 由一个目录生成，内部共用执行链；不因为避免重复 handler 而继续公开旧 raw/manual 输入接口。
+- 父线程亲读 `attempt_endpoint.go` 和 `orchestrator/network_endpoint.go`：同 run 端口保留、全历史扫描及 run 末退役不能靠“活跃 listener 少”解释掉。目标改为隔离 attempt/显式共享 scope 退役、有界端口池与活动 claim 索引，记录 App 重启代价及共享证据范围。
+- 进一步修正第九轮建议：OS bind 成功不足以接管另一库未退役的 host 地址，持久共享 claim 引用仍必需；编入 Go 的 Netplane/模型客户端不是单独安装服务；Flow 导出不自动写新草稿；已知初始化错误不一律说 unknown；纯 API 来源退役不强迫 Device/App。
+
+最终落点为[产品流程与实施合同](../PRODUCT-AND-IMPLEMENTATION.md)，并同步最终架构、执行合同和能力映射。上述是设计取舍；不是把两份 Pi 报告全文接受，也不是当前产品实施完成。最终候选另做静态一致性复审和父线程实际 diff/链接/生成检查。
+
+第十轮读完六份候选后要求修正：执行细则仍无条件写逐用例关闭入口，取消路径仍写 run 末退役，与显式共享 scope 冲突。父线程同步修正隔离 attempt／共享 scope 的边界，并明确纯 API 不终止设备 App、不受设备 lane 数为零限制。另补网页限制：离线页面只能重连已启动服务，须由 CLI/MCP/Mac 显式启动原实例再打开当前地址，不能从网页凭空启动进程。修订后再做限定静态复审；本记录不提前声明该复审通过。
+
+## 用户确认的后续命名决策
+
+测试作者 SDK 的最终公开名称改为 `@vilox/test`，目标目录 `packages/test`；Device、Network 和 Go Test 的职责不变。历史讨论中的 Wright 保留原文作为当时名称，当前代码仍使用 `@vilox/wright`。实施时同步包清单、导入、锁文件、导出和示例，不增加旧名 alias。本次仅同步目标文档；此前 Pi 静态审查收据绑定此前快照，本次名称修订由父线程另做差异与引用检查。

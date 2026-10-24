@@ -103,7 +103,7 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 	}))
 	defer server.Close()
-	s.Model = model.New(s.Store, s.Privacy, s.Evidence)
+	s.Model = model.New(s.Store, s.Evidence)
 	if _, err = s.Model.Configure(ctx, "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL, "model": "protocol-fixture", "budget": map[string]any{"maxSteps": 5, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}}); err != nil {
 		t.Fatal(err)
 	}

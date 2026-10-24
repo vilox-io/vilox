@@ -9,8 +9,7 @@ import (
 	"errors"
 )
 
-// EvidenceObject contains the exact already-masked or encrypted immutable
-// bytes. Object identity is global; visibility and quota remain workspace
+// EvidenceObject contains the original immutable bytes. Object identity is global; visibility and quota remain workspace
 // scoped through evidence documents and their reference index.
 type EvidenceObject struct {
 	Hash string

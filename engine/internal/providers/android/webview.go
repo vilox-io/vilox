@@ -14,12 +14,12 @@ import (
 
 type androidWebViewAdapter struct{ provider *Provider }
 
-type androidWebViewObservationError struct{ cause error }
+type androidWebViewContextError struct{ cause error }
 
-func (e *androidWebViewObservationError) Error() string {
-	return "ANDROID_WEBVIEW_OBSERVATION_UNCONFIRMED"
+func (e *androidWebViewContextError) Error() string {
+	return "ANDROID_WEBVIEW_CONTEXT_UNCONFIRMED"
 }
-func (e *androidWebViewObservationError) Unwrap() error { return e.cause }
+func (e *androidWebViewContextError) Unwrap() error { return e.cause }
 
 func (p *Provider) WebViewAdapter() webview.Adapter { return &androidWebViewAdapter{provider: p} }
 
@@ -27,11 +27,11 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	if err := t.verify(ctx); err != nil {
 		return webview.Owner{}, err
 	}
-	observation, err := a.provider.PlatformProvider.Observe(ctx, d)
+	foreground, err := a.provider.AppContext(ctx, d)
 	if err != nil {
-		return webview.Owner{}, &androidWebViewObservationError{cause: err}
+		return webview.Owner{}, &androidWebViewContextError{cause: err}
 	}
-	if observation.AppContext != app || observation.Epoch != d.Epoch || observation.ProviderInstance != d.ProviderInstance {
+	if foreground != app {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED")
 	}
 	raw, err := t.shell(ctx, []string{"ps", "-A", "-o", "PID,UID,NAME"})

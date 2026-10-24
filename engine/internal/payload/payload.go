@@ -1,76 +1,88 @@
-// Package payload validates the exact packaged runtime before host credentials or device connections are opened.
+// Package payload describes a packaged runtime and checks the paths required to
+// launch it. Opening a manifest never reads or hashes its payload files.
 package payload
 
 import (
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 type Entry struct {
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	Size int64 `json:"size"`
 }
 type Manifest struct {
+	Version         string           `json:"version"`
 	ProtocolVersion string           `json:"protocolVersion"`
+	BuildID         string           `json:"buildId"`
+	InstallationID  string           `json:"installationId,omitempty"`
 	Missing         []string         `json:"missing"`
 	Files           map[string]Entry `json:"files"`
 }
 
-func Verify(path string) error {
-	raw, err := os.ReadFile(path)
+var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+var idPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+
+func Load(path string) (Manifest, error) {
+	var manifest Manifest
+	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return manifest, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return manifest, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return manifest, errors.New("PAYLOAD_MANIFEST_BUDGET")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, (8<<20)+1))
+	if err != nil {
+		return manifest, err
 	}
 	if len(raw) > 8<<20 {
-		return errors.New("PAYLOAD_MANIFEST_BUDGET")
+		return manifest, errors.New("PAYLOAD_MANIFEST_BUDGET")
 	}
-	var manifest Manifest
-	if json.Unmarshal(raw, &manifest) != nil || manifest.ProtocolVersion != contracts.ProtocolVersion || len(manifest.Files) == 0 || len(manifest.Files) > 25000 || len(manifest.Missing) != 0 {
-		return errors.New("PAYLOAD_MANIFEST_INVALID")
+	if json.Unmarshal(raw, &manifest) != nil || manifest.ProtocolVersion != contracts.ProtocolVersion || !versionPattern.MatchString(manifest.Version) || !idPattern.MatchString(manifest.BuildID) || manifest.InstallationID != "" && !idPattern.MatchString(manifest.InstallationID) || len(manifest.Files) == 0 || len(manifest.Files) > 25000 || len(manifest.Missing) != 0 {
+		return manifest, errors.New("PAYLOAD_MANIFEST_INVALID")
+	}
+	for relative, entry := range manifest.Files {
+		if filepath.IsAbs(relative) || filepath.Clean(relative) != relative || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || entry.Size < 0 || entry.Size > 1<<30 {
+			return manifest, errors.New("PAYLOAD_ENTRY_INVALID")
+		}
 	}
 	root, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
-		return err
+		return manifest, err
 	}
-	for _, required := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "worker/dist/runtime.json", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
+	for _, required := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
 		if _, ok := manifest.Files[required]; !ok {
-			return errors.New("PAYLOAD_REQUIRED_FILE_MISSING")
+			return manifest, errors.New("PAYLOAD_REQUIRED_FILE_MISSING")
 		}
-	}
-	for relative, entry := range manifest.Files {
-		if filepath.IsAbs(relative) || filepath.Clean(relative) != relative || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || entry.Size < 0 || entry.Size > 1<<30 {
-			return errors.New("PAYLOAD_ENTRY_INVALID")
-		}
-		full, err := filepath.EvalSymlinks(filepath.Join(root, relative))
+		full, err := filepath.EvalSymlinks(filepath.Join(root, required))
 		if err != nil {
-			return err
+			return manifest, err
 		}
 		within, err := filepath.Rel(root, full)
 		if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-			return errors.New("PAYLOAD_PATH_ESCAPES_BUNDLE")
+			return manifest, errors.New("PAYLOAD_PATH_ESCAPES_BUNDLE")
 		}
-		file, err := os.Open(full)
+		info, err := os.Stat(full)
 		if err != nil {
-			return err
+			return manifest, err
 		}
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != entry.Size {
-			file.Close()
-			return errors.New("PAYLOAD_SIZE_OR_TYPE_MISMATCH")
+		if !info.Mode().IsRegular() {
+			return manifest, errors.New("PAYLOAD_FILE_TYPE_INVALID")
 		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, io.LimitReader(file, entry.Size+1))
-		file.Close()
-		if err != nil || size != entry.Size || hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
-			return errors.New("PAYLOAD_HASH_MISMATCH")
+		if (required == "bin/viloxd" || required == "bin/vilox" || required == "node/bin/node") && info.Mode()&0111 == 0 {
+			return manifest, errors.New("PAYLOAD_EXECUTABLE_REQUIRED")
 		}
 	}
-	return nil
+	return manifest, nil
 }

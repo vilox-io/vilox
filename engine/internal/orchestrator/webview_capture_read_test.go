@@ -29,8 +29,12 @@ func (b *captureReadBrowser) Verify(ctx context.Context) (webview.Owner, error) 
 	}
 	return webview.Owner{App: "dev.vilox.fixture", ProcessID: "10", ProcessStart: "birth", Proof: "fixture-owner"}, nil
 }
-func (b *captureReadBrowser) Targets(context.Context) ([]webview.Target, error) {
-	return []webview.Target{{TargetID: "page", App: "dev.vilox.fixture", URL: "https://fixture.invalid/", Title: "fixture"}}, nil
+func (b *captureReadBrowser) Targets(ctx context.Context) (webview.Inventory, error) {
+	owner, err := b.Verify(ctx)
+	if err != nil {
+		return webview.Inventory{}, err
+	}
+	return webview.Inventory{Owner: owner, Targets: []webview.Target{{TargetID: "page", App: "dev.vilox.fixture", URL: "https://fixture.invalid/", Title: "fixture"}}}, nil
 }
 func (b *captureReadBrowser) Attach(context.Context, string) (webview.Page, error) { return b, nil }
 func (b *captureReadBrowser) Close() error                                         { return nil }
@@ -49,7 +53,7 @@ func (b *captureReadBrowser) Call(ctx context.Context, method string, params map
 		return json.RawMessage(`{"result":{"objectId":"document"}}`), nil
 	}
 	if params["returnByValue"] == true {
-		return json.RawMessage(`{"result":{"value":{"complete":true,"total":1,"elements":[{"nodeId":"","tag":"BUTTON","id":"subject","text":"read result","textComplete":true,"valueAvailable":false,"sensitive":false,"enabled":true,"visible":true,"editable":false,"focused":false,"bounds":{"x":2,"y":3,"width":100,"height":40}}]}}}`), nil
+		return json.RawMessage(`{"result":{"value":{"complete":true,"total":1,"elements":[{"nodeId":"","tag":"BUTTON","id":"subject","text":"read result","textComplete":true,"valueAvailable":false,"enabled":true,"visible":true,"editable":false,"focused":false,"bounds":{"x":2,"y":3,"width":100,"height":40}}]}}}`), nil
 	}
 	return json.RawMessage(`{"result":{"objectId":"captured-object"}}`), nil
 }
@@ -173,7 +177,7 @@ func TestWebReadCanOutliveNativeInputFreshnessWithoutRefreshingCapture(t *testin
 }
 
 func TestWebReadRejectsAuthorityChangesAcrossDebuggerWork(t *testing.T) {
-	for _, condition := range []string{"epoch", "input-state", "hold", "privacy", "cancelled"} {
+	for _, condition := range []string{"epoch", "input-state", "hold", "cancelled"} {
 		t.Run(condition, func(t *testing.T) {
 			o, workspace, attempt, browser := webCaptureReadFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -198,9 +202,6 @@ func TestWebReadRejectsAuthorityChangesAcrossDebuggerWork(t *testing.T) {
 					}
 					hold.State = "released"
 					return o.Store.Put(ctx, "hold", hold.HoldID, workspace.WorkspaceID, hold)
-				case "privacy":
-					workspace.Privacy = map[string]any{"sensitiveHeaders": []any{"x-new-secret"}}
-					return o.Store.Put(ctx, "workspace", workspace.WorkspaceID, workspace.WorkspaceID, workspace)
 				case "cancelled":
 					cancel()
 					return ctx.Err()
@@ -212,6 +213,31 @@ func TestWebReadRejectsAuthorityChangesAcrossDebuggerWork(t *testing.T) {
 			}
 			if browser.mutations != 0 {
 				t.Fatal("failed read sent DOM input")
+			}
+		})
+	}
+}
+
+func TestWebReadRequiresDeclaredWorkspaceAppBeforeDebuggerAccess(t *testing.T) {
+	for _, sample := range []struct {
+		name, app, code string
+	}{
+		{"missing", "", "WORKSPACE_APP_NOT_DECLARED"},
+		{"different-app", "dev.vilox.other", "WEBVIEW_NATIVE_OBSERVATION_REQUIRED"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			o, workspace, attempt, browser := webCaptureReadFixture(t)
+			workspace.Apps = map[string]string{"android": sample.app}
+			verified := false
+			browser.hook = func(context.Context) error {
+				verified = true
+				return nil
+			}
+			if _, err := o.webOperation(context.Background(), workspace, attempt, "web.targets", map[string]any{}); err == nil || err.Error() != sample.code {
+				t.Fatal("undeclared or cross-App read was not rejected at its scope boundary", err)
+			}
+			if verified || browser.mutations != 0 {
+				t.Fatal("invalid App scope reached the debugger", verified, browser.mutations)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,19 +49,42 @@ func TestKeyboardWindowInventoryRequiresVisibleOfficialType(t *testing.T) {
 	}
 }
 
+func TestKeyboardWindowInventoryProjectsTheCapturedDisplay(t *testing.T) {
+	hiddenMain := strings.Replace(shownKeyboardWindow, "0 8 0 [", "0 -1 0 [", 1)
+	shownOther := strings.Replace(shownKeyboardWindow, "Input Panel 0 700 52", "Other Input Panel 1 701 53", 1)
+	hiddenOther := strings.Replace(shownOther, "0 8 0 [", "0 -1 0 [", 1)
+	for name, fixture := range map[string]struct {
+		rows []string
+		want bool
+	}{
+		"main hidden other shown":     {[]string{appWindow, hiddenMain, shownOther}, false},
+		"main shown other hidden":     {[]string{appWindow, shownKeyboardWindow, hiddenOther}, true},
+		"only other display keyboard": {[]string{appWindow, shownOther}, false},
+		"both shown":                  {[]string{appWindow, shownKeyboardWindow, shownOther}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			visible, err := keyboardStateFromWindowDump([]byte(windowDump(fixture.rows...)))
+			if err != nil || visible != fixture.want {
+				t.Fatalf("captured display state=%v want=%v err=%v", visible, fixture.want, err)
+			}
+		})
+	}
+}
+
 func TestKeyboardWindowInventoryValidatesCurrentTransformColumns(t *testing.T) {
 	output := strings.Replace(windowDump(appWindow, shownKeyboardWindow), keyboardHeader,
 		keyboardHeader+" [ OffsetX OffsetY ] [ ScaleX ScaleY PivotX PivotY ]", 1)
+	columns := fmt.Sprintf(" [ %-8s%-8s] [ %-8s%-8s%-8s%-8s]", "-1.25", "0", "1", "1", "0.5", "0.5")
 	for _, row := range []string{appWindow, shownKeyboardWindow} {
-		output = strings.Replace(output, row, row+" [ -1.25 0 ] [ 1 1 0.5 0.5 ]", 1)
+		output = strings.Replace(output, row, row+columns, 1)
 	}
 	if visible, err := keyboardStateFromWindowDump([]byte(output)); err != nil || !visible {
 		t.Fatal(visible, err)
 	}
 	for _, invalid := range []string{
-		strings.Replace(output, " [ -1.25 0 ] [ 1 1 0.5 0.5 ]", "", 1),
-		strings.Replace(output, "[ 1 1 0.5 0.5 ]", "[ 1 1 NaN 0.5 ]", 1),
-		strings.Replace(output, "[ 1 1 0.5 0.5 ]", "[ 1 1 0.5", 1),
+		strings.Replace(output, columns, "", 1),
+		strings.Replace(output, "0.5     0.5     ]", "NaN     0.5     ]", 1),
+		strings.Replace(output, "0.5     0.5     ]", "0.5     0.5", 1),
 	} {
 		if _, err := keyboardStateFromWindowDump([]byte(invalid)); err == nil {
 			t.Fatal("accepted incomplete transform row")
@@ -178,6 +202,15 @@ func nativeKeyboardRegistry(t *testing.T, d contracts.Device, observation provid
 			}
 			copy := observation
 			value = &copy
+		case "/v1/candidate":
+			if request["controllerBinding"] != d.ControllerBinding || request["epoch"] != d.Epoch {
+				t.Error("candidate lost native binding")
+			}
+			unproven := false
+			value = &contracts.NativeCandidate{CaptureSeq: "1", ProviderInstance: d.ProviderInstance, Epoch: d.Epoch,
+				AppContext: "dev.vilox.demo", Tree: []contracts.UINode{}, TreeStructure: "hierarchical", TreeComplete: true,
+				Viewport: map[string]any{"physicalSize": []int{1224, 2700}, "logicalSize": []int{1224, 2700}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}},
+				Source:   contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}, KeyboardVisible: &unproven}
 		default:
 			t.Error("unexpected native operation", r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -206,6 +239,85 @@ func nativeKeyboardRegistry(t *testing.T, d contracts.Device, observation provid
 	}
 	t.Cleanup(func() { _ = registry.CloseBinding(context.Background(), d) })
 	return registry
+}
+
+func TestKeyboardCandidateUsesItsOwnCompleteWindowBracket(t *testing.T) {
+	for _, scenario := range []string{"shown", "absent", "unavailable", "changed inventory", "changed focus", "changed identity", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := keyboardDevice()
+			dump := windowDump(appWindow, shownKeyboardWindow)
+			if scenario == "absent" {
+				dump = windowDump(appWindow)
+			} else if scenario == "unavailable" {
+				dump = "permission denied\n"
+			}
+			f := keyboardReadTool(t, dump)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mutate := func(r *http.Request, _ int, _ any) {
+				if r.URL.Path != "/v1/candidate" {
+					return
+				}
+				switch scenario {
+				case "changed inventory":
+					if err := os.WriteFile(f.inventory, []byte(windowDump(appWindow)), 0600); err != nil {
+						t.Error(err)
+					}
+				case "changed focus":
+					changed := strings.ReplaceAll(dump, "window: 41", "window: 52")
+					if err := os.WriteFile(f.inventory, []byte(changed), 0600); err != nil {
+						t.Error(err)
+					}
+				case "changed identity":
+					if err := os.WriteFile(f.hardware, []byte(strings.Repeat("A", 64)), 0600); err != nil {
+						t.Error(err)
+					}
+				case "cancelled":
+					cancel()
+				}
+			}
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).ObserveCandidate(ctx, d)
+			switch scenario {
+			case "changed inventory", "changed focus":
+				if providers.NativeReadFailureCode(err) != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+					t.Fatal("proven window transition became permanent missing metadata", err)
+				}
+			case "changed identity":
+				if !errors.Is(err, errKeyboardSourceChanged) {
+					t.Fatal("candidate adopted another keyboard source", err)
+				}
+			case "cancelled":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("candidate lost cancellation", err)
+				}
+			default:
+				if err != nil || got.CaptureSeq != "1" || got.AppContext != "dev.vilox.demo" {
+					t.Fatal("keyboard read replaced the actual candidate", got, err)
+				}
+			}
+			if scenario == "shown" || scenario == "absent" {
+				if got.KeyboardVisible == nil || *got.KeyboardVisible != (scenario == "shown") {
+					t.Fatal("candidate omitted known keyboard state", got.KeyboardVisible)
+				}
+			} else if got.KeyboardVisible != nil {
+				t.Fatal("unavailable/different bracket became a known keyboard state", got.KeyboardVisible)
+			}
+			commands := keyboardCommands(t, f.log)
+			if strings.Count(commands, "/v1/candidate") != 1 || strings.Contains(commands, "/v1/observe") {
+				t.Fatal("candidate fell back to a screenshot/capture or retried", commands)
+			}
+			if scenario == "shown" || scenario == "absent" {
+				position := 0
+				for _, step := range []string{"'bm'", "'cat'", "/v1/hello", "'hidumper'", "/v1/candidate", "'hidumper'", "'bm'", "'cat'", "/v1/hello"} {
+					next := strings.Index(commands[position:], step)
+					if next < 0 {
+						t.Fatal("candidate omitted its ordered window/identity boundary", step, commands)
+					}
+					position += next + len(step)
+				}
+			}
+		})
+	}
 }
 
 func nativeKeyboardCapture(d contracts.Device) providers.RawObservation {
@@ -514,7 +626,14 @@ func TestKeyboardObserveRequiresIdenticalCompleteWindowBookends(t *testing.T) {
 				}
 			}
 			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
-			requireKeyboardCapture(t, got, err)
+			changed := name == "keyboard disappeared" || strings.HasPrefix(name, "same boolean")
+			if changed {
+				if providers.NativeReadFailureCode(err) != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+					t.Fatal("proven window transition became permanent missing metadata", err)
+				}
+			} else {
+				requireKeyboardCapture(t, got, err)
+			}
 			if name == "CRLF normalized" {
 				if got.KeyboardVisible == nil || !*got.KeyboardVisible {
 					t.Fatal("line-ending normalization lost complete matching inventories")
@@ -577,5 +696,45 @@ func TestKeyboardObserveCancellationStartsNoLaterRead(t *testing.T) {
 				t.Fatal("cancellation started a subsequent capture or WM/identity probe", commands)
 			}
 		})
+	}
+}
+
+func TestKeyboardWindowInventoryDecodesActualFullWidthScaleColumns(t *testing.T) {
+	// Actual API26 WMS formatting from ALN-AL80: neither scale value leaves a
+	// separator. A background App's animation must not erase keyboard metadata.
+	transforms := " [ 0       0       ] [ 0.6253970.6246320.5     0.5     ]"
+	for _, shown := range []bool{false, true} {
+		keyboard := shownKeyboardWindow
+		if !shown {
+			keyboard = strings.Replace(keyboard, "0 8 0 [", "0 -1 0 [", 1)
+		}
+		raw := strings.Replace(windowDump(appWindow, keyboard), keyboardHeader, keyboardHeader+" [ OffsetX OffsetY ] [ ScaleX ScaleY PivotX PivotY ]", 1)
+		for _, row := range []string{appWindow, keyboard} {
+			raw = strings.Replace(raw, row, row+transforms, 1)
+		}
+		got, err := keyboardStateFromWindowDump([]byte(raw))
+		if err != nil || got != shown {
+			t.Fatal(shown, got, err)
+		}
+		for _, bad := range []string{
+			strings.Replace(raw, "0.6253970.624632", "0.625390.624632", 1),
+			strings.Replace(raw, "0.6253970.624632", "0.625397NaN     ", 1),
+			strings.Replace(raw, "0.6253970.624632", "0.6253 70.624632", 1),
+		} {
+			if _, err := keyboardStateFromWindowDump([]byte(bad)); err == nil {
+				t.Fatal("malformed fixed-width columns accepted")
+			}
+		}
+	}
+}
+
+func TestKeyboardWindowInventoryReadsCompleteAPI26PhysicalDump(t *testing.T) {
+	raw, err := os.ReadFile("testdata/window_manager_api26_hidden.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible, err := keyboardStateFromWindowDump(raw)
+	if err != nil || visible {
+		t.Fatal("actual background input-method window was not recognized as hidden", visible, err)
 	}
 }

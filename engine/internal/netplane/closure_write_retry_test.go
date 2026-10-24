@@ -13,7 +13,7 @@ func TestClosureWriteFailureRetainsExactStoppedProducersUntilRetryCommits(t *tes
 	session := openMock(t, n, "manual")
 	ctx := context.Background()
 	n.mu.Lock()
-	l := n.listeners[session.DeviceID]
+	l := n.listeners[session.SessionID]
 	producer := l.current
 	n.mu.Unlock()
 	resourceID := lifecycle.BindingResource(producer.Info).ResourceID
@@ -38,9 +38,9 @@ func TestClosureWriteFailureRetainsExactStoppedProducersUntilRetryCommits(t *tes
 		t.Fatal("failed batch partially closed the obligation", storedClosure, err)
 	}
 	n.mu.Lock()
-	retained := n.listeners[session.DeviceID] == l && l.retiring && !l.closing && l.current == nil && len(l.pending) == 1 && l.pending[0] == producer
+	retained := n.listeners[session.SessionID] == l && l.retiring && !l.closing && l.current == nil && len(l.pending) == 1 && l.pending[0] == producer
 	n.mu.Unlock()
-	if !retained || n.Configured(session.DeviceID) {
+	if !retained || n.Configured("w", session.SessionID, session.DeviceID) {
 		t.Fatal("uncommitted producer was forgotten or advertised usable", retained)
 	}
 	if producer.enter() {
@@ -63,7 +63,7 @@ func TestClosureWriteFailureRetainsExactStoppedProducersUntilRetryCommits(t *tes
 		t.Fatal(storedSession, err)
 	}
 	n.mu.Lock()
-	forgotten := n.listeners[session.DeviceID] == nil && len(l.pending) == 0
+	forgotten := n.listeners[session.SessionID] == nil && len(l.pending) == 0
 	n.mu.Unlock()
 	if !forgotten {
 		t.Fatal("durably closed producer remained reserved")

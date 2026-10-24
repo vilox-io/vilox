@@ -264,7 +264,7 @@ func TestFlowMetadataReadIsBoundedOriginalAndRevisionPinned(t *testing.T) {
 	if _, err = n.FlowRead(ctx, "w", flow.FlowID, "", tampered); err == nil {
 		t.Fatal("forged cursor accepted")
 	}
-	restarted := New(n.DB, n.Evidence, n.Privacy)
+	restarted := New(n.DB, n.Evidence)
 	if _, err = restarted.FlowRead(ctx, "w", flow.FlowID, "", first.NextCursor); err == nil {
 		t.Fatal("old process cursor accepted")
 	}
@@ -396,11 +396,11 @@ func TestSnapshotBorrowKeepsFrozenManualBindingAndDistinctGenerationSemantics(t 
 	}
 	fetch("manual")
 	savedFlow(t, n, "w")
-	admitted, err := n.Borrow(ctx, "w", session.DeviceID, "run-owner", true)
+	admitted, err := n.Borrow(ctx, "w", session.SessionID, session.DeviceID, "run-owner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := n.ActivateRun(ctx, "w", session.DeviceID, "run-owner", admitted, "attempt-generation", endpointTestClient(), []Rule{{ID: "run", Path: "/home", Action: "mock", Status: 200, Body: "run"}})
+	binding, err := n.ActivateRun(ctx, "w", session.DeviceID, "run-owner", admitted, "attempt-generation", endpointTestClient(), "", []Rule{{ID: "run", Path: "/home", Action: "mock", Status: 200, Body: "run"}})
 	if err != nil {
 		t.Fatal(err)
 	}

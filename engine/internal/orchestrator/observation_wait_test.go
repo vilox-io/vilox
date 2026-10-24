@@ -41,6 +41,16 @@ func (p *waitingObservationProvider) Observe(ctx context.Context, d contracts.De
 	return observation, err
 }
 
+func (p *waitingObservationProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	call := int(p.reads.Add(1))
+	if p.read != nil {
+		if err := p.read(ctx, call); err != nil {
+			return contracts.NativeCandidate{}, err
+		}
+	}
+	return p.Provider.ObserveCandidate(ctx, d)
+}
+
 func (p *waitingObservationProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
 	p.inputs.Add(1)
 	return p.Provider.Input(ctx, d, c)
@@ -50,7 +60,7 @@ func waitingAttempt(t *testing.T) (*Orchestrator, *waitingObservationProvider, c
 	t.Helper()
 	o, base, attempt := scopedAttempt(t, "hierarchical")
 	p := &waitingObservationProvider{Provider: base}
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 	return o, p, attempt
 }
 
@@ -105,7 +115,7 @@ func TestObservationWaitResamplesOnlyChangedCaptureAndPublishesNewFrame(t *testi
 			if operation == "check.ui" && value.(contracts.CheckResult).Status != "pass" {
 				t.Fatal("new stable capture did not satisfy the check", value)
 			}
-			if p.reads.Load() != int32(contracts.ObservationCaptureAttempts+1) || p.inputs.Load() != 0 || len(p.sequences) != 1 {
+			if p.reads.Load() != int32(contracts.ObservationCaptureAttempts+2) || p.inputs.Load() != 0 || len(p.sequences) != 1 {
 				t.Fatal("changed capture repeated input or did not take a new native capture", p.reads.Load(), p.inputs.Load(), p.sequences)
 			}
 			rows, err := o.Store.List(context.Background(), "observation", "w")
@@ -143,7 +153,7 @@ func TestObservationWaitDoesNotResampleHardFailures(t *testing.T) {
 		{"transport", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
 		{"binding", "NATIVE_OBSERVATION_BINDING_FAILED", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
 		{"untyped-changed", "", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
-		{"consistency", "", "OBSERVATION_NATIVE_VALIDATION_FAILED", 1},
+		{"consistency", "", "OBSERVATION_NATIVE_VALIDATION_FAILED", 2},
 	} {
 		for _, operation := range []string{"wait", "check.ui"} {
 			t.Run(test.name+"/"+operation, func(t *testing.T) {
@@ -304,5 +314,37 @@ func TestUIObservationCheckDoesNotReuseFrameAfterCaptureChanges(t *testing.T) {
 	check := value.(contracts.CheckResult)
 	if check.Status != "unverified" || len(check.EvidenceRefs) != 0 || p.reads.Load() < int32(1+contracts.ObservationCaptureAttempts) || p.inputs.Load() != 0 {
 		t.Fatal("changing reads reused the earlier nonmatching frame", check, p.reads.Load(), p.inputs.Load())
+	}
+}
+
+func TestNativeAttemptOperationRecordsActualEvidenceOnRejectedPostcondition(t *testing.T) {
+	o, p, attempt := waitingAttempt(t)
+	value, err := waitingOp(context.Background(), o, attempt, "native.action", map[string]any{"operationId": "native-no-checked-fact", "action": "setChecked", "selector": map[string]any{"id": "outside"}, "checked": true, "timeoutMs": 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := value.(contracts.NativeOperationOutcome)
+	if !ok || result.Status != "failed" || result.Code != "CHECKED_STATE_UNAVAILABLE" || len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 2 || len(result.InputRefs) != 0 || p.inputs.Load() != 0 {
+		t.Fatal(value)
+	}
+	var stored contracts.Attempt
+	if _, err = o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range result.EvidenceRefs {
+		found := false
+		for _, actual := range stored.EvidenceRefs {
+			if actual == ref {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("failed native operation lost actual evidence", stored, result)
+		}
+	}
+	before := p.reads.Load()
+	again, err := waitingOp(context.Background(), o, attempt, "native.action", map[string]any{"operationId": "native-no-checked-fact", "action": "setChecked", "selector": map[string]any{"id": "outside"}, "checked": true, "timeoutMs": 1000})
+	if err != nil || p.reads.Load() != before {
+		t.Fatal("attempt duplicate resumed", again, err)
 	}
 }

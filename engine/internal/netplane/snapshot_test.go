@@ -23,7 +23,7 @@ func TestBorrowSealsManualHistoryBeforeBindingChangesAndRestore(t *testing.T) {
 	if err != nil || string(body) != "before-borrow" {
 		t.Fatal(string(body), err)
 	}
-	if _, err = n.Borrow(ctx, "w", session.DeviceID, "run", true); err != nil {
+	if _, err = n.Borrow(ctx, "w", session.SessionID, session.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	snapshots, err := snapshotHistory(t, n, "w", session.SessionID)
@@ -38,10 +38,10 @@ func TestBorrowSealsManualHistoryBeforeBindingChangesAndRestore(t *testing.T) {
 	if _, err = n.DB.Get(ctx, "binding", session.BindingID, &original); err != nil || original.State != "sealed" {
 		t.Fatal(original, err)
 	}
-	if _, err = n.ActivateRun(ctx, "w", session.DeviceID, "run", session.SessionID, "run-revision", endpointTestClient(), nil); err != nil {
+	if _, err = n.ActivateRun(ctx, "w", session.DeviceID, "run", session.SessionID, "run-revision", endpointTestClient(), "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.CloseRun(ctx, session.DeviceID, "run"); err != nil {
+	if _, err = n.CloseRun(ctx, "w", session.SessionID, session.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := n.Resume(ctx, "w", capturedSession(t, n, session.SessionID))
@@ -64,14 +64,14 @@ func TestBorrowCannotSealWhileManualCaptureProducerStillActive(t *testing.T) {
 	n := setupNet(t)
 	session := openMock(t, n, "body")
 	n.mu.Lock()
-	binding := n.listeners[session.DeviceID].current
+	binding := n.listeners[session.SessionID].current
 	binding.Active.Add(1)
 	n.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() {
-		_, err := n.Borrow(ctx, "w", session.DeviceID, "run", true)
+		_, err := n.Borrow(ctx, "w", session.SessionID, session.DeviceID, "run")
 		finished <- err
 	}()
 	// Cancel after the durable borrow claim reaches the producer drain. A

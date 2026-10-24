@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"testing"
 )
@@ -17,15 +16,14 @@ func TestAttemptModelBudgetIsSharedWithinRoleAndRetiredAcrossRoles(t *testing.T)
 	}
 	defer db.Close()
 	ctx := context.Background()
-	if err := db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+	if err := db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := model.New(db, priv, ev)
+	gateway := model.New(db, ev)
 	for _, role := range []string{"planner", "reviewer"} {
 		if _, err := gateway.Configure(ctx, "w", map[string]any{"role": role, "provider": "local", "model": role, "endpoint": "http://127.0.0.1:1/v1/chat/completions", "budget": map[string]any{"maxSteps": 5, "maxTokens": 10000, "maxWallMs": 10000, "maxOutputTokens": 100}}); err != nil {
 			t.Fatal(err)

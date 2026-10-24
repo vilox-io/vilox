@@ -11,14 +11,14 @@ import (
 func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) {
 	n := setupNet(t)
 	session := openMock(t, n, "manual")
-	if _, err := n.Borrow(context.Background(), "w", "device", "run", true); err != nil {
+	if _, err := n.Borrow(context.Background(), "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), nil); err != nil {
+	if _, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	old := n.listeners["device"].current
+	old := n.listeners[session.SessionID].current
 	n.mu.Unlock()
 	if !old.enter() {
 		t.Fatal("initial binding was closed")
@@ -31,7 +31,7 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 	}()
 	finished := make(chan error, 1)
 	go func() {
-		_, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), nil)
+		_, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil)
 		finished <- err
 	}()
 	deadline := time.After(time.Second)
@@ -76,9 +76,9 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 		t.Fatal("activation did not finish after drain")
 	}
 	n.mu.Lock()
-	current := n.listeners["device"].current
+	current := n.listeners[session.SessionID].current
 	n.mu.Unlock()
-	if _, err := n.CloseRun(context.Background(), "device", "run"); err != nil {
+	if _, err := n.CloseRun(context.Background(), "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
 	if current.enter() {

@@ -1,4 +1,4 @@
-import { fixture, type TestContext } from '@vilox/wright';
+import { fixture, type TestContext } from '@vilox/test';
 
 export interface DemoAccount {
   id: string;

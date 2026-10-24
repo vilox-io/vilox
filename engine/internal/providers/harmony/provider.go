@@ -124,17 +124,27 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil || r.BaseDevice.PlatformIdentityRef != "harmony:"+udid {
 		return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
 	}
-	architecture, e := p.uiTestBridgeArchitecture(ctx, r.BaseDevice)
+	api, e := p.targetAPI(ctx, r.BaseDevice)
 	if e != nil {
-		return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARCHITECTURE_UNCONFIRMED", BeforeEffect: true}
+		return r, &providers.PrepareError{Code: "HARMONY_TARGET_API_UNCONFIRMED", BeforeEffect: true, Cause: e}
 	}
-	bridge, err := uiTestBridgeArtifact(artifact, architecture)
-	if err != nil {
-		return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARTIFACT_INVALID", BeforeEffect: true}
+	backend := "public-api26"
+	if api < 26 {
+		backend = "extension"
+		architecture, e := p.uiTestBridgeArchitecture(ctx, r.BaseDevice)
+		if e != nil {
+			return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARCHITECTURE_UNCONFIRMED", BeforeEffect: true}
+		}
+		bridge, err := uiTestBridgeArtifact(artifact, architecture)
+		if err != nil {
+			return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARTIFACT_INVALID", BeforeEffect: true}
+		}
+		r.BindingProof["harmonyUiTestArchitecture"] = architecture
+		r.BindingProof["harmonyUiTestSourceHash"] = contracts.NativeSourceHashes["harmony"]
+		r.BindingProof["harmonyUiTestArtifactHash"] = fmt.Sprintf("%x", sha256.Sum256(bridge))
 	}
-	r.BindingProof["harmonyUiTestArchitecture"] = architecture
-	r.BindingProof["harmonyUiTestSourceHash"] = contracts.NativeSourceHashes["harmony"]
-	r.BindingProof["harmonyUiTestArtifactHash"] = fmt.Sprintf("%x", sha256.Sum256(bridge))
+	r.BindingProof["harmonyUiTestBackend"] = backend
+	r.BindingProof["harmonyAPI"] = api
 	r.BindingProof["harmonyUDID"] = udid
 	r.BindingProof["harmonyRunnerBundle"] = "dev.vilox.mobile"
 	// Both installation products must be compatible before any setup effect.
@@ -169,12 +179,18 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	providers.AddStep(&r, "snapshot", "private_material")
 	providers.AddStep(&r, "snapshot_test", "private_test_material")
+	r.Parameters["artifactSize"] = strconv.FormatInt(mainStat.Size(), 10)
+	r.Parameters["testArtifactSize"] = strconv.FormatInt(testStat.Size(), 10)
+	providers.AddStep(&r, "install_source", "harmony_main_install_source")
 	providers.AddStep(&r, "install", "harmony_main_installation")
+	providers.AddStep(&r, "install_test_source", "harmony_test_install_source")
 	providers.AddStep(&r, "install_test", "harmony_test_installation")
 	providers.AddStep(&r, "configure")
-	providers.AddStep(&r, "uitest_material", "harmony_uitest_material")
-	providers.AddStep(&r, "uitest_forward", "harmony_uitest_forward")
-	providers.AddStep(&r, "uitest_start", "harmony_uitest_process")
+	if backend == "extension" {
+		providers.AddStep(&r, "uitest_material", "harmony_uitest_material")
+		providers.AddStep(&r, "uitest_forward", "harmony_uitest_forward")
+		providers.AddStep(&r, "uitest_start", "harmony_uitest_process")
+	}
 	providers.AddStep(&r, "forward", "native_forward")
 	providers.AddStep(&r, "launch", "native_launcher", "harmony_native_process")
 	providers.AddStep(&r, "native_connect", "native_transport")
@@ -236,24 +252,10 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Binding: map[string]any{"testArtifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, "frozen-test-hap:"+r.PreparationID, true)}, nil
+	case "install_source", "install_test_source":
+		return p.prepareInstallationStep(ctx, r, index, r.Steps[index].Kind == "install_test_source")
 	case "install", "install_test":
-		snapshot := providers.BindingString(r, "artifactSnapshot")
-		hashKey := "artifactHash"
-		if r.Steps[index].Kind == "install_test" {
-			snapshot = providers.BindingString(r, "testArtifactSnapshot")
-			hashKey = "testArtifactHash"
-		}
-		if hash, e := providers.ArtifactHash(snapshot); e != nil || hash != providers.Parameter(r, hashKey) {
-			return providers.PreparationResult{}, errors.New("PREPARATION_SNAPSHOT_CHANGED")
-		}
-		out, e := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "install", "-r", snapshot}, Timeout: 5 * time.Minute})
-		if e != nil || !installComplete(out) {
-			return providers.PreparationResult{}, errors.New("HARMONY_INSTALL_UNCONFIRMED")
-		}
-		if e = p.verifyPreparationIdentity(ctx, r); e != nil {
-			return providers.PreparationResult{}, e
-		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "hdc-install-completed:"+r.Steps[index].StepID, false)}, nil
+		return p.executeInstallationStep(ctx, r, index, r.Steps[index].Kind == "install_test")
 	case "uitest_material":
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
@@ -266,6 +268,10 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
 		bootstrap := providers.NewBootstrap(r.DeviceID, "127.0.0.1", 37191, providers.AllowedApps(r))
+		bootstrap.HarmonyUiTestBackend = providers.BindingString(r, "harmonyUiTestBackend")
+		if bootstrap.HarmonyUiTestBackend != "public-api26" && bootstrap.HarmonyUiTestBackend != "extension" {
+			return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BACKEND_UNCONFIRMED")
+		}
 		if e := p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
@@ -273,11 +279,15 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		capturePort, e := providers.FreePort()
-		if e != nil {
-			return providers.PreparationResult{}, e
+		binding := map[string]any{"controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}
+		if bootstrap.HarmonyUiTestBackend == "extension" {
+			capturePort, err := providers.FreePort()
+			if err != nil {
+				return providers.PreparationResult{}, err
+			}
+			binding["harmonyUiTestForwardPort"] = capturePort
 		}
-		return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestForwardPort": capturePort, "controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
 	case "forward":
 		port := providers.BindingInt(r, "forwardPort")
 		if _, e := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "tcp:" + strconv.Itoa(port), "tcp:37191"}}); e != nil {
@@ -300,6 +310,27 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-uitest:"+r.PreparationID, true)}, nil
 	case "native_connect":
 		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
+		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" && result.Binding["nativeIdentityVerified"] == true {
+			source, sourceErr := p.publicUiTestSource(ctx, r)
+			if sourceErr != nil {
+				if err != nil {
+					return result, err
+				}
+				return result, sourceErr
+			}
+			if result.Binding == nil {
+				result.Binding = map[string]any{}
+			}
+			// Source identity remains a closure fact even if control qualification
+			// fails. The failed preparation still cannot publish a ready device.
+			result.Binding["harmonyPublicSession"] = source
+			if err != nil {
+				return result, err
+			}
+			if err := p.ProbeControl(ctx, result.Device); err != nil {
+				return result, err
+			}
+		}
 		if err != nil {
 			return result, err
 		}
@@ -369,11 +400,8 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		}
 		return p.closeOwnedNativeProcess(ctx, r)
 	}
-	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" {
-		// HDC process closure and current package presence do not settle an
-		// already-dispatched PackageManager installation. Preserve its unknown
-		// effect until an exact original platform completion can be established.
-		return "", errors.New("HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED")
+	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
+		return p.closePreparationInstallation(ctx, r, resource)
 	}
 	return p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
 }

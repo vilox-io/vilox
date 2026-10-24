@@ -107,6 +107,9 @@ func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeI
 	if input.ReleaseProofRef == "" {
 		return false
 	}
+	if a.lifecycleReleaseResolved(ctx, input) {
+		return true
+	}
 	var proof BootProof
 	if _, e := a.Store.Get(ctx, "boot_proof", input.ReleaseProofRef, &proof); e != nil {
 		if errors.Is(e, store.ErrNotFound) {

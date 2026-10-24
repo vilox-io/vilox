@@ -9,31 +9,46 @@ Use the installed `vilox` CLI or `vilox-rune` MCP from the current coding
 conversation. The canonical method table is `contracts/schema.json`; Desktop,
 CLI and MCP use the same authenticated host. Do not invent old tool aliases,
 profiles, migration readers or a second execution path.
-`workspace_select` is the MCP connection's explicit bootstrap operation; it
+`vilox_workspace_select` is the MCP connection's explicit bootstrap operation; it
 delegates through the host's canonical `auth.delegateMcp` method.
 
 ## Choose the entry and scope
 
 Discussion and static source work do not require device readiness calls. For an
-authorized device test, inspect `vilox status`, `vilox devices` and the selected
-workspace first. Use `vilox --workspace ID rpc METHOD JSON` for canonical API
-methods. MCP tools replace method dots with underscores, except `report.brief`,
-which is exposed as `create_fix_brief`.
+authorized device test, inspect `vilox studio status`, `vilox device list --refresh true`
+and the selected workspace first. Use `vilox help` or `vilox help device app`
+for actual named command flags. CLI/MCP names are explicit metadata in
+`contracts/schema.json`; do not derive aliases from method punctuation.
 
-MCP initializes without a selected project and exposes only `studio_status`,
-`workspace_list` and `workspace_select`. Read the available projects, match the
-user's intended App/project, and explicitly call `workspace_select` with that
-workspace ID. If that intent is ambiguous, ask the user before selection. A
+An unbound MCP connection exposes `vilox_studio_status`, `vilox_workspace_list`,
+`vilox_workspace_select` and store-level device/App management. Installing,
+launching or terminating an ordinary App uses `device.app.*` directly: no
+workspace, test case, manual hold or native UI executor is needed. Select the
+exact device. Installation uses a real absolute package path; Engine freezes
+and validates the package identity and platform before dispatch. Uninstall
+removes that App's data and requires the user's scoped authorization. Existing
+manual/test ownership is never preempted. An unknown result retains its
+operation ID and ownership; do not repeat the command to guess success.
+
+For testing and other project work, read the projects, match the user's intended
+App/project, and explicitly call `vilox_workspace_select` with that workspace ID.
+If the project is ambiguous, ask before selection. A
 successful selection announces the expanded tool/resource lists and locks this
 connection to that project; open a new connection to select another. CLI
 `--workspace ID` or `VILOX_WORKSPACE` may set the explicit initial scope. MCP
 never selects a project from cwd. Its delegated token belongs to one workspace.
-Read scope is the default; run, exploration and freeze require workspace policy.
-Codex/MCP submits an intelligent verification through `verification.submit` and
-follows it with `verification.status` / `verification.report` using the returned
-verification ID. The older `case.planDraft` and `case.tryDraft` methods remain
-Studio/CLI internals and are not exposed as MCP actions. This does not grant
-human operations or another authorization scope.
+Read scope is the project default. Project tools use the canonical `mcpPolicy`
+metadata: `mcp.device` permits native control/preparation, `mcp.network` permits
+capture/Mock, and `mcp.run` permits draft authoring/collection/try, execution,
+cancellation and intelligent verification. `mcp.freeze` separately permits
+accepting a fixed version. Mutating domain permissions default to disabled;
+permission changes are enforced on every Engine call. New grants require a new
+connection. Internal delegation, worker calls and Engine shutdown are not tools.
+Codex may author Flow/Mock and use `case.save` / `case.tryDraft` directly, or
+submit a model-assisted task through `verification.submit`, then follow
+`verification.status` / `verification.report` with its verification ID. Use the
+actual discovered tool names; neither path grants another domain or interactive
+recovery authority.
 Human actions remain in Desktop or an interactive CLI. Missing capabilities are
 blockers, not permission to call another control stack.
 
@@ -65,14 +80,14 @@ endpoint, absent process or absent package alone is not terminal evidence.
 
 ## Collect, execute and assess
 
-1. Use the project author package `@vilox/wright`, `vilox.config.ts` and
-   `*.vilox.ts` or Flow. Studio/CLI may collect or save a reviewed draft;
-   `verification.submit` is the Codex/MCP path and `case.freeze` freezes source,
+1. Use the runtime-provided author module `@vilox/test`, `vilox.config.ts` and
+   `*.vilox.ts` or Flow. Studio/CLI/MCP may collect or save a reviewed draft
+   within their granted scope; `case.freeze` freezes source,
    assets, checks and runtime identity.
 2. Check prerequisites before acquiring a device. Build or Vilox Demo execution success
    does not establish business requirements. Start with the exact owned
    Vilox Demo when validating the execution stack.
-3. Use `run.start` or CLI `run DEFINITION DEVICE...`. Multiple devices may run
+3. Use `run.start` or `vilox --workspace ID run start --definition-hash HASH --device-ids '["DEVICE"]'`. Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.
 4. Exploration uses `explore.start` with explicit goal and budgets. Its completed
@@ -88,23 +103,23 @@ and original owner. Preserve failed and interrupted attempts; never delete
 state, replay an unknown operation, fabricate terminal receipts or use manual
 attestation to release quarantine.
 
-## Evidence, privacy and handoff
+## Evidence and handoff
 
 Use observed same-frame targets and source-backed checks. Preview pixels,
 operator cursors and model declarations do not independently prove a test.
 Unverified native operations remain unavailable until the fixed source/runtime
 qualification producers and corresponding host acceptance are complete.
 
-Raw evidence requires independent permission and audit. Secret values stay in
-Keychain and do not belong in cases, CSV, prompts or reports. Redaction does not
-guarantee discovery of unknown personal information. Offline reports are sealed,
-hash-validated and read-only; never queue control commands while offline.
+Evidence, traffic and reports preserve original content. Vilox does not redact,
+mask, encrypt local data or manage a Keychain secret registry. HTTPS capture CA
+installation and trust remain required for TLS capture. Offline reports are sealed
+and read-only; never queue control commands while offline.
 
 Network sessions own their listeners, routing, rules and cleanup separately.
 UI-only tests need no proxy. Do not touch an existing 8899 service, CA or data.
 Phone proxy probes cannot prove target-App TLS trust or actual Mock matching.
 
-`report.export` creates the selected report profile. `create_fix_brief` writes
+`report.export` exports the original report and its available evidence. `vilox_report_brief` writes
 only a diagnostic handoff under the selected project's `.vilox/briefs`; it does
 not modify or automatically repair the target App. End the test with the exact
 run/evidence identities, actual verdict, cleanup state and remaining blockers.

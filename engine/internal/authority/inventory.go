@@ -3,12 +3,13 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -22,7 +23,7 @@ func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device,
 		if !a.discovery.TryLock() {
 			return nil, errInventoryRefreshBusy
 		}
-		err := a.refreshInventory(ctx)
+		err := a.refreshInventory(ctx, nil)
 		a.discovery.Unlock()
 		if err != nil {
 			return nil, err
@@ -49,31 +50,43 @@ type discoveryResult struct {
 	err      error
 }
 
-func (a *Authority) refreshInventory(ctx context.Context) error {
+// A nil scope is an explicit complete refresh. Background observers pass only
+// their current owners; unrelated platforms and device history stay untouched.
+func (a *Authority) refreshInventory(ctx context.Context, scope []contracts.Device) error {
+	platforms := map[string]bool{}
+	for _, device := range scope {
+		platforms[device.Platform] = true
+	}
 	results := make(chan discoveryResult, len(a.providers))
+	var workers sync.WaitGroup
 	for platform, provider := range a.providers {
+		if scope != nil && !platforms[platform] {
+			continue
+		}
+		workers.Add(1)
 		go func(platform string, provider providers.Provider) {
+			defer workers.Done()
 			bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			report, err := provider.Discover(bounded)
 			results <- discoveryResult{platform, report, err}
 		}(platform, provider)
 	}
+	go func() { workers.Wait(); close(results) }()
 	var resultErr error
-	for range a.providers {
-		select {
-		case result := <-results:
-			resultErr = errors.Join(resultErr, a.publishInventory(ctx, result))
-		case <-ctx.Done():
-			return errors.Join(resultErr, ctx.Err())
-		}
+	for result := range results {
+		resultErr = errors.Join(resultErr, a.publishInventory(ctx, result, scope))
 	}
-	return resultErr
+	return errors.Join(resultErr, ctx.Err())
 }
-func (a *Authority) publishInventory(ctx context.Context, result discoveryResult) error {
-	known, err := a.List(ctx, false)
-	if err != nil {
-		return err
+func (a *Authority) publishInventory(ctx context.Context, result discoveryResult, scope []contracts.Device) error {
+	known := scope
+	var err error
+	if scope == nil {
+		known, err = a.List(ctx, false)
+		if err != nil {
+			return err
+		}
 	}
 	groups := map[string][]contracts.Device{}
 	for _, found := range result.report.Devices {
@@ -95,6 +108,9 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 			uncertain = inventoryUncertainty(device, result)
 		}
 		publishErr = errors.Join(publishErr, a.updateInventoryDevice(ctx, device.DeviceID, found, uncertain))
+	}
+	if scope != nil {
+		return publishErr
 	}
 	publishErr = errors.Join(publishErr, a.publishDiscoveryCandidates(ctx, result))
 	for _, found := range groups {
@@ -282,7 +298,7 @@ func (a *Authority) publishDiscoveryCandidates(ctx context.Context, result disco
 		if kind == "" {
 			kind = "unknown"
 		}
-		id := privacy.Hash([]byte(result.platform + ":" + kind + ":" + failure.DebugTarget))
+		id := digest.Hash([]byte(result.platform + ":" + kind + ":" + failure.DebugTarget))
 		wanted[id] = true
 		candidate := contracts.DiscoveryCandidate{CandidateID: id, Platform: result.platform, Kind: kind, DebugTarget: failure.DebugTarget, Code: failure.Code, CheckedAt: store.Now()}
 		if err := a.Store.Put(ctx, "discovery_candidate", id, "", candidate); err != nil {

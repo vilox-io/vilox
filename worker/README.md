@@ -1,9 +1,9 @@
-# @vilox/wright
+# @vilox/test
 
 WebView 的 `toHaveText()` 对实际显示文本和期望文本都合并连续 Unicode 空白并去除首尾空白；`toHaveValue()` 保持精确比较。原始 DOM 证据不被修改；截断或受保护的文本仍不可判定。
 
-ViloxWright is the public authoring and intelligent-testing layer. It is the
-only package test projects import; the Go Engine remains the authority for
+This private package supplies the built-in `@vilox/test` author module and
+attempt runtime shipped with Vilox. Test projects do not install it from npm; the Go Engine remains the authority for
 device ownership, native input, Network/Mock, evidence and verdict persistence.
 
 The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
@@ -13,25 +13,29 @@ actions still enter through the same `attempt.op` admission path. Planning and
 reporting use an explicit Engine port and never create a second runner.
 
 Freezing a reviewed draft is an explicit Studio or interactive CLI action
-through the Engine's `case.freeze` method. Wright's authoring credential cannot
+through the Engine's `case.freeze` method. The program delegation cannot
 approve a draft, so the SDK does not expose a misleading `freeze()` shortcut.
 
 When author code calls `plan`, `explore`, `replay` or `report` outside an attempt,
-the host injects `VILOX_ENGINE_SOCKET` and `VILOX_ENGINE_TOKEN` (and optionally
-`VILOX_WORKSPACE_ID`). Wright performs the Engine schema handshake before the
+`vilox --workspace ID exec` injects `VILOX_ENGINE_SOCKET` and `VILOX_ENGINE_TOKEN` (and optionally
+`VILOX_WORKSPACE_ID`). `exec` defaults to read-only access (`report`); requests
+that plan or start a run need explicit `--scopes '["run"]'` and the workspace
+`program.run` policy. Device and Network domains are independent and use the
+same Engine API without this author module. The author API performs the Engine schema handshake before the
 first request and fails closed if either host credential is missing or the
 protocol/schema hash differs. Attempt workers continue to use their scoped
 `VILOX_SOCKET`/`VILOX_ATTEMPT_TOKEN` credential.
 
-Vilox 的唯一作者包。安装匹配的 SDK/runtime 后用 `test`、`test.each(data.csv(...))`、test 级 `fixture`、`expect.ui`、`net.expectHit` 编写用例。
+Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发布 npm 包。使用 `test`、`test.each(data.csv(...))`、test 级 `fixture`、`expect.ui`、`net.expectHit` 编写用例。
 
 构建生成 `dist/runtime.json` 的确定内容清单。SDK 身份覆盖 `package.json` 和
 全部编译后的 SDK JavaScript、JSON（包括协议和 schema）；Worker 身份另覆盖
 启动器、递归生产依赖、已安装的可选依赖及实际 Node 可执行文件字节。清单在
 收集和 attempt 启动边界按实际文件校验，缺失、额外文件、内部符号链接或内容变化
 均拒绝准入，原冻结定义不能继续使用已变更的运行时。此校验不在每次设备动作重复。
-项目安装的 SDK 只用于核对完整 SDK 身份，作者导入随后绑定 Engine 提供的同一份
-公共运行时，不执行项目 SDK 的另一套依赖，也不形成第二个 SDK 实例。
+收集器直接把 `@vilox/test` 绑定到 Engine 指定并已校验的同一份内置运行时；不解析
+项目中同名 npm 包，也不执行它的依赖。收集产物保留此运行时身份，执行时必须匹配。
+编辑器类型配置与普通 Node 裸运行是不同边界；没有 Vilox 的收集/执行工具不能直接运行导出的 TS。
 
 用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有自动原生输入重试。`ctx.ui.tap/type` 和 `Locator` 只等待树观察，不重发已经写入输入日志的原生动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。
 
@@ -39,7 +43,7 @@ Flow 支持 `check` 的 UI 与 network 两种 matcher。网络 matcher 使用 `n
 
 Flow 的 `type: {id: username, value: "alice"}` 默认替换输入框内容；`replace: false` 明确表示追加，`replace: true` 明确表示替换。录制和探索会保留原操作的追加/替换参数，冻结和导出不会改变它们。`Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换；两者共享当前树的唯一定位、可操作性检查和一次原生输入派发。
 
-Secret 使用不可解引用的 `{ $secret: "keychain:vilox/..." }`。只有宿主在已授权的输入或后端字段解析；不要把真实密码写入 CSV、源码或 Flow。
+输入、附件、报告和模型上下文保留原始内容。Flow 使用 `value`、`text` 或声明的 `valueFrom` 参数提供输入，不使用凭据引用。
 
 作者模块以当前用户身份执行，是本地可信代码，不是文件或网络沙箱。直接绕过 SDK 的文件、网络或工具操作不属于宿主设备控制保证。
 

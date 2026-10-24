@@ -5,7 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/testsupport/device"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"reflect"
 	"strconv"
@@ -34,7 +34,7 @@ type bindingLifecycleProvider struct {
 	*testdevice.Provider
 	plans, effects, wirelessEffects, reattaches atomic.Int32
 	planGate                                    func(contracts.PreparationRecord)
-	attachGate                                  func()
+	attachGate                                  func(context.Context)
 	mu                                          sync.Mutex
 	bindings                                    []map[string]any
 	closed                                      []string
@@ -71,13 +71,13 @@ func (p *bindingLifecycleProvider) ExecutePreparation(ctx context.Context, r con
 	result.Resources = providers.FinishedResources(r, index, "fixture-effect-complete", true)
 	return result, nil
 }
-func (p *bindingLifecycleProvider) Reattach(_ context.Context, d contracts.Device, binding map[string]any) (contracts.Device, error) {
+func (p *bindingLifecycleProvider) Reattach(ctx context.Context, d contracts.Device, preparation contracts.PreparationRecord) (contracts.Device, error) {
 	p.reattaches.Add(1)
 	p.mu.Lock()
-	p.bindings = append(p.bindings, binding)
+	p.bindings = append(p.bindings, preparation.BindingProof)
 	p.mu.Unlock()
 	if p.attachGate != nil {
-		p.attachGate()
+		p.attachGate(ctx)
 	}
 	return d, nil
 }
@@ -285,7 +285,7 @@ func TestReattachCannotPublishAfterItsSourceRecordStopsBeingCompleted(t *testing
 	r := completedBindingFixture(t, a, device, "w")
 	d := capturedRecoveryDevice(t, a, ctx, device)
 	entered, release := make(chan struct{}), make(chan struct{})
-	p.attachGate = func() { close(entered); <-release }
+	p.attachGate = func(_ context.Context) { close(entered); <-release }
 	done := make(chan error, 1)
 	go func() { _, err := a.Reattach(ctx, "w2", d); done <- err }()
 	waitRecoveryBoundary(t, entered)
@@ -303,6 +303,55 @@ func TestReattachCannotPublishAfterItsSourceRecordStopsBeingCompleted(t *testing
 	}
 	if after := capturedRecoveryDevice(t, a, ctx, device); !reflect.DeepEqual(after, d) {
 		t.Fatal("late reattach rewrote device", after, d)
+	}
+}
+
+func TestPreparationCleanupCancelsAndDrainsReattachBeforeClosingItsResources(t *testing.T) {
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	r := completedBindingFixture(t, a, device, "w")
+	d := capturedRecoveryDevice(t, a, ctx, device)
+	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	p.attachGate = func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+		close(cancelled)
+		// Model a forwarded command already accepted by its tool. Cancellation
+		// does not manufacture completion or let cleanup overtake that effect.
+		<-release
+	}
+	reattached := make(chan error, 1)
+	go func() { _, err := a.Reattach(ctx, "w", d); reattached <- err }()
+	waitRecoveryBoundary(t, entered)
+	if _, err := a.Reattach(ctx, "w", d); err == nil || err.Error() != "PREPARATION_OPERATION_IN_PROGRESS" {
+		t.Fatal("concurrent reattach started another resource writer", err)
+	}
+	closed := make(chan error, 1)
+	go func() { _, err := a.ClosePreparationResources(ctx, "w", r.PreparationID); closed <- err }()
+	waitRecoveryBoundary(t, cancelled)
+	var during contracts.PreparationRecord
+	if _, err := a.Store.Get(ctx, "preparation", r.PreparationID, &during); err != nil {
+		t.Fatal(err)
+	}
+	if during.State != "completed" {
+		t.Fatal("cleanup overtook actual carrier restoration", during.State)
+	}
+	select {
+	case err := <-closed:
+		t.Fatal("cleanup returned before adapter drain", err)
+	default:
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-reattached; !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled reattach published ready", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.Get(ctx, "preparation", r.PreparationID, &during); err != nil || during.State != "resources_closed" {
+		t.Fatal("cleanup did not close after the adapter returned", during.State, err)
 	}
 }
 

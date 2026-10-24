@@ -25,7 +25,7 @@ func TestOwnerReadCannotExtendDOMCaptureInputLifetime(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		receipt, err := m.Execute(context.Background(), d, command)
+		receipt, err := m.Execute(context.Background(), d, command, observation)
 		done <- result{receipt.Outcome, receipt.TerminalBasis, err}
 	}()
 	select {

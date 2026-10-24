@@ -9,5 +9,5 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-result = subprocess.run(['go', 'test', './cmd/vilox', '-run', '^(TestBlackBoxEngineWorkerAndFencing|TestWrightExecUsesScopedRevocableCredential)$', '-count=1', '-v'], cwd=ROOT / 'engine')
+result = subprocess.run(['go', 'test', './cmd/vilox', '-run', '^(TestBlackBoxEngineWorkerAndFencing|TestProgramExecUsesScopedRevocableCredential)$', '-count=1', '-v'], cwd=ROOT / 'engine')
 sys.exit(result.returncode)

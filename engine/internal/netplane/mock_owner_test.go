@@ -3,7 +3,6 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"reflect"
 	"testing"
@@ -60,23 +59,23 @@ func TestResumeConsumesCapturedBorrowerBeforeTouchingNewRunProducer(t *testing.T
 	n := setupNet(t)
 	ctx := context.Background()
 	s := openMock(t, n, "manual")
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "r1", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "r1"); err != nil {
 		t.Fatal(err)
 	}
 	old := capturedSession(t, n, s.SessionID)
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "r1", s.SessionID, "first", endpointTestClient(), nil); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "r1", s.SessionID, "first", endpointTestClient(), "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.CloseRun(ctx, s.DeviceID, "r1"); err != nil {
+	if _, err := n.CloseRun(ctx, "w", s.SessionID, s.DeviceID, "r1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.Resume(ctx, "w", old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "r2", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "r2"); err != nil {
 		t.Fatal(err)
 	}
-	next, err := n.ActivateRun(ctx, "w", s.DeviceID, "r2", s.SessionID, "second", endpointTestClient(), []Rule{{ID: "new", Action: "mock", Status: 200, Body: "r2"}})
+	next, err := n.ActivateRun(ctx, "w", s.DeviceID, "r2", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "new", Action: "mock", Status: 200, Body: "r2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +88,7 @@ func TestResumeConsumesCapturedBorrowerBeforeTouchingNewRunProducer(t *testing.T
 	}
 	after := capturedSession(t, n, s.SessionID)
 	n.mu.Lock()
-	current := n.listeners[s.DeviceID].current.Info
+	current := n.listeners[s.SessionID].current.Info
 	n.mu.Unlock()
 	if !reflect.DeepEqual(before, after) || current.BindingID != next.BindingID || current.State != "active" || !current.Ready {
 		t.Fatal("stale resume touched new producer", after, current)
@@ -108,7 +107,7 @@ func TestApplyResumeFailureCannotAdoptLaterSameRulesEdit(t *testing.T) {
 	ctx := context.Background()
 	s := openMock(t, n, "before")
 	n.mu.Lock()
-	old := n.listeners[s.DeviceID].current
+	old := n.listeners[s.SessionID].current
 	old.Active.Add(1)
 	n.mu.Unlock()
 	released := false
@@ -131,7 +130,7 @@ func TestApplyResumeFailureCannotAdoptLaterSameRulesEdit(t *testing.T) {
 	for {
 		wake := n.DB.Wake()
 		n.mu.Lock()
-		planned := n.listeners[s.DeviceID].current != old
+		planned := n.listeners[s.SessionID].current != old
 		n.mu.Unlock()
 		if planned {
 			break
@@ -166,51 +165,25 @@ func TestApplyResumeFailureCannotAdoptLaterSameRulesEdit(t *testing.T) {
 	}
 }
 
-type policyChangeKeys struct {
-	privacy.KeyStore
-	onRead func()
-}
-
-func (k *policyChangeKeys) Get(key string) ([]byte, error) {
-	if key == "workspace/w" && k.onRead != nil {
-		call := k.onRead
-		k.onRead = nil
-		call()
-	}
-	return k.KeyStore.Get(key)
-}
-
-func TestReviewedApplyChecksWorkspaceRevisionAtRulesAdmission(t *testing.T) {
+func TestRulesAdmissionRejectsChangedWorkspaceRevision(t *testing.T) {
 	n := setupNet(t)
 	ctx := context.Background()
-	s := openMock(t, n, "original")
-	rules := []Rule{{ID: "new", Action: "mock", Status: 200, Body: "reviewed"}}
-	review, err := n.Review(ctx, "w", "actor", rules, nil)
-	if err != nil {
+	session := openMock(t, n, "original")
+	revision := workspaceRevision(t, n)
+	var w contracts.Workspace
+	if _, err := n.DB.Get(ctx, "workspace", "w", &w); err != nil {
 		t.Fatal(err)
 	}
-	keys := &policyChangeKeys{KeyStore: n.Privacy.Keys}
-	n.Privacy.Keys = keys
-	keys.onRead = func() {
-		var w contracts.Workspace
-		if _, err := n.DB.Get(ctx, "workspace", "w", &w); err != nil {
-			t.Fatal(err)
-		}
-		w.Policy["modelEgress"] = "local-only"
-		if err := n.DB.Put(ctx, "workspace", "w", "w", w); err != nil {
-			t.Fatal(err)
-		}
+	w.Name = "updated"
+	if err := n.DB.Put(ctx, "workspace", "w", "w", w); err != nil {
+		t.Fatal(err)
 	}
-	// The mutation occurs while ForWorkspace is resolving the old snapshot,
-	// after ApplyReview read it, and before the first rules admission transaction.
-	if result, err := n.ApplyReview(ctx, "w", "actor", review.ReviewID, []string{s.SessionID}, map[string]string{s.SessionID: s.Generation}); err != store.ErrConflict || result != nil {
-		t.Fatal(result, err)
+	_, err := n.edit(ctx, "w", session.SessionID, session.Generation, []Rule{{ID: "new", Action: "mock", Status: 200, Body: "reviewed"}}, "", revision)
+	if err != store.ErrConflict {
+		t.Fatal(err)
 	}
-	if after := capturedSession(t, n, s.SessionID); !reflect.DeepEqual(s, after) {
-		t.Fatal("stale review changed session", after)
-	}
-	if rows, err := n.DB.List(ctx, "mock_set", "w"); err != nil || len(rows) != 0 {
-		t.Fatal("stale review admitted a mock revision", len(rows), err)
+	if after := capturedSession(t, n, session.SessionID); !reflect.DeepEqual(session, after) {
+		t.Fatal("stale workspace changed session", after)
 	}
 }
 
@@ -223,11 +196,11 @@ func TestRunBindingKeepsItsOwnRulesProvenanceWhenManualSessionIsBorrowed(t *test
 		t.Fatal(result, err)
 	}
 	manual := capturedSession(t, n, s.SessionID)
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	runRules := []Rule{{ID: "run", Action: "mock", Status: 200, Body: "run"}}
-	binding, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), runRules)
+	binding, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", runRules)
 	if err != nil || binding.MockRevision != rulesHash(runRules) || binding.MockSetID == manual.MockSetID {
 		t.Fatal("run inherited unrelated manual mock provenance", binding, err)
 	}

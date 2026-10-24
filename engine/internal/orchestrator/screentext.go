@@ -21,13 +21,13 @@ func (o *Orchestrator) readScreenText(ctx context.Context, workspace string, att
 	budget := durationParam(params, 30000)
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	// One immutable, masked, settled capture supplies every line in this result.
+	// One immutable, settled capture supplies every line in this result.
 	// OCR cannot replace native tree ownership or manufacture native node IDs.
 	observation, err := o.agentObservation(ctx, workspace, attempt)
 	if err != nil {
 		return nil, err
 	}
-	image, item, releaseRead, err := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, workspace, "screen-text", false)
+	image, item, releaseRead, err := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -65,15 +65,16 @@ func (o *Orchestrator) readScreenText(ctx context.Context, workspace string, att
 	}
 	defer release()
 	protocol.EvidenceID = evidence.EvidenceID
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	if pc.Fingerprint() != observation.PrivacyFingerprint {
-		return nil, errors.New("OBSERVATION_PRIVACY_CHANGED")
+
+	value, err = jsonObject(protocol)
+	if err != nil {
+		return nil, err
 	}
-	value = pc.RedactValue(protocol).(map[string]any)
-	if err := o.checkPrivacyRevision(ctx, guard); err != nil {
+	if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return nil, err
 	}
 	if err := contracts.Validate("ScreenTextReadResult", value); err != nil {

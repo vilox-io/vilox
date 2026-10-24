@@ -26,7 +26,7 @@ or loss of a mutation reply is uncertain and is never retried.
 `WebInspection` envelope adds the actual `evidenceRef` after the artifact exists.
 Engine checks use this evidence with source strength `dom-tree`; it is not a
 native platform-tree or a physical-device receipt. Password/hidden values are
-not returned; the workspace's existing typed redaction policy also applies.
+not returned; the workspace's original-data evidence contract also applies.
 This package does not grant DOM evidence model-read permission.
 
 Platform prerequisites are explicit:

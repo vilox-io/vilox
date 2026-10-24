@@ -85,14 +85,14 @@ func TestMCPSelectionFailureRetainsOriginalDelegationWithoutRetry(t *testing.T) 
 					return root, nil
 				}
 				workspace := ""
-				first := mcpTool(1, "workspace_select", map[string]any{"workspaceId": "one"})
+				first := mcpTool(1, "vilox_workspace_select", map[string]any{"workspaceId": "one"})
 				if implicit {
 					workspace = "one"
-					first = mcpMessage(1, "tools/list", nil)
+					first = mcpMessage(1, "resources/read", map[string]any{"uri": "vilox://runs"})
 				}
 				script := first + mcpMessage(2, "tools/list", nil) +
-					mcpTool(3, "workspace_select", map[string]any{"workspaceId": "one"}) +
-					mcpTool(4, "run_list", map[string]any{"params": map[string]any{}}) +
+					mcpTool(3, "vilox_workspace_select", map[string]any{"workspaceId": "one"}) +
+					mcpTool(4, "vilox_run_list", map[string]any{"params": map[string]any{}}) +
 					mcpMessage(5, "resources/read", map[string]any{"uri": "vilox://runs"}) +
 					mcpMessage(6, "tools/list", nil)
 				replies, notifications, output := mcpReplies(t, script, workspace, bootstrap)
@@ -131,11 +131,11 @@ func TestMCPSelectionFailureRetainsOriginalDelegationWithoutRetry(t *testing.T) 
 func TestMCPSelectionValidationDoesNotFreezeAnUnattemptedConnection(t *testing.T) {
 	root, _ := testMCPHost(t)
 	bootstrapCalls := 0
-	script := mcpTool(1, "workspace_select", map[string]any{"workspaceId": ""}) +
-		mcpTool(2, "workspace_select", map[string]any{"workspaceId": "one"}) +
-		mcpTool(3, "workspace_select", map[string]any{"workspaceId": "two"}) + mcpMessage(4, "tools/list", nil)
+	script := mcpTool(1, "vilox_workspace_select", map[string]any{"workspaceId": ""}) +
+		mcpTool(2, "vilox_workspace_select", map[string]any{"workspaceId": "one"}) +
+		mcpTool(3, "vilox_workspace_select", map[string]any{"workspaceId": "two"}) + mcpMessage(4, "tools/list", nil)
 	replies, _, _ := mcpReplies(t, script, "two", func() (*client.Client, error) { bootstrapCalls++; return root, nil })
-	if replies[1]["error"] == nil || !hasText(replies[2], "WORKSPACE_SCOPE_LOCKED") || hasText(replies[3], "isError") || !toolNames(t, replies[4])["verification_submit"] || bootstrapCalls != 1 {
+	if replies[1]["error"] == nil || !hasText(replies[2], "WORKSPACE_SCOPE_LOCKED") || hasText(replies[3], "isError") || !toolNames(t, replies[4])["vilox_verification_submit"] || bootstrapCalls != 1 {
 		t.Fatal("pre-selection validation froze or substituted the explicit scope", replies, bootstrapCalls)
 	}
 }
@@ -144,8 +144,8 @@ func TestMCPActualHostRejectedSelectionRequiresReconnect(t *testing.T) {
 	root, _ := testMCPHost(t)
 	called := 0
 	bootstrap := func() (*client.Client, error) { called++; return root, nil }
-	script := mcpTool(1, "workspace_select", map[string]any{"workspaceId": "denied"}) +
-		mcpTool(2, "workspace_select", map[string]any{"workspaceId": "one"}) + mcpMessage(3, "tools/list", nil)
+	script := mcpTool(1, "vilox_workspace_select", map[string]any{"workspaceId": "denied"}) +
+		mcpTool(2, "vilox_workspace_select", map[string]any{"workspaceId": "one"}) + mcpMessage(3, "tools/list", nil)
 	replies, notifications, _ := mcpReplies(t, script, "", bootstrap)
 	first := selectionFailureDetails(t, replies[1])
 	if first.APIError.Code != "MCP_PROJECT_VIEW_DENIED" || first.Request.WorkspaceID != "denied" || called != 1 || len(notifications) != 0 {
@@ -156,8 +156,8 @@ func TestMCPActualHostRejectedSelectionRequiresReconnect(t *testing.T) {
 			t.Fatal("the failed connection switched or replaced its rejection", next)
 		}
 	}
-	reconnected, _, _ := mcpReplies(t, mcpTool(1, "workspace_select", map[string]any{"workspaceId": "one"})+mcpMessage(2, "tools/list", nil), "", bootstrap)
-	if hasText(reconnected[1], "isError") || !toolNames(t, reconnected[2])["verification_submit"] || called != 2 {
+	reconnected, _, _ := mcpReplies(t, mcpTool(1, "vilox_workspace_select", map[string]any{"workspaceId": "one"})+mcpMessage(2, "tools/list", nil), "", bootstrap)
+	if hasText(reconnected[1], "isError") || !toolNames(t, reconnected[2])["vilox_verification_submit"] || called != 2 {
 		t.Fatal("a new connection could not select an allowed project", reconnected, called)
 	}
 }

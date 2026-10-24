@@ -3,6 +3,7 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"errors"
 	"strconv"
@@ -43,7 +44,7 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 	if err != nil || found {
 		return nil, proxyroute.Reject("ANDROID_PROXY_REVERSE_ALREADY_PRESENT")
 	}
-	return map[string]string{"transportId": transport.id, "serial": transport.serial, "boot": transport.boot, "deviceNode": remote, "hostNode": host, "direction": "reverse"}, nil
+	return map[string]string{"transportId": transport.id, "identity": transport.identity, "boot": transport.boot, "deviceNode": remote, "hostNode": host, "direction": "reverse"}, nil
 }
 
 func androidReverseInventory(ctx context.Context, transport *lifecycleTransport) ([]proxyroute.Mapping, error) {
@@ -60,17 +61,61 @@ func androidReverseInventory(ctx context.Context, transport *lifecycleTransport)
 }
 
 func (p *Provider) proxyTransport(ctx context.Context, route proxyroute.Route) (*lifecycleTransport, string, string, error) {
-	metadata := route.Metadata
-	host, err := proxyroute.TCPPort(route.HostAddress)
-	device, deviceErr := proxyroute.TCPPort(route.ProxyAddress)
-	if err != nil || deviceErr != nil || metadata["hostNode"] != host || metadata["deviceNode"] != device || metadata["direction"] != "reverse" || metadata["transportId"] == "" || route.PlatformIdentityRef != "android:"+metadata["serial"] || !bootUUID.MatchString(metadata["boot"]) || route.BootIdentity != "" && route.BootIdentity != metadata["boot"] {
-		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_OWNER_INVALID")
+	transport, device, host, err := p.proxyBinding(route)
+	if err != nil {
+		return nil, "", "", err
 	}
-	transport := &lifecycleTransport{provider: p, id: metadata["transportId"], serial: metadata["serial"], boot: metadata["boot"]}
 	if err := transport.verify(ctx); err != nil {
 		return nil, "", "", err
 	}
 	return transport, device, host, nil
+}
+
+func (p *Provider) proxyBinding(route proxyroute.Route) (*lifecycleTransport, string, string, error) {
+	metadata := route.Metadata
+	id, idErr := strconv.ParseUint(metadata["transportId"], 10, 64)
+	if _, err := identityKind(metadata["identity"]); err != nil {
+		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_OWNER_INVALID")
+	}
+	host, err := proxyroute.TCPPort(route.HostAddress)
+	device, deviceErr := proxyroute.TCPPort(route.ProxyAddress)
+	if err != nil || deviceErr != nil || idErr != nil || id == 0 || strconv.FormatUint(id, 10) != metadata["transportId"] || metadata["hostNode"] != host || metadata["deviceNode"] != device || metadata["direction"] != "reverse" || route.PlatformIdentityRef != metadata["identity"] || !bootUUID.MatchString(metadata["boot"]) || route.BootIdentity != "" && route.BootIdentity != metadata["boot"] {
+		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_OWNER_INVALID")
+	}
+	transport := &lifecycleTransport{provider: p, id: metadata["transportId"], identity: metadata["identity"], boot: metadata["boot"]}
+	return transport, device, host, nil
+}
+
+// A replacement carrier may inspect absence, but never inherits the original
+// route's mutation authority. The stored binding remains unchanged.
+func (p *Provider) proxyAbsenceTransport(ctx context.Context, route proxyroute.Route) (*lifecycleTransport, string, string, error) {
+	transport, device, host, err := p.proxyBinding(route)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if err = transport.verify(ctx); err == nil {
+		return transport, device, host, nil
+	}
+	raw, inventoryErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
+	if inventoryErr != nil {
+		return nil, "", "", inventoryErr
+	}
+	present, inventoryErr := preparationTransportPresent(raw, transport.id)
+	if inventoryErr != nil {
+		return nil, "", "", inventoryErr
+	}
+	if present {
+		return nil, "", "", err
+	}
+	id, inventoryErr := lifecycleTransportID(string(raw), route.DebugTarget)
+	if inventoryErr != nil {
+		return nil, "", "", inventoryErr
+	}
+	inspection := &lifecycleTransport{provider: p, id: id, identity: transport.identity, boot: transport.boot}
+	if err = inspection.verify(ctx); err != nil {
+		return nil, "", "", err
+	}
+	return inspection, device, host, nil
 }
 
 func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (string, error) {
@@ -111,7 +156,7 @@ func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route) 
 	}
 	transport, device, host, err := p.proxyTransport(ctx, route)
 	if err != nil {
-		return "", err
+		return p.ConfirmProxyRouteAbsent(ctx, route)
 	}
 	mappings, err := androidReverseInventory(ctx, transport)
 	if err != nil {
@@ -144,7 +189,7 @@ func (p *Provider) ConfirmProxyRouteAbsent(ctx context.Context, route proxyroute
 	if route.Kind == "direct" {
 		return proxyroute.Proof("direct-route-descriptor-retired", route), nil
 	}
-	transport, device, host, err := p.proxyTransport(ctx, route)
+	transport, device, host, err := p.proxyAbsenceTransport(ctx, route)
 	if err != nil {
 		return "", err
 	}

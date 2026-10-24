@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"io"
@@ -26,18 +25,17 @@ func budgetPlanner(t *testing.T, handler http.HandlerFunc) (*Orchestrator, *mode
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	workspace := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Policy: map[string]any{}, Privacy: map[string]any{}}
+	workspace := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err := db.Put(context.Background(), "workspace", "w", "w", workspace); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	gateway := model.New(db, priv, ev)
+	gateway := model.New(db, ev)
 	config, err := gateway.Configure(context.Background(), "w", map[string]any{
 		"role": "planner", "provider": "local", "endpoint": server.URL + "/v1/chat/completions", "model": "budget-protocol-fixture",
 		"budget": map[string]any{"maxSteps": 5, "maxTokens": 500000, "maxWallMs": 6000, "maxOutputTokens": 4096},
@@ -45,7 +43,7 @@ func budgetPlanner(t *testing.T, handler http.HandlerFunc) (*Orchestrator, *mode
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Orchestrator{Store: db, Evidence: ev, Privacy: priv}, gateway, config
+	return &Orchestrator{Store: db, Evidence: ev}, gateway, config
 }
 
 func assertPlanningPolicyUnchanged(t *testing.T, o *Orchestrator, want model.Config) {

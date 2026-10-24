@@ -9,7 +9,9 @@ import java.time.Instant
 import java.util.UUID
 
 /** All admission and fence transitions share this short lock; never hold it over UiAutomation. */
-class Journal(context: Context, val controller: String, val deviceId: String) {
+class Journal internal constructor(context: Context, val controller: String, val deviceId: String, bootIdentity: () -> String) {
+    constructor(context: Context, controller: String, deviceId: String) : this(context, controller, deviceId,
+        { File("/proc/sys/kernel/random/boot_id").readText().trim() })
     private val gate=Any()
     // Only the current SDK call owns dispatchGate. The database gate stays free
     // while UiAutomation waits for its real synchronous completion.
@@ -26,7 +28,7 @@ class Journal(context: Context, val controller: String, val deviceId: String) {
         require(db.rawQuery("PRAGMA integrity_check",null).use{it.moveToFirst()&&it.getString(0)=="ok"}) { "journal integrity unknown" }
         db.execSQL("INSERT OR IGNORE INTO meta VALUES('instance',?)",arrayOf(UUID.randomUUID().toString()))
         db.execSQL("INSERT OR IGNORE INTO meta VALUES('epoch','1')")
-        val boot=File("/proc/sys/kernel/random/boot_id").readText().trim()
+        val boot=bootIdentity()
         require(Regex("[0-9a-f-]{36}").matches(boot)) { "boot identity unavailable" }
         val oldBoot=db.rawQuery("SELECT value FROM meta WHERE name='boot'",null).use { if(it.moveToFirst())it.getString(0) else null }
         if(oldBoot!=null&&oldBoot!=boot){db.beginTransaction();try{db.execSQL("UPDATE meta SET value=? WHERE name='instance'",arrayOf(UUID.randomUUID().toString()));db.execSQL("UPDATE meta SET value=? WHERE name='boot'",arrayOf(boot));db.setTransactionSuccessful()}finally{db.endTransaction()}}
@@ -76,5 +78,38 @@ class Journal(context: Context, val controller: String, val deviceId: String) {
     }
     fun fence(value:String?=null):JSONObject=synchronized(dispatchGate) { synchronized(gate) { val old=meta("epoch").toULong();val next=value?.toULong() ?: (old+1u);require(next>=old && next>0u);db.beginTransaction();try {db.execSQL("UPDATE meta SET value=? WHERE name='epoch'",arrayOf(next.toString()));event("fence",JSONObject().put("epoch",next.toString()));db.setTransactionSuccessful()}finally{db.endTransaction()};proof() } }
     fun proof():JSONObject=synchronized(gate) { val entries=JSONArray();db.rawQuery("SELECT body FROM inputs ORDER BY rowid",null).use{while(it.moveToNext()){val record=JSONObject(it.getString(0));if(record.optString("journalInstanceId")==journalInstance)entries.put(record)}};val seq=db.rawQuery("SELECT COALESCE(MAX(seq),0) FROM events",null).use{it.moveToFirst();it.getLong(0).toString()};JSONObject().put("journalInstanceId",journalInstance).put("providerInstance",providerInstance).put("fenceEpoch",meta("epoch")).put("fenceSeq",seq).put("complete",true).put("atomicFence",true).put("uniquePath",true).put("entries",entries).put("checksum","").also { it.put("checksum",journalChecksum(it)) } }
+    /** Read-only validation proof, under the same lock as admission/fencing. */
+    fun provesNotAdmitted(command:JSONObject,validate:(String,JSONObject)->Unit):Boolean=synchronized(gate) {
+        if(command.opt("controllerBinding")!=controller||command.opt("providerInstance")!=providerInstance||
+            command.opt("journalInstanceId")!=journalInstance)return@synchronized false
+        check(db.rawQuery("PRAGMA integrity_check",null).use { it.moveToFirst()&&it.getString(0)=="ok"&&!it.moveToNext() }) { "journal integrity unknown" }
+        // Only this exceptional path audits raw historical rows before proof()
+        // filters by instance. A JSON object alone is not a readable receipt.
+        val admissions=mutableMapOf<String,JSONObject>()
+        db.rawQuery("SELECT body FROM events WHERE kind='admitted' ORDER BY seq",null).use { rows ->
+            while(rows.moveToNext()) {
+                val row=JSONObject(rows.getString(0));validate("Receipt",row)
+                check(row.getString("source")=="device_journal"&&row.getString("outcome")=="in_flight")
+                check(admissions.put(row.getString("inputId"),row)==null) { "duplicate journal admission" }
+            }
+        }
+        val ids=mutableSetOf<String>()
+        db.rawQuery("SELECT id,hash,body FROM inputs",null).use { rows ->
+            while(rows.moveToNext()) {
+                val row=JSONObject(rows.getString(2));validate("Receipt",row)
+                val id=rows.getString(0);val admitted=checkNotNull(admissions[id]) { "journal admission missing" }
+                check(row.getString("inputId")==id&&row.getString("payloadHash")==rows.getString(1)&&row.getString("source")=="device_journal")
+                for(key in listOf("inputId","payloadHash","epoch","providerInstance","journalInstanceId"))
+                    check(row.getString(key).isNotEmpty()&&row.getString(key)==admitted.getString(key)) { "journal receipt identity changed" }
+                ids.add(id)
+            }
+        }
+        check(ids==admissions.keys) { "journal admission rows incomplete" }
+        val complete=proof()
+        validate("JournalProof",complete)
+        if(!complete.getBoolean("complete")||command.opt("epoch")!=complete.getString("fenceEpoch"))return@synchronized false
+        // Check every historical ID, not only rows in the current journal instance.
+        !ids.contains(command.getString("inputId"))
+    }
     companion object {fun sha256(b:ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).joinToString(""){"%02x".format(it)}}
 }

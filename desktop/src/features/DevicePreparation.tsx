@@ -36,6 +36,7 @@ const outcomes: Record<string, string> = {
   planned: "等待",
   dispatching: "执行中",
   completed: "已完成",
+  failed: "已失败",
   unknown: "结果未确认",
 };
 

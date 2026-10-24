@@ -19,6 +19,18 @@ static char *failure(const char *code) {
     return strdup([json UTF8String]);
 }
 
+static char *recognitionFailure(const char *code, NSError *error) {
+    if (!error || error.domain.length == 0 || [error.domain lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 256) return failure(code);
+    NSDictionary *value = @{@"error":[NSString stringWithUTF8String:code], @"nativeDomain":error.domain, @"nativeCode":[NSString stringWithFormat:@"%ld", (long)error.code]};
+    NSData *json = [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
+    if (!json || json.length > 4096) return failure(code);
+    char *output = malloc(json.length + 1);
+    if (!output) return NULL;
+    memcpy(output, json.bytes, json.length);
+    output[json.length] = 0;
+    return output;
+}
+
 vilox_text_request *vilox_text_create(const char *config) {
     @autoreleasepool {
         vilox_text_request *owner = calloc(1, sizeof(*owner));
@@ -69,8 +81,8 @@ char *vilox_text_recognize(vilox_text_request *owner, const void *png, size_t le
         BOOL completed = [handler performRequests:@[owner->native] error:&error];
         [handler release];
         CGImageRelease(image);
-        if (atomic_load(&owner->cancelled)) return failure("SCREEN_TEXT_CANCELLED");
-        if (!completed || error || owner->native.results == nil) return failure("SCREEN_TEXT_RECOGNITION_FAILED");
+        if (atomic_load(&owner->cancelled)) return recognitionFailure("SCREEN_TEXT_CANCELLED", error);
+        if (!completed || error || owner->native.results == nil) return recognitionFailure("SCREEN_TEXT_RECOGNITION_FAILED", error);
         if (owner->native.results.count > 2000) return failure("SCREEN_TEXT_OUTPUT_BUDGET_EXCEEDED");
         NSMutableArray *lines = [NSMutableArray array];
         NSUInteger bytes = 0;

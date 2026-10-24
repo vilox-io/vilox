@@ -99,8 +99,8 @@ func visualFixture(t *testing.T, answer func(int, string) map[string]any) (*Orch
 	t.Helper()
 	o, base, a := scopedAttempt(t, "hierarchical")
 	p := &visualProvider{Provider: base.Provider}
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
-	o.Model = model.New(o.Store, o.Privacy, o.Evidence)
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
+	o.Model = model.New(o.Store, o.Evidence)
 	calls := &atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -187,7 +187,7 @@ func TestVisualRefineMapsBothStagesToOnePhysicalSourceAndPinsArtifacts(t *testin
 		t.Fatal(artifact, err)
 	}
 	for _, ref := range append(result.EvidenceRefs, result.EvidenceID) {
-		data, _, release, err := o.Evidence.ReadOwned(context.Background(), ref, "w", a.AttemptID, false)
+		data, _, release, err := o.Evidence.ReadOwned(context.Background(), ref, "w")
 		if err != nil || len(data) == 0 {
 			t.Fatal("target source not readable", ref, err)
 		}
@@ -217,7 +217,12 @@ func TestVisualTargetInputRegroundsAndDuplicateReturnsBeforeCaptureOrModel(t *te
 	guardJSON, _ := json.Marshal(object(command.Params, "visualGuard")["bounds"])
 	var guard []int64
 	_ = json.Unmarshal(guardJSON, &guard)
-	if x, _ := contracts.JSONInteger(command.Params["x"]); x != 180 || command.Observation.ObsID == result.ObservationID ||
+	var initial contracts.Observation
+	if _, err := o.Store.Get(context.Background(), "observation", result.ObservationID, &initial); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := contracts.JSONInteger(command.Params["x"]); x != 180 || command.Observation.CaptureSeq == initial.CaptureSeq ||
+		command.Observation.Epoch != command.Epoch || command.Observation.ProviderInstance != command.ProviderInstance ||
 		!reflect.DeepEqual(guard, []int64{144, 256, 216, 384}) {
 		t.Fatal("historical bounds reused or guard missing", command)
 	}
@@ -281,10 +286,10 @@ func TestVisualChangedCanvasStopsBeforeNativeInputEvenWithSameTree(t *testing.T)
 	}
 }
 
-func TestVisualTypeUsesOneRealEditableInputAndPreservesAuthorSecret(t *testing.T) {
+func TestVisualTypeUsesOneRealEditableInputAndPreservesOriginalText(t *testing.T) {
 	o, p, a, calls := visualFixture(t, func(_ int, _ string) map[string]any { return visualAnswer([]float64{0.1, 0.16, 0.8, 0.23}) })
 	result := locateFixtureTarget(t, o, a, "direct")
-	value, err := o.inputVisualTarget(context.Background(), visualPrincipal(a), "w", a, map[string]any{"targetId": result.TargetID, "inputId": "visual-type", "operation": "type", "text": map[string]any{"$secret": "keychain:vilox/token"}, "replace": true})
+	value, err := o.inputVisualTarget(context.Background(), visualPrincipal(a), "w", a, map[string]any{"targetId": result.TargetID, "inputId": "visual-type", "operation": "type", "text": boundarySecret, "replace": true})
 	if err != nil || value.Settlement != "settled_ok" || calls.Load() != 2 || p.inputs.Load() != 1 {
 		t.Fatal(value, err, calls.Load(), p.inputs.Load())
 	}
@@ -295,8 +300,8 @@ func TestVisualTypeUsesOneRealEditableInputAndPreservesAuthorSecret(t *testing.T
 		t.Fatal("not one native editable field input", command.Operation, command.Params["selector"], command.Params["replace"])
 	}
 	encoded, _ := json.Marshal(value)
-	if bytes.Contains(encoded, []byte(boundarySecret)) || !bytes.Contains(encoded, []byte("$secret")) {
-		t.Fatal("author secret lost opaque audit form")
+	if !bytes.Contains(encoded, []byte(boundarySecret)) {
+		t.Fatal("author text lost in stored input")
 	}
 }
 

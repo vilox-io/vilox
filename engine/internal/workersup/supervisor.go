@@ -19,12 +19,6 @@ import (
 	"time"
 )
 
-type RuntimeIdentity struct {
-	NodeVersion     string `json:"nodeVersion"`
-	BootstrapHash   string `json:"bootstrapHash"`
-	SDKHash         string `json:"sdkHash"`
-	ProtocolVersion string `json:"protocolVersion"`
-}
 type ManifestTest struct {
 	TestID   string `json:"testId"`
 	Title    string `json:"title"`
@@ -48,7 +42,6 @@ type ManifestTest struct {
 type Snapshot struct {
 	Version         string         `json:"version"`
 	ProtocolVersion string         `json:"protocolVersion"`
-	RuntimeHash     string         `json:"runtimeHash"`
 	Bundle          string         `json:"bundle"`
 	BundleHash      string         `json:"bundleHash"`
 	Manifest        []ManifestTest `json:"manifest"`
@@ -63,20 +56,21 @@ type Snapshot struct {
 	Hash          string            `json:"hash"`
 }
 type Definition struct {
-	DefinitionHash string          `json:"definitionHash"`
-	SnapshotHash   string          `json:"snapshotHash"`
-	WorkspaceID    string          `json:"workspaceId"`
-	SnapshotPath   string          `json:"snapshotPath"`
-	Runtime        RuntimeIdentity `json:"runtime"`
-	Manifest       []ManifestTest  `json:"manifest"`
-	Config         map[string]any  `json:"config"`
-	CreatedAt      string          `json:"createdAt"`
+	DefinitionHash string         `json:"definitionHash"`
+	SnapshotHash   string         `json:"snapshotHash"`
+	WorkspaceID    string         `json:"workspaceId"`
+	SnapshotPath   string         `json:"snapshotPath"`
+	Manifest       []ManifestTest `json:"manifest"`
+	Config         map[string]any `json:"config"`
+	CreatedAt      string         `json:"createdAt"`
 }
 type Supervisor struct {
 	Store     *store.Store
 	Node      string
 	Bootstrap string
 	Socket    string
+	admission workerAdmission
+	recovery  workerRecovery
 }
 
 // Collection errors are an explicit protocol allowlist, never arbitrary author
@@ -114,16 +108,9 @@ func collectionFailure(result map[string]any) error {
 }
 
 func Hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
-func (s *Supervisor) Identity(ctx context.Context) (RuntimeIdentity, error) {
-	return verifyRuntimeIdentity(ctx, s.Bootstrap, s.Node)
-}
 func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entries []string, config map[string]any, flow string, inputs map[string]string) (Definition, error) {
-	identity, e := s.Identity(ctx)
-	if e != nil {
-		return Definition{}, e
-	}
 	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
 	}
 	input := filepath.Join(dir, "input.json")
@@ -151,9 +138,6 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	if e != nil {
 		return Definition{}, e
 	}
-	if snap.RuntimeHash != identity.SDKHash || snap.ProtocolVersion != identity.ProtocolVersion {
-		return Definition{}, errors.New("DEFINITION_RUNTIME_MISMATCH")
-	}
 	if e = validateFlowSelectors(snap, flow); e != nil {
 		return Definition{}, e
 	}
@@ -162,7 +146,7 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 		return Definition{}, e
 	}
 	snap.Config["frozenInstallArtifacts"] = artifacts
-	defHash := DefinitionIdentity(workspace, Hash(raw), identity, artifacts)
+	defHash := DefinitionIdentity(workspace, Hash(raw), artifacts)
 	frozenDir := filepath.Join(s.Store.Root, "definitions", defHash)
 	if e = os.MkdirAll(frozenDir, 0700); e != nil {
 		return Definition{}, e
@@ -171,10 +155,10 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	if e = publishSnapshot(frozenPath, raw); e != nil {
 		return Definition{}, e
 	}
-	d := Definition{DefinitionHash: defHash, SnapshotHash: Hash(raw), WorkspaceID: workspace, SnapshotPath: frozenPath, Runtime: identity, Manifest: snap.Manifest, Config: snap.Config, CreatedAt: store.Now()}
+	d := Definition{DefinitionHash: defHash, SnapshotHash: Hash(raw), WorkspaceID: workspace, SnapshotPath: frozenPath, Manifest: snap.Manifest, Config: snap.Config, CreatedAt: store.Now()}
 	var existing Definition
 	if _, e = s.Store.Get(ctx, "definition", defHash, &existing); e == nil {
-		if existing.WorkspaceID != workspace || existing.SnapshotHash != d.SnapshotHash || existing.Runtime != d.Runtime || existing.SnapshotPath != frozenPath {
+		if existing.WorkspaceID != workspace || existing.SnapshotHash != d.SnapshotHash || existing.SnapshotPath != frozenPath {
 			return Definition{}, errors.New("IMMUTABLE_DEFINITION_CONFLICT")
 		}
 		return existing, nil
@@ -183,7 +167,7 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	}
 	e = s.Store.Batch(ctx, []store.Doc{{Kind: "definition", ID: defHash, Workspace: workspace, Value: d, CreateOnly: true}}, "definition.frozen", defHash, nil)
 	if errors.Is(e, store.ErrConflict) {
-		if _, readErr := s.Store.Get(ctx, "definition", defHash, &existing); readErr == nil && existing.WorkspaceID == workspace && existing.SnapshotHash == d.SnapshotHash && existing.Runtime == d.Runtime && existing.SnapshotPath == frozenPath {
+		if _, readErr := s.Store.Get(ctx, "definition", defHash, &existing); readErr == nil && existing.WorkspaceID == workspace && existing.SnapshotHash == d.SnapshotHash && existing.SnapshotPath == frozenPath {
 			return existing, nil
 		}
 	}
@@ -254,19 +238,15 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	if Hash(prefix) != s.Hash {
 		return s, errors.New("DEFINITION_MISMATCH")
 	}
+	if s.ProtocolVersion != contracts.ProtocolVersion {
+		return s, errors.New("WORKER_PROTOCOL_MISMATCH")
+	}
 	if len(s.Manifest) == 0 {
 		return s, errors.New("empty manifest")
 	}
 	return s, nil
 }
 func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, token string, timeout time.Duration) (map[string]any, error) {
-	identity, e := s.Identity(ctx)
-	if e != nil {
-		return nil, e
-	}
-	if identity != d.Runtime {
-		return nil, errors.New("DEFINITION_RUNTIME_MISMATCH")
-	}
 	raw, e := os.ReadFile(d.SnapshotPath)
 	if e != nil {
 		return nil, e
@@ -328,10 +308,9 @@ func runtimeOverrideEnvironment(key string) bool {
 	return false
 }
 
-// Runtime code and executable selection come from the verified installation,
-// never inherited preload, module-search, compiler or dynamic-loader overrides.
-// Ordinary author inputs remain available; attempt credentials are added only
-// by the owning Engine call after removing all inherited Vilox credentials.
+// Keep author execution deterministic across entry points: inherited Node,
+// compiler and loader overrides must not change which configured runtime runs.
+// Ordinary inputs remain available; attempt-specific values come from Engine.
 func workerEnvironment(explicit []string) []string {
 	result := make([]string, 0, len(os.Environ())+len(explicit))
 	for _, value := range os.Environ() {
@@ -355,6 +334,25 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, env []string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := s.recovery.check(ctx, s.Store); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrWorkerTimedOut
+		}
+		return nil, err
+	}
+	release, err := s.admission.acquire(ctx, compilation(args))
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrWorkerTimedOut
+		}
+		return nil, err
+	}
+	retired := true // No process exists until Start succeeds.
+	defer func() {
+		if retired {
+			release()
+		}
+	}()
 	// Resolve configured paths before changing the child's cwd. A relative
 	// --worker or --node is relative to the Engine's startup directory.
 	bootstrap, err := filepath.Abs(s.Bootstrap)
@@ -371,16 +369,26 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 	cmd := exec.CommandContext(ctx, node, append([]string{bootstrap}, args...)...)
 	cmd.Dir = filepath.Dir(bootstrap)
 	cmd.Env = workerEnvironment(env)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return cmd.Process.Signal(syscall.SIGTERM)
+		return signalWorkerGroup(cmd.Process.Pid, syscall.SIGTERM)
 	}
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = workerWaitDelay
+	// A descendant may inherit stdout after the parent exits. Own the pipe so
+	// Wait(parent) can return before group retirement; exec's internal copying
+	// pipe would otherwise block Wait on that descendant. Stderr's nil setting
+	// connects directly to /dev/null, without another copying pipe.
+	output, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer output.Close()
+	defer writer.Close()
 	var stdout limited
-	cmd.Stdout = &stdout
-	cmd.Stderr = io.Discard
+	cmd.Stdout = writer
 	var worker contracts.ResourceClosure
 	workspace := ""
 	if attemptID != "" {
@@ -394,23 +402,58 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		}
 		workspace = run.WorkspaceID
 		worker = contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_process", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: attempt.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
+	} else if s.Store != nil {
+		id := store.ID("worker")
+		worker = contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, Critical: true, Status: "pending"}
+	}
+	if s.Store != nil {
+		worker.Metadata = map[string]any{}
+		if len(args) > 0 {
+			worker.Metadata["operation"] = args[0]
+		}
 		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker, CreateOnly: true}}, "worker.start_planned", attemptID, nil); err != nil {
 			return nil, err
 		}
 	}
 	startErr := cmd.Start()
 	e := startErr
+	var groupErr error
 	if startErr == nil {
-		e = cmd.Wait()
+		retired = false
+		_ = writer.Close()
+		copied := make(chan error, 1)
+		go func() { _, err := io.Copy(&stdout, output); copied <- err }()
+		if s.Store != nil {
+			worker.Metadata["processGroupId"] = cmd.Process.Pid
+			// A failed source publication cannot leave the newly started group
+			// running. Cancellation reaches the same group-close path as callers.
+			e = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker}}, "worker.started", worker.OwnerID, nil)
+			if e != nil {
+				cancel()
+			}
+		}
+		e = errors.Join(e, cmd.Wait())
+		groupErr = retireWorkerGroup(cmd.Process.Pid, cmd.ProcessState)
+		if groupErr != nil {
+			// Closing a local reader only joins our I/O goroutine. It is not
+			// evidence that the original author group has stopped.
+			_ = output.Close()
+		}
+		copyErr, drainErr := drainWorkerOutput(output, copied)
+		e = errors.Join(e, copyErr)
+		groupErr = errors.Join(groupErr, drainErr)
+		e = errors.Join(e, groupErr)
+		retired = groupErr == nil
 	}
-	if attemptID != "" {
+	if s.Store != nil {
 		var retirementErr error
-		worker, retirementErr = workerRetirementClosure(worker, startErr, cmd.ProcessState)
+		worker, retirementErr = workerRetirementClosure(worker, startErr, cmd.ProcessState, groupErr)
 		e = errors.Join(e, retirementErr)
 		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker}}, "worker.retired", attemptID, nil)
 		cancel()
 		if writeErr != nil {
+			retired = startErr != nil
 			return nil, errors.Join(e, writeErr)
 		}
 	}
@@ -420,6 +463,9 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		json.Unmarshal(lines[len(lines)-1], &result)
 	}
 	if e != nil {
+		if groupErr != nil {
+			return result, &workerGroupError{cause: errors.Join(ErrWorkerGroupUnconfirmed, groupErr, ctx.Err())}
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return result, ErrWorkerTimedOut
 		}
@@ -439,13 +485,19 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 	return result, nil
 }
 
-func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, state *os.ProcessState) (contracts.ResourceClosure, error) {
-	worker.Status, worker.ProofRef, worker.Reason = "closed", "worker-waited:"+worker.OwnerID, ""
+func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, state *os.ProcessState, groupErr error) (contracts.ResourceClosure, error) {
+	worker.Status, worker.ProofRef, worker.Reason = "closed", "worker-group-retired:"+worker.OwnerID, ""
 	if startErr != nil {
 		worker.ProofRef = "worker-not-started:" + worker.OwnerID
 	} else if state == nil {
 		worker.Status, worker.ProofRef, worker.Reason = "unresolved", "", "WORKER_WAIT_UNCONFIRMED"
 		return worker, errors.New("WORKER_WAIT_UNCONFIRMED")
+	} else if groupErr != nil {
+		worker.Status, worker.ProofRef, worker.Reason = "unresolved", "", ErrWorkerGroupUnconfirmed.Error()
+		if errors.Is(groupErr, ErrWorkerOutputUnconfirmed) {
+			worker.Reason = ErrWorkerOutputUnconfirmed.Error()
+		}
+		return worker, groupErr
 	}
 	return worker, nil
 }

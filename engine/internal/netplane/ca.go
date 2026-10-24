@@ -1,14 +1,14 @@
 package netplane
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"dev.vilox/engine/internal/privacy"
-	"encoding/json"
+	"dev.vilox/engine/internal/store"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -25,22 +25,22 @@ type CA struct {
 	leaves map[string]*tls.Certificate
 }
 
-func EnsureCA(keys privacy.KeyStore, workspace string) (*CA, error) {
-	return workspaceCA(keys, workspace, true)
+func EnsureCA(db *store.Store, workspace string) (*CA, error) {
+	return workspaceCA(db, workspace, true)
 }
 
-func ReadCA(keys privacy.KeyStore, workspace string) (*CA, error) {
-	return workspaceCA(keys, workspace, false)
+func ReadCA(db *store.Store, workspace string) (*CA, error) {
+	return workspaceCA(db, workspace, false)
 }
 
-func workspaceCA(keys privacy.KeyStore, workspace string, create bool) (*CA, error) {
+func workspaceCA(db *store.Store, workspace string, create bool) (*CA, error) {
 	name := "ca/" + workspace
 	var saved struct {
 		Certificate string `json:"certificate"`
 		PrivateKey  string `json:"privateKey"`
 	}
-	b, e := keys.Get(name)
-	if errors.Is(e, privacy.ErrKeyNotFound) {
+	_, e := db.Get(context.Background(), "network_ca", name, &saved)
+	if errors.Is(e, store.ErrNotFound) {
 		if !create {
 			return nil, errors.New("WORKSPACE_CA_NOT_CONFIGURED")
 		}
@@ -63,18 +63,19 @@ func workspaceCA(keys privacy.KeyStore, workspace string, create bool) (*CA, err
 		}
 		saved.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
 		saved.PrivateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
-		b, err = json.Marshal(saved)
+		err = db.Batch(context.Background(), []store.Doc{{Kind: "network_ca", ID: name, Workspace: workspace, Value: saved, CreateOnly: true}}, "", "", nil)
+		if errors.Is(err, store.ErrConflict) {
+			_, err = db.Get(context.Background(), "network_ca", name, &saved)
+		}
 		if err != nil {
 			return nil, err
 		}
-		if err = keys.Set(name, b); err != nil {
-			return nil, err
-		}
+
 	} else if e != nil {
 		return nil, e
 	}
-	if e = json.Unmarshal(b, &saved); e != nil {
-		return nil, e
+	if _, err := tls.X509KeyPair([]byte(saved.Certificate), []byte(saved.PrivateKey)); err != nil {
+		return nil, errors.New("workspace CA key mismatch")
 	}
 	cb, _ := pem.Decode([]byte(saved.Certificate))
 	kb, _ := pem.Decode([]byte(saved.PrivateKey))

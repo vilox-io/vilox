@@ -21,22 +21,22 @@ func TestNetworkApplyKeepsReceiptAcrossFinalStoreAndRequestStoreFailures(t *test
 			if err := s.Store.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
 				t.Fatal(err)
 			}
-			e, err := evidence.New(s.Store, s.Privacy)
+			e, err := evidence.New(s.Store)
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.Net = netplane.New(s.Store, e, s.Privacy)
+			s.Net = netplane.New(s.Store, e)
 			t.Cleanup(func() { s.Net.Close() })
 			session, err := s.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			newRequestID := func() string { return fmt.Sprintf("%d:%s", time.Now().UnixMilli(), strings.Repeat("r", 16)) }
-			status, reviewed := request(t, s, token, "network.review", "w", newRequestID(), map[string]any{"rules": []any{map[string]any{"id": "test", "action": "mock", "status": 200, "body": "new"}}})
+			status, reviewed := request(t, s, token, "network.rules.save", "w", newRequestID(), map[string]any{"rules": []any{map[string]any{"id": "test", "action": "mock", "status": 200, "body": "new"}}})
 			if status != 200 || reviewed.Error.Code != "" {
 				t.Fatal(status, reviewed.Error)
 			}
-			reviewID := reviewed.Result.(map[string]any)["reviewId"]
+			reviewID := reviewed.Result.(map[string]any)["revision"]
 			if _, err := s.Store.DB.ExecContext(ctx, `CREATE TRIGGER fail_mock_receipt BEFORE UPDATE ON docs WHEN NEW.kind='mock_set' BEGIN SELECT RAISE(ABORT,'receipt store unavailable'); END;`); err != nil {
 				t.Fatal(err)
 			}
@@ -46,7 +46,7 @@ func TestNetworkApplyKeepsReceiptAcrossFinalStoreAndRequestStoreFailures(t *test
 				}
 			}
 			id := newRequestID()
-			params := map[string]any{"reviewId": reviewID, "sessionIds": []string{session.SessionID}, "expectedGenerations": map[string]string{session.SessionID: session.Generation}}
+			params := map[string]any{"revision": reviewID, "sessionIds": []string{session.SessionID}, "expectedGenerations": map[string]string{session.SessionID: session.Generation}}
 			status, response := request(t, s, token, "network.apply", "w", id, params)
 			failure := response.Error
 			if failRequest {
@@ -97,11 +97,11 @@ func TestNetworkApplyKeepsReceiptAcrossFinalStoreAndRequestStoreFailures(t *test
 	}
 }
 
-func TestMutationPersistenceFailureDoesNotCopyCredentialResult(t *testing.T) {
+func TestMutationPersistenceFailureDoesNotPresentSuccessResultAsFailure(t *testing.T) {
 	s, _ := testAPI(t)
 	w := httptest.NewRecorder()
-	s.writeMutationFailure(w, contracts.APIResponse{Result: map[string]any{"token": "private-delegated-credential"}}, "MUTATION_RESULT_KEY_UNAVAILABLE")
-	if w.Code != 503 || strings.Contains(w.Body.String(), "private-delegated-credential") || strings.Contains(w.Body.String(), "operationError") {
+	s.writeMutationFailure(w, contracts.APIResponse{Result: map[string]any{"token": "unpersisted-success-result"}}, "MUTATION_RESULT_NOT_DURABLE")
+	if w.Code != 503 || strings.Contains(w.Body.String(), "unpersisted-success-result") || strings.Contains(w.Body.String(), "operationError") {
 		t.Fatal("generic successful result was copied into a failure envelope", w.Body.String())
 	}
 }

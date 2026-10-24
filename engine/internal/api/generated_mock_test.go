@@ -25,18 +25,18 @@ import (
 func mockDraftAPI(t *testing.T) (*Server, string) {
 	t.Helper()
 	s, token := testAPI(t)
-	ev, err := evidence.New(s.Store, s.Privacy)
+	ev, err := evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Evidence = ev
-	s.Authority = authority.New(s.Store, ev, s.Privacy, nil)
+	s.Authority = authority.New(s.Store, ev, nil)
 	root := t.TempDir()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := `import fs from 'node:fs';import {createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
+	script := `import fs from 'node:fs';import {createHash} from 'node:crypto';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
@@ -44,11 +44,11 @@ const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 // even though they never execute an author test or native input.
 const assets={};const flowSelectors=[];
 if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'1.0.0',runtimeHash:JSON.parse(fs.readFileSync(fileURLToPath(new URL('./runtime.json',import.meta.url)))).sdkHash,bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
+const data={version:'1.0.0',protocolVersion:'1.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
 	bootstrap := testworker.Write(t, "export const collectionProtocolFixture=true;\n", script)
-	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, &workersup.Supervisor{Store: s.Store, Node: node, Bootstrap: bootstrap}, s.Privacy)
-	if err = s.Store.Batch(context.Background(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Privacy: map[string]any{}}}, {Kind: "device", ID: "android", Value: contracts.Device{DeviceID: "android", Platform: "android", Kind: "simulator"}}}, "fixture", "mock-draft", nil); err != nil {
+	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, &workersup.Supervisor{Store: s.Store, Node: node, Bootstrap: bootstrap})
+	if err = s.Store.Batch(context.Background(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Evidence: map[string]any{}}}, {Kind: "device", ID: "android", Value: contracts.Device{DeviceID: "android", Platform: "android", Kind: "simulator"}}}, "fixture", "mock-draft", nil); err != nil {
 		t.Fatal(err)
 	}
 	return s, token

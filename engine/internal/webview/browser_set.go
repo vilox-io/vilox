@@ -18,6 +18,7 @@ func NewBrowserSet(members []BrowserMember) (Browser, error) {
 	if len(members) == 0 || len(members) > 16 {
 		return nil, errors.New("WEBVIEW_NO_APP_OWNED_DEBUG_TARGET")
 	}
+	members = append([]BrowserMember(nil), members...)
 	sort.Slice(members, func(i, j int) bool { return members[i].Key < members[j].Key })
 	for i, v := range members {
 		if v.Key == "" || v.Browser == nil || i > 0 && members[i-1].Key == v.Key {
@@ -33,26 +34,60 @@ func (b *browserSet) Verify(ctx context.Context) (Owner, error) {
 		if err != nil {
 			return Owner{}, err
 		}
-		if len(owners) > 0 && owner.App != owners[0].App {
-			return Owner{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
-		}
 		owners = append(owners, owner)
 	}
-	return Owner{App: owners[0].App, ProcessID: owners[0].ProcessID, ProcessStart: owners[0].ProcessStart, Proof: Proof(owners)}, nil
+	return b.owner(owners)
 }
-func (b *browserSet) Targets(ctx context.Context) ([]Target, error) {
-	out := []Target{}
-	for _, member := range b.members {
-		targets, err := member.Browser.Targets(ctx)
-		if err != nil {
-			return nil, err
+
+func (b *browserSet) owner(owners []Owner) (Owner, error) {
+	bound := make([]struct {
+		Key   string
+		Owner Owner
+	}, len(owners))
+	for i, owner := range owners {
+		if owner.App == "" || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
+			return Owner{}, errors.New("WEBVIEW_APP_OWNER_UNCONFIRMED")
 		}
-		for _, target := range targets {
+		if owner.App != owners[0].App {
+			return Owner{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
+		}
+		bound[i].Key, bound[i].Owner = b.members[i].Key, owner
+	}
+	return Owner{App: owners[0].App, ProcessID: owners[0].ProcessID, ProcessStart: owners[0].ProcessStart, Proof: Proof(bound)}, nil
+}
+
+func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
+	out := []Target{}
+	owners := make([]Owner, 0, len(b.members))
+	for _, member := range b.members {
+		inventory, err := member.Browser.Targets(ctx)
+		if err != nil {
+			return Inventory{}, err
+		}
+		owners = append(owners, inventory.Owner)
+		for _, target := range inventory.Targets {
+			if target.App != inventory.Owner.App {
+				return Inventory{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
+			}
 			target.TargetID = base64.RawURLEncoding.EncodeToString([]byte(member.Key)) + "/" + target.TargetID
 			out = append(out, target)
 		}
 	}
-	return out, nil
+	owner, err := b.owner(owners)
+	if err != nil {
+		return Inventory{}, err
+	}
+	// A member can change after its own read while a later member is queried.
+	// The aggregate needs this final owner pass; per-member bookends alone do
+	// not cover the whole collection. No target is published on a mismatch.
+	after, err := b.Verify(ctx)
+	if err != nil {
+		return Inventory{}, err
+	}
+	if after != owner {
+		return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+	}
+	return Inventory{Owner: owner, Targets: out}, nil
 }
 func (b *browserSet) Attach(ctx context.Context, id string) (Page, error) {
 	parts := strings.SplitN(id, "/", 2)

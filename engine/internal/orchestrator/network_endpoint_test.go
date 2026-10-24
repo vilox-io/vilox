@@ -7,8 +7,10 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
+	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
 	"errors"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,14 +47,14 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 	if err := o.Store.Put(ctx, "definition", "definition", "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.Epoch}, nil)
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.Epoch}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Net.ProxyEndpoint(ctx, "w", h.DeviceID, r.RunID, b.BindingID); err != nil {
+	if _, err := o.Net.ProxyEndpoint(ctx, "w", s.SessionID, h.DeviceID, r.RunID, b.BindingID); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.Net.CloseAttempt(ctx, "w", h.DeviceID, r.RunID, "managed"); err != nil {
+	if err := o.Net.CloseAttempt(ctx, "w", s.SessionID, h.DeviceID, r.RunID, "managed"); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
@@ -67,6 +69,9 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 func TestManagedNetworkFinalizerTerminatesOnceAndReclaimsEndpoints(t *testing.T) {
 	o, r, h, s, _ := managedNetworkFixture(t, nil)
 	deliveredNetwork(t, o, r, h, s)
+	if err := o.retireDeviceExecution(context.Background(), "w", h); err != nil {
+		t.Fatal(err)
+	}
 	if err := o.retireNetworkClients(context.Background(), r, h.DeviceID, h); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +131,9 @@ func TestManagedNetworkCancelledFinalizerTerminatesFrozenApp(t *testing.T) {
 			if err != nil || device.Fenced || device.Epoch != h.Epoch {
 				t.Fatal("idle managed cancellation advanced native generation", device, err)
 			}
+			if err := o.retireDeviceExecution(ctx, "w", h); err != nil {
+				t.Fatal(err)
+			}
 			if err := o.retireNetworkClients(ctx, r, h.DeviceID, h); err != nil {
 				t.Fatal(err)
 			}
@@ -165,6 +173,74 @@ func TestManagedNetworkCancellationStillStopsUnknownInput(t *testing.T) {
 	}
 }
 
+func TestManagedNetworkReconciliationRetiresOriginalFencedClientAndRestoresSession(t *testing.T) {
+	o, r, h, s, _ := managedNetworkFixture(t, func(base *testdevice.Provider) providers.Provider {
+		return &completionProvider{Provider: base}
+	})
+	ctx := context.Background()
+	deliveredNetwork(t, o, r, h, s)
+	r, err := o.Status(ctx, "w", r.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := o.Authority.Input(ctx, "w", h.HoldID, "", "completed-before-cancel", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+	if err != nil || input.Settlement != "settled_ok" {
+		t.Fatal(input, err)
+	}
+	d, err := o.Authority.Device(ctx, h.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.PreparationID = "prepare-completion"
+	p := contracts.PreparationRecord{PreparationID: d.PreparationID, WorkspaceID: "w", DeviceID: d.DeviceID, Kind: "native", State: "completed", BaseDevice: d, CandidateDevice: d, BindingProof: map[string]any{"fixture": true}}
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: d.DeviceID, Value: d}, {Kind: "preparation", ID: p.PreparationID, Workspace: "w", Value: p}}, "test.prepared", d.DeviceID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.retireDeviceExecution(ctx, "w", h); err != nil {
+		t.Fatal(err)
+	}
+	if d, err = o.Authority.Stop(ctx, "w", d); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier finalizer reserved this identity but the ordinary input gate
+	// rejected it before creating a native ledger entry. Recovery uses that id.
+	if _, err := o.Net.ClaimRetirementInput(ctx, "w", r.RunID, h.DeviceID, "pinned-retirement"); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Net.MarkClientRetirementUnresolved(ctx, "w", r.RunID, h.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	r.Lifecycle, r.SealedAt = "sealed", store.Now()
+	if err := o.Store.Put(ctx, "run", r.RunID, "w", r); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.ReconcileRunDevice(ctx, "w", d, h); err != nil {
+		t.Fatal(err)
+	}
+	completionReleased(t, o, h, nil)
+	var session contracts.NetworkSession
+	if _, err := o.Store.Get(ctx, "network_session", s.SessionID, &session); err != nil || session.BorrowedBy != "" || session.State != "active" {
+		t.Fatal(session, err)
+	}
+	inputs, err := o.Authority.Inputs(ctx, r.RunID)
+	if err != nil || len(inputs) != 2 {
+		t.Fatal(inputs, err)
+	}
+	var retired contracts.NativeInput
+	if _, err := o.Store.Get(ctx, "input", "pinned-retirement", &retired); err != nil || retired.Settlement != "settled_ok" || retired.Epoch == h.Epoch {
+		t.Fatal(retired, err)
+	}
+	var original contracts.NativeInput
+	if _, err := o.Store.Get(ctx, "input", input.InputID, &original); err != nil || !reflect.DeepEqual(original, input) {
+		t.Fatal("original input history changed", original, err)
+	}
+	after, err := o.Status(ctx, "w", r.RunID)
+	if err != nil || !reflect.DeepEqual(r, after) {
+		t.Fatal("sealed run rewritten", after, err)
+	}
+	completionGatesEmpty(t, o)
+}
+
 func TestManagedNetworkUncertainOpStopsBeforeAnyCancellation(t *testing.T) {
 	o, r, h, s, provider := managedNetworkFixture(t, nil)
 	ctx := context.Background()
@@ -175,7 +251,7 @@ func TestManagedNetworkUncertainOpStopsBeforeAnyCancellation(t *testing.T) {
 	if err := o.Store.Put(ctx, "definition", r.DefinitionHash, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.Epoch}, nil)
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.Epoch}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +310,9 @@ func TestManagedNetworkHeldTerminationNeverReclaimsOrRetriesUnknownInput(t *test
 	deliveredNetwork(t, o, r, h, s)
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(p.release) }) })
+	if err := o.retireDeviceExecution(context.Background(), "w", h); err != nil {
+		t.Fatal(err)
+	}
 	o.Authority.SetSettleTimeoutForTest(50 * time.Millisecond)
 	done := make(chan error, 1)
 	go func() { done <- o.retireNetworkClients(context.Background(), r, h.DeviceID, h) }()

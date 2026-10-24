@@ -4,10 +4,9 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/testsupport/device"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"fmt"
 	"reflect"
@@ -107,8 +106,11 @@ func TestPreparationFailureMatrixOwnsEffectsAndNeverReplays(t *testing.T) {
 				t.Fatal("closed wrong resources/order", p.closed, want)
 			}
 			after, _ := a.Device(ctx, d.DeviceID)
-			if !after.Fenced {
-				t.Fatal("cleanup unfenced device")
+			if after.Fenced || after.PreparationID != "" || after.ProviderInstance != "" || after.ControllerBinding != "" || after.JournalInstanceID != "" || after.ConnectionGeneration != "" || after.Control.Status != "unprepared" || after.Readiness["program"].Status != "needs_setup" {
+				t.Fatal("fully closed preparation retained a published connection", after)
+			}
+			if closed.Steps[failure].State != "unknown" || !reflect.DeepEqual(closed.BaseDevice, r.BaseDevice) || !reflect.DeepEqual(closed.CandidateDevice, r.CandidateDevice) {
+				t.Fatal("retirement rewrote historical unknown or native identity", closed)
 			}
 		})
 	}
@@ -165,9 +167,8 @@ func TestRestartPreservesUnfinishedPreparationInventoryWithoutExecution(t *testi
 	if err := a.commitPreparation(ctx, r, 0, &d, "crash-fixture"); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, _ := evidence.New(a.Store, priv)
-	fresh := New(a.Store, ev, priv, []providers.Provider{p})
+	ev, _ := evidence.New(a.Store)
+	fresh := New(a.Store, ev, []providers.Provider{p})
 	if err := fresh.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}

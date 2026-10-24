@@ -2,9 +2,11 @@
 mod download;
 #[path = "engine_start.rs"]
 mod engine_startup;
+mod engine_status;
 mod entry_state;
 mod generated_limits;
 mod picker;
+mod report_save;
 use bytes::Bytes;
 use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
 use http_body_util::{BodyExt, Full};
@@ -18,8 +20,6 @@ use tauri::{Emitter, Manager};
 use tokio::{net::UnixStream, sync::Mutex};
 
 struct Bridge {
-    token_cache: std::sync::Mutex<Option<String>>,
-    startup: engine_startup::Starter,
     root: PathBuf,
     socket: PathBuf,
     events: Mutex<Option<Owned<tokio::task::JoinHandle<()>>>>,
@@ -45,21 +45,6 @@ struct StudioRequest {
 }
 fn root_id(root: &std::path::Path) -> String {
     format!("{:x}", Sha256::digest(root.to_string_lossy().as_bytes()))[..16].to_string()
-}
-fn token(bridge: &Bridge) -> Result<String, String> {
-    let mut guard = bridge
-        .token_cache
-        .lock()
-        .map_err(|_| "Credential cache unavailable".to_string())?;
-    if let Some(token) = guard.as_ref() {
-        return Ok(token.clone());
-    }
-    let account = format!("client/desktop@{}", root_id(&bridge.root));
-    let raw = security_framework::passwords::get_generic_password("dev.vilox.studio", &account)
-        .map_err(|_| "Engine credentials unavailable".to_string())?;
-    let token = String::from_utf8(raw).map_err(|_| "Invalid engine credential".to_string())?;
-    *guard = Some(token.clone());
-    Ok(token)
 }
 
 fn allowed(method: &str) -> bool {
@@ -88,7 +73,6 @@ async fn request(
         .method(method)
         .uri(path)
         .header("Host", "vilox")
-        .header("Authorization", format!("Bearer {}", token(bridge)?))
         .header("Content-Type", "application/json");
     if let Some(id) = last {
         builder = builder.header("Last-Event-ID", id)
@@ -221,55 +205,89 @@ async fn engine_start(
         .resource_dir()
         .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?
         .join("runtime");
-    let binary = runtime.join("bin/viloxd");
-    let worker = runtime.join("worker/dist/runner.js");
-    let node = runtime.join("node/bin/node");
-    if !binary.is_file()
-        || !worker.is_file()
-        || !node.is_file()
-        || !runtime.join("web/index.html").is_file()
-    {
+    let binary = runtime.join("bin/vilox");
+    if !binary.is_file() || !runtime.join("manifest.json").is_file() {
         return Err(engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"));
     }
     let mut command = tokio::process::Command::new(binary);
     command
         .arg("--state")
         .arg(&state.root)
-        .arg("--worker")
-        .arg(worker)
-        .arg("--node")
-        .arg(node)
-        .arg("--web-listen")
-        .arg("127.0.0.1:5123")
-        .arg("--web-assets")
-        .arg(runtime.join("web"))
-        .arg("--scrcpy")
-        .arg(runtime.join("native/scrcpy-server"))
-        .arg("--payload-manifest")
-        .arg(runtime.join("manifest.json"));
-    let schema: Value = serde_json::from_str(include_str!("../../../contracts/schema.json"))
-        .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
-    let protocol_version = schema["protocolVersion"]
-        .as_str()
-        .ok_or_else(|| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
-    state
-        .startup
-        .start(
-            command,
-            engine_startup::Identity {
-                socket: state.socket.clone(),
-                web_url: "http://127.0.0.1:5123".into(),
-                protocol_version: protocol_version.into(),
-            },
-            std::time::Duration::from_secs(5),
-        )
-        .await
+        .args(["engine", "start", "--runtime"])
+        .arg(&runtime);
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../contracts/generated/manifest.json"))
+            .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
+    engine_startup::start(
+        command,
+        engine_startup::Identity {
+            state_root: state.root.clone(),
+            operator_socket: state.socket.clone(),
+            protocol_version: manifest["protocolVersion"]
+                .as_str()
+                .ok_or_else(|| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?
+                .into(),
+            schema_hash: manifest["schemaHash"]
+                .as_str()
+                .ok_or_else(|| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?
+                .into(),
+        },
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn engine_status(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<Bridge>>,
+) -> Result<Value, String> {
+    if !picker::trusted_page(
+        window.label(),
+        &window.url().map_err(|_| "STUDIO_CALLER_REJECTED")?,
+    ) {
+        return Err("STUDIO_CALLER_REJECTED".into());
+    }
+    let binary = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "STUDIO_RUNTIME_UNAVAILABLE")?
+        .join("runtime/bin/vilox");
+    if !binary.is_file() {
+        return Err("STUDIO_RUNTIME_UNAVAILABLE".into());
+    }
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../contracts/generated/manifest.json"))
+            .map_err(|_| "STUDIO_RUNTIME_UNAVAILABLE")?;
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .arg("--state")
+        .arg(&state.root)
+        .args(["engine", "status"]);
+    engine_status::read(
+        command,
+        engine_startup::Identity {
+            state_root: state.root.clone(),
+            operator_socket: state.socket.clone(),
+            protocol_version: manifest["protocolVersion"]
+                .as_str()
+                .ok_or("STUDIO_RUNTIME_UNAVAILABLE")?
+                .into(),
+            schema_hash: manifest["schemaHash"]
+                .as_str()
+                .ok_or("STUDIO_RUNTIME_UNAVAILABLE")?
+                .into(),
+        },
+    )
+    .await
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(picker::Pickers::default())
+        .manage(report_save::Saves::default())
         .setup(|app| {
             let selected = entry_state::resolve(
                 app.path().data_dir()?.join("dev.vilox.studio"),
@@ -281,15 +299,13 @@ fn main() {
                 .then(|| format!("Vilox Studio — {}", root.display()));
             let uid = unsafe { getuid() };
             let socket = PathBuf::from(format!(
-                "/tmp/dev.vilox.studio-{uid}/{}.sock",
+                "/tmp/dev.vilox.runtime-{uid}/{}.sock.operator",
                 root_id(&root)
             ));
             app.manage(Arc::new(Bridge {
                 root,
                 socket,
                 events: Mutex::new(None),
-                token_cache: std::sync::Mutex::new(None),
-                startup: engine_startup::Starter::default(),
             }));
             let window = app
                 .config()
@@ -341,6 +357,9 @@ fn main() {
             events_start,
             events_stop,
             engine_start,
+            engine_status,
+            report_save::report_save,
+            report_save::report_cancel,
             picker::studio_pick
         ])
         .run(tauri::generate_context!())

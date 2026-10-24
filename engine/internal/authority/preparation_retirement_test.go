@@ -1,0 +1,254 @@
+package authority
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"testing"
+
+	"dev.vilox/engine/internal/appsource"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/store"
+)
+
+func requireRetiredPreparation(t *testing.T, d contracts.Device) {
+	t.Helper()
+	if d.PreparationID != "" || d.ProviderInstance != "" || d.ControllerBinding != "" || d.JournalInstanceID != "" || d.ConnectionGeneration != "" || d.Fenced || d.HoldID != "" || d.ActiveInputID != "" || d.Control.Status != "unprepared" || d.Readiness["program"].Status != "needs_setup" {
+		t.Fatal("closed preparation remains published", d)
+	}
+}
+
+func TestPreparationRetirementAllowsAppManagementWithoutNativeControl(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("App source identity requires macOS libproc")
+	}
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID)
+	if err != nil || closed.State != "resources_closed" {
+		t.Fatal(closed, err)
+	}
+	current, err := a.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRetiredPreparation(t, current)
+	if !reflect.DeepEqual(closed.CandidateDevice, prepared.Device) || closed.BindingProof["fixtureOwner"] != prepared.Device.PreparationID {
+		t.Fatal("retirement changed the historical binding", closed)
+	}
+	hold, err := a.Acquire(ctx, "w", device, "principal", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Input(ctx, "w", hold.HoldID, "", "after-retirement", "launch", map[string]any{"app": "dev.vilox.fixture"}, ""); err == nil || err.Error() != "NATIVE_TRANSPORT_NOT_REATTACHED" {
+		t.Fatal("retirement enabled native input", err)
+	}
+	if err = a.Release(ctx, "w", hold.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	manager := &appManagerTest{sourceRoot: filepath.Join(a.Store.Root, "app-sources")}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.AppSources = appsource.New(manager.sourceRoot, exe, "-test.run=TestAuthorityAppSourceProcess", "--")
+	a.providers["android"] = manager // Native provider methods now panic if called.
+	for index, request := range []providers.AppRequest{{Action: "launch", AppID: "example.app"}, {Action: "uninstall", AppID: "dev.vilox.mobile"}} {
+		id := []string{"manage-target", "manage-executor"}[index]
+		op, appErr := a.ManageApp(ctx, "", "principal", id, device, request)
+		if appErr != nil || op.State != "settled_ok" || op.AppID != request.AppID {
+			t.Fatal(op, appErr)
+		}
+	}
+	if manager.calls() != 2 || len(p.closed) != 1 {
+		t.Fatal("native setup/closure was replayed", manager.calls(), p.closed)
+	}
+	current, err = a.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRetiredPreparation(t, current)
+}
+
+func TestPreparationRetirementIsIdempotentAndSurvivesRestart(t *testing.T) {
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the previous publication defect with the actual closed record.
+	stale := prepared.Device
+	stale.Fenced = true
+	if err = a.Store.Put(ctx, "device", device, "", stale); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := json.Marshal(closed)
+	if again, e := a.ClosePreparationResources(ctx, "w", closed.PreparationID); e != nil || !reflect.DeepEqual(closed, again) {
+		t.Fatal(again, e)
+	}
+	current, err := a.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRetiredPreparation(t, current)
+	if again, e := a.ClosePreparationResources(ctx, "w", closed.PreparationID); e != nil || !reflect.DeepEqual(closed, again) || len(p.closed) != 1 {
+		t.Fatal(again, e, p.closed)
+	}
+	ev, err := evidence.New(a.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := New(a.Store, ev, []providers.Provider{p})
+	if err = fresh.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err = fresh.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRetiredPreparation(t, current)
+	// Startup also repairs a closed publication without executing cleanup again.
+	if err = a.Store.Put(ctx, "device", device, "", stale); err != nil {
+		t.Fatal(err)
+	}
+	if err = fresh.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err = fresh.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRetiredPreparation(t, current)
+	var original contracts.PreparationRecord
+	if _, err = fresh.Store.Get(ctx, "preparation", closed.PreparationID, &original); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := json.Marshal(original)
+	if string(before) != string(after) || len(p.closed) != 1 {
+		t.Fatal("restart rewrote the record or repeated closure", original, p.closed)
+	}
+}
+
+func TestPreparationRetirementNeverWithdrawsAnotherOwner(t *testing.T) {
+	changes := map[string]func(*testing.T, *Authority, *contracts.PreparationRecord, *contracts.Device){
+		"hold-pointer": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			d.HoldID = "active-hold"
+		},
+		"input-pointer": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			d.ActiveInputID = "active-input"
+		},
+		"other-workspace-hold": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			if err := a.Store.Put(context.Background(), "hold", "foreign-hold", "w2", contracts.Hold{HoldID: "foreign-hold", DeviceID: d.DeviceID, WorkspaceID: "w2", State: "active"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"unknown-input": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			input := contracts.NativeInput{InputID: "unknown", DeviceID: d.DeviceID, StudioState: "dispatching", Settlement: "unknown_maybe_dispatched", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID}
+			if err := a.Store.Put(context.Background(), "input", input.InputID, "w2", input); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"keep-fenced": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			r.KeepFenced = true
+		},
+		"unresolved-resource": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			r.Resources[0].Status = "unresolved"
+		},
+		"unproved-resource": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			r.Resources[0].ProofRef = ""
+		},
+		"different-generation": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			d.ConnectionGeneration = "new-connection"
+		},
+		"runtime-recovery": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			owner := runtimeRecoveryOwner{IntentID: "recover", WorkspaceID: "w"}
+			intent := RuntimeRecoveryIntent{IntentID: owner.IntentID, WorkspaceID: "w", DeviceID: d.DeviceID, Subject: "preparation", Stage: "planned", Status: "ready", SourcePreparation: *r, OldDevice: *d, SourceDevice: *d}
+			if err := a.Store.Batch(context.Background(), []store.Doc{{Kind: "runtime_recovery_owner", ID: d.DeviceID, Workspace: "w", Value: owner}, {Kind: "runtime_recovery_intent", ID: owner.IntentID, Workspace: "w", Value: intent}}, "test.recovery", d.DeviceID, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			a, p, device := bindingLifecycleFixture(t)
+			ctx := context.Background()
+			prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			closed, err := a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			published := prepared.Device
+			published.Fenced = true
+			change(t, a, &closed, &published)
+			if err = a.Store.Put(ctx, "preparation", closed.PreparationID, "w", closed); err != nil {
+				t.Fatal(err)
+			}
+			if err = a.Store.Put(ctx, "device", device, "", published); err != nil {
+				t.Fatal(err)
+			}
+			recordsBefore, err := a.Store.List(ctx, "input", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = a.ClosePreparationResources(ctx, "w", closed.PreparationID); err != nil {
+				t.Fatal(err)
+			}
+			current, err := a.Device(ctx, device)
+			if err != nil || !reflect.DeepEqual(current, published) || len(p.closed) != 1 {
+				t.Fatal("other ownership or unresolved source was withdrawn", current, published, p.closed, err)
+			}
+			recordsAfter, err := a.Store.List(ctx, "input", "")
+			if err != nil || !reflect.DeepEqual(recordsBefore, recordsAfter) {
+				t.Fatal("unknown input history changed", recordsBefore, recordsAfter, err)
+			}
+			fresh := New(a.Store, a.Evidence, []providers.Provider{p})
+			if err = fresh.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			current, err = fresh.Device(ctx, device)
+			if err != nil || current.PreparationID != published.PreparationID || current.ControllerBinding != published.ControllerBinding || !current.Fenced || current.HoldID != published.HoldID || current.ActiveInputID != published.ActiveInputID {
+				t.Fatal("restart withdrew a protected binding", current, err)
+			}
+		})
+	}
+}
+
+func TestClosingHistoricalPreparationCannotRetireNewPublication(t *testing.T) {
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	first, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ClosePreparationResources(ctx, "w", first.Device.PreparationID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ClosePreparationResources(ctx, "w", first.Device.PreparationID); err != nil {
+		t.Fatal(err)
+	}
+	current, err := a.Device(ctx, device)
+	if err != nil || !reflect.DeepEqual(second.Device, current) || len(p.closed) != 1 {
+		t.Fatal("historical closure withdrew the replacement", current, err, p.closed)
+	}
+}

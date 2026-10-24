@@ -97,7 +97,7 @@ func TestRecoveryInterruptsOpenFlowWithoutMovingWorkspaceOrReplacingRawCheckpoin
 	if err := n.DB.Put(ctx, "workspace", "other", "other", contracts.Workspace{WorkspaceID: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := n.Evidence.Put(ctx, "other", "network_exchange", []byte(`{"version":1,"private":"header-checkpoint"}`), true, "unmasked")
+	checkpoint, err := n.Evidence.Put(ctx, "other", "network_exchange", []byte(`{"version":1,"private":"header-checkpoint"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

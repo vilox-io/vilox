@@ -2,14 +2,17 @@ package workersup
 
 import (
 	"bytes"
-	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	uiselect "dev.vilox/engine/internal/selector"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 )
+
+var flowSourceDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 var errFlowSelectors = errors.New("FLOW_SELECTOR_DECLARATION_INVALID")
 
@@ -36,7 +39,7 @@ func flowSourceAssetPath(value string) bool {
 	return true
 }
 
-// These declarations are compiler output from this verified Worker collection,
+// These declarations are compiler output from this Worker collection,
 // like its manifest and obligations. This validates the output and binds it to
 // frozen source bytes; it is not another Flow parser or an analysis of dynamic
 // test bodies. Engine's one selector compiler supplies all RE2 semantics.
@@ -53,7 +56,7 @@ func validateFlowSelectors(snapshot Snapshot, directSource string) error {
 	seen := map[string]bool{}
 	directFound := directSource == ""
 	for _, declaration := range declarations {
-		if !runtimeDigest.MatchString(declaration.SourceHash) || declaration.Selectors == nil || len(declaration.Selectors) > 1000 {
+		if !flowSourceDigest.MatchString(declaration.SourceHash) || declaration.Selectors == nil || len(declaration.Selectors) > 1000 {
 			return errFlowSelectors
 		}
 		var source []byte
@@ -94,7 +97,7 @@ func validateFlowSelectors(snapshot Snapshot, directSource string) error {
 			if err := contracts.DecodeJSON(raw, &selector); err != nil {
 				return errFlowSelectors
 			}
-			if err := authority.ValidateSelector(selector); err != nil {
+			if err := uiselect.Validate(selector); err != nil {
 				return err
 			}
 		}

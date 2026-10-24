@@ -65,16 +65,12 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	return config, nil
 }
 
-func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string) (contracts.Run, error) {
-	return o.TryDraftWithOptions(ctx, workspace, caseID, expectedRevision, devices, false, false)
-}
-
-func (o *Orchestrator) TryDraftWithOptions(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, borrowManualNetwork, allowFlaky bool) (contracts.Run, error) {
+func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string) (contracts.Run, error) {
 	collected, err := o.collectDraftDefinition(ctx, workspace, caseID, expectedRevision)
 	if err != nil {
 		return contracts.Run{}, err
 	}
-	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, borrowManualNetwork, &runAdmission{draft: &collected})
+	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", false, networkSessions, &runAdmission{draft: &collected})
 }
 
 type collectedDraftDefinition struct {

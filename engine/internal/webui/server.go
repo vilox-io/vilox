@@ -29,6 +29,60 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 		}
 		return true
 	}
+	mux.HandleFunc("GET "+prefix+"/report-download", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		query := r.URL.Query()
+		if len(query) != 2 || len(query["workspace"]) != 1 || len(query["archive"]) != 1 || query.Get("workspace") == "" || query.Get("archive") == "" {
+			http.Error(w, "invalid archive scope", 400)
+			return
+		}
+		up, err := http.NewRequestWithContext(r.Context(), "GET", "http://vilox/report/archive?"+query.Encode(), nil)
+		if err != nil {
+			http.Error(w, "invalid archive scope", 400)
+			return
+		}
+		if c.Token != "" {
+			up.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+		transport := *c.HTTP
+		transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		response, err := transport.Do(up)
+		if err != nil {
+			http.Error(w, "archive unavailable", 502)
+			return
+		}
+		defer response.Body.Close()
+		for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "Cache-Control", "X-Content-Type-Options"} {
+			if value := response.Header.Get(name); value != "" {
+				w.Header().Set(name, value)
+			}
+		}
+		w.WriteHeader(response.StatusCode)
+		// One bounded relay buffer; downstream backpressure/cancellation reaches
+		// the archive owner. The browser receives bytes rather than RPC/base64.
+		buffer := make([]byte, 32<<10)
+		first := true
+		for {
+			n, readErr := response.Body.Read(buffer)
+			if n > 0 {
+				written, writeErr := w.Write(buffer[:n])
+				if writeErr != nil || written != n {
+					return
+				}
+				if first {
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					first = false
+				}
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	})
 	mux.HandleFunc("POST "+prefix+"/rpc", func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
 			return
@@ -54,7 +108,9 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 		if e != nil {
 			return
 		}
-		up.Header.Set("Authorization", "Bearer "+c.Token)
+		if c.Token != "" {
+			up.Header.Set("Authorization", "Bearer "+c.Token)
+		}
 		up.Header.Set("Content-Type", "application/json")
 		transport := *c.HTTP
 		// A redirect could resend this exact mutation or expose its local token.

@@ -5,7 +5,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"fmt"
@@ -22,14 +22,16 @@ func testAPI(t *testing.T) (*Server, string) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	auth := authz.New(db, keys)
+	ev, e := evidence.New(db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	auth := authz.New(db)
 	token, e := auth.Client(context.Background(), "desktop", "desktop", []string{"view", "policy.admin", "run", "control.manual", "network.manual"})
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &Server{Store: db, Auth: auth, Privacy: priv}, token
+	return &Server{Store: db, Auth: auth, Evidence: ev}, token
 }
 func request(t *testing.T, s *Server, token, method, workspace, id string, params map[string]any) (int, contracts.APIResponse) {
 	t.Helper()
@@ -44,7 +46,7 @@ func request(t *testing.T, s *Server, token, method, workspace, id string, param
 	}
 	return response.Code, parsed
 }
-func TestRPCIdempotencyAndEncryptedCachedResponse(t *testing.T) {
+func TestRPCIdempotencyPreservesOriginalCachedResponse(t *testing.T) {
 	s, token := testAPI(t)
 	params := map[string]any{"name": "private-workspace-label", "root": t.TempDir(), "apps": map[string]string{"android": "example.app"}}
 	id := fmt.Sprintf("%d:%s", time.Now().UnixMilli(), strings.Repeat("x", 20))
@@ -62,8 +64,8 @@ func TestRPCIdempotencyAndEncryptedCachedResponse(t *testing.T) {
 	if e := s.Store.DB.QueryRow("SELECT result FROM requests WHERE id=?", id).Scan(&cached); e != nil {
 		t.Fatal(e)
 	}
-	if bytes.Contains(cached, []byte("private-workspace-label")) || !bytes.Contains(cached, []byte("ciphertext")) {
-		t.Fatal("cached result stored in clear")
+	if !bytes.Contains(cached, []byte("private-workspace-label")) || bytes.Contains(cached, []byte("ciphertext")) {
+		t.Fatal("cached result did not preserve the original response")
 	}
 	params["name"] = "other"
 	status, conflict := request(t, s, token, "workspace.create", "", id, params)

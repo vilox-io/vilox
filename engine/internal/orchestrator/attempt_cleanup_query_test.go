@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"testing"
@@ -14,19 +13,26 @@ import (
 func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 	o, _, definition, started, _ := shutdownFixture(t)
 	ctx := context.Background()
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, false)
+	docs := []store.Doc{}
+	for i := 0; i < 2048; i++ {
+		id := fmt.Sprintf("unrelated-history-%04d", i)
+		resource := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "attempt", OwnerID: "historical-attempt", DeviceID: "fake-device", Status: "closed", ProofRef: "history-proof"}
+		docs = append(docs, store.Doc{Kind: "closure", ID: id, Workspace: "w", Value: resource})
+	}
+	// History exists before the live owner. Seeding a large historical inventory
+	// while its worker's 20 s test deadline runs can instead exercise timeout
+	// cleanup, obscuring the query's ownership and ordering contract.
+	if err := o.Store.Batch(ctx, docs, "fixture.seed", "attempt-cleanup-history", nil); err != nil {
+		t.Fatal(err)
+	}
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	shutdownFile(t, started)
 	attempt := shutdownAttempt(t, o, run)
-	docs := []store.Doc{}
+	docs = nil
 	wantIDs := map[string]bool{attempt.AttemptID + ":worker": true, attempt.AttemptID + ":operations": true}
-	for i := 0; i < 2048; i++ {
-		id := fmt.Sprintf("unrelated-history-%04d", i)
-		resource := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "attempt", OwnerID: "historical-attempt", DeviceID: attempt.DeviceID, Status: "closed", ProofRef: "history-proof"}
-		docs = append(docs, store.Doc{Kind: "closure", ID: id, Workspace: "w", Value: resource})
-	}
 	for _, id := range []string{"attempt-fixture", "webview-matching", "attempt-other-device", "other-attempt", "attempt-other-scope", "webview-other-device", "webview-other-attempt", "webview-other-run", "webview-other-kind", "webview-other-scope", "webview-missing-attempt", "other-workspace"} {
 		resource := contracts.ResourceClosure{ResourceID: id, Kind: "webview_forward", OwnerScope: "run", OwnerID: run.RunID, DeviceID: attempt.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "original-proof:" + id, Metadata: map[string]any{"attemptId": attempt.AttemptID}}
 		workspace := "w"
@@ -82,7 +88,7 @@ func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 	want := []contracts.ResourceClosure{}
 	for _, raw := range rows {
 		var resource contracts.ResourceClosure
-		if err := json.Unmarshal(raw, &resource); err != nil {
+		if err := contracts.DecodeJSON(raw, &resource); err != nil {
 			t.Fatal(err)
 		}
 		if wantIDs[resource.ResourceID] {
@@ -97,7 +103,7 @@ func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 func TestAttemptCleanupQueryKeepsMalformedOwnedReceiptIncomplete(t *testing.T) {
 	o, _, definition, started, _ := shutdownFixture(t)
 	ctx := context.Background()
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

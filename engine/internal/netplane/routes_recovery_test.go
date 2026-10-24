@@ -17,7 +17,7 @@ func TestRestartDoesNotRevivePreviouslyReadyRoute(t *testing.T) {
 	// Model loss of this host's transport without executing the graceful route
 	// teardown. No remote mapping absence follows from these local facts.
 	n.mu.Lock()
-	l := n.listeners[device.DeviceID]
+	l := n.listeners[session.SessionID]
 	l.closing = true
 	n.mu.Unlock()
 	_ = l.net.Close()
@@ -27,7 +27,7 @@ func TestRestartDoesNotRevivePreviouslyReadyRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	delete(n.listeners, device.DeviceID)
+	delete(n.listeners, session.SessionID)
 	n.mu.Unlock()
 	if err := n.Recover(context.Background()); err != nil {
 		t.Fatal(err)
@@ -49,14 +49,14 @@ func TestClosingDuringActivationCannotOverwriteSealedProducer(t *testing.T) {
 	n := setupNet(t)
 	session := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", "device", "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), nil); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	l := n.listeners["device"]
+	l := n.listeners[session.SessionID]
 	old := l.current
 	n.mu.Unlock()
 	if !old.enter() {
@@ -70,7 +70,7 @@ func TestClosingDuringActivationCannotOverwriteSealedProducer(t *testing.T) {
 	}()
 	activation := make(chan error, 1)
 	go func() {
-		_, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), nil)
+		_, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil)
 		activation <- err
 	}()
 	var next *runtimeBinding
@@ -174,7 +174,7 @@ func TestRestartRouteAbsenceCanCloseOriginalSessionAndPermitNewClaim(t *testing.
 
 	// Lose the old host transport without declaring the phone mapping absent.
 	n.mu.Lock()
-	oldListener := n.listeners[device.DeviceID]
+	oldListener := n.listeners[session.SessionID]
 	oldListener.closing = true
 	n.mu.Unlock()
 	_ = oldListener.net.Close()
@@ -184,7 +184,7 @@ func TestRestartRouteAbsenceCanCloseOriginalSessionAndPermitNewClaim(t *testing.
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	delete(n.listeners, device.DeviceID)
+	delete(n.listeners, session.SessionID)
 	n.mu.Unlock()
 	n.Routes = proxyroute.New(n.DB, adapters, "new-studio", n.ClaimProxyRoute, n.VerifyProxyListener)
 	if err := n.Recover(ctx); err != nil {
@@ -204,7 +204,7 @@ func TestRestartRouteAbsenceCanCloseOriginalSessionAndPermitNewClaim(t *testing.
 	if _, err := n.PrepareProxyRoute(ctx, "w", next.SessionID, device, request); err == nil || !strings.Contains(err.Error(), "PROXY_ROUTE_PORT_OWNER_UNRESOLVED") || probe.open.Load() != 1 {
 		t.Fatal("unclosed original route lost its port fence", err, probe.open.Load())
 	}
-	if err := n.CloseSession(ctx, "w", session.SessionID); err == nil || probe.close.Load() != 0 || probe.inspected.Load() != 1 || !n.Configured(device.DeviceID) {
+	if err := n.CloseSession(ctx, "w", session.SessionID); err == nil || probe.close.Load() != 0 || probe.inspected.Load() != 1 || !n.Configured("w", next.SessionID, device.DeviceID) {
 		t.Fatal("present prior mapping was removed or neighbor listener retired", err)
 	}
 	var oldSession Session
@@ -225,7 +225,7 @@ func TestRestartRouteAbsenceCanCloseOriginalSessionAndPermitNewClaim(t *testing.
 	var closure contracts.ResourceClosure
 	_, closureErr := n.DB.Get(ctx, "closure", original.ResourceID, &closure)
 	_, sessionErr := n.DB.Get(ctx, "network_session", session.SessionID, &oldSession)
-	if err != nil || closureErr != nil || sessionErr != nil || closed.State != "closed" || closed.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != closed.ProofRef || oldSession.State != "ended" || probe.close.Load() != 0 || !n.Configured(device.DeviceID) {
+	if err != nil || closureErr != nil || sessionErr != nil || closed.State != "closed" || closed.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != closed.ProofRef || oldSession.State != "ended" || probe.close.Load() != 0 || !n.Configured("w", next.SessionID, device.DeviceID) {
 		t.Fatal("absence did not settle the exact owner", closed, closure, oldSession, err, closureErr, sessionErr)
 	}
 	replacement, err := n.PrepareProxyRoute(ctx, "w", next.SessionID, device, request)

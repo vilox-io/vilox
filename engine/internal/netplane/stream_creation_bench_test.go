@@ -5,7 +5,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"fmt"
 	"io"
@@ -31,15 +30,14 @@ func BenchmarkFixedLengthHTTPProxyCaptureAndPersist(b *testing.B) {
 				}
 				b.Cleanup(func() { db.Close() })
 				ctx := context.Background()
-				if err := db.Put(ctx, "workspace", "bench", "bench", contracts.Workspace{WorkspaceID: "bench", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+				if err := db.Put(ctx, "workspace", "bench", "bench", contracts.Workspace{WorkspaceID: "bench", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 					b.Fatal(err)
 				}
-				p := privacy.New(privacy.NewMemoryKeys())
-				ev, err := evidence.New(db, p)
+				ev, err := evidence.New(db)
 				if err != nil {
 					b.Fatal(err)
 				}
-				n := New(db, ev, p)
+				n := New(db, ev)
 				b.Cleanup(func() { n.Close() })
 				body := bytes.Repeat([]byte("x"), size)
 				origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

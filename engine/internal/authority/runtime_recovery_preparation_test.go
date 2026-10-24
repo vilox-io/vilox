@@ -257,7 +257,7 @@ func TestPreparationRuntimeRecoveryReconcilesUnknownResetAfterEngineRestart(t *t
 	}
 	p.state = "BootedNew"
 	p.failBoot = false
-	restarted := New(a.Store, a.Evidence, a.Privacy, nil)
+	restarted := New(a.Store, a.Evidence, nil)
 	restarted.providers["harmony"] = p
 	reconciled, err := restarted.RecoverRuntime(ctx, "w", plan.IntentID, plan.RoundID)
 	if err != nil || reconciled.Stage != "boot_confirmed" || p.boots != 1 {

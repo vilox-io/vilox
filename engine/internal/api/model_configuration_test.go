@@ -18,13 +18,12 @@ func modelConfigurationAPI(t *testing.T) (*Server, string, model.Config) {
 			t.Fatal(err)
 		}
 	}
-	config := model.Config{WorkspaceID: "one", Role: "planner", Provider: "anthropic", Endpoint: "https://example.invalid/v1/messages", Model: "saved-model", CredentialRef: "keychain:vilox/model-key",
+	config := model.Config{WorkspaceID: "one", Role: "planner", Provider: "anthropic", Endpoint: "https://example.invalid/v1/messages", Model: "saved-model", APIKey: "external-model-api-key",
 		Budget: model.Budget{MaxSteps: 17, MaxTokens: 456789, MaxWallMs: 180001, MaxOutputTokens: 2047, MaxCostMicros: 76543, InputMicrosPerMillion: 123, OutputMicrosPerMillion: 456}}
 	if err := s.Store.Put(ctx, "model_config", "one:planner", "one", config); err != nil {
 		t.Fatal(err)
 	}
-	// No Privacy or Evidence service: a view operation must never resolve the
-	// credential reference, bootstrap privacy keys, or call the model endpoint.
+	// Reading stored configuration does not call the model endpoint.
 	s.Model = &model.Gateway{Store: s.Store}
 	token, err := s.Auth.Client(ctx, "model-viewer", "desktop", []string{"view"})
 	if err != nil {

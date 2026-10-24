@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"encoding/json"
@@ -15,17 +14,18 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"time"
 )
 
 func DefaultRoot() string {
-	home, e := os.UserHomeDir()
+	account, e := user.LookupId(strconv.Itoa(os.Getuid()))
 	if e != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Application Support", "dev.vilox.studio")
+	return filepath.Join(account.HomeDir, "Library", "Application Support", "dev.vilox.studio")
 }
 func RootID(root string) string {
 	root, _ = filepath.Abs(root)
@@ -34,13 +34,25 @@ func RootID(root string) string {
 }
 func ClientID(root, kind string) string { return kind + "@" + RootID(root) }
 func Socket(root string) string {
-	return filepath.Join("/tmp", "dev.vilox.studio-"+strconv.Itoa(os.Getuid()), RootID(root)+".sock")
+	return filepath.Join("/tmp", "dev.vilox.runtime-"+strconv.Itoa(os.Getuid()), RootID(root)+".sock")
 }
 
+func OperatorSocket(socket string) string { return socket + ".operator" }
+
 type Client struct {
-	Socket string
-	Token  string
-	HTTP   *http.Client
+	Socket           string
+	RestrictedSocket string
+	Token            string
+	HTTP             *http.Client
+}
+
+func (c *Client) Delegated(token string) *Client {
+	if c.RestrictedSocket != "" {
+		return New(c.RestrictedSocket, token)
+	}
+	child := New(c.Socket, token)
+	child.HTTP = c.HTTP
+	return child
 }
 
 // DispatchState describes only this client's RPC transport. Even an HTTP
@@ -86,10 +98,6 @@ func New(socket, token string) *Client {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
 	}}}}
 }
-func Credentials(root, kind string) (string, error) {
-	b, e := (privacy.Keychain{}).Get("client/" + ClientID(root, kind))
-	return string(b), e
-}
 func RequestID() string {
 	return strconv.FormatInt(time.Now().UnixMilli(), 10) + ":" + store.ID("request")
 }
@@ -128,7 +136,9 @@ func (c *Client) Call(ctx context.Context, method, workspace string, params map[
 	if e != nil {
 		return nil, failure("STUDIO_REQUEST_INVALID", "The RPC request could not be created.", 0)
 	}
-	r.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.Token != "" {
+		r.Header.Set("Authorization", "Bearer "+c.Token)
+	}
 	r.Header.Set("Content-Type", "application/json")
 	if ctx.Err() != nil {
 		return nil, failure("STUDIO_REQUEST_CANCELLED", "The RPC request was cancelled before transport dispatch.", 0)
@@ -183,7 +193,9 @@ func (c *Client) OpenEvents(ctx context.Context, query, lastID string) (*http.Re
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
 	if lastID != "" {
 		req.Header.Set("Last-Event-ID", lastID)
 	}

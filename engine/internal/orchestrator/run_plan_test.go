@@ -7,7 +7,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -49,9 +48,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 		t.Fatal(e)
 	}
 	defer s.Close()
-	keys := privacy.NewMemoryKeys()
-	p := privacy.New(keys)
-	ev, e := evidence.New(s, p)
+	ev, e := evidence.New(s)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -60,15 +57,15 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 		t.Fatal(e)
 	}
 	defer fakeProvider.Close()
-	auth := authz.New(s, keys)
-	a := authority.New(s, ev, p, []providers.Provider{fakeProvider})
+	auth := authz.New(s)
+	a := authority.New(s, ev, []providers.Provider{fakeProvider})
 	if _, e = a.List(ctx, true); e != nil {
 		t.Fatal(e)
 	}
 	if e = a.ProbeControls(ctx); e != nil {
 		t.Fatal(e)
 	}
-	net := netplane.New(s, ev, p)
+	net := netplane.New(s, ev)
 	defer net.Close()
 	node, e := exec.LookPath("node")
 	if e != nil {
@@ -76,10 +73,6 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	}
 	bootstrap := testworker.Write(t, "export const audit=true;\n", `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);await new Promise(r=>setTimeout(r,120));console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`)
 	sup := &workersup.Supervisor{Store: s, Node: node, Bootstrap: bootstrap}
-	id, e := sup.Identity(ctx)
-	if e != nil {
-		t.Fatal(e)
-	}
 	one := workersup.ManifestTest{TestID: "one", Title: "first", Hash: "first"}
 	one.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	one.Options.TimeoutMs = 3000
@@ -90,7 +83,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	excluded := one
 	excluded.TestID, excluded.Title, excluded.Hash = "already-passed", "not selected", "not-selected"
 	config := map[string]any{"run": map[string]any{"testIds": []string{"one", "two"}}, "workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: id.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
+	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
 	raw, _ := json.Marshal(snap)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -102,9 +95,9 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	if e = os.WriteFile(path, raw, 0400); e != nil {
 		t.Fatal(e)
 	}
-	def := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Runtime: id, Manifest: snap.Manifest, Config: config}
-	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, id, nil)
-	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
+	def := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Manifest: snap.Manifest, Config: config}
+	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, nil)
+	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	if e = s.Put(ctx, "workspace", "w", "w", w); e != nil {
 		t.Fatal(e)
 	}
@@ -114,8 +107,8 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	if e = s.Put(ctx, "case_version", "case:1", "w", contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: def.DefinitionHash}); e != nil {
 		t.Fatal(e)
 	}
-	o := New(s, a, auth, ev, net, sup, p)
-	r, e := o.Start(ctx, "w", def.DefinitionHash, []string{"fake-device"}, "regression", false, false)
+	o := New(s, a, auth, ev, net, sup)
+	r, e := o.Start(ctx, "w", def.DefinitionHash, []string{"fake-device"}, "regression", false, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -157,7 +150,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 		}
 		time.Sleep(time.Millisecond)
 	}
-	item, e := ev.Put(ctx, "w", "tree", []byte(`{"observed":true}`), false, "masked")
+	item, e := ev.Put(ctx, "w", "tree", []byte(`{"observed":true}`))
 	if e != nil {
 		t.Fatal(e)
 	}

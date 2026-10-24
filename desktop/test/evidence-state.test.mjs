@@ -27,9 +27,9 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 function evidence() {
-  const body = Buffer.from("verified masked evidence");
+  const body = Buffer.from("verified original evidence");
   return { item: { evidenceId: "evidence", workspaceId: "project", kind: "ui_tree", size: String(body.length),
-    hash: createHash("sha256").update(body).digest("hex"), sensitive: false, encrypted: false, mask: "masked",
+    hash: createHash("sha256").update(body).digest("hex"),
     truncated: false, availability: "available", createdAt: "2026-10-20T00:00:00Z" }, base64: body.toString("base64") };
 }
 function opener(io, current = () => true, online = true) {
@@ -91,11 +91,11 @@ test("quota, unavailable IDB and aborted transactions retain verified online byt
   });
 });
 
-test("corrupt bytes, unsafe metadata and identity errors are never downgraded to storage warnings", async () => {
+test("corrupt bytes, unavailable metadata and identity errors are never downgraded to storage warnings", async () => {
   const valid = evidence();
   const invalid = [
     { ...valid, base64: Buffer.from("tampered").toString("base64") },
-    ...[{ hash: "broken" }, { sensitive: true }, { encrypted: true }, { mask: "mask_unreliable" }, { availability: "expired" },
+    ...[{ hash: "broken" }, { availability: "expired" },
       { evidenceId: "other" }, { workspaceId: "other" }].map((patch) => ({ ...valid, item: { ...valid.item, ...patch } })),
   ];
   for (const value of invalid) await failingCache("unavailable", async () => {
@@ -103,7 +103,7 @@ test("corrupt bytes, unsafe metadata and identity errors are never downgraded to
     const io = { read: async () => value, remember: cacheEvidence, cached: async () => { storageReads++; return value; } };
     const ui = opener(io); await ui.pending;
     assert.deepEqual(ui.opened, []); assert.deepEqual(ui.warnings, []); assert.equal(ui.errors.length, 1);
-    assert.match(ui.errors[0], /校验失败|仅保存已脱敏|身份/); assert.equal(storageReads, 0);
+    assert.match(ui.errors[0], /校验失败|证据不可用|身份/); assert.equal(storageReads, 0);
     if (value.item.evidenceId === "other" || value.item.workspaceId === "other") {
       const offline = opener(io, undefined, false); await offline.pending;
       assert.deepEqual(offline.opened, []); assert.deepEqual(offline.warnings, []); assert.match(offline.errors[0], /身份/);

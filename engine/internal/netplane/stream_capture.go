@@ -3,8 +3,8 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -299,18 +299,13 @@ func (s *streamCapture) commitBatch(batch *streamBatch, body []byte, kind string
 	if len(flow.StreamEvidenceRefs) >= contracts.MaxNetworkStreamChunks {
 		return errors.New("NETWORK_STREAM_CHUNK_LIMIT")
 	}
-	chunk := contracts.NetworkStreamChunk{ChunkID: store.ID("stream"), FlowID: flow.FlowID, SessionID: flow.SessionID, BindingID: flow.BindingID, DeviceID: flow.DeviceID, At: store.Now(), Hash: privacy.Hash(body), Sequence: strconv.FormatInt(s.sequence+1, 10), Kind: batch.kind, Direction: batch.direction, Offset: strconv.FormatInt(batch.offset, 10), Size: strconv.Itoa(len(body))}
+	chunk := contracts.NetworkStreamChunk{ChunkID: store.ID("stream"), FlowID: flow.FlowID, SessionID: flow.SessionID, BindingID: flow.BindingID, DeviceID: flow.DeviceID, At: store.Now(), Hash: digest.Hash(body), Sequence: strconv.FormatInt(s.sequence+1, 10), Kind: batch.kind, Direction: batch.direction, Offset: strconv.FormatInt(batch.offset, 10), Size: strconv.Itoa(len(body))}
 	if len(batch.frames) > 0 {
 		chunk.FirstFrame = int64(batch.frames[0].Seq)
 		chunk.LastFrame = int64(batch.frames[len(batch.frames)-1].Seq)
 	}
-	_, release, err := r.n.Evidence.PutStagePinned(ctx, r.l.workspaceID, []evidence.StageWrite{{Kind: kind, Body: body, Sensitive: true, Mask: "unmasked"}}, func(items []contracts.EvidenceItem, pc *privacy.Context) ([]store.Doc, []store.EventData, error) {
+	_, release, err := r.n.Evidence.PutStagePinned(ctx, r.l.workspaceID, []evidence.StageWrite{{Kind: kind, Body: body}}, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		chunk.EvidenceID = items[0].EvidenceID
-		safe, redactErr := redactSnapshotFlows(pc, []contracts.Flow{flow})
-		if redactErr != nil {
-			return nil, nil, redactErr
-		}
-		flow = safe[0]
 		flow.StreamEvidenceRefs = append(flow.StreamEvidenceRefs, chunk.EvidenceID)
 		flow.StreamChunkCount = int64(len(flow.StreamEvidenceRefs))
 		if err := contracts.Validate("NetworkStreamChunk", chunk); err != nil {

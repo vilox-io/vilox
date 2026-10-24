@@ -16,12 +16,12 @@ const native = path.resolve(here, '../entry/src/main/ets/native');
 const sdkKeys = { KEYCODE_0: 2000, KEYCODE_1: 2001, KEYCODE_2: 2002, KEYCODE_3: 2003, KEYCODE_4: 2004,
   KEYCODE_5: 2005, KEYCODE_6: 2006, KEYCODE_7: 2007, KEYCODE_9: 2009, KEYCODE_A: 2017,
   KEYCODE_COMMA: 2043, KEYCODE_PERIOD: 2044, KEYCODE_SHIFT_LEFT: 2047, KEYCODE_SPACE: 2050,
-  KEYCODE_DEL: 2055, KEYCODE_GRAVE: 2056, KEYCODE_MINUS: 2057, KEYCODE_EQUALS: 2058,
+  KEYCODE_ESCAPE: 2070, KEYCODE_DEL: 2055, KEYCODE_GRAVE: 2056, KEYCODE_MINUS: 2057, KEYCODE_EQUALS: 2058,
   KEYCODE_LEFT_BRACKET: 2059, KEYCODE_RIGHT_BRACKET: 2060, KEYCODE_BACKSLASH: 2061,
   KEYCODE_SEMICOLON: 2062, KEYCODE_APOSTROPHE: 2063, KEYCODE_SLASH: 2064, KEYCODE_CTRL_LEFT: 2072,
   KEYCODE_MOVE_END: 2082, KEYCODE_NUMPAD_MULTIPLY: 2114 };
 const bundle = await build({
-  stdin: { contents: "export {NativeUiTest} from './NativeUiTest'; export {NativeExecutor} from './NativeExecutor'; export {Journal} from './Journal'; export {NativeIdentity} from './NativeIdentity'; export {secretKeyPlan,MAX_SECRET_KEY_CHARACTERS} from './SecretKeyPlan';", resolveDir: native, loader: 'ts' },
+  stdin: { contents: "export {NativeUiTest} from './NativeUiTest'; export {NativeExecutor} from './NativeExecutor'; export {Journal} from './Journal'; export {NativeIdentity} from './NativeIdentity'; export {protectedKeyPlan,MAX_PROTECTED_KEY_CHARACTERS} from './ProtectedInputPlan';", resolveDir: native, loader: 'ts' },
   bundle: true, platform: 'node', format: 'esm', write: false,
   loader: { '.ets': 'ts' }, resolveExtensions: ['.ets', '.ts', '.js'],
   plugins: [{ name: 'harmony-sdk-io', setup(builder) {
@@ -100,7 +100,7 @@ async function harness(initial = oldText, protectedText = false) {
   globalThis.__textTime = time;
   const source = path.join(directory, 'real-native-source.mjs');
   fs.writeFileSync(source, bundle.outputFiles[0].text);
-  const { NativeExecutor, NativeUiTest, NativeIdentity, Journal, secretKeyPlan, MAX_SECRET_KEY_CHARACTERS } = await import(pathToFileURL(source));
+  const { NativeExecutor, NativeUiTest, NativeIdentity, Journal, protectedKeyPlan, MAX_PROTECTED_KEY_CHARACTERS } = await import(pathToFileURL(source));
   const journal = new Journal(directory, binding);
   const state = { text: initial, focused: false, selected: false, id: 42, hash: 'native-text-hash', window: '7',
     app, width: 400, height: 800, rotation: 0, bounds: '[20,100][380,160]', handleId: 42, enabled: true,
@@ -176,13 +176,15 @@ async function harness(initial = oldText, protectedText = false) {
         if (args[0] === 2072) { assert.deepEqual(args, [2072, 2017]); state.selected = true; }
         else { assert.equal(args.length, 2); assert.equal(args[0], 2047); insertCharacter(args[1], true); }
         result = null; break;
+      case 'Driver.pressBack': result = null; break;
       case 'Driver.triggerKey':
         assert.equal(args.length, 1);
         if (args[0] === 2055) {
           if (state.selected) { state.text = ''; state.cursor = 0; }
           else if (state.cursor > 0) { state.text = state.text.slice(0, state.cursor - 1) + state.text.slice(state.cursor); state.cursor--; }
           state.selected = false;
-        } else if (args[0] === 2082) { state.cursor = state.text.length; state.selected = false; }
+        } else if (args[0] === 2070) { /* Escape is a key, never a Back navigation or text edit. */ }
+        else if (args[0] === 2082) { state.cursor = state.text.length; state.selected = false; }
         else insertCharacter(args[0], false);
         result = null; break;
       case 'Driver.inputText':
@@ -195,7 +197,7 @@ async function harness(initial = oldText, protectedText = false) {
         result = null; break;
       default: throw new Error('unexpected official API ' + api);
     }
-    if (effects.includes(api) && exception === undefined) {
+    if ((effects.includes(api) || api === 'Driver.pressBack') && exception === undefined) {
       assert.equal(journal.proof().entries[0].activeContact, true, 'dispatch must persist before each effect');
       mutations.push(api);
       if (state.invalidateAfter.has(api)) state.generation++;
@@ -205,7 +207,7 @@ async function harness(initial = oldText, protectedText = false) {
       { reply: exception !== undefined ? { exception } : state.apiException?.api === api ? { exception: state.apiException.value } : { result } };
     return { responseCode: 200, result: JSON.stringify({ sourceHash: NativeIdentity.sourceHash, controllerBinding: binding, pid: 21, ...payload }) };
   }, destroy() { destroys++; } });
-  const executor = new NativeExecutor(journal, [app], binding);
+  const executor = new NativeExecutor(journal, [app], new NativeUiTest(binding));
   const capture = await executor.observe();
   const captureRequests = calls.length;
   calls.length = 0;
@@ -215,7 +217,7 @@ async function harness(initial = oldText, protectedText = false) {
     observation: { captureSeq: capture.captureSeq, appContext: app, providerInstance: journal.providerInstance,
       epoch: journal.epoch, viewport: capture.viewport } };
   let admitted;
-  return { state, calls, mutations, bindings, cleaned, journal, executor, command, secretKeyPlan, MAX_SECRET_KEY_CHARACTERS, time, NativeUiTest,
+  return { state, calls, mutations, bindings, cleaned, journal, executor, command, protectedKeyPlan, MAX_PROTECTED_KEY_CHARACTERS, time, NativeUiTest,
     hook(value) { hook = value; },
     run() { admitted = journal.admit(command, JSON.stringify(command)); return executor.execute(command, admitted); },
     row() { return journal.proof().entries.find(row => row.inputId === command.inputId); },
@@ -256,10 +258,26 @@ test('long Unicode replacement, clear and true append use one journal owner and 
   }
 });
 
+test('system-masked TextInput completes through UiTest without claiming plaintext readback', async () => {
+  for (const mode of ['replace', 'clear', 'append']) {
+    const h = await harness('previous', true);
+    try {
+      h.command.params.text = mode === 'clear' ? '' : 'fixture-only';
+      h.command.params.replace = mode !== 'append';
+      const receipt = await h.run();
+      assert.equal(receipt.outcome, 'native_settled_ok');
+      assert.equal(receipt.terminalBasis, 'text_input_completed_target_verified');
+      assert.equal(h.state.text, mode === 'clear' ? '' : mode === 'append' ? 'previousfixture-only' : 'fixture-only');
+      assert.equal(h.row().activeContact, false);
+      assert.equal(h.transitions().filter(row => row.kind === 'finished').length, 1);
+    } finally { h.cleanup(); }
+  }
+});
+
 test('unrepresentable secret text rejects before lookup, focus or any native request', async () => {
   const h = await harness();
   try {
-    h.command.secretText = true;
+    h.command.protectedInput = true;
     assert.equal((await h.run()).outcome, 'rejected_before_effect');
     assert.deepEqual(h.calls, []); assert.deepEqual(h.mutations, []);
   } finally { h.cleanup(); }
@@ -276,12 +294,12 @@ test('the production secret planner matches every printable ASCII key and fully 
       expected.set(String.fromCharCode(65 + offset), { code: 2017 + offset, shift: true });
     }
     for (let offset = 0; offset < 10; offset++) expected.set(String(offset), { code: 2000 + offset, shift: false });
-    assert.deepEqual(h.secretKeyPlan(printable), [...printable].map(character => expected.get(character)));
-    assert.deepEqual(h.secretKeyPlan(''), []);
-    assert.equal(h.MAX_SECRET_KEY_CHARACTERS, 128);
-    assert.equal(h.secretKeyPlan('A'.repeat(128)).length, 128);
+    assert.deepEqual(h.protectedKeyPlan(printable), [...printable].map(character => expected.get(character)));
+    assert.deepEqual(h.protectedKeyPlan(''), []);
+    assert.equal(h.MAX_PROTECTED_KEY_CHARACTERS, 128);
+    assert.equal(h.protectedKeyPlan('A'.repeat(128)).length, 128);
     for (const value of ['A'.repeat(129), 'ok🙂', 'ok中', 'oké', 'ok\u0301', 'ok\ud800', 'ok\udc00',
-      'ok\n', 'ok\r', 'ok\t', 'ok\0', 'ok\x1b', 'ok\x7f']) assert.equal(h.secretKeyPlan(value), undefined);
+      'ok\n', 'ok\r', 'ok\t', 'ok\0', 'ok\x1b', 'ok\x7f']) assert.equal(h.protectedKeyPlan(value), undefined);
     assert.deepEqual(h.calls, []); assert.deepEqual(h.mutations, []);
   } finally { h.cleanup(); }
 });
@@ -290,10 +308,10 @@ test('a secret with an unsupported suffix or size never partially types or expos
   for (const value of ['valid🙂', 'valid中', 'valid\n', 'valid\t', 'valid\x7f', 'x'.repeat(129)]) {
     const h = await harness('old-protected-value', true);
     try {
-      h.command.secretText = true; h.command.params.text = value;
+      h.command.protectedInput = true; h.command.params.text = value;
       const receipt = await h.run();
       assert.equal(receipt.outcome, 'rejected_before_effect');
-      assert.equal(receipt.terminalBasis, 'secret_text_native_key_plan_unsupported');
+      assert.equal(receipt.terminalBasis, 'protected_input_native_key_plan_unsupported');
       assert.deepEqual(h.calls, []); assert.deepEqual(h.mutations, []);
       assert.equal(h.state.text, 'old-protected-value'); assert.equal(h.row().activeContact, false);
       assert.equal(h.transitions().filter(row => row.kind === 'finished').length, 1);
@@ -311,12 +329,12 @@ test('protected replace, clear, append and empty append use only explicit keys a
   for (const [mode, value] of [['replace', 'fixture-only'], ['clear', ''], ['append', 'Ab9!?*'], ['empty-append', '']]) {
     const h = await harness('previous', true);
     try {
-      h.command.secretText = true; h.command.params.text = value;
+      h.command.protectedInput = true; h.command.params.text = value;
       h.command.params.replace = mode === 'replace' || mode === 'clear';
-      const plan = h.secretKeyPlan(value);
+      const plan = h.protectedKeyPlan(value);
       const receipt = await h.run();
       assert.equal(receipt.outcome, 'native_settled_ok', mode);
-      assert.equal(receipt.terminalBasis, 'secret_key_input_completed_target_verified');
+      assert.equal(receipt.terminalBasis, 'protected_key_input_completed_target_verified');
       assert.equal(h.state.text, h.command.params.replace ? value : 'previous' + value);
       const mutationCalls = secretCalls(h);
       const prefix = [{ api: effects[0], args: [] }];
@@ -350,7 +368,7 @@ test('128 protected ASCII characters retain one independently guarded dispatch a
   try {
     const printable = Array.from({ length: 95 }, (_, index) => String.fromCharCode(index + 32)).join('');
     const value = printable + 'a'.repeat(33);
-    h.command.secretText = true; h.command.params.text = value;
+    h.command.protectedInput = true; h.command.params.text = value;
     const start = performance.now(); const receipt = await h.run(); const elapsedMs = performance.now() - start;
     assert.equal(receipt.outcome, 'native_settled_ok'); assert.equal(h.state.text, value);
     assert.equal(secretCalls(h).length, 131);
@@ -369,7 +387,7 @@ test('Stop after every protected replacement or append effect suppresses all lat
     for (let completed = 1; completed <= total; completed++) {
       const h = await harness('previous', true);
       try {
-        h.command.secretText = true; h.command.params.text = 'A!a'; h.command.params.replace = replace;
+        h.command.protectedInput = true; h.command.params.text = 'A!a'; h.command.params.replace = replace;
         h.hook((phase, call) => { if (phase === 'after' && effects.includes(call.api) && h.mutations.length === completed) h.stop(); });
         const receipt = await h.run(); const diagnostic = textDiagnostic(h, receipt);
         assert.equal(receipt.outcome, 'native_settled_error'); assert.equal(h.mutations.length, completed);
@@ -385,7 +403,7 @@ test('the canonical dispatch fence cancels each protected key before it starts',
   for (let before = 0; before < 5; before++) {
     const h = await harness('previous', true);
     try {
-      h.command.secretText = true; h.command.params.text = 'Ab';
+      h.command.protectedInput = true; h.command.params.text = 'Ab';
       const dispatch = h.journal.dispatch.bind(h.journal); let calls = 0;
       h.journal.dispatch = (...args) => { if (calls++ === before) h.stop(); return dispatch(...args); };
       const receipt = await h.run();
@@ -401,7 +419,7 @@ test('unconfirmed completion of any protected effect retains in_flight without r
     for (let completed = 1; completed <= total; completed++) {
       const h = await harness('previous', true);
       try {
-        h.command.secretText = true; h.command.params.text = 'Ab'; h.command.params.replace = replace;
+        h.command.protectedInput = true; h.command.params.text = 'Ab'; h.command.params.replace = replace;
         h.hook((phase, call) => {
           if (phase === 'after' && effects.includes(call.api) && h.mutations.length === completed) throw new Error('private-sdk-message');
         });
@@ -421,7 +439,7 @@ test('pure reads after every confirmed protected effect settle accurately withou
   for (let completed = 1; completed <= 5; completed++) {
     const h = await harness('previous', true);
     try {
-      h.command.secretText = true; h.command.params.text = 'Ab';
+      h.command.protectedInput = true; h.command.params.text = 'Ab';
       h.hook((phase, call) => {
         if (phase === 'before' && call.api === 'Component.getAccessibilityId' && h.mutations.length === completed) {
           h.state.apiException = { api: call.api, value: { code: 17000004, message: 'private-sdk-message', text: 'Ab' } };
@@ -444,7 +462,7 @@ test('protected character keys stop on identity, focus, foreground or viewport l
     for (const completed of [3, 4, 5]) {
       const h = await harness('previous', true);
       try {
-        h.command.secretText = true; h.command.params.text = 'Ab';
+        h.command.protectedInput = true; h.command.params.text = 'Ab';
         h.hook((phase, call) => { if (phase === 'after' && effects.includes(call.api) && h.mutations.length === completed) change(h.state); });
         const receipt = await h.run(); textDiagnostic(h, receipt);
         assert.equal(receipt.outcome, 'native_settled_error'); assert.equal(h.mutations.length, completed);
@@ -458,7 +476,7 @@ test('protected replacement requires a real empty readback and rechecks empty be
   for (const failure of ['selection', 'delete', 'before-insert']) {
     const h = await harness('previous', true);
     try {
-      h.command.secretText = true; h.command.params.text = 'Ab'; let reads = 0;
+      h.command.protectedInput = true; h.command.params.text = 'Ab'; let reads = 0;
       h.hook((phase, call) => {
         if (phase === 'after' && call.api === effects[1] && h.mutations.length === 2 && failure === 'selection') h.state.selected = false;
         if (phase === 'after' && call.api === effects[2] && h.mutations.length === 3 && failure === 'delete') h.state.text = 'private-value';
@@ -476,7 +494,7 @@ test('a protected key completion whose progress cannot persist must remain unkno
   for (let before = 0; before < 5; before++) {
     const h = await harness('previous', true);
     try {
-      h.command.secretText = true; h.command.params.text = 'Ab';
+      h.command.protectedInput = true; h.command.params.text = 'Ab';
       const progress = h.journal.progress.bind(h.journal); let count = 0;
       h.journal.progress = (...args) => { if (count++ === before) throw new Error('private-sdk-message'); return progress(...args); };
       await assert.rejects(h.run(), /native dispatch completion unconfirmed/);
@@ -646,8 +664,8 @@ test('identity, focus, app and viewport loss before every later step suppress su
   }
 });
 
-test('failed selection or deletion stops before insertion and exact final value is required', async () => {
-  for (const condition of ['selection', 'delete', 'insert', 'changed-before-insert']) {
+test('failed selection, deletion or concurrent edit stops before insertion', async () => {
+  for (const condition of ['selection', 'delete', 'changed-before-insert']) {
     const h = await harness();
     try {
       let clearedReads = 0;
@@ -656,11 +674,10 @@ test('failed selection or deletion stops before insertion and exact final value 
         if (phase !== 'after') return;
         if (condition === 'selection' && call.api === effects[1]) h.state.selected = false;
         if (condition === 'delete' && call.api === effects[2]) h.state.text = 'not empty';
-        if (condition === 'insert' && call.api === effects[3]) h.state.text = 'different final value';
       });
       const result = await h.run();
       assert.equal(result.outcome, 'native_settled_error', condition);
-      assert.equal(h.mutations.includes('Driver.inputText'), condition === 'insert');
+      assert.equal(h.mutations.includes('Driver.inputText'), false);
       assert.equal(h.row().activeContact, false);
     } finally { h.cleanup(); }
   }
@@ -838,8 +855,8 @@ test('invalid SDK codes, private rejection values and throwing accessors cannot 
   }
 });
 
-test('value mismatch, epoch loss and dispatch fencing retain their exact logical stage and previous completion', async () => {
-  for (const which of ['verify_empty', 'insert', 'verify_final', 'epoch', 'dispatch_fence']) {
+test('clear precondition mismatch, epoch loss and dispatch fencing retain their exact logical stage and previous completion', async () => {
+  for (const which of ['verify_empty', 'insert', 'epoch', 'dispatch_fence']) {
     const h = await harness();
     try {
       let read = 0;
@@ -847,7 +864,6 @@ test('value mismatch, epoch loss and dispatch fencing retain their exact logical
         if (phase === 'after' && call.api === effects[0] && which === 'epoch') h.stop();
         if (phase === 'after' && call.api === effects[2] && which === 'verify_empty') h.state.text = 'private-value';
         if (phase === 'before' && call.api === 'layout' && h.mutations.length === 3 && which === 'insert' && ++read === 3) h.state.text = 'private-value';
-        if (phase === 'after' && call.api === effects[3] && which === 'verify_final') h.state.text = 'private-value';
       });
       if (which === 'dispatch_fence') {
         const dispatch = h.journal.dispatch.bind(h.journal); let number = 0;
@@ -1084,7 +1100,7 @@ test('SDK lookup settles geometry before the first stage tree, without resamplin
     const secret = mode.startsWith('protected');
     const h = await harness(oldText, secret);
     try {
-      h.command.secretText = secret;
+      h.command.protectedInput = secret;
       h.command.params.replace = mode === 'replace' || mode === 'clear';
       h.command.params.text = mode === 'clear' ? '' : secret ? 'Aa!' : newText;
       h.hook((phase, call) => {
@@ -1161,7 +1177,7 @@ test('key-only stages and pure readback accept movement of the same focused posi
   for (const replace of [true, false]) {
     const h = await harness(oldText, true);
     try {
-      h.command.secretText = true; h.command.params.text = 'Aa!'; h.command.params.replace = replace;
+      h.command.protectedInput = true; h.command.params.text = 'Aa!'; h.command.params.replace = replace;
       h.hook((phase, call) => {
         if (phase === 'after' && call.api === 'Component.getText' && h.mutations.length > 0) {
           h.state.bounds = h.state.bounds === '[20,100][380,160]' ? '[40,100][380,160]' : '[20,100][380,160]';
@@ -1199,6 +1215,25 @@ test('Stop between selector, application filter and SDK lookup suppresses subseq
       assert.deepEqual(h.mutations, ['Component.click']);
       const at = h.calls.findIndex(call => call.api === api && call.caller && h.calls.indexOf(call) > h.calls.findIndex(c => c.api === 'Component.click'));
       assert.ok(at >= 0); assert.deepEqual(h.calls.slice(at + 1).map(call => call.api), ['BackendObjectsCleaner']);
+    } finally { h.cleanup(); }
+  }
+});
+
+
+test('Escape emits its native key while Back invokes only the navigation primitive', async () => {
+  for (const [key, api, args] of [['Escape', 'Driver.triggerKey', [2070]], ['Back', 'Driver.pressBack', []]]) {
+    const h = await harness('unchanged');
+    try {
+      h.command.operation = 'key';
+      h.command.params = { app, key };
+      const receipt = await h.run();
+      assert.equal(receipt.outcome, 'native_settled_ok');
+      const dispatched = h.calls.filter(call => effects.includes(call.api) || call.api === 'Driver.pressBack');
+      assert.deepEqual(dispatched.map(call => [call.api, call.args]), [[api, args]]);
+      assert.deepEqual(h.mutations, [api]);
+      assert.equal(h.state.text, 'unchanged');
+      assert.equal(h.row().activeContact, false);
+      assert.equal(h.transitions().filter(row => row.kind === 'finished').length, 1);
     } finally { h.cleanup(); }
   }
 });

@@ -3,15 +3,12 @@ package orchestrator
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +33,6 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any, authoredRequest map[string]any) (any, error) {
-	modelAction := getString(authoredRequest, "operation") == "agent.act"
 	if principal.Kind != "worker" || principal.AttemptID != attemptID || !principal.Has("attempt", workspace) {
 		return nil, errors.New("FORBIDDEN")
 	}
@@ -74,7 +70,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
 		}
-		return o.Net.ProxyEndpoint(ctx, workspace, a.DeviceID, a.RunID, a.BindingID)
+		return o.Net.ProxyEndpoint(ctx, workspace, r.NetworkSessions[a.DeviceID], a.DeviceID, a.RunID, a.BindingID)
 	case "web.targets", "web.bind", "web.inspect":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
@@ -142,11 +138,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			hintBytes, _ := json.Marshal(hints)
 			goal += "\nOptional author hints (never authoritative): " + string(hintBytes)
 		}
-		pc, _, err := o.privacyBoundary(ctx, workspace)
-		if err != nil {
-			return nil, err
-		}
-		decision, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, "ModelAction", refs, public.history.Goal(goal, pc))
+		decision, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, "ModelAction", refs, public.history.Goal(goal))
 		if err != nil {
 			return nil, err
 		}
@@ -202,9 +194,6 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 		}
 		actual["app"] = target
-		if modelAction && containsSecretMarker(actual) {
-			return nil, errors.New("MODEL_SECRET_INPUT_FORBIDDEN")
-		}
 		if operation == "launch" || operation == "background" {
 			var def workersup.Definition
 			if _, err := o.Store.Get(ctx, "definition", a.DefinitionHash, &def); err != nil {
@@ -248,43 +237,6 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			}
 			obsID = obs.ObsID
 		}
-		if operation == "type" {
-			if modelAction {
-				if _, ok := actual["text"].(map[string]any); ok {
-					return nil, errors.New("MODEL_SECRET_INPUT_FORBIDDEN")
-				}
-			}
-			if ref, ok := actual["text"].(map[string]any); ok {
-				secretRef := getString(ref, "$secret")
-				allowed := false
-				refs, _ := w.Policy["secretRefs"].([]any)
-				for _, v := range refs {
-					if v == secretRef {
-						allowed = true
-					}
-				}
-				if !allowed {
-					return nil, errors.New("SECRET_REF_NOT_ALLOWED")
-				}
-				pc, _, e := o.privacyBoundary(ctx, workspace)
-				if e != nil {
-					return nil, e
-				}
-				secret, e := pc.Secret(secretRef)
-				if e != nil {
-					return nil, e
-				}
-				k, e := o.Privacy.WorkspaceKey(workspace)
-				if e != nil {
-					return nil, e
-				}
-				mac := hmac.New(sha256.New, k)
-				mac.Write(secret)
-				actual["text"] = map[string]any{"$secret": secretRef, "$version": hex.EncodeToString(mac.Sum(nil))}
-				opaque := actual["text"]
-				_ = opaque /* authority persists reference only; provider resolution is a privileged final step */
-			}
-		}
 		if e := contracts.Validate("input:"+operation, actual); e != nil {
 			return nil, e
 		}
@@ -317,50 +269,74 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return i, e
 	case "observe":
 		return o.attemptObservation(ctx, workspace, a)
-	case "wait":
-		timeout := durationParam(params, 10000)
-		end := time.Now().Add(timeout)
-		readCtx, cancel := context.WithDeadline(ctx, end)
-		defer cancel()
-		for {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if !time.Now().Before(end) {
-				return nil, errors.New("OBSERVATION_WAIT_TIMEOUT")
-			}
-			obs, e := o.attemptObservation(readCtx, workspace, a)
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if !time.Now().Before(end) {
-				return nil, errors.New("OBSERVATION_WAIT_TIMEOUT")
-			}
-			if e != nil {
-				if authority.ObservationFailureCode(e) != "OBSERVATION_CAPTURE_CHANGED" {
-					return nil, e
-				}
-			} else {
-				matches, err := resolveCapturedSelector(obs, object(params, "selector"))
-				if err != nil {
-					return nil, err
-				}
-				if len(matches) == 1 && authority.Visible(matches[0]) {
-					if !time.Now().Before(end) {
-						return nil, errors.New("OBSERVATION_WAIT_TIMEOUT")
-					}
-					return obs, nil
-				}
-			}
-			select {
-			case <-readCtx.Done():
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				return nil, errors.New("OBSERVATION_WAIT_TIMEOUT")
-			case <-time.After(150 * time.Millisecond):
-			}
+	case "native.action", "native.scroll", "native.collect":
+		var outcome contracts.NativeOperationOutcome
+		var operationErr error
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
 		}
+		switch operation {
+		case "native.action":
+			var request contracts.NativeActionRequest
+			if err = contracts.DecodeJSON(encoded, &request); err != nil {
+				return nil, err
+			}
+			outcome, operationErr = o.Authority.ActionNative(ctx, workspace, a.HoldID, a.AttemptID, request)
+		case "native.scroll":
+			var request contracts.NativeScrollRequest
+			if err = contracts.DecodeJSON(encoded, &request); err != nil {
+				return nil, err
+			}
+			outcome, operationErr = o.Authority.ScrollNative(ctx, workspace, a.HoldID, a.AttemptID, request)
+		case "native.collect":
+			var request contracts.NativeCollectRequest
+			if err = contracts.DecodeJSON(encoded, &request); err != nil {
+				return nil, err
+			}
+			outcome, operationErr = o.Authority.CollectNative(ctx, workspace, a.HoldID, a.AttemptID, request)
+		}
+		evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		evidenceErr := o.addAttemptEvidence(evidenceCtx, workspace, a.AttemptID, outcome.EvidenceRefs)
+		cancel()
+		if outcome.Status == "input_uncertain" {
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			hold, readErr := o.Authority.Hold(stopCtx, a.HoldID, workspace)
+			if readErr == nil && hold.OwnerKind == "run" && hold.OwnerID == a.RunID && hold.DeviceID == a.DeviceID {
+				_ = o.stopOwnedRunHold(stopCtx, workspace, hold)
+			}
+			stopCancel()
+		}
+		if operationErr != nil {
+			return outcome, operationErr
+		}
+		return outcome, evidenceErr
+	case "wait":
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		var request contracts.NativeWaitRequest
+		if err = contracts.DecodeJSON(encoded, &request); err != nil {
+			return nil, err
+		}
+		result, waitErr := o.Authority.WaitNative(ctx, workspace, a.HoldID, a.AttemptID, request)
+		evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		evidenceErr := o.addAttemptEvidence(evidenceCtx, workspace, a.AttemptID, result.EvidenceRefs)
+		cancel()
+		if waitErr != nil {
+			if result.Status == "timed_out" {
+				return nil, errors.New("OBSERVATION_WAIT_TIMEOUT")
+			}
+			return nil, waitErr
+		}
+		if evidenceErr != nil {
+			return nil, evidenceErr
+		}
+		if result.Observation == nil {
+			return nil, errors.New("OBSERVATION_UNAVAILABLE")
+		}
+		return *result.Observation, nil
 	case "check.ui":
 		return o.checkUI(ctx, w, a, params)
 	case "check.network":
@@ -374,7 +350,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if !bytes.Equal(actual, expected) {
 			status = "fail"
 		}
-		item, releaseEvidence, e := o.Evidence.PutPinned(ctx, workspace, "author_value", []byte(`{"method":"author-value"}`), false, "masked")
+		item, releaseEvidence, e := o.Evidence.PutPinned(ctx, workspace, "author_value", []byte(`{"method":"author-value"}`))
 		if e != nil {
 			return nil, e
 		}
@@ -451,7 +427,7 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 	if err != nil {
 		return contracts.Observation{}, err
 	}
-	if observation.Mask != "masked" || !observation.AfterSettled {
+	if !observation.AfterSettled {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_UNVERIFIED")
 	}
 	if observation.AppContext != w.Apps[d.Platform] && !contains(w.AllowedApps[d.Platform], observation.AppContext) {
@@ -463,7 +439,7 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 func (o *Orchestrator) boundObservation(ctx context.Context, workspace string, a contracts.Attempt, id string) (contracts.Observation, error) {
 	var observation contracts.Observation
 	_, err := o.Store.GetInWorkspace(ctx, "observation", id, workspace, &observation)
-	if err != nil || observation.DeviceID != a.DeviceID || observation.Mask != "masked" || !observation.AfterSettled {
+	if err != nil || observation.DeviceID != a.DeviceID || !observation.AfterSettled {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_STALE")
 	}
 	if err := o.Authority.CurrentObservation(ctx, workspace, a.HoldID, observation); err != nil {
@@ -475,9 +451,6 @@ func (o *Orchestrator) boundObservation(ctx context.Context, workspace string, a
 // Model latency is not native latency. Refresh after inference and prove that
 // the model's target/context is unchanged before using a current capture.
 func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
-	if containsSecretMarker(params) {
-		return contracts.Observation{}, nil, errors.New("MODEL_SECRET_INPUT_FORBIDDEN")
-	}
 	current, err := o.agentObservation(ctx, workspace, a)
 	if err != nil {
 		return current, nil, err
@@ -487,7 +460,7 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 		right, _ := json.Marshal(b)
 		return bytes.Equal(left, right)
 	}
-	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.ProviderInstance != original.ProviderInstance || current.StudioInstanceID != original.StudioInstanceID || current.PrivacyFingerprint != original.PrivacyFingerprint || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || !sameJSON(current.Viewport, original.Viewport) {
+	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.ProviderInstance != original.ProviderInstance || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || !sameJSON(current.Viewport, original.Viewport) {
 		return current, nil, errors.New("MODEL_CONTEXT_CHANGED")
 	}
 	actual := make(map[string]any, len(params))
@@ -498,7 +471,7 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 	// query again; an unchanged leaf does not imply unchanged ancestry/children.
 	nodeIdentity := func(node contracts.UINode) contracts.UINode { node.NodeID = ""; node.Children = nil; return node }
 	if selector := object(params, "selector"); len(selector) > 0 {
-		resolution, resolveErr := authority.ResolveSelector(original, selector)
+		resolution, resolveErr := uiselect.Resolve(original, selector)
 		if resolveErr != nil || !resolution.Complete || len(resolution.Nodes) != 1 || !authority.Visible(resolution.Nodes[0]) || !resolution.Nodes[0].Enabled {
 			return current, nil, errors.New("MODEL_TARGET_UNAVAILABLE")
 		}
@@ -518,7 +491,7 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 			return current, nil, errors.New("MODEL_TARGET_CHANGED")
 		}
 		refreshed := selector
-		if err := authority.ValidatePortableSelector(selector); err != nil {
+		if err := uiselect.ValidatePortable(selector); err != nil {
 			// A model may point directly at its capture's node. Compound
 			// expressions cannot migrate capture-local references by guessing
 			// the meaning of every independently referenced ancestor/child.
@@ -531,7 +504,7 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 			}
 			refreshed["nodeId"] = matches[0].NodeID
 		}
-		freshResolution, freshErr := authority.ResolveSelector(current, refreshed)
+		freshResolution, freshErr := uiselect.Resolve(current, refreshed)
 		if freshErr != nil || !freshResolution.Complete || len(freshResolution.Nodes) != 1 || freshResolution.Nodes[0].NodeID != matches[0].NodeID {
 			return current, nil, errors.New("MODEL_TARGET_CHANGED")
 		}
@@ -572,27 +545,6 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 	return current, actual, nil
 }
 
-func containsSecretMarker(value any) bool {
-	switch current := value.(type) {
-	case map[string]any:
-		if _, ok := current["$secret"]; ok {
-			return true
-		}
-		for _, child := range current {
-			if containsSecretMarker(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range current {
-			if containsSecretMarker(child) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (o *Orchestrator) agentQuery(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
 	if o.Model == nil {
 		return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
@@ -628,9 +580,6 @@ func (o *Orchestrator) agentQuery(ctx context.Context, workspace string, a contr
 	}
 	if err := contracts.ValidateJSONSchema(schema, value); err != nil {
 		return nil, errors.New("AGENT_QUERY_SCHEMA_MISMATCH")
-	}
-	if err := o.verifyObservationPrivacy(ctx, workspace, observation); err != nil {
-		return nil, err
 	}
 	return value, nil
 }
@@ -668,15 +617,6 @@ func (o *Orchestrator) agentWatch(ctx context.Context, workspace string, a contr
 		}
 		if len(frames) < 2 {
 			status = "incomplete"
-		}
-		observations := make([]contracts.Observation, 0, len(frames))
-		for _, frame := range frames {
-			observations = append(observations, frame["observation"].(contracts.Observation))
-		}
-		if len(observations) > 0 {
-			if err := o.verifyObservationPrivacy(ctx, workspace, observations...); err != nil {
-				return nil, err
-			}
 		}
 		return map[string]any{"frames": frames, "status": status}, nil
 	}
@@ -829,7 +769,7 @@ func equalAssertionJSON(a, b any) bool {
 	return x != nil && y != nil && bytes.Equal(x, y)
 }
 
-func captureExecutedAssertion(pc *privacy.Context, check contracts.CheckResult, requests ...executedCheckRequest) *contracts.ExecutedCheckAssertion {
+func captureExecutedAssertion(check contracts.CheckResult, requests ...executedCheckRequest) *contracts.ExecutedCheckAssertion {
 	unavailable := func(reason string) *contracts.ExecutedCheckAssertion {
 		return &contracts.ExecutedCheckAssertion{State: "unavailable", Reason: reason}
 	}
@@ -882,15 +822,13 @@ func captureExecutedAssertion(pc *privacy.Context, check contracts.CheckResult, 
 			params["sourceStrength"] = defaultStrength("network")
 		}
 	}
-	value := map[string]any{"state": "available", "privacyFingerprint": pc.Fingerprint(), branch: params}
+	value := map[string]any{"state": "available", branch: params}
 	var assertion contracts.ExecutedCheckAssertion
 	raw, err := json.Marshal(value)
 	if err != nil || contracts.Validate("ExecutedCheckAssertion", value) != nil || contracts.DecodeJSON(raw, &assertion) != nil {
 		return unavailable("request_unavailable")
 	}
-	if !equalAssertionJSON(assertion, pc.RedactValue(assertion)) {
-		return unavailable("privacy_redacted")
-	}
+
 	return &assertion
 }
 
@@ -944,21 +882,22 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 			c.AfterUnknownInput = true
 		}
 	}
-	pc, guard, e := o.privacyBoundary(ctx, w.WorkspaceID)
+	_, guard, e := o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}
-	c.Message = pc.RedactValue(message).(string)
-	c.Assertion = captureExecutedAssertion(pc, frozen, request...)
+	c.Message = message
+	c.Assertion = captureExecutedAssertion(frozen, request...)
 	if err := contracts.Validate("CheckResult", c); err != nil {
 		return contracts.CheckResult{}, errors.New("INVALID_CHECK_RESULT")
 	}
 	a.Checks[index] = c
 	a.EvidenceRefs = append(a.EvidenceRefs, refs...)
-	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "attempt", ID: a.AttemptID, Workspace: w.WorkspaceID, Value: a, Expected: &revision}}, "attempt.check_recorded", a.AttemptID, pc.RedactValue(map[string]any{"obligationId": id, "status": c.Status})); e != nil {
+	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "attempt", ID: a.AttemptID, Workspace: w.WorkspaceID, Value: a, Expected: &revision}}, "attempt.check_recorded", a.AttemptID, map[string]any{"obligationId": id, "status": c.Status}); e != nil {
 		return contracts.CheckResult{}, e
 	}
-	view, e := o.protectedValue(ctx, w.WorkspaceID, c)
+	view := c
+	e = nil
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}
@@ -969,152 +908,72 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 	return c, e
 }
 func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {
-	if matcher := getString(p, "matcher"); matcher != "text" && matcher != "visible" && matcher != "checked" {
+	matcher := getString(p, "matcher")
+	if matcher != "text" && matcher != "visible" && matcher != "checked" {
 		return contracts.CheckResult{}, errors.New("UNKNOWN_UI_MATCHER")
 	}
-	if getString(p, "matcher") == "text" {
+	if matcher == "text" {
 		if _, ok := p["expected"].(string); !ok {
 			return contracts.CheckResult{}, errors.New("UI_TEXT_EXPECTATION_REQUIRED")
 		}
 	}
-	if getString(p, "matcher") == "checked" {
+	if matcher == "checked" {
 		if _, ok := p["expected"].(bool); !ok {
 			return contracts.CheckResult{}, errors.New("UI_CHECKED_EXPECTATION_REQUIRED")
 		}
 	}
-	d, e := o.Authority.Device(ctx, a.DeviceID)
-	if e != nil {
-		return contracts.CheckResult{}, e
-	}
-	selector := object(p, "selector")
-	status, message := "fail", "element did not satisfy the expectation"
-	var obs contracts.Observation
-	waitBudget := time.Duration(0)
+	request := contracts.NativeWaitRequest{Selector: object(p, "selector"), Condition: matcher, Expected: p["expected"]}
 	observationID := getString(p, "observationId")
+	var observation contracts.Observation
+	var observeErr error
 	if _, explicit := p["timeoutMs"]; explicit && observationID == "" {
-		waitBudget = durationParam(p, 10000)
+		request.TimeoutMs = durationParam(p, 10000).Milliseconds()
+		result, waitErr := o.Authority.WaitNative(ctx, w.WorkspaceID, a.HoldID, a.AttemptID, request)
+		evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		evidenceErr := o.addAttemptEvidence(evidenceCtx, w.WorkspaceID, a.AttemptID, result.EvidenceRefs)
+		cancel()
+		if evidenceErr != nil {
+			return contracts.CheckResult{}, evidenceErr
+		}
+		if result.Observation != nil {
+			observation = *result.Observation
+		}
+		observeErr = waitErr
+		// A completed nonmatching capture can establish failure at the end of
+		// a wait. An interrupted/late capture has no assertion evidence.
+		if result.Status == "timed_out" && observation.ObsID != "" {
+			observeErr = nil
+		}
+	} else if observationID != "" {
+		observation, observeErr = o.boundObservation(ctx, w.WorkspaceID, a, observationID)
+	} else {
+		observation, observeErr = o.attemptObservation(ctx, w.WorkspaceID, a)
 	}
-	end := time.Now().Add(waitBudget)
-	readCtx := ctx
-	if waitBudget > 0 {
-		var cancel context.CancelFunc
-		readCtx, cancel = context.WithDeadline(ctx, end)
-		defer cancel()
+	if err := ctx.Err(); err != nil {
+		return contracts.CheckResult{}, err
 	}
-waiting:
-	for {
-		if err := ctx.Err(); err != nil {
-			return contracts.CheckResult{}, err
-		}
-		if waitBudget > 0 && !time.Now().Before(end) {
-			if obs.ObsID == "" {
-				status, message = "unverified", "observation unavailable: OBSERVATION_TIMEOUT"
-			}
-			break
-		}
-		var current contracts.Observation
-		var observeErr error
-		if observationID != "" {
-			current, observeErr = o.boundObservation(readCtx, w.WorkspaceID, a, observationID)
-		} else {
-			current, observeErr = o.attemptObservation(readCtx, w.WorkspaceID, a)
-		}
-		if err := ctx.Err(); err != nil {
-			return contracts.CheckResult{}, err
-		}
-		if waitBudget > 0 && !time.Now().Before(end) {
-			return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{}, "observation unavailable: OBSERVATION_TIMEOUT", executedCheckRequest{"check.ui", p})
-		}
-		if observeErr != nil {
-			code := authority.ObservationFailureCode(observeErr)
-			if waitBudget == 0 || code != "OBSERVATION_CAPTURE_CHANGED" {
-				return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{}, "observation unavailable: "+code, executedCheckRequest{"check.ui", p})
-			}
-			// A changing read has no frame to assert against. Never reuse a
-			// prior iteration's evidence or turn its old match into a pass.
-			obs = contracts.Observation{}
-			status, message = "unverified", "observation unavailable: "+code
-		} else {
-			obs = current
-			matches, scopeErr := resolveCapturedSelector(obs, selector)
-			if scopeErr != nil {
-				return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{obs.TreeRef, obs.ScreenshotRef}, scopeErr.Error(), executedCheckRequest{"check.ui", p})
-			}
-			status, message = "fail", "element did not satisfy the expectation"
-			if selectorNeedsMaskedText(obs.Tree, selector) {
-				status = "unverified"
-				message = "selector requires text hidden by the workspace privacy policy"
-				break
-			}
-			if len(matches) == 1 && authority.Visible(matches[0]) {
-				if getString(p, "matcher") == "checked" && matches[0].Checked == nil {
-					status, message = "unverified", "native checked state is unavailable"
-				} else if getString(p, "matcher") == "checked" && *matches[0].Checked != p["expected"].(bool) {
-					message = "native checked state has not reached the expected value"
-				} else if getString(p, "matcher") == "text" && matches[0].Sensitive {
-					status = "unverified"
-					message = "text comparison requires protected original text; only a masked observation is available"
-				} else if getString(p, "matcher") == "text" && matches[0].Text != getString(p, "expected") {
-					message = "matched element text has not reached the expected value"
-				} else if obs.AppContext != w.Apps[d.Platform] && !contains(w.AllowedApps[d.Platform], obs.AppContext) {
-					status = "unverified"
-					message = "foreground App is outside the declared workspace scope"
-				} else if !obs.AfterSettled || obs.Mask != "masked" {
-					status = "unverified"
-					message = "observation is not a settled masked observation"
-				} else {
-					if waitBudget > 0 && !time.Now().Before(end) {
-						return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{}, "observation unavailable: OBSERVATION_TIMEOUT", executedCheckRequest{"check.ui", p})
-					}
-					status = "pass"
-					message = ""
-					break
-				}
-			}
-		}
-		if waitBudget == 0 || !time.Now().Before(end) {
-			break
-		}
-		select {
-		case <-readCtx.Done():
-			if err := ctx.Err(); err != nil {
-				return contracts.CheckResult{}, err
-			}
-			break waiting
-		case <-time.After(100 * time.Millisecond):
-		}
+	if observeErr != nil {
+		return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{}, "observation unavailable: "+authority.ObservationFailureCode(observeErr), executedCheckRequest{"check.ui", p})
 	}
-	return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", status, nonEmptyRefs(obs.TreeRef, obs.ScreenshotRef), message, executedCheckRequest{"check.ui", p})
+	status, message := "fail", "element did not satisfy the expectation"
+	device, err := o.Authority.Device(ctx, a.DeviceID)
+	if err != nil {
+		return contracts.CheckResult{}, err
+	}
+	matched, conditionErr := authority.NativeCondition(observation, request)
+	switch {
+	case conditionErr != nil:
+		status, message = "unverified", conditionErr.Error()
+	case observation.AppContext != w.Apps[device.Platform] && !contains(w.AllowedApps[device.Platform], observation.AppContext):
+		status, message = "unverified", "foreground App is outside the declared workspace scope"
+	case !observation.AfterSettled:
+		status, message = "unverified", "observation is not a settled observation"
+	case matched:
+		status, message = "pass", ""
+	}
+	return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", status, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), message, executedCheckRequest{"check.ui", p})
 }
 
-func selectorNeedsMaskedText(nodes []contracts.UINode, selector map[string]any) bool {
-	if _, needsText := selector["text"]; !needsText {
-		return false
-	}
-	for _, node := range nodes {
-		if node.Sensitive {
-			possible := true
-			for key, value := range selector {
-				switch key {
-				case "text":
-				case "id":
-					possible = possible && node.ID == value
-				case "nodeId":
-					possible = possible && node.NodeID == value
-				default:
-					possible = false
-				}
-			}
-			if possible {
-				return true
-			}
-		}
-		if selectorNeedsMaskedText(node.Children, selector) {
-			return true
-		}
-	}
-	return false
-}
 func (o *Orchestrator) checkNetwork(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.CheckResult{}, err
@@ -1190,7 +1049,7 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, w contracts.Workspace, 
 				if selected.Lifecycle == "open" {
 					message = "matching flow did not complete within current binding window"
 				}
-				item, releaseEvidence, e := o.Evidence.PutPinned(ctx, w.WorkspaceID, "network_flow", evidenceJSON(*selected), false, "masked")
+				item, releaseEvidence, e := o.Evidence.PutPinned(ctx, w.WorkspaceID, "network_flow", evidenceJSON(*selected))
 				if e != nil {
 					return contracts.CheckResult{}, e
 				}
@@ -1270,25 +1129,11 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if target.Scheme != "http" && target.Scheme != "https" {
 		return nil, errors.New("BACKEND_SCHEME_NOT_ALLOWED")
 	}
-	materialization, materializationGuard, e := o.privacyBoundary(ctx, w.WorkspaceID)
+	_, guard, e := o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
 		return nil, e
 	}
-	uses := []backendSecretUse{}
-	body, e := resolveBackendSecrets(w, materialization, p["body"], "", &uses)
-	if e != nil {
-		return nil, e
-	}
-	pc, guard, e := o.privacyBoundary(ctx, w.WorkspaceID)
-	if e != nil {
-		return nil, e
-	}
-	if materializationGuard.Expected == nil || guard.Expected == nil || *materializationGuard.Expected != *guard.Expected {
-		return nil, errors.New("WORKSPACE_PRIVACY_POLICY_CHANGED")
-	}
-	if e = o.checkBackendSecretPolicy(ctx, w.WorkspaceID, guard, pc, uses); e != nil {
-		return nil, e
-	}
+	body := p["body"]
 	bytesBody, e := json.Marshal(body)
 	if e != nil {
 		return nil, e
@@ -1317,7 +1162,7 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 		// This records local disclosure failure, not a new assertion about the
 		// already-dispatched business effect. Neither fact authorizes a replay.
 		result.Status = "unresolved"
-		result.Reason = "author response was not completed under current privacy policy"
+		result.Reason = "author response was not completed to the author"
 		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := o.Store.Put(persist, "closure", result.ResourceID, w.WorkspaceID, result); err != nil {
@@ -1358,12 +1203,12 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if e = o.Store.Put(ctx, "closure", resource.ResourceID, w.WorkspaceID, resource); e != nil {
 		return nil, e
 	}
-	pc, guard, e = o.privacyBoundary(ctx, w.WorkspaceID)
+	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
 		return withhold(e)
 	}
-	receipt := map[string]any{"method": method, "path": pc.RedactValue(rel.String()), "requestHash": workersup.Hash(pc.Redact(bytesBody)), "responseHash": workersup.Hash(pc.Redact(b)), "status": resp.StatusCode}
-	if e = o.Store.Batch(ctx, []store.Doc{guard, privacyAudit(w.WorkspaceID, "backend.receipt", a.AttemptID, receipt)}, "backend.receipt", a.AttemptID, receipt); e != nil {
+	receipt := map[string]any{"method": method, "path": rel.String(), "requestHash": workersup.Hash(bytesBody), "responseHash": workersup.Hash(b), "status": resp.StatusCode}
+	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.receipt", a.AttemptID, receipt); e != nil {
 		return withhold(e)
 	}
 	var responseErr error
@@ -1377,7 +1222,7 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	}
 	rawRef := ""
 	if captureRaw && responseErr == nil {
-		item, releaseEvidence, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "response_body", b, true, "unmasked")
+		item, releaseEvidence, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "response_body", b)
 		if err != nil {
 			return withhold(err)
 		}
@@ -1388,15 +1233,15 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 		}
 	}
 	// Receipt persistence and returning a result to the author are separate
-	// boundaries; a policy/Keychain change between them must withhold the latter.
-	pc, guard, e = o.privacyBoundary(ctx, w.WorkspaceID)
+	// boundaries; the result receipt records whether delivery completed.
+	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
 		return withhold(e)
 	}
-	public := pc.RedactValue(rawValue)
+	public := rawValue
 	result.Status = "closed"
-	result.ProofRef = "redacted-response-ready:" + workersup.Hash(evidenceJSON(public))
-	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "closure", ID: result.ResourceID, Workspace: w.WorkspaceID, Value: result}}, "backend.response_ready", a.AttemptID, map[string]any{"privacyFingerprint": pc.Fingerprint(), "responseError": responseErr != nil}); e != nil {
+	result.ProofRef = "response-ready:" + workersup.Hash(evidenceJSON(public))
+	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "closure", ID: result.ResourceID, Workspace: w.WorkspaceID, Value: result}}, "backend.response_ready", a.AttemptID, map[string]any{"responseError": responseErr != nil}); e != nil {
 		result.ProofRef = ""
 		return withhold(e)
 	}
@@ -1404,99 +1249,4 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 		return nil, responseErr
 	}
 	return &backendExchange{public: public, raw: rawValue, rawRef: rawRef}, nil
-}
-
-type backendSecretUse struct{ ref, path, value string }
-
-func (o *Orchestrator) checkBackendSecretPolicy(ctx context.Context, workspace string, guard store.Doc, pc *privacy.Context, uses []backendSecretUse) error {
-	var current contracts.Workspace
-	revision, err := o.Store.Get(ctx, "workspace", workspace, &current)
-	if err != nil {
-		return err
-	}
-	if guard.Expected == nil || revision != *guard.Expected {
-		return errors.New("WORKSPACE_PRIVACY_POLICY_CHANGED")
-	}
-	for _, use := range uses {
-		if !declaredString(current.Policy["secretRefs"], use.ref) || !declaredString(current.Policy["backendSecretFields"], use.path) {
-			return errors.New("BACKEND_SECRET_POLICY_CHANGED")
-		}
-		latest, secretErr := pc.Secret(use.ref)
-		if secretErr != nil || !bytes.Equal(latest, []byte(use.value)) {
-			return errors.New("BACKEND_SECRET_VERSION_CHANGED")
-		}
-	}
-	return nil
-}
-
-func declaredString(values any, target string) bool {
-	switch items := values.(type) {
-	case []string:
-		return contains(items, target)
-	case []any:
-		for _, value := range items {
-			if value == target {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func resolveBackendSecrets(w contracts.Workspace, pc *privacy.Context, v any, path string, uses *[]backendSecretUse) (any, error) {
-	switch x := v.(type) {
-	case map[string]any:
-		if ref, ok := x["$secret"].(string); ok {
-			allowed := false
-			fields, _ := w.Policy["backendSecretFields"].([]any)
-			for _, f := range fields {
-				if f == path {
-					allowed = true
-				}
-			}
-			if !allowed {
-				return nil, errors.New("BACKEND_SECRET_FIELD_NOT_ALLOWED")
-			}
-			refs, _ := w.Policy["secretRefs"].([]any)
-			refAllowed := false
-			for _, item := range refs {
-				if item == ref {
-					refAllowed = true
-				}
-			}
-			if !refAllowed {
-				return nil, errors.New("SECRET_REF_NOT_ALLOWED")
-			}
-			b, e := pc.Secret(ref)
-			if e == nil {
-				*uses = append(*uses, backendSecretUse{ref: ref, path: path, value: string(b)})
-			}
-			return string(b), e
-		}
-		out := map[string]any{}
-		for k, item := range x {
-			child := k
-			if path != "" {
-				child = path + "." + k
-			}
-			r, e := resolveBackendSecrets(w, pc, item, child, uses)
-			if e != nil {
-				return nil, e
-			}
-			out[k] = r
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(x))
-		for i, item := range x {
-			r, e := resolveBackendSecrets(w, pc, item, fmt.Sprintf("%s[%d]", path, i), uses)
-			if e != nil {
-				return nil, e
-			}
-			out[i] = r
-		}
-		return out, nil
-	default:
-		return x, nil
-	}
 }

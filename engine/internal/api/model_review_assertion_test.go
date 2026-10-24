@@ -14,10 +14,10 @@ import (
 func TestModelReviewRPCRejectsCallerEvidenceAndLegacyOracleWithoutModel(t *testing.T) {
 	s, token := testAPI(t)
 	ctx := context.Background()
-	if err := s.Store.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+	if err := s.Store.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	s.Orchestrator = orchestrator.New(s.Store, nil, s.Auth, nil, nil, nil, s.Privacy)
+	s.Orchestrator = orchestrator.New(s.Store, nil, s.Auth, nil, nil, nil)
 	attempt := contracts.Attempt{AttemptID: "a", RunID: "r", SealedAt: "immutable", Lifecycle: "completed", Verdict: contracts.Verdict{Headline: "pass"}, Checks: []contracts.CheckResult{{ObligationID: "same", Source: "backend", Status: "pass", EvidenceRefs: []string{"sensitive-raw-root"}}}}
 	if err := s.Store.Put(ctx, "run", "r", "w", contracts.Run{RunID: "r", WorkspaceID: "w", Lifecycle: "completed", SealedAt: "immutable"}); err != nil {
 		t.Fatal(err)

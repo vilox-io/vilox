@@ -176,7 +176,7 @@ func testFrameCapture(t *testing.T, n *Netplane, id string) *websocketCapture {
 	t.Helper()
 	session := openMock(t, n, "unused")
 	n.mu.Lock()
-	l := n.listeners[session.DeviceID]
+	l := n.listeners[session.SessionID]
 	binding := l.current
 	n.mu.Unlock()
 	flow := contracts.Flow{FlowID: id, SessionID: session.SessionID, BindingID: session.BindingID, DeviceID: session.DeviceID, Generation: binding.Info.Revision, Method: "GET", URL: "http://example.invalid/ws", SourceLevel: "L2", At: store.Now(), Lifecycle: "open", Incomplete: true}

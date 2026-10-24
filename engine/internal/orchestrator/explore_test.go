@@ -8,8 +8,8 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
@@ -30,9 +30,7 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 		t.Fatal(err)
 	}
 	defer s.Close()
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,20 +39,20 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 		t.Fatal(err)
 	}
 	defer p.Close()
-	a := authority.New(s, ev, priv, []providers.Provider{p})
+	a := authority.New(s, ev, []providers.Provider{p})
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "local-only"}}); err != nil {
+	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	n := netplane.New(s, ev, priv)
+	n := netplane.New(s, ev)
 	defer n.Close()
-	o := New(s, a, authz.New(s, keys), ev, n, nil, priv)
-	g := model.New(s, priv, ev)
+	o := New(s, a, authz.New(s), ev, n, nil)
+	g := model.New(s, ev)
 	var calls atomic.Int32
 	var promptsMu sync.Mutex
 	prompts := []string{}
@@ -84,7 +82,7 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	if err = s.Put(ctx, "model_config", "w:planner", "w", model.Config{WorkspaceID: "w", Role: "planner", Provider: "local", Endpoint: server.URL, Model: "local-test-only", Budget: model.Budget{MaxSteps: 4, MaxTokens: 100000, MaxWallMs: 20000, MaxOutputTokens: 100}}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Explore(ctx, "w", []string{"fake-device"}, "tap fixture then finish", nil, g)
+	run, err := o.Explore(ctx, "w", []string{"fake-device"}, "tap fixture then finish", nil, nil, g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +157,7 @@ func TestExplorationDraftKeepsUniqueSelectorsAndInputMode(t *testing.T) {
 		{NodeID: "third", ID: "other-row", Text: "shared"},
 	}}
 	params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": "a"}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}})
-	resolved, err := authority.ResolveSelector(observation, object(params, "selector"))
+	resolved, err := uiselect.Resolve(observation, object(params, "selector"))
 	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || getString(object(params, "selector"), "nodeId") != "" {
 		t.Fatal(params)
 	}
@@ -176,10 +174,11 @@ func TestExplorationDraftKeepsUniqueSelectorsAndInputMode(t *testing.T) {
 	if params := stableExplorationParams("tap", map[string]any{"selector": map[string]any{"nodeId": "first"}}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}}); params != nil {
 		t.Fatal("ambiguous replay selector was frozen", params)
 	}
-	observation.Tree[0].Sensitive = true
-	if params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": "private"}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}}); params != nil {
-		t.Fatal("sensitive literal entered an exploration draft")
+	observation.Tree[1].Text = "other"
+	if params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": boundarySecret}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}}); params == nil || params["text"] != boundarySecret {
+		t.Fatal("original input literal lost", params)
 	}
+
 }
 
 func TestExplorationDraftPreservesValidatedPortableRelations(t *testing.T) {
@@ -209,7 +208,7 @@ func TestExplorationDraftPreservesValidatedPortableRelations(t *testing.T) {
 		observation.Tree[0].Children[index].NodeID = fmt.Sprintf("next:row:%d", index)
 		observation.Tree[0].Children[index].Children[0].NodeID = fmt.Sprintf("next:key:%d", index)
 	}
-	resolved, err := authority.ResolveSelector(observation, params["selector"])
+	resolved, err := uiselect.Resolve(observation, params["selector"])
 	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || resolved.Nodes[0].NodeID != "next:row:0" {
 		t.Fatal(resolved, err)
 	}

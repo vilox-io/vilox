@@ -97,8 +97,12 @@ final class NativeServer {
     private let controls = DispatchQueue(label: "dev.vilox.mobile.control", attributes: .concurrent)
     private let native = DispatchQueue(label: "dev.vilox.mobile.native")
 
-    init(config: [String: Any], group: String?, schema: URL) throws {
-        journal = try NativeJournal(config: config, group: group)
+    convenience init(config: [String: Any], group: String?, schema: URL) throws {
+        try self.init(config: config, journal: NativeJournal(config: config, group: group), schema: schema)
+    }
+
+    init(config: [String: Any], journal: NativeJournal, schema: URL) throws {
+        self.journal = journal
         executor = try NativeExecutor(journal: journal, config: config)
         validator = try SchemaValidator(url: schema)
         let params = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
@@ -158,7 +162,7 @@ final class NativeServer {
         guard body.count == size else { throw ViloxError.invalid("body length") }
         let path = String(first[1])
         var connectionBoundRead = false
-        if path == "/v1/observe" || path == "/v1/app-context" {
+        if path == "/v1/observe" || path == "/v1/candidate" || path == "/v1/app-context" {
             let declarations = lines.dropFirst().filter { $0.lowercased().hasPrefix("x-vilox-read-lifetime:") }
             guard declarations.count <= 1 else { throw ViloxError.invalid("read lifetime") }
             if let declaration = declarations.first {
@@ -193,10 +197,10 @@ final class NativeServer {
         case "/v1/journal":
             try requireController(params)
             respond(connection, value: try journal.proof())
-        case "/v1/observe":
+        case "/v1/observe", "/v1/candidate":
             try requireController(params)
             observe(connection, requestStreamComplete: requestStreamComplete,
-                connectionBound: request.connectionBoundRead)
+                connectionBound: request.connectionBoundRead, candidate: request.path == "/v1/candidate")
         case "/v1/app-context":
             try validator.validate("NativeAppContextParams", params)
             try requireController(params)
@@ -225,8 +229,16 @@ final class NativeServer {
     }
 
     private func input(_ connection: NWConnection, request: Request) throws {
-        try validator.validate("NativeCommand", request.params)
-        try validator.validate("input:" + required(request.params, "operation"), request.params["params"] ?? NSNull())
+        do {
+            try validator.validate("NativeCommand", request.params)
+            try validator.validate("input:" + required(request.params, "operation"), request.params["params"] ?? NSNull())
+        } catch {
+            // This catch ends before admission. Neither admission failures nor
+            // asynchronous XCTest failures may claim that input never entered.
+            let refusal = inputRejection(request.params)
+            respond(connection, value: refusal ?? ["code": "NATIVE_REQUEST_INVALID", "method": "input"], status: 400)
+            return
+        }
         let wire = SHA256.hash(data: request.bytes).map { String(format: "%02x", $0) }.joined()
         let (receipt, execute) = try journal.admit(request.params, wire: wire)
         if !execute { respond(connection, value: receipt); return }
@@ -239,12 +251,36 @@ final class NativeServer {
         }
     }
 
-    private func observe(_ connection: NWConnection, requestStreamComplete: Bool, connectionBound: Bool) {
+    private func inputRejection(_ command: [String: Any]) -> [String: Any]? {
+        guard command["protocolVersion"] as? String == "1.0.0",
+              let id = command["inputId"] as? String, !id.isEmpty, id.unicodeScalars.count <= 200,
+              let hash = command["payloadHash"] as? String, hash.utf8.count == 64,
+              hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let operation = command["operation"] as? String, !operation.isEmpty else { return nil }
+        do {
+            guard try journal.provesNotAdmitted(command, validate: validator.validate) else { return nil }
+            let refusal: [String: Any] = ["code": "NATIVE_INPUT_NOT_ADMITTED", "method": "input",
+                "inputId": id, "payloadHash": hash, "operation": operation,
+                "controllerBinding": journal.controller, "epoch": try required(command, "epoch"),
+                "providerInstance": journal.providerInstance, "journalInstanceId": journal.journalInstance]
+            try validator.validate("NativeInputRejection", refusal)
+            return refusal
+        } catch { return nil }
+    }
+
+    private func observe(_ connection: NWConnection, requestStreamComplete: Bool, connectionBound: Bool, candidate: Bool) {
         let read = ReadRequest(connection, requestStreamComplete: requestStreamComplete,
             connectionBound: connectionBound)
         DispatchQueue.main.async {
             guard read.beginRead() else { return }
-            let response = NativeObservationResponse.capture { try self.executor.observe() }
+            let response = NativeObservationResponse.capture(method: candidate ? .candidate : .observe) {
+                if candidate {
+                    let value = try self.executor.candidate()
+                    try self.validator.validate("NativeCandidate", value)
+                    return value
+                }
+                return try self.executor.observe()
+            }
             guard read.beginResponse() else { return }
             connection.send(content: response.httpBytes, completion: .contentProcessed { error in
                 // Once a send starts it cannot be replaced by a second response.
@@ -259,7 +295,7 @@ final class NativeServer {
                          completion: (() -> Void)? = nil) {
         let finish = completion ?? { connection.cancel() }
         guard let body = try? jsonBytes(value) else { finish(); return }
-        let reason = status == 200 ? "OK" : "Service Unavailable"
+        let reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : "Service Unavailable"
         var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
         out.append(body)
         connection.send(content: out, completion: .contentProcessed { _ in finish() })

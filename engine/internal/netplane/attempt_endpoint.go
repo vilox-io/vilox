@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -40,7 +39,7 @@ func endpointResource(e contracts.NetworkAttemptEndpoint) contracts.ResourceClos
 // Historical reservations are released only by a durable managed-client
 // retirement receipt. Closed sockets alone never make an address reusable.
 func (n *Netplane) endpointReservations(ctx context.Context, run string) (map[string]bool, error) {
-	rows, err := n.DB.List(ctx, "network_endpoint", "")
+	rows, err := n.DB.ReservedNetworkEndpoints(ctx, run)
 	if err != nil {
 		return nil, err
 	}
@@ -49,9 +48,6 @@ func (n *Netplane) endpointReservations(ctx context.Context, run string) (map[st
 		var e contracts.NetworkAttemptEndpoint
 		if err := contracts.DecodeJSON(raw, &e); err != nil {
 			return nil, err
-		}
-		if e.RunID != run && e.RetirementStatus == "reclaimable" && e.State == "closed" && e.RetirementProofRef != "" {
-			continue
 		}
 		_, port, err := net.SplitHostPort(e.HostAddress)
 		if err != nil {
@@ -70,8 +66,8 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
 	n.mu.Lock()
-	l := n.listeners[device]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.State != "paused" || l.session.BorrowedBy != run {
+	l := n.listeners[sessionID]
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.DeviceID != device || l.session.State != "paused" || l.session.BorrowedBy != run {
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
@@ -94,26 +90,20 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		return nil, err
 	}
 	n.mu.Lock()
-	if n.shuttingDown || !listenerLive(l) || n.listeners[device] != l || !sameSession(l.session, session) || len(l.endpoints) != 0 || l.current != nil {
+	if n.shuttingDown || !listenerLive(l) || n.listeners[sessionID] != l || !sameSession(l.session, session) || len(l.endpoints) != 0 || l.current != nil {
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
 	defer n.mu.Unlock()
-	rows, err := n.DB.List(ctx, "network_endpoint", "")
+	admission, err := n.DB.EndpointAdmission(ctx, attempt, device, run)
 	if err != nil {
 		return nil, err
 	}
-	for _, raw := range rows {
-		var previous contracts.NetworkAttemptEndpoint
-		if json.Unmarshal(raw, &previous) != nil {
-			return nil, errors.New("NETWORK_ENDPOINT_HISTORY_INVALID")
-		}
-		if previous.AttemptID == attempt {
-			return nil, errors.New("NETWORK_ENDPOINT_ATTEMPT_RETIRED")
-		}
-		if previous.DeviceID == device && previous.RunID != run && previous.RetirementStatus != "reclaimable" {
-			return nil, errors.New("NETWORK_PREVIOUS_CLIENT_NOT_RETIRED")
-		}
+	if admission.AttemptExists {
+		return nil, errors.New("NETWORK_ENDPOINT_ATTEMPT_RETIRED")
+	}
+	if admission.DeviceUnretired {
+		return nil, errors.New("NETWORK_PREVIOUS_CLIENT_NOT_RETIRED")
 	}
 	reserved, err := n.endpointReservations(ctx, run)
 	if err != nil {
@@ -157,13 +147,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	}
 	e.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.handle(l, w, r) }), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, boundKey{}, c.(*boundConn))
-	}, ConnState: func(c net.Conn, state http.ConnState) {
-		if state == http.StateClosed {
-			n.mu.Lock()
-			delete(l.conns, c.(*boundConn))
-			n.mu.Unlock()
-		}
-	}}
+	}, ConnState: func(c net.Conn, state http.ConnState) { c.(*boundConn).connectionState(state) }}
 	l.endpoints[attempt] = e
 	go func() { defer close(e.done); _ = e.server.Serve(&boundListener{Listener: ln, n: n, l: l, endpoint: e}) }()
 	// Route preparation calls back into the listener owner and cannot hold mu.
@@ -183,7 +167,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, route contracts.ProxyRoute, closure contracts.ResourceClosure) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	l := n.listeners[expected.DeviceID]
+	l := n.listeners[expected.SessionID]
 	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" || expected.BorrowedBy != route.RunID {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
@@ -210,7 +194,7 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 }
 
 func (n *Netplane) RunEndpoints(ctx context.Context, workspace, run, device string) ([]contracts.NetworkAttemptEndpoint, error) {
-	rows, err := n.DB.List(ctx, "network_endpoint", workspace)
+	rows, err := n.DB.RunNetworkEndpoints(ctx, workspace, run, device)
 	if err != nil {
 		return nil, err
 	}
@@ -220,9 +204,7 @@ func (n *Netplane) RunEndpoints(ctx context.Context, workspace, run, device stri
 		if err := contracts.DecodeJSON(raw, &e); err != nil {
 			return nil, err
 		}
-		if e.RunID == run && e.DeviceID == device {
-			out = append(out, e)
-		}
+		out = append(out, e)
 	}
 	return out, nil
 }

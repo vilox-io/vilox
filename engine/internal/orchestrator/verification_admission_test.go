@@ -70,7 +70,7 @@ func TestFrozenVerificationRejectsDraftContextAndAmbiguousSelectors(t *testing.T
 						selectedCase, selectedDefinition = caseID, version.DefinitionHash
 						want = "VERIFICATION_FROZEN_SELECTOR_AMBIGUOUS"
 					}
-					result, submitErr := o.SubmitVerification(ctx, "w", goal, expected, selectedCase, selectedDefinition, []string{"android"}, budget, path, mock, refs, roots, execute, false, false, nil, nil)
+					result, submitErr := o.SubmitVerification(ctx, "w", goal, expected, selectedCase, selectedDefinition, []string{"android"}, budget, path, mock, refs, roots, execute, nil, false, nil, nil)
 					if result != nil || submitErr == nil || submitErr.Error() != want {
 						t.Fatal("conflicting frozen request was accepted", result, submitErr)
 					}
@@ -106,7 +106,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			var result map[string]any
 			if mode == "draft" {
 				gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
-				result, err = o.SubmitVerification(ctx, "w", "Generate and verify Search", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, false, false, nil, gateway)
+				result, err = o.SubmitVerification(ctx, "w", "Generate and verify Search", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, gateway)
 			} else {
 				version, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
 				if freezeErr != nil {
@@ -116,7 +116,7 @@ WHEN NEW.kind='run.queued' BEGIN
 				if mode == "definition" {
 					selectedCase, selectedDefinition = "", version.DefinitionHash
 				}
-				result, err = o.SubmitVerification(ctx, "w", "", nil, selectedCase, selectedDefinition, []string{"android"}, nil, "", nil, nil, nil, true, false, false, nil, nil)
+				result, err = o.SubmitVerification(ctx, "w", "", nil, selectedCase, selectedDefinition, []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
 			}
 			if err != nil || result["state"] != "running" {
 				t.Fatal(result, err)
@@ -129,7 +129,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			}
 			// No previously admitted request can acquire a second run, even if
 			// an internal caller reads the latest request instead of a stale copy.
-			_, err = o.startRun(ctx, "w", run.DefinitionHash, []string{"android"}, run.Kind, false, false, &runAdmission{request: request})
+			_, err = o.startRun(ctx, "w", run.DefinitionHash, []string{"android"}, run.Kind, false, nil, &runAdmission{request: request})
 			if err == nil || err.Error() != "VERIFICATION_RUN_ALREADY_ADMITTED" {
 				t.Fatal("one verification acquired a second run", err)
 			}
@@ -137,7 +137,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			if err != nil || len(rows) != 1 {
 				t.Fatal("duplicate admission persisted another run", len(rows), err)
 			}
-			root, priv := o.Store.Root, o.Privacy
+			root := o.Store.Root
 			if err = o.Store.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -146,11 +146,11 @@ WHEN NEW.kind='run.queued' BEGIN
 				t.Fatal(err)
 			}
 			defer reopened.Close()
-			ev, err := evidence.New(reopened, priv)
+			ev, err := evidence.New(reopened)
 			if err != nil {
 				t.Fatal(err)
 			}
-			reader := New(reopened, authority.New(reopened, ev, priv, nil), nil, ev, nil, nil, priv)
+			reader := New(reopened, authority.New(reopened, ev, nil), nil, ev, nil, nil)
 			status, err := reader.VerificationStatus(ctx, "w", verificationID)
 			if err != nil || status["runId"] != run.RunID || status["definitionHash"] != run.DefinitionHash || status["state"] != run.Lifecycle {
 				t.Fatal("reopen lost the verification/run association", status, err)
@@ -180,12 +180,12 @@ func TestVerificationAdmissionFailureRollsBackEveryRunFactAndNeverDispatches(t *
 				var err error
 				if draft {
 					gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
-					result, err = o.SubmitVerification(ctx, "w", "Generate and verify", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, false, false, nil, gateway)
+					result, err = o.SubmitVerification(ctx, "w", "Generate and verify", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, gateway)
 				} else {
 					if _, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID)); freezeErr != nil {
 						t.Fatal(freezeErr)
 					}
-					result, err = o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, false, false, nil, nil)
+					result, err = o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
 				}
 				var failure *VerificationError
 				if result != nil || !errors.As(err, &failure) || failure.State != "failed" || !strings.Contains(err.Error(), "injected") {
@@ -234,7 +234,7 @@ func TestVerificationAdmissionRejectsChangedDraftAndTransactionalRevisionRaces(t
 					t.Fatal(err)
 				}
 			}
-			_, err = o.startRun(ctx, "w", collected.definition.DefinitionHash, []string{"android"}, "draft", false, false, &runAdmission{request: request, draft: &collected})
+			_, err = o.startRun(ctx, "w", collected.definition.DefinitionHash, []string{"android"}, "draft", false, nil, &runAdmission{request: request, draft: &collected})
 			if mutation == "before-collection" {
 				if err == nil || err.Error() != "VERIFICATION_DRAFT_SNAPSHOT_CHANGED" {
 					t.Fatal("verification silently executed an edited draft", err)

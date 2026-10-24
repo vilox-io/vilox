@@ -10,7 +10,7 @@ import (
 type captureRequiredProvider struct{ *testdevice.Provider }
 
 func (p captureRequiredProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
-	if command.Operation == "background" && (command.Observation.ObsID == "" || command.Observation.InputStateHash == "") {
+	if command.Operation == "background" && (command.Observation.CaptureSeq == "" || command.Observation.Epoch != command.Epoch || command.Observation.ProviderInstance != command.ProviderInstance) {
 		return contracts.Receipt{}, &Error{Code: "NATIVE_CAPTURE_REQUIRED"}
 	}
 	return p.Provider.Input(ctx, d, command)

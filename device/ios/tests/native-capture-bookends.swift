@@ -29,6 +29,10 @@ for key in ["enabled", "visible", "focused", "checked", "sensitive"] {
 }
 requireCapture(mainRoot["hint"] == nil && mainRoot["role"] == nil && mainRoot["inputProtection"] == nil, "optional unavailable facts are not invented")
 requireCapture(beforeNodes[0]["childIndices"] as? [Int] == [1] && beforeNodes[0]["nodeId"] == nil, "projection does not mutate the raw materialized source")
+var readinessNode = rawNode("readiness", bounds: [0, 0, 10, 10])
+readinessNode["unavailableFields"] = ["clickable"]
+private let readinessProjection = try NativeCaptureTree.project([readinessNode], sequence: "9", app: "fixture.app", width: 80, height: 60, scaleX: 1, scaleY: 1)
+requireCapture(readinessProjection.tree[0]["clickable"] == nil && readinessProjection.tree[0]["unavailableFields"] as? [String] == ["clickable"], "candidate projection preserves unknown clickability without making it false")
 rejectCapture(.hierarchyInvalid) { _ = try NativeCaptureTree.project([rawNode("cycle", bounds: [0, 0, 1, 1], children: [0])], sequence: "7", app: "a", width: 80, height: 60, scaleX: 1, scaleY: 1) }
 rejectCapture(.hierarchyInvalid) { _ = try NativeCaptureTree.project([rawNode("orphan root", bounds: [0, 0, 1, 1]), rawNode("orphan", bounds: [0, 0, 1, 1])], sequence: "7", app: "a", width: 80, height: 60, scaleX: 1, scaleY: 1) }
 rejectCapture(.geometryInvalid) { _ = try NativeCaptureTree.project([rawNode("invalid", bounds: [.nan, 0, 1, 1])], sequence: "7", app: "a", width: 80, height: 60, scaleX: 1, scaleY: 1) }

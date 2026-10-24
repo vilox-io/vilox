@@ -3,7 +3,6 @@ package evidence
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"strconv"
@@ -31,55 +30,21 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 	var actualBytes int64
 	var driverBytes int64
 	for _, write := range job.writes {
-		item := contracts.EvidenceItem{EvidenceID: store.ID("ev"), WorkspaceID: job.workspace, Kind: write.Kind, Sensitive: write.Sensitive, Encrypted: write.Sensitive, Mask: write.Mask, CreatedAt: store.Now(), Availability: "available"}
-		days := limits.RedactedDays
-		if item.Sensitive {
-			days = limits.RawDays
-		}
-		item.ExpiresAt = time.Now().Add(time.Duration(days) * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+		item := contracts.EvidenceItem{EvidenceID: store.ID("ev"), WorkspaceID: job.workspace, Kind: write.Kind, CreatedAt: store.Now(), Availability: "available"}
+		item.ExpiresAt = time.Now().Add(time.Duration(limits.Days) * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
 		body := write.Body
-		if item.Sensitive {
-			key, err := job.owner.Privacy.WorkspaceKey(job.workspace)
-			if err != nil {
-				return err
-			}
-			body, err = privacy.Encrypt(key, body, []byte(job.workspace+":"+item.Kind))
-			if err != nil {
-				return err
-			}
-		} else if write.protocol {
-			body, err = redactProtocolEvidence(job.pc, item.Kind, body)
-			if err != nil {
-				return err
-			}
-		} else if item.Kind != "screenshot" && write.capture == nil && !write.flow {
-			body = job.pc.Redact(body)
-		}
 		item.Size = strconv.Itoa(len(body))
-		item.Hash = privacy.Hash(body)
-		item.ModelAllowed = item.Mask == "masked" && !item.Sensitive && item.Kind == "network_flow" && job.pc.ModelTextAllowed()
-		proof := policyProof{EvidenceID: item.EvidenceID, WorkspaceID: job.workspace, Fingerprint: job.pc.Fingerprint(), Hash: item.Hash, Kind: item.Kind, Source: "workspace-text", PageAllowed: item.ModelAllowed}
-		if write.flow {
-			proof.Source = "flow"
-		}
-		if write.protocol {
-			proof.Source = "protocol"
-		}
+		item.Hash = contentHash(body)
+		var proof *captureProof
 		if source := write.derivedCapture; source != nil {
-			proof.Source, proof.Platform, proof.AppContext, proof.CaptureSeq, proof.PageAllowed = "capture", source.Platform, source.AppContext, source.CaptureSeq, source.PageAllowed
-			proof.DerivedFrom, proof.SourceHash, proof.SourceBounds = source.DerivedFrom, source.SourceHash, source.SourceBounds
-			proof.Width, proof.Height = source.Width, source.Height
-			item.AppContext, item.CaptureSeq, item.ModelAllowed = source.AppContext, source.CaptureSeq, source.PageAllowed
+			value := *source
+			value.EvidenceID, value.WorkspaceID, value.Hash, value.Kind = item.EvidenceID, job.workspace, item.Hash, item.Kind
+			proof = &value
+			item.AppContext, item.CaptureSeq = source.AppContext, source.CaptureSeq
 		}
-		if write.capture != nil {
-			item.AppContext = write.capture.AppContext()
-			item.CaptureSeq = write.capture.CaptureSeq()
-			item.ModelAllowed = write.capture.ModelAllowed() && !item.Sensitive
-			proof.Source = "capture"
-			proof.Platform = write.capture.Platform()
-			proof.AppContext = item.AppContext
-			proof.CaptureSeq = item.CaptureSeq
-			proof.PageAllowed = item.ModelAllowed
+		if capture := write.capture; capture != nil {
+			item.AppContext, item.CaptureSeq = capture.AppContext, capture.CaptureSeq
+			proof = &captureProof{EvidenceID: item.EvidenceID, WorkspaceID: job.workspace, Hash: item.Hash, Kind: item.Kind, Platform: capture.Platform, AppContext: capture.AppContext, CaptureSeq: capture.CaptureSeq}
 		}
 		actualBytes += int64(len(write.Body)) + int64(len(body)) + (64 << 10)
 		driverBytes = max(driverBytes, int64(len(body)))
@@ -95,27 +60,51 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 	var extraDocs []store.Doc
 	var extraEvents []store.EventData
 	if job.build != nil {
-		extraDocs, extraEvents, err = job.build(items, job.pc)
+		extraDocs, extraEvents, err = job.build(items)
 		if err != nil {
 			return err
+		}
+	}
+	if job.initialFlow != nil {
+		if job.build != nil || len(job.prepared) > 1 {
+			return errors.New("NETWORK_INITIAL_STAGE_INVALID")
+		}
+		if len(job.prepared) == 1 {
+			if job.prepared[0].item.Kind != "network_exchange" {
+				return errors.New("NETWORK_INITIAL_STAGE_INVALID")
+			}
+			if len(job.prepared[0].item.EvidenceID) > 35 {
+				return errors.New("EVIDENCE_STAGE_METADATA_BUDGET")
+			}
+			job.initialFlow.Flow.ExchangeRef = job.prepared[0].item.EvidenceID
+		}
+		if err := contracts.Validate("Flow", job.initialFlow.Flow); err != nil {
+			return errors.Join(store.ErrConflict, err)
 		}
 	}
 	metadataBytes, err := stageMetadataBudget(extraDocs, extraEvents)
 	if err != nil {
 		return err
 	}
+	// The admitted typed payload is immutable. Its bound already includes the
+	// future evidence identity and maximum decision; actual object data and
+	// other stage metadata still participate in the original grow check.
+	metadataBytes += job.initialBytes
 	if err = p.grow(job, actualBytes+metadataBytes+driverBytes); err != nil {
 		return err
 	}
-	job.commit = store.EvidenceCommit{Guard: store.EvidenceGuard{Workspace: job.workspace, QuotaBytes: &limits.Quota}}
+	job.commit = store.EvidenceCommit{InitialFlow: job.initialFlow, Guard: store.EvidenceGuard{Workspace: job.workspace, QuotaBytes: &limits.Quota}}
 	job.commit.Docs = append(job.commit.Docs, store.Doc{Kind: "workspace", ID: job.workspace, Workspace: job.workspace, Expected: &job.revision, ReadOnly: true})
 	for _, value := range job.prepared {
 		job.commit.Objects = append(job.commit.Objects, store.EvidenceObject{Hash: value.item.Hash, Data: value.data})
-		job.commit.Docs = append(job.commit.Docs, store.Doc{Kind: "evidence", ID: value.item.EvidenceID, Workspace: job.workspace, Value: value.item, CreateOnly: true}, store.Doc{Kind: "evidence_policy", ID: value.item.EvidenceID, Workspace: job.workspace, Value: value.proof, CreateOnly: true})
+		job.commit.Docs = append(job.commit.Docs, store.Doc{Kind: "evidence", ID: value.item.EvidenceID, Workspace: job.workspace, Value: value.item, CreateOnly: true})
+		if value.proof != nil {
+			job.commit.Docs = append(job.commit.Docs, store.Doc{Kind: "evidence_capture", ID: value.item.EvidenceID, Workspace: job.workspace, Value: value.proof, CreateOnly: true})
+		}
 		job.commit.Events = append(job.commit.Events, store.EventData{Workspace: job.workspace, Kind: "evidence.updated", Subject: value.item.EvidenceID})
 	}
 	for _, doc := range extraDocs {
-		if doc.Workspace != job.workspace || doc.Kind == "evidence" || doc.Kind == "evidence_policy" || doc.Kind == "workspace" {
+		if doc.Workspace != job.workspace || doc.Kind == "evidence" || doc.Kind == "evidence_capture" || doc.Kind == "workspace" {
 			return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
 		}
 	}
@@ -237,14 +226,6 @@ func (p *publisher) commitJobs(jobs []*publicationJob) {
 			job.err = job.ctx.Err()
 		}
 		if job.err == nil {
-			current, revision, err := job.owner.preparePrivacy(context.Background(), job.workspace)
-			if err != nil {
-				job.err = err
-			} else if revision != job.revision || current.Fingerprint() != job.pc.Fingerprint() {
-				job.err = errors.New("CAPTURE_PRIVACY_POLICY_CHANGED")
-			}
-		}
-		if job.err == nil {
 			indices = append(indices, index)
 			commits = append(commits, job.commit)
 		}
@@ -258,7 +239,7 @@ func (p *publisher) commitJobs(jobs []*publicationJob) {
 			}
 		} else {
 			for i, index := range indices {
-				jobs[index].err = results[i]
+				jobs[index].err, jobs[index].resultFlow = results[i].Err, results[i].Flow
 			}
 		}
 	}

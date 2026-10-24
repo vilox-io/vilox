@@ -110,6 +110,10 @@ func (p *PlatformProvider) Observe(c context.Context, d contracts.Device) (RawOb
 	return p.Registry.Observe(c, d)
 }
 
+func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	return p.Registry.ObserveCandidate(c, d)
+}
+
 var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
 
 func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
@@ -161,8 +165,8 @@ func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string
 	return boot, nil
 }
 
-func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, binding map[string]any) (contracts.Device, error) {
-	endpoint, _ := binding["endpoint"].(string)
+func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, preparation contracts.PreparationRecord) (contracts.Device, error) {
+	endpoint, _ := preparation.BindingProof["endpoint"].(string)
 	if endpoint == "" {
 		return d, errors.New("NATIVE_BINDING_RECORD_REQUIRED")
 	}

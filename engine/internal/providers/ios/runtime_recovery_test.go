@@ -111,7 +111,7 @@ func TestRuntimeRecoveryInspectorRejectsRebindingAndReadRaces(t *testing.T) {
 					}
 				}
 			case "scheduled":
-				f.runner = "- 0 UIKitApplication:dev.vilox.mobile.xctrunner[queued]\n"
+				f.runner = "- 0 UIKitApplication:dev.vilox.automation.xctrunner[queued]\n"
 			case "shutdown-race":
 				f.state = "Shutdown"
 				delete(f.births, f.pid)
@@ -166,7 +166,7 @@ func TestRuntimeRecoveryShutdownRequiresExactOwnerAndBootDoesNotRetry(t *testing
 		t.Fatal("unknown boot followed by another command", f.commands)
 	}
 	f = newRuntimeReaderFixture()
-	f.runner = "77 0 UIKitApplication:dev.vilox.mobile.xctrunner[owned]\n"
+	f.runner = "77 0 UIKitApplication:dev.vilox.automation.xctrunner[owned]\n"
 	if e := p.shutdownRecoveryRuntime(context.Background(), simDevice(), old, f.reader()); e == nil {
 		t.Fatal("live producer shutdown admitted")
 	}

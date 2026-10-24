@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"encoding/binary"
@@ -91,7 +91,7 @@ func TestOpenHTTPStreamsCommitPayloadBeforeOriginEnds(t *testing.T) {
 			}
 			chunk := page.Chunks[0]
 			raw, item, err := evidenceRead(t, n.Evidence, context.Background(), chunk.EvidenceID, "w", "reader", true)
-			if err != nil || !bytes.Equal(raw, first) || !item.Encrypted || chunk.Hash != privacy.Hash(raw) || chunk.Size != fmt.Sprint(len(raw)) {
+			if err != nil || !bytes.Equal(raw, first) || chunk.Hash != digest.Hash(raw) || chunk.Size != fmt.Sprint(len(raw)) {
 				t.Fatal(chunk, item, raw, err)
 			}
 			if _, err = n.StreamPage(context.Background(), "other", flows[0].FlowID, "", "", 10); err == nil {
@@ -284,24 +284,19 @@ func TestNetworkStreamChunkQuotaIsExplicitAndReleasesBuffers(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
-func persistentStreamPrivacy() *privacy.Privacy {
-	keys := privacy.NewMemoryKeys()
-	keys.Set("workspace/w", bytes.Repeat([]byte{23}, 32))
-	return privacy.New(keys)
-}
+
 func TestNetworkCommittedStreamSurvivesProcessExit(t *testing.T) {
 	if root := os.Getenv("VILOX_NETWORK_STREAM_CHILD"); root != "" {
 		db, err := store.Open(root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := persistentStreamPrivacy()
-		ev, err := evidence.New(db, p)
+		ev, err := evidence.New(db)
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := New(db, ev, p)
-		if err = db.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+		n := New(db, ev)
+		if err = db.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -366,12 +361,11 @@ func TestNetworkCommittedStreamSurvivesProcessExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	p := persistentStreamPrivacy()
-	ev, err := evidence.New(db, p)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := New(db, ev, p)
+	n := New(db, ev)
 	defer n.Close()
 	if err = n.Recover(context.Background()); err != nil {
 		t.Fatal(err)
@@ -408,7 +402,7 @@ func TestNetworkStreamOwnerAndPolicyFailuresStayExplicit(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				workspace.Privacy["rawRetentionDays"] = 0
+				workspace.Evidence["retentionDays"] = 0
 				if err = n.DB.Batch(context.Background(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: workspace, Expected: &revision}}, "test.policy_changed", "w", nil); err != nil {
 					t.Fatal(err)
 				}
@@ -432,42 +426,15 @@ func TestNetworkStreamOwnerAndPolicyFailuresStayExplicit(t *testing.T) {
 	}
 }
 
-type pausedStreamKeys struct {
-	privacy.KeyStore
-	mu               sync.Mutex
-	reads            int
-	entered, release chan struct{}
-}
-
-func (k *pausedStreamKeys) Get(name string) ([]byte, error) {
-	k.mu.Lock()
-	k.reads++
-	pause := k.reads == 2
-	k.mu.Unlock()
-	if pause {
-		close(k.entered)
-		<-k.release
-	}
-	return k.KeyStore.Get(name)
-}
 func TestNetworkStreamBoundedQueueAndCloseWaitForAcceptedPublication(t *testing.T) {
 	n := setupNet(t)
 	capture := testFrameCapture(t, n, "drain-flow")
 	defer capture.close()
-	keys := &pausedStreamKeys{KeyStore: n.Evidence.Privacy.Keys, entered: make(chan struct{}), release: make(chan struct{})}
-	n.Evidence.Privacy.Keys = keys
-	var once sync.Once
-	release := func() { once.Do(func() { close(keys.release) }) }
+	release := pauseEvidencePreparation(t, n)
 	defer release()
 	producer := capture.stream.body("response")
 	producer(bytes.Repeat([]byte("a"), contracts.NetworkStreamChunkBytes))
-	// The first Get builds the publication context. Encryption's second Get
-	// happens in the existing publisher after admission, before its receipt.
-	select {
-	case <-keys.entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("publication did not reach admitted encryption")
-	}
+	awaitCaptureBatch(t, capture.stream)
 	for i := 0; i < contracts.NetworkStreamPendingBatches+4; i++ {
 		producer(bytes.Repeat([]byte("b"), contracts.NetworkStreamChunkBytes))
 	}
@@ -508,21 +475,10 @@ func TestNetworkStreamBoundedQueueAndCloseWaitForAcceptedPublication(t *testing.
 	}
 }
 
-func TestNetworkStreamProvenBindingStateConflictRechecksOwnerAndCommitsOnce(t *testing.T) {
+func TestNetworkStreamBindingStateTransitionKeepsOwnerAndCommitsOnce(t *testing.T) {
 	n := setupNet(t)
 	capture := testFrameCapture(t, n, "conflict-flow")
 	defer capture.close()
-	keys := &pausedStreamKeys{KeyStore: n.Evidence.Privacy.Keys, entered: make(chan struct{}), release: make(chan struct{})}
-	n.Evidence.Privacy.Keys = keys
-	var once sync.Once
-	release := func() { once.Do(func() { close(keys.release) }) }
-	defer release()
-	capture.stream.body("response")(bytes.Repeat([]byte("x"), contracts.NetworkStreamChunkBytes))
-	select {
-	case <-keys.entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("publication never admitted")
-	}
 	var binding contracts.Binding
 	revision, err := n.DB.GetInWorkspace(context.Background(), "binding", capture.stream.identity.BindingID, "w", &binding)
 	if err != nil {
@@ -532,7 +488,7 @@ func TestNetworkStreamProvenBindingStateConflictRechecksOwnerAndCommitsOnce(t *t
 	if err = n.DB.Batch(context.Background(), []store.Doc{{Kind: "binding", ID: binding.BindingID, Workspace: "w", Expected: &revision, Value: binding}}, "test.draining", binding.BindingID, nil); err != nil {
 		t.Fatal(err)
 	}
-	release()
+	capture.stream.body("response")(bytes.Repeat([]byte("x"), contracts.NetworkStreamChunkBytes))
 	if err = capture.stream.close(); err != nil {
 		t.Fatal("same immutable owner state transition lost payload", err)
 	}

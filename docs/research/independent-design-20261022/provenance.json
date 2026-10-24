@@ -1,0 +1,236 @@
+{
+  "dateUtc": "2026-10-22T09:02:45.194019+00:00",
+  "kind": "design-research-and-adversarial-comparison",
+  "repoBase": {
+    "branch": "main",
+    "head": "865edb7868df7c0dbb2a5597dada148e4cc8b23b",
+    "preexistingTargetDocsSHA256": {
+      "docs/FINAL-VILOX-ARCHITECTURE.md": "217d79cc51f3f32f09ba95976100d95e42cd151912c48c41e88ea7fa4d607157",
+      "docs/PRODUCT-AND-IMPLEMENTATION.md": "5cdab1b0b02862f182b0d6d8f8cc09b02aa684365b43e50caede09beb529ebe3",
+      "docs/EXECUTION-CONTRACTS.md": "0effb7ad829474fb5a3f43f0066a8d35ede2c7ee0b34d1df16188d635002d86c",
+      "docs/CAPABILITY-MAPPING.md": "2a064a8c12c88957dfc243c6527ed681c1d67e545df49bbcfba0784ab42efe01",
+      "docs/research/ARCHITECTURE-REVIEW-20261022.md": "259f9cd901f40675ef432b651b218c5d2c2454892e4d6b0d3a1d2e416d896fd0",
+      "docs/research/ARCHITECTURE-REVIEW-20261022.sources.json": "c887187b71fdc20a394cf305bda77f48cf9c02dd56174d46b5c7a28b51bbc355"
+    }
+  },
+  "independence": {
+    "phase1": "Fresh no-session process; parent-selected requirements/history and address seeds; no parent architecture/reports supplied. Context framing and prior model knowledge remain possible influences.",
+    "phase2": "Fresh read-only comparison against actual phase1 and parent docs, selected verbatim user quotes and targeted current source. No parent findings supplied.",
+    "phase3": "Fresh read-only correction round with explicit parent counterexamples and two additional verbatim user quotes. Not a blind review.",
+    "parentBeforePhase2Note": {
+      "path": ".checks/architecture-dialog-20261022/independent-parent-before-phase2.md",
+      "sha256": "4c9e05c25c52abb0cb55a2e82b3d08cdfdaeae3f891ff2770fc8763dfaec76de"
+    },
+    "intervention": "One stalled phase1 read-only Git query was stopped by parent after exact process ownership check; no design feedback then. One phase3 task supplied an incorrect orchestrator path; Opus located the actual authority/providers files."
+  },
+  "inputs": {
+    "AGENTS.md": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/AGENTS.md",
+      "sha256": "c65d0d59b85851c5d34aec38f08bc6e0133ef51a4e93ed751365094e3c523d85"
+    },
+    "BACKGROUND.md": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/BACKGROUND.md",
+      "sha256": "815b044c3c7dd424b600f3865f68c2597e292a3e94918896fce82dc2ef0c18e3"
+    },
+    "PROJECT-SEEDS.json": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/PROJECT-SEEDS.json",
+      "sha256": "98a28b85a8e22ecb283175ddd80bf4c65a8148420f3d8138db8eaf2ecf80d2e7"
+    },
+    "TASK.md": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/TASK.md",
+      "sha256": "e01e36fee121a983f47ff9415ac8066db81ad70a960d7eff35680575f296eb91"
+    },
+    "PHASE2-TASK.md": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/PHASE2-TASK.md",
+      "sha256": "9e1273bea0b9a8703eb081a362e6e1af0d30653d07f9a6651d54fc913192dcf9"
+    },
+    "PHASE3-TASK.md": {
+      "originalPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/PHASE3-TASK.md",
+      "sha256": "9e9a828d274f251d2ad72bf77797057d68a75ce8c27937f0ce9a5915e9db8fc8"
+    }
+  },
+  "runs": [
+    {
+      "phase": "phase1",
+      "role": "implementer",
+      "alias": "opus-5.5-xhigh",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "thinking": "xhigh",
+      "verifiedOutboundEffortPayloadCount": 22,
+      "processExitCode": 0,
+      "toolErrors": 1,
+      "durationSeconds": 962.63,
+      "toolCallCount": 23,
+      "toolsActuallyInvoked": [
+        "bash",
+        "read",
+        "write"
+      ],
+      "nativeMcp": false,
+      "workerStatus": "completed_pending_review",
+      "parentDecision": "changes_requested",
+      "runArtifactPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/phase1-run"
+    },
+    {
+      "phase": "phase2",
+      "role": "planner",
+      "alias": "opus-5.5-xhigh",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "thinking": "xhigh",
+      "verifiedOutboundEffortPayloadCount": 11,
+      "processExitCode": 0,
+      "toolErrors": 0,
+      "durationSeconds": 356.28,
+      "toolCallCount": 26,
+      "toolsActuallyInvoked": [
+        "find",
+        "grep",
+        "ls",
+        "read"
+      ],
+      "nativeMcp": false,
+      "workerStatus": "completed_pending_review",
+      "parentDecision": "changes_requested",
+      "runArtifactPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/phase2-run"
+    },
+    {
+      "phase": "phase3",
+      "role": "planner",
+      "alias": "opus-5.5-xhigh",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "thinking": "xhigh",
+      "verifiedOutboundEffortPayloadCount": 13,
+      "processExitCode": 0,
+      "toolErrors": 1,
+      "durationSeconds": 194.83,
+      "toolCallCount": 23,
+      "toolsActuallyInvoked": [
+        "find",
+        "grep",
+        "ls",
+        "read"
+      ],
+      "nativeMcp": false,
+      "workerStatus": "completed_pending_review",
+      "parentDecision": "changes_requested",
+      "runArtifactPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/.checks/vilox-independent-opus-20261022/phase3-run"
+    }
+  ],
+  "sourceCoverage": {
+    "seedCount": 124,
+    "pinnedPublicRepos": 17,
+    "allPinnedHeadsChecked": true,
+    "limit": "Pinned HEADs and targeted source slices are not complete repository or market audits. Most seed projects, internal projects and full upstream caller chains were not read. The original roughly-12-implementation-repos coverage estimate is not independently established.",
+    "checkouts": [
+      {
+        "directory": "Genymobile_scrcpy",
+        "url": "https://github.com/Genymobile/scrcpy",
+        "head": "a60891aea193d92e7e5c3942700eca63f9d19a5f"
+      },
+      {
+        "directory": "appium_WebDriverAgent",
+        "url": "https://github.com/appium/WebDriverAgent",
+        "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434"
+      },
+      {
+        "directory": "callstack_agent-device",
+        "url": "https://github.com/callstack/agent-device",
+        "head": "e3ed027a1d8b59435992d951aa18d8d5bf1f87fb"
+      },
+      {
+        "directory": "codematrixer_hmdriver2",
+        "url": "https://github.com/codematrixer/hmdriver2",
+        "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8"
+      },
+      {
+        "directory": "danielpaulus_go-ios",
+        "url": "https://github.com/danielpaulus/go-ios",
+        "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264"
+      },
+      {
+        "directory": "facebook_idb",
+        "url": "https://github.com/facebook/idb",
+        "head": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321"
+      },
+      {
+        "directory": "httptoolkit_mockttp",
+        "url": "https://github.com/httptoolkit/mockttp",
+        "head": "7a5a46c0e35e21958e70e14f52c4717b35f365e3"
+      },
+      {
+        "directory": "lqqyt2423_go-mitmproxy",
+        "url": "https://github.com/lqqyt2423/go-mitmproxy",
+        "head": "6efdf1b0d17258e5f437e04632676e16d4adaf84"
+      },
+      {
+        "directory": "microsoft_playwright",
+        "url": "https://github.com/microsoft/playwright",
+        "head": "ca7ca36145b84183cf423c2a099bd7e9cd8b1cb3"
+      },
+      {
+        "directory": "mitmproxy_mitmproxy",
+        "url": "https://github.com/mitmproxy/mitmproxy",
+        "head": "f6c166c1e69638f55090bd59da27714c47edba1b"
+      },
+      {
+        "directory": "mobile-dev-inc_maestro",
+        "url": "https://github.com/mobile-dev-inc/maestro",
+        "head": "028c18b9ce7441c117f161da4dfe8007e46fa61d"
+      },
+      {
+        "directory": "mobile-next_mobile-mcp",
+        "url": "https://github.com/mobile-next/mobile-mcp",
+        "head": "c659f8ee34873a832adea7daca9c69172d887e70"
+      },
+      {
+        "directory": "mobile-next_mobilecli",
+        "url": "https://github.com/mobile-next/mobilecli",
+        "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c"
+      },
+      {
+        "directory": "modelcontextprotocol_modelcontextprotocol",
+        "url": "https://github.com/modelcontextprotocol/modelcontextprotocol",
+        "head": "80041ab0a139a8f4fb3adbc99f7ae9113ea59671"
+      },
+      {
+        "directory": "openatx_uiautomator2",
+        "url": "https://github.com/openatx/uiautomator2",
+        "head": "bad641e7a8614836833f11ee9a4e07fec1c151c3"
+      },
+      {
+        "directory": "openharmony_testfwk_arkxtest",
+        "url": "https://github.com/openharmony/testfwk_arkxtest",
+        "head": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1"
+      },
+      {
+        "directory": "web-infra-dev_midscene",
+        "url": "https://github.com/web-infra-dev/midscene",
+        "head": "72020c10e291e3c727943c9849d86a2a7b615131"
+      }
+    ]
+  },
+  "parentDecision": "changes_requested for all three reports; retain as challenger research, not approved replacement architecture",
+  "notPerformed": [
+    "product implementation",
+    "build or upstream code execution",
+    "device or simulator runtime acceptance",
+    "performance benchmark",
+    "real Vilox AI-model acceptance",
+    "credential/account/service changes",
+    "commit or push"
+  ],
+  "archiveFilesSHA256": {
+    "research-evidence.json": "ddf023dda7e7b5a1ad752bbda559103a5a3f5d1a6e0180b643c29861547edeb0",
+    "independent-design.md": "c086e10501cdfdacb6d30d2aadcdbfd9facc1a6e023206d602194ae3170e69d6",
+    "phase2-comparison.md": "bcef7ec4ad25420544525e274617f179e39982fee5f4fc08e2833d75c91839e1",
+    "alternatives-and-open-questions.md": "5bd0e936eaf3a9458e96c9e5adf3ffb8900f39b4e2f8603b4009f34372fc9b80",
+    "README.md": "4ecb3952b0a6f81e45e4251d34d911739b42dbe034a3daec57f08ebf0c36e9d7",
+    "parent-source-checks.json": "6d6606f149fa9f72edfb03a8e96c721fa8ad9a079cc63ff58012ececd977f62b",
+    "PROJECT-SEEDS.json": "98a28b85a8e22ecb283175ddd80bf4c65a8148420f3d8138db8eaf2ecf80d2e7",
+    "BACKGROUND.md": "815b044c3c7dd424b600f3865f68c2597e292a3e94918896fce82dc2ef0c18e3",
+    "phase3-clarification.md": "8a094e91a8201300b5f3929d6743ba4198fd685e159cd19e91b2fe52b6baeab2"
+  }
+}

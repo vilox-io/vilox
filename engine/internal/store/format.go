@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-const StateFormat = "vilox-sqlite-evidence-v1"
+const StateFormat = "vilox-original-evidence-v1"
 
 var ErrUnsupportedStateFormat = errors.New("UNSUPPORTED_STATE_FORMAT")
 

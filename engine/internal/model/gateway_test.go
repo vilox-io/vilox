@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"math"
@@ -30,13 +29,12 @@ func setupModel(t *testing.T) (*Gateway, string) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
-	p := privacy.New(privacy.NewMemoryKeys())
-	ev, e := evidence.New(db, p)
+	ev, e := evidence.New(db)
 	if e != nil {
 		t.Fatal(e)
 	}
-	g := New(db, p, ev)
-	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
+	g := New(db, ev)
+	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{"modelEgress": "masked-only"}, Evidence: map[string]any{}}
 	if e = db.Put(context.Background(), "workspace", "w", "w", w); e != nil {
 		t.Fatal(e)
 	}
@@ -70,7 +68,7 @@ func TestModelInvalidOutputRetriesOnlyFormatAndFailsClosed(t *testing.T) {
 func TestModelEgressRefusesUnreliableRawAndForbiddenEvidence(t *testing.T) {
 	g, w := setupModel(t)
 	ctx := context.Background()
-	raw, e := g.Evidence.Put(ctx, w, "tree", []byte(`{"secret":"raw"}`), true, "mask_unreliable")
+	raw, e := g.Evidence.Put(ctx, w, "tree", []byte(`{"secret":"raw"}`))
 	if e != nil {
 		t.Fatal(e)
 	}

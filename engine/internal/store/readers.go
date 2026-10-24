@@ -14,7 +14,7 @@ func verifyWriterSettings(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != "wal" {
 		return errors.New("SQLITE_WAL_REQUIRED")
 	}
-	for pragma, wanted := range map[string]int{"synchronous": 2, "fullfsync": 1, "foreign_keys": 1, "secure_delete": 1} {
+	for pragma, wanted := range map[string]int{"synchronous": 2, "fullfsync": 1, "foreign_keys": 1, "secure_delete": 0} {
 		var actual int
 		if err := db.QueryRow("PRAGMA " + pragma).Scan(&actual); err != nil || actual != wanted {
 			return errors.New("SQLITE_DURABILITY_SETTING_UNAVAILABLE:" + pragma)

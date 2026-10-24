@@ -13,14 +13,20 @@ import (
 )
 
 func TestEventStreamRechecksLiveMCPPolicyAndRejectsBootstrap(t *testing.T) {
+	for _, kind := range []string{"mcp", "program"} {
+		t.Run(kind, func(t *testing.T) { testEventStreamPolicy(t, kind) })
+	}
+}
+
+func testEventStreamPolicy(t *testing.T, kind string) {
 	s, _ := testAPI(t)
 	ctx := context.Background()
 	var err error
-	s.Evidence, err = evidence.New(s.Store, s.Privacy)
+	s.Evidence, err = evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{"mcp": map[string]any{"view": true}}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{kind: map[string]any{"view": true}}, Evidence: map[string]any{}}
 	if err = s.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +36,13 @@ func TestEventStreamRechecksLiveMCPPolicyAndRejectsBootstrap(t *testing.T) {
 	}
 	principal, _ := s.Auth.Authenticate(ctx, "Bearer "+bootstrap)
 	credential, err := s.Auth.DelegateMCP(ctx, principal, "w")
+	if kind == "program" {
+		parent, parentErr := s.Auth.Operator(ctx)
+		if parentErr != nil {
+			t.Fatal(parentErr)
+		}
+		credential, err = s.Auth.DelegateProgram(ctx, parent, "w", nil)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +77,7 @@ func TestEventStreamRechecksLiveMCPPolicyAndRejectsBootstrap(t *testing.T) {
 			break
 		}
 	}
-	w.Policy["mcp"] = map[string]any{"view": false}
+	w.Policy[kind] = map[string]any{"view": false}
 	if err = s.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}

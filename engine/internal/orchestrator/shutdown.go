@@ -2,7 +2,9 @@ package orchestrator
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
 	"sync"
 )
@@ -77,9 +79,9 @@ func (o *Orchestrator) StopAdmission() {
 	}
 }
 
-// Close cancels admitted owners through the existing cancellation path, then
-// waits for their execution, accepted handlers, closure receipts and reports.
-// A caller timeout leaves the inventory and unknown inputs intact for recovery.
+// Cancellation belongs to the shutdown owner, not the first caller's wait.
+// Every Close observes current completion facts; a caller timeout or a failed
+// observation is never cached as the shutdown's terminal result.
 func (o *Orchestrator) Close(ctx context.Context) error {
 	o.StopAdmission()
 	o.shutdownOnce.Do(func() {
@@ -88,10 +90,11 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 		// Capture at the gate transition, before cancellation can finish and
 		// unregister a queued run. Otherwise its failed seal could be lost.
 		runs := o.closingRuns
-		drained := o.drained
 		o.runMu.Unlock()
 		go func() {
 			defer close(o.shutdownDone)
+			owner, cancel := context.WithTimeout(context.Background(), ShutdownTimeout)
+			defer cancel()
 			var group sync.WaitGroup
 			var mu sync.Mutex
 			var result error
@@ -99,7 +102,7 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 				group.Add(1)
 				go func(id string, run managedRun) {
 					defer group.Done()
-					_, err := o.Cancel(ctx, run.workspace, id)
+					_, err := o.Cancel(owner, run.workspace, id)
 					// An admission canceled before publication has no persisted run.
 					if errors.Is(err, store.ErrNotFound) {
 						return
@@ -110,34 +113,71 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 				}(id, run)
 			}
 			group.Wait()
-			select {
-			case <-drained:
-				for id, run := range runs {
-					current, err := o.Status(ctx, run.workspace, id)
-					if errors.Is(err, store.ErrNotFound) {
-						continue
-					}
-					if err != nil || current.SealedAt == "" {
-						result = errors.Join(result, ErrShutdownUnresolved, errors.New("RUN_SHUTDOWN_UNSEALED"), err)
-						continue
-					}
-					for _, resource := range current.Cleanup {
-						if resource.Critical && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
-							result = errors.Join(result, ErrShutdownUnresolved, errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED"))
-							break
-						}
-					}
-				}
-				o.shutdownErr = result
-			case <-ctx.Done():
-				o.shutdownErr = errors.Join(ErrShutdownUnresolved, ctx.Err(), result)
-			}
+			o.shutdownErr = result
 		}()
 	})
 	select {
 	case <-o.shutdownDone:
-		return o.shutdownErr
 	case <-ctx.Done():
 		return errors.Join(ErrShutdownUnresolved, ctx.Err())
 	}
+	o.runMu.Lock()
+	runs, drained := o.closingRuns, o.drained
+	o.runMu.Unlock()
+	select {
+	case <-drained:
+	case <-ctx.Done():
+		return errors.Join(ErrShutdownUnresolved, ctx.Err(), o.shutdownErr)
+	}
+	var result error
+	for id, run := range runs {
+		current, err := o.Status(ctx, run.workspace, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil || current.SealedAt == "" {
+			result = errors.Join(result, errors.New("RUN_SHUTDOWN_UNSEALED"), err)
+			continue
+		}
+		result = errors.Join(result, o.checkShutdownResources(ctx, current))
+	}
+	if result != nil {
+		return errors.Join(ErrShutdownUnresolved, result, o.shutdownErr)
+	}
+	// A cancellation error is diagnostic until current closure facts establish
+	// completion. Returning it forever would discard later exact-owner recovery.
+	return nil
+}
+
+func shutdownResourceClosed(resource contracts.ResourceClosure) bool {
+	return resource.Status == "closed" || resource.Status == "superseded" && resource.ProofRef != ""
+}
+
+func (o *Orchestrator) checkShutdownResources(ctx context.Context, run contracts.Run) error {
+	owners := append([]string{run.RunID}, run.AttemptIDs...)
+	rows, err := o.Store.ListOwned(ctx, "closure", run.WorkspaceID, owners...)
+	if err != nil {
+		return err
+	}
+	live := make(map[string]contracts.ResourceClosure, len(rows))
+	for _, raw := range rows {
+		var resource contracts.ResourceClosure
+		if err := json.Unmarshal(raw, &resource); err != nil {
+			return err
+		}
+		live[resource.ResourceID] = resource
+		if resource.Critical && !shutdownResourceClosed(resource) {
+			return errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED")
+		}
+	}
+	for _, historical := range run.Cleanup {
+		if !historical.Critical || shutdownResourceClosed(historical) {
+			continue
+		}
+		current, ok := live[historical.ResourceID]
+		if !ok || current.Kind != historical.Kind || current.OwnerID != historical.OwnerID || current.OwnerScope != historical.OwnerScope || current.DeviceID != historical.DeviceID || !current.Critical || current.ProofRef == "" || !shutdownResourceClosed(current) {
+			return errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED")
+		}
+	}
+	return nil
 }

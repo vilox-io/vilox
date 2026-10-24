@@ -15,6 +15,11 @@ type NativeRequest<Request = AttemptOperationRequest> = Request extends {
   params: infer Params extends { inputId: string };
 } ? { operation: Operation; params: Omit<Params, "inputId"> } : never;
 
+/** Compound identity is minted once by the author; Engine owns every actual
+ * child input, bounded wait and collection step under that operation. */
+export type NativeOperationArgs = OperationArgs<Extract<AttemptOperationRequest,
+  { operation: "native.action" | "native.scroll" | "native.collect" }>>;
+
 /** Native input identity is minted once by the lifecycle owner, never by callers. */
 export type NativeInputArgs = OperationArgs<NativeRequest>;
 export type NativeInputCall = (...args: NativeInputArgs) => Promise<unknown>;

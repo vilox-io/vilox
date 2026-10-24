@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"encoding/json"
@@ -72,33 +71,6 @@ func boundedNetworkRows[T any](flows []T, rows []store.NetworkRow, more bool) ([
 	return flows, rows, more, nil
 }
 
-func redactFlowSummaries(pc *privacy.Context, flows []contracts.NetworkFlowSummary) ([]contracts.NetworkFlowSummary, error) {
-	raw, err := json.Marshal(pc.RedactValue(flows))
-	if err != nil {
-		return nil, err
-	}
-	result := []contracts.NetworkFlowSummary{}
-	err = json.Unmarshal(raw, &result)
-	if err != nil {
-		return nil, err
-	}
-	for index := range result {
-		value := &result[index]
-		for _, preview := range []struct {
-			text      *string
-			truncated *bool
-			limit     int
-		}{{&value.URLPreview, &value.URLTruncated, 2048}, {&value.MethodPreview, &value.MethodTruncated, 128}, {&value.RuleIDPreview, &value.RuleIDTruncated, 200}} {
-			chars := []rune(*preview.text)
-			if len(chars) > preview.limit {
-				*preview.text = string(chars[:preview.limit])
-				*preview.truncated = true
-			}
-		}
-	}
-	return result, nil
-}
-
 func (n *Netplane) FlowPage(ctx context.Context, workspace, sessionID, bindingID, cursor string, limit int) (contracts.NetworkFlowPage, error) {
 	result := contracts.NetworkFlowPage{Flows: []contracts.NetworkFlowSummary{}}
 	var session Session
@@ -137,14 +109,6 @@ func (n *Netplane) FlowPage(ctx context.Context, workspace, sessionID, bindingID
 			return result, errors.New("NETWORK_FLOW_LINEAGE_INVALID")
 		}
 		result.Flows = append(result.Flows, flow)
-	}
-	pc, err := n.Evidence.PrivacyContext(ctx, workspace)
-	if err != nil {
-		return result, err
-	}
-	result.Flows, err = redactFlowSummaries(pc, result.Flows)
-	if err != nil {
-		return result, err
 	}
 	result.Flows, rows, more, err = boundedNetworkRows(result.Flows, rows, more)
 	if err != nil {
@@ -233,14 +197,6 @@ func (n *Netplane) SnapshotFlowPage(ctx context.Context, workspace, snapshotID, 
 		}
 		result.Flows = append(result.Flows, flow)
 	}
-	pc, err := n.Evidence.PrivacyContext(ctx, workspace)
-	if err != nil {
-		return result, err
-	}
-	result.Flows, err = redactFlowSummaries(pc, result.Flows)
-	if err != nil {
-		return result, err
-	}
 	result.Flows, rows, more, err = boundedNetworkRows(result.Flows, rows, more)
 	if err != nil {
 		return result, err
@@ -301,17 +257,6 @@ func (n *Netplane) StreamPage(ctx context.Context, workspace, flowID, snapshotID
 			return result, err
 		}
 	}
-	pc, err := n.Evidence.PrivacyContext(ctx, workspace)
-	if err != nil {
-		return result, err
-	}
-	encoded, err := json.Marshal(pc.RedactValue(result.Chunks))
-	if err != nil {
-		return result, err
-	}
-	if err = json.Unmarshal(encoded, &result.Chunks); err != nil {
-		return result, err
-	}
 	result.Chunks, rows, more, err = boundedNetworkRows(result.Chunks, rows, more)
 	if err != nil {
 		return result, err
@@ -359,7 +304,7 @@ func (n *Netplane) FlowRead(ctx context.Context, workspace, flowID, snapshotID, 
 	c := flowReadCursor{Workspace: workspace, FlowID: flowID, SnapshotID: snapshotID}
 	var data []byte
 	if cursor != "" {
-		if n.parseFlowCursor(cursor, &c) != nil || c.Workspace != workspace || c.FlowID != flowID || c.SnapshotID != snapshotID || c.Revision < 1 || c.Offset < 1 || c.Total < 1 || c.Total > contracts.MaxNetworkMetadataBytes || c.Offset >= c.Total || c.SessionID == "" || c.BindingID == "" || c.DeviceID == "" || c.Generation == "" {
+		if n.parseFlowCursor(cursor, &c) != nil || c.Workspace != workspace || c.FlowID != flowID || c.SnapshotID != snapshotID || c.Revision < 1 || c.Offset < 1 || c.Total < 1 || c.Total > contracts.MaxNetworkMetadataBytes || c.Offset >= c.Total || c.SessionID == "" || c.BindingID == "" || c.Generation == "" {
 			return result, errors.New("NETWORK_FLOW_CURSOR_INVALID")
 		}
 		var err error

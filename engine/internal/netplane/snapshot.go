@@ -3,9 +3,7 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 	"time"
 )
@@ -14,63 +12,50 @@ import (
 // sealed: its handler and capture producers have finished before the flow set
 // is frozen. Neither state claims device proxy/CA trust or complete raw bytes.
 type Snapshot struct {
-	SnapshotID  string           `json:"snapshotId"`
-	WorkspaceID string           `json:"workspaceId"`
-	SessionID   string           `json:"sessionId"`
-	DeviceID    string           `json:"deviceId"`
-	BindingID   string           `json:"bindingId"`
-	Generation  string           `json:"generation"`
-	Reason      string           `json:"reason"`
-	State       string           `json:"state"`
-	Flows       []contracts.Flow `json:"flows"`
-	CreatedAt   string           `json:"createdAt"`
-	ExpiresAt   string           `json:"expiresAt"`
-	InFlight    int64            `json:"inFlight"`
-	BorrowedBy  string           `json:"borrowedBy,omitempty"`
+	SnapshotID   string                         `json:"snapshotId"`
+	WorkspaceID  string                         `json:"workspaceId"`
+	SessionID    string                         `json:"sessionId"`
+	DeviceID     string                         `json:"deviceId,omitempty"`
+	BindingID    string                         `json:"bindingId"`
+	Generation   string                         `json:"generation"`
+	Reason       string                         `json:"reason"`
+	State        string                         `json:"state"`
+	Flows        []contracts.Flow               `json:"flows"`
+	CreatedAt    string                         `json:"createdAt"`
+	ExpiresAt    string                         `json:"expiresAt"`
+	InFlight     int64                          `json:"inFlight"`
+	BorrowedBy   string                         `json:"borrowedBy,omitempty"`
+	RuleRevision string                         `json:"ruleRevision,omitempty"`
+	MockState    *contracts.NetworkMockSnapshot `json:"mockState,omitempty"`
 }
 
-func (n *Netplane) snapshotPolicy(ctx context.Context, workspace string) (*privacy.Context, int64, int, error) {
+func (n *Netplane) snapshotPolicy(ctx context.Context, workspace string) (int64, int, error) {
 	var w contracts.Workspace
 	revision, err := n.DB.Get(ctx, "workspace", workspace, &w)
 	if err != nil {
-		return nil, 0, 0, err
+		return 0, 0, err
 	}
-	pc, err := n.Privacy.ForWorkspace(w)
 	days := 90
-	if declared, ok := w.Privacy["redactedRetentionDays"]; ok {
+	if declared, ok := w.Evidence["retentionDays"]; ok {
 		value, valid := contracts.JSONInteger(declared)
 		if !valid || value < 1 || value > 3650 {
-			return nil, 0, 0, errors.New("INVALID_SNAPSHOT_RETENTION_DAYS")
+			return 0, 0, errors.New("INVALID_SNAPSHOT_RETENTION_DAYS")
 		}
 		days = int(value)
 	}
-	return pc, revision, days, err
+	return revision, days, err
 }
 
-func redactSnapshotFlows(pc *privacy.Context, flows []contracts.Flow) ([]contracts.Flow, error) {
-	raw, err := json.Marshal(pc.RedactValue(flows))
-	if err != nil {
-		return nil, err
-	}
-	result := []contracts.Flow{}
-	err = json.Unmarshal(raw, &result)
-	return result, err
-}
-
-func (n *Netplane) snapshotFor(ctx context.Context, s Session, reason, state, run string, pc *privacy.Context, days int) (Snapshot, error) {
-	flows, err := n.storedFlows(ctx, s.WorkspaceID, s.BindingID)
+func (n *Netplane) snapshotFor(ctx context.Context, s Session, reason, state, run string, days int) (Snapshot, error) {
+	flows, stateSnapshot, binding, err := n.freezeSnapshotFlows(ctx, s.WorkspaceID, s.BindingID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	flows, err = redactSnapshotFlows(pc, flows)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return Snapshot{SnapshotID: store.ID("snapshot"), WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, BindingID: s.BindingID, Generation: s.Generation, Reason: reason, State: state, Flows: flows, CreatedAt: store.Now(), ExpiresAt: time.Now().Add(time.Duration(days) * 24 * time.Hour).UTC().Format(time.RFC3339Nano), BorrowedBy: run}, nil
+	return Snapshot{SnapshotID: store.ID("snapshot"), WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, BindingID: s.BindingID, Generation: binding.Revision, Reason: reason, State: state, Flows: flows, CreatedAt: store.Now(), ExpiresAt: time.Now().Add(time.Duration(days) * 24 * time.Hour).UTC().Format(time.RFC3339Nano), BorrowedBy: run, RuleRevision: binding.RuleRevision, MockState: stateSnapshot}, nil
 }
 
 func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session string) (Snapshot, error) {
-	pc, wsRevision, days, err := n.snapshotPolicy(ctx, workspace)
+	wsRevision, days, err := n.snapshotPolicy(ctx, workspace)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -84,11 +69,11 @@ func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session strin
 	if s.WorkspaceID != workspace {
 		return Snapshot{}, errors.New("FORBIDDEN")
 	}
-	snapshot, err := n.snapshotFor(ctx, s, "manual", "captured", "", pc, days)
+	snapshot, err := n.snapshotFor(ctx, s, "manual", "captured", "", days)
 	if err != nil {
 		return snapshot, err
 	}
-	if l := n.listeners[s.DeviceID]; l != nil && l.current != nil && l.current.Info.BindingID == s.BindingID {
+	if l := n.listeners[s.SessionID]; l != nil && l.current != nil && l.current.Info.BindingID == s.BindingID {
 		snapshot.InFlight = l.current.Active.Load()
 	}
 	err = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: session, Workspace: workspace, Expected: &revision, ReadOnly: true}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.snapshot_created", snapshot.SnapshotID, nil)
@@ -96,7 +81,7 @@ func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session strin
 }
 
 func (n *Netplane) finishBorrowSnapshot(ctx context.Context, snapshot Snapshot, closureErr error) error {
-	pc, wsRevision, _, err := n.snapshotPolicy(ctx, snapshot.WorkspaceID)
+	wsRevision, _, err := n.snapshotPolicy(ctx, snapshot.WorkspaceID)
 	if err != nil {
 		return err
 	}
@@ -108,14 +93,12 @@ func (n *Netplane) finishBorrowSnapshot(ctx context.Context, snapshot Snapshot, 
 	if stored.State != "sealing" || stored.BindingID != snapshot.BindingID || stored.WorkspaceID != snapshot.WorkspaceID {
 		return errors.New("NETWORK_SNAPSHOT_STATE_CHANGED")
 	}
-	flows, err := n.storedFlows(ctx, snapshot.WorkspaceID, snapshot.BindingID)
+	flows, stateSnapshot, _, err := n.freezeSnapshotFlows(ctx, snapshot.WorkspaceID, snapshot.BindingID)
 	if err != nil {
 		return err
 	}
-	snapshot.Flows, err = redactSnapshotFlows(pc, flows)
-	if err != nil {
-		return err
-	}
+	snapshot.Flows = flows
+	snapshot.MockState = stateSnapshot
 	snapshot.State = "unresolved"
 	if closureErr == nil {
 		snapshot.State = "sealed"

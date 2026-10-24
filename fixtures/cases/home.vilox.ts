@@ -1,4 +1,4 @@
-import { test, expect, data } from '@vilox/wright';
+import { test, expect, data } from '@vilox/test';
 import { account, accountState, loginDemo } from './demo-account';
 
 test('真实账号登录后读取首页', {

@@ -12,9 +12,9 @@ import (
 // CloseAttempt retires the listener before selecting its producers. Accept
 // always refers to this exact endpoint, including sockets returned just before
 // this fence. No registry lookup can retag them with a later attempt.
-func (n *Netplane) CloseAttempt(ctx context.Context, workspace, device, run, attempt string) (resultErr error) {
+func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, device, run, attempt string) (resultErr error) {
 	n.mu.Lock()
-	l := n.listeners[device]
+	l := n.listeners[sessionID]
 	if l == nil {
 		n.mu.Unlock()
 		return nil
@@ -24,7 +24,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, device, run, att
 		n.mu.Unlock()
 		return nil
 	}
-	if e.info.WorkspaceID != workspace || e.info.RunID != run {
+	if e.info.WorkspaceID != workspace || e.info.RunID != run || e.info.DeviceID != device {
 		n.mu.Unlock()
 		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
 	}
@@ -157,8 +157,36 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 
 			var input contracts.NativeInput
 			ir, err := n.DB.GetInWorkspace(ctx, "input", inputID, workspace, &input)
-			if err != nil || input.OwnerID != run || input.DeviceID != device || input.Epoch != e.ClientGeneration || input.Settlement != "settled_ok" || input.Receipt.InputID != input.InputID || input.Receipt.Outcome != "native_settled_ok" || input.Receipt.Epoch != input.Epoch || input.Receipt.ProviderInstance != input.ProviderInstance || input.Receipt.PayloadHash != input.PayloadHash {
+			if err != nil || input.OwnerID != run || input.DeviceID != device || input.Settlement != "settled_ok" || input.Receipt.InputID != input.InputID || input.Receipt.Outcome != "native_settled_ok" || input.Receipt.Epoch != input.Epoch || input.Receipt.ProviderInstance != input.ProviderInstance || input.Receipt.JournalInstanceID != input.JournalInstanceID || input.Receipt.PayloadHash != input.PayloadHash {
 				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+			}
+			if input.Epoch != e.ClientGeneration {
+				// Cancellation advances the native fence, while the original hold
+				// still owns its endpoint clients. Accept its scoped termination
+				// only on that current fenced executor, before releasing the hold.
+				var current contracts.Device
+				dr, err := n.DB.Get(ctx, "device", device, &current)
+				if err != nil || !current.Fenced || current.HoldID == "" || current.ActiveInputID != "" || current.Epoch != input.Epoch || current.ProviderInstance != input.ProviderInstance {
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				switch input.CertaintyMode {
+				case "device_journal":
+					if current.JournalInstanceID != input.JournalInstanceID {
+						return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+					}
+				case "verified_tool_receipt":
+					if input.JournalInstanceID != "" {
+						return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+					}
+				default:
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				var hold contracts.Hold
+				hr, err := n.DB.GetInWorkspace(ctx, "hold", current.HoldID, workspace, &hold)
+				if err != nil || hold.HoldID != current.HoldID || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.Epoch != e.ClientGeneration || (hold.State != "active" && hold.State != "offline_hold" && hold.State != "needs_attention") {
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 			}
 			payload, ok := input.Payload.(map[string]any)
 			if !ok || payload["app"] != e.AppID || input.Operation != "terminate" && !(input.Operation == "reset" && payload["mode"] == "reinstall") {
@@ -166,7 +194,7 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 			}
 			// The finalizer has closed all run input gates before accepting this
 			// receipt. A later launch/unknown input invalidates its process boundary.
-			inputs, err := n.DB.List(ctx, "input", workspace)
+			inputs, err := n.DB.ListOwned(ctx, "input", workspace, run)
 			if err != nil {
 				return err
 			}

@@ -91,7 +91,7 @@ function savedDraft(workspace, params) {
   return { caseId: params.caseId ?? "recorded-exact", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
     title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "now", inputs: {}, mockScopes: {}, sourceRefs: [], knowledgeRoots: [] };
 }
-function environment(override = async () => undefined) {
+function environment(override = async () => undefined, options = {}) {
   const previousGlobals = ["window", "localStorage", "indexedDB", "ResizeObserver"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const storage = new Map([["vilox:selected-workspace", "w"]]);
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
@@ -112,22 +112,34 @@ function environment(override = async () => undefined) {
     requests.push({ method, workspace, params, requestId });
     const replaced = await override(method, workspace, params, requestId);
     if (replaced !== undefined) return replaced;
-    if (method === "studio.snapshot") return { schemaHash: SCHEMA_HASH, asOf: "1", workspaces: ["w", "other"].map(workspaceId => ({ workspaceId, name: workspaceId, root: "/owned" })),
-      devices: [{ ...device }], manualHolds: [{ ...hold, workspaceId: workspace }], preparations: [], candidates: [], runs: [], drafts: [...drafts.values()], versions: [], sessions: [] };
+    if (method === "studio.snapshot") {
+      const collections = {runs: [], drafts: [...drafts.values()].filter(draft => draft.workspaceId === workspace), versions: [], sessions: []};
+      const revisions = Object.fromEntries(Object.keys(collections).map(collection => [collection, collection === "drafts" ? String(1 + collections.drafts.reduce((sum, draft) => sum + draft.revision, 0)) : "1"]));
+      const pages = Object.fromEntries((params.collections ?? Object.keys(collections)).map(collection => [collection, {
+        collection, revision: revisions[collection], asOf: "1", unchanged: params.knownRevisions?.[collection] === revisions[collection],
+        ...(params.knownRevisions?.[collection] === revisions[collection] ? {} : {items: collections[collection]}),
+      }]));
+      return {schemaHash: SCHEMA_HASH, asOf: "1", workspaces: ["w", "other"].map(workspaceId => ({workspaceId, name: workspaceId, root: "/owned"})),
+        devices: [{...device}], manualHolds: [{...hold, workspaceId: workspace}], preparations: [], candidates: [], revisions, pages};
+    }
     if (method === "manual.renew") return { renewed: true };
     if (method === "manual.observe") {
       const obsId = "capture-" + ++captures;
       latestObservation = { obsId, appContext: "dev.vilox.demo", captureSeq: String(captures), treeComplete: true, screenshotRef: obsId + "-png",
-        deviceId: "phone", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs", privacyFingerprint: "privacy",
-        origin: { holdId: "hold", connectionHash: "connection" }, mask: "masked", afterSettled: true, viewport: { physicalSize: [100, 100] },
-        tree: [{ nodeId: obsId + ":counter", id: "vilox-counter", text: "Tap count: 0", sensitive: false,
+        deviceId: "phone", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+        origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true, viewport: { physicalSize: [100, 100] },
+        tree: [{ nodeId: obsId + ":counter", id: "vilox-counter", text: "Tap count: 0",
           enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100], children: [] }] };
       return latestObservation;
     }
     if (method === "evidence.read") return { item: { evidenceId: params.evidenceId }, base64: "canonical-capture" };
     if (method === "manual.input") return { settlement: "settled_ok" };
     if (method === "case.save") { const draft = savedDraft(workspace, params); drafts.set(draft.caseId, draft); return draft; }
-    if (method === "case.list") return { drafts: [...drafts.values()] };
+    if (method === "case.get") {
+      const draft = drafts.get(params.caseId);
+      if (!draft || draft.workspaceId !== workspace) throw Object.assign(new Error("draft not found"), {code: "NOT_FOUND"});
+      return draft;
+    }
     assert.fail("unexpected RPC " + method);
   };
   globalThis.__recordingRoute = { call, async subscribe(workspace, changed, offline) { const item = { workspace, changed, offline }; subscriptions.push(item); return () => {}; } };
@@ -141,8 +153,13 @@ function environment(override = async () => undefined) {
     assert.fail("rendering did not settle");
   }
   const perform = async fn => { try { return await fn(); } catch (error) { errors.push(error); } };
-  function card(patch = {}) { return render(DeviceCard, { device: { ...device }, manualHold: hold, workspace: "w", online: true, attention() {}, perform,
-    onDraft: (...args) => opened.push(args), ...patch }); }
+  function card(patch = {}) {
+    const ui = render(DeviceCard, { device: { ...device }, manualHold: hold, workspace: "w", online: true, attention() {}, perform,
+      onDraft: (...args) => opened.push(args), ...patch });
+    // Existing interaction cases explicitly join this manual session first.
+    if (!options.viewOnly) ui.button("更新画面").props.onClick();
+    return ui;
+  }
   return { render, card, settle, requests, errors, opened, storage, drafts, subscriptions,
     observation: () => latestObservation,
     emitWindow(type, event = {}) { for (const listener of [...(listeners.get(type) ?? [])]) listener(event); },
@@ -186,6 +203,19 @@ function canvasHarness(env, card, options = {}) {
     setRect(value) { rect = value; },
     click() { frameElement().props.onClick({ currentTarget: frame, target: image, preventDefault() { prevented++; } }); } };
 }
+
+test("viewing a surviving CLI hold does not capture, renew or operate its device", async () => {
+  const env = environment(undefined, { viewOnly: true });
+  try {
+    const card = env.card(); await env.settle();
+    assert.equal(env.requests.length, 0);
+    assert.equal(card.elements("img").length, 0);
+    assert.equal(card.button("更新画面").props.disabled, false);
+    card.button("更新画面").props.onClick(); await env.settle();
+    assert.deepEqual(env.requests.map(item => item.method), ["manual.renew", "manual.observe", "evidence.read"]);
+    assert.equal(card.elements("img").length, 1);
+  } finally { env.close(); }
+});
 
 test("DeviceCard complete pointer tap dispatches once and a following click never dispatches", async () => {
   const env = environment();
@@ -369,6 +399,7 @@ test("settled recording save flows through DeviceCard and App to exact CaseEdito
   const env = environment();
   try {
     const app = env.render(App), cardElement = await openDevices(env, app), card = env.render(DeviceCard, cardElement.props);
+    card.button("更新画面").props.onClick(); await env.settle();
     await startRecording(env, card); await tapRecorded(env, card);
     assert.equal(text(card.button("查看已保存草稿")), "查看已保存草稿（1）");
     assert.equal(card.button("查看已保存草稿").props.disabled, false);
@@ -383,7 +414,8 @@ test("settled recording save flows through DeviceCard and App to exact CaseEdito
     assert.equal(saved.caseId, "recorded-exact"); assert.equal(saved.revision, 2); assert.equal(saved.source, env.drafts.get("recorded-exact").source);
     assert.match(saved.source, /vilox-counter/); assert.equal(env.requests.filter(item => item.method === "case.save").length, 2);
     assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "case.list").length, 1);
+    assert.equal(env.requests.filter(item => item.method === "case.get").length, 1);
+    assert.equal(env.requests.filter(item => item.method === "case.list").length, 0);
   } finally { env.close(); }
 });
 
@@ -504,7 +536,7 @@ test("App rejects invalid or foreign draft routes without switching to Cases", a
       ["w", { caseId: "case", revision: 0 }], ["w", { caseId: "case", revision: 1.5 }], ["w", { caseId: "case", revision: Number.MAX_SAFE_INTEGER + 1 }]]) {
       open(workspace, reference); await env.settle(); assert.equal(app.elements(CaseEditor).length, 0);
     }
-    assert.equal(env.requests.some(item => item.method === "case.save" || item.method === "case.list"), false);
+    assert.equal(env.requests.some(item => item.method === "case.save" || item.method === "case.get"), false);
     assert.match(text(app.tree()), /草稿来源身份与当前工作区不一致/);
   } finally { env.close(); }
 });
@@ -521,7 +553,7 @@ test("App rejects stale routes after leaving and returning to a workspace or goi
       else app.close();
       open("w", { caseId: "recorded-exact", revision: 2 }); await env.settle();
       assert.equal(app.elements(CaseEditor).length, 0, change);
-      assert.equal(env.requests.some(item => item.method === "case.save" || item.method === "case.list"), false);
+      assert.equal(env.requests.some(item => item.method === "case.save" || item.method === "case.get"), false);
     } finally { env.close(); }
   }
 });

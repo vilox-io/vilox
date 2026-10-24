@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -21,8 +20,7 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +29,7 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	a := authority.New(db, ev, priv, []providers.Provider{p})
+	a := authority.New(db, ev, []providers.Provider{p})
 	devices, err := a.List(ctx, true)
 	if err != nil || len(devices) != 1 {
 		t.Fatal(devices, err)
@@ -43,7 +41,7 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := netplane.New(db, ev, priv)
+	n := netplane.New(db, ev)
 	t.Cleanup(func() { n.Close() })
 	o := &Orchestrator{Authority: a, Net: n}
 	for _, testCase := range []struct {
@@ -65,7 +63,7 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 			}
 			test.Options.Network.Scope = testCase.scope
 			definition := workersup.Definition{Manifest: []workersup.ManifestTest{test}}
-			err := o.validateDeviceAdmission(ctx, definition, []string{devices[0].DeviceID})
+			err := o.validateDeviceAdmission(ctx, definition, []string{devices[0].DeviceID}, nil)
 			if testCase.needsNetwork {
 				if err == nil || err.Error() != "REQUIRED_NETWORK_BINDING_NOT_CONFIGURED" {
 					t.Fatal("required network was admitted without a binding", err)

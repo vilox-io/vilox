@@ -6,11 +6,11 @@ import (
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
 	"dev.vilox/engine/internal/workersup"
+	"reflect"
 	"testing"
 )
 
@@ -24,9 +24,7 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,15 +33,15 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 		t.Fatal(err)
 	}
 	defer p.Close()
-	a := authority.New(s, ev, priv, []providers.Provider{p})
+	a := authority.New(s, ev, []providers.Provider{p})
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	auth := authz.New(s, keys)
-	o := New(s, a, auth, ev, nil, nil, priv)
+	auth := authz.New(s)
+	o := New(s, a, auth, ev, nil, nil)
 	h, err := a.Acquire(ctx, "w", "fake-device", "r", "run")
 	if err != nil {
 		t.Fatal(err)
@@ -87,5 +85,62 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 	}
 	if err = o.Recover(ctx); err != nil {
 		t.Fatal("sealed history recovery was not idempotent", err)
+	}
+}
+
+func TestRecoveryRetiresSealedLocalSourcesWithoutChangingUnknownRemoteEffects(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	auth := authz.New(db)
+	o := &Orchestrator{Store: db, Auth: auth}
+	run := contracts.Run{RunID: "sealed", WorkspaceID: "w", SealedAt: "original-seal", AttemptIDs: []string{"old-attempt"}, Verdict: contracts.Verdict{Headline: "undetermined", ExitCode: 2}}
+	remote := contracts.ResourceClosure{ResourceID: "remote", Kind: "backend_effect", OwnerScope: "attempt", OwnerID: "old-attempt", Critical: true, Status: "unresolved", Reason: "original remote outcome unknown"}
+	local := contracts.ResourceClosure{ResourceID: "local", Kind: "attempt_operations", OwnerScope: "attempt", OwnerID: "old-attempt", Critical: true, Status: "unresolved"}
+	result := contracts.ResourceClosure{ResourceID: "result", Kind: "backend_result", OwnerScope: "attempt", OwnerID: "old-attempt", Status: "pending"}
+	if err := db.Batch(ctx, []store.Doc{
+		{Kind: "run", ID: run.RunID, Workspace: "w", Value: run},
+		{Kind: "attempt", ID: "old-attempt", Workspace: "w", Value: contracts.Attempt{AttemptID: "old-attempt", RunID: run.RunID, SealedAt: run.SealedAt}},
+		{Kind: "report", ID: run.RunID, Workspace: "w", Value: map[string]string{"verdict": "original-undetermined"}},
+		{Kind: "closure", ID: remote.ResourceID, Workspace: "w", Value: remote},
+		{Kind: "closure", ID: local.ResourceID, Workspace: "w", Value: local},
+		{Kind: "closure", ID: result.ResourceID, Workspace: "w", Value: result},
+	}, "fixture", run.RunID, nil); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.Attempt(ctx, "old-attempt", "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.Authenticate(ctx, "Bearer "+token); err == nil {
+		t.Fatal("a sealed run retained its old author credential")
+	}
+	var current contracts.ResourceClosure
+	if _, err := db.Get(ctx, "closure", "local", &current); err != nil || current.Status != "closed" || current.ProofRef == "" {
+		t.Fatal("sealed run's local producer was skipped", current, err)
+	}
+	current = contracts.ResourceClosure{}
+	if _, err := db.Get(ctx, "closure", "remote", &current); err != nil || !reflect.DeepEqual(current, remote) {
+		t.Fatal("local recovery changed an uncertain remote effect", current, err)
+	}
+	var retained contracts.Run
+	if _, err := db.Get(ctx, "run", run.RunID, &retained); err != nil || !reflect.DeepEqual(retained, run) {
+		t.Fatal("recovery rewrote a sealed historical verdict", retained, err)
+	}
+	before, err := db.Seq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := db.Seq(ctx); err != nil || after != before {
+		t.Fatal("unchanged remote obligations were republished on every startup", before, after, err)
 	}
 }

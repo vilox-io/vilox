@@ -48,7 +48,7 @@ func TestCanceledApplyStoresCommittedOutcomeAndDoesNotStartNextTarget(t *testing
 		t.Fatal("real proxy request never entered upstream")
 	}
 	rules := []Rule{{ID: "new", Action: "mock", Status: 200, Body: "new"}}
-	review, err := n.Review(ctx, "w", "actor", rules, nil)
+	review, err := n.SaveRules(ctx, "w", rules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestCanceledApplyStoresCommittedOutcomeAndDoesNotStartNextTarget(t *testing
 	}
 	finished := make(chan outcome, 1)
 	go func() {
-		result, err := n.ApplyReview(ctx, "w", "actor", review.ReviewID, []string{s.SessionID, second.SessionID}, map[string]string{s.SessionID: s.Generation, second.SessionID: second.Generation})
+		result, err := n.ApplyRevision(ctx, "w", review.Revision, []string{s.SessionID, second.SessionID}, map[string]string{s.SessionID: s.Generation, second.SessionID: second.Generation})
 		finished <- outcome{result, err}
 	}()
 	deadline := time.After(5 * time.Second)
@@ -66,7 +66,7 @@ func TestCanceledApplyStoresCommittedOutcomeAndDoesNotStartNextTarget(t *testing
 		wake := n.DB.Wake()
 		current := capturedSession(t, n, s.SessionID)
 		n.mu.Lock()
-		planned := n.listeners[s.DeviceID].current.Info.State == "prepared"
+		planned := n.listeners[s.SessionID].current.Info.State == "prepared"
 		n.mu.Unlock()
 		if current.Generation == "2" && planned {
 			break

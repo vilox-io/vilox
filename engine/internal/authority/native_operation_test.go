@@ -1,0 +1,400 @@
+package authority
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
+)
+
+// Scripted native facts exercise real Authority, evidence, journal and input
+// settlement. This fixture is not a simulator or hardware acceptance result.
+type compoundProvider struct {
+	*testdevice.Provider
+	candidates, full atomic.Int32
+	mu               sync.Mutex
+	commands         []contracts.NativeCommand
+	candidate        func(context.Context, int, *contracts.NativeCandidate) error
+	capture          func(int, *providers.RawObservation)
+	input            func(contracts.NativeCommand) error
+}
+
+func (p *compoundProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	call := int(p.candidates.Add(1))
+	candidate, err := p.Provider.ObserveCandidate(ctx, d)
+	if err == nil {
+		candidate.KeyboardVisible = boolRef(false)
+		if p.candidate != nil {
+			err = p.candidate(ctx, call, &candidate)
+		}
+	}
+	return candidate, err
+}
+func (p *compoundProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+	call := int(p.full.Add(1))
+	observation, err := p.Provider.Observe(ctx, d)
+	if err != nil {
+		return observation, err
+	}
+	observation.KeyboardVisible = boolRef(false)
+	if p.capture != nil {
+		p.capture(call, &observation)
+	}
+	var bookends contracts.NativeCaptureEvidence
+	if err = contracts.DecodeJSON(observation.Capture, &bookends); err != nil {
+		return observation, err
+	}
+	bookends.PeerTree = observation.Tree
+	observation.Capture, err = json.Marshal(bookends)
+	return observation, err
+}
+func (p *compoundProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+	p.mu.Lock()
+	p.commands = append(p.commands, command)
+	p.mu.Unlock()
+	if p.input != nil {
+		if err := p.input(command); err != nil {
+			return contracts.Receipt{}, err
+		}
+	}
+	return p.Provider.Input(ctx, d, command)
+}
+func (p *compoundProvider) inputs() []contracts.NativeCommand {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]contracts.NativeCommand{}, p.commands...)
+}
+func boolRef(value bool) *bool { return &value }
+func compoundFixture(t *testing.T) (*Authority, *compoundProvider, contracts.Hold) {
+	t.Helper()
+	a, base, hold := setup(t)
+	provider := &compoundProvider{Provider: base}
+	a.providers[base.Platform()] = provider
+	return a, provider, hold
+}
+func tapRequest(id string) contracts.NativeActionRequest {
+	return contracts.NativeActionRequest{OperationID: id, Action: "tap", Selector: map[string]any{"id": "login"}, TimeoutMs: 2000}
+}
+func requireNativeOutcome(t *testing.T, outcome contracts.NativeOperationOutcome, err error, status string) {
+	t.Helper()
+	if err != nil || outcome.Status != status {
+		t.Fatalf("outcome=%+v err=%v", outcome, err)
+	}
+	if err := contracts.Validate("NativeOperationOutcome", outcome); err != nil {
+		t.Fatalf("outcome violates canonical contract: %v %+v", err, outcome)
+	}
+}
+func TestNativeActionOwnsCandidateWaitAndCapturesOnce(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	ctx := context.Background()
+	outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("click"))
+	requireNativeOutcome(t, outcome, err, "succeeded")
+	if p.candidates.Load() != 2 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(outcome.ObservationRefs) != 1 || len(outcome.EvidenceRefs) != 2 || len(outcome.InputRefs) != 1 {
+		t.Fatal("candidate reads became evidence or extra inputs", p.candidates.Load(), p.full.Load(), outcome, p.inputs())
+	}
+	var observation contracts.Observation
+	if _, err := a.Store.Get(ctx, "observation", outcome.ObservationID, &observation); err != nil {
+		t.Fatal(err)
+	}
+	command := p.inputs()[0]
+	if command.Observation.CaptureSeq != observation.CaptureSeq || command.InputID != outcome.InputRefs[0] {
+		t.Fatal("input borrowed candidate capture", command, observation)
+	}
+	before := p.candidates.Load()
+	duplicate, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("click"))
+	requireNativeOutcome(t, duplicate, err, "succeeded")
+	if !reflect.DeepEqual(outcome, duplicate) || p.candidates.Load() != before || p.full.Load() != 1 || len(p.inputs()) != 1 {
+		t.Fatal("duplicate resumed native execution", duplicate)
+	}
+	conflict := tapRequest("click")
+	conflict.Selector = map[string]any{"id": "save"}
+	if _, err := a.ActionNative(ctx, "w", h.HoldID, "", conflict); err == nil || err.Error() != "NATIVE_OPERATION_ID_CONFLICT" {
+		t.Fatal("changed request reused journal", err)
+	}
+}
+func TestNativeConcurrentOperationIsQueryAndCrashDoesNotResume(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	p.candidate = func(ctx context.Context, call int, _ *contracts.NativeCandidate) error {
+		if call == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	done := make(chan contracts.NativeOperationOutcome, 1)
+	go func() {
+		result, _ := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("concurrent"))
+		done <- result
+	}()
+	<-entered
+	queried, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("concurrent"))
+	requireNativeOutcome(t, queried, err, "running")
+	if p.candidates.Load() != 1 || p.full.Load() != 0 || len(p.inputs()) != 0 {
+		t.Fatal("concurrent operation acquired another source")
+	}
+	close(release)
+	requireNativeOutcome(t, <-done, nil, "succeeded")
+	// A persisted unfinished operation remains a query after a new Authority is
+	// constructed. It does not read, infer completion, or resume the next child.
+	request := tapRequest("crash")
+	value, _ := actionRequestValue(request)
+	operation, _, err := a.beginNativeOperation(context.Background(), "w", h.HoldID, "", "action", request.OperationID, value)
+	if err != nil || operation == nil {
+		t.Fatal(err)
+	}
+	fresh := New(a.Store, a.Evidence, []providers.Provider{p})
+	before := p.candidates.Load()
+	result, err := fresh.ActionNative(context.Background(), "w", h.HoldID, "", request)
+	requireNativeOutcome(t, result, err, "running")
+	if p.candidates.Load() != before {
+		t.Fatal("restart resumed an unfinished operation")
+	}
+}
+func TestNativeCheckedNoopIsDurableAndEmptyTypeRemainsOriginal(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	p.candidate = func(_ context.Context, _ int, c *contracts.NativeCandidate) error {
+		c.Tree[0].Checked = boolRef(true)
+		return nil
+	}
+	p.capture = func(_ int, c *providers.RawObservation) { c.Tree[0].Checked = boolRef(true) }
+	outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "checked", Action: "setChecked", Selector: map[string]any{"id": "login"}, Checked: boolRef(true), TimeoutMs: 1000})
+	requireNativeOutcome(t, outcome, err, "noop")
+	if len(outcome.InputRefs) != 0 || len(p.inputs()) != 0 {
+		t.Fatal("no-op minted native input", outcome)
+	}
+	priorReads := p.candidates.Load()
+	same, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "checked", Action: "setChecked", Selector: map[string]any{"id": "login"}, Checked: boolRef(true), TimeoutMs: 1000})
+	requireNativeOutcome(t, same, err, "noop")
+	if p.candidates.Load() != priorReads {
+		t.Fatal("no-op query read again")
+	}
+	for index, text := range []string{"Token=raw; password=raw", ""} {
+		outcome, err = a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "type" + strconv.Itoa(index), Action: "type", Selector: map[string]any{"id": "username"}, Text: text, Replace: boolRef(true), TimeoutMs: 1000})
+		requireNativeOutcome(t, outcome, err, "succeeded")
+		command := p.inputs()[index]
+		if command.Params["text"] != text {
+			t.Fatal("input modified original text", command)
+		}
+	}
+}
+func TestNativeUnknownChildStopsAndDuplicateDoesNotReplay(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	p.input = func(command contracts.NativeCommand) error { return p.SetInputFault(command.InputID, "disconnect") }
+	outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("unknown"))
+	requireNativeOutcome(t, outcome, err, "input_uncertain")
+	if outcome.Code != "INPUT_UNCERTAIN" || len(outcome.InputRefs) != 1 || len(p.inputs()) != 1 {
+		t.Fatal(outcome, p.inputs())
+	}
+	before := p.candidates.Load()
+	again, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("unknown"))
+	requireNativeOutcome(t, again, err, "input_uncertain")
+	if !reflect.DeepEqual(again, outcome) || p.candidates.Load() != before || len(p.inputs()) != 1 {
+		t.Fatal("UNKNOWN replayed", again)
+	}
+}
+func TestNativeWaitHardFailureBudgetAndCancellation(t *testing.T) {
+	for _, mode := range []string{"hard", "untyped-change", "late", "cancel", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			a, p, h := compoundFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p.candidate = func(read context.Context, _ int, c *contracts.NativeCandidate) error {
+				switch mode {
+				case "hard":
+					return errors.New("transport gone")
+				case "untyped-change":
+					return errors.New("OBSERVATION_CAPTURE_CHANGED")
+				case "late":
+					<-read.Done()
+					return nil
+				case "cancel":
+					cancel()
+					return read.Err()
+				case "missing":
+					c.Tree = []contracts.UINode{}
+				}
+				return nil
+			}
+			request := tapRequest(mode)
+			// Admission and readiness share this budget. A 40 ms deadline can
+			// expire in SQLite under the race detector before the scripted read,
+			// which says nothing about retrying that read's permanent failure.
+			request.TimeoutMs = 2000
+			outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", request)
+			requireNativeOutcome(t, outcome, err, "failed")
+			if len(p.inputs()) != 0 || p.full.Load() != 0 || p.candidates.Load() < 1 || mode != "missing" && p.candidates.Load() != 1 {
+				t.Fatal("failure retried or input/capture escaped", outcome, p.candidates.Load(), p.full.Load())
+			}
+			if mode == "late" || mode == "missing" {
+				if outcome.Code != "NATIVE_OPERATION_TIMEOUT" {
+					t.Fatal(outcome)
+				}
+			}
+		})
+	}
+}
+func TestNativeStableCandidatesRequireNewSequenceAndFinalRevalidation(t *testing.T) {
+	for _, mode := range []string{"duplicate", "regressed", "conflict", "changing-final", "moving-target"} {
+		t.Run(mode, func(t *testing.T) {
+			a, p, h := compoundFixture(t)
+			p.candidate = func(_ context.Context, call int, c *contracts.NativeCandidate) error {
+				switch mode {
+				case "duplicate":
+					c.CaptureSeq = "1"
+				case "regressed":
+					if call == 1 {
+						c.CaptureSeq = "9007199254740993"
+					} else {
+						c.CaptureSeq = "9007199254740992"
+					}
+				case "conflict":
+					c.CaptureSeq = "1"
+					if call > 1 {
+						c.Tree[0].Text = "conflicting same frame"
+					}
+				case "moving-target":
+					if call == 1 {
+						c.Tree[0].Bounds = []int64{21, 40, 300, 90}
+					}
+				}
+				return nil
+			}
+			p.capture = func(call int, c *providers.RawObservation) {
+				if mode == "changing-final" && call == 1 {
+					c.Tree[0].Text = "changed in final full capture"
+				}
+			}
+			request := tapRequest(mode)
+			request.TimeoutMs = 650
+			if mode == "changing-final" || mode == "moving-target" {
+				// These cases prove exact candidate/full-capture ordering,
+				// not a wall-clock performance target for real evidence writes.
+				// Use the product budget; deadline/cancel cases are separate.
+				request.TimeoutMs = 0
+			}
+			outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
+			if mode == "changing-final" || mode == "moving-target" {
+				requireNativeOutcome(t, outcome, err, "succeeded")
+				expected := int32(2)
+				if mode == "moving-target" {
+					expected = 1
+				}
+				if p.full.Load() != expected || len(p.inputs()) != 1 {
+					t.Fatal(outcome, p.full.Load(), len(p.inputs()))
+				}
+			} else {
+				requireNativeOutcome(t, outcome, err, "failed")
+				if len(p.inputs()) != 0 {
+					t.Fatal("unstable target dispatched")
+				}
+			}
+		})
+	}
+}
+func TestNativeForeignInputGenerationCannotBeAdopted(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	observation, err := a.Observe(ctx, "w", h.HoldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, finished := make(chan struct{}), make(chan struct{})
+	inputResult := make(chan error, 1)
+	go func() {
+		defer close(finished)
+		select {
+		case <-start:
+			_, err := a.Input(ctx, "w", h.HoldID, "", "foreign", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID)
+			inputResult <- err
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-finished }()
+	p.candidate = func(_ context.Context, call int, candidate *contracts.NativeCandidate) error {
+		// The operation waits for its target while an independent caller queues
+		// an input. Never synchronously reenter Authority from a native read.
+		candidate.Tree = []contracts.UINode{}
+		if call == 1 {
+			close(start)
+		}
+		return nil
+	}
+	outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("no-adoption"))
+	requireNativeOutcome(t, outcome, err, "failed")
+	select {
+	case err := <-inputResult:
+		if err != nil {
+			t.Fatal("foreign input failed", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("foreign input did not finish", ctx.Err())
+	}
+	if outcome.Code != "ACTIONABILITY_INPUT_CHANGED" || len(p.inputs()) != 1 || len(outcome.InputRefs) != 0 {
+		t.Fatal("operation adopted a foreign generation", outcome, p.inputs())
+	}
+}
+func TestNativePolicyAndConnectionChangesAreTerminal(t *testing.T) {
+	for _, mode := range []string{"connection", "cancelled-hold", "scope"} {
+		t.Run(mode, func(t *testing.T) {
+			a, p, h := compoundFixture(t)
+			p.candidate = func(ctx context.Context, call int, _ *contracts.NativeCandidate) error {
+				if call != 2 {
+					return nil
+				}
+				switch mode {
+				case "connection":
+					d, _ := a.Device(ctx, h.DeviceID)
+					d.ConnectionGeneration = "new"
+					return a.Store.Put(ctx, "device", d.DeviceID, "", d)
+				case "cancelled-hold":
+					hold, _ := a.Hold(ctx, h.HoldID, "w")
+					hold.State = "released"
+					return a.Store.Put(ctx, "hold", hold.HoldID, "w", hold)
+				default:
+					w, _, err := a.workspaceSnapshot(ctx, "w")
+					if err != nil {
+						return err
+					}
+					w.Apps["android"] = "different.app"
+					return a.Store.Put(ctx, "workspace", "w", "w", w)
+				}
+			}
+			outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest(mode))
+			requireNativeOutcome(t, outcome, err, "failed")
+			if len(p.inputs()) != 0 || p.full.Load() != 0 {
+				t.Fatal("changed scope authorized input", outcome)
+			}
+		})
+	}
+}
+func TestNativeJournalRetainsActualObservationOnFailure(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	p.capture = func(_ int, c *providers.RawObservation) { c.AppContext = "outside.app" }
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("failed-frame"))
+	requireNativeOutcome(t, result, err, "failed")
+	if len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 2 || len(result.InputRefs) != 0 {
+		t.Fatal("failed actual frame discarded", result)
+	}
+	var journal contracts.NativeOperationJournal
+	if _, err = a.Store.Get(context.Background(), "native_operation", result.OperationID, &journal); err != nil || len(journal.Outcome.EvidenceRefs) != 2 || journal.FinishedAt == "" {
+		t.Fatal(journal, err)
+	}
+	if err = contracts.Validate("NativeOperationJournal", journal); err != nil {
+		t.Fatal("journal does not satisfy typed contract", err)
+	}
+}

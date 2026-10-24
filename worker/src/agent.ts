@@ -1,4 +1,4 @@
-import { op, OpError, runtime, type TestContext, type SecretRef } from "./index.js";
+import { op, OpError, runtime, type TestContext } from "./index.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./author-operation.js";
@@ -59,10 +59,10 @@ export class VisualTarget {
       return settledInput(await op("agent.targetInput", { targetId: this.result.targetId, inputId, operation: "tap" }), inputId, "tap");
     });
   }
-  type(text: string | SecretRef, options: { replace?: boolean } = {}): Promise<NativeInput> {
+  type(text: string, options: { replace?: boolean } = {}): Promise<NativeInput> {
     return this.run(async () => {
       if (this.context.signal.aborted) throw new VisualTargetError("VISUAL_TARGET_CANCELLED");
-      if (!(typeof text === "string" && text.length <= 16384) && !(text && typeof text === "object" && typeof text.$secret === "string" && text.$secret.length > 0))
+      if (typeof text !== "string" || text.length > 16384)
         throw new VisualTargetError("VISUAL_TARGET_TEXT_INVALID");
       if (options.replace !== undefined && typeof options.replace !== "boolean") throw new VisualTargetError("VISUAL_TARGET_REPLACE_INVALID");
       const inputId = randomUUID();

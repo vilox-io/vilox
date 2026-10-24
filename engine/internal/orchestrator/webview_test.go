@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestWebAssertionCannotTurnAmbiguityProtectedValueOrPartialCaptureIntoANegativePass(t *testing.T) {
+func TestWebAssertionCannotTurnAmbiguityUnavailableValueOrPartialCaptureIntoANegativePass(t *testing.T) {
 	for _, view := range []contracts.WebInspection{
 		{Complete: true, Total: 2, Elements: []contracts.WebElement{{Enabled: false}, {Enabled: false}}},
 		{Complete: false, Total: 1, Elements: []contracts.WebElement{{Enabled: false}}},
@@ -15,9 +15,15 @@ func TestWebAssertionCannotTurnAmbiguityProtectedValueOrPartialCaptureIntoANegat
 		}
 	}
 	empty := ""
-	view := contracts.WebInspection{Complete: true, Total: 1, Elements: []contracts.WebElement{{Value: &empty, ValueAvailable: true, Sensitive: true}}}
-	if matched, known := webMatches(view, "value", ""); matched || known {
-		t.Fatal("protected empty value is not a public readback")
+	view := contracts.WebInspection{Complete: true, Total: 1, Elements: []contracts.WebElement{{Value: &empty, ValueAvailable: true}}}
+	if matched, known := webMatches(view, "value", ""); !matched || !known {
+		t.Fatal("an available empty value is an exact readback", matched, known)
+	}
+	for _, element := range []contracts.WebElement{{Value: &empty, ValueAvailable: false}, {ValueAvailable: true}} {
+		view.Elements = []contracts.WebElement{element}
+		if matched, known := webMatches(view, "value", ""); matched || known {
+			t.Fatal("an unavailable or absent value cannot establish a negative pass", matched, known)
+		}
 	}
 	if matched, known := webMatches(contracts.WebInspection{Complete: true, Total: 0}, "count", 0); !matched || !known {
 		t.Fatal("a complete empty query has a known count")
@@ -44,10 +50,12 @@ func TestWebTextAssertionNormalizesLayoutWhitespaceWithoutChangingValues(t *test
 	if matched, known := webMatches(view, "value", "First Second"); matched || !known {
 		t.Fatal("input values must remain exact")
 	}
-	for _, element := range []contracts.WebElement{{Text: "Ready ", TextComplete: false}, {Text: "Ready ", TextComplete: true, Sensitive: true}} {
-		view.Elements = []contracts.WebElement{element}
-		if matched, known := webMatches(view, "text", "Ready"); matched || known {
-			t.Fatal("normalization cannot establish missing or protected text")
-		}
+	view.Elements = []contracts.WebElement{{Text: "Ready ", TextComplete: false}}
+	if matched, known := webMatches(view, "text", "Ready"); matched || known {
+		t.Fatal("normalization cannot establish incomplete text", matched, known)
+	}
+	view.Elements[0].TextComplete = true
+	if matched, known := webMatches(view, "text", "Ready"); !matched || !known {
+		t.Fatal("complete original text remains available for comparison", matched, known)
 	}
 }

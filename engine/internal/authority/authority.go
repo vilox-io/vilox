@@ -2,16 +2,14 @@ package authority
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,38 +36,39 @@ type Authority struct {
 	Store           *store.Store
 	Evidence        *evidence.Store
 	WebViews        *webview.Manager
-	Privacy         *privacy.Privacy
+	AppSources      AppSourceManager
 	providers       map[string]providers.Provider
 	mu              sync.Mutex
 	discovery       sync.Mutex
-	lanes           map[string]*sync.Mutex
+	lanes           map[string]*deviceLane
 	settle          time.Duration
 	lifecycleSettle time.Duration
 	start           time.Time
 	studioInstance  string
 }
 
-func New(s *store.Store, ev *evidence.Store, p *privacy.Privacy, ps []providers.Provider) *Authority {
+func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority {
 	m := map[string]providers.Provider{}
 	for _, v := range ps {
 		m[v.Platform()] = v
 	}
-	return &Authority{preparations: map[string]*preparationCall{}, Store: s, Evidence: ev, Privacy: p, providers: m, lanes: map[string]*sync.Mutex{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
+	return &Authority{preparations: map[string]*preparationCall{}, Store: s, Evidence: ev, providers: m, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
 }
 func (a *Authority) SetSettleTimeoutForTest(t time.Duration) {
 	a.settle = t
 	a.lifecycleSettle = t
 }
-func (a *Authority) lane(id string) *sync.Mutex {
+func (a *Authority) deviceLane(id string) *deviceLane {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m := a.lanes[id]
 	if m == nil {
-		m = &sync.Mutex{}
+		m = &deviceLane{state: deviceLock{token: make(chan struct{}, 1)}, native: make(chan struct{}, 1)}
 		a.lanes[id] = m
 	}
 	return m
 }
+func (a *Authority) lane(id string) *deviceLock { return &a.deviceLane(id).state }
 func (a *Authority) Device(ctx context.Context, id string) (contracts.Device, error) {
 	var d contracts.Device
 	_, e := a.Store.Get(ctx, "device", id, &d)
@@ -138,10 +137,16 @@ func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "unknown_maybe_dispatched" || i.Settlement == "unknown_in_flight"
 }
 func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, obsID string) (contracts.NativeInput, error) {
-	return a.input(ctx, workspace, hold, attempt, id, op, params, obsID, "")
+	return a.input(ctx, workspace, hold, attempt, id, op, params, obsID, "", nil, false)
 }
 
-func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, obsID, requestHash string) (contracts.NativeInput, error) {
+// RetireNetworkClient admits only the finalizer's preclaimed termination. It
+// retains the original hold and fence while closing that hold's App producer.
+func (a *Authority) RetireNetworkClient(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
+	return a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
+}
+
+func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, obsID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
 	if a.poisoned.Load() || a.Store.DispatchError() != nil {
 		return contracts.NativeInput{}, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
@@ -150,17 +155,11 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return contracts.NativeInput{}, e
 	}
 	// A repeated ID is a query, including when the device or original hold is fenced.
-	key, e := a.Privacy.WorkspaceKey(workspace)
-	if e != nil {
-		return contracts.NativeInput{}, e
-	}
 	b, e := json.Marshal(map[string]any{"operation": op, "params": params, "observationId": obsID})
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	digest := hmac.New(sha256.New, key)
-	digest.Write(b)
-	hash := hex.EncodeToString(digest.Sum(nil))
+	hash := digest.Hash(b)
 	queryLane := a.lane(h.DeviceID)
 	queryLane.Lock()
 	var prior contracts.NativeInput
@@ -178,31 +177,40 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if !errors.Is(priorErr, store.ErrNotFound) {
 		return prior, priorErr
 	}
-	if h.State != "active" {
+	if !retiring && h.State != "active" {
 		return contracts.NativeInput{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
 	preview, e := a.Device(ctx, h.DeviceID)
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	if preview.Fenced || preview.HoldID != h.HoldID {
+	if !retiring && preview.Fenced || preview.HoldID != h.HoldID {
 		return contracts.NativeInput{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
 	if preview.Readiness["program"].Status != "ready" {
 		return contracts.NativeInput{}, errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
 	}
-	if e = RequireControl(preview); e != nil {
+	if preview.ActiveInputID != "" {
+		return contracts.NativeInput{}, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
+	}
+	if retiring && preview.Fenced {
+		e = RequireControl(preview)
+	} else {
+		preview, e = a.ConfirmControl(ctx, preview)
+	}
+	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	scope, e := a.inputPolicy(ctx, workspace, attempt, h)
-	if e != nil && e.Error() == "ATTEMPT_CANCELLED" {
-		guards, retirementErr := a.cancelledNetworkRetirement(ctx, workspace, attempt, id, op, obsID, params, h, preview)
-		if retirementErr != nil {
-			return contracts.NativeInput{}, retirementErr
-		}
-		scope.workspace, e = a.restrictInputPolicy(ctx, workspace, attempt, h, scope.workspace, true)
-		scope.guards = guards
-		scope.retirement = true
+	releaseNative, e := a.nativeTurn(ctx, h.DeviceID)
+	if e != nil {
+		return contracts.NativeInput{}, e
+	}
+	defer releaseNative()
+	var scope inputScope
+	if retiring {
+		scope, e = a.networkRetirementPolicy(ctx, workspace, attempt, id, op, obsID, params, h, preview)
+	} else {
+		scope, e = a.inputPolicy(ctx, workspace, attempt, h)
 	}
 	if e != nil {
 		return contracts.NativeInput{}, e
@@ -231,30 +239,16 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	for k, v := range params {
 		wireParams[k] = v
 	}
-	secretText := false
-	if op == "type" {
-		if text, ok := params["text"].(string); ok {
-			secretText = scope.privacy.RedactText(text) != text
-		}
-		if ref, ok := params["text"].(map[string]any); ok {
-			secretRef, _ := ref["$secret"].(string)
-			if !allowsSecret(policy, secretRef) {
-				return contracts.NativeInput{}, errors.New("SECRET_REF_NOT_ALLOWED")
-			}
-			secret, err := scope.privacy.Secret(secretRef)
-			if err != nil {
-				return contracts.NativeInput{}, err
-			}
-			wireParams["text"] = string(secret)
-			secretText = true
-		}
-	}
+	protectedInput := false
 
 	settleBudget, err := a.inputBudget(ctx, h, attempt, op)
 	if err != nil {
 		return contracts.NativeInput{}, err
 	}
-	auditPayload := scope.privacy.RedactValue(params)
+	auditPayload := make(map[string]any, len(params))
+	for key, value := range params {
+		auditPayload[key] = value
+	}
 	m := a.lane(h.DeviceID)
 	m.Lock()
 	holdRevision, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
@@ -284,13 +278,17 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		m.Unlock()
 		return old, e
 	}
-	if d.Fenced || h.State != "active" || d.HoldID != h.HoldID || d.Epoch != h.Epoch {
+	if !retiring && (d.Fenced || h.State != "active" || d.Epoch != h.Epoch) || d.HoldID != h.HoldID {
 		m.Unlock()
 		return old, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
 	if d.ActiveInputID != "" {
 		m.Unlock()
 		return old, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
+	}
+	if !sameControlConnection(preview, d) {
+		m.Unlock()
+		return old, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 	}
 	if e = RequireControl(d); e != nil {
 		m.Unlock()
@@ -326,39 +324,34 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			m.Unlock()
 			return old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
-		inputs, err := a.Inputs(ctx, h.OwnerID)
+		inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
 		if err != nil {
 			m.Unlock()
 			return old, err
 		}
-		if obs.InputStateHash == "" || obs.InputStateHash != observedInputHash(inputs, d.DeviceID) {
+		if obs.InputStateHash == "" || obs.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
 			m.Unlock()
 			return old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
-		if obs.PrivacyFingerprint != scope.privacy.Fingerprint() {
-			m.Unlock()
-			return old, &Error{Code: "OBSERVATION_PRIVACY_CHANGED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-		}
+
 		app, e = authorizeInputAppScope(policy, d.Platform, op, app, &obs)
 		if e != nil {
 			m.Unlock()
 			return old, e
 		}
 		wireParams["app"] = app
-		if audit, ok := auditPayload.(map[string]any); ok {
-			audit["app"] = app
-		}
+		auditPayload["app"] = app
 	}
 	// Keep the original author request and hash. Only a first admission resolves
 	// its expression, after both inputId queries and observation identity checks.
 	if selector, exists := params["selector"]; exists && op != "web.click" && op != "web.fill" && op != "web.scroll" {
-		resolved, resolveErr := ResolveSelector(obs, selector)
+		resolved, resolveErr := uiselect.Resolve(obs, selector)
 		if resolveErr != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
 			code := "LOCATOR_UNAVAILABLE"
 			if resolveErr != nil {
 				code = resolveErr.Error()
 			} else if !resolved.Complete {
-				code = ErrSelectorFactsUnavailable.Error()
+				code = uiselect.ErrFactsUnavailable.Error()
 			} else if len(resolved.Nodes) > 1 {
 				code = "LOCATOR_AMBIGUOUS"
 			}
@@ -366,13 +359,9 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			return old, &Error{Code: code, NotAdmitted: true, Settlement: "not_sent"}
 		}
 		node := resolved.Nodes[0]
+		protectedInput = op == "type" && node.InputProtection == "protected"
 		wireParams["selector"] = map[string]any{"nodeId": node.NodeID}
-		if op == "type" && node.Sensitive {
-			secretText = true
-			if audit, ok := auditPayload.(map[string]any); ok {
-				audit["text"] = "[sensitive input]"
-			}
-		}
+
 	}
 	i := contracts.NativeInput{InputID: id, CertaintyMode: cap.CertaintyMode, OwnerID: h.OwnerID, DeviceID: d.DeviceID, AttemptID: attempt, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: func() string {
 		if cap.CertaintyMode == "device_journal" {
@@ -381,6 +370,10 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return ""
 	}(), PayloadHash: hash, AuthoredRequestHash: requestHash, Operation: op, Payload: auditPayload, StudioState: "planned", Settlement: "not_sent", CreatedAt: store.Now()}
 	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: hold, Workspace: workspace, Expected: &holdRevision, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &deviceRevision, ReadOnly: true})
+	if source, ok := a.providers[d.Platform].(providers.LifecycleSource); ok && nativeLifecycleOperation(op, params) {
+		command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, InputID: id, PayloadHash: hash, ControllerBinding: d.ControllerBinding, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: i.JournalInstanceID, Operation: op, Params: wireParams}
+		return a.inputLifecycleSource(ctx, workspace, h, d, i, command, source, &scope, settleBudget, settledState)
+	}
 	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i, CreateOnly: true}}, "input.updated", id); e != nil {
 		if errors.Is(e, store.ErrConflict) {
 			var raced contracts.NativeInput
@@ -421,7 +414,10 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	i = dispatch
 	d = nextDevice
-	command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, InputID: id, PayloadHash: hash, ControllerBinding: d.ControllerBinding, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: i.JournalInstanceID, Operation: op, Params: wireParams, Observation: obs, SecretText: secretText}
+	command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, InputID: id, PayloadHash: hash, ControllerBinding: d.ControllerBinding, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: i.JournalInstanceID, Operation: op, Params: wireParams, ProtectedInput: protectedInput}
+	if RequiresObservation(op) {
+		command.Observation = contracts.NativeCaptureRef{CaptureSeq: obs.CaptureSeq, Epoch: obs.Epoch, ProviderInstance: obs.ProviderInstance, AppContext: obs.AppContext, Viewport: obs.Viewport}
+	}
 	provider := a.providers[d.Platform]
 	nativeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleBudget)
 	call := a.registerCall(d.DeviceID, id, cancel)
@@ -437,7 +433,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		if a.WebViews == nil {
 			e = errors.New("WEBVIEW_UNAVAILABLE")
 		} else {
-			r, e = a.WebViews.Execute(nativeCtx, d, command)
+			r, e = a.WebViews.Execute(nativeCtx, d, command, obs)
 		}
 	} else {
 		r, e = provider.Input(nativeCtx, d, command)
@@ -454,6 +450,10 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			return recorded, &Error{Code: "INPUT_UNCERTAIN", InputID: id, Settlement: recorded.Settlement}
 		}
 		return recorded, nil
+	}
+	var rejection *providers.NativeInputRejectedError
+	if errors.As(e, &rejection) && rejection.Matches(command) {
+		return a.settleRequestRejectionLocked(workspace, recorded, d, rejection.Rejection)
 	}
 	if e != nil || !matches(i, r) || !terminal(r) || r.Source != cap.CertaintyMode {
 		if e == nil && matches(i, r) && r.Outcome == "in_flight" {
@@ -485,11 +485,18 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if e = a.Store.Batch(context.Background(), []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i}, {Kind: "device", ID: d.DeviceID, Value: current}}, "input.settled", id, nil); e != nil {
 		return a.uncertainLocked(workspace, i)
 	}
+	if settledState != nil {
+		state, err := a.Store.InputState(context.WithoutCancel(ctx), h.OwnerID, d.DeviceID)
+		if err != nil {
+			return i, err
+		}
+		*settledState = state
+	}
 	return i, nil
 }
 
 // Lifecycle inputs which do not address a captured screen have no observation.
-// Every screen-bound input shares the same identity and privacy admission.
+// Every screen-bound input shares the same identity and ownership admission.
 func RequiresObservation(operation string) bool { return contracts.InputRequiresObservation[operation] }
 
 func (a *Authority) uncertain(workspace string, i contracts.NativeInput, reason string) (contracts.NativeInput, error) {
@@ -635,13 +642,26 @@ func (a *Authority) beginStopLocked(ctx context.Context, d contracts.Device) (co
 	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err = a.Store.Batch(ctx, docs, "device.stopped", d.DeviceID, nil); err != nil {
 		a.poisoned.Store(true)
+	} else {
+		a.cancelLifecycleCalls(d.DeviceID)
 	}
 	return d, err
 }
 func sameStopGeneration(expected, current contracts.Device) bool {
 	return current.Fenced && expected.DeviceID == current.DeviceID && expected.Platform == current.Platform && expected.Kind == current.Kind && expected.DebugTarget == current.DebugTarget && expected.PlatformIdentityRef == current.PlatformIdentityRef && expected.BootIdentity == current.BootIdentity && expected.HoldID == current.HoldID && expected.Epoch == current.Epoch && expected.ProviderInstance == current.ProviderInstance && expected.JournalInstanceID == current.JournalInstanceID && expected.ControllerBinding == current.ControllerBinding && expected.ConnectionGeneration == current.ConnectionGeneration && expected.PreparationID == current.PreparationID
 }
+
+// A native fence advances the shared device, while its persisted proof belongs
+// to the stopping workspace. Frame that scope into the key without moving or
+// overwriting another workspace's receipt.
+func fenceRecordID(workspace, device string) string {
+	return strconv.Itoa(len(workspace)) + ":" + workspace + device
+}
+
 func (a *Authority) finishStop(ctx context.Context, workspace string, d contracts.Device) (contracts.Device, error) {
+	if err := a.stopNativeLifecycleSources(ctx, workspace, d); err != nil {
+		return d, err
+	}
 	provider := a.providers[d.Platform]
 	if provider == nil {
 		return d, errors.New("PROVIDER_UNAVAILABLE")
@@ -710,7 +730,7 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 	if !sameStopGeneration(d, current) {
 		return d, errors.New("STOP_OWNER_OR_GENERATION_CHANGED")
 	}
-	if err = a.Store.Put(ctx, "fence", d.DeviceID, workspace, proof); err != nil {
+	if err = a.Store.Put(ctx, "fence", fenceRecordID(workspace, d.DeviceID), workspace, proof); err != nil {
 		a.poisoned.Store(true)
 	}
 	return current, err
@@ -829,7 +849,13 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	}
 	return a.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: hold, Workspace: workspace, Value: contracts.ResourceClosure{ResourceID: hold, Kind: "device_hold", OwnerScope: h.OwnerKind, OwnerID: h.OwnerID, DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: h.ReleaseProof}}, {Kind: "hold", ID: hold, Workspace: workspace, Value: h}, {Kind: "device", ID: d.DeviceID, Value: d}}, "hold.released", hold, map[string]any{"proof": h.ReleaseProof})
 }
+
+var ErrOwnerResourcesUnresolved = errors.New("CRITICAL_RESOURCE_UNRESOLVED")
+
 func (a *Authority) Reconcile(ctx context.Context, workspace string, expected contracts.Device) error {
+	if err := a.reconcileNativeLifecycleSources(ctx, workspace, expected); err != nil {
+		return err
+	}
 	device := expected.DeviceID
 	m := a.lane(device)
 	m.Lock()
@@ -890,7 +916,7 @@ func (a *Authority) Reconcile(ctx context.Context, workspace string, expected co
 		}
 	}
 	var fence contracts.JournalProof
-	if _, e = a.Store.Get(ctx, "fence", device, &fence); e != nil || fence.FenceEpoch != d.Epoch || fence.JournalInstanceID != proof.JournalInstanceID || fence.ProviderInstance != proof.ProviderInstance {
+	if _, e = a.Store.GetInWorkspace(ctx, "fence", fenceRecordID(workspace, device), workspace, &fence); e != nil || fence.FenceEpoch != d.Epoch || fence.JournalInstanceID != proof.JournalInstanceID || fence.ProviderInstance != proof.ProviderInstance {
 		return errors.New("PERSISTED_FENCE_REQUIRED")
 	}
 	docs := []store.Doc{}
@@ -944,11 +970,11 @@ func (a *Authority) Reconcile(ctx context.Context, workspace string, expected co
 			// source still owns the device. Retain its fence and lease.
 			d.ActiveInputID = ""
 			h.State = "needs_attention"
-			docs = append(docs, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, store.Doc{Kind: "device", ID: device, Value: d})
+			docs = append(docs, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, store.Doc{Kind: "device", ID: device, Value: d}, store.Doc{Kind: "fence", ID: fenceRecordID(workspace, device), Workspace: workspace, Value: proof})
 			if e = a.Store.Batch(ctx, docs, "device.settlement_reconciled", device, map[string]any{"route": "P-a", "ownershipRetained": true}); e != nil {
 				return e
 			}
-			return errors.New("CRITICAL_RESOURCE_UNRESOLVED")
+			return ErrOwnerResourcesUnresolved
 		}
 		h.State = "released"
 		h.ReleaseProof = "P-a:" + store.ID("proof")
@@ -979,15 +1005,15 @@ func (a *Authority) historicalRuntimeInputReleased(ctx context.Context, workspac
 }
 
 func (a *Authority) Attest(ctx context.Context, workspace, device, who, note string, choices []string) (contracts.Attestation, error) {
-	_, pc, revision, e := a.currentPrivacy(ctx, workspace)
+	_, revision, e := a.workspaceSnapshot(ctx, workspace)
 	if e != nil {
 		return contracts.Attestation{}, e
 	}
-	redactedChoices := make([]string, len(choices))
+	choicesView := make([]string, len(choices))
 	for index, choice := range choices {
-		redactedChoices[index] = pc.RedactText(choice)
+		choicesView[index] = choice
 	}
-	redactedNote := pc.RedactText(note)
+	noteView := note
 	lane := a.lane(device)
 	lane.Lock()
 	defer lane.Unlock()
@@ -1002,11 +1028,16 @@ func (a *Authority) Attest(ctx context.Context, workspace, device, who, note str
 	if d.DeviceID != device {
 		return contracts.Attestation{}, errors.New("DEVICE_IDENTITY_MISMATCH")
 	}
-	r := contracts.Attestation{AttestationID: store.ID("attest"), DeviceID: device, Who: who, At: store.Now(), Choices: redactedChoices, Note: redactedNote}
+	r := contracts.Attestation{AttestationID: store.ID("attest"), DeviceID: device, Who: who, At: store.Now(), Choices: choicesView, Note: noteView}
 	return r, a.Store.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true}, {Kind: "device", ID: device, Expected: &deviceRevision, ReadOnly: true}, {Kind: "attestation", ID: r.AttestationID, Workspace: workspace, Value: r, CreateOnly: true}}, "attestation.updated", r.AttestationID, nil)
 }
 func (a *Authority) Recover(ctx context.Context) error {
-
+	if err := a.recoverNativeLifecycleSources(ctx); err != nil {
+		return err
+	}
+	if err := a.recoverAppOperations(ctx); err != nil {
+		return err
+	}
 	rows, e := a.Store.List(ctx, "input", "")
 	if e != nil {
 		return e
@@ -1036,10 +1067,26 @@ func (a *Authority) Recover(ctx context.Context) error {
 		if e = contracts.DecodeJSON(raw, &device); e != nil {
 			return e
 		}
+		if device.PreparationID != "" {
+			var preparation contracts.PreparationRecord
+			if _, e = a.Store.Get(ctx, "preparation", device.PreparationID, &preparation); e != nil {
+				return e
+			}
+			retired, retireErr := a.retirePreparationBinding(ctx, preparation, device, false)
+			if retireErr != nil {
+				return retireErr
+			}
+			if retired != nil {
+				device = *retired
+			}
+		}
 		device.Fenced = device.Fenced || device.PreparationID != ""
 		docs, setupErr := a.interruptPreparation(ctx, device)
 		if setupErr != nil {
 			return setupErr
+		}
+		if device.Readiness == nil {
+			device.Readiness = map[string]contracts.Readiness{}
 		}
 		device.Readiness["program"] = contracts.Readiness{Status: "needs_setup", Basis: "native transport must be reattached explicitly after Studio restart"}
 		device.Control = contracts.DeviceControl{Status: "unprepared", CheckedAt: store.Now(), Basis: "native executor must be reattached after Studio restart"}

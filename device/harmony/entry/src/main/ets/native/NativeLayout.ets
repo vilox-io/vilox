@@ -3,7 +3,7 @@ import { nativeEditable } from './NativeSemantics';
 
 interface LayoutNode { attributes: Record<string, string>; children: Array<LayoutNode>; }
 export interface LayoutIdentity { accessibilityId: string; windowId: string; hashcode: string; }
-export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; }
+export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; }
 
 function stringAttribute(attributes: Record<string, string>, name: string): string {
   const value = attributes[name];
@@ -36,11 +36,13 @@ export function sameLayoutIdentity(first: LayoutIdentity, second: LayoutIdentity
 // UiTest's dump contains a synthetic display root followed by real window roots.
 // Only those explicit window bundle names select the application. Parent/child
 // edges and native identities come directly from UiTest, never rectangles or ids.
-export function parseNativeLayout(text: string, app: string, sequence: string, width: number, height: number): LayoutCapture {
+export function parseNativeLayout(text: string, app: string, sequence: string, width: number, height: number, globalAccessibility: boolean = false): LayoutCapture {
   const root = JSON.parse(text) as LayoutNode;
   if (!root || !Array.isArray(root.children) || root.children.length > 1000) { throw new Error('native layout window roots invalid'); }
-  const result: LayoutCapture = { tree: [], nodes: [], identities: [] };
+  const result: LayoutCapture = { tree: [], nodes: [], identities: [], accessibilityCounts: {} };
+  const allNodes: Array<LayoutNode> = [];
   for (const window of root.children) {
+    if (globalAccessibility) { countAccessibilityIds(window, result.accessibilityCounts, allNodes, 0); }
     if (!window || !window.attributes || typeof window.attributes.bundleName !== 'string') { throw new Error('native layout window identity unavailable'); }
     if (window.attributes.bundleName !== app) { continue; }
     result.tree.push(materialize(window, app, sequence, width, height, 0, result));
@@ -64,22 +66,35 @@ function materialize(source: LayoutNode, app: string, sequence: string, width: n
   const bounds = [Number(rawBounds[1]), Number(rawBounds[2]), Number(rawBounds[3]), Number(rawBounds[4])];
   if (!bounds.every((value: number) => Number.isSafeInteger(value)) || bounds[2] < bounds[0] || bounds[3] < bounds[1]) { throw new Error('native layout bounds invalid'); }
   const type = stringAttribute(attributes, 'type');
-  const sensitive = type === 'TextInput' || type === 'TextArea';
+  const editable = nativeEditable(type);
   const children: Array<UINode> = [];
   const node: UINode = {
     nodeId: sequence + ':' + String(result.nodes.length), id: stringAttribute(attributes, 'id'),
     text: stringAttribute(attributes, 'text'), class: type, package: app,
     bounds: [Math.max(0, Math.min(width, bounds[0])), Math.max(0, Math.min(height, bounds[1])), Math.max(0, Math.min(width, bounds[2])), Math.max(0, Math.min(height, bounds[3]))],
-    sensitive: sensitive, enabled: booleanAttribute(attributes, 'enabled'), clickable: booleanAttribute(attributes, 'clickable'),
+    enabled: booleanAttribute(attributes, 'enabled'), clickable: booleanAttribute(attributes, 'clickable'),
     visible: booleanAttribute(attributes, 'visible'), focused: booleanAttribute(attributes, 'focused'),
     selected: booleanAttribute(attributes, 'selected'), scrollable: booleanAttribute(attributes, 'scrollable'),
     label: stringAttribute(attributes, 'description'), hint: stringAttribute(attributes, 'hint'),
-    role: role(type), editable: nativeEditable(type), children: children
+    role: role(type), editable: editable, children: children
   };
-  if (sensitive) { node.inputProtection = 'unknown'; }
+  if (editable) { node.inputProtection = 'unknown'; }
   if (booleanAttribute(attributes, 'checkable')) { node.checked = booleanAttribute(attributes, 'checked'); }
   result.nodes.push(node);
   result.identities.push({ accessibilityId: rawId, windowId: windowId, hashcode: hashcode });
   for (const child of source.children) { children.push(materialize(child, app, sequence, width, height, depth + 1, result)); }
   return node;
+}
+
+// Numeric AX selectors search every window. Keep the complete dump's collision
+// count even though the public App tree intentionally contains only its App.
+function countAccessibilityIds(node: LayoutNode, counts: Record<string, number>, visited: Array<LayoutNode>, depth: number): void {
+  if (!node || !node.attributes || !Array.isArray(node.children) || depth >= 100 || visited.length >= 10000) {
+    throw new Error('native layout global identity inventory invalid');
+  }
+  visited.push(node);
+  const id = stringAttribute(node.attributes, 'accessibilityId');
+  if (!/^(0|[1-9][0-9]{0,19})$/.test(id) || id.length === 20 && id > '18446744073709551615') { throw new Error('native layout global accessibility identity invalid'); }
+  counts[id] = (counts[id] || 0) + 1;
+  for (const child of node.children) { countAccessibilityIds(child, counts, visited, depth + 1); }
 }

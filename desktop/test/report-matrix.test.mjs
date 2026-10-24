@@ -36,7 +36,7 @@ function render(cell, extra = {}) {
     run: { runId: "run", deviceIds: ["device"], verdict: { headline: "incomplete", exitCode: 3, reasons: [], flags: [] }, cleanup: [] },
     attempts: [], devices: [{ deviceId: "device", alias: "测试设备" }],
     matrix: [{ testId: "test", title: "指定平台用例", deviceId: "device", ...cell }],
-    notice: "masked", manifestHash: "sealed", sealedPayloadBase64: "",
+    notice: "original report", manifestHash: "sealed", sealedPayloadBase64: "",
     nativeScope: { runId: "run", workspaceId: "w", holds: [] },
     nativeInputs: [], nativeInputOrigins: [], retryLinks: [],
     ...extra,
@@ -129,9 +129,9 @@ test("sealed report renders attachment identity, original-image region and struc
   const stages = ["beforeEach", "body", "afterEach", "fixture", "operation"];
   const selected = { ...attempt("sealed-attempt", 0), sealedAt: "2026-10-20T00:00:00Z",
     attachments: [
-      { name: "保存按钮", contentType: "image/png", evidenceId: "masked-screen", bounds: [10, 20, 110, 70] },
-      { name: "执行摘要", contentType: "text/plain", evidenceId: "masked-summary" },
-      { name: "结构化结果", contentType: "application/json", evidenceId: "masked-json" },
+      { name: "保存按钮", contentType: "image/png", evidenceId: "original-screen", bounds: [10, 20, 110, 70] },
+      { name: "执行摘要", contentType: "text/plain", evidenceId: "original-summary" },
+      { name: "结构化结果", contentType: "application/json", evidenceId: "original-json" },
     ],
     authorFailures: stages.map((stage, index) => ({ stage, index, code: "OPERATION_FAILED" })),
   };
@@ -140,11 +140,11 @@ test("sealed report renders attachment identity, original-image region and struc
   const bytes = Buffer.from(JSON.stringify(body));
   const report = await verify({ ...body, manifestHash: createHash("sha256").update(bytes).digest("hex"), sealedPayloadBase64: bytes.toString("base64") });
   const html = renderToStaticMarkup(createElement(ReportView, { report, online: false, workspace: "w", perform: async () => {}, back() {} }));
-  for (const value of ["本次尝试附件", "保存按钮", "image/png", "masked-screen", "执行摘要", "text/plain", "application/json", "原截图附件区域：左 10、上 20、右 110、下 70（100 × 50 像素）", "查看附件：保存按钮", "作者执行失败", "OPERATION_FAILED"])
+  for (const value of ["本次尝试附件", "保存按钮", "image/png", "original-screen", "执行摘要", "text/plain", "application/json", "原截图附件区域：左 10、上 20、右 110、下 70（100 × 50 像素）", "查看附件：保存按钮", "作者执行失败", "OPERATION_FAILED"])
     assert.ok(html.includes(value), value);
   for (const stage of stages) assert.match(html, new RegExp(`data-author-failure-stage="${stage}"`));
   assert.match(html, /第 5 项/);
-  assert.match(html, /原始或不安全附件不可离线读取/);
+  assert.match(html, /离线可查看本机已保存且校验通过的证据/);
   const unsafeText = "private-exception-text-must-not-appear";
   const unexpectedExtras = { ...report, attempts: report.attempts.map((a) => ({ ...a, authorFailures: a.authorFailures.map((failure) => ({ ...failure, message: unsafeText, exception: unsafeText })) })) };
   const protectedHTML = renderToStaticMarkup(createElement(ReportView, { report: unexpectedExtras, online: false, workspace: "w", perform: async () => {}, back() {} }));
@@ -159,7 +159,7 @@ test("screenshot attachment clips the verified original coordinate region rather
   }));
   assert.match(html, /viewBox="10 20 100 50"/);
   assert.match(html, /<image[^>]+width="160" height="100"/);
-  assert.match(html, /已脱敏原截图的附件区域/);
+  assert.match(html, /原截图的附件区域/);
   const invalid = renderToStaticMarkup(createElement(ScreenshotRegion, { source: "unused", bounds: [10, 20, 200, 70], width: metadata.width, height: metadata.height, name: "越界" }));
   assert.match(invalid, /范围超出原截图/);
   assert.doesNotMatch(invalid, /<svg/);

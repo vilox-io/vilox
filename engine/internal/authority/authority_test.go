@@ -4,10 +4,9 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/testsupport/device"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -27,15 +26,14 @@ func setup(t *testing.T) (*Authority, *testdevice.Provider, contracts.Hold) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { p.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, e := evidence.New(s, priv)
+	ev, e := evidence.New(s)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []string{}}, Privacy: map[string]any{}}); e != nil {
+	if e := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []string{}}, Evidence: map[string]any{}}); e != nil {
 		t.Fatal(e)
 	}
-	a := New(s, ev, priv, []providers.Provider{p})
+	a := New(s, ev, []providers.Provider{p})
 	if _, e = a.List(context.Background(), true); e != nil {
 		t.Fatal(e)
 	}
@@ -202,25 +200,6 @@ func TestDiskFailureDoesNotDispatch(t *testing.T) {
 	}
 }
 
-func TestCentralPolicyRejectsUnauthorizedSecretBeforeResolution(t *testing.T) {
-	a, _, h := setup(t)
-	ctx := context.Background()
-	if e := a.Privacy.Keys.Set("secret/forbidden", []byte("never-type-me")); e != nil {
-		t.Fatal(e)
-	}
-	observation, e := a.Observe(ctx, "w", h.HoldID)
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, e = a.Input(ctx, "w", h.HoldID, "", "secret-input", "type", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "password"}, "text": map[string]any{"$secret": "keychain:vilox/forbidden"}}, observation.ObsID)
-	if e == nil || e.Error() != "SECRET_REF_NOT_ALLOWED" {
-		t.Fatal(e)
-	}
-	rows, _ := a.Store.List(ctx, "input", "w")
-	if len(rows) != 0 {
-		t.Fatal("secret was admitted before policy")
-	}
-}
 func TestFailedFenceWritePoisonsAdmission(t *testing.T) {
 	a, p, h := setup(t)
 	ctx := context.Background()
@@ -245,7 +224,7 @@ func TestOldHostCaptureCannotBeUsedForInputAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := New(a.Store, a.Evidence, a.Privacy, []providers.Provider{p})
+	next := New(a.Store, a.Evidence, []providers.Provider{p})
 	_, err = next.Input(ctx, "w", h.HoldID, "", "stale-host-frame", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID)
 	if err == nil || err.Error() != "STALE_OBSERVATION" {
 		t.Fatal("old-host frame admitted", err)

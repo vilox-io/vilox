@@ -119,9 +119,9 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
     if (method === "manual.observe") {
       const id = "capture-" + ++captures;
       const observed = { obsId: id, appContext: "dev.vilox.demo", captureSeq: String(captures), treeComplete: true,
-        deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs", privacyFingerprint: "privacy",
-        origin: { holdId: "hold", connectionHash: "connection" }, mask: "masked", afterSettled: true,
-        viewport: { physicalSize: [100, 100] }, tree: [{ nodeId: id + ":field", id: "username", text: "", sensitive: false,
+        deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+        origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true,
+        viewport: { physicalSize: [100, 100] }, tree: [{ nodeId: id + ":field", id: "username", text: "",
           enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100] }] };
       return options.observe ? options.observe(observed, captures) : observed;
     }
@@ -150,7 +150,10 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
   }
   function button(label) { return elements(tree, "button").find((item) => [item.props.children].flat(Infinity).join("").includes(label)); }
   render(); await settle();
-  button("username").props.onClick(); await settle();
+  if (options.control !== false) {
+    await button("更新画面").props.onClick(); await settle();
+    button("username").props.onClick(); await settle();
+  }
   return { requests, errors, messages, settle, button,
     status: () => elements(tree, "p").flatMap((item) => [item.props.children].flat(Infinity)).join(" "),
     text: () => elements(tree, TextInput)[0], frame: () => elements(tree, "div").find((item) => item.props.className?.startsWith("phone-frame")),
@@ -297,7 +300,7 @@ test("DeviceCard dispatches one exact capture-bound type and only successful rec
       assert.equal(saves[0].params.source, "case: 录制草稿\nrequires: {}\nsteps: []\n");
       if (settlement === "settled_ok") {
         const source = saves.at(-1).params.source;
-        const recorded = recordStep("type", inputs[0].params.params, [{ nodeId: request.target.nodeId, id: "username", text: "", sensitive: false }]);
+        const recorded = recordStep("type", inputs[0].params.params, [{ nodeId: request.target.nodeId, id: "username", text: "", }]);
         assert.ok(source.includes(JSON.stringify(recorded)));
         assert.equal(saves[1].params.caseId, "recorded");
         assert.equal(saves[1].params.expectedRevision, 1);
@@ -356,7 +359,6 @@ test("recording refuses unrepresentable typing before dispatch and retains the d
   for (const patch of [
     (obs) => ({ ...obs, treeComplete: false }),
     (obs) => ({ ...obs, tree: [{ ...obs.tree[0], id: "", class: "username" }] }),
-    (obs) => ({ ...obs, tree: [{ ...obs.tree[0], sensitive: true }] }),
   ]) {
     for (const recording of [true, false]) {
       const ui = await cardHarness(undefined, { observe: (obs) => patch(obs) });

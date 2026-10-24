@@ -4,7 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/binary"
 	"encoding/json"
@@ -194,18 +194,11 @@ func TestContextDocumentsArchiveAndOutputBudgets(t *testing.T) {
 	}
 }
 
-func TestContextDocumentsLoadContextKeepsOriginalHashesRedactionAndKnowledge(t *testing.T) {
+func TestContextDocumentsLoadContextKeepsOriginalTextHashesAndKnowledge(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
 	w, err := o.Workspace(ctx, "w")
 	if err != nil {
-		t.Fatal(err)
-	}
-	w.Policy["secretRefs"] = []string{"keychain:vilox/document-token"}
-	if err = o.Privacy.Keys.Set("secret/document-token", []byte("private-doc-token")); err != nil {
-		t.Fatal(err)
-	}
-	if err = o.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.Mkdir(filepath.Join(w.Root, ".knowledge"), 0700); err != nil {
@@ -232,15 +225,15 @@ func TestContextDocumentsLoadContextKeepsOriginalHashesRedactionAndKnowledge(t *
 		t.Fatal("explicit documents or existing knowledge behavior changed", bundle)
 	}
 	for _, document := range bundle.Documents {
-		if document.SHA256 != workersup.Hash(files[document.Path]) || document.Text == "" || strings.Contains(document.Text, "private-doc-token") || strings.HasSuffix(document.Path, "ignored.csv") {
-			t.Fatal("source hash, text or redaction was lost", document)
+		if document.SHA256 != workersup.Hash(files[document.Path]) || document.Text == "" || strings.HasSuffix(document.Path, "ignored.csv") {
+			t.Fatal("source hash or original text was lost", document)
 		}
-		if document.Path == "requirements.csv" && !strings.Contains(document.Text, "[redacted]") {
-			t.Fatal("attachment did not pass through the workspace privacy snapshot")
+		if document.Path == "requirements.csv" && !strings.Contains(document.Text, "private-doc-token") {
+			t.Fatal("attachment lost its original text")
 		}
 	}
 	canonical, _ := json.Marshal(bundle.Documents)
-	if bundle.Digest != privacy.Hash(canonical) {
+	if bundle.Digest != digest.Hash(canonical) {
 		t.Fatal("extracted text did not enter the canonical context digest")
 	}
 	// The new binary format support is explicit-source-only; scanning the
@@ -298,48 +291,7 @@ func TestContextDocumentsLoadContextRejectsEscapesRawAndTextBudgets(t *testing.T
 	}
 }
 
-type contextRevisionKeys struct {
-	privacy.KeyStore
-	hook func()
-}
-
-func (keys *contextRevisionKeys) Get(name string) ([]byte, error) {
-	if name == "secret/revision-fixture" && keys.hook != nil {
-		hook := keys.hook
-		keys.hook = nil
-		hook()
-	}
-	return keys.KeyStore.Get(name)
-}
-
-func TestContextDocumentsRetainsPrivacyRevisionAndCancellationChecks(t *testing.T) {
-	o, _ := verificationFixture(t)
-	w, err := o.Workspace(context.Background(), "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(w.Root, "requirement.csv")
-	if err = os.WriteFile(path, []byte("action,expected\nSearch,empty\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	w.Policy["secretRefs"] = []string{"keychain:vilox/revision-fixture"}
-	if err = o.Store.Put(context.Background(), "workspace", "w", "w", w); err != nil {
-		t.Fatal(err)
-	}
-	if err = o.Privacy.Keys.Set("secret/revision-fixture", []byte("fixture-private-value")); err != nil {
-		t.Fatal(err)
-	}
-	keys := &contextRevisionKeys{KeyStore: o.Privacy.Keys, hook: func() {
-		w.Name = "a concurrent workspace revision"
-		if err := o.Store.Put(context.Background(), "workspace", "w", "w", w); err != nil {
-			t.Fatal(err)
-		}
-	}}
-	o.Privacy.Keys = keys
-	bundle, err := o.LoadContext(context.Background(), "w", []string{"requirement.csv"}, nil)
-	if err == nil || err.Error() != "WORKSPACE_PRIVACY_POLICY_CHANGED" || len(bundle.Documents) != 0 {
-		t.Fatal("attachment read bypassed the original privacy revision guard", bundle, err)
-	}
+func TestContextDocumentsCancellationDoesNotReturnPartialText(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if text, err := contextAttachmentText(ctx, "requirement.csv", []byte("test,value")); !errors.Is(err, context.Canceled) || text != "" {

@@ -26,12 +26,11 @@ import {
 import { flowSelectorSources, bindFlowAsset } from "./selector.js";
 import type { Selector } from "./generated/protocol.js";
 import { PROTOCOL_VERSION } from "./generated/protocol.js";
-import { verifyRuntimeManifest } from "./runtime-identity.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
-// Frozen author modules reference the SDK supplied by this verified Worker.
+// Frozen author modules reference the SDK supplied by this Worker.
 // Bundling a second SDK creates different Locator/Agent class identities and
 // runtime-local state. The opaque specifier keeps snapshots relocatable while
-// the bootstrap/runtime hashes bind the one actual implementation.
+// each attempt uses the same installed implementation.
 const authorRuntimeSpecifier = "vilox:author-runtime";
 registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier === authorRuntimeSpecifier)
@@ -57,7 +56,6 @@ interface FlowSelectorDeclaration {
 interface Snapshot {
   version: string;
   protocolVersion: string;
-  runtimeHash: string;
   bundle: string;
   bundleHash: string;
   manifest: ManifestTest[];
@@ -178,7 +176,7 @@ function frozenAssetReferences(modules: Map<string, SourceModule>) {
     const key = file + "\0" + name;
     if (seen.has(key)) return;
     seen = new Set([...seen, key]);
-    if (file === "@vilox/wright") {
+    if (file === "@vilox/test") {
       if (name === "asset" || name === "flow" || name === "data") return { kind: name };
       return;
     }
@@ -233,7 +231,7 @@ function frozenAssetReferences(modules: Map<string, SourceModule>) {
     if (!value) return false;
     if (["asset", "flow", "dataRead", "data"].includes(value.kind)) return true;
     if (value.kind !== "namespace" || seen.has(value.module)) return false;
-    if (value.module === "@vilox/wright") return true;
+    if (value.module === "@vilox/test") return true;
     const module = modules.get(value.module);
     if (!module) return false;
     seen = new Set([...seen, value.module]);
@@ -323,11 +321,7 @@ async function rootPath(root: string, path: string) {
     throw new Error("Source escapes author workspace");
   return full;
 }
-async function runtimeHash() {
-  const meta = await verifyRuntimeManifest(fileURLToPath(new URL("..", import.meta.url)));
-  if (meta.protocolVersion !== PROTOCOL_VERSION) throw new Error("RUNTIME_MANIFEST_INVALID");
-  return meta.sdkHash;
-}
+
 function manifest(t: Registration): ManifestTest {
   return {
     testId: t.id,
@@ -359,8 +353,6 @@ function mockScopesFrom(source: unknown, field: "mockScopes" | "scopes"): Record
   return scopes as Record<string, unknown>;
 }
 export async function collect(inputPath: string, outputPath: string) {
-  const sdkHash = await runtimeHash();
-  const verifiedSDKs = new Set<string>();
   const input = (await readJSON(inputPath)) as {
     root: string;
     entryPoints: string[];
@@ -433,25 +425,9 @@ export async function collect(inputPath: string, outputPath: string) {
         name: "vilox-register-source",
         setup(b) {
           b.onResolve({ filter: /^vilox:author-runtime$/ }, () => ({ path: authorRuntimeSpecifier, external: true }));
-          b.onResolve({ filter: /^@vilox\/wright$/ }, async (args) => {
-            if (args.pluginData?.viloxSDKResolving) return;
-            const resolved = await b.resolve(args.path, {
-              resolveDir: args.resolveDir,
-              kind: args.kind,
-              pluginData: { viloxSDKResolving: true },
-            });
-            if (resolved.errors.length) return { errors: resolved.errors };
-            const sdkEntry = await realpath(resolved.path);
-            const packageRoot = dirname(dirname(sdkEntry));
-            if (sdkEntry !== resolve(packageRoot, "dist/index.js")) throw new Error("AUTHOR_SDK_RUNTIME_MISMATCH");
-            if (!verifiedSDKs.has(packageRoot)) {
-              const sdk = await verifyRuntimeManifest(packageRoot, false);
-              if (sdk.sdkHash !== sdkHash || sdk.protocolVersion !== PROTOCOL_VERSION)
-                throw new Error("AUTHOR_SDK_RUNTIME_MISMATCH");
-              verifiedSDKs.add(packageRoot);
-            }
-            return { path: authorRuntimeSpecifier, external: true };
-          });
+          // This module belongs to the installed Vilox runtime. Never resolve
+          // a project copy or execute its dependencies as a second author API.
+          b.onResolve({ filter: /^@vilox\/test$/ }, () => ({ path: authorRuntimeSpecifier, external: true }));
           b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
             if (args.path.startsWith(sdkDirectory + sep)) return;
             const text = await readFile(args.path, "utf8");
@@ -461,7 +437,7 @@ export async function collect(inputPath: string, outputPath: string) {
             const imports = new Map<string, string>();
             for (const node of tree.body) {
               if (!node.source || typeof node.source.value !== "string") continue;
-              if (node.source.value === "@vilox/wright") imports.set(node.source.value, "@vilox/wright");
+              if (node.source.value === "@vilox/test") imports.set(node.source.value, "@vilox/test");
               else {
                 const dependency = await b.resolve(node.source.value, { resolveDir: dirname(args.path), kind: "import-statement" });
                 if (!dependency.errors.length && !dependency.external) imports.set(node.source.value, dependency.path);
@@ -544,7 +520,6 @@ export async function collect(inputPath: string, outputPath: string) {
   const data: Omit<Snapshot, "hash"> = {
     version: VERSION,
     protocolVersion: PROTOCOL_VERSION,
-    runtimeHash: sdkHash,
     bundle: Buffer.from(bytes).toString("base64"),
     bundleHash: hash(bytes),
     manifest: r.tests.map(manifest),
@@ -561,7 +536,6 @@ export async function collect(inputPath: string, outputPath: string) {
       snapshotPath: out,
       definitionHash: value.hash,
       manifest: value.manifest,
-      runtimeHash: value.runtimeHash,
     }),
   );
 }
@@ -571,7 +545,7 @@ async function attempt(snapshotPath: string, testId: string) {
   if (
     hash(JSON.stringify(rest)) !== claimed ||
     hash(Buffer.from(s.bundle, "base64")) !== s.bundleHash ||
-    s.runtimeHash !== (await runtimeHash())
+    s.protocolVersion !== PROTOCOL_VERSION
   )
     throw new Error("DEFINITION_MISMATCH");
   const r: Runtime = {
@@ -597,15 +571,7 @@ async function attempt(snapshotPath: string, testId: string) {
   const expected = s.manifest.find((t) => t.testId === testId);
   if (!reg || !expected || reg.hash !== expected.hash)
     throw new Error("DEFINITION_MISMATCH");
-  const secretConfig = s.config.secrets as
-    | Record<string, { ref: string }>
-    | undefined;
-  const failures = await executeRegistration(
-    reg,
-    Object.fromEntries(
-      Object.entries(secretConfig ?? {}).map(([k, v]) => [k, v.ref]),
-    ),
-  );
+  const failures = await executeRegistration(reg);
   const error = failures[0]?.code ?? "";
   console.log(
     JSON.stringify({

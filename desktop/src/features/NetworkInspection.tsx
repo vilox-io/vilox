@@ -35,6 +35,7 @@ export function SavedMetadataInspector({ metadata }: { metadata: SavedFlowMetada
   return <section aria-label="完整已存元数据与有界预览">
     <p className="muted">完整已存元数据已读取。页面只按需显示有界预览；下载保留全部 {bytes.byteLength} 个已存字节，不重新序列化。原始交换与正文仍通过各自证据读取。</p>
     <SavedDownload bytes={bytes} name={`${flow.flowId}-saved-metadata.json`} label="完整已存元数据" />
+    {flow.mockState && <dl aria-label="原始 Mock 状态决定"><dt>规则修订</dt><dd>{flow.mockState.ruleRevision}</dd><dt>代次 / 分配序号</dt><dd>{flow.mockState.generation} / {flow.mockState.ordinal}</dd><dt>原决定</dt><dd>{flow.mockState.outcome}{flow.mockState.responseIndex >= 0 ? ` · 响应段 ${flow.mockState.responseIndex + 1}` : ""}{flow.mockState.exhausted ? " · 已耗尽" : ""}</dd><dt>交付</dt><dd>{flowLifecycleLabel(flow)}；交付未知不返还已分配序号</dd></dl>}
     <MetadataFieldPreview label="请求头" value={flow.requestHeaders ?? {}} />
     <MetadataFieldPreview label="响应头" value={flow.responseHeaders ?? {}} />
     {flow.forwardedRequestHeaders && <MetadataFieldPreview label="转发请求头" value={flow.forwardedRequestHeaders} />}
@@ -112,7 +113,7 @@ export function StreamInspector({ flow, workspace, online, snapshotId = "" }: { 
     const request = ++reading.current;
     setSelected(null); setError("");
     try {
-      const payload = await call<FlowEvidence>("evidence.read", workspace, { evidenceId: chunk.evidenceId, raw: true });
+      const payload = await call<FlowEvidence>("evidence.read", workspace, { evidenceId: chunk.evidenceId });
       if (version === owner.current && request === reading.current) {
         await savedStreamBytes(payload, workspace, flow, chunk);
         if (version !== owner.current || request !== reading.current) return;
@@ -296,7 +297,7 @@ export function GRPCMockTerminalEditor({ source, disabled, change }: {
   }, [source, id, rules]);
   return <details>
     <summary>gRPC Mock 终端状态与 metadata</summary>
-    <p className="muted">初始 HTTP headers、Protobuf 消息正文、终端 trailers 分别保存。这里修改终端字段并写回同一份规则草稿；审查后才会应用。Protobuf 消息可在规则中的 descriptor／body／typed patch 字段编辑。</p>
+    <p className="muted">初始 HTTP headers、Protobuf 消息正文、终端 trailers 分别保存。这里修改终端字段并写回同一份规则草稿；保存并明确应用后才生效。Protobuf 消息可在规则中的 descriptor／body／typed patch 字段编辑。</p>
     {!rules.length ? <p className="muted">先从完整 gRPC Flow 生成 Mock，或在 JSON 草稿中声明 gRPC Mock 规则。</p> : <form onSubmit={(event) => {
       event.preventDefault(); setError("");
       try { change(editGRPCMockTerminal(source, id, status, message, metadata, trailersOnly)); }

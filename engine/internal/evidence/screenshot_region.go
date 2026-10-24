@@ -10,8 +10,8 @@ import (
 	"math"
 )
 
-// PutScreenshotRegionPinned derives pixels itself from a proven masked capture;
-// callers supply geometry, never replacement image bytes or a masking claim.
+// PutScreenshotRegionPinned derives pixels itself from a proven capture;
+// callers supply geometry, never replacement image bytes.
 func (s *Store) PutScreenshotRegionPinned(ctx context.Context, workspace, sourceRef string, bounds []int64, maxDimension, maxBytes int) (contracts.EvidenceItem, int, int, func(), error) {
 	fail := func(err error) (contracts.EvidenceItem, int, int, func(), error) {
 		return contracts.EvidenceItem{}, 0, 0, nil, err
@@ -19,20 +19,20 @@ func (s *Store) PutScreenshotRegionPinned(ctx context.Context, workspace, source
 	if len(bounds) != 4 || maxDimension < 1 || maxDimension > 1280 || maxBytes < 1 || maxBytes > 2<<20 {
 		return fail(errors.New("SCREENSHOT_REGION_INVALID"))
 	}
-	pc, revision, err := s.preparePrivacy(ctx, workspace)
+	revision, err := s.workspaceRevision(ctx, workspace)
 	if err != nil {
 		return fail(err)
 	}
-	raw, item, releaseRead, err := s.ReadModelOwned(ctx, sourceRef, workspace, pc)
+	raw, item, releaseRead, err := s.ReadOwned(ctx, sourceRef, workspace)
 	if err != nil {
 		return fail(err)
 	}
 	defer releaseRead()
-	if item.Kind != "screenshot" || item.Sensitive || item.Mask != "masked" || item.Truncated || len(raw) > 32<<20 {
+	if item.Kind != "screenshot" || item.Truncated || len(raw) > 32<<20 {
 		return fail(errors.New("SCREENSHOT_SOURCE_UNVERIFIED"))
 	}
-	var source policyProof
-	if _, err := s.DB.GetInWorkspace(ctx, "evidence_policy", sourceRef, workspace, &source); err != nil {
+	source, err := s.captureProof(ctx, item)
+	if err != nil {
 		return fail(err)
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
@@ -68,7 +68,7 @@ func (s *Store) PutScreenshotRegionPinned(ctx context.Context, workspace, source
 			continue
 		}
 		source.DerivedFrom, source.SourceHash, source.SourceBounds, source.Width, source.Height = sourceRef, item.Hash, append([]int64(nil), bounds...), width, height
-		items, release, err := s.publisher.publish(ctx, s, workspace, []publicationWrite{{StageWrite: StageWrite{Kind: "screenshot", Body: encoded.Bytes(), Mask: "masked"}, derivedCapture: &source}}, pc, revision, true, nil)
+		items, release, err := s.publisher.publish(ctx, s, workspace, []publicationWrite{{StageWrite: StageWrite{Kind: "screenshot", Body: encoded.Bytes()}, derivedCapture: &source}}, revision, true, nil)
 		if err != nil {
 			return fail(err)
 		}

@@ -34,7 +34,7 @@ test("omitted rule bodies are status-only, not an empty rule set or an editable 
   assert.ok(!html.includes(raw));
   assert.match(html, /<textarea[^>]+disabled=""[^>]*><\/textarea>/);
   assert.doesNotMatch(html, /保存规则修订/);
-  assert.match(html, /<button[^>]+disabled=""[^>]*>审查草稿<\/button>/);
+  assert.match(html, /<button[^>]+disabled=""[^>]*>预览草稿（可选）<\/button>/);
   assert.match(html, /<button[^>]+disabled=""[^>]*>应用到勾选会话<\/button>/);
   assert.doesNotMatch(html, /没有规则|无规则|>\[\]<\/textarea>/);
 });
@@ -43,7 +43,7 @@ test("a normal authorized Desktop connection can edit an actual empty rule set w
   const html = renderToStaticMarkup(createElement(SessionRuleEditor, { session, online: true, source: "[]", notice: "", change() {}, review() {}, apply() {} }));
   assert.match(html, />\[\]<\/textarea>/);
   assert.doesNotMatch(html, /<textarea[^>]+disabled|规则正文未提供|审批/);
-  assert.match(html, /<button>审查草稿<\/button>/);
+  assert.match(html, /<button>预览草稿（可选）<\/button>/);
   assert.match(html, /<button[^>]+disabled=""[^>]*>应用到勾选会话<\/button>/);
 });
 

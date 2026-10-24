@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
@@ -35,8 +34,7 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if err = db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}}); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,14 +47,14 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if wrap != nil {
 		driver = wrap(provider)
 	}
-	a := authority.New(db, ev, priv, []providers.Provider{driver})
+	a := authority.New(db, ev, []providers.Provider{driver})
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	n := netplane.New(db, ev, priv)
+	n := netplane.New(db, ev)
 	t.Cleanup(func() { n.Close() })
 	o := &Orchestrator{Store: db, Authority: a, Net: n}
 	run := contracts.Run{RunID: "borrower", WorkspaceID: "w", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
@@ -71,19 +69,23 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if err != nil {
 		t.Fatal(err)
 	}
+	run.NetworkSessions = map[string]string{hold.DeviceID: session.SessionID}
+	if err = db.Put(ctx, "run", run.RunID, "w", run); err != nil {
+		t.Fatal(err)
+	}
 	n.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", n.ClaimProxyRoute, n.VerifyProxyListener)
 	device, _ := a.Device(ctx, hold.DeviceID)
 	device.DebugTarget = "fixture"
 	if _, err := n.PrepareProxyRoute(ctx, "w", session.SessionID, device, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.Borrow(ctx, "w", hold.DeviceID, run.RunID, true); err != nil {
+	if _, err = n.Borrow(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, "attempt", contracts.NetworkEndpointClient{AppID: "app", DefinitionHash: "definition", ClientGeneration: hold.Epoch}, nil); err != nil {
+	if _, err = n.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, "attempt", contracts.NetworkEndpointClient{AppID: "app", DefinitionHash: "definition", ClientGeneration: hold.Epoch}, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.CloseRun(ctx, hold.DeviceID, run.RunID); err != nil {
+	if _, err = n.CloseRun(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
 		t.Fatal(err)
 	}
 	return o, run, hold, session, provider
@@ -154,11 +156,11 @@ func TestNetworkResumeRestoresLatestManualGenerationAfterExactOwnerRelease(t *te
 	o, run, hold, session := borrowedNetwork(t)
 	ctx := context.Background()
 	releaseBorrower(t, o, hold)
-	review, err := o.Net.Review(ctx, "w", "actor", []netplane.Rule{{ID: "manual-edited", Action: "mock", Status: 200, Body: "latest-manual"}}, nil)
+	review, err := o.Net.SaveRules(ctx, "w", []netplane.Rule{{ID: "manual-edited", Action: "mock", Status: 200, Body: "latest-manual"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Net.ApplyReview(ctx, "w", "actor", review.ReviewID, []string{session.SessionID}, map[string]string{session.SessionID: session.Generation}); err != nil {
+	if _, err := o.Net.ApplyRevision(ctx, "w", review.Revision, []string{session.SessionID}, map[string]string{session.SessionID: session.Generation}); err != nil {
 		t.Fatal(err)
 	}
 	var updated contracts.NetworkSession

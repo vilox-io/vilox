@@ -16,16 +16,23 @@ import (
 type lifecycleTransport struct {
 	provider *Provider
 	id       string
-	serial   string
+	identity string
 	boot     string
 }
 
 func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device) (*lifecycleTransport, error) {
-	serial := strings.TrimPrefix(d.PlatformIdentityRef, "android:")
-	if d.Platform != "android" || d.PlatformIdentityRef != "android:"+serial || !hardwareSerial.MatchString(serial) || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
+	return p.pinTransport(ctx, d, d.BootIdentity)
+}
+
+// expectedBoot belongs to an existing lifecycle owner. A fresh preparation
+// selects the exact hardware/ADB transport first, then records its current boot
+// before any effect; it must not inherit the previous preparation's boot.
+func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, expectedBoot string) (*lifecycleTransport, error) {
+	kind, err := identityKind(d.PlatformIdentityRef)
+	if err != nil || d.Platform != "android" || d.Kind != kind || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
 		return nil, errors.New("ANDROID_LIFECYCLE_HARDWARE_BINDING_REQUIRED")
 	}
-	if d.BootIdentity != "" && !bootUUID.MatchString(d.BootIdentity) {
+	if expectedBoot != "" && !bootUUID.MatchString(expectedBoot) {
 		return nil, errors.New("ANDROID_LIFECYCLE_BOOT_IDENTITY_INVALID")
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
@@ -36,7 +43,7 @@ func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device
 	if err != nil {
 		return nil, err
 	}
-	transport := &lifecycleTransport{provider: p, id: id, serial: serial, boot: d.BootIdentity}
+	transport := &lifecycleTransport{provider: p, id: id, identity: d.PlatformIdentityRef, boot: expectedBoot}
 	if err = transport.verify(ctx); err != nil {
 		return nil, err
 	}
@@ -93,12 +100,12 @@ func (t *lifecycleTransport) shell(ctx context.Context, args []string) ([]byte, 
 	return t.run(ctx, []string{"shell", strings.Join(words, " ")}, 30*time.Second)
 }
 func (t *lifecycleTransport) verify(ctx context.Context) error {
-	raw, err := t.shell(ctx, []string{"getprop", "ro.serialno"})
-	if err != nil || strings.TrimSpace(string(raw)) != t.serial {
+	identity, _, err := t.provider.runtimeIdentity(ctx, "-t", t.id)
+	if err != nil || identity != t.identity {
 		return errors.New("ANDROID_LIFECYCLE_TRANSPORT_IDENTITY_CHANGED")
 	}
 	if t.boot != "" {
-		raw, err = t.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
+		raw, err := t.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
 		if err != nil || strings.ToLower(strings.TrimSpace(string(raw))) != t.boot {
 			return errors.New("ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED")
 		}

@@ -18,7 +18,8 @@ enum ProxyAuthentication {
     static let configuration: Configuration = consume()
 
     private static func consume() -> Configuration {
-        let file = URL.cachesDirectory.appending(path: "vilox-proxy-auth.json")
+        guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return .invalid }
+        let file = cache.appendingPathComponent("vilox-proxy-auth.json", isDirectory: false)
         guard FileManager.default.fileExists(atPath: file.path) else { return .none }
         do {
             let data = try Data(contentsOf: file)

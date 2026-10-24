@@ -1,0 +1,111 @@
+package providers
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"dev.vilox/engine/internal/contracts"
+)
+
+// AppManager uses official platform management tools. It does not need a
+// native UI executor, observations, test definitions, or a test worker.
+type AppManager interface {
+	Apps(context.Context, contracts.Device) (contracts.AppInventory, error)
+	// Parse identity only. ExecuteApp validates the frozen package's complete
+	// platform/install prerequisites once, before invoking a mutating tool.
+	AppArtifactIdentity(context.Context, contracts.Device, string) (string, error)
+	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
+}
+
+// AppCommands is the admitted execution source's durable command boundary.
+// A provider must use it for every mutating tool invocation. Read-only identity
+// checks remain ordinary platform reads; they cannot authorize a second effect.
+type AppCommands interface {
+	Run(context.Context, Command) ([]byte, error)
+	RunFile(context.Context, Command, string) ([]byte, error)
+	Transaction(string, map[string]string) error
+}
+
+type AppTransactionManager interface {
+	InspectAppTransaction(context.Context, contracts.Device, AppRequest, map[string]string) (string, error)
+	RetireAppTransaction(context.Context, contracts.Device, AppRequest, map[string]string, AppCommands) (string, error)
+}
+
+// AppFailureInterpreter recognizes a complete platform refusal from the
+// original recorded command. The caller proves source ownership and command
+// closure; implementations must not query the device or dispatch another effect.
+type AppFailureInterpreter interface {
+	InterpretAppFailure(contracts.Device, AppRequest, Command, []byte, []byte) (*AppTerminalError, error)
+}
+
+// AppTerminalError is reserved for an actual complete platform terminal failure.
+// A non-zero host exit, timeout, or missing callback is not this proof.
+type AppTerminalError struct {
+	Code, Proof    string
+	Stdout, Stderr []byte // Exact command streams interpreted as the terminal failure.
+}
+
+func (e *AppTerminalError) Error() string { return e.Code }
+
+type AppRequest struct {
+	Action, AppID, Artifact, Ability, Module, URL string
+}
+
+// AppRejected means no mutating tool was invoked. Once dispatch starts, an
+// absent/invalid receipt stays unknown; a tool timeout is never a rejection.
+type AppRejected struct{ Cause error }
+
+func (e *AppRejected) Error() string { return e.Cause.Error() }
+func (e *AppRejected) Unwrap() error { return e.Cause }
+func RejectApp(err error) error      { return &AppRejected{Cause: err} }
+
+var appIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$`)
+
+func ValidAppID(id string) bool { return len(id) <= 255 && appIDPattern.MatchString(id) }
+
+func ValidateAppRequest(r AppRequest) error {
+	if !ValidAppID(r.AppID) {
+		return errors.New("APP_ID_INVALID")
+	}
+	switch r.Action {
+	case "install", "uninstall", "launch", "terminate":
+		return nil
+	case "open-url":
+		u, err := url.Parse(r.URL)
+		if err != nil || u.Scheme == "" || u.User != nil || strings.ContainsAny(r.URL, "\x00\r\n") {
+			return errors.New("APP_URL_INVALID")
+		}
+		return nil
+	default:
+		return errors.New("APP_ACTION_UNSUPPORTED")
+	}
+}
+
+// AppInstallationCheckpoint is owned by the existing management source. The
+// platform validates Binding; it is not an Android transaction or a NativeInput.
+type AppInstallationCheckpoint struct {
+	Evidence       map[string][]byte `json:"evidence,omitempty"`
+	Kind           string            `json:"kind"`
+	SourceID       string            `json:"sourceId"`
+	OperationID    string            `json:"operationId"`
+	RequestHash    string            `json:"requestHash"`
+	Deadline       string            `json:"deadline"`
+	Binding        []byte            `json:"binding"`
+	Outcome        string            `json:"outcome,omitempty"`
+	Proof          string            `json:"proof,omitempty"`
+	ErrorCode      string            `json:"errorCode,omitempty"`
+	ProducerClosed bool              `json:"producerClosed"`
+	MaterialClosed bool              `json:"materialClosed"`
+}
+type AppInstallationOwner struct{ SourceID, OperationID, WorkspaceID, RequestHash, Deadline string }
+type AppInstallationRecorder interface {
+	InstallationOwner() AppInstallationOwner
+	CheckpointInstallation(AppInstallationCheckpoint) error
+}
+type AppInstallationRecovery interface {
+	InspectAppInstallation(context.Context, contracts.Device, AppRequest, AppInstallationCheckpoint) (AppInstallationCheckpoint, error)
+	RetireAppInstallation(context.Context, contracts.Device, AppRequest, AppInstallationCheckpoint, AppCommands) (AppInstallationCheckpoint, error)
+}

@@ -8,15 +8,14 @@ import YAML from "yaml";
 import { parseJSON } from "./json.js";
 import { Agent, AgentWaitError } from "./agent.js";
 import { Screen, ScreenTextError } from "./screen.js";
-import { waitForActionability, waitForStableObservation, ActionabilityError, type ActionabilityObservation, type ActionabilityTarget } from "./actionability.js";
-import { collectPages, CollectError, type CollectOptions, type CollectResult, type CollectPage, type CollectValue } from "./collect.js";
+import { CollectError, type CollectOptions, type CollectResult } from "./collect.js";
 export { CollectError } from "./collect.js";
 export type { CollectOptions, CollectResult, CollectField, CollectAttribute, CollectedRow } from "./collect.js";
-import { immutableSelector, textMatch, descendant, resolveNodes, capturePaths, validateSelectorShape, recordFlowSelectors, SelectorError, type Selector } from "./selector.js";
+import { immutableSelector, textMatch, descendant, resolveNodes, validateSelectorShape, recordFlowSelectors, SelectorError, type Selector } from "./selector.js";
 export { SelectorError } from "./selector.js";
 export type { Selector, TextMatch } from "./selector.js";
-import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint } from "./generated/protocol.js";
-import type { OperationArgs, OperationParams, NativeInputArgs, NativeInputParams } from "./operation-contract.js";
+import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint, NativeOperationOutcome, Observation } from "./generated/protocol.js";
+import type { OperationArgs, OperationParams, NativeInputArgs, NativeInputParams, NativeOperationArgs } from "./operation-contract.js";
 import { createWebViews, WebLocator, WebWaitError, WebOperationError, webAssertion, type WebViews, type WebLocatorAssertion } from "./webview.js";
 export { WebPage, WebLocator } from "./webview.js";
 export type { WebViews, WebLocatorAssertion } from "./webview.js";
@@ -31,9 +30,6 @@ export * from "./replay.js";
 export * from "./reporting.js";
 export const VERSION = "0.0.1";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
-export interface SecretRef {
-  readonly $secret: string;
-}
 export interface TestOptions {
   requires: Record<
     string,
@@ -316,7 +312,6 @@ const failureCodes = new Set([
 function authorFailureCode(error: unknown, operation = false): string {
   if (error instanceof Error) {
     if (error.name === "AbortError") return "CANCELLED";
-    if (error instanceof ActionabilityError) return error.code;
     if (error instanceof ScreenTextError || error instanceof SelectorError || error instanceof CollectError) return error.code;
     if (error instanceof AgentWaitError || error instanceof WebWaitError || error instanceof WebOperationError) return error.code;
     if (error.name === "UnsafeJSONInteger") return "UNSAFE_JSON_INTEGER";
@@ -375,7 +370,8 @@ async function sendOperation<T>(
   if (r.mode !== "attempt" || !r.token || !r.socket || !r.attemptId)
     throw new Error("Collection has no device/network authority");
   const nativeInput = (INPUT_OPERATIONS as readonly string[]).includes(operation) ||
-    operation === "agent.act" || operation === "agent.targetInput";
+    operation === "agent.act" || operation === "agent.targetInput" ||
+    operation === "native.action" || operation === "native.scroll" || operation === "native.collect";
   // Cancelling a read closes only this HTTP request. Dispatched native input
   // must still await its actual settlement, regardless of a caller's budget.
   if (readSignal && operation !== "observe") throw new Error("READ_CANCELLATION_REQUIRES_OBSERVE");
@@ -447,7 +443,7 @@ async function sendOperation<T>(
         });
       },
     );
-    req.setTimeout(120000, () =>
+    if (!["native.action", "native.scroll", "native.collect"].includes(operation)) req.setTimeout(120000, () =>
       req.destroy(
         new Error(
           "Host op response timed out; native input MUST NOT be retried",
@@ -527,8 +523,7 @@ export class Locator {
   async inputValue(): Promise<string> {
     return ownOperation(async () => {
       const node = await this.readNode();
-      if (node?.sensitive === true) throw new SelectorError("INPUT_VALUE_PROTECTED");
-      if (!node || unavailable(node, "text") || node.sensitive !== false || typeof node.text !== "string") throw new SelectorError("INPUT_VALUE_UNAVAILABLE");
+      if (!node || unavailable(node, "text") || typeof node.text !== "string") throw new SelectorError("INPUT_VALUE_UNAVAILABLE");
       return node.text;
     });
   }
@@ -543,313 +538,71 @@ export class Locator {
     return ownOperation(async () => { const node = await this.readNode(); if (!node || !validBounds(node.bounds)) return;
       return { x: node.bounds[0], y: node.bounds[1], width: node.bounds[2] - node.bounds[0], height: node.bounds[3] - node.bounds[1] }; });
   }
+  private async native(...args: NativeOperationArgs): Promise<NativeOperationOutcome> {
+    const outcome = await op<NativeOperationOutcome>(...args);
+    if (outcome.status === "input_uncertain") runtime().fenced = true;
+    if (outcome.status !== "succeeded" && outcome.status !== "noop")
+      throw new OpError(outcome.code || (outcome.status === "running" ? "NATIVE_OPERATION_IN_PROGRESS" : "NATIVE_OPERATION_INCOMPLETE"), outcome);
+    return outcome;
+  }
   async click(): Promise<unknown> {
-    return ownOperation(async () => { const observation = await this.actionable(); const node = await this.resolveOne(observation);
-      return this.context.ui.tap({ nodeId: node.nodeId }, { observationId: observation.obsId }); });
+    return this.native("native.action", { operationId: randomUUID(), action: "tap", selector: this.selector, timeoutMs: this.context.timeouts.actionabilityMs });
   }
-  async fill(text: string | SecretRef): Promise<unknown> { return this.type(text, { replace: true }); }
-  async type(text: string | SecretRef, options: { replace?: boolean } = {}): Promise<unknown> {
-    return ownOperation(async () => { const observation = await this.actionable(); const node = await this.resolveOne(observation);
-      return this.context.ui.type({ nodeId: node.nodeId }, text, { replace: options.replace ?? false, observationId: observation.obsId }); });
-  }
-  private async resolveOne(observation: LocatorObservation): Promise<UITreeNode & { nodeId: string }> {
-    const nodes = (await resolveCapture(this.context, observation, [this.selector]))[0];
-    if (nodes.length !== 1) throw new SelectorError(nodes.length ? "LOCATOR_AMBIGUOUS" : "LOCATOR_UNAVAILABLE");
-    return nodes[0] as UITreeNode & { nodeId: string };
-  }
-  private actionable(timeoutMs = this.context.timeouts.actionabilityMs, targets: readonly Locator[] = [this]): Promise<LocatorObservation> {
-    return waitForActionability({ observe: async signal => await this.context.ui.observe({ signal }) as LocatorObservation,
-      isCaptureChanged: error => error instanceof OpError && error.code === "OBSERVATION_CAPTURE_CHANGED",
-      resolve: async observation => (await resolveCapture(this.context, observation, targets.map(target => target.selector))).map(nodes => {
-        if (nodes.length > 1) throw new SelectorError("LOCATOR_AMBIGUOUS");
-        return nodes[0] as ActionabilityTarget | undefined;
-      }), targetCount: targets.length, signal: this.context.signal, timeoutMs });
+  async fill(text: string): Promise<unknown> { return this.type(text, { replace: true }); }
+  async type(text: string, options: { replace?: boolean } = {}): Promise<unknown> {
+    return this.native("native.action", { operationId: randomUUID(), action: "type", selector: this.selector, text, replace: options.replace ?? false, timeoutMs: this.context.timeouts.actionabilityMs });
   }
   async clear(): Promise<unknown> { return this.fill(""); }
-  private async setChecked(checked: boolean): Promise<void> {
-    const observation = await this.actionable(), node = await this.resolveOne(observation);
-    if (unavailable(node, "checked") || typeof node.checked !== "boolean") throw new SelectorError("CHECKED_STATE_UNAVAILABLE");
-    if (node.checked === checked) return;
-    await this.context.ui.tap({ nodeId: node.nodeId }, { observationId: observation.obsId });
-    const after = await this.isChecked();
-    if (after === undefined) throw new SelectorError("CHECKED_STATE_UNAVAILABLE");
-    if (after !== checked) throw new SelectorError("CHECKED_STATE_MISMATCH");
+  async check(): Promise<void> {
+    await this.native("native.action", { operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: true, timeoutMs: this.context.timeouts.actionabilityMs });
   }
-  async check(): Promise<void> { return ownOperation(() => this.setChecked(true)); }
-  async uncheck(): Promise<void> { return ownOperation(() => this.setChecked(false)); }
-  private async center(observation: LocatorObservation): Promise<number[]> {
-    const node = await this.resolveOne(observation), size = observation.viewport?.physicalSize;
-    const path = capturePaths(observation).get(node.nodeId)!;
-    if (!size || size.length !== 2 || !nodeVisible(path, [0, 0, size[0], size[1]])) throw new SelectorError("LOCATOR_CAPTURE_GEOMETRY_REQUIRED");
-    let box = [0, 0, size[0], size[1]];
-    for (const parent of path) if (validBounds(parent.bounds)) box = intersectBounds(box, parent.bounds);
-    return [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+  async uncheck(): Promise<void> {
+    await this.native("native.action", { operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: false, timeoutMs: this.context.timeouts.actionabilityMs });
   }
   async dragTo(target: Locator, options: { timeoutMs?: number; durationMs?: number } = {}): Promise<unknown> {
-    return ownOperation(async () => {
-      if (target.context !== this.context) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
-      const durationMs = options.durationMs ?? 800;
-      if (!Number.isInteger(durationMs) || durationMs < 100 || durationMs > 3000) throw new SelectorError("DRAG_DURATION_INVALID");
-      const observation = await this.actionable(options.timeoutMs ?? this.context.timeouts.actionabilityMs, [this, target]);
-      return this.context.ui.drag({ from: await this.center(observation), to: await target.center(observation), durationMs, observationId: observation.obsId });
-    });
+    if (target.context !== this.context) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
+    return this.native("native.action", { operationId: randomUUID(), action: "drag", selector: this.selector, targetSelector: target.selector,
+      durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
   async pinch(scale: number, options: { timeoutMs?: number; durationMs?: number } = {}): Promise<unknown> {
-    return ownOperation(async () => {
-      const durationMs = options.durationMs ?? 800;
-      if (!Number.isFinite(scale) || scale < 0.2 || scale > 5) throw new SelectorError("PINCH_SCALE_INVALID");
-      if (!Number.isInteger(durationMs) || durationMs < 100 || durationMs > 2000) throw new SelectorError("PINCH_DURATION_INVALID");
-      const observation = await this.actionable(options.timeoutMs ?? this.context.timeouts.actionabilityMs), target = await this.resolveOne(observation);
-      return this.context.ui.pinch({ selector: { nodeId: target.nodeId }, scale, durationMs, observationId: observation.obsId });
-    });
+    return this.native("native.action", { operationId: randomUUID(), action: "pinch", selector: this.selector, scale,
+      durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
   async waitFor(timeoutMs = 10000): Promise<unknown> { return this.context.ui.wait(this.selector, timeoutMs); }
   async scrollIntoViewIfNeeded(options: { direction?: "up" | "down" | "left" | "right"; container?: Locator; maxSwipes?: number; timeoutMs?: number } = {}): Promise<void> {
-    return ownOperation(async () => {
-      const maxSwipes = options.maxSwipes ?? 12, timeoutMs = options.timeoutMs ?? 30000;
-      if (!Number.isInteger(maxSwipes) || maxSwipes < 0 || maxSwipes > 30 || !Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new SelectorError("LOCATOR_SCROLL_BUDGET_INVALID");
-      const direction = options.direction ?? "up";
-      if (!["up", "down", "left", "right"].includes(direction)) throw new SelectorError("LOCATOR_SCROLL_DIRECTION_INVALID");
-      if (options.container !== undefined && (!(options.container instanceof Locator) || options.container.context !== this.context)) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
-      const scope = scrollScope(this.selector), deadline = performance.now() + timeoutMs;
-      for (let swipes = 0; ; swipes++) {
-        const remaining = Math.floor(deadline - performance.now());
-        if (remaining < 1) throw new ActionabilityError("LOCATOR_SCROLL_TIMEOUT");
-        let observation: LocatorObservation;
-        try {
-          observation = await waitForStableObservation({ observe: async signal => await this.context.ui.observe({ signal }) as LocatorObservation,
-            isCaptureChanged: error => error instanceof OpError && error.code === "OBSERVATION_CAPTURE_CHANGED",
-            signature: async capture => (await this.scrollCapture(capture, options.container, scope)).signature, signal: this.context.signal, timeoutMs: remaining });
-        } catch (error) {
-          if (error instanceof ActionabilityError && error.code === "ACTIONABILITY_TIMEOUT") throw new ActionabilityError("LOCATOR_SCROLL_TIMEOUT");
-          throw error;
-        }
-        const state = await this.scrollCapture(observation, options.container, scope);
-        if (this.context.signal.aborted) throw new ActionabilityError("ACTIONABILITY_ABORTED");
-        if (performance.now() >= deadline || (!state.visible && swipes >= maxSwipes)) throw new ActionabilityError("LOCATOR_SCROLL_TIMEOUT");
-        if (state.visible) return;
-        await this.context.ui.swipe({ ...swipePoints(state.box, direction), observationId: observation.obsId });
-      }
-    });
+    if (options.container !== undefined && (!(options.container instanceof Locator) || options.container.context !== this.context)) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
+    await this.native("native.scroll", { operationId: randomUUID(), selector: this.selector,
+      ...(options.container ? { container: options.container.selector } : {}), direction: options.direction ?? "up",
+      maxSwipes: options.maxSwipes ?? 12, timeoutMs: options.timeoutMs ?? 30000 });
   }
-  async collect(request: CollectOptions<Locator>): Promise<CollectResult> {
-    const options: CollectOptions<Locator> = { ...request, fields: Object.fromEntries(Object.entries(request.fields ?? {}).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])) };
+  async collect(options: CollectOptions<Locator>): Promise<CollectResult> {
     return ownOperation(async () => {
       for (const locator of [options.container, options.start, options.end]) if (!(locator instanceof Locator) || locator.context !== this.context) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
-      const fields = Object.entries(options.fields ?? {});
-      const pageFacts = new WeakMap<LocatorObservation, { box: number[]; rows: UITreeNode[]; start: boolean; end: boolean; signature: string | undefined; containerFacts: unknown[] }>();
-      const facts = async (observation: LocatorObservation) => {
-        const cached = pageFacts.get(observation); if (cached) return cached;
-        const [containers, rows, starts, ends] = await resolveCapture(this.context, observation, [options.container.selector,
-          descendant(options.container.selector, this.selector), descendant(options.container.selector, options.start.selector), descendant(options.container.selector, options.end.selector)]);
-        if (containers.length !== 1) throw new SelectorError("COLLECT_CONTAINER_UNAVAILABLE");
-        if (starts.length > 1 || ends.length > 1) throw new SelectorError("COLLECT_BOUNDARY_AMBIGUOUS");
-        const paths = capturePaths(observation), surface = containerSurface(observation, containers[0]);
-        const visible = (node: UITreeNode) => nodeVisible(paths.get(node.nodeId as string)!, surface.box);
-        const value = { ...surface, containerFacts: [containers[0].id, containers[0].class, containers[0].package, containers[0].role, containers[0].label], rows: rows.filter(visible), start: starts.length === 1 && visible(starts[0]), end: ends.length === 1 && visible(ends[0]) };
-        pageFacts.set(observation, value); return value;
-      };
-      return collectPages(options, {
-        signal: this.context.signal,
-        readPage: async (signal, remainingMs) => {
-          const capture = await waitForStableObservation({ observe: async readSignal => await this.context.ui.observe({ signal: readSignal }) as LocatorObservation,
-            isCaptureChanged: error => error instanceof OpError && error.code === "OBSERVATION_CAPTURE_CHANGED",
-            signature: async observation => (await facts(observation)).signature, signal, timeoutMs: remainingMs });
-          const page = await facts(capture);
-          const queries: Selector[] = [];
-          for (const row of page.rows) for (const [, field] of fields) if (field.selector) queries.push(descendant({ nodeId: row.nodeId as string }, field.selector));
-          const fieldMatches = await resolveCapture(this.context, capture, queries, signal);
-          let cursor = 0, previousCoordinate: number | undefined;
-          const rows = page.rows.map(row => {
-            if (!validBounds(row.bounds)) throw new SelectorError("COLLECT_ROW_GEOMETRY_UNAVAILABLE");
-            const horizontal = options.direction === "left" || options.direction === "right";
-            const coordinate = horizontal ? row.bounds[0] : row.bounds[1];
-            if (previousCoordinate !== undefined && coordinate <= previousCoordinate) throw new SelectorError("COLLECT_ROW_ORDER_UNPROVEN");
-            previousCoordinate = coordinate;
-            const values: Record<string, CollectValue> = {};
-            for (const [name, field] of fields) {
-              const matching = field.selector ? fieldMatches[cursor++] : [row];
-              if (matching.length !== 1) throw new SelectorError("COLLECT_FIELD_UNAVAILABLE");
-              const node = matching[0], value = node[field.attribute];
-              if ((Array.isArray(node.unavailableFields) && node.unavailableFields.includes(field.attribute)) ||
-                  (["text", "label", "placeholder", "hint"].includes(field.attribute) && node.sensitive !== false) ||
-                  !["string", "boolean", "number"].includes(typeof value) || (typeof value === "number" && !Number.isFinite(value))) throw new SelectorError("COLLECT_FIELD_UNAVAILABLE");
-              values[name] = value as CollectValue;
-            }
-            const key = values[options.stableKey];
-            if (typeof key !== "string" || !key) throw new SelectorError("COLLECT_STABLE_KEY_UNAVAILABLE");
-            return { key, values };
-          });
-          return { observationId: capture.obsId, sequence: BigInt(capture.captureSeq), box: page.box,
-            context: JSON.stringify([capture.deviceId, capture.appContext, capture.epoch, capture.providerInstance, capture.studioInstanceId, capture.treeStructure, capture.viewport, page.box, page.containerFacts]),
-            start: page.start, end: page.end, rows };
-        },
-        swipe: (page, direction) => {
-          if (this.context.signal.aborted) throw new ActionabilityError("ACTIONABILITY_ABORTED");
-          return this.context.ui.swipe({ ...swipePoints(page.box, direction), observationId: page.observationId });
-        },
-        attach: (name, result) => this.context.testInfo.attach(name, { contentType: "application/json", body: JSON.stringify(result) }),
-      });
+      const outcome = await op<NativeOperationOutcome>("native.collect", { operationId: randomUUID(), rowSelector: this.selector,
+        container: options.container.selector, start: options.start.selector, end: options.end.selector,
+        fields: Object.fromEntries(Object.entries(options.fields).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])),
+        stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, timeoutMs: options.timeoutMs ?? 30000 });
+      if (outcome.status === "input_uncertain") runtime().fenced = true;
+      if (!outcome.collect) throw new OpError(outcome.code || "COLLECT_RESULT_UNAVAILABLE", outcome);
+      const collection = outcome.collect as CollectResult; // scalar fields are enforced by NativeCollectResult schema
+      if (outcome.code || !["succeeded", "partial"].includes(outcome.status)) {
+        const error = new OpError(outcome.code || "NATIVE_OPERATION_INCOMPLETE", outcome);
+        throw new CollectError(error.code, collection, error);
+      }
+      if (options.artifactName) await this.context.testInfo.attach(options.artifactName, { contentType: "application/json", body: JSON.stringify(collection) });
+      return collection;
     });
   }
-  private async scrollCapture(observation: LocatorObservation, container: Locator | undefined, inferred: ReturnType<typeof scrollScope>): Promise<{ box: number[]; visible: boolean; signature: string | undefined }> {
-    const size = observation.viewport?.physicalSize;
-    if (!observation.obsId || !Array.isArray(size) || size.length !== 2 || size.some(n => !Number.isFinite(n) || n < 1)) throw new SelectorError("LOCATOR_CAPTURE_GEOMETRY_REQUIRED");
-    const viewport = [0, 0, size[0], size[1]], paths = capturePaths(observation);
-    let box = viewport, roots = observation.tree ?? [], ancestors: UITreeNode[] = [];
-    const query = container ? descendant(container.selector, this.selector) : this.selector;
-    const scopes = container ? [] : scrollScopeLeaves(inferred.scope);
-    const [matching, ...explicit] = await resolveCapture(this.context, observation, container ? [query, container.selector] : [query]);
-    if (matching.length > 1) throw new SelectorError("LOCATOR_AMBIGUOUS");
-    if (!container && matching.length === 1 && nodeVisible(paths.get(matching[0].nodeId as string)!, viewport))
-      return { box, visible: true, signature: scrollSurfaceSignature(observation, roots, ancestors) };
-    const resolved = container ? explicit : await resolveCapture(this.context, observation, scopes.map(scope => scope.selector));
-    const containers = container ? resolved[0] : [];
-    if (container) {
-      if (containers.length > 1) throw new SelectorError("LOCATOR_SCOPE_AMBIGUOUS");
-      if (!containers.length) return { box, visible: false, signature: undefined };
-      const path = paths.get(containers[0].nodeId as string)!;
-      ancestors = path.slice(0, -1); roots = [containers[0]];
-      for (const parent of path) {
-        if (!validBounds(parent.bounds)) return { box, visible: false, signature: undefined };
-        box = intersectBounds(box, parent.bounds);
-      }
-      if (!validBounds(box)) return { box, visible: false, signature: undefined };
-    }
-    const visible = matching.length === 1 && nodeVisible(paths.get(matching[0].nodeId as string)!, box);
-    if (!container && !visible) {
-      if (inferred.constrained && !inferred.scope) throw new SelectorError("LOCATOR_SCROLL_CONTAINER_AMBIGUOUS");
-      const scopeRoots = new Map(scopes.map((scope, index) => [scope, new Set(resolved[index].map(node => node.nodeId))]));
-      const inScope = (path: UITreeNode[]): boolean => {
-        const within = (scope: ScrollScope): boolean => scope.kind === "ancestor" ? path.some(node => scopeRoots.get(scope)!.has(node.nodeId)) :
-          scope.kind === "all" ? scope.scopes.every(within) : scope.scopes.some(within);
-        return !inferred.scope || within(inferred.scope);
-      };
-      // A visible decoration root does not prove a usable scroll surface. An
-      // offscreen target must use its actual scrollable ancestor; a virtualized
-      // target can use only one unambiguous native scroll surface. Never guess
-      // a full-screen swipe through siblings or a launching window.
-      const scrollable = (node: UITreeNode) => node.scrollable === true && !unavailable(node, "scrollable");
-      let candidates: UITreeNode[];
-      if (matching.length && observation.treeStructure === "hierarchical") {
-        const path = paths.get(matching[0].nodeId as string)!;
-        candidates = path.slice(0, -1).reverse().filter(node => scrollable(node) && inScope(paths.get(node.nodeId as string)!));
-      } else candidates = [...paths.values()].filter(inScope)
-        .map(path => path.at(-1)!).filter(scrollable);
-      const surfaces: { box: number[]; signature: string; path: UITreeNode[] }[] = [];
-      for (const node of candidates) {
-        const path = paths.get(node.nodeId as string)!;
-        let clipped = viewport;
-        if (path.some(parent => !validBounds(parent.bounds))) continue;
-        for (const parent of path) clipped = intersectBounds(clipped, parent.bounds as number[]);
-        if (!validBounds(clipped)) continue;
-        const parents = path.slice(0, -1), signature = scrollSurfaceSignature(observation, [node], parents);
-        if (signature !== undefined) {
-          surfaces.push({ box: clipped, signature, path });
-          if (matching.length && observation.treeStructure === "hierarchical") break;
-        }
-      }
-      // A nested scrollable (including a text field) is not an independent pane.
-      // Missing targets start at the unique ready outer surface. Only a real
-      // hierarchy can prove nesting; flat captures remain ambiguous.
-      const ready = new Set(surfaces.map(surface => surface.path.at(-1)!.nodeId));
-      const outer = observation.treeStructure === "hierarchical" ? surfaces.filter(surface =>
-        !surface.path.slice(0, -1).some(node => ready.has(node.nodeId))) : surfaces;
-      if (outer.length > 1) throw new SelectorError("LOCATOR_SCROLL_CONTAINER_AMBIGUOUS");
-      const surface = outer[0];
-      return { box: surface?.box ?? box, visible: false, signature: surface?.signature };
-    }
-    return { box, visible, signature: scrollSurfaceSignature(observation, roots, ancestors) };
-  }
-}
-type ScrollScope = { kind: "ancestor"; selector: Selector } | { kind: "all" | "any"; scopes: ScrollScope[] };
-function scrollScope(selector: Selector): { scope?: ScrollScope; constrained: boolean } {
-  if (!("kind" in selector)) return { constrained: false };
-  if (selector.kind === "filter" || selector.kind === "nth") return scrollScope(selector.locator);
-  if (selector.kind === "descendant") {
-    const inner = scrollScope(selector.locator).scope, ancestor: ScrollScope = { kind: "ancestor", selector: selector.ancestor };
-    return { scope: inner ? { kind: "all", scopes: [ancestor, inner] } : ancestor, constrained: true };
-  }
-  const branches = selector.locators.map(scrollScope), scopes = branches.flatMap(branch => branch.scope ? [branch.scope] : []);
-  const constrained = branches.some(branch => branch.constrained);
-  // Every conjunction retains its necessary scopes. A union is bounded only
-  // when every branch is bounded; otherwise an absent target needs an explicit
-  // container. Matching each ancestor remains the Engine's responsibility.
-  return { constrained, ...(scopes.length && (selector.kind === "and" || scopes.length === branches.length) ?
-    { scope: { kind: selector.kind === "and" ? "all" : "any", scopes } as ScrollScope } : {}) };
-}
-function scrollScopeLeaves(scope?: ScrollScope): Extract<ScrollScope, { kind: "ancestor" }>[] {
-  return !scope ? [] : scope.kind === "ancestor" ? [scope] : scope.scopes.flatMap(scrollScopeLeaves);
-}
-function swipePoints(box: number[], direction: "up" | "down" | "left" | "right"): { from: number[]; to: number[] } {
-  const x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2;
-  const left = box[0] + (box[2] - box[0]) * 0.2, right = box[2] - (box[2] - box[0]) * 0.2;
-  const top = box[1] + (box[3] - box[1]) * 0.2, bottom = box[3] - (box[3] - box[1]) * 0.2;
-  const points = { up: [[x, bottom], [x, top]], down: [[x, top], [x, bottom]], left: [[right, y], [left, y]], right: [[left, y], [right, y]] }[direction];
-  return { from: points[0], to: points[1] };
 }
 
 type UITreeNode = Record<string, unknown> & { children?: UITreeNode[] };
-interface LocatorObservation extends Omit<ActionabilityObservation, "viewport"> {
+interface LocatorObservation extends Omit<Observation, "tree"> {
   tree?: UITreeNode[];
-  viewport: ActionabilityObservation["viewport"] & { physicalSize: number[] };
-  keyboardVisible?: boolean;
 }
 function unavailable(node: UITreeNode | undefined, field: string): boolean { return Array.isArray(node?.unavailableFields) && node.unavailableFields.includes(field); }
 const screenshotEvidence = new WeakMap<Uint8Array, { evidenceId: string; bounds: number[]; hash: string }>();
 function validBounds(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 4 && value.every(n => typeof n === "number" && Number.isFinite(n)) && value[2] > value[0] && value[3] > value[1];
-}
-function intersectBounds(a: number[], b: number[]): number[] {
-  return [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
-}
-
-function containerSurface(observation: LocatorObservation, container: UITreeNode): { box: number[]; signature: string | undefined } {
-  const size = observation.viewport?.physicalSize, path = capturePaths(observation).get(container.nodeId as string);
-  if (!size || !path) throw new SelectorError("COLLECT_CONTAINER_UNAVAILABLE");
-  let box = [0, 0, size[0], size[1]];
-  for (const parent of path) { if (!validBounds(parent.bounds)) throw new SelectorError("COLLECT_CONTAINER_UNAVAILABLE"); box = intersectBounds(box, parent.bounds); }
-  if (!validBounds(box)) throw new SelectorError("COLLECT_CONTAINER_UNAVAILABLE");
-  return { box, signature: scrollSurfaceSignature(observation, [container], path.slice(0, -1)) };
-}
-function scrollSurfaceSignature(observation: LocatorObservation, roots: UITreeNode[], ancestors: UITreeNode[]): string | undefined {
-  let count = 0;
-  const geometry = (node: UITreeNode): unknown[] => {
-    const bounds = node.bounds;
-    if (++count > 10000 || typeof node.nodeId !== "string" || !node.nodeId || typeof node.enabled !== "boolean" ||
-        !Array.isArray(bounds) || bounds.length !== 4 || bounds.some(value => typeof value !== "number" || !Number.isFinite(value)) ||
-        bounds[2] < bounds[0] || bounds[3] < bounds[1] || (node.visible !== undefined && typeof node.visible !== "boolean"))
-      throw new ActionabilityError("SCROLL_SURFACE_INVALID");
-    // Capture-local nodeId and text/value are deliberately excluded. Native
-    // visibility, geometry, hierarchy and real structural identifiers remain.
-    return [node.id, node.class, node.package, node.enabled, node.visible, [...bounds]];
-  };
-  const subtree = (node: UITreeNode, depth: number): unknown[] => {
-    if (depth > 128 || (node.children !== undefined && !Array.isArray(node.children))) throw new ActionabilityError("SCROLL_SURFACE_INVALID");
-    return [geometry(node), (node.children ?? []).map(child => subtree(child, depth + 1))];
-  };
-  const parents = ancestors.map(geometry), trees = roots.map(node => subtree(node, 0));
-  const visibleSurface = (node: UITreeNode, clip: number[]): boolean => {
-    if (!node.enabled || !validBounds(node.bounds)) return false;
-    clip = intersectBounds(clip, node.bounds);
-    return validBounds(clip) && (node.visible === true || (node.children ?? []).some(child => visibleSurface(child, clip)));
-  };
-  if (typeof observation.keyboardVisible !== "boolean" ||
-      ancestors.some(node => !node.enabled || !validBounds(node.bounds))) return;
-  let clip = [0, 0, ...observation.viewport.physicalSize];
-  for (const parent of ancestors) clip = intersectBounds(clip, parent.bounds as number[]);
-  if (!roots.some(node => visibleSurface(node, clip))) return;
-  return JSON.stringify([observation.treeStructure, observation.keyboardVisible, parents, trees]);
-}
-function nodeVisible(path: UITreeNode[], clip: number[]): boolean {
-  if (path.at(-1)?.visible !== true) return false;
-  for (const node of path) {
-    // Native hit visibility belongs to each element. Structural XCTest nodes
-    // can be non-hittable while their children are visible; geometry still clips.
-    if (!node.enabled || !validBounds(node.bounds)) return false;
-    clip = intersectBounds(clip, node.bounds);
-  }
-  return validBounds(clip);
 }
 
 export interface Fixture<T> {
@@ -878,7 +631,7 @@ export interface TestContext {
   };
   ui: {
     tap: (s: Selector, options?: { observationId?: string }) => Promise<unknown>;
-    type: (s: Selector, text: string | SecretRef, options?: { replace?: boolean; observationId?: string }) => Promise<unknown>;
+    type: (s: Selector, text: string, options?: { replace?: boolean; observationId?: string }) => Promise<unknown>;
     swipe: (p: NativeInputParams<"swipe">) => Promise<unknown>;
     drag: (p: NativeInputParams<"drag">) => Promise<unknown>;
     pinch: (p: NativeInputParams<"pinch">) => Promise<unknown>;
@@ -909,7 +662,6 @@ export interface TestContext {
     get: <T = Record<string, unknown>>(path: string) => Promise<T>;
     delete: (path: string) => Promise<unknown>;
   };
-  secrets: Record<string, SecretRef>;
   row?: Record<string, string>;
   testInfo: { attach: (name: string, attachment: { body: string | Uint8Array; contentType: OperationParams<"artifact.attach">["contentType"] }) => Promise<unknown> };
   signal: AbortSignal;
@@ -972,7 +724,6 @@ export function duration(text: string): number {
 }
 export async function makeContext(
   reg: Registration,
-  secrets: Record<string, string>,
 ): Promise<{ context: TestContext; cleanup: () => Promise<void> }> {
   const r = runtime();
   const actionability = ((r.projectConfig?.run as { timeouts?: { actionability?: string } } | undefined)?.timeouts?.actionability);
@@ -1061,12 +812,6 @@ export async function makeContext(
       get: (path) => op("backend", { method: "GET", path }),
       delete: (path) => op("backend", { method: "DELETE", path }),
     },
-    secrets: Object.fromEntries(
-      Object.entries(secrets).map(([k, v]) => [
-        k,
-        Object.freeze({ $secret: v }),
-      ]),
-    ),
     row: reg.row,
     testInfo: {
       attach: (name, attachment) => {
@@ -1185,13 +930,13 @@ export async function makeContext(
 
 // One selected registration owns one process and one fixture pool. Hooks never
 // become suite/worker resources and cannot survive into another attempt.
-export async function executeRegistration(reg: Registration, secrets: Record<string, string>): Promise<AuthorFailure[]> {
+export async function executeRegistration(reg: Registration): Promise<AuthorFailure[]> {
   const r = runtime();
   if (r.mode !== "attempt" || (r.execution && r.execution.phase !== "closed"))
     throw new Error("ATTEMPT_EXECUTION_ALREADY_ACTIVE");
   const execution: AuthorExecution = { phase: "beforeEach", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] };
   r.execution = execution;
-  const { context, cleanup } = await makeContext(reg, secrets);
+  const { context, cleanup } = await makeContext(reg);
   // A pending JS Promise alone does not keep Node alive. The Engine owns the
   // attempt timeout/cancellation; wait for its signal instead of exiting before
   // afterEach and fixture cleanup can run.
@@ -1340,7 +1085,6 @@ export function parseFlow(source: string): FlowDoc {
           "value",
           "text",
           "valueFrom",
-          "secret",
           "replace",
         ];
         if (Object.keys(v).some((key) => !permitted.includes(key)))
@@ -1349,7 +1093,7 @@ export function parseFlow(source: string): FlowDoc {
         if (v.replace !== undefined && typeof v.replace !== "boolean")
           throw new Error("Flow type replace must be a boolean");
         if (
-          ["value", "text", "valueFrom", "secret"].filter(
+          ["value", "text", "valueFrom"].filter(
             (key) => v[key] !== undefined,
           ).length !== 1
         )
@@ -1435,16 +1179,14 @@ export async function executeFlow(
         await ctx.ui.locator(v as Selector).click();
         break;
       case "type": {
-        const { id, selector, value, text, valueFrom, secret, replace, ...rest } = v;
+        const { id, selector, value, text, valueFrom, replace, ...rest } = v;
         if (Object.keys(rest).length)
           throw new Error("Unknown type step field");
-        const content = secret
-          ? ctx.secrets[String(secret)]
-          : valueFrom
-            ? params[String(valueFrom)]
-            : String(value ?? text ?? "");
+        const content = valueFrom
+          ? params[String(valueFrom)]
+          : String(value ?? text ?? "");
         if (content === undefined)
-          throw new Error("Missing frozen Flow input or secret");
+          throw new Error("Missing frozen Flow input");
         await ctx.ui.locator((selector ?? { id: String(id) }) as Selector).type(content, { replace: replace === undefined ? true : replace as boolean });
         break;
       }
@@ -1491,7 +1233,7 @@ function validateFlowInputs(doc: FlowDoc, params: Record<string, string>) {
 export function flowToTS(source: string, params: Record<string, string> = {}): string {
   const d = parseFlow(source);
   validateFlowInputs(d, params);
-  return `import { test, inlineFlow, parseFlow } from '@vilox/wright';\n\nconst source = ${JSON.stringify(source)};\nconst values = JSON.parse(${JSON.stringify(JSON.stringify(params))}) as Record<string, string>;\n// Collection validates the same embedded Flow that the attempt executes.\nparseFlow(source);\n\ntest(${JSON.stringify(d.case)}, ${JSON.stringify(flowOptions(d), null, 2)}, async () => {\n  await inlineFlow(source, values);\n});\n`;
+  return `import { test, inlineFlow, parseFlow } from '@vilox/test';\n\nconst source = ${JSON.stringify(source)};\nconst values = JSON.parse(${JSON.stringify(JSON.stringify(params))}) as Record<string, string>;\n// Collection validates the same embedded Flow that the attempt executes.\nparseFlow(source);\n\ntest(${JSON.stringify(d.case)}, ${JSON.stringify(flowOptions(d), null, 2)}, async () => {\n  await inlineFlow(source, values);\n});\n`;
 }
 
 export function flowOptions(doc: FlowDoc): TestOptions {

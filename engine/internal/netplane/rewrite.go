@@ -20,7 +20,7 @@ func ruleHeader(rule Rule, name string) string {
 
 // Immutable plain/wire mocks can stream without allocating another body-sized
 // buffer. Capture memory pressure therefore cannot change a valid static mock.
-func mockReader(ctx context.Context, rule Rule, scope *rewriteScope) (io.Reader, int, error) {
+func mockReader(rule Rule, compiled *compiledRule) (io.Reader, int, error) {
 	if rule.BodyBase64 != "" {
 		characters, padding := 0, 0
 		for _, value := range rule.BodyBase64 {
@@ -37,14 +37,46 @@ func mockReader(ctx context.Context, rule Rule, scope *rewriteScope) (io.Reader,
 	if rule.MessageType == "" {
 		return strings.NewReader(rule.Body), len(rule.Body), nil
 	}
-	buffer, err := scope.allocated(len(rule.Body)*8+4096, func() ([]byte, error) { return mockBody(ctx, rule) })
-	if err != nil {
-		return nil, 0, err
+	if compiled == nil || !compiled.mock {
+		return nil, 0, errors.New("COMPILED_MOCK_REQUIRED")
 	}
-	return bytes.NewReader(buffer.Bytes()), buffer.Len(), nil
+	return bytes.NewReader(compiled.wire), len(compiled.wire), nil
+}
+
+func validateMockWire(ctx context.Context, rule Rule, scope *rewriteScope) error {
+	if rule.BodyBase64 != "" {
+		input, err := scope.read(ctx, base64.NewDecoder(base64.StdEncoding, strings.NewReader(rule.BodyBase64)))
+		if err != nil {
+			return err
+		}
+		if rule.Grpc {
+			_, err = scope.decodeUnary(ctx, input.buffer.Bytes(), ruleHeader(rule, "Grpc-Encoding"))
+		}
+		return err
+	}
+	if len(rule.Body) > maxCapturedBody {
+		return errRewriteSize
+	}
+	if rule.Grpc {
+		_, err := mockBodyWithSchemas(ctx, rule, nil)
+		return err
+	}
+	return nil
 }
 
 func mockBody(ctx context.Context, rule Rule) ([]byte, error) {
+	var schemas *Schemas
+	if rule.MessageType != "" && rule.BodyBase64 == "" {
+		var err error
+		schemas, err = CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return mockBodyWithSchemas(ctx, rule, schemas)
+}
+
+func mockBodyWithSchemas(ctx context.Context, rule Rule, schemas *Schemas) ([]byte, error) {
 	if rule.Grpc {
 		status, err := grpcMockStatus(rule)
 		if err != nil || rule.GrpcTrailersOnly == nil {
@@ -68,10 +100,10 @@ func mockBody(ctx context.Context, rule Rule) ([]byte, error) {
 	}
 	body := []byte(rule.Body)
 	if rule.MessageType != "" {
-		schemas, e := CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
-		if e != nil {
-			return nil, e
+		if schemas == nil {
+			return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
 		}
+		var e error
 		body, e = schemas.FromJSON(rule.MessageType, body)
 		if e != nil {
 			return nil, e

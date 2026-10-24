@@ -21,7 +21,7 @@ func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contr
 
 func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int) contracts.Attempt {
 	obs, definitionErr := obligations(t)
-	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash, WorkerHash: def.Runtime.BootstrapHash}
+	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
 	for _, v := range obs {
 		strength := v.SourceStrength
 		if strength == "" {
@@ -52,7 +52,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		if err != nil {
 			a.Lifecycle = "prepare_failed"
 		} else {
-			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.Epoch}, rules)
+			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.Epoch}, t.Options.Network.Scope, rules)
 			if activateErr != nil {
 				a.Lifecycle = "prepare_failed"
 			} else {
@@ -129,7 +129,7 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil && o.Store.DispatchError() != nil {
 		return failedAttempt(a, "attempt_producer_closure_not_durable")
 	}
-	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, a.DeviceID, r.RunID, a.AttemptID); err != nil {
+	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, r.NetworkSessions[a.DeviceID], a.DeviceID, r.RunID, a.AttemptID); err != nil {
 		a.EvidenceComplete = false
 	}
 	var recorded contracts.Attempt

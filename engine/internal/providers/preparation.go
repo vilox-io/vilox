@@ -95,3 +95,10 @@ func BindingInt(r contracts.PreparationRecord, key string) int {
 	return int(value)
 }
 func PreparationTime() string { return store.Now() }
+
+// Read-only evidence for the already-owned installation source. It cannot
+// return device/publication changes or resource closure; Authority checkpoints
+// Binding under the original preparation revision before material retirement.
+type PreparationInstallationInspector interface {
+	InspectPreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (PreparationResult, error)
+}

@@ -173,8 +173,8 @@ func TestGRPCH2TerminalMetadataMatchesActualHeaderBlock(t *testing.T) {
 			originRoots := x509.NewCertPool()
 			originRoots.AddCert(origin.Certificate())
 			n.mu.Lock()
-			n.listeners["device"].current.Transport.TLSClientConfig = &tls.Config{RootCAs: originRoots, MinVersion: tls.VersionTLS12}
-			ca := n.listeners["device"].CA
+			n.listeners[session.SessionID].current.Transport.TLSClientConfig = &tls.Config{RootCAs: originRoots, MinVersion: tls.VersionTLS12}
+			ca := n.listeners[session.SessionID].CA
 			n.mu.Unlock()
 			proxyRoots := x509.NewCertPool()
 			if !proxyRoots.AppendCertsFromPEM(ca.PEM) {

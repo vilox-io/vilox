@@ -138,13 +138,12 @@ function targetUncovered(document, path, root, element) {
 }
 function state(element) {
   const box = element.getBoundingClientRect(), type = String(element.type || "").toLowerCase();
-  const sensitive = ["password", "hidden"].includes(type);
-  const input = element.tagName === "TEXTAREA" || element.tagName === "INPUT" && !["button", "checkbox", "color", "file", "hidden", "image", "password", "radio", "range", "reset", "submit"].includes(type);
-  const text = sensitive ? "" : (element.innerText || element.textContent || "");
+  const input = element.tagName === "TEXTAREA" || element.tagName === "INPUT" && !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
+  const text = element.innerText || element.textContent || "";
   const check = ["checkbox", "radio"].includes(type) ? element.checked : ["true", "false"].includes(element.getAttribute("aria-checked")) ? element.getAttribute("aria-checked") === "true" : undefined;
   return { nodeId: "", tag: element.tagName, id: element.id || "", text: text.slice(0, 4096), textComplete: text.length <= 4096,
-    ...(typeof element.value === "string" && !sensitive ? { value: element.value.slice(0, 10000) } : {}), valueAvailable: !sensitive && typeof element.value === "string" && element.value.length <= 10000,
-    sensitive, enabled: enabled(element), visible: visible(element), editable: input && enabled(element) && !element.readOnly,
+    ...(typeof element.value === "string" ? { value: element.value.slice(0, 10000) } : {}), valueAvailable: typeof element.value === "string" && element.value.length <= 10000,
+    enabled: enabled(element), visible: visible(element), editable: input && enabled(element) && !element.readOnly,
     ...(check === undefined ? {} : { checked: check }), focused: element.getRootNode().activeElement === element,
     bounds: { x: box.x, y: box.y, width: box.width, height: box.height } };
 }
