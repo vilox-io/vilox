@@ -54,14 +54,9 @@ func (o *Orchestrator) executeGoalStep(ctx context.Context, workspace string, a 
 	if step.Operation == "vision" {
 		return o.executeGoalVision(ctx, workspace, a, request, observation, step)
 	}
-	if step.Operation == "key" {
-		input, err := o.Authority.Input(ctx, workspace, a.HoldID, a.AttemptID, store.ID("input"), "key", map[string]any{"app": observation.AppContext, "key": step.Params["key"]}, "")
-		if input.InputID == "" {
-			return nil, nil, err
-		}
-		return []contracts.NativeInput{input}, nil, err
-	}
-	if !step.Portable && step.Operation != "scroll" {
+	// Keys also act on the observed foreground context. Use the same refresh
+	// and admission path as other capture-bound actions after decision latency.
+	if step.Operation == "key" || !step.Portable && step.Operation != "scroll" {
 		fresh, params, err := o.refreshGoalTarget(ctx, workspace, a, observation, step.Operation, step.Params)
 		if err != nil {
 			return nil, nil, err

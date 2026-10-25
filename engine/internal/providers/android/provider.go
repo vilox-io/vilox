@@ -46,7 +46,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	info, e := os.Stat(artifact)
 	if e != nil || !info.Mode().IsRegular() || !strings.HasSuffix(artifact, ".apk") {
-		return r, &providers.PrepareError{Code: "ANDROID_HELPER_APK_REQUIRED", BeforeEffect: true}
+		return r, &providers.PrepareError{Code: "ANDROID_EXECUTOR_APK_REQUIRED", BeforeEffect: true}
 	}
 	transport, e := p.pinTransport(ctx, r.BaseDevice, "")
 	if e != nil {

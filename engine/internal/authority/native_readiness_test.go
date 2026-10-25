@@ -210,12 +210,13 @@ func TestIOSReadinessCoversCheckedPostconditionScrollAndCollection(t *testing.T)
 }
 func TestReadinessSignatureDoesNotMutateRawFactsOrIgnoreOtherUnavailableAttributes(t *testing.T) {
 	node := contracts.UINode{NodeID: "capture", Clickable: true, UnavailableFields: []string{"text", "clickable"}, Children: []contracts.UINode{{NodeID: "child"}}}
-	policy := nativeReadiness{omitClickable: true}
+	policy := nativeReadiness{omitClickable: true, fields: []string{"text", "clickable"}}
 	projection := policy.signatureNode(node)
 	if !node.Clickable || !reflect.DeepEqual(node.UnavailableFields, []string{"text", "clickable"}) || len(node.Children) != 1 {
 		t.Fatal("signature changed raw facts", node)
 	}
-	if projection.Clickable || !reflect.DeepEqual(projection.UnavailableFields, []string{"text"}) || projection.NodeID != "" || projection.Children != nil {
+	encoded, err := json.Marshal(projection)
+	if err != nil || string(encoded) != `{"text":{"Available":false,"Value":null}}` {
 		t.Fatal(projection)
 	}
 }

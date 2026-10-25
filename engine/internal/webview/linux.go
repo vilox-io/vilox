@@ -161,7 +161,7 @@ func OwnsSocket(raw []byte, inode string) bool {
 }
 
 // The caller binds the kernel UID to an exact OS bundle identity and process
-// generation. This helper only validates the listener inventory, not that App
+// generation. This check only validates the listener inventory, not that App
 // mapping; socket labels and process-name substrings are never ownership proof.
 func TCPListener(raw []byte, port int, uid string) (string, error) {
 	if port < 1025 || port > 65535 || !processNumber.MatchString(uid) {

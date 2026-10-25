@@ -120,6 +120,9 @@ func TestNativeActionOwnsCandidateWaitAndCapturesOnce(t *testing.T) {
 	if command.Observation.CaptureSeq != observation.CaptureSeq || command.RequestID != outcome.InputRefs[0] {
 		t.Fatal("input borrowed candidate capture", command, observation)
 	}
+	if command.TargetGuard.Kind != "selector" || !reflect.DeepEqual(command.TargetGuard.Fields, []string{"id"}) {
+		t.Fatal("resolved native ID lost the original selector intent", command.TargetGuard)
+	}
 	before := p.candidates.Load()
 	duplicate, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("click"))
 	requireNativeOutcome(t, duplicate, err, "succeeded")
@@ -326,7 +329,7 @@ func TestNativeWaitHardFailureBudgetAndCancellation(t *testing.T) {
 	}
 }
 func TestNativeStableCandidatesRequireNewSequenceAndFinalRevalidation(t *testing.T) {
-	for _, mode := range []string{"duplicate", "regressed", "conflict", "changing-final", "moving-target"} {
+	for _, mode := range []string{"duplicate", "regressed", "conflict", "changing-final", "changing-caption", "moving-target"} {
 		t.Run(mode, func(t *testing.T) {
 			a, p, h := compoundFixture(t)
 			p.candidate = func(_ context.Context, call int, c *contracts.NativeCandidate) error {
@@ -353,22 +356,25 @@ func TestNativeStableCandidatesRequireNewSequenceAndFinalRevalidation(t *testing
 			}
 			p.capture = func(call int, c *providers.RawObservation) {
 				if mode == "changing-final" && call == 1 {
+					c.Tree[0].Bounds = []int64{21, 40, 300, 90}
+				}
+				if mode == "changing-caption" && call == 1 {
 					c.Tree[0].Text = "changed in final full capture"
 				}
 			}
 			request := tapRequest(mode)
 			request.TimeoutMs = 650
-			if mode == "changing-final" || mode == "moving-target" {
+			if mode == "changing-final" || mode == "changing-caption" || mode == "moving-target" {
 				// These cases prove exact candidate/full-capture ordering,
 				// not a wall-clock performance target for real evidence writes.
 				// Use the product budget; deadline/cancel cases are separate.
 				request.TimeoutMs = 0
 			}
 			outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
-			if mode == "changing-final" || mode == "moving-target" {
+			if mode == "changing-final" || mode == "changing-caption" || mode == "moving-target" {
 				requireNativeOutcome(t, outcome, err, "succeeded")
 				expected := int32(2)
-				if mode == "moving-target" {
+				if mode == "moving-target" || mode == "changing-caption" {
 					expected = 1
 				}
 				if p.full.Load() != expected || len(p.inputs()) != 1 {
@@ -376,6 +382,10 @@ func TestNativeStableCandidatesRequireNewSequenceAndFinalRevalidation(t *testing
 				}
 			} else {
 				requireNativeOutcome(t, outcome, err, "failed")
+				code := map[string]string{"duplicate": "NATIVE_OPERATION_TIMEOUT", "regressed": "ACTIONABILITY_CAPTURE_REGRESSED", "conflict": "ACTIONABILITY_CAPTURE_CONFLICT"}[mode]
+				if outcome.Code != code {
+					t.Fatal("capture error became an unrelated wait failure", outcome.Code, code)
+				}
 				if len(p.inputs()) != 0 {
 					t.Fatal("unstable target dispatched")
 				}

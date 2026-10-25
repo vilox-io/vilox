@@ -1,7 +1,7 @@
 {
   "name": "vilox-test",
   "version": "1.1.1",
-  "description": "Vilox Test：独立的 Android、iOS 与 HarmonyOS 智能测试平台。",
+  "description": "Vilox Test：面向 Android、iOS 与 HarmonyOS 的移动 App 测试、探索与回归。",
   "author": {
     "name": "Vilox"
   },
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Vilox Test",
     "shortDescription": "Android、iOS 与 HarmonyOS 智能测试",
-    "longDescription": "在本地连接的 Android、iOS 与 HarmonyOS 设备上规划、探索并运行可复核测试，将自然语言探索沉淀为稳定回归，并统一保留 UI、网络、动作、断言与清理证据。",
+    "longDescription": "连接 Android、iOS 或 HarmonyOS 真机与模拟器，按目标探索 App、运行测试并查看截图与报告。支持界面和网络检查、Mock 与重复回归；具体可用能力取决于所选平台、设备和项目配置。",
     "developerName": "Vilox",
     "category": "Developer Tools",
     "capabilities": [
@@ -17,8 +17,8 @@
       "Read",
       "Write"
     ],
-    "defaultPrompt": "使用 Vilox 在已连接的设备上测试我的 App，并给出可核查的动作、断言和清理证据。",
-    "brandColor": "#71DFF3",
+    "defaultPrompt": "使用 $vilox-testing 在我选择的设备上测试 App，说明实际结果并提供截图或报告依据。",
+    "brandColor": "#16BED8",
     "composerIcon": "./skills/vilox-testing/assets/vilox-icon.png",
     "logo": "./skills/vilox-testing/assets/vilox-icon.png",
     "logoDark": "./skills/vilox-testing/assets/vilox-icon.png",

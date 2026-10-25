@@ -4,6 +4,8 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| 再次复核等待/输入完整调用链与跨App通用性；明确待整改的生命周期缺口 | [深度复核](updates/2026-10-25-device-waiting-review.md) · [固定来源与选读范围](updates/2026-10-25-device-waiting-review.sources.json) |
+| 设备底座性能：三端实测、iOS采集拆分、7仓最新源码选读与整体优化（待实施） | [整体优化方案](../DEVICE-EXECUTION-PERFORMANCE.md) · [专项研究](updates/2026-10-25-device-execution-performance.md) · [固定来源](updates/2026-10-25-device-execution-performance.sources.json) |
 | OCR/视觉最终分工、按需路由、后端候选、性能与实际缺口；最新设计未等同新后端已实现 | [界面感知设计](../SCREEN-PERCEPTION-DESIGN.md) · [本轮来源](updates/2026-10-25-perception-routing.md) |
 | 智能测试底座升级：11仓、41份历史研究来源；实施及补充决定以当前方案/状态为准 | [完整方案](../FOUNDATION-UPGRADE-PROPOSAL.md) · [实施状态](../REFACTOR-STATUS.md) · [专项研究快照](updates/2026-10-24-decision-driven-testing.md) · [固定来源](updates/2026-10-24-decision-driven-testing.sources.json) |
 | Android 执行器宿主候选、本轮失败探针与未采用边界 | [宿主核对与只读探针](updates/2026-10-24-android-executor-host-probe.md) |

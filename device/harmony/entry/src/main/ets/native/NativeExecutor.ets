@@ -5,7 +5,7 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import image from '@ohos.multimedia.image';
-import { Capability, NativeCandidate, NativeCaptureEvidence, NativeCommand, NativeExecutionReply, UINode } from '../protocol/Generated';
+import { Capability, NativeCandidate, NativeCaptureEvidence, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { awaitAbilityForeground } from './AbilityForeground';
@@ -231,7 +231,7 @@ export class NativeExecutor {
     const identity = source.identities[source.nodes.indexOf(expected)];
     if (source.identities.filter((value: LayoutIdentity) => sameLayoutIdentity(identity, value)).length !== 1) { throw new Error('captured native target identity ambiguous'); }
     const before = await this.layout(source.app, source.sequence, source.width, source.height);
-    this.currentTarget(before, identity, expected);
+    this.currentTarget(before, identity, expected, command.targetGuard);
     // This selector is the captured numeric accessibility ID. UiTest
     // retains the returned widget's native hash and
     // window identity through its eventual click/inputText dispatch.
@@ -240,31 +240,58 @@ export class NativeExecutor {
     });
     if (targets.length !== 1) { throw new Error('native accessibility binding is absent or ambiguous'); }
     const target = targets[0];
-    if (String(await target.getId()) !== identity.accessibilityId || await target.getKey() !== expected.id ||
-        await target.getType() !== expected.class || await target.getText() !== expected.text ||
-        !(await target.isEnabled()) || await target.isClickable() !== expected.clickable ||
-        await target.isScrollable() !== expected.scrollable || await target.isSelected() !== expected.selected ||
-        await target.isFocused() !== expected.focused) { throw new Error('bound native target changed'); }
+    if (String(await target.getId()) !== identity.accessibilityId) { throw new Error('bound native target changed'); }
+    // The SDK handle is bound to this numeric ID and its native window/hash.
+    // The complete layout pair below verifies all captured target facts;
+    // per-field getters would refresh that inventory repeatedly.
     const after = await this.layout(source.app, source.sequence, source.width, source.height);
-    this.currentTarget(after, identity, expected);
+    this.currentTarget(after, identity, expected, command.targetGuard);
     return target;
   }
   private accessibilityCount(layout: LayoutCapture, id: string): number {
     return this.driver.accessibilityScope() === AccessibilityScope.AllWindows ? layout.accessibilityCounts[id] :
       layout.identities.filter((value: LayoutIdentity) => value.accessibilityId === id).length;
   }
-  private currentTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode): void {
+  private currentTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode, plan: NativeTargetGuard | undefined): void {
     const indices: Array<number> = [];
     for (let index = 0; index < layout.identities.length; index++) {
       if (sameLayoutIdentity(identity, layout.identities[index])) { indices.push(index); }
     }
     if (indices.length !== 1 || this.accessibilityCount(layout, identity.accessibilityId) !== 1) { throw new Error('captured native identity disappeared or became ambiguous'); }
     const actual = layout.nodes[indices[0]];
-    // The public node ID is a capture position and can change when siblings
-    // appear. Only this comparison copy gets the old position; identity is
-    // already established independently by the platform tuple above.
-    actual.nodeId = expected.nodeId;
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) { throw new Error('captured native target facts changed'); }
+    if (!plan || (plan.kind !== 'snapshot' && plan.kind !== 'selector')) { throw new Error('target guard required'); }
+    const fields: Array<string> = plan.kind === 'snapshot' ? ['id', 'text', 'class', 'package', 'bounds', 'inputProtection', 'enabled', 'clickable', 'visible', 'checked', 'focused', 'label', 'placeholder', 'hint', 'role', 'selected', 'editable', 'scrollable'] : ['id', 'class', 'package', 'bounds', 'inputProtection', 'enabled', 'clickable', 'visible', 'editable'];
+    if (plan.kind === 'selector') {
+      if (!plan.fields) { throw new Error('selector field plan required'); }
+      for (const field of plan.fields) { if (fields.indexOf(field) < 0) { fields.push(field); } }
+    }
+    for (const field of fields) {
+      if (expected.unavailableFields?.includes(field) === true || actual.unavailableFields?.includes(field) === true ||
+        this.targetFact(actual, field) !== this.targetFact(expected, field)) { throw new Error('captured native target facts changed'); }
+    }
+  }
+  private targetFact(node: UINode, field: string): string | undefined {
+    switch (field) {
+      case 'id': return JSON.stringify(node.id);
+      case 'text': return JSON.stringify(node.text);
+      case 'class': return JSON.stringify(node.class);
+      case 'package': return JSON.stringify(node.package);
+      case 'bounds': return JSON.stringify(node.bounds);
+      case 'inputProtection': return JSON.stringify(node.inputProtection);
+      case 'enabled': return JSON.stringify(node.enabled);
+      case 'clickable': return JSON.stringify(node.clickable);
+      case 'visible': return JSON.stringify(node.visible);
+      case 'checked': return JSON.stringify(node.checked);
+      case 'focused': return JSON.stringify(node.focused);
+      case 'label': return JSON.stringify(node.label);
+      case 'placeholder': return JSON.stringify(node.placeholder);
+      case 'hint': return JSON.stringify(node.hint);
+      case 'role': return JSON.stringify(node.role);
+      case 'selected': return JSON.stringify(node.selected);
+      case 'editable': return JSON.stringify(node.editable);
+      case 'scrollable': return JSON.stringify(node.scrollable);
+      default: throw new Error('target field unsupported');
+    }
   }
   async execute(command: NativeCommand, task: ExecutionTask): Promise<NativeExecutionReply> {
     const result = await this.executeOwned(command, task);
@@ -291,7 +318,7 @@ export class NativeExecutor {
     if (sessionId !== this.session.id || this.session.status().state !== 'running') { guard.expect(false, TextInputCheck.Session); }
     return value;
   }
-  private async textInputState(command: NativeCommand, frame: NodeFrame, focused: boolean, requiresStableBounds: boolean,
+  private async textInputState(command: NativeCommand, frame: NodeFrame, focused: boolean, requiresStableBounds: boolean, initial: boolean,
     guard: TextInputGuard): Promise<TextInputState> {
     const driver = this.driver;
     const params = command.params as Params;
@@ -321,6 +348,7 @@ export class NativeExecutor {
     guard.expect(indices.length === 1, TextInputCheck.Identity);
     guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
     const current = layout.nodes[indices[0]];
+    if (initial) { this.currentTarget(layout, identity, expected, command.targetGuard); }
     // Only the captured tuple identifies the target. Each stage gets a fresh
     // SDK handle instead of reusing one after a completed UI mutation.
     guard.expect(current.id === expected.id, TextInputCheck.TreeID);
@@ -330,12 +358,10 @@ export class NativeExecutor {
     guard.expect(!!current.visible, TextInputCheck.Visible);
     guard.reading(TextInputCheck.ComponentID, TextInputReadAPI.ComponentID);
     guard.expect(String(await this.textInputRead(component.getId(), command.sessionId, guard)) === identity.accessibilityId, TextInputCheck.ComponentID);
-    guard.reading(TextInputCheck.ComponentKey, TextInputReadAPI.ComponentKey);
-    guard.expect(await this.textInputRead(component.getKey(), command.sessionId, guard) === expected.id, TextInputCheck.ComponentKey);
-    guard.reading(TextInputCheck.ComponentType, TextInputReadAPI.ComponentType);
-    guard.expect(await this.textInputRead(component.getType(), command.sessionId, guard) === expected.class, TextInputCheck.ComponentType);
-    guard.reading(TextInputCheck.ComponentEnabled, TextInputReadAPI.ComponentEnabled);
-    guard.expect(!!(await this.textInputRead(component.isEnabled(), command.sessionId, guard)), TextInputCheck.ComponentEnabled);
+    // The layout pair verifies key/type/enabled on the original native tuple.
+    // Reading each again through a Component getter refreshes the SDK window
+    // inventory without strengthening that binding. Text and focus still use
+    // their native getters because the next input consumes those values.
     guard.reading(TextInputCheck.ValueType, TextInputReadAPI.ComponentText);
     const text = await this.textInputRead(component.getText(), command.sessionId, guard);
     guard.expect(typeof text === 'string', TextInputCheck.ValueType);
@@ -398,7 +424,7 @@ export class NativeExecutor {
     const guard = new TextInputGuard(step, progress.lastCompletedStep);
     let state: TextInputState;
     try {
-      state = await this.textInputState(command, frame, focused, requiresStableBounds, guard);
+      state = await this.textInputState(command, frame, focused, requiresStableBounds, !progress.completed, guard);
       if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
     } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
     let dispatched = false;
@@ -420,7 +446,7 @@ export class NativeExecutor {
     progress: TextInputProgress, step: TextInputStep, expected: string | undefined): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(step, progress.lastCompletedStep);
     let state: TextInputState;
-    try { state = await this.textInputState(command, frame, true, false, guard); }
+    try { state = await this.textInputState(command, frame, true, false, false, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Readback, error)); }
     try { if (expected !== undefined) { guard.expect(state.text === expected, TextInputCheck.ReadbackValue); } }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Mismatch)); }

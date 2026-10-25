@@ -13,7 +13,7 @@ export type { CollectOptions, CollectResult, CollectField, CollectAttribute, Col
 import { immutableSelector, textMatch, descendant, resolveNodes, validateSelectorShape, recordFlowSelectors, SelectorError, type Selector } from "./selector.js";
 export { SelectorError } from "./selector.js";
 export type { Selector, TextMatch } from "./selector.js";
-import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint, NativeOperationOutcome, Observation, AttemptNetFlowsParams, AttemptNetFieldsParams, NetworkFlowsReadResult, NetworkFieldsReadResult, GoalSpec, NativeWaitRequest, GoalWebScope, WebSelector } from "./generated/protocol.js";
+import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint, NativeOperationOutcome, NativeReadRequest, NativeReadResult, Observation, AttemptNetFlowsParams, AttemptNetFieldsParams, NetworkFlowsReadResult, NetworkFieldsReadResult, GoalSpec, NativeWaitRequest, GoalWebScope, WebSelector } from "./generated/protocol.js";
 import type { OperationArgs, OperationParams, NativeInputArgs, NativeInputParams, NativeOperationArgs } from "./operation-contract.js";
 import { createWebViews, WebLocator, WebWaitError, WebOperationError, webAssertion, type WebViews, type WebLocatorAssertion, type WebPage } from "./webview.js";
 export { WebPage, WebLocator } from "./webview.js";
@@ -373,7 +373,7 @@ async function sendOperation<T>(
     operation === "native.action" || operation === "native.scroll" || operation === "native.collect";
   // Cancelling a read closes only this HTTP request. Dispatched native input
   // must still await its actual settlement, regardless of a caller's budget.
-  if (readSignal && operation !== "observe") throw new Error("READ_CANCELLATION_REQUIRES_OBSERVE");
+  if (readSignal && operation !== "observe" && operation !== "native.read") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
   if (readSignal?.aborted) throw readSignal.reason;
   if (nativeInput) {
     if (r.fenced) throw new OpError("INPUT_FENCED", { notAdmitted: true });
@@ -504,23 +504,27 @@ export class Locator {
   first(): Locator { return this.nth(0); }
   last(): Locator { return this.nth(-1); }
   async count(): Promise<number> {
-    return ownOperation(async () => { const observation = await this.context.ui.observe() as LocatorObservation; return (await resolveCapture(this.context, observation, [this.selector]))[0].length; });
+    return ownOperation(async () => {
+      const value = await this.readProperty("count");
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new SelectorError("SELECTOR_RESOLUTION_UNVERIFIED");
+      return value;
+    });
   }
-  private async readNode(): Promise<UITreeNode | undefined> {
-    const observation = await this.context.ui.observe() as LocatorObservation;
-    const nodes = (await resolveCapture(this.context, observation, [this.selector]))[0];
-    if (nodes.length > 1) throw new SelectorError("LOCATOR_AMBIGUOUS");
-    return nodes[0];
+  private async readProperty(property: NativeReadRequest["property"]): Promise<unknown> {
+    const result = await this.context.ui.read({ property, selector: this.selector });
+    if (!result.readId || result.property !== property) throw new SelectorError("NATIVE_READ_RESULT_INVALID");
+    if (!result.available && result.code === "SELECTOR_RESOLUTION_UNVERIFIED") throw new SelectorError(result.code);
+    return result.available ? result.value : undefined;
   }
-  async textContent(): Promise<string | undefined> { return ownOperation(async () => { const node = await this.readNode(); return !unavailable(node, "text") && typeof node?.text === "string" ? node.text : undefined; }); }
-  async isEnabled(): Promise<boolean | undefined> { return ownOperation(async () => { const node = await this.readNode(); return !unavailable(node, "enabled") && typeof node?.enabled === "boolean" ? node.enabled : undefined; }); }
-  async isFocused(): Promise<boolean | undefined> { return ownOperation(async () => { const node = await this.readNode(); return !unavailable(node, "focused") && typeof node?.focused === "boolean" ? node.focused : undefined; }); }
-  async isChecked(): Promise<boolean | undefined> { return ownOperation(async () => { const node = await this.readNode(); return !unavailable(node, "checked") && typeof node?.checked === "boolean" ? node.checked : undefined; }); }
+  async textContent(): Promise<string | undefined> { return ownOperation(async () => { const value = await this.readProperty("text"); return typeof value === "string" ? value : undefined; }); }
+  async isEnabled(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("enabled"); return typeof value === "boolean" ? value : undefined; }); }
+  async isFocused(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("focused"); return typeof value === "boolean" ? value : undefined; }); }
+  async isChecked(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("checked"); return typeof value === "boolean" ? value : undefined; }); }
   async inputValue(): Promise<string> {
     return ownOperation(async () => {
-      const node = await this.readNode();
-      if (!node || unavailable(node, "text") || typeof node.text !== "string") throw new SelectorError("INPUT_VALUE_UNAVAILABLE");
-      return node.text;
+      const value = await this.readProperty("text");
+      if (typeof value !== "string") throw new SelectorError("INPUT_VALUE_UNAVAILABLE");
+      return value;
     });
   }
   async screenshot(): Promise<Buffer> {
@@ -531,8 +535,8 @@ export class Locator {
     return bytes;
   }
   async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
-    return ownOperation(async () => { const node = await this.readNode(); if (!node || !validBounds(node.bounds)) return;
-      return { x: node.bounds[0], y: node.bounds[1], width: node.bounds[2] - node.bounds[0], height: node.bounds[3] - node.bounds[1] }; });
+    return ownOperation(async () => { const bounds = await this.readProperty("bounds"); if (!validBounds(bounds)) return;
+      return { x: bounds[0], y: bounds[1], width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] }; });
   }
   private async native(...args: NativeOperationArgs): Promise<NativeOperationOutcome> {
     const outcome = await op<NativeOperationOutcome>(...args);
@@ -599,7 +603,6 @@ type UITreeNode = Record<string, unknown> & { children?: UITreeNode[] };
 interface LocatorObservation extends Omit<Observation, "tree"> {
   tree?: UITreeNode[];
 }
-function unavailable(node: UITreeNode | undefined, field: string): boolean { return Array.isArray(node?.unavailableFields) && node.unavailableFields.includes(field); }
 const screenshotEvidence = new WeakMap<Uint8Array, { evidenceId: string; bounds: number[]; hash: string }>();
 function validBounds(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 4 && value.every(n => typeof n === "number" && Number.isFinite(n)) && value[2] > value[0] && value[3] > value[1];
@@ -635,7 +638,8 @@ export interface TestContext {
     drag: (p: NativeInputParams<"drag">) => Promise<unknown>;
     pinch: (p: NativeInputParams<"pinch">) => Promise<unknown>;
     key: (key: NativeInputParams<"key">["key"]) => Promise<unknown>;
-    observe: (options?: { signal?: AbortSignal }) => Promise<unknown>;
+    observe: (options?: { projection?: Observation["projection"]; signal?: AbortSignal }) => Promise<unknown>;
+    read: (request: NativeReadRequest, options?: { signal?: AbortSignal }) => Promise<NativeReadResult>;
     keyboardVisible: () => Promise<boolean>;
     wait: (s: Selector, timeoutMs?: number) => Promise<unknown>;
     resolve: (params: AttemptResolveParams) => Promise<AttemptResolveResult>;
@@ -782,11 +786,17 @@ export async function makeContext(
         return input("pinch", { ...p, ...(p.selector && p.observationId ? { selector: await nativeTarget(p.selector, p.observationId) } : {}) });
       }),
       key: (key) => input("key", { key }),
-      observe: (options = {}) => ownOperation(() => sendOperation("observe", {}, options.signal)),
+      observe: (options = {}) => ownOperation(() => sendOperation("observe", { projection: options.projection ?? "combined" }, options.signal)),
+      read: (request, options = {}) => ownOperation(async () => {
+        const result = await sendOperation<NativeReadResult>("native.read", request, options.signal ?? r.signal);
+        if (typeof result.readId !== "string" || !result.readId || result.property !== request.property || typeof result.available !== "boolean")
+          throw new SelectorError("NATIVE_READ_RESULT_INVALID");
+        return result;
+      }),
       keyboardVisible: async () => {
-        const observation = await op<LocatorObservation>("observe");
-        if (typeof observation.keyboardVisible !== "boolean") throw new Error("KEYBOARD_STATE_UNAVAILABLE");
-        return observation.keyboardVisible;
+        const result = await context.ui.read({ property: "keyboardVisible" });
+        if (!result.available || typeof result.value !== "boolean") throw new Error("KEYBOARD_STATE_UNAVAILABLE");
+        return result.value;
       },
       wait: (selector, timeoutMs = 10000) => op("wait", { selector, timeoutMs }),
       resolve: params => op<AttemptResolveResult>("resolve", params),

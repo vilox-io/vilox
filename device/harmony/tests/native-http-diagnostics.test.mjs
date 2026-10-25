@@ -43,6 +43,20 @@ test('schema and operation shape rejection happens before admission or any SDK a
   assert.match(response.sends[0],/^HTTP\/1.1 400/);assert.equal(h.calls.length,0);assert.equal(h.server.runtime.status(h.session()).state,'idle');
  }
 });
+test('capture target plans and exclusive native alternatives are enforced at the real HTTP boundary', async () => {
+ for (const update of [
+  { operation: 'tap', params: { app: 'dev.vilox.demo', selector: { nodeId: '1:0' } } },
+  { operation: 'tap', params: { app: 'dev.vilox.demo', selector: { nodeId: '1:0' } }, targetGuard: { kind: 'selector' } },
+  { operation: 'tap', params: { app: 'dev.vilox.demo', selector: { nodeId: '1:0' } }, targetGuard: { kind: 'snapshot', fields: ['id'] } },
+  { operation: 'tap', params: { app: 'dev.vilox.demo', selector: { nodeId: '1:0' } }, targetGuard: { kind: 'selector', fields: ['id', 'id'] } },
+  { operation: 'pinch', params: { app: 'dev.vilox.demo', selector: { nodeId: '1:0' }, center: [1, 1], scale: 2 }, targetGuard: { kind: 'snapshot' } },
+ ]) {
+  const h = transport(), response = await h.request('/v2/execute', { ...h.command(), ...update });
+  assert.match(response.sends[0], /^HTTP\/1.1 400/);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.server.runtime.status(h.session()).state, 'idle');
+ }
+});
 test('old protocol routes are absent instead of aliases',async()=>{
  const h=transport();for(const route of ['/v1/hello','/v1/input','/v2/result','/v2/acknowledge','/v2/fence','/v2/journal']){
   const response=await h.request(route,{sessionId:h.session()});assert.match(response.sends[0],/^HTTP\/1.1 400/);

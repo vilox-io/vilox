@@ -82,7 +82,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_RECEIPT_REQUIRED")
 		}
 		if info.Size() > 128<<20 {
-			return providers.PreparationResult{}, errors.New("ANDROID_HELPER_APK_BUDGET")
+			return providers.PreparationResult{}, errors.New("ANDROID_EXECUTOR_APK_SIZE_LIMIT")
 		}
 		bytes, err := os.ReadFile(snapshot)
 		if err != nil {

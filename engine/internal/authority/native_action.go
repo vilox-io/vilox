@@ -95,7 +95,11 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 		return prior, err
 	}
 	var targets []contracts.UINode
-	policy, err := operation.scope.readiness(queries)
+	attributes := []string{}
+	if request.Action == "setChecked" {
+		attributes = append(attributes, "checked")
+	}
+	policy, err := operation.scope.readiness(queries, attributes...)
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}
@@ -146,6 +150,10 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 				return operation.finish(ctx, "noop", nil)
 			}
 			native = "tap"
+			// The desired state must not be toggled away if it changes between
+			// the read and dispatch. Carry that logical precondition as part of
+			// the selector, independently of the physical tap requirements.
+			params["selector"] = map[string]any{"kind": "and", "locators": []any{request.Selector, map[string]any{"checked": *targets[0].Checked}}}
 		case "drag":
 			layout, layoutErr := uiselect.Layout(observation)
 			if layoutErr != nil {

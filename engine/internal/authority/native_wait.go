@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -24,6 +24,7 @@ type nativeScope struct {
 	inputs                       store.InputState
 	app, viewport, treeStructure string
 	sequence                     uint64
+	capture                      *contracts.Observation
 	observations, evidence       []string
 	record                       func(context.Context, contracts.Observation) error
 }
@@ -157,9 +158,10 @@ func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (s
 	return state, nil
 }
 
-// A candidate is transient native state, never a retained Observation. Both
-// indexed input snapshots and the actual source are checked around its read.
-func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation, error) {
+// Facts are transient native state, never a retained input Observation. The
+// plan chooses candidate or complete tree facts before any I/O; both sources
+// use the same ownership, cancellation and changed-capture boundary.
+func (s *nativeScope) readFacts(ctx context.Context, complete bool) (contracts.Observation, error) {
 	releaseNative, err := s.authority.nativeTurn(ctx, s.device.DeviceID)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -176,22 +178,30 @@ func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation,
 	if provider == nil {
 		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
 	}
-	candidate, err := readConnected(ctx, s.authority, s.workspace, s.device, provider.ObserveCandidate)
+	method, reader := "candidate", provider.ObserveCandidate
+	if complete {
+		method = "observe"
+		reader = func(ctx context.Context, device contracts.Device) (contracts.NativeCandidate, error) {
+			raw, err := provider.Observe(ctx, device, contracts.ObserveTree)
+			if err != nil {
+				return contracts.NativeCandidate{}, err
+			}
+			if raw.Projection != contracts.ObserveTree {
+				return contracts.NativeCandidate{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH")}
+			}
+			if err = providers.ValidateObservation(raw, device); err != nil {
+				return contracts.NativeCandidate{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", err}
+			}
+			return contracts.NativeCandidate{CaptureSeq: raw.CaptureSeq, SessionID: raw.SessionID,
+				AppContext: raw.AppContext, Viewport: raw.Viewport, Tree: raw.Tree, TreeStructure: raw.TreeStructure,
+				TreeComplete: raw.TreeComplete != nil && *raw.TreeComplete, KeyboardVisible: raw.KeyboardVisible}, nil
+		}
+	}
+	candidate, err := readNativeCapture(ctx, s.authority, s.workspace, s.hold.HoldID, s.device, method, func() (contracts.NativeCandidate, error) {
+		return readConnected(ctx, s.authority, s.workspace, s.device, reader)
+	})
 	received := time.Now()
 	if err != nil {
-		if ObservationFailureCode(err) == "OBSERVATION_CONNECTION_INTERRUPTED" {
-			return contracts.Observation{}, err
-		}
-		code := "OBSERVATION_NATIVE_CAPTURE_FAILED"
-		nativeCode := providers.NativeReadFailureCode(err)
-		if nativeCode == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
-			code = "OBSERVATION_CAPTURE_CHANGED"
-		} else {
-			slog.WarnContext(ctx, "Native observation read failed", "deviceId", s.device.DeviceID, "method", "candidate", "nativeCode", nativeCode, "error", err, "cause", errors.Unwrap(err))
-		}
-		return contracts.Observation{}, &observationError{code, err}
-	}
-	if err = ctx.Err(); err != nil {
 		return contracts.Observation{}, err
 	}
 	if err = providers.ValidateCandidate(candidate, s.device); err != nil {
@@ -204,11 +214,11 @@ func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation,
 	if before != after {
 		return contracts.Observation{}, errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
-	complete := candidate.TreeComplete
+	treeComplete := candidate.TreeComplete
 	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: s.device.Epoch, SessionID: candidate.SessionID,
 		AppContext: candidate.AppContext, Viewport: candidate.Viewport, Tree: candidate.Tree, TreeStructure: candidate.TreeStructure,
-		TreeComplete: &complete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
-		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID), Projection: "combined"}
+		TreeComplete: &treeComplete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
+		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID), Projection: contracts.ObserveTree}
 	return projected, s.acceptFrame(ctx, projected)
 }
 func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Observation) error {
@@ -266,7 +276,17 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 	if sequence < s.sequence {
 		return errors.New("ACTIONABILITY_CAPTURE_REGRESSED")
 	}
+	// A repeated capture ID denotes the same native facts, independently of
+	// which fields this action needs. Compare only on ID reuse: fresh captures
+	// may change unrelated content without adding a whole-tree hash per poll.
+	if sequence == s.sequence && s.capture != nil &&
+		(!reflect.DeepEqual(observation.Tree, s.capture.Tree) ||
+			!reflect.DeepEqual(observation.TreeComplete, s.capture.TreeComplete) ||
+			!reflect.DeepEqual(observation.KeyboardVisible, s.capture.KeyboardVisible)) {
+		return errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
+	}
 	s.sequence = sequence
+	s.capture = &observation
 	return nil
 }
 
@@ -294,9 +314,8 @@ func nativePause(ctx context.Context) error {
 // waitCapture alone owns the native readiness cadence. A permanent read error
 // never becomes a timeout; only a proven changing capture permits another read.
 func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativeReadiness, predicate func(contracts.Observation) (string, bool, error)) (contracts.Observation, error) {
-	var candidate, lastSignature string
+	var candidate string
 	var lastSequence uint64
-	var lastReady bool
 	var lastFull contracts.Observation
 	for {
 		if err := ctx.Err(); err != nil {
@@ -307,7 +326,7 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 		if policy.complete {
 			frame, err = s.read(ctx)
 		} else {
-			frame, err = s.candidateRead(ctx)
+			frame, err = s.readFacts(ctx, false)
 		}
 		if err != nil {
 			if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" {
@@ -327,9 +346,6 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 				return lastFull, err
 			}
 			sequence := s.sequence
-			if lastSequence != 0 && sequence == lastSequence && (signature != lastSignature || ready != lastReady) {
-				return contracts.Observation{}, errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
-			}
 			if ready && (!stable || sequence != lastSequence && signature == candidate && candidate != "") {
 				if policy.complete {
 					// This sample already is a complete retained observation.
@@ -353,9 +369,6 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 					if err = ctx.Err(); err != nil {
 						return full, err
 					}
-					if s.sequence == sequence && (finalSignature != signature || finalReady != ready) {
-						return full, errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
-					}
 					if finalReady && finalSignature == signature {
 						return full, nil
 					}
@@ -370,7 +383,7 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 					candidate = signature
 				}
 			}
-			lastSequence, lastSignature, lastReady = sequence, signature, ready
+			lastSequence = sequence
 		}
 		if err := nativePause(ctx); err != nil {
 			return lastFull, err

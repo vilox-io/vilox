@@ -86,6 +86,37 @@ class NativeRuntimeTest {
         assertEquals("EXECUTION_SEQUENCE_CONSUMED", runtime.request("/v2/execute", command("again", session)).getString("code"))
     }
 
+    @Test fun selectorGuardAndExclusivePinchTargetAreValidatedBeforeSdkAdmission() {
+        val session = session()
+        fun tap() = command("target", session).put("operation", "tap")
+            .put("params", JSONObject().put("app", "dev.vilox.demo")
+                .put("selector", JSONObject().put("nodeId", "1:0")))
+            .put("observation", JSONObject().put("captureSeq", "1").put("sessionId", session)
+                .put("appContext", "dev.vilox.demo").put("viewport", JSONObject()))
+        val snapshot = tap().put("targetGuard", JSONObject().put("kind", "snapshot"))
+        validator.validate("NativeCommand", snapshot)
+        validator.validate("NativeCommand", tap().put("targetGuard", JSONObject().put("kind", "selector")
+            .put("fields", JSONArray(listOf("id", "text")))))
+        val invalid = listOf(
+            tap(),
+            tap().put("targetGuard", JSONObject().put("kind", "selector")),
+            tap().put("targetGuard", JSONObject().put("kind", "snapshot").put("fields", JSONArray())),
+            tap().put("targetGuard", JSONObject().put("kind", "selector").put("fields", JSONArray(listOf("id", "id")))),
+            tap().put("targetGuard", JSONObject().put("kind", "other")),
+            JSONObject(snapshot.toString()).put("operation", "pinch").put("params", JSONObject()
+                .put("app", "dev.vilox.demo").put("scale", 2).put("center", JSONArray(listOf(10, 10)))
+                .put("selector", JSONObject().put("nodeId", "1:0")))
+        )
+        val reads = Automation.reads
+        for (value in invalid) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.request("/v2/execute", value) }
+            assertEquals("idle", runtime.request("/v2/session/status", request(session)).getString("state"))
+        }
+        assertEquals(reads, Automation.reads)
+        // Bad envelopes must not consume the first input sequence.
+        assertEquals("App_command_preflight_failed", runtime.request("/v2/execute", command("valid", session)).getString("code"))
+    }
+
     @Test fun readsAndInputsShareOneSlotAndStopDoesNotWaitForTheSdk() {
         val session = session()
         val entered = CountDownLatch(1); val release = CountDownLatch(1)

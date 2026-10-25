@@ -3175,7 +3175,7 @@
         "device/android/",
         "engine/internal/providers/android/"
       ],
-      "checks": "native helper and Vilox Demo APK; verify G1 against current build and physical receipts"
+      "checks": "native executor and Vilox Demo APK; verify G1 against current build and physical receipts"
     },
     "device/ios": {
       "sources": [

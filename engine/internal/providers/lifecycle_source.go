@@ -8,7 +8,7 @@ import (
 
 // LifecycleSourceSpec belongs to one existing NativeInput. Authority persists
 // it and its resource reservation before any platform preparation effect.
-// App management and preparation reuse platform helpers under their own owners;
+// App management and preparation reuse platform adapters under their own owners;
 // they do not synthesize NativeCommands or NativeInputs to use this port.
 type LifecycleSourceSpec struct {
 	SourceID    string                  `json:"sourceId"`

@@ -49,6 +49,19 @@ async function host(fn, handler) {
 }
 let latestCapture;
 const settle = async (request, _req, response) => {
+  if (request.operation === "native.read") {
+    const state = capture(), property = request.params.property;
+    let value = state.keyboardVisible;
+    if (property !== "keyboardVisible") {
+      const answer = await fixtureResolve(state)({ observationId: state.obsId, queries: [{ queryId: "read", selector: request.params.selector }] });
+      const ids = answer.results[0].nodeIds;
+      const flat = state.tree.flatMap(node => [node, ...node.children]);
+      value = property === "count" ? ids.length : flat.find(node => node.nodeId === ids[0])?.[property];
+    }
+    response.end(JSON.stringify({ result: { readId: `read-${captureSequence}`, property, available: value !== undefined,
+      evidenceRefs: [], ...(value !== undefined ? { value } : { code: "ATTRIBUTE_UNAVAILABLE" }) } }));
+    return;
+  }
   const result = request.operation === "native.action" ? { operationId:request.params.operationId,status:"succeeded",observationRefs:[],inputRefs:[],evidenceRefs:[] } : request.operation === "resolve" ? await fixtureResolve(latestCapture)(request.params) : request.operation === "observe" || request.operation === "wait" ? capture() : { settlement: "settled_ok", status: "pass" };
   if (result.obsId) { request.capturedObservation = result; latestCapture = result; }
   response.end(JSON.stringify({ result }));
@@ -67,7 +80,7 @@ test("fill replaces, clear sends empty replacement, direct ui.type appends, all 
     const edits = calls.filter(call => call.operation === "native.action").map(call => call.params);
     assert.deepEqual(edits.map(edit => [edit.text,edit.replace,edit.selector]), [["Replacement",true,input.selector],["",true,input.selector],[" append",false,input.selector]]);
     assert.equal(new Set(edits.map(edit => edit.operationId)).size,3);
-    assert.equal(calls.filter(call => call.operation === "observe").length,2,"SDK does not run its own actionability observations");
+    assert.equal(calls.filter(call => call.operation === "observe").length,0,"property reads do not request actionability observations");
   }, settle);
 });
 
@@ -108,7 +121,12 @@ test("a native transport outcome gap fences subsequent local input without repla
 
 test("input values remain original while unavailable native values and keyboard state remain explicit", async () => {
   const observation = capture(false);
-  const ctx = { ui: { observe: async () => observation, resolve: params => fixtureResolve(observation)(params) } };
+  const ctx = { ui: { read: async ({ property, selector }) => {
+    assert.deepEqual(selector, { kind: "descendant", ancestor: { id: "left" }, locator: { id: "input" } });
+    const node = observation.tree[0].children[0], value = node[property];
+    const available = value !== undefined && !node.unavailableFields?.includes(property);
+    return { readId: "read-native-value", property, available, evidenceRefs: [], ...(available ? { value } : { code: "ATTRIBUTE_UNAVAILABLE" }) };
+  } } };
   const input = new Locator(ctx, { id: "left" }).locator({ id: "input" });
   assert.equal(await input.inputValue(), "Old");
   assert.equal(await input.isFocused(), undefined);

@@ -140,6 +140,9 @@
         },
         "observation": {
           "$ref": "#/$defs/NativeCaptureRef"
+        },
+        "targetGuard": {
+          "$ref": "#/$defs/NativeTargetGuard"
         }
       },
       "required": [
@@ -150,7 +153,32 @@
         "operation",
         "params"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "enum": [
+                  "tap",
+                  "type",
+                  "pinch"
+                ]
+              },
+              "params": {
+                "required": [
+                  "selector"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "targetGuard"
+            ]
+          }
+        }
+      ]
     },
     "NativeReadError": {
       "type": "object",
@@ -453,6 +481,73 @@
         "projection"
       ],
       "additionalProperties": false
+    },
+    "NativeTargetGuard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selector",
+            "snapshot"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "id",
+              "text",
+              "class",
+              "package",
+              "bounds",
+              "inputProtection",
+              "enabled",
+              "clickable",
+              "visible",
+              "checked",
+              "focused",
+              "label",
+              "placeholder",
+              "hint",
+              "role",
+              "selected",
+              "editable",
+              "scrollable"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 18
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "selector"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "fields"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "fields"
+              ]
+            }
+          }
+        }
+      ]
     }
   },
   "x-input-operations": {

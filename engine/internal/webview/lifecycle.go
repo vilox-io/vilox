@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// These helpers run with the browser owner locked. A failed producer closure
-// stays failed; a later idempotent Close returning nil cannot invent a proof.
+// These lifecycle operations run with the browser owner locked. A failed
+// producer closure stays failed; a later idempotent Close returning nil cannot
+// invent a proof.
 func closePage(page *pageOwner) error {
 	if page.closed || page.closeErr != nil {
 		return page.closeErr

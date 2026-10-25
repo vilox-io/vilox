@@ -391,18 +391,32 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
         return found
     }
-    private fun mismatch(live: JSONObject, source: JSONObject): NativePreflight.Code? =
-        NativePreflight.mismatch({ source.opt(it)?.toString() }, { live.opt(it)?.toString() })
-    private fun sameNode(live: JSONObject, source: JSONObject): Boolean = mismatch(live, source) == null
-    private fun requireSameNode(live: JSONObject, source: JSONObject) {
-        mismatch(live, source)?.let { throw NativePreflight.Rejected(it) }
+    private fun targetFields(command: JSONObject): Set<String>? {
+        val guard = command.getJSONObject("targetGuard")
+        return when (guard.getString("kind")) {
+            "snapshot" -> null
+            "selector" -> guard.getJSONArray("fields").let { fields -> (0 until fields.length()).map { fields.getString(it) }.toSet() }
+            else -> throw IllegalArgumentException("target guard kind required")
+        }
     }
-    private fun matching(nodes: JSONArray, source: JSONObject): List<JSONObject> {
+    private fun unknown(node: JSONObject, fields: Set<String>?): Boolean {
+        val unavailable = node.optJSONArray("unavailableFields") ?: return false
+        return (0 until unavailable.length()).any { fields == null || unavailable.getString(it) in fields }
+    }
+    private fun mismatch(live: JSONObject, source: JSONObject, fields: Set<String>?): NativePreflight.Code? {
+        val required = fields?.plus(setOf("id", "class", "package", "bounds", "inputProtection", "enabled", "clickable", "visible", "editable"))
+        if (unknown(live, required) || unknown(source, required)) return NativePreflight.Code.TARGET_STATE_CHANGED
+        return NativePreflight.mismatch({ source.opt(it)?.toString() }, { live.opt(it)?.toString() }, fields)
+    }
+    private fun requireSameNode(live: JSONObject, source: JSONObject, fields: Set<String>?) {
+        mismatch(live, source, fields)?.let { throw NativePreflight.Rejected(it) }
+    }
+    private fun matching(nodes: JSONArray, source: JSONObject, fields: Set<String>?): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
         for (index in 0 until nodes.length()) {
             val node = nodes.getJSONObject(index)
-            if (sameNode(node, source)) out.add(node)
-            out.addAll(matching(node.getJSONArray("children"), source))
+            if (mismatch(node, source, fields) == null) out.add(node)
+            out.addAll(matching(node.getJSONArray("children"), source, fields))
         }
         return out
     }
@@ -427,10 +441,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         NativePreflight.require(selected[0].getBoolean("enabled"), NativePreflight.Code.TARGET_NOT_ENABLED)
         NativePreflight.require(selected[0].getBoolean("visible"), NativePreflight.Code.TARGET_NOT_VISIBLE)
         val live = temporaryTree(ui.rootInActiveWindow, source.width, source.height, "live", source.targets.values)
-        NativePreflight.require(matching(live, selected[0]).size == 1, NativePreflight.Code.TARGET_STATE_CHANGED)
+        val fields = targetFields(command)
+        NativePreflight.require(matching(live, selected[0], fields).size == 1, NativePreflight.Code.TARGET_STATE_CHANGED)
         val target = source.targets[selected[0].getString("nodeId")] ?: throw NativePreflight.Rejected(NativePreflight.Code.TARGET_HANDLE_MISSING)
         NativePreflight.require(target.refresh(), NativePreflight.Code.TARGET_HANDLE_EXPIRED)
-        requireSameNode(temporaryTree(target, source.width, source.height, "target", source.targets.values).getJSONObject(0), selected[0])
+        requireSameNode(temporaryTree(target, source.width, source.height, "target", source.targets.values).getJSONObject(0), selected[0], fields)
         val box = selected[0].getJSONArray("bounds")
         require(box.getInt(2) > box.getInt(0) && box.getInt(3) > box.getInt(1)) { "selected element outside viewport" }
         geometry.requireUnchanged(windows())
@@ -469,7 +484,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         NativePreflight.require(node.packageName?.toString() == source.app, NativePreflight.Code.TARGET_APP_CHANGED)
         NativePreflight.require(node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }, NativePreflight.Code.TEXT_ACTION_UNSUPPORTED)
         val live = temporaryTree(node, source.width, source.height, "target", source.targets.values).getJSONObject(0)
-        NativePreflight.editableMismatch({ selected[0].opt(it)?.toString() }, { live.opt(it)?.toString() })
+        val fields = targetFields(command)
+        val required = (fields ?: setOf("text")) + setOf("id", "class", "package", "inputProtection", "enabled", "visible", "editable")
+        NativePreflight.require(!unknown(selected[0], required) && !unknown(live, required), NativePreflight.Code.TARGET_STATE_CHANGED)
+        NativePreflight.editableMismatch({ selected[0].opt(it)?.toString() }, { live.opt(it)?.toString() }, fields)
             ?.let { throw NativePreflight.Rejected(it) }
         return node
     }

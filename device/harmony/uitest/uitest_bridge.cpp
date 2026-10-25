@@ -87,9 +87,8 @@ bool Allowed(const std::string &api, const std::string &caller) {
     if (api == "On.inWindow") return Reference(caller, "On");
     if (api == "PointerMatrix.setPoint") return Reference(caller, "PointerMatrix");
     if (api == "UiWindow.getBundleName" || api == "UiWindow.isFocused") return Reference(caller, "UiWindow");
-    const std::string component[] = {"Component.getAccessibilityId", "Component.getId", "Component.getType",
-        "Component.getText", "Component.isEnabled", "Component.isClickable", "Component.isScrollable",
-        "Component.isSelected", "Component.isFocused", "Component.click"};
+    const std::string component[] = {"Component.getAccessibilityId", "Component.getText",
+        "Component.isFocused", "Component.click"};
     for (const auto &name : component) if (api == name) return Reference(caller, "Component");
     const std::string driver[] = {"Driver.findWindow", "Driver.findComponents", "Driver.getDisplaySize",
         "Driver.getDisplayRotation", "Driver.click", "Driver.inputText", "Driver.pressBack", "Driver.pressHome",

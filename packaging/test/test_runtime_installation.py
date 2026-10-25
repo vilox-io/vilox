@@ -51,7 +51,7 @@ class RuntimeInstallationTests(unittest.TestCase):
         self.assertEqual(install.call_count, 2)
         self.assertEqual(receipt['runtime'], str(runtime))
         self.assertFalse(receipt['studioStarted'])
-        mcp = plugin.read_json(destination / '.mcp.json')['mcpServers']['vilox-test']
+        mcp = plugin.read_json(destination / '.mcp.json')['mcpServers']['vilox-rune']
         self.assertEqual(mcp, {'command': str(runtime / 'bin/vilox'),
                               'args': ['mcp', '--runtime', str(runtime)]})
         shutil.rmtree(selected)

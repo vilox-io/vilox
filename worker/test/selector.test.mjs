@@ -15,9 +15,17 @@ async function host(run, answers = () => ({ nodeIds: ["chosen"], complete: true,
   const server = http.createServer((request, response) => {
     let raw = ""; request.on("data", chunk => raw += chunk); request.on("end", () => {
       const call = JSON.parse(raw).params; calls.push(call);
-      const result = call.operation === "observe" ? frame(++sequence) : call.operation === "resolve" ? {
+      let read;
+      if (call.operation === "native.read") {
+        const property = call.params.property, answer = answers({ selector: call.params.selector }, call);
+        const value = property === "keyboardVisible" ? false : property === "count" ? answer.nodeIds.length : node[property];
+        const available = answer.complete && value !== undefined;
+        read = { readId: `read-${++sequence}`, property, available, evidenceRefs: [],
+          ...(available ? { value } : { code: answer.complete ? "ATTRIBUTE_UNAVAILABLE" : "SELECTOR_RESOLUTION_UNVERIFIED" }) };
+      }
+      const result = read ?? (call.operation === "observe" ? frame(++sequence) : call.operation === "resolve" ? {
         observationId: call.params.observationId, results: call.params.queries.map(query => ({ queryId: query.queryId, ...answers(query, call) })),
-      } : call.operation === "native.action" ? { operationId: call.params.operationId, status: answers().complete ? "succeeded" : "failed", ...(answers().complete ? {} : { code:"SELECTOR_FACTS_UNAVAILABLE" }), observationRefs:[],inputRefs:[],evidenceRefs:[] } : { settlement: "settled_ok", status: "pass" };
+      } : call.operation === "native.action" ? { operationId: call.params.operationId, status: answers().complete ? "succeeded" : "failed", ...(answers().complete ? {} : { code:"SELECTOR_FACTS_UNAVAILABLE" }), observationRefs:[],inputRefs:[],evidenceRefs:[] } : { settlement: "settled_ok", status: "pass" });
       response.end(JSON.stringify({ result }));
     });
   });
@@ -38,7 +46,7 @@ test("immutable public compound locators serialize canonical AST and let Engine 
     assert.equal(await selected.textContent(), "not matched in JS", "native properties were re-matched in the SDK");
     await selected.click();
     await expect(selected, "visible").toBeVisible(); await selected.waitFor();
-    const query = calls.find(call => call.operation === "resolve").params.queries[0].selector;
+    const query = calls.find(call => call.operation === "native.read").params.selector;
     assert.equal(query.kind, "nth"); assert.equal(query.index, -1);
     assert.deepEqual(query.locator.locators[0].locators[0].locator.ancestor, { id: "pane" });
     assert.deepEqual(query.locator.locators[0].locators[0].locator.locator.label, { mode: "regex", pattern: "submit", flags: "im" });
@@ -53,6 +61,22 @@ test("immutable public compound locators serialize canonical AST and let Engine 
   });
 });
 
+test("property reads use the value port while explicit observations retain their selected content", async () => {
+  await host(async (context, calls) => {
+    const target = context.ui.getByTestId("anything");
+    await target.count(); await target.textContent(); await target.inputValue();
+    await target.isEnabled(); await target.isFocused(); await target.boundingBox();
+    await context.ui.keyboardVisible();
+    assert.deepEqual(calls.filter(call => call.operation === "native.read").map(call => call.params.property),
+      ["count", "text", "text", "enabled", "focused", "bounds", "keyboardVisible"]);
+    assert.equal(calls.some(call => call.operation === "observe" || call.operation === "resolve"), false);
+    await context.ui.observe();
+    await context.ui.observe({ projection: "pixels" });
+    assert.deepEqual(calls.filter(call => call.operation === "observe").slice(-2).map(call => call.params),
+      [{ projection: "combined" }, { projection: "pixels" }]);
+  });
+});
+
 test("incomplete or capture-mismatched Engine results are not absence, false reads or native permission", async () => {
   await host(async (context, calls) => {
     const target = context.ui.getByText(/.*?/);
@@ -60,7 +84,10 @@ test("incomplete or capture-mismatched Engine results are not absence, false rea
     await assert.rejects(target.textContent(), /UNVERIFIED/); await assert.rejects(target.click(), /FACTS_UNAVAILABLE/);
     assert.equal(calls.filter(call => call.operation === "tap").length, 0);
   }, () => ({ nodeIds: [], complete: false, unavailableReasons: ["UI_TEXT_UNAVAILABLE"] }));
-  await host(async context => { await assert.rejects(context.ui.getByTestId("id").count(), /CAPTURE_MISMATCH/); }, () => ({ nodeIds: ["not-in-capture"], complete: true, unavailableReasons: [] }));
+  await host(async context => {
+    const capture = await context.ui.observe();
+    await assert.rejects(resolveNodes(context.ui.resolve, capture, [{ id: "id" }]), /CAPTURE_MISMATCH/);
+  }, () => ({ nodeIds: ["not-in-capture"], complete: true, unavailableReasons: [] }));
 });
 
 test("batched field queries use the one supplied capture and reject duplicate, missing or foreign answers", async () => {
@@ -86,7 +113,7 @@ test("a cancelled multi-batch resolution never starts another batch", async () =
 
 test("unavailable capture fields never turn into known sanitized readback values", async () => {
   const capture = frame(1); Object.assign(capture.tree[0], { text: "", checked: false, unavailableFields: ["text", "checked"] });
-  const context = { ui: { observe: async () => capture, resolve: async ({ observationId, queries }) => ({ observationId, results: queries.map(query => ({ queryId: query.queryId, nodeIds: ["chosen"], complete: true, unavailableReasons: [] })) }) } };
+  const context = { ui: { read: async ({ property }) => ({ readId: "read-unavailable", property, available: false, code: "ATTRIBUTE_UNAVAILABLE", evidenceRefs: [] }) } };
   installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root: "/isolated", tests: [], assets: {}, currentFile: "read.vilox.ts", signal: new AbortController().signal, fenced: false, frozen: true });
   const target = new Locator(context, { id: "anything" });
   assert.equal(await target.textContent(), undefined); assert.equal(await target.isChecked(), undefined);

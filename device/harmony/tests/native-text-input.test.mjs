@@ -49,3 +49,14 @@ test('fractional coordinates are converted to the containing pixel and invalid g
  assert.deepEqual(h.calls.find(call=>call.name==='click').args,[3,4]);
  const result=await h.runtime.execute(h.command('swipe',{from:[-1,0],to:[10,20]},observed));assert.equal(result.status,'rejected');assert.equal(h.mutations.filter(name=>name==='swipe').length,0);
 });
+test('logical ID targets tolerate caption changes while snapshot and text targets do not', async () => {
+ for (const kind of ['id', 'text', 'snapshot']) {
+  const h = harness(), observed = await h.observe();
+  h.state.text = 'updated caption';
+  const command = h.command('tap', { selector: { nodeId: observed.tree[0].nodeId } }, observed);
+  if (kind !== 'snapshot') command.targetGuard = { kind: 'selector', fields: kind === 'id' ? ['id'] : ['id', 'text'] };
+  const result = await h.runtime.execute(command);
+  assert.equal(result.status, kind === 'id' ? 'completed' : 'rejected');
+  assert.equal(h.mutations.includes('component.click'), kind === 'id');
+ }
+});

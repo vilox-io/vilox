@@ -28,10 +28,12 @@ internal object NativePreflight {
 
     // Compare exactly the facts already required by native final validation.
     // The caller supplies values; none of those values enters the diagnostic.
-    fun mismatch(before: (String) -> String?, after: (String) -> String?): Code? {
+    fun mismatch(before: (String) -> String?, after: (String) -> String?, fields: Set<String>?): Code? {
+        val required = fields?.plus(setOf("id", "class", "package", "bounds", "inputProtection", "enabled", "clickable", "visible", "editable"))
         for ((field, code) in listOf(
             "id" to Code.TARGET_ID_CHANGED, "text" to Code.TARGET_TEXT_CHANGED,
             "class" to Code.TARGET_CLASS_CHANGED, "bounds" to Code.TARGET_BOUNDS_CHANGED,
+            "package" to Code.TARGET_APP_CHANGED,
             "inputProtection" to Code.TARGET_INPUT_PROTECTION_CHANGED, "enabled" to Code.TARGET_ENABLED_CHANGED,
             "clickable" to Code.TARGET_CLICKABLE_CHANGED, "visible" to Code.TARGET_VISIBLE_CHANGED,
             "checked" to Code.TARGET_CHECKED_CHANGED,
@@ -39,7 +41,7 @@ internal object NativePreflight {
             "hint" to Code.TARGET_STATE_CHANGED, "role" to Code.TARGET_STATE_CHANGED, "focused" to Code.TARGET_STATE_CHANGED,
             "selected" to Code.TARGET_STATE_CHANGED, "editable" to Code.TARGET_STATE_CHANGED,
             "scrollable" to Code.TARGET_STATE_CHANGED
-        )) if (before(field) != after(field)) return code
+        )) if ((required == null || field in required) && before(field) != after(field)) return code
         return null
     }
 
@@ -57,13 +59,21 @@ internal object NativePreflight {
 
     // Text assignment is bound to the retained native handle. Pointer geometry,
     // keyboard focus and clickability are not conditions for ACTION_SET_TEXT.
-    fun editableMismatch(before: (String) -> String?, after: (String) -> String?): Code? {
+    fun editableMismatch(before: (String) -> String?, after: (String) -> String?, fields: Set<String>?): Code? {
+        val required = (fields ?: setOf("text")) + setOf("id", "class", "package", "inputProtection", "enabled", "visible", "editable")
         for ((field, code) in listOf(
             "id" to Code.TARGET_ID_CHANGED, "text" to Code.TARGET_TEXT_CHANGED,
             "class" to Code.TARGET_CLASS_CHANGED, "inputProtection" to Code.TARGET_INPUT_PROTECTION_CHANGED,
+            "bounds" to Code.TARGET_BOUNDS_CHANGED,
+            "package" to Code.TARGET_APP_CHANGED,
             "enabled" to Code.TARGET_ENABLED_CHANGED, "visible" to Code.TARGET_VISIBLE_CHANGED,
             "editable" to Code.TARGET_NOT_EDITABLE,
-        )) if (before(field) != after(field)) return code
+            "clickable" to Code.TARGET_CLICKABLE_CHANGED, "checked" to Code.TARGET_CHECKED_CHANGED,
+            "label" to Code.TARGET_STATE_CHANGED, "placeholder" to Code.TARGET_STATE_CHANGED,
+            "hint" to Code.TARGET_STATE_CHANGED, "role" to Code.TARGET_STATE_CHANGED,
+            "focused" to Code.TARGET_STATE_CHANGED, "selected" to Code.TARGET_STATE_CHANGED,
+            "scrollable" to Code.TARGET_STATE_CHANGED,
+        )) if (field in required && before(field) != after(field)) return code
         return null
     }
 }

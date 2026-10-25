@@ -104,11 +104,11 @@ test('a denied file removal stays in the cleanup ledger rather than pretending c
 
 test('numeric AX lookup searches all windows without concealing collisions with App/key/type filters', async () => {
   const h = harness(), backend = h.backend();
-  const first = { async getId() { return 15; }, async getKey() { return 'vilox-input'; }, async click() { h.calls.push(['clicked', first]); } };
+  const first = { async getId() { return 15; }, async getKey() { throw new Error('lookup must not conceal collisions by key'); }, async click() { h.calls.push(['clicked', first]); } };
   fixture.targets = [first, { async getId() { return 15; } }];
   const targets = await backend.findComponents('15', 'dev.vilox.demo', () => {});
   assert.equal(targets.length, 2); assert.deepEqual(h.calls[0], ['lookup', { id: 15 }]);
-  assert.equal(await targets[0].getId(), 15); assert.equal(await targets[0].getKey(), 'vilox-input');
+  assert.equal(await targets[0].getId(), 15); assert.equal(await targets[1].getId(), 15);
   // Caller only dispatches after its full uniqueness and layout bookend checks.
   assert.equal(h.calls.length, 1);
   fixture.targets = [first];

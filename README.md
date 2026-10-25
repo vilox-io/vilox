@@ -67,7 +67,7 @@ Android/Harmony 控制程序只监听设备 loopback，由已授权 ADB/HDC 转�
 
 ## Codex 与 MCP
 
-`.mcp.json` 提供 `vilox-test` 插件入口，调用 `vilox mcp`。未选择工作区时提供状态、项目选择和独立设备/App 管理；调用 `vilox_workspace_list` 后用 `vilox_workspace_select` 固定本连接的项目，不从当前目录猜测项目。CLI 可使用 `VILOX_WORKSPACE` 或 `--workspace` 显式指定。项目 MCP 默认只读，基础 App 管理由 `mcp.device` 策略授权，验证执行由工作区策略授权；冻结默认由 Studio／交互式 CLI 人工执行，仅工作区显式开启 `mcp.freeze` 时授权 MCP 冻结。`vilox_report_brief` 只写项目的 `.vilox/briefs`，不自动修改被测 App 源码。
+插件显示为 **Vilox Test**，Skill 显示为 **Vilox Testing**；`.mcp.json` 中的 MCP 服务名沿用 **`vilox-rune`**，通过 `vilox mcp` 启动，工具名保留 `vilox_` 前缀。未选择工作区时提供状态、项目选择和独立设备/App 管理；调用 `vilox_workspace_list` 后用 `vilox_workspace_select` 固定本连接的项目，不从当前目录猜测项目。CLI 可使用 `VILOX_WORKSPACE` 或 `--workspace` 显式指定。项目 MCP 默认只读，基础 App 管理由 `mcp.device` 策略授权，验证执行由工作区策略授权；冻结默认由 Studio／交互式 CLI 人工执行，仅工作区显式开启 `mcp.freeze` 时授权 MCP 冻结。`vilox_report_brief` 只写项目的 `.vilox/briefs`，不自动修改被测 App 源码。
 
 Codex 需要直接提交需求时调用 `verification.submit`，随后用同一个 `verificationId` 调用 `verification.status` / `verification.report` 读取任务；这条入口会保存请求、复用已冻结定义，或在授权模型可用时把显式 Mock、用户操作路径、预期和 documentRefs 需求/协议资料交给规划器，生成草稿并进入一次运行。Vilox Test 不读取被测 App 源码或隐式 `.knowledge/`；源码与知识由独立 Vilox Dev 在编码宿主中处理，Dev 只把用例、Mock、预期和 App 产物交给 Test。显式资料缺失时拒绝该请求，不扫描其他目录替代。`case.*` 与 `run.*` 仍是 Studio/CLI 的底层步骤，不要求用户维护第二套测试编排。
 

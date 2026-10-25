@@ -142,7 +142,7 @@ func TestNativeCaptureSerializesReadersAndCancelledInput(t *testing.T) {
 						result <- scopeErr
 						return
 					}
-					_, err = scope.candidateRead(queued)
+					_, err = scope.readFacts(queued, false)
 				case "input":
 					_, err = a.Input(queued, "w", hold.HoldID, "", "queued-input", "tap", map[string]any{"selector": map[string]any{"id": "login"}}, observation.ObsID)
 				}

@@ -38,8 +38,8 @@ func sourceJob(binding installSourceBinding) []byte {
 	return []byte(fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%d\n%s\n", sourceNonce(binding), sourceBaseHash(binding.Plan), binding.Plan.ArtifactHash, binding.Plan.ArtifactSize, binding.Plan.Operation, binding.Plan.AppID, deadline.Unix(), sourceHash([]byte(installationScript))))
 }
 
-// HDC may return host exit zero after remote shell failure. Every helper call
-// has its own exact remote status delimiter; partial output stays unknown.
+// HDC may return host exit zero after remote shell failure. Every installation
+// command has its own exact remote status delimiter; partial output stays unknown.
 type installationMutator func(context.Context, providers.Command) ([]byte, error)
 
 func (p *Provider) installationShell(ctx context.Context, d contracts.Device, body string) ([]byte, error) {

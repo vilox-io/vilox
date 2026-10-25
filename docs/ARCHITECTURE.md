@@ -32,7 +32,7 @@
    - 无线是正式交付目标：通过平台无线准入的设备，首次准备后可拔线使用；未通过时明确显示仅 USB 或不可用，不能算三端无线目标已完成。不要求额外的手机状态配对；系统调试前提和实际执行能力分别验证。
 2. **底座**：
    - 每个登录用户一个受管 Go 执行引擎进程 `vilox-engine`，网络面（netplane）在进程内，不拆分布式服务。
-   - 三端各有一个自研的窄协议设备端程序：Android instrumentation helper、iOS XCTest Runner、Harmony 测试 HAP。
+   - 三端各有一个窄协议原生执行器：Android instrumentation 执行器、iOS XCTest 执行器、Harmony UiTest 执行器。
    - 每次 attempt 起一个 Node 作者 worker。
    - 桌面壳用 Tauri 加 React；同一份 React 构建也由 Engine 提供本机浏览器入口。CLI 和 MCP 是同一个二进制 `vilox`。
 3. **确定性**：受管原生输入采用宿主意图日志、设备持久日志和本地围栏。解除输入阻断只接受两条有前提的路线：可信日志结算 P-a，或已关闭旧生产者并核验新设备启动世代 P-b。人工核对 P-c 只保存记录和发起准备操作，不是终止证明，不解锁受管输入，也不使 CI 转绿。
@@ -281,7 +281,7 @@ flowchart LR
 |---|---|---|
 | 本机客户端（桌面、CLI、MCP 各自独立） | UDS（0600），加每个客户端一个 token，存在 Keychain | 按 scope：`view`、`control.manual`、`run`、`network.manual`、`evidence.raw`、`policy.admin`；MCP 的默认 scope 由项目策略决定 |
 | worker | 每个 attempt 一个 token，经 UDS | 只能操作本 attempt 持有的设备和绑定；attempt 结束即失效 |
-| 设备端 Runner / helper | 已授权的平台调试载体、精确设备/端点与协议/源码身份；不建立自有设备 mTLS，不创建每次接入的 Keychain 设备凭据 | controller binding、provider/journal、epoch 和连接世代共同约束归属；binding 不是认证口令 |
+| 设备端原生执行器 | 已授权的平台调试载体、精确设备/端点与协议/源码身份；不建立自有设备 mTLS，不创建每次接入的 Keychain 设备凭据 | controller binding、provider/journal、epoch 和连接世代共同约束归属；binding 不是认证口令 |
 | 工作区 | 宿主数据库里的一个项目；token 可以限定在某些工作区 | 不用调用方自报的 cwd 判定归属（反例 AD17） |
 
 **桌面桥**：WKWebView 不直连 UDS。Rust 侧仅暴露 allowlist 的异步命令，保存 Keychain/token 并连接 UDS，JS 不拿宿主凭据；媒体另用短期一次性票据。[Tauri 官方 command 文档](https://v2.tauri.app/develop/calling-rust/)提供这一桥接原语，具体权限边界仍需 G5/G7 验收。
@@ -1026,7 +1026,7 @@ Vilox Mobile
 |---|---|---|---|
 | `contracts/` | 自有控制/API/op 的 JSON Schema、状态转换和版本（唯一定义）；生成 Go/TS 与原生绑定和校验。被测业务的 .proto/descriptor 另存 schema 资产，不混成自有控制协议 | 无 | 生成代码；不手改生成物 |
 | `engine/`（Go module `dev.vilox/engine`） | `cmd/vilox-engine`、`cmd/vilox`；`internal/` 下按 §2.3① 分包 | contracts；固定版本的第三方库 | dmg 内的 vilox-engine 和 vilox |
-| `device/android` | `vilox-device`：Kotlin helper 加 Compose 状态界面 | 设备协议 | `vilox-device.apk` |
+| `device/android` | Vilox Mobile：Kotlin 原生执行器与 Compose 界面 | 设备协议 | APK |
 | `device/ios` | XCTest Runner 及必要本地辅助模板 | 设备协议；可 vendoring 的 WDA 组件（保留 BSD 声明） | 用户自行签名 |
 | `device/harmony` | Vilox Mobile 主/测试 HAP 模板 | 设备协议、@ohos.UiTest | 用户自行签名 |
 | `worker/` | `@vilox/wright`：作者 API、Flow 解释器 | op 协议 | npm 包 |

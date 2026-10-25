@@ -130,6 +130,30 @@ class Server:
 
 def checks(server):
     total = 0
+    # Conditional native contracts must reject malformed packets before either
+    # session admission or the SDK, including mutually exclusive gesture targets.
+    before = server.counts()
+    def tap():
+        return {'protocolVersion': '2.0.0', 'requestId': str(uuid.uuid4()), 'sessionId': server.session_id,
+                'sequence': '1', 'operation': 'tap',
+                'params': {'app': 'dev.vilox.demo', 'selector': {'nodeId': '1:0'}},
+                'observation': {'captureSeq': '1', 'sessionId': server.session_id,
+                                'appContext': 'dev.vilox.demo', 'viewport': {}}}
+
+    invalid = [tap()]
+    for guard in ({'kind': 'selector'}, {'kind': 'snapshot', 'fields': []},
+                  {'kind': 'selector', 'fields': ['id', 'id']}, {'kind': 'other'}):
+        invalid.append({**tap(), 'targetGuard': guard})
+    invalid.append({**tap(), 'operation': 'pinch', 'targetGuard': {'kind': 'snapshot'},
+                    'params': {'app': 'dev.vilox.demo', 'scale': 2,
+                               'selector': {'nodeId': '1:0'}, 'center': [10, 10]}})
+    for command in invalid:
+        server.call('execute', command, status=400)
+        assert server.call('session/status')['state'] == 'idle'
+        total += 1
+    after = server.counts()
+    assert (after['reads'], after['inputs']) == (before['reads'], before['inputs'])
+
     declaration = ('X-Vilox-Read-Lifetime: connection',)
     for method in ('observe', 'candidate', 'app-context'):
         for headers in ((), declaration):

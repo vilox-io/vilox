@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "vilox-test": {
+    "vilox-rune": {
       "command": "./runtime/bin/vilox",
       "args": [
         "mcp",

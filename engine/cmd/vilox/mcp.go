@@ -236,7 +236,7 @@ func serveMCP(input io.Reader, output io.Writer, bootstrap func() (*client.Clien
 		} else {
 			switch req.Method {
 			case "initialize":
-				result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}}, "serverInfo": map[string]any{"name": "vilox-test", "version": buildVersion}, "instructions": "Device and App management can be used without a test workspace. For project work, use vilox_workspace_list then vilox_workspace_select with the user's intended project. Explicit project selection is fixed and its device/run permissions are enforced. Discovery does not start the Engine."}
+				result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}}, "serverInfo": map[string]any{"name": "vilox-rune", "version": buildVersion}, "instructions": "Device and App management can be used without a test workspace. For project work, use vilox_workspace_list then vilox_workspace_select with the user's intended project. Explicit project selection is fixed and its device/run permissions are enforced. Discovery does not start the Engine."}
 			case "ping":
 				result = map[string]any{}
 			case "tools/list":

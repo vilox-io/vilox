@@ -343,6 +343,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	// Keep the original author request and hash. Only a first admission resolves
 	// its expression, after both inputId queries and observation identity checks.
+	var targetGuard contracts.NativeTargetGuard
 	if selector, exists := params["selector"]; exists && op != "web.click" && op != "web.fill" && op != "web.scroll" {
 		resolved, resolveErr := uiselect.Resolve(obs, selector)
 		if resolveErr != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
@@ -359,7 +360,11 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		}
 		node := resolved.Nodes[0]
 		wireParams["selector"] = map[string]any{"nodeId": node.NodeID}
-
+		targetGuard, e = uiselect.InputGuard(selector)
+		if e != nil {
+			m.Unlock()
+			return old, e
+		}
 	}
 	if d.NativeSequence >= 1<<53-1 {
 		m.Unlock()
@@ -413,7 +418,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	i = dispatch
 	d = nextDevice
-	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
+	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams, TargetGuard: targetGuard}
 	if RequiresObservation(op) {
 		command.Observation = contracts.NativeCaptureRef{CaptureSeq: obs.CaptureSeq, SessionID: obs.SessionID, AppContext: obs.AppContext, Viewport: obs.Viewport}
 	}

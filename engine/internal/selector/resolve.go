@@ -107,73 +107,22 @@ func (e *evaluator) predicate(node contracts.UINode, predicate predicate) (truth
 	if err := e.tick(); err != nil {
 		return selectorUnknown, err
 	}
-	for _, field := range node.UnavailableFields {
-		if field == predicate.field {
-			return e.unavailable("ATTRIBUTE_UNAVAILABLE:" + field), nil
-		}
-	}
-	var text string
-	var known = true
-	var boolean *bool
-	switch predicate.field {
-	case "id":
-		text = node.ID
-	case "nodeId":
-		text = node.NodeID
-	case "class":
-		text = node.Class
-	case "package":
-		text = node.Package
-	case "text":
-		text = node.Text
-		known = true
-	case "label":
-		known = node.Label != nil
-		if known {
-			text = *node.Label
-		}
-	case "placeholder":
-		known = node.Placeholder != nil
-		if known {
-			text = *node.Placeholder
-		}
-	case "hint":
-		known = node.Hint != nil
-		if known {
-			text = *node.Hint
-		}
-	case "role":
-		known = node.Role != nil
-		if known {
-			text = *node.Role
-		}
-	case "enabled":
-		boolean = &node.Enabled
-	case "clickable":
-		boolean = &node.Clickable
-	case "visible":
-		boolean = node.Visible
-	case "checked":
-		boolean = node.Checked
-	case "focused":
-		boolean = node.Focused
-	case "scrollable":
-		boolean = node.Scrollable
-	case "selected":
-		boolean = node.Selected
-	case "editable":
-		boolean = node.Editable
+	value, known := Attribute(node, predicate.field)
+	if !known {
+		return e.unavailable("ATTRIBUTE_UNAVAILABLE:" + predicate.field), nil
 	}
 	if predicate.boolean != nil {
-		if boolean == nil {
+		boolean, ok := value.(bool)
+		if !ok {
 			return e.unavailable("ATTRIBUTE_UNAVAILABLE:" + predicate.field), nil
 		}
-		if *boolean == *predicate.boolean {
+		if boolean == *predicate.boolean {
 			return selectorTrue, nil
 		}
 		return selectorFalse, nil
 	}
-	if !known {
+	text, ok := value.(string)
+	if !ok {
 		return e.unavailable("ATTRIBUTE_UNAVAILABLE:" + predicate.field), nil
 	}
 	if len(text) > contracts.SelectorTextBytes || !utf8.ValidString(text) {

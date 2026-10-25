@@ -115,35 +115,48 @@ int main(void) {
     @autoreleasepool {
         NSDictionary *complete = facts(@"already complete offscreen value", NO);
         NSError *error = nil;
-        require(ViloxCompleteEditableFacts(nil, complete, &error) == complete && error == nil,
+        require(ViloxCompleteEditableFacts(nil, complete, YES, &error) == complete && error == nil,
                 @"complete captured value must not depend on a currently resolvable query");
         XCUIElement *target = [XCUIElement new];
         target.query = [XCUIElementQuery new];
-        require(ViloxCompleteEditableFacts(target, complete, &error) == complete && target.query.reads == 0,
+        require(ViloxCompleteEditableFacts(target, complete, YES, &error) == complete && target.query.reads == 0,
                 @"complete snapshot must not be replaced by another element query");
         NSDictionary *prefix = facts(@"already", YES);
         ValueSnapshot *snapshot = [ValueSnapshot new];
         snapshot.facts = complete;
         target.query.snapshot = snapshot;
-        require([ViloxCompleteEditableFacts(target, prefix, &error) isEqualToDictionary:complete] && target.query.reads == 1,
+        require([ViloxCompleteEditableFacts(target, prefix, YES, &error) isEqualToDictionary:complete] && target.query.reads == 1,
                 @"truncated value must resolve through its bound query");
         for (NSString *field in @[@"identity", @"frame", @"id", @"placeholder"]) {
             NSMutableDictionary *changed = [complete mutableCopy];
             changed[field] = [field isEqualToString:@"frame"] ? @[@0, @0, @300, @30] : @"replacement";
             snapshot.facts = changed; error = nil;
-            require(ViloxCompleteEditableFacts(target, prefix, &error) == nil && error != nil,
+            require(ViloxCompleteEditableFacts(target, prefix, YES, &error) == nil && error != nil,
                     @"truncated read must reject a replaced or moved bound element");
         }
         snapshot.facts = prefix; error = nil;
-        require(ViloxCompleteEditableFacts(target, prefix, &error) == nil && error != nil,
+        require(ViloxCompleteEditableFacts(target, prefix, YES, &error) == nil && error != nil,
                 @"another truncated query cannot establish a complete value");
         target.query.snapshot = nil; error = nil;
-        require(ViloxCompleteEditableFacts(target, prefix, &error) == nil && error != nil,
+        require(ViloxCompleteEditableFacts(target, prefix, YES, &error) == nil && error != nil,
                 @"missing query snapshot cannot establish a complete value");
         error = nil;
-        require(ViloxCompleteEditableFacts(nil, prefix, &error) == nil && error != nil,
+        require(ViloxCompleteEditableFacts(nil, prefix, YES, &error) == nil && error != nil,
                 @"truncated capture cannot use the complete-value path");
         NSDictionary *empty = facts(@"", NO), *placeholder = facts(@"Enter text", NO);
+        require([ViloxCanonicalReadValue(empty, empty, empty, empty) isEqualToString:@""],
+                @"semantic reads use raw empty, not the accessibility placeholder");
+        NSMutableDictionary *nullableEmpty = [empty mutableCopy]; nullableEmpty[@"value"] = NSNull.null;
+        require([ViloxCanonicalReadValue(nullableEmpty, nullableEmpty, nullableEmpty, nullableEmpty) isEqualToString:@""],
+                @"the completed nullable value getter of an ordinary editor preserves known empty");
+        NSMutableDictionary *missingValue = [empty mutableCopy]; [missingValue removeObjectForKey:@"value"];
+        require(ViloxCanonicalReadValue(missingValue, missingValue, missingValue, missingValue) == nil,
+                @"missing native values are unavailable rather than known empty");
+        NSMutableDictionary *hiddenValue = [nullableEmpty mutableCopy]; hiddenValue[@"type"] = @(XCUIElementTypeSecureTextField);
+        require(ViloxCanonicalReadValue(hiddenValue, hiddenValue, hiddenValue, hiddenValue) == nil,
+                @"an absent secure-field value cannot prove an empty password");
+        require([ViloxCanonicalReadValue(placeholder, placeholder, placeholder, placeholder) isEqualToString:@"Enter text"],
+                @"semantic reads preserve actual text equal to the placeholder");
         for (NSNumber *type in @[@(XCUIElementTypeButton), @(XCUIElementTypeStaticText)]) {
             for (id value in @[@"", @"native state", @1, NSNull.null]) {
                 NSDictionary *display = @{@"type": type, @"label": @"Display label", @"value": value};
@@ -171,11 +184,18 @@ int main(void) {
         require(ViloxCanonicalValue(empty, complete, complete, empty) == nil,
                 @"incompatible full value cannot replace known raw empty");
         NSMutableDictionary *moved = [complete mutableCopy]; moved[@"frame"] = @[@0, @0, @300, @30];
+        require([ViloxCanonicalReadValue(complete, complete, moved, moved) isEqualToString:complete[@"value"]],
+                @"a moving editor can have a known value without granting a stable tap point");
+        snapshot.facts = moved; target.query.snapshot = snapshot; error = nil;
+        require([ViloxCompleteEditableFacts(target, prefix, NO, &error) isEqualToDictionary:moved] && error == nil,
+                @"semantic full values bind the native editor independently of its position");
         require(ViloxCanonicalValue(complete, complete, moved, moved) == nil,
                 @"value bookends still reject capture geometry changes");
         require(ViloxEditableCaptureChanged(complete, complete, moved, moved),
                 @"valid same-channel geometry changes must be classified as capture changes");
         NSMutableDictionary *changedValue = [complete mutableCopy]; changedValue[@"value"] = @"new input";
+        require(ViloxCanonicalReadValue(complete, complete, changedValue, changedValue) == nil,
+                @"a changing value remains unavailable during a semantic read");
         require(ViloxCanonicalValue(complete, complete, changedValue, changedValue) == nil &&
                 ViloxEditableCaptureChanged(complete, complete, changedValue, changedValue),
                 @"typing between complete value bookends invalidates the entire capture as changed");

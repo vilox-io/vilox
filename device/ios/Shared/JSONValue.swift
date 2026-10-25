@@ -35,10 +35,20 @@ final class SchemaValidator {
             for variant in variants { do { try node(variant,value,depth+1); matches += 1 } catch {} }
             guard matches == 1 else { throw ViloxError.invalid("protocol variant") }
         }
+        if let parts = schema["allOf"] as? [[String: Any]] { for part in parts { try node(part,value,depth+1) } }
+        if let parts = schema["anyOf"] as? [[String: Any]], !parts.contains(where: { matches($0,value,depth+1) }) { throw ViloxError.invalid("protocol union") }
+        if let excluded = schema["not"] as? [String: Any], matches(excluded,value,depth+1) { throw ViloxError.invalid("protocol excluded value") }
+        if let condition = schema["if"] as? [String: Any] {
+            let key = matches(condition,value,depth+1) ? "then" : "else"
+            if let branch = schema[key] as? [String: Any] { try node(branch,value,depth+1) }
+        }
+        if let allowed = schema["enum"] as? [NSObject], !allowed.contains(where: { $0.isEqual(value) }) { throw ViloxError.invalid("enum") }
         if let required = schema["required"] as? [String] {
             guard let object = value as? [String: Any], required.allSatisfy({object[$0] != nil}) else { throw ViloxError.invalid("required field") }
         }
-        switch schema["type"] as? String {
+        var kind = schema["type"] as? String
+        if kind == nil, schema["properties"] != nil, value is [String: Any] { kind = "object" }
+        switch kind {
         case "object":
             guard let object = value as? [String: Any] else { throw ViloxError.invalid("object") }
             if let min = schema["minProperties"] as? Int, object.count < min { throw ViloxError.invalid("empty object") }
@@ -53,11 +63,15 @@ final class SchemaValidator {
             if let min = schema["minItems"] as? Int, array.count < min { throw ViloxError.invalid("array count") }
             if let max = schema["maxItems"] as? Int, array.count > max { throw ViloxError.invalid("array count") }
             for value in array { try node(item,value,depth+1) }
+            if schema["uniqueItems"] as? Bool == true {
+                for i in array.indices { for j in array.indices where j < i {
+                    if let item = array[i] as? NSObject, item.isEqual(array[j]) { throw ViloxError.invalid("duplicate item") }
+                } }
+            }
         case "string":
             guard let text = value as? String else { throw ViloxError.invalid("string") }
             if let min = schema["minLength"] as? Int, text.unicodeScalars.count < min { throw ViloxError.invalid("length") }
             if let max = schema["maxLength"] as? Int, text.unicodeScalars.count > max { throw ViloxError.invalid("length") }
-            if let allowed = schema["enum"] as? [String], !allowed.contains(text) { throw ViloxError.invalid("enum") }
             if let pattern = schema["pattern"] as? String, text.range(of: pattern, options: .regularExpression) == nil { throw ViloxError.invalid("pattern") }
         case "boolean":
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw ViloxError.invalid("boolean") }
@@ -69,5 +83,8 @@ final class SchemaValidator {
             if let max = schema["maximum"] as? Double, n > max { throw ViloxError.invalid("maximum") }
         default: break
         }
+    }
+    private func matches(_ schema: [String: Any], _ value: Any, _ depth: Int) -> Bool {
+        do { try node(schema,value,depth); return true } catch { return false }
     }
 }

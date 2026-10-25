@@ -2,21 +2,61 @@
 
 更新：2026-10-25。此文件只描述当前状态；旧阶段叙述已保存在`.checks/goal-trace-closeout-20261025/status-before-consolidation.md`，不作为当前完成证明。
 
+## 当前推进：性能与跨App通用性复核（2026-10-25）
+
+[整体优化方案](DEVICE-EXECUTION-PERFORMANCE.md)已再次沿上游等待/输入/返回链复核，修正“一律删稳定等待”“持有snapshot天然不可变”“全部读取改长连接”的过宽表述；保留操作级就绪、坐标稳定和当前取消合同。新增来源与具体判断见[深度复核](research/updates/2026-10-25-device-waiting-review.md)。累计9仓45份取回文件，明确函数范围，未执行上游。
+
+此轮源码已实现：作者观察明确投影；属性读取进入独立的native.read，使用实际语义采样、保留值与证据且不产生输入锚点；目标就绪签名与原生派发约束保留原选择器真正依赖的属性，捕获目标仍保持快照绑定。iOS纯树采集去掉图像关联专用的第二轮整树/点击位置采集，候选属性读取不计算整页点击位置；已有焦点的输入不再额外点击。Harmony前台确认去掉额外全局idle，输入阶段去掉重复Component getter。必要的原生目标、上下文、遮挡、坐标与完成检查保留，没有增加输入重放。
+
+已知通用性缺口仍有Harmony有时长后台切回限定singleton。官方任务复用与权限检查已沿系统源码复核，不能用冷启动当恢复；这项尚未解决，也未做跨App设备验收。上述新行为尚未换装和性能复测，下文已通过的三端结果只属于e3088be3基线。
+
+本地检查记录：`.checks/foundation-performance-implementation-20261025/`。R2的Worker155项、打包73项、Harmony171项、Android完整单测/APK、iOS原生函数/Runner及Go全仓vet/race通过。首轮Go检查发现采集编号检查不应依赖目标签名，已修正并复核；R2已签名安装，缓存MCP实际握手vilox-rune/1.1.1并可读取原工作区。
+
+R2三端热点run_be9126c50828a4338ebd083f8072ac77已实际执行并停止于首个失败：三端嵌套列表通过，Android/Harmony输入读取通过；Android长值用例在首次填入占位文本后的读取报OBSERVATION_CAPTURE_CHANGED，尚未到长字符串阶段。整轮为undetermined/cancelled，5个单元格通过，其余未通过或未完成，不能写成9项或完整矩阵验收。没有完整CPU采样，不能据此声称性能目标已达成。
+
+R3修正已在源码完成：将原Observe的有界、仅可信capture_changed允许的重新采集规则统一到capture_read.go，属性读值与Observe共用，不重放输入、不把传输/协议错误当动画；full-facts属性读取也不再发布输入Observation。19.270s定向race通过，完整核心race与签名候选构建正在进行，R3尚未安装和复测。
+
+用户补充要求的执行器命名已清理到源码和产品文档：旧ANDROID_HELPER/HARMONY_HELPER错误码统一为EXECUTOR，不保留别名；实施矩阵从requirements.json重新生成。Android Provider现有测试94.438秒、Harmony 81.695秒通过。上游真实类名、SDK函数与Go测试API不当作Vilox组件命名。该命名修改未换装、未提交；当前运行安装仍是下文e3088be3基线。
+
+## 智能闭环与三端模拟器验收：已完成本轮范围（2026-10-25）
+
+收据与完整报告：`.checks/intelligent-demo-acceptance-20261025/ACCEPTANCE.json`、`ACCEPTANCE.md`、`original-complete-report.json`。用户已恢复真实验收；本轮使用原工作区、原Demo和原三个模拟器（Android5584、iOS27验收实例、Harmony API23），没有新建模拟器、重启手机或清除App数据。
+
+| 场景 | 本轮真实结果 |
+| --- | --- |
+| 当前Codex宿主有限候选决策 | 三端输入／Enter／提交目标完成；明确条件由Engine独立读取，探索完成不等于业务通过 |
+| 同一生成Flow严格复跑资格 | 三端各两次新attempt，6次通过；模型与宿主决策禁止，资格qualified |
+| 本轮新造Mock智能搜索 | 三端各4项UI／Mock命中／真实后端未收到搜索检查通过；捕获原文和实际交付body逐字节一致 |
+| 固化Mock搜索代码复跑 | 三端通过，没有新Goal或宿主决策；它是TS复跑，不冒充严格Flow依赖证明 |
+| 原Demo完整三端矩阵 | 24个注册定义×3台，66次适用执行全通过，6个平台不适用项明确跳过；402个原生输入全部settled_ok，必需清理均closed |
+
+完整矩阵run为`run_2e58c2474d705a5638f68f9c8138d3d7`；Flow资格run为`run_0d7340c72f0cc5ecf012cedecd7ab162`；智能Mock run为`run_25deedc508a8104c6e9183b20751c4a9`。这些结果属于本轮当前执行器和Engine；不是旧五设备报告复用。
+
+实际发现并修复：首条iOS目标的Enter被拒绝OBSERVATION_REQUIRED，尚未派发按键。GoalRunner独立按键分支漏传观察引用；现删除此特例，让key复用既有refreshGoalTarget和Authority，决策后刷新并核对上下文。定向race、orchestrator完整race280.801s、API182.928s和vet通过。CLI／Engine／Studio已按e3088be3…同源签名换装，修复尚未新提交。首条失败探索保留。另有一轮在App launch成功回执前提前开始而prepare_failed，核对原launch完成后新开运行；那是本轮验收编排重叠，没有未知输入重放，失败历史未改写。
+
+完整三端矩阵约595秒；Engine一秒采样CPU中位10.5%、p95 29.1%、峰值104.8%，RSS峰值90.9MiB。另在同一运行中独立代理8并发240个本地HTTP Mock请求全部正确，约159次/秒、p95 82ms，50ms短采样CPU峰值131.6%。百分比按单逻辑核100%计，只统计Engine；不含模拟器、原生Runner或Worker。这个有界负载不是HTTPS／gRPC或吞吐上限证明。
+
+iOS嵌套列表约67.7秒、长文本/追加约62.3秒，仍需性能优化；固定回归没有模型调用，不能把慢归因于模型生成case。真实视觉／文字模型准确率与真机本轮未验。缓存MCP已通过正式插件安装更新；2026-10-25重启后，使用正式engine recover恢复已退出Engine，在同一数据存储上启动当前安装物，当前会话studio.status、workspace.list/select已通过。另一个全新缓存MCP进程实际列出47项只读项目工具并读取这轮完整矩阵为finished/pass；未修改项目权限。收据：`.checks/mcp-cache-closeout-20261025/`。
+
+验收结束时，三个设备网络会话、独立负载代理及临时后端已正常关闭，三台原模拟器保留运行；所有截图均取自真实本轮证据并检查非黑屏。重启后的设备就绪状态未重新作为验收结果。详细资源与单case耗时见同目录`full-suite-performance.json`。
+
 ## 通用底座本地交付检查：已通过（2026-10-25）
 
 完整收据：`.checks/final-foundation-acceptance-20261025/DELIVERY.json`；全仓报告：`.checks/verification/run-en5omp2t/results.json`。Go依赖核对／vet／全仓race、Worker154项、Studio368项与构建、打包73项、Rust44项、iOS原生函数/读取生命周期、鸿蒙166项、临时Engine端到端和并发取消全部通过，检查期间源码未变。
 
 首轮完整检查曾因两份测试请求漏projection而失败；鸿蒙测试还绕过了正式schema。失败收据`.checks/verification/run-lh6xjdeu/results.json`保留。修复只改`engine/internal/contracts/protocol_contract_test.go`和`device/harmony/tests/read-cancellation.test.mjs`，生产代码逐文件核对未变。鸿蒙使用正式校验器，并从tree／pixels／combined及candidate的实际SDK调用序列生成全部取消点，不再依赖固定RPC总数；缺少/非法投影必须在SDK接入前被拒绝。
 
-当前安装生产源码快照仍为9249fb0a…，完整检查快照为d150094b…；两者仅上述两份测试文件不同。CLI／Engine／Studio生产代码与检查对应源码一致，因此未为测试修正重复换包。CLI和MCP原8条运行逐项一致；Mac和Web均读取同一工作区，Web历史矩阵为24行×5列、110个适用通过单元格和10个平台跳过。此项只读取历史报告，没有重跑设备或模型。
+该次交付检查时安装源码快照为9249fb0a…，完整检查快照为d150094b…；两者仅上述两份测试文件不同。CLI／Engine／Studio生产代码与该次检查对应源码一致，因此当时未为测试修正重复换包。CLI和MCP原8条运行逐项一致；Mac和Web均读取同一工作区，Web历史矩阵为24行×5列、110个适用通过单元格和10个平台跳过。该项只读取历史报告，没有重跑设备或模型；后续当前安装与新三端验收见上文。
 
-本轮本地交付检查已收尾；当前尚未Git提交或推送。真实模型、新目标流程五设备/性能，以及私有业务迁移继续以下方待验收清单为准，不能将本地检查写成这些范围已通过。
+375个重构文件已提交到本地main（c6edc1c2），未推送；后续目标按键修复与本轮文档尚未提交。真实模型、新目标流程五设备/性能，以及私有业务迁移继续以下方待验收清单为准，不能将本地检查写成这些范围已通过。
 
 ## 当前执行范围
 
-GPT主线程实现与复核；没有新增子代理或Opus。分支main，Git基线b1c43927。当前未提交的重构源码保留，本轮没有提交、推送或改动独立Dev会话。
+GPT主线程实现与复核；没有新增子代理或Opus。分支main，当前HEAD c6edc1c2。后续未提交的目标按键修复保留；本轮没有新提交、推送或改动独立Dev会话。
 
-产品名Vilox Studio，Core／CLI／Engine／Test／手机产品及随包业务扩展的源码版本1.1.1；Dev独立3.0.0。协议2.0.0。保留原Vilox Demo（dev.vilox.demo）。Test只读取显式需求/协议资料，不扫描源码或.knowledge；知识与开发解释归Dev。
+产品名Vilox Studio，Core／CLI／Engine／Test／手机产品及随包业务扩展的源码版本1.1.1；Dev独立发布，其版本由所属会话维护。协议2.0.0。保留原Vilox Demo（dev.vilox.demo）。Test只读取显式需求/协议资料，不扫描源码或.knowledge；知识与开发解释归Dev。
+
+插件显示名Vilox Test、Skill显示名Vilox Testing；MCP服务名按用户要求沿用vilox-rune，工具前缀仍为vilox_。源码与打包入口已统一，R2已通过正常构建/安装和codex plugin add刷新，缓存中实际初始化已确认为vilox-rune；没有手改Codex缓存。
 
 ## 已实现的底座
 
@@ -42,7 +82,7 @@ Go轨迹编译器会扫描后续可移植selector，并在setup中自动添加�
 
 ## 当前已安装版本与证据
 
-最近已完成交付的源码快照为9249fb0a…，包含本轮轨迹顺序修正和文档边界纠正。CLI为`~/bin/vilox`，Mac为`~/Applications/Vilox Studio.app`，共用`~/Library/Application Support/dev.vilox.studio`。之前8条运行和原工作区逐项核对未变；当前已安装MCP通过初始化、显式工作区选择及读取相同8条记录，Codex当前会话旧MCP热切换未验证。
+前轮交付源码快照9249fb0a…覆盖轨迹顺序修正；当前实际安装为e3088be3…，包含上述目标按键修复，安装标识install_3390554dcd3fd51a0cc0bf5e369fa04b。CLI为`~/bin/vilox`，Mac为`~/Applications/Vilox Studio.app`，共用`~/Library/Application Support/dev.vilox.studio`。历史8条运行和原工作区仍保留；本轮新增矩阵与智能闭环收据见上文，当前MCP初始化、显式选择及实际读取本轮矩阵已通过。
 
 | 检查范围 | 已完成证据 | 实际边界 |
 | --- | --- | --- |
@@ -63,8 +103,31 @@ Go轨迹编译器会扫描后续可移植selector，并在setup中自动添加�
 
 ## 尚待完成及已后置的验收
 
-1. 真实模型闭环和视觉/文字准确率：当前用途未配置，用户已决定后置；未调用付费模型。
-2. 新感知和目标循环的五设备业务/性能验收：本轮未执行。iOS真机仍按用户要求后置，不据旧Demo结果宣称新功能通过。
-3. Bilibili私有业务：当前App协议/定位/预期、剩余244个旧搜索定义迁移和Provider精确绑定不属于通用底座已完成证明。各项最新权限和迁移状态需以私有仓库PROVIDER-STATUS.md核对，本轮没有重新执行内网写入或改Dev。
+1. 外部Decision／Jev／视觉／文字模型准确率与横评：用途仍未配置，未调用付费模型。Codex宿主驱动的本轮智能闭环已通过，不能代替这些后端准确率验收。
+2. 真机与更完整性能验收：本轮三端模拟器当前Demo全量及有界代理负载已通过；Android／Harmony真机和iOS真机未执行。iOS真机仍按用户要求后置。iOS较慢case需有针对性的性能改进，HTTPS／gRPC压力测试未执行。
+3. 性能优化尚待实施：[设备执行底座性能方案](DEVICE-EXECUTION-PERFORMANCE.md)已按三端基线与7仓当前源码整理；明确读取计划、平台热点、统一操作边界与同基线验收，不等于优化已交付。Codex缓存MCP的本轮只读接入已通过。
+4. Bilibili私有业务：当前App协议/定位/预期、剩余244个旧搜索定义迁移和Provider精确绑定不属于通用底座已完成证明。各项最新权限和迁移状态需以私有仓库PROVIDER-STATUS.md核对，本轮没有重新执行内网写入或改Dev。
 
 当前测试、安装、限制和后续工作以此清单为准，不以历史“正在运行”“未安装”的阶段描述推翻后续收据。
+
+## Studio 当前窗口核对（2026-10-25）
+
+主线程按显示名cua.getApp误打开了.checks中的历史候选，导致两个App；已退出历史PID91234，只保留正式安装路径/Users/aeatho/Applications/Vilox Studio.app的PID71045。正式窗口实际显示引擎在线、原工作区以及上述新运行报告。后续只按完整安装路径定位，不能再以名称启动历史构建副本。此项为操作纠正，没有增加第二套连接逻辑或后台服务。
+
+## 当前R4完整重复验收与R5回收整改（2026-10-25）
+
+R4同源签名安装源码64b95c92…在原三台模拟器上连续完成三轮原24定义（66适用执行/6跳过每轮），总198次适用执行、630项检查通过，1195次原生操作全部settled_ok，无额外attempt重试，所有必需run/attempt资源闭合。日志与收据：`.checks/foundation-performance-implementation-20261025/THREE-ROUND-ACCEPTANCE.md`、`three-round-acceptance.json`。
+
+墙钟502.7／486.3／507.8秒，中位502.7秒；Engine CPU峰值75.0／62.5／63.2%单核，RSS峰98.3／84.8／97.8MiB。包含监控CLI读取开销，0.5秒ps累计CPU差采样；与前轮单轮595秒不同采样/负载仅参考约15.5%下降，未满足30%工程目标，不能声称极致性能验收或全部通用性完成。
+
+首轮后Android模拟器退出，第二次start在派发前拒绝，无测试输入；已恢复同一AVD、新接入后完成另两轮。旧Android父代理net_7f993519…跨重启关闭未获确认，保留unresolved，没有清库；后两轮显式选择新独立网络会话和端口。所有当前使用的三父会话已正式关闭。
+
+回收根因在Android proxyAbsenceTransport：只读新承载检查仍绑定旧boot。R5已在同一硬件的新承载上实测并钉住当前boot，完整清单前后核对，不继承旧删除权、不改旧metadata。定向race11.143s，完整Android provider103.823s及proxyroute8.357s通过；R5正常候选构建/签名通过，Studio构建中，尚未安装、尚未通过正式接口关闭旧记录，不能算实际收尾完成。
+
+仍待完成：旧资源实际回收；iOS/Harmony按字段/范围的进一步定向采集与性能目标；Harmony非singleton后台切回；跨App、真实模型与本轮物理设备验收。新命名MCP沿用vilox-rune，当前Mac只运行完整安装路径的一份Vilox Studio。
+
+### R5旧代理回收实际关闭
+
+R5源码f2edb980…已正常签名换装CLI/Engine/Studio/缓存插件。完整Android provider103.823s、proxyroute8.357s检查通过；父级diff核对后，使用正式network.close成功关闭原net_7f993519…，network.route读回原route_f79fe747…为closed并附只读缺失证明，原metadata不改、无直接DB修复。三当前父会话均关闭，合成后端正常停止并核实59786不再监听。当前安装元数据和限度见`.checks/foundation-performance-implementation-20261025/CURRENT-DELIVERY.json`。
+
+正式App按绝对安装路径打开且实际在线，21条原运行可见；没有开启历史候选。此修正只影响Android旧route的只读回收，R4三轮UI通过证据不冒充已在R5重复执行。30%工程性能目标、定向采集、跨App及非singleton通用性仍未完成。

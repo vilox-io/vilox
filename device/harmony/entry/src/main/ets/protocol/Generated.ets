@@ -46,6 +46,7 @@ export interface NativeCommand {
   operation: string;
   params: Object;
   observation?: NativeCaptureRef;
+  targetGuard?: NativeTargetGuard;
 }
 export interface NativeExecutionReply {
   requestId: string;
@@ -83,6 +84,10 @@ export interface NativeSessionRequest {
 export interface NativeSessionStopResult {
   sessionId: string;
   state: string;
+}
+export interface NativeTargetGuard {
+  kind: string;
+  fields?: Array<string>;
 }
 export type ObservationProjection = string;
 export type Selector = Object;

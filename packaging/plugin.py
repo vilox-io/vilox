@@ -326,7 +326,7 @@ def runtime_identity(manifest):
 def configure_entry(plugin, runtime):
     runtime = runtime.resolve()
     _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
-    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-test': {
+    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-rune': {
         'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}}})
     write_json(plugin / '.codex-plugin/installation.json', {
         'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
@@ -407,7 +407,7 @@ def verify(plugin):
             raise SystemExit('Installed runtime identity differs from its bundled copy')
         verify_runtime(runtime, manifest)
     command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}
-    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-test': command}}:
+    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
     if (identity.get('version') != manifest['version'] or identity.get('sourceTreeSha256') != manifest['sourceTreeSha256']

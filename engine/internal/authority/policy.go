@@ -62,7 +62,7 @@ func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, 
 	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
 }
 
-// Only the native effect-free admission transactions use this helper. One
+// Commits only native effect-free admission transactions. One
 // unrelated run/attempt update may refresh its CAS revision; cancellation,
 // sealing, owner/scope changes and every other guard still reject admission.
 func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope, device string, docs []store.Doc, event, id string) error {

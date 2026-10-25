@@ -6,13 +6,7 @@ export interface NativeWindowHandle {
 }
 export interface NativeComponentHandle {
   getId(): Promise<number>;
-  getKey(): Promise<string>;
-  getType(): Promise<string>;
   getText(): Promise<string>;
-  isEnabled(): Promise<boolean>;
-  isClickable(): Promise<boolean>;
-  isScrollable(): Promise<boolean>;
-  isSelected(): Promise<boolean>;
   isFocused(): Promise<boolean>;
   click(): Promise<void>;
 }
