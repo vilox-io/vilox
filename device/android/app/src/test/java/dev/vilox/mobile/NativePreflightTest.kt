@@ -10,7 +10,7 @@ class NativePreflightTest {
 
     @Test fun startupLayoutMovementIsDistinguishedFromUnsupportedTextReplacement() {
         val moved = captured + ("bounds" to "[20,110,300,160]")
-        val mismatch = NativePreflight.mismatch(captured::get, moved::get)
+        val mismatch = NativePreflight.mismatch(captured::get, moved::get, null)
         assertEquals(NativePreflight.Code.TARGET_BOUNDS_CHANGED, mismatch)
         val rejected = assertThrows(NativePreflight.Rejected::class.java) {
             NativePreflight.stage(NativePreflight.Code.EDITABLE_TARGET) {
@@ -23,13 +23,13 @@ class NativePreflightTest {
     }
 
     @Test fun textOrVisibilityChangeCannotPassTheExistingCapturedStateComparison() {
-        assertNull(NativePreflight.mismatch(captured::get, captured::get))
+        assertNull(NativePreflight.mismatch(captured::get, captured::get, null))
         assertEquals(NativePreflight.Code.TARGET_TEXT_CHANGED,
-            NativePreflight.mismatch(captured::get, (captured + ("text" to "changed"))::get))
+            NativePreflight.mismatch(captured::get, (captured + ("text" to "changed"))::get, null))
         assertEquals(NativePreflight.Code.TARGET_VISIBLE_CHANGED,
-            NativePreflight.mismatch(captured::get, (captured + ("visible" to "false"))::get))
+            NativePreflight.mismatch(captured::get, (captured + ("visible" to "false"))::get, null))
         assertEquals(NativePreflight.Code.TARGET_CHECKED_CHANGED,
-            NativePreflight.mismatch(captured::get, (captured + ("checked" to "false"))::get))
+            NativePreflight.mismatch(captured::get, (captured + ("checked" to "false"))::get, null))
     }
 
     @Test fun nativeExceptionAndTargetValuesNeverEnterTheReceiptDiagnostic() {
@@ -40,6 +40,15 @@ class NativePreflightTest {
         assertEquals("operation_preflight_rejected:editable_target", NativePreflight.terminalBasis(rejected))
         assertFalse(NativePreflight.terminalBasis(rejected).contains(secret))
         assertEquals("operation_preflight_rejected", NativePreflight.terminalBasis(IllegalArgumentException(secret)))
+    }
+
+    @Test fun logicalIdSelectionIgnoresUnrelatedTextButKeepsRequiredTargetFacts() {
+        val updated = captured + ("text" to "updated caption")
+        assertNull(NativePreflight.mismatch(captured::get, updated::get, setOf("id")))
+        assertEquals(NativePreflight.Code.TARGET_TEXT_CHANGED,
+            NativePreflight.mismatch(captured::get, updated::get, setOf("id", "text")))
+        assertEquals(NativePreflight.Code.TARGET_BOUNDS_CHANGED,
+            NativePreflight.mismatch(captured::get, (updated + ("bounds" to "[0,0,30,20]"))::get, setOf("id")))
     }
 
     @Test fun specificCaptureAndWindowRejectionsSurviveTheOuterGeometryBoundary() {
@@ -59,10 +68,13 @@ class NativePreflightTest {
 
     @Test fun textAssignmentSurvivesKeyboardGeometryButRejectsChangedEditableFacts() {
         val live = captured + mapOf("bounds" to "[20,80,300,130]", "focused" to "true", "clickable" to "false")
-        assertNull(NativePreflight.editableMismatch(captured::get, live::get))
+        assertNull(NativePreflight.editableMismatch(captured::get, live::get, null))
+        assertNull(NativePreflight.editableMismatch(captured::get, live::get, setOf("id")))
+        assertEquals(NativePreflight.Code.TARGET_BOUNDS_CHANGED,
+            NativePreflight.editableMismatch(captured::get, live::get, setOf("id", "bounds")))
         for ((field, value) in mapOf("id" to "other", "text" to "external edit", "class" to "other class",
             "inputProtection" to "protected", "enabled" to "false", "visible" to "false", "editable" to "false")) {
-            assertNotNull(field, NativePreflight.editableMismatch(captured::get, (live + (field to value))::get))
+            assertNotNull(field, NativePreflight.editableMismatch(captured::get, (live + (field to value))::get, null))
         }
     }
 }

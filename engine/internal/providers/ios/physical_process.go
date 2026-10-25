@@ -230,7 +230,7 @@ func (p *Provider) closePhysicalRunner(ctx context.Context, r contracts.Preparat
 	return "physical-runner-bundle-process-absent:" + r.PreparationID + ":" + udid + ":" + inventory.coreID, nil
 }
 
-// The caller supplies a PID from its fresh app-scoped inventory. This helper
+// The caller supplies a PID from its fresh app-scoped inventory. This check
 // only validates the official tool completion; it never finds or caches PIDs.
 func (p *Provider) terminatePhysicalProcess(ctx context.Context, udid string, pid int64, run func(context.Context, providers.Command) ([]byte, error)) error {
 	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{

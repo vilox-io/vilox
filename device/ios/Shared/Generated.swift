@@ -47,6 +47,7 @@ struct NativeCommand: Codable {
   var `operation`: String
   var `params`: JSONValue
   var `observation`: NativeCaptureRef?
+  var `targetGuard`: NativeTargetGuard?
 }
 struct NativeExecutionReply: Codable {
   var `requestId`: String
@@ -84,6 +85,10 @@ struct NativeSessionRequest: Codable {
 struct NativeSessionStopResult: Codable {
   var `sessionId`: String
   var `state`: String
+}
+struct NativeTargetGuard: Codable {
+  var `kind`: String
+  var `fields`: [String]?
 }
 typealias ObservationProjection = String
 typealias Selector = JSONValue

@@ -1697,6 +1697,28 @@
       ],
       "additionalProperties": false
     },
+    "AttemptNativeRead": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "operation": {
+          "const": "native.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeReadRequest"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
     "AttemptNativeScroll": {
       "type": "object",
       "properties": {
@@ -1990,7 +2012,15 @@
     },
     "AttemptObserveParams": {
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "properties": {
+        "projection": {
+          "$ref": "#/$defs/ObservationProjection"
+        }
+      },
+      "required": [
+        "projection"
+      ]
     },
     "AttemptOperationRequest": {
       "oneOf": [
@@ -2122,6 +2152,9 @@
         },
         {
           "$ref": "#/$defs/AttemptAgentReadText"
+        },
+        {
+          "$ref": "#/$defs/AttemptNativeRead"
         }
       ]
     },
@@ -6455,6 +6488,9 @@
         },
         "observation": {
           "$ref": "#/$defs/NativeCaptureRef"
+        },
+        "targetGuard": {
+          "$ref": "#/$defs/NativeTargetGuard"
         }
       },
       "required": [
@@ -6465,7 +6501,32 @@
         "operation",
         "params"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "enum": [
+                  "tap",
+                  "type",
+                  "pinch"
+                ]
+              },
+              "params": {
+                "required": [
+                  "selector"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "targetGuard"
+            ]
+          }
+        }
+      ]
     },
     "NativeExecutionReply": {
       "type": "object",
@@ -6943,6 +7004,225 @@
         "code"
       ]
     },
+    "NativeReadRequest": {
+      "type": "object",
+      "properties": {
+        "property": {
+          "type": "string",
+          "enum": [
+            "count",
+            "text",
+            "enabled",
+            "focused",
+            "checked",
+            "bounds",
+            "keyboardVisible"
+          ]
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "property"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "property": {
+                "const": "keyboardVisible"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "selector"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "selector"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeReadResult": {
+      "type": "object",
+      "properties": {
+        "readId": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string",
+          "enum": [
+            "count",
+            "text",
+            "enabled",
+            "focused",
+            "checked",
+            "bounds",
+            "keyboardVisible"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "readId",
+        "property",
+        "available",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "value"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "count"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "enum": [
+                  "enabled",
+                  "focused",
+                  "checked",
+                  "keyboardVisible"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "bounds"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
+        }
+      ]
+    },
     "NativeScrollRequest": {
       "type": "object",
       "properties": {
@@ -7020,6 +7300,73 @@
         "state"
       ],
       "additionalProperties": false
+    },
+    "NativeTargetGuard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selector",
+            "snapshot"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "id",
+              "text",
+              "class",
+              "package",
+              "bounds",
+              "inputProtection",
+              "enabled",
+              "clickable",
+              "visible",
+              "checked",
+              "focused",
+              "label",
+              "placeholder",
+              "hint",
+              "role",
+              "selected",
+              "editable",
+              "scrollable"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 18
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "selector"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "fields"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "fields"
+              ]
+            }
+          }
+        }
+      ]
     },
     "NativeTargetSelector": {
       "type": "object",

@@ -158,13 +158,7 @@ export class NativeComponent implements NativeComponentHandle {
   private ref: string;
   constructor(bridge: NativeUiTest, ref: string) { this.bridge = bridge; this.ref = ref; }
   async getId(): Promise<number> { return this.bridge.call<number>('Component.getAccessibilityId', this.ref, []); }
-  async getKey(): Promise<string> { return this.bridge.call<string>('Component.getId', this.ref, []); }
-  async getType(): Promise<string> { return this.bridge.call<string>('Component.getType', this.ref, []); }
   async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
-  async isEnabled(): Promise<boolean> { return this.bridge.call<boolean>('Component.isEnabled', this.ref, []); }
-  async isClickable(): Promise<boolean> { return this.bridge.call<boolean>('Component.isClickable', this.ref, []); }
-  async isScrollable(): Promise<boolean> { return this.bridge.call<boolean>('Component.isScrollable', this.ref, []); }
-  async isSelected(): Promise<boolean> { return this.bridge.call<boolean>('Component.isSelected', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
 }

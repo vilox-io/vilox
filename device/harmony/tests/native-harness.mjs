@@ -83,7 +83,7 @@ export function harness(){
  const driver=driverView();const config={deviceId:'device',preparationId:'prepare_'+'b'.repeat(32),allowedApps:[app],listenHost:'127.0.0.1',port:37191};
  const runtime=new source.NativeRuntime(config,driver);let sequence=0;
  const id=()=>runtime.hello('device').session.sessionId;
- const command=(operation='type',params={},observation)=>({protocolVersion:'2.0.0',requestId:randomUUID(),sessionId:id(),sequence:String(++sequence),operation,params:{app,...params},...(observation?{observation:{captureSeq:observation.captureSeq,sessionId:observation.sessionId,appContext:observation.appContext,viewport:observation.viewport}}:{})});
+ const command=(operation='type',params={},observation)=>({protocolVersion:'2.0.0',requestId:randomUUID(),sessionId:id(),sequence:String(++sequence),operation,params:{app,...params},...(params.selector?{targetGuard:{kind:'snapshot'}}:{}),...(observation?{observation:{captureSeq:observation.captureSeq,sessionId:observation.sessionId,appContext:observation.appContext,viewport:observation.viewport}}:{})});
  return{fixture,state,driver,config,runtime,calls,mutations,id,command,
   observe:(projection="combined")=>runtime.observe(id(),projection),status:()=>runtime.status(id()),stop:()=>runtime.stop(id()),
   async type(text,replace=true){const observation=await runtime.observe(id(),"combined");return runtime.execute(command('type',{selector:{nodeId:observation.tree[0].nodeId},text,replace},observation));}};

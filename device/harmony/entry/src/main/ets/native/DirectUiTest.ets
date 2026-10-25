@@ -144,13 +144,7 @@ class DirectComponent implements NativeComponentHandle {
   private component: UiComponent;
   constructor(owner: DirectUiTest, component: UiComponent) { this.owner = owner; this.component = component; }
   async getId(): Promise<number> { return this.owner.invoke('UiComponent.getId', () => this.component.getId()); }
-  async getKey(): Promise<string> { return this.owner.invoke('UiComponent.getKey', () => this.component.getKey()); }
-  async getType(): Promise<string> { return this.owner.invoke('UiComponent.getType', () => this.component.getType()); }
   async getText(): Promise<string> { return this.owner.invoke('UiComponent.getText', () => this.component.getText()); }
-  async isEnabled(): Promise<boolean> { return this.owner.invoke('UiComponent.isEnabled', () => this.component.isEnabled()); }
-  async isClickable(): Promise<boolean> { return this.owner.invoke('UiComponent.isClickable', () => this.component.isClickable()); }
-  async isScrollable(): Promise<boolean> { return this.owner.invoke('UiComponent.isScrollable', () => this.component.isScrollable()); }
-  async isSelected(): Promise<boolean> { return this.owner.invoke('UiComponent.isSelected', () => this.component.isSelected()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('UiComponent.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
 }

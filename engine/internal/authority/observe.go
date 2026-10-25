@@ -9,7 +9,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strconv"
 	"time"
 )
@@ -44,48 +43,18 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	if p == nil {
 		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
 	}
-	var native providers.RawObservation
 	var start, mono, confirmedAt string
-	for attempt := 1; attempt <= contracts.ObservationCaptureAttempts; attempt++ {
-		if e = ctx.Err(); e != nil {
-			return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_CAPTURE_FAILED", e}
-		}
+	native, e := readNativeCapture(ctx, a, workspace, hold, d, "observe", func() (providers.RawObservation, error) {
 		start = store.Now()
 		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
-		native, e = readConnected(ctx, a, workspace, d, func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
+		return readConnected(ctx, a, workspace, d, func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
 			return p.Observe(ctx, device, projection)
 		})
-		if e == nil {
-			e = ctx.Err()
-		}
-		if e == nil {
-			confirmedAt = store.Now()
-			break
-		}
-		// A native capture may prove that the UI changed across its screenshot.
-		// Discard the entire capture. Only this typed, canonical fact permits
-		// another read; transport, binding and invalid-data failures never do.
-		if ObservationFailureCode(e) == "OBSERVATION_CONNECTION_INTERRUPTED" {
-			return contracts.Observation{}, e
-		}
-		code := providers.NativeReadFailureCode(e)
-		if code != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
-			slog.WarnContext(ctx, "Native observation read failed", "deviceId", d.DeviceID, "method", "observe", "nativeCode", code, "error", e, "cause", errors.Unwrap(e))
-			return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_CAPTURE_FAILED", e}
-		}
-		if err := a.Store.BatchEvents(ctx, nil, "observation.capture_invalidated", hold, map[string]any{
-			"holdId": hold, "deviceId": d.DeviceID, "code": code, "attempt": attempt,
-			"maxAttempts": contracts.ObservationCaptureAttempts,
-		}, []string{workspace}); err != nil {
-			return contracts.Observation{}, err
-		}
-		if attempt == contracts.ObservationCaptureAttempts {
-			// A changing native capture is unavailable for this read. Preserve
-			// that fact separately from invalid geometry or conflicting data so
-			// an author's bounded readiness wait can keep reading without input.
-			return contracts.Observation{}, &observationError{"OBSERVATION_CAPTURE_CHANGED", e}
-		}
+	})
+	if e != nil {
+		return contracts.Observation{}, e
 	}
+	confirmedAt = store.Now()
 	if native.Projection != projection {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH")}
 	}

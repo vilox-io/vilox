@@ -49,6 +49,7 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `operation`: String,
   val `params`: JsonElement,
   val `observation`: NativeCaptureRef? = null,
+  val `targetGuard`: NativeTargetGuard? = null,
 )
 @Serializable data class NativeExecutionReply(
   val `requestId`: String,
@@ -86,6 +87,10 @@ const val PROTOCOL_VERSION = "2.0.0"
 @Serializable data class NativeSessionStopResult(
   val `sessionId`: String,
   val `state`: String,
+)
+@Serializable data class NativeTargetGuard(
+  val `kind`: String,
+  val `fields`: List<String>? = null,
 )
 typealias ObservationProjection = String
 typealias Selector = JsonElement

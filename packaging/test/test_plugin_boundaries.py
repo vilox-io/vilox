@@ -164,10 +164,10 @@ class PluginBoundaryTests(unittest.TestCase):
         selected = self.fixture()
         build_id = plugin.read_json(selected / 'runtime/manifest.json')['buildId']
         for name, value, error in [
-            ('.mcp.json', {'mcpServers': {'vilox-test': {'command': 'wrong', 'args': ['mcp']}}}, 'MCP command'),
-            ('.mcp.json', {'mcpServers': {'vilox-test': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']},
+            ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': 'wrong', 'args': ['mcp']}}}, 'MCP command'),
+            ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']},
                                          'extra': {'command': 'wrong'}}}, 'MCP command'),
-            ('.mcp.json', {'mcpServers': {'vilox-test': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']}},
+            ('.mcp.json', {'mcpServers': {'vilox-rune': {'command': str(selected / 'runtime/bin/vilox'), 'args': ['mcp']}},
                            'extra': True}, 'MCP command'),
             ('.codex-plugin/installation.json', {'runtime': 'relative', 'buildId': build_id, 'installationId': ''}, 'runtime identity differs'),
             ('.codex-plugin/installation.json', {'runtime': str(selected / 'runtime/../runtime'),

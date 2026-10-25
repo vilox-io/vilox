@@ -38,7 +38,7 @@ export function flowSelectorSources(owner: object): FlowSelectorSource[] {
   return structuredClone([...(collectedFlows.get(owner)?.values() ?? [])]);
 }
 
-/** Native matching belongs to Engine. These helpers only construct its AST. */
+/** Native matching belongs to Engine; these functions only construct its AST. */
 export function immutableSelector(selector: Selector): Selector {
   const copy = structuredClone(selector);
   const freeze = (value: unknown): void => {

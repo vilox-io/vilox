@@ -17,6 +17,17 @@ class SchemaValidator(context: Context) {
             return
         }
         if (def.has("const")) require(value == def.get("const")) { "protocol constant mismatch" }
+        def.optJSONArray("allOf")?.let { parts ->
+            for (i in 0 until parts.length()) validateNode(parts.getJSONObject(i), value, depth + 1)
+        }
+        def.optJSONArray("anyOf")?.let { parts ->
+            require((0 until parts.length()).any { runCatching { validateNode(parts.getJSONObject(it), value, depth + 1) }.isSuccess }) { "protocol union mismatch" }
+        }
+        def.optJSONObject("not")?.let { require(runCatching { validateNode(it, value, depth + 1) }.isFailure) { "protocol excluded value" } }
+        def.optJSONObject("if")?.let { condition ->
+            val branch = if (runCatching { validateNode(condition, value, depth + 1) }.isSuccess) "then" else "else"
+            def.optJSONObject(branch)?.let { validateNode(it, value, depth + 1) }
+        }
         def.optJSONArray("oneOf")?.let { choices ->
             var matches=0
             for(i in 0 until choices.length()) if(runCatching{validateNode(choices.getJSONObject(i),value,depth+1)}.isSuccess) matches++
@@ -26,7 +37,9 @@ class SchemaValidator(context: Context) {
             require(value is JSONObject)
             for(i in 0 until fields.length()) require(value.has(fields.getString(i))) { "required field missing" }
         }
-        when (def.optString("type")) {
+        def.optJSONArray("enum")?.let { choices -> require((0 until choices.length()).any { choices.get(it) == value }) { "unknown protocol enum" } }
+        val kind = def.optString("type").ifEmpty { if (value is JSONObject && def.has("properties")) "object" else "" }
+        when (kind) {
             "object" -> {
                 require(value is JSONObject) { "object required" }
                 if(def.has("minProperties")) require(value.length()>=def.getInt("minProperties"))
@@ -41,6 +54,7 @@ class SchemaValidator(context: Context) {
                 if(def.has("minItems")) require(value.length()>=def.getInt("minItems"))
                 if(def.has("maxItems")) require(value.length()<=def.getInt("maxItems"))
                 for(i in 0 until value.length()) validateNode(def.getJSONObject("items"),value.get(i),depth+1)
+                if (def.optBoolean("uniqueItems")) require((0 until value.length()).map { value.get(it).toString() }.toSet().size == value.length()) { "protocol duplicate item" }
             }
             "string" -> {
                 require(value is String)
@@ -48,7 +62,6 @@ class SchemaValidator(context: Context) {
                 if(def.has("minLength"))require(size>=def.getInt("minLength"))
                 if(def.has("maxLength"))require(size<=def.getInt("maxLength"))
                 if (def.has("pattern")) require(Regex(def.getString("pattern")).containsMatchIn(value)) { "protocol string pattern mismatch" }
-                def.optJSONArray("enum")?.let { require((0 until it.length()).any { i -> it.getString(i)==value }) }
             }
             "boolean" -> require(value is Boolean)
             "integer","number" -> {

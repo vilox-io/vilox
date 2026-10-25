@@ -28,7 +28,7 @@ func TestMobileArtifactInspectionPreservesToolFailure(t *testing.T) {
 	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf \"package: name='other.app'\\n\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = verifiedMobileAPKSigner(context.Background(), "/test/mobile.apk"); err == nil || err.Error() != "ANDROID_HELPER_PACKAGE_MISMATCH" {
+	if _, err = verifiedMobileAPKSigner(context.Background(), "/test/mobile.apk"); err == nil || err.Error() != "ANDROID_EXECUTOR_PACKAGE_MISMATCH" {
 		t.Fatal("different package not rejected", err)
 	}
 }

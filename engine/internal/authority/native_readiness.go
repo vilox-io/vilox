@@ -1,6 +1,8 @@
 package authority
 
 import (
+	"sort"
+
 	"dev.vilox/engine/internal/contracts"
 	uiselect "dev.vilox/engine/internal/selector"
 )
@@ -11,38 +13,72 @@ import (
 type nativeReadiness struct {
 	complete      bool
 	omitClickable bool
+	fields        []string
+	snapshot      bool
 }
 
 func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeReadiness, error) {
-	if s.device.Platform != "ios" {
-		return nativeReadiness{}, nil
-	}
+	snapshot := false
+	fields := map[string]bool{"id": true, "class": true, "package": true, "bounds": true,
+		"enabled": true, "visible": true, "clickable": true, "editable": true, "inputProtection": true}
 	needsClickable := containsString(attributes, "clickable")
 	for _, query := range queries {
-		fields, err := uiselect.Attributes(query)
+		dependencies, err := uiselect.Attributes(query)
 		if err != nil {
 			return nativeReadiness{}, err
 		}
-		needsClickable = needsClickable || containsString(fields, "clickable")
+		needsClickable = needsClickable || containsString(dependencies, "clickable")
+		guard, err := uiselect.InputGuard(query)
+		if err != nil {
+			return nativeReadiness{}, err
+		}
+		if guard.Kind == "snapshot" {
+			snapshot = true
+		}
+		for _, name := range guard.Fields {
+			fields[name] = true
+		}
 	}
-	return nativeReadiness{complete: needsClickable, omitClickable: !needsClickable}, nil
+	for _, name := range attributes {
+		fields[name] = true
+	}
+	policy := nativeReadiness{snapshot: snapshot, complete: s.device.Platform == "ios" && needsClickable, omitClickable: s.device.Platform == "ios" && !needsClickable}
+	for name := range fields {
+		policy.fields = append(policy.fields, name)
+	}
+	sort.Strings(policy.fields)
+	return policy, nil
 }
 
-// This copy is used only for comparing readiness samples. Selectors see the
-// original node (and its unavailableFields), and inputs use the full retained
-// Observation. Clearing this omitted signature field does not assert false.
-func (p nativeReadiness) signatureNode(node contracts.UINode) contracts.UINode {
-	node.NodeID = ""
-	node.Children = nil
-	if p.omitClickable {
-		node.Clickable = false
-		unavailable := make([]string, 0, len(node.UnavailableFields))
-		for _, field := range node.UnavailableFields {
-			if field != "clickable" {
-				unavailable = append(unavailable, field)
+// Only the original selector's dependencies and physical target conditions
+// need to remain stable. Predicates still inspect the complete native facts;
+// omitting a fact from this comparison never asserts it is known or false.
+func (p nativeReadiness) signatureNode(node contracts.UINode) any {
+	if p.snapshot {
+		node.NodeID = ""
+		node.Children = nil
+		if p.omitClickable {
+			node.Clickable = false
+			fields := make([]string, 0, len(node.UnavailableFields))
+			for _, field := range node.UnavailableFields {
+				if field != "clickable" {
+					fields = append(fields, field)
+				}
 			}
+			node.UnavailableFields = fields
 		}
-		node.UnavailableFields = unavailable
+		return node
 	}
-	return node
+	result := make(map[string]any, len(p.fields))
+	for _, name := range p.fields {
+		if p.omitClickable && name == "clickable" {
+			continue
+		}
+		value, available := uiselect.Attribute(node, name)
+		result[name] = struct {
+			Available bool
+			Value     any
+		}{available, value}
+	}
+	return result
 }

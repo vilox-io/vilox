@@ -173,6 +173,9 @@ static void checkTextState(XCUIApplication *app) {
         XCUIElement *element = textElement(before, after, nil);
         NSError *error = nil;
         NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        NSDictionary *semantic = ViloxSnapshotFacts(before, nil, NO, &error);
+        require([ViloxCanonicalReadValue(semantic, semantic, semantic, semantic) isEqualToString:@"value"],
+                @"semantic value selection consumes the actual frozen native facts");
         require(state != nil && error == nil, @"stable focused and unfocused complete fields are readable");
         requireBoolean(state, @"focused", focus.boolValue);
         require([state[@"value"] isEqualToString:@"value"], @"stable text value remains exact");

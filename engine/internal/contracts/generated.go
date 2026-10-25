@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fbe49d04c860256b89e2f658221edacb36b2c7f7a58bd8bda5b9e7a4de34a07e"
-const NativeSchemaHash = "9cf96e2393aeb9e5bc8b9bef0abd37570f7dd599fa2ad6686f099cf6a6b2dc38"
+const SchemaHash = "8dded9370fafde991ebdea403de32f000daf59e25730136000f92283103225ab"
+const NativeSchemaHash = "a2d41c5dfb86d6cc2f2829a0456a0a12cb91b39b9344598baf65474361fda97a"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
 const RPCRequestBytes = 67108864
@@ -393,6 +393,11 @@ type AttemptNativeCollect struct {
 	Operation any                  `json:"operation"`
 	Params    NativeCollectRequest `json:"params"`
 }
+type AttemptNativeRead struct {
+	AttemptID string            `json:"attemptId"`
+	Operation any               `json:"operation"`
+	Params    NativeReadRequest `json:"params"`
+}
 type AttemptNativeScroll struct {
 	AttemptID string              `json:"attemptId"`
 	Operation any                 `json:"operation"`
@@ -436,7 +441,9 @@ type AttemptObserve struct {
 	Operation any                  `json:"operation"`
 	Params    AttemptObserveParams `json:"params"`
 }
-type AttemptObserveParams = any
+type AttemptObserveParams struct {
+	Projection ObservationProjection `json:"projection"`
+}
 type AttemptOperationRequest = any
 type AttemptPinch struct {
 	AttemptID string             `json:"attemptId"`
@@ -1146,13 +1153,14 @@ type NativeCollectedRow struct {
 	ObservationIDs []string       `json:"observationIds"`
 }
 type NativeCommand struct {
-	ProtocolVersion string           `json:"protocolVersion"`
-	RequestID       string           `json:"requestId"`
-	SessionID       string           `json:"sessionId"`
-	Sequence        string           `json:"sequence"`
-	Operation       string           `json:"operation"`
-	Params          map[string]any   `json:"params"`
-	Observation     NativeCaptureRef `json:"observation,omitempty,omitzero"`
+	ProtocolVersion string            `json:"protocolVersion"`
+	RequestID       string            `json:"requestId"`
+	SessionID       string            `json:"sessionId"`
+	Sequence        string            `json:"sequence"`
+	Operation       string            `json:"operation"`
+	Params          map[string]any    `json:"params"`
+	Observation     NativeCaptureRef  `json:"observation,omitempty,omitzero"`
+	TargetGuard     NativeTargetGuard `json:"targetGuard,omitempty,omitzero"`
 }
 type NativeExecutionReply struct {
 	RequestID string `json:"requestId"`
@@ -1232,6 +1240,18 @@ type NativeReadError struct {
 	Method string `json:"method"`
 	Code   string `json:"code"`
 }
+type NativeReadRequest struct {
+	Property string   `json:"property"`
+	Selector Selector `json:"selector,omitempty,omitzero"`
+}
+type NativeReadResult struct {
+	ReadID       string   `json:"readId"`
+	Property     string   `json:"property"`
+	Available    bool     `json:"available"`
+	Value        any      `json:"value,omitempty,omitzero"`
+	Code         string   `json:"code,omitempty,omitzero"`
+	EvidenceRefs []string `json:"evidenceRefs"`
+}
 type NativeScrollRequest struct {
 	OperationID string   `json:"operationId"`
 	Selector    Selector `json:"selector"`
@@ -1246,6 +1266,10 @@ type NativeSessionRequest struct {
 type NativeSessionStopResult struct {
 	SessionID string `json:"sessionId"`
 	State     string `json:"state"`
+}
+type NativeTargetGuard struct {
+	Kind   string   `json:"kind"`
+	Fields []string `json:"fields,omitempty,omitzero"`
 }
 type NativeTargetSelector struct {
 	NodeID string `json:"nodeId"`
@@ -2201,4 +2225,4 @@ var Methods = map[string]MethodInfo{
 	"goal.decide":                      {"run", true, false, "required", "goal decide", "vilox_goal_decide", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e9bcbd7983e23aea3d42502f90eb25f1b2d39bae609b836ef6cc9e20f3571653", "ios": "8685c229e92fa4a8eb5dc702a3e48a3d79d84e5f36b71a26d934e119c6b5d5e8", "harmony": "72ab51a908de799727e60885a3a349918153d7de780d9c9d5daf04c174f08f8a"}
+var NativeSourceHashes = map[string]string{"android": "4388be7c18640a670004a5f8bd3eb91f52f1a252fdc26e0916fdbefef62ac3da", "ios": "bb8a1fa07b0db4407980e7a0fe1a5da024c219d9e0348571dcb11dd0abfd6222", "harmony": "a9a14bac39851ae10e79bbaf74f90dc5b5d1538f77dfeb3f6a9486504bde9a34"}

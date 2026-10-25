@@ -31,7 +31,7 @@ if swift.count('private enum NativeCaptureTree') != 1:
 # call-site checks separately bind that helper to the real AFTER materialization.
 for binding in [
     '[peerNodes addObject:ViloxSerializeCaptureNode(afterFacts[index], visibleAfterChildren[index], confirmed)]',
-    'if (foreground && wantsTree) result[@"peerNodes"] = [peerNodes copy]',
+    'if (foreground && wantsTree && wantsPixels) result[@"peerNodes"] = [peerNodes copy]',
 ]:
     if native.count(binding) != 1:
         raise SystemExit('Native peer lost its independent AFTER source')

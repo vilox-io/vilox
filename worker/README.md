@@ -6,6 +6,8 @@ This private package supplies the built-in `@vilox/test` author module and
 attempt runtime shipped with Vilox. Test projects do not install it from npm; the Go Engine remains the authority for
 device ownership, native input, Network/Mock, evidence and verdict persistence.
 
+普通 Locator 的 count、textContent/inputValue、enabled/focused/checked、bounds 以及键盘状态通过 Engine 的 `native.read` 读取实际语义值，不截图，也不创建可用于输入的观察锚点。明确需要完整观察时使用 `ctx.ui.observe({projection: "tree" | "pixels" | "combined"})`，省略选项默认 combined。操作仍在派发前读取并验证当前原生目标；读值不能直接提供输入授权。
+
 The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
 `flow`, `Agent`, `plan`, `explore`, `replay`, `report` and the typed
 `EnginePort`. `Agent` can observe, wait and watch without bypassing the Engine;

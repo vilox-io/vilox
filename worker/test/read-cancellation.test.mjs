@@ -66,7 +66,7 @@ const noPending = async state => {
 const onlyObserve = calls => {
   assert.equal(calls.length, 1, "cancelled wait retried a read or dispatched an input");
   assert.equal(calls[0].payload.params.operation, "observe");
-  assert.deepEqual(calls[0].payload.params.params, {}, "local signal entered the RPC payload");
+  assert.deepEqual(calls[0].payload.params.params, { projection: "combined" }, "only capture content belongs in the RPC payload");
 };
 
 test("pre-aborted observation sends no HTTP request and preserves the exact reason", async t => {
@@ -103,7 +103,7 @@ test("observation abort closes its held response and leaves another device reque
   await noPending(first); await noPending(second);
   assert.equal(host.calls.length, 2);
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-  assert.deepEqual(firstCall.payload.params.params, {});
+  assert.deepEqual(firstCall.payload.params.params, { projection: "combined" });
 });
 
 test("abort closes an observation whose response body is incomplete", async t => {

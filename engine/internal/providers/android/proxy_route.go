@@ -111,7 +111,19 @@ func (p *Provider) proxyAbsenceTransport(ctx context.Context, route proxyroute.R
 	if inventoryErr != nil {
 		return nil, "", "", inventoryErr
 	}
-	inspection := &lifecycleTransport{provider: p, id: id, identity: transport.identity, boot: transport.boot}
+	inspection := &lifecycleTransport{provider: p, id: id, identity: transport.identity}
+	if err = inspection.verify(ctx); err != nil {
+		return nil, "", "", err
+	}
+	// The original carrier is gone. Absence is a fact about the same hardware
+	// now, not a request to inherit the old boot's removal authority. Pin the
+	// observed boot around the inventory; this transport is only used to read.
+	rawBoot, err := inspection.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
+	observedBoot := strings.ToLower(strings.TrimSpace(string(rawBoot)))
+	if err != nil || !bootUUID.MatchString(observedBoot) {
+		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_INSPECTION_BOOT_UNCONFIRMED")
+	}
+	inspection.boot = observedBoot
 	if err = inspection.verify(ctx); err != nil {
 		return nil, "", "", err
 	}

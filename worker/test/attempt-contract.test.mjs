@@ -54,6 +54,8 @@ declare const ctx: TestContext;
 ctx.screen.text('Search');
 // @ts-expect-error removed OCR operation has no compatibility route
 op('screen.read', {});
+op('observe', { projection: 'tree' });
+// @ts-expect-error an observation must explicitly name its requested content
 op('observe');
 op('check.network', { obligationId: 'hit', rule: 'search', timeoutMs: 1500 });
 ctx.ui.swipe({ from: [0, 0], to: [1, 1] });
@@ -84,8 +86,8 @@ op('check.network', { obligationId: 'hit', rule: 'search', within: '1s' });
 op('check.network');
 // @ts-expect-error no arbitrary operation names
 op('legacy.input', {});
-// @ts-expect-error empty canonical requests have no extra parameters
-op('observe', { stale: true });
+// @ts-expect-error canonical requests have no extra parameters
+op('observe', { projection: 'tree', stale: true });
 // @ts-expect-error input identity belongs to the lifecycle owner
 ctx.ui.swipe({ from: [0, 0], to: [1, 1], inputId: 'caller' });
 // @ts-expect-error native swipe requires both points

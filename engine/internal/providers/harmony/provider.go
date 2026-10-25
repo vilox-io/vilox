@@ -96,7 +96,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	mainInfo, e := hapMetadata(artifact)
 	if e != nil || mainInfo.App.BundleName != "dev.vilox.mobile" || mainInfo.Module.Name != "entry" || mainInfo.Module.Type != "entry" {
-		return r, &providers.PrepareError{Code: "HARMONY_HELPER_BUNDLE_MISMATCH", BeforeEffect: true}
+		return r, &providers.PrepareError{Code: "HARMONY_EXECUTOR_BUNDLE_MISMATCH", BeforeEffect: true}
 	}
 	testArtifact, e := filepath.Abs(prep.TestArtifact)
 	if e != nil || prep.TestArtifact == "" {

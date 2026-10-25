@@ -2539,6 +2539,9 @@
         },
         {
           "$ref": "#/$defs/AttemptAgentReadText"
+        },
+        {
+          "$ref": "#/$defs/AttemptNativeRead"
         }
       ]
     },
@@ -3198,7 +3201,15 @@
     },
     "AttemptObserveParams": {
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "properties": {
+        "projection": {
+          "$ref": "native.schema.json#/$defs/ObservationProjection"
+        }
+      },
+      "required": [
+        "projection"
+      ]
     },
     "AttemptObserve": {
       "type": "object",
@@ -10648,6 +10659,247 @@
       "required": [
         "text",
         "polygon"
+      ],
+      "additionalProperties": false
+    },
+    "NativeReadRequest": {
+      "type": "object",
+      "properties": {
+        "property": {
+          "type": "string",
+          "enum": [
+            "count",
+            "text",
+            "enabled",
+            "focused",
+            "checked",
+            "bounds",
+            "keyboardVisible"
+          ]
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        }
+      },
+      "required": [
+        "property"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "property": {
+                "const": "keyboardVisible"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "selector"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "selector"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeReadResult": {
+      "type": "object",
+      "properties": {
+        "readId": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string",
+          "enum": [
+            "count",
+            "text",
+            "enabled",
+            "focused",
+            "checked",
+            "bounds",
+            "keyboardVisible"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "readId",
+        "property",
+        "available",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "value"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "count"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "enum": [
+                  "enabled",
+                  "focused",
+                  "checked",
+                  "keyboardVisible"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              },
+              "property": {
+                "const": "bounds"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AttemptNativeRead": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "operation": {
+          "const": "native.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeReadRequest"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
       ],
       "additionalProperties": false
     }

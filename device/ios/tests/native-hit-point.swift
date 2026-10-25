@@ -34,16 +34,25 @@ let captured: [String: Any] = ["id": "field", "text": "original", "class": "48",
                                "nodeId": "8:3", "children": []]
 var live = captured
 live["nodeId"] = "8:0"
-let targetPoint = try NativeTargetGuard.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-A",
-                                            sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport)
+let targetPoint = try NativeTargetValidation.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-A",
+                                            sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport, fields: nil)
 check(targetPoint == point, "target preflight uses retained AX identity, not fresh tree position")
-rejects { _ = try NativeTargetGuard.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-B",
-                                         sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport) }
+var changedCaption = live
+changedCaption["text"] = "updated caption"
+let sameLogicalTarget = try NativeTargetValidation.point(source: captured, live: changedCaption,
+    sourceIdentity: "native-A", liveIdentity: "native-A", sourcePoint: nativePoint,
+    livePoint: nativePoint, viewport: viewport, fields: ["id"])
+check(sameLogicalTarget == point, "an ID selector does not depend on an unrelated caption")
+rejects { _ = try NativeTargetValidation.point(source: captured, live: changedCaption,
+    sourceIdentity: "native-A", liveIdentity: "native-A", sourcePoint: nativePoint,
+    livePoint: nativePoint, viewport: viewport, fields: ["id", "text"]) }
+rejects { _ = try NativeTargetValidation.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-B",
+                                         sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport, fields: nil) }
 for (key, replacement) in [("text", "changed" as Any), ("bounds", [60, 2376, 1143, 2460] as Any),
                            ("enabled", false as Any), ("visible", false as Any), ("clickable", false as Any),
                            ("focused", true as Any), ("id", "replacement" as Any)] {
     var changed = live; changed[key] = replacement
-    rejects { _ = try NativeTargetGuard.point(source: captured, live: changed, sourceIdentity: "native-A", liveIdentity: "native-A",
-                                             sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport) }
+    rejects { _ = try NativeTargetValidation.point(source: captured, live: changed, sourceIdentity: "native-A", liveIdentity: "native-A",
+                                             sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport, fields: nil) }
 }
 print("Swift captured hit-point dispatch guard: \(checks) production-function checks passed; no XCTest/device execution")

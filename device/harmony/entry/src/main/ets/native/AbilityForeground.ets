@@ -45,24 +45,17 @@ export async function awaitAbilityForeground(driver: UiTestBackend, app: string,
         if (remaining() === 0) { return basis; }
         const focused = await window.isFocused();
         current();
-        const budget = remaining();
-        if (budget === 0) { return basis; }
         if (actual === app && focused) {
-          const idle = await driver.waitForIdle(400, budget);
+          // Foreground is a lifecycle fact. Animations and background events
+          // do not prevent a running Ability from having the focused window.
+          // Actions independently wait for their own target's readiness.
+          const finalApp = await window.getBundleName();
           current();
           if (remaining() === 0) { return basis; }
-          if (idle) {
-            // The same native window object must still belong to the target
-            // and hold focus after idle. A lost window is a retryable read,
-            // never permission to accept another window or re-launch aa.
-            const finalApp = await window.getBundleName();
-            current();
-            if (remaining() === 0) { return basis; }
-            const finalFocus = await window.isFocused();
-            current();
-            if (remaining() === 0) { return basis; }
-            if (finalApp === app && finalFocus) { return success; }
-          }
+          const finalFocus = await window.isFocused();
+          current();
+          if (remaining() === 0) { return basis; }
+          if (finalApp === app && finalFocus) { return success; }
         }
       }
     } catch (error) {

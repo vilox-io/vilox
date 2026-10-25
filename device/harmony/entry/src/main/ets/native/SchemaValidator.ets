@@ -1,6 +1,6 @@
 interface Schema {
   $ref?: string;
-  const?: string;
+  const?: Object;
   pattern?: string;
   type?: string;
   properties?: Record<string, Schema>;
@@ -12,6 +12,13 @@ interface Schema {
   minimum?: number;
   maximum?: number;
   oneOf?: Array<Schema>;
+  anyOf?: Array<Schema>;
+  allOf?: Array<Schema>;
+  if?: Schema;
+  then?: Schema;
+  else?: Schema;
+  not?: Schema;
+  uniqueItems?: boolean;
   minProperties?: number;
   minLength?: number;
   minItems?: number;
@@ -47,11 +54,20 @@ export class SchemaValidator {
       for (const variant of schema.oneOf) { try { this.node(variant, value, depth + 1); matches++; } catch (e) {} }
       if (matches !== 1) { throw new Error('protocol variant mismatch'); }
     }
+    if (schema.allOf) { for (const part of schema.allOf) { this.node(part, value, depth + 1); } }
+    if (schema.anyOf && !schema.anyOf.some((part: Schema): boolean => this.matches(part, value, depth + 1))) { throw new Error('protocol union mismatch'); }
+    if (schema.not && this.matches(schema.not, value, depth + 1)) { throw new Error('protocol excluded value'); }
+    if (schema.if) {
+      const branch = this.matches(schema.if, value, depth + 1) ? schema.then : schema.else;
+      if (branch) { this.node(branch, value, depth + 1); }
+    }
+    if (schema.const !== undefined && JSON.stringify(value) !== JSON.stringify(schema.const)) { throw new Error('protocol constant mismatch'); }
+    if (schema.enum && !schema.enum.some((item: string): boolean => item === value)) { throw new Error('unknown protocol enum'); }
     if (schema.required) {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) { throw new Error('protocol object required'); }
       for (const required of schema.required) { if (!Object.keys(value).includes(required)) { throw new Error('protocol field missing'); } }
     }
-    if (schema.type === 'object') {
+    if (schema.type === 'object' || (schema.type === undefined && schema.properties && typeof value === 'object' && value !== null && !Array.isArray(value))) {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) { throw new Error('protocol object required'); }
       const object = value as Record<string, Object>;
       if (schema.minProperties !== undefined && Object.keys(object).length < schema.minProperties) { throw new Error('protocol empty object'); }
@@ -70,13 +86,13 @@ export class SchemaValidator {
       const array = value as Array<Object>;
       if (schema.minItems !== undefined && array.length < schema.minItems || schema.maxItems !== undefined && array.length > schema.maxItems) { throw new Error('protocol array count'); }
       for (const item of value as Array<Object>) { this.node(schema.items, item, depth + 1); }
+      if (schema.uniqueItems && new Set(array.map((item: Object): string => JSON.stringify(item))).size !== array.length) { throw new Error('protocol duplicate item'); }
     } else if (schema.type === 'string') {
       if (typeof value !== 'string') { throw new Error('protocol string required'); }
       const text = value as string;
       if (schema.minLength !== undefined && Array.from(text).length < schema.minLength) { throw new Error('protocol string required'); }
       if (schema.maxLength !== undefined && Array.from(text).length > schema.maxLength) { throw new Error('protocol string budget'); }
-      if (schema.const !== undefined && text !== schema.const || schema.pattern !== undefined && !new RegExp(schema.pattern).test(text)) { throw new Error('protocol string value invalid'); }
-      if (schema.enum && !schema.enum.includes(text)) { throw new Error('unknown protocol enum'); }
+      if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(text)) { throw new Error('protocol string value invalid'); }
     } else if (schema.type === 'boolean') {
       if (typeof value !== 'boolean') { throw new Error('protocol boolean required'); }
     } else if (schema.type === 'integer' || schema.type === 'number') {
@@ -84,5 +100,8 @@ export class SchemaValidator {
       const number = value as number;
       if (schema.minimum !== undefined && number < schema.minimum || schema.maximum !== undefined && number > schema.maximum) { throw new Error('protocol number range'); }
     }
+  }
+  private matches(schema: Schema, value: Object, depth: number): boolean {
+    try { this.node(schema, value, depth); return true; } catch (error) { return false; }
   }
 }

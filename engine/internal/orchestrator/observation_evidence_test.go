@@ -13,7 +13,7 @@ func TestAttemptObservationEvidenceSurvivesFailedNativeAction(t *testing.T) {
 			o, workspace, attempt := liveAgentAttempt(t)
 			ctx := context.Background()
 			principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
-			params := map[string]any{}
+			params := map[string]any{"projection": "combined"}
 			if operation == "tap" {
 				// Observation must be retained when the current foreground App
 				// prevents dispatch, before any native operation is admitted.
@@ -56,6 +56,33 @@ func TestAttemptObservationEvidenceSurvivesFailedNativeAction(t *testing.T) {
 			after, _ := o.Store.Get(ctx, "attempt", attempt.AttemptID, &attempt)
 			if before != after || len(attempt.EvidenceRefs) != 2 {
 				t.Fatal("reused observation generated duplicate evidence updates")
+			}
+		})
+	}
+}
+
+func TestAttemptObservationRetainsOnlyTheRequestedEvidence(t *testing.T) {
+	for _, projection := range []contracts.ObservationProjection{contracts.ObserveTree, contracts.ObservePixels, contracts.ObserveCombined} {
+		t.Run(string(projection), func(t *testing.T) {
+			o, _, attempt := liveAgentAttempt(t)
+			principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
+			value, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "observe", map[string]any{"projection": string(projection)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observation := value.(contracts.Observation)
+			if observation.Projection != projection || (observation.TreeRef != "") != contracts.ObservationHasTree(projection) || (observation.ScreenshotRef != "") != contracts.ObservationHasPixels(projection) {
+				t.Fatal("unrequested capture work entered the author observation", observation)
+			}
+			if _, err := o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if projection == contracts.ObserveCombined {
+				want = 2
+			}
+			if len(attempt.EvidenceRefs) != want {
+				t.Fatal("unrequested evidence was retained", attempt.EvidenceRefs)
 			}
 		})
 	}

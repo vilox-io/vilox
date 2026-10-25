@@ -204,7 +204,23 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		}
 		return i, e
 	case "observe":
-		return o.attemptObservation(ctx, workspace, a, contracts.ObserveCombined)
+		return o.attemptObservation(ctx, workspace, a, contracts.ObservationProjection(getString(params, "projection")))
+	case "native.read":
+		var request contracts.NativeReadRequest
+		if err := decodeOperationParams(params, &request); err != nil {
+			return nil, err
+		}
+		result, release, err := o.Authority.ReadNative(ctx, workspace, a.HoldID, a.AttemptID, request)
+		if release != nil {
+			defer release()
+		}
+		if err != nil {
+			return result, err
+		}
+		if err = o.addAttemptEvidence(ctx, workspace, a.AttemptID, result.EvidenceRefs); err != nil {
+			return result, err
+		}
+		return result, nil
 	case "native.action", "native.scroll", "native.collect":
 		var outcome contracts.NativeOperationOutcome
 		var operationErr error

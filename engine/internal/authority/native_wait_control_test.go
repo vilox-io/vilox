@@ -50,7 +50,7 @@ func TestNativeCandidateRefreshesAReadCrossingControlLifetime(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	candidate, err := scope.candidateRead(ctx)
+	candidate, err := scope.readFacts(ctx, false)
 	if err != nil || candidate.ObsID != "" || time.Since(checked) <= controlFactLifetime {
 		t.Fatal("matching live response was rejected at the old fact deadline", candidate, err)
 	}
@@ -107,7 +107,7 @@ func TestNativeCandidateRefreshIsNotOneDeviceWritePerPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = scope.candidateRead(ctx); err != nil {
+	if _, err = scope.readFacts(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	var first contracts.Device
@@ -116,7 +116,7 @@ func TestNativeCandidateRefreshIsNotOneDeviceWritePerPoll(t *testing.T) {
 		t.Fatal("due control fact was not refreshed once", initial, firstRevision, err)
 	}
 	for range 10 {
-		if _, err = scope.candidateRead(ctx); err != nil {
+		if _, err = scope.readFacts(ctx, false); err != nil {
 			t.Fatal(err)
 		}
 	}

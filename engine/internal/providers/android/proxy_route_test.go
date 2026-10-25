@@ -188,8 +188,8 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 	}
 }
 
-func TestProxyRetiredTransportCanOnlyProveAbsenceOnSameHardwareAndBoot(t *testing.T) {
-	for _, scenario := range []string{"absent", "neighbor", "present", "replaced", "bad-mapping", "other-hardware", "other-boot", "boot-changes", "original-present", "bad-inventory"} {
+func TestProxyRetiredTransportProvesAbsenceOnSameHardwareInOneObservedBoot(t *testing.T) {
+	for _, scenario := range []string{"absent", "neighbor", "present", "replaced", "bad-mapping", "other-hardware", "other-boot", "invalid-boot", "boot-changes", "original-present", "bad-inventory"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			inventory := "List of devices attached\nusb-selected device transport_id:9\n"
@@ -217,6 +217,9 @@ func TestProxyRetiredTransportCanOnlyProveAbsenceOnSameHardwareAndBoot(t *testin
 			if scenario == "other-boot" {
 				boot = nextBoot
 			}
+			if scenario == "invalid-boot" {
+				boot = "unavailable"
+			}
 			for name, value := range map[string]string{"inventory": inventory, "mapping": mapping, "boot": boot} {
 				if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); err != nil {
 					t.Fatal(err)
@@ -237,7 +240,7 @@ func TestProxyRetiredTransportCanOnlyProveAbsenceOnSameHardwareAndBoot(t *testin
 			route := proxyroute.Route{RouteID: "route", Platform: "android", RuntimeKind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "usb-selected", Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: map[string]string{"identity": "android:" + testSerial, "boot": testBoot, "transportId": "7", "deviceNode": "tcp:18899", "hostNode": "tcp:28999", "direction": "reverse"}}
 			before, _ := json.Marshal(route)
 			proof, err := p.CloseProxyRoute(context.Background(), route)
-			closed := scenario == "absent" || scenario == "neighbor"
+			closed := scenario == "absent" || scenario == "neighbor" || scenario == "other-boot"
 			if closed && (err != nil || proof == "") || !closed && (err == nil || proof != "") {
 				t.Fatal("unproven replacement-carrier closure", proof, err)
 			}

@@ -71,6 +71,7 @@ class NativeTextTest {
         frames[id] = frame
         val command = JSONObject().put("protocolVersion", "2.0.0").put("requestId", "text-$id")
             .put("sessionId", session.id).put("sequence", id).put("operation", "type")
+            .put("targetGuard", JSONObject().put("kind", "snapshot"))
             .put("params", JSONObject().put("app", "dev.vilox.demo").put("selector", JSONObject().put("nodeId", nodeId))
                 .put("text", text).put("replace", replace))
             .put("observation", JSONObject().put("captureSeq", id).put("sessionId", session.id)

@@ -178,9 +178,9 @@ func validateInstallSourceBinding(binding installSourceBinding) error {
 	return nil
 }
 
-// HDC's text channel cannot carry arbitrary NUL bytes. The fixed helper emits
-// bounded hex records with exact length and SHA; partial output is never a
-// successful receipt. Missing records express absence of proof only.
+// HDC's text channel cannot carry arbitrary NUL bytes. The fixed installation
+// script emits bounded hex records with exact length and SHA; partial output is
+// never a successful receipt. Missing records express absence of proof only.
 func parseInstallSourceRecords(raw []byte) (map[string][]byte, error) {
 	if len(raw) > installSourceRecordLimit || len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		return nil, errors.New("HARMONY_INSTALL_SOURCE_CAPTURE_INCOMPLETE")
