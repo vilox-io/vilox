@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"encoding/json"
@@ -379,7 +380,7 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		if cmd.Process == nil {
 			return nil
 		}
-		return signalWorkerGroup(cmd.Process.Pid, syscall.SIGTERM)
+		return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
 	}
 	cmd.WaitDelay = workerWaitDelay
 	// A descendant may inherit stdout after the parent exits. Own the pipe so
@@ -438,7 +439,7 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 			}
 		}
 		e = errors.Join(e, cmd.Wait())
-		groupErr = retireWorkerGroup(cmd.Process.Pid, cmd.ProcessState)
+		groupErr = processgroup.Retire(cmd.Process.Pid, cmd.ProcessState)
 		if groupErr != nil {
 			// Closing a local reader only joins our I/O goroutine. It is not
 			// evidence that the original author group has stopped.
@@ -502,7 +503,7 @@ func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, s
 		if errors.Is(groupErr, ErrWorkerOutputUnconfirmed) {
 			worker.Reason = ErrWorkerOutputUnconfirmed.Error()
 		}
-		return worker, groupErr
+		return worker, errors.Join(ErrWorkerGroupUnconfirmed, groupErr)
 	}
 	return worker, nil
 }

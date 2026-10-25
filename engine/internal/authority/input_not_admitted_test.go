@@ -14,7 +14,7 @@ func TestInputPreparationRefusalIsExplicitWithoutAdmissionOrNativeDispatch(t *te
 		t.Run(reason, func(t *testing.T) {
 			a, provider, hold := setup(t)
 			ctx := context.Background()
-			obs, err := a.Observe(ctx, "w", hold.HoldID)
+			obs, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 			if err != nil {
 				t.Fatal(err)
 			}

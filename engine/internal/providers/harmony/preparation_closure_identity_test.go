@@ -41,7 +41,7 @@ func testPublicUiTestFailedQualification(t *testing.T, mode string) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/v2/hello":
-			hello := contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: "harmony", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}}
+			hello := contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, Platform: "harmony", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}}
 			if hellos.Add(1) > 1 && mode == "control" {
 				hello.Session.SessionID = "changed-provider"
 			}

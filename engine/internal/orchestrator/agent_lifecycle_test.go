@@ -17,6 +17,10 @@ import (
 )
 
 func liveAgentAttempt(t *testing.T) (*Orchestrator, contracts.Workspace, contracts.Attempt) {
+	o, w, a, _ := liveAgentFixture(t)
+	return o, w, a
+}
+func liveAgentFixture(t *testing.T) (*Orchestrator, contracts.Workspace, contracts.Attempt, *testdevice.Provider) {
 	t.Helper()
 	o, w := boundaryOrchestrator(t)
 	ctx := context.Background()
@@ -54,13 +58,17 @@ func liveAgentAttempt(t *testing.T) (*Orchestrator, contracts.Workspace, contrac
 		}
 	}
 	o.Model = model.New(o.Store, o.Evidence)
-	return o, w, a
+	return o, w, a, p
 }
 
 func configureAgentModel(t *testing.T, o *Orchestrator, role, endpoint string) {
 	t.Helper()
-	config := model.Config{WorkspaceID: "w", Role: role, Provider: "local", Endpoint: endpoint, Model: role, Budget: model.Budget{MaxSteps: 4, MaxTokens: 100000, MaxWallMs: 10000, MaxOutputTokens: 100}}
-	if err := o.Store.Put(context.Background(), "model_config", "w:"+role, "w", config); err != nil {
+	protocol := "chat-completions"
+	if role == "decide" {
+		protocol = "openai-decisions"
+	}
+	config := model.Config{WorkspaceID: "w", ConnectionID: role, Protocol: protocol, Provider: "local", Endpoint: endpoint, Model: role}
+	if _, err := configureModelConnection(context.Background(), o.Model, "w", config, role); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -77,7 +85,7 @@ func TestAgentCheckUsesReviewerEvidenceAndCannotCertifyDeterministicSuccess(t *t
 				Content json.RawMessage `json:"content"`
 			} `json:"messages"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != "reviewer" {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != "vision" {
 			t.Error("semantic check did not use independent reviewer", err)
 		}
 		var parts []struct {
@@ -101,7 +109,7 @@ func TestAgentCheckUsesReviewerEvidenceAndCannotCertifyDeterministicSuccess(t *t
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, decision)
 	}))
 	defer server.Close()
-	configureAgentModel(t, o, "reviewer", server.URL)
+	configureAgentModel(t, o, "vision", server.URL)
 	check, err := o.agentCheck(context.Background(), "w", workspace, attempt, map[string]any{"obligationId": "summary", "expectation": "fixture summary is visible"})
 	if err != nil || check.Status != "pass" || check.Method != "model_review" || len(check.EvidenceRefs) == 0 {
 		t.Fatal(check, err)
@@ -129,9 +137,9 @@ func TestWatchDeadlineCancelsInferenceAndRetainsExplicitIncompleteResult(t *test
 		}
 	}))
 	defer server.Close()
-	configureAgentModel(t, o, "planner", server.URL)
+	configureAgentModel(t, o, "generate", server.URL)
 	start := time.Now()
-	result, err := o.agentWatch(context.Background(), "w", attempt, map[string]any{"instruction": "watch fixture", "schema": map[string]any{"type": "boolean"}, "durationMs": 2000, "intervalMs": 10000})
+	result, err := o.agentWatch(context.Background(), "w", attempt, map[string]any{"projection": "tree", "instruction": "watch fixture", "schema": map[string]any{"type": "boolean"}, "durationMs": 2000, "intervalMs": 10000})
 	if err != nil || time.Since(start) > 4*time.Second {
 		t.Fatal("watch exceeded its deadline", result, err)
 	}

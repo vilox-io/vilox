@@ -58,7 +58,7 @@ func TestNativeSessionTransportResolvesHardwareAndNeverReplaysAnInterruptedMutat
 		defer mu.Unlock()
 		switch r.URL.Path {
 		case "/v2/hello":
-			json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: "device_expected", Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: session, State: state}, Capabilities: map[string]contracts.Capability{}})
+			json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: "device_expected", Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: session, State: state}, Capabilities: map[string]contracts.Capability{}})
 		case "/v2/execute":
 			var c contracts.NativeCommand
 			if e := json.NewDecoder(r.Body).Decode(&c); e != nil {
@@ -92,7 +92,7 @@ func TestNativeSessionTransportResolvesHardwareAndNeverReplaysAnInterruptedMutat
 				}
 				session = "session-replacement"
 				state = "idle"
-				json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: "device_expected", Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: session, State: state}, Capabilities: map[string]contracts.Capability{}})
+				json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: "device_expected", Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: session, State: state}, Capabilities: map[string]contracts.Capability{}})
 			}
 		default:
 			t.Error("unexpected route", r.URL.Path)
@@ -120,7 +120,7 @@ func TestNativeSessionTransportResolvesHardwareAndNeverReplaysAnInterruptedMutat
 	if e = p.ProbeControl(ctx, d); e != nil {
 		t.Fatal(e)
 	}
-	_, e = p.Execute(ctx, d, contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, RequestID: "request", SessionID: d.SessionID, Sequence: "1", Operation: "terminate", Params: map[string]any{"app": "dev.vilox.demo"}})
+	_, e = p.Execute(ctx, d, contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: "request", SessionID: d.SessionID, Sequence: "1", Operation: "terminate", Params: map[string]any{"app": "dev.vilox.demo"}})
 	if e == nil {
 		t.Fatal("missing mutation response became a completion")
 	}

@@ -28,6 +28,7 @@ class NativeRuntimeTest {
     private lateinit var runtime: NativeRuntime
     private lateinit var validator: SchemaValidator
     private fun request(session: String) = JSONObject().put("sessionId", session)
+    private fun observeRequest(session: String) = request(session).put("projection", "combined")
     private fun hello() = runtime.request("/v2/hello", JSONObject().put("deviceId", "device"))
     private fun session() = hello().getJSONObject("session").getString("sessionId")
     private fun command(id: String, session: String, sequence: String = "1") = JSONObject()
@@ -66,7 +67,7 @@ class NativeRuntimeTest {
     @Test fun changingCaptureIsResampleableAndReleasesItsReadSlot() {
         Automation.changingRoot = true
         val id = session()
-        val failure = assertThrows(NativeReadFailure::class.java) { runtime.request("/v2/observe", request(id)) }
+        val failure = assertThrows(NativeReadFailure::class.java) { runtime.request("/v2/observe", observeRequest(id)) }
         assertEquals("NATIVE_OBSERVATION_CAPTURE_CHANGED", failure.code)
         assertEquals("idle", runtime.request("/v2/session/status", request(id)).getString("state"))
         Automation.changingRoot = false
@@ -169,7 +170,7 @@ class NativeRuntimeTest {
             try {
                 java.net.Socket("127.0.0.1", server.localPort).use { client ->
                     client.soTimeout = 5000
-                    val bytes = request(sessionId).toString().toByteArray()
+                    val bytes = observeRequest(sessionId).toString().toByteArray()
                     client.getOutputStream().apply {
                         write("POST /v2/observe HTTP/1.1\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                         write(bytes); flush()

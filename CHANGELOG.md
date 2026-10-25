@@ -1,4 +1,18 @@
+## 1.1.1 (2026-10-24)
+
+- Retire CLI extension child processes through the same owned process-group lifecycle as author workers.
+- Select and lease plugin versions atomically with installation/removal.
+- Keep the existing execution protocol; native release build number is 4.
+
 # 0.0.2
+
+## 0.1.0 (2026-10-24)
+
+- Separate Vilox Dev source/knowledge workflows from Vilox Test execution.
+- Add shared CLI extension management and the Vilox Studio testing plugin center.
+- Ship separate private Bilibili platform and testing-asset extensions.
+- Restore the desktop/web display name Vilox Studio. Product version 0.1.0 uses native build 3; protocol versions change only when their contracts change.
+
 
 - Unified CLI, Engine runtime, Studio, MCP, Worker and native Mobile/Demo release versions; native build number 2.
 

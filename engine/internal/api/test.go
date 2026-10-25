@@ -12,6 +12,16 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "case.qualify":
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		sessions, err := s.selectedNetworkSessions(ctx, p, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.QualifyDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions)
 	case "case.tryDraft":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
@@ -69,20 +79,13 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"), expected)
 	case "verification.submit":
-		var sourceRefs, knowledgeRoots []string
-		if value, exists := x["sourceRefs"]; exists {
+		var documentRefs []string
+		if value, exists := x["documentRefs"]; exists {
 			decoded, err := decodeParams[[]string](value)
 			if err != nil {
 				return nil, err
 			}
-			sourceRefs = decoded
-		}
-		if value, exists := x["knowledgeRoots"]; exists {
-			decoded, err := decodeParams[[]string](value)
-			if err != nil {
-				return nil, err
-			}
-			knowledgeRoots = decoded
+			documentRefs = decoded
 		}
 		var base *contracts.CaseDraftBase
 		if value, exists := x["baseCase"]; exists {
@@ -100,7 +103,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
-		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), object(x, "budget"), str(x, "userPath"), object(x, "mock"), sourceRefs, knowledgeRoots, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model)
+		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), str(x, "userPath"), object(x, "mock"), documentRefs, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model)
 	case "verification.status":
 		return s.Orchestrator.VerificationStatus(ctx, ws, str(x, "verificationId"))
 	case "verification.report":
@@ -133,8 +136,16 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return s.Orchestrator.Cancel(ctx, ws, str(x, "runId"))
 	case "attempt.op":
 		return s.Orchestrator.Op(ctx, p, ws, str(x, "attemptId"), str(x, "operation"), object(x, "params"))
+	case "goal.get":
+		return s.Orchestrator.Goal(ctx, ws, str(x, "attemptId"), str(x, "operationId"))
+	case "goal.decide":
+		answers, err := decodeParams[[]contracts.GoalAnswer](x["answers"])
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Orchestrator.DecideGoal(ctx, ws, str(x, "attemptId"), str(x, "operationId"), str(x, "decisionId"), answers)
 	case "model.get":
-		return s.Model.Configuration(ctx, ws, str(x, "role"))
+		return s.Model.Configuration(ctx, ws)
 	case "model.configure":
 		return s.Model.Configure(ctx, ws, x)
 	case "explore.start":
@@ -142,7 +153,11 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
-		return s.Orchestrator.Explore(ctx, ws, stringsParam(x, "deviceIds"), str(x, "goal"), object(x, "budget"), networkSessions, s.Model)
+		goal, err := decodeParams[contracts.GoalSpec](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.Explore(ctx, ws, stringsParam(x, "deviceIds"), goal, networkSessions)
 	case "model.review":
 		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), s.Model)
 	default:

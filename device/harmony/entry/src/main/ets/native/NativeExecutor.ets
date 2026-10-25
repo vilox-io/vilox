@@ -17,7 +17,7 @@ interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; visualGuard?: VisualGuardValue; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; }
-export interface Capture { treeStructure: string; treeComplete: boolean; tree: Array<UINode>; screenshot: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
+export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
 interface TextInputState { component: NativeComponentHandle; text: string; bounds: Array<number>; }
 interface OperationCompletion { status: string; code: string; }
@@ -115,7 +115,7 @@ export class NativeExecutor {
     this.pendingCandidate = candidate;
     return candidate;
   }
-  async observe(current?: () => void): Promise<Capture> {
+  async observe(projection: string, current?: () => void): Promise<Capture> {
     if (current) { current(); }
     const driver = current === undefined ? this.driver : this.driver.forObservation(current);
     let stage: CaptureStage = CaptureStage.Window;
@@ -136,16 +136,16 @@ export class NativeExecutor {
     if (!Number.isInteger(size.x) || !Number.isInteger(size.y) || size.x < 1 || size.y < 1) { throw new Error('display geometry unavailable'); }
     const sequence = String(this.seq + 1);
     stage = CaptureStage.Layout;
-    const layout = await this.layout(app, sequence, size.x, size.y, driver);
+    const layout: LayoutCapture = projection === 'pixels' ? { tree: [], nodes: [], identities: [], accessibilityCounts: {} } : await this.layout(app, sequence, size.x, size.y, driver);
     if (current) { current(); }
     stage = CaptureStage.Screenshot;
-    const png = await this.screenshot(driver);
+    const png = projection === 'tree' ? new ArrayBuffer(0) : await this.screenshot(driver);
     if (current) { current(); }
     stage = CaptureStage.FinalRead;
-    const finalLayout = await this.layout(app, sequence, size.x, size.y, driver);
+    const finalLayout = projection === 'combined' ? await this.layout(app, sequence, size.x, size.y, driver) : undefined;
     if (current) { current(); }
     stage = CaptureStage.Screenshot;
-    const screenshot = new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
+    const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
     stage = CaptureStage.FinalRead;
     const after = await driver.findWindow({ focused: true });
     if (current) { current(); }
@@ -156,13 +156,15 @@ export class NativeExecutor {
     if (current) { current(); }
     // Serialize the tree once. Serializing both its flat index and recursive
     // children would expand every descendant again for each ancestor.
-    if (JSON.stringify(layout.tree) !== JSON.stringify(finalLayout.tree) || JSON.stringify(layout.identities) !== JSON.stringify(finalLayout.identities)) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged); }
+    if (finalLayout !== undefined && (JSON.stringify(layout.tree) !== JSON.stringify(finalLayout.tree) || JSON.stringify(layout.identities) !== JSON.stringify(finalLayout.identities))) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged); }
     const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
-    const capture: NativeCaptureEvidence = { method: 'harmony-uitest-bookends-v1', source: { sessionId: this.session.id }, peerTree: finalLayout.tree };
+    const capture: NativeCaptureEvidence = { method: projection === 'tree' ? 'tree-only-v1' : projection === 'pixels' ? 'pixels-only-v1' : 'harmony-uitest-bookends-v1', source: { sessionId: this.session.id } };
+    if (finalLayout !== undefined) { capture.peerTree = finalLayout.tree; }
     pending = {
       frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: png },
-      capture: { treeStructure: 'hierarchical', treeComplete: true, tree: layout.tree, screenshot: screenshot, appContext: app, viewport: viewport, captureSeq: sequence, sessionId: sessionId, capture: capture }
+      capture: { projection: projection, screenshot: screenshot, appContext: app, viewport: viewport, captureSeq: sequence, sessionId: sessionId, capture: capture }
     };
+    if (projection !== 'pixels') { pending.capture.treeStructure = 'hierarchical'; pending.capture.treeComplete = true; pending.capture.tree = layout.tree; }
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
       failure = error instanceof NativeObservationFailure ? error : new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);

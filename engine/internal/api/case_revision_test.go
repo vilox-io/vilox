@@ -90,7 +90,7 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 	if err = os.Mkdir(filepath.Join(workspace.Root, "knowledge"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for path, text := range map[string]string{"feature.ts": "original code", "knowledge/requirement.md": "original requirement"} {
+	for path, text := range map[string]string{"feature.md": "original code", "knowledge/requirement.md": "original requirement"} {
 		if err = os.WriteFile(filepath.Join(workspace.Root, path), []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -104,10 +104,10 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 	}))
 	defer server.Close()
 	s.Model = model.New(s.Store, s.Evidence)
-	if _, err = s.Model.Configure(ctx, "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL, "model": "protocol-fixture", "budget": map[string]any{"maxSteps": 5, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}}); err != nil {
+	if _, err = s.Model.Configure(ctx, "w", map[string]any{"expectedRevision": 0, "connections": []model.Config{{WorkspaceID: "w", ConnectionID: "generation", Provider: "local", Protocol: "chat-completions", Endpoint: server.URL, Model: "protocol-fixture", APIKey: ""}}, "bindings": map[string]string{"generate": "generation"}}); err != nil {
 		t.Fatal(err)
 	}
-	params := map[string]any{"goal": "Create search requirement", "execute": false, "sourceRefs": []string{"feature.ts"}, "knowledgeRoots": []string{"knowledge"}}
+	params := map[string]any{"goal": "Create search requirement", "execute": false, "documentRefs": []string{"feature.md", "knowledge/requirement.md"}}
 	_, created := revisionRequest(t, s, token, "verification.submit", params)
 	if created.Error.Code != "" {
 		t.Fatal(created.Error)
@@ -116,7 +116,7 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 	if err = contracts.Validate("CaseDraft", first); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(workspace.Root, "feature.ts"), []byte("updated code"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(workspace.Root, "feature.md"), []byte("updated code"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(workspace.Root, "knowledge/new.md"), []byte("new explicit root document"), 0600); err != nil {
@@ -130,18 +130,18 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 	if second["caseId"] != first["caseId"] || second["revision"] != float64(2) {
 		t.Fatal(second)
 	}
-	jsonEqual(t, second["sourceRefs"], []string{"feature.ts"})
-	jsonEqual(t, second["knowledgeRoots"], []string{"knowledge"})
-	if !strings.Contains(prompts[1], "updated code") || !strings.Contains(prompts[1], "new explicit root document") {
+	jsonEqual(t, second["documentRefs"], []string{"feature.md", "knowledge/requirement.md"})
+
+	if !strings.Contains(prompts[1], "updated code") || strings.Contains(prompts[1], "new explicit root document") {
 		t.Fatal("omitted context silently dropped original declarations")
 	}
-	_, cleared := revisionRequest(t, s, token, "verification.submit", map[string]any{"goal": "Use default context", "execute": false, "baseCase": map[string]any{"caseId": second["caseId"], "revision": second["revision"]}, "sourceRefs": []string{}, "knowledgeRoots": []string{}})
+	_, cleared := revisionRequest(t, s, token, "verification.submit", map[string]any{"goal": "Use default context", "execute": false, "baseCase": map[string]any{"caseId": second["caseId"], "revision": second["revision"]}, "documentRefs": []string{}})
 	if cleared.Error.Code != "" {
 		t.Fatal(cleared.Error)
 	}
 	third := cleared.Result.(map[string]any)["draft"].(map[string]any)
-	jsonEqual(t, third["sourceRefs"], []string{})
-	jsonEqual(t, third["knowledgeRoots"], []string{})
+	jsonEqual(t, third["documentRefs"], []string{})
+
 	var refs []any
 	refs, _ = third["contextRefs"].([]any)
 	if len(refs) != 0 {

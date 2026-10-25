@@ -29,6 +29,7 @@ type flowCapture struct {
 	request, outgoing                                *http.Request
 	response                                         *http.Response
 	requestBody, responseBody                        *capture
+	matchedRequest                                   *rewriteInput
 	websocket                                        *websocketCapture
 	websocketComplete                                bool
 	scope                                            *rewriteScope
@@ -132,6 +133,7 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 			// A commit receipt can be lost after the durable allocation. A later
 			// capture failure must not overwrite that original decision with nil.
 			view.MockState, record.flow.MockState = current.MockState, current.MockState
+			view.RuleID, record.flow.RuleID = current.RuleID, current.RuleID
 		}
 		view.Truncated = view.Truncated || current.Truncated
 		if current.Truncated && view.Error == "" {
@@ -460,16 +462,6 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	r.Header.Del("X-VILOX-Attempt")
 	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
 	flow.RuleRevision = binding.Info.RuleRevision
-	rule := selectRule(binding.Rules, r)
-	var compiled *compiledRule
-	if rule != nil {
-		compiled = binding.plan.compiled[rule.ID]
-		// Stateful allocation needs the selected rule in the original durable
-		// Flow. Stateless capture keeps its existing stage publication timing.
-		if compiled.state != nil {
-			flow.RuleID, flow.SourceLevel = rule.ID, "L4"
-		}
-	}
 	flow.Grpc = grpcMediaType(flow.RequestContentType)
 	if r.TLS != nil || r.URL.Scheme == "https" {
 		flow.SourceLevel = "L3"
@@ -480,8 +472,41 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	capture := &flowCapture{n: n, l: l, binding: binding, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
 	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
 	defer capture.persist(w)
+	// The handler owns this publisher before any body matcher or transport reads.
+	ensureStream := func() *streamCapture {
+		if capture.stream == nil {
+			capture.stream = newStreamCapture(capture)
+		}
+		return capture.stream
+	}
+	bodyMatched := binding.plan.needsRequestBody(r)
+	var rule *Rule
+	if bodyMatched {
+		if err := capture.start(nil); err != nil {
+			capture.publicationFailed(err)
+			capture.flow.Incomplete = true
+			capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox capture ownership could not be persisted")
+			return
+		}
+		if r.ContentLength < 0 || flow.Grpc {
+			capture.requestBody.live = ensureStream().body("request")
+		}
+		rule, err = capture.matchRequest(ctx, binding.plan, w, r)
+		if err != nil {
+			capture.flow.Incomplete = true
+			capture.fail(w, 503, "request_match_unavailable", err.Error())
+			return
+		}
+	} else {
+		rule = selectRule(binding.Rules, r)
+	}
+	var compiled *compiledRule
+	if rule != nil {
+		compiled = binding.plan.compiled[rule.ID]
+	}
 	var allocation *store.MockAllocation
 	if compiled != nil && compiled.state != nil {
+		capture.flow.RuleID = rule.ID
 		var pin contracts.NetworkMockStatePin
 		for _, candidate := range binding.Info.MockStates {
 			if candidate.RuleID == rule.ID {
@@ -491,11 +516,27 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 		allocation = &store.MockAllocation{Workspace: l.workspaceID, FlowID: flow.FlowID, BindingID: binding.Info.BindingID, RuleRevision: binding.Info.RuleRevision, Pin: pin, Counts: compiled.state.counts, Exhaustion: compiled.state.exhaustion}
 	}
-	if err := capture.start(allocation); err != nil {
-		capture.publicationFailed(err)
-		capture.flow.Incomplete = true
-		capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox capture ownership could not be persisted")
-		return
+	if !bodyMatched {
+		if err := capture.start(allocation); err != nil {
+			capture.publicationFailed(err)
+			capture.flow.Incomplete = true
+			capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox capture ownership could not be persisted")
+			return
+		}
+	} else if allocation != nil {
+		capture.commitGate.Lock()
+		decision, err := n.DB.AssignNetworkFlowState(ctx, *allocation)
+		if err == nil {
+			capture.flow.MockState = &decision
+		}
+		capture.commitGate.Unlock()
+		if err != nil {
+			capture.publicationFailed(err)
+			capture.flow.Incomplete = true
+			capture.flow.RuleID = ""
+			capture.fail(w, 503, "mock_selection_unavailable", "Vilox Mock selection could not be persisted")
+			return
+		}
 	}
 	stateExhausted := false
 	if compiled != nil && compiled.state != nil {
@@ -514,16 +555,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			rule, compiled = &response, state.compiled[decision.ResponseIndex]
 		}
 	}
-	// Only this handler creates the publisher, before starting a live reader
-	// or websocket pump. Producer callbacks retain that exact pointer and never
-	// create one after persist has closed it.
-	ensureStream := func() *streamCapture {
-		if capture.stream == nil {
-			capture.stream = newStreamCapture(capture)
-		}
-		return capture.stream
-	}
-	if r.ContentLength < 0 || flow.Grpc {
+	if !bodyMatched && (r.ContentLength < 0 || flow.Grpc) {
 		capture.requestBody.live = ensureStream().body("request")
 	}
 	// A proxy must be able to return an upstream early response while an HTTP/1
@@ -673,7 +705,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		if r.ContentLength == 0 && len(r.Trailer) == 0 && len(r.TransferEncoding) == 0 {
 			outgoing.Body = http.NoBody
 		} else {
-			outgoing.Body = io.NopCloser(capture.requestBody)
+			outgoing.Body = io.NopCloser(capture.originalRequest())
 		}
 	}
 	outgoing.GetBody = nil
@@ -683,7 +715,11 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
 			err = errors.New("JSON_CONTENT_TYPE_REQUIRED")
 		} else {
-			input, err = capture.scope.read(ctx, capture.requestBody)
+			if capture.matchedRequest != nil {
+				input = capture.matchedRequest
+			} else {
+				input, err = capture.scope.read(ctx, capture.requestBody)
+			}
 			if err == nil {
 				data, err = capture.scope.patch(ctx, *rule, binding.plan.compiled[rule.ID], input.buffer.Bytes(), r.Header.Get("Content-Encoding"), r.Header.Get("Grpc-Encoding"))
 			}

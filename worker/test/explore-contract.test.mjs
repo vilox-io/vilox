@@ -13,10 +13,10 @@ import Ajv2020 from "ajv/dist/2020.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bundled = await build({ entryPoints: [join(root, "src/planning.ts")], bundle: true, write: false, platform: "node", format: "esm" });
 const { explore } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`);
-const schema = JSON.parse(await readFile(join(root, "../contracts/schema.json"), "utf8"));
+const schema = JSON.parse(await readFile(join(root, "../contracts/generated/schema.json"), "utf8"));
 const ajv = new Ajv2020({ strict: false });
 ajv.addSchema(schema);
-const valid = ajv.compile(schema["x-methods"]["explore.start"].params);
+const valid = ajv.compile({ ...schema["x-methods"]["explore.start"].params, $defs: schema.$defs });
 
 test("explore sends exactly the canonical explicit-device request over its Engine port", async () => {
   const folder = await mkdtemp(join(tmpdir(), "vilox-explore-"));
@@ -39,7 +39,7 @@ test("explore sends exactly the canonical explicit-device request over its Engin
   const { createEnginePort } = await import(`data:text/javascript;base64,${Buffer.from(engineBundle.outputFiles[0].text).toString("base64")}`);
   try {
     const port = createEnginePort({ socket, token: "isolated-host", workspaceId: "workspace" });
-    const request = { goal: "Find search", deviceIds: ["android", "ios"], budget: { maxSteps: 3 } };
+    const request = { goal: "Find search", deviceIds: ["android", "ios"] };
     assert.deepEqual(await explore(request, port), { runId: "exploration" });
     assert.deepEqual(calls.map(call => call.method), ["studio.status", "explore.start"]);
     assert.deepEqual(calls[1].params, request);
@@ -57,7 +57,7 @@ test("explore rejects missing devices and planning-only context before dispatch"
   const port = { startExploration: async () => { calls++; } };
   for (const deviceIds of [undefined, [], [""], ["a", "a"], [4]])
     await assert.rejects(explore({ goal: "Explore", deviceIds }, port), /EXPLORE_DEVICES_REQUIRED/);
-  for (const key of ["expected", "userPath", "mock", "sourceRefs", "knowledgeRoots"])
+  for (const key of ["expected", "userPath", "mock", "documentRefs", "knowledgeRoots", "budget"])
     await assert.rejects(explore({ goal: "Explore", deviceIds: ["a"], [key]: {} }, port), /EXPLORE_REQUEST_INVALID/);
   assert.equal(calls, 0);
 });
@@ -73,7 +73,7 @@ void explore({ goal: 'Find search' }, port);
 // @ts-expect-error a selected device tuple cannot be empty
 void explore({ goal: 'Find search', deviceIds: [] }, port);
 // @ts-expect-error planner context is not an exploration request
-void explore({ goal: 'Find search', deviceIds: ['device'], sourceRefs: ['src/search.ts'] }, port);
+void explore({ goal: 'Find search', deviceIds: ['device'], documentRefs: ['src/search.ts'] }, port);
 `;
   const options = { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
     strict: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, noEmit: true };

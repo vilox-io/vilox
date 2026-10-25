@@ -31,7 +31,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                    json.dumps({'harmony': {'sourceHash': 'a' * 64}}).encode())
         self.write('contracts/generated/manifest.json', json.dumps({'schemaHash': 'b' * 64}).encode())
         self.write('device/harmony/uitest/uitest_bridge.cpp', b'controlled bridge input')
-        self.write('contracts/generated/schema.json', b'{"protocolVersion":"2.0.0"}')
+        self.write('contracts/generated/native-schema.json', b'{"protocolVersion":"2.0.0"}')
 
     def write(self, name, data):
         path = self.root / name
@@ -174,7 +174,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                 artifact.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(artifact, 'w') as archive:
                     archive.writestr('ets/modules.abc', b'compiled bytecode')
-                    archive.writestr('resources/rawfile/schema.json', b'stale contract' if stale_abc else (self.root / 'contracts/generated/schema.json').read_bytes())
+                    archive.writestr('resources/rawfile/schema.json', b'stale contract' if stale_abc else (self.root / 'contracts/generated/native-schema.json').read_bytes())
                     for abi in ['arm64', 'x86_64']:
                         data = self.bridge_bytes(abi)
                         if stale_bridge == abi:

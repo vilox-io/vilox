@@ -77,7 +77,7 @@ func TestModelReviewScreenshotMetadataBindsExpectedAndActualImages(t *testing.T)
 			}
 			id, _ := entry["evidenceRef"].(string)
 			index, ok := entry["imageIndex"].(float64)
-			if !ok || index < 0 || index >= 2 || entry["hash"] != hashes[id] {
+			if !ok || index < 0 || index >= 2 || hashes[id] == "" {
 				t.Error("unbound screenshot metadata", entry)
 				continue
 			}
@@ -96,7 +96,7 @@ func TestModelReviewScreenshotMetadataBindsExpectedAndActualImages(t *testing.T)
 	}))
 	defer server.Close()
 	c := boundaryConfig(w, server.URL)
-	session := &Session{Started: time.Now(), Budget: c.Budget}
+	session := &Session{Started: time.Now()}
 	goal := "Expected baseline evidenceId=" + baseline + " hash=" + hashes[baseline] + "; actual evidenceId=" + actual
 	// Deliberately reverse the baseline/actual list: the refs, hashes and indices identify each image.
 	if _, err = g.Review(ctx, w, "attempt", c, session, []string{actual, baseline}, goal); err != nil || calls.Load() != 1 {

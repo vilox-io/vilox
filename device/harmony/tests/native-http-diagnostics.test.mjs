@@ -16,6 +16,7 @@ function transport(){
   const text=JSON.stringify(body);return Buffer.from(`POST ${route} HTTP/1.1\r\nContent-Length: ${Buffer.byteLength(text)}\r\n${close?'Connection: close\r\n':''}${header}\r\n${text}`);
  }
  async function request(route,body,{fragment=false,header=''}={}){
+  if(route==='/v2/observe')body={projection:'combined',...body};
   const c=connection(),wire=frame(route,body,{header});
   if(fragment){for(const part of [wire.subarray(0,3),wire.subarray(3,17),wire.subarray(17,wire.length-1),wire.subarray(wire.length-1)])c.write(part);}else c.write(wire);
   await c.closed.promise;return{...c,body:c.sends.length?JSON.parse(c.sends[0].split('\r\n\r\n')[1]):null};

@@ -248,7 +248,7 @@ elif c=='cat':
   pid=a[0].split('/')[2];sys.stdout.write(pid+' (sh) S '+' '.join(['1']*18+['12345','0'])+'\n')
  else:sys.stdout.buffer.write(open(a[0],'rb').read())
 elif c=='wc':print(len(sys.stdin.buffer.read()))
-elif c=='date':print(int(time.time()))
+elif c=='date':print(open(os.path.join(os.path.dirname(__file__),'clock')).read().strip())
 elif c=='sleep':time.sleep(0.03)
 elif c=='od':print(' '.join('%02x'%v for v in open(a[-1],'rb').read()))
 else:sys.exit('unsupported '+c)
@@ -256,6 +256,20 @@ else:sys.exit('unsupported '+c)
 	for _, scenario := range []string{"dispatch", "retire_late_dispatch", "claim_only", "bootstrap_retire", "race", "skip_before_reservation", "deadline_no_reservation", "skip_reserve_race"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
+			// Shell protocol deadlines use a controlled device clock. Host load
+			// and Python shim startup must not decide which phase gate wins.
+			const deviceNow int64 = 1800000000
+			clockPath := filepath.Join(dir, "clock")
+			setClock := func(now int64) {
+				t.Helper()
+				if err := os.WriteFile(clockPath+".next", []byte(strconv.FormatInt(now, 10)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(clockPath+".next", clockPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setClock(deviceNow)
 			tool := filepath.Join(dir, "toybox")
 			shim = strings.Replace(shim, "#!/usr/bin/env python3", "#!"+python, 1)
 			if err := os.WriteFile(tool, []byte(shim), 0700); err != nil {
@@ -275,11 +289,8 @@ else:sys.exit('unsupported '+c)
 			os.WriteFile(scriptPath, []byte(script), 0600)
 			artifact := []byte("frozen artifact")
 			os.WriteFile(filepath.Join(root, "artifact.hap"), artifact, 0600)
-			deadlineBudget := 7 * time.Second
-			if scenario == "deadline_no_reservation" {
-				deadlineBudget = 4 * time.Second
-			}
-			job := fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%d\ninstall\nexample.app\n%d\n%s\n", nonce, strings.Repeat("b", 64), sourceHash(artifact), len(artifact), time.Now().Add(deadlineBudget).Unix(), sourceHash([]byte(script)))
+			deadline := deviceNow + 7
+			job := fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%d\ninstall\nexample.app\n%d\n%s\n", nonce, strings.Repeat("b", 64), sourceHash(artifact), len(artifact), deadline, sourceHash([]byte(script)))
 			os.WriteFile(filepath.Join(root, "job"), []byte(job), 0600)
 			os.WriteFile(filepath.Join(dir, "bm"), []byte("#!/bin/sh\nprintf 'effect\\n' >> \"$EFFECT_LOG\"\nprintf 'install bundle successfully.\\n'\n"), 0700)
 			command := func(mode string, args ...string) *exec.Cmd {
@@ -299,12 +310,10 @@ else:sys.exit('unsupported '+c)
 			if err := worker.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() {
-				if worker.ProcessState == nil {
-					worker.Process.Kill()
-					worker.Wait()
-				}
-			}()
+			workerStopped := make(chan struct{})
+			var workerError error
+			go func() { workerError = worker.Wait(); close(workerStopped) }()
+			defer func() { _ = worker.Process.Kill(); <-workerStopped }()
 			readyPath := filepath.Join(root, "ready")
 			limit := time.Now().Add(3 * time.Second)
 			var ready []byte
@@ -363,6 +372,15 @@ else:sys.exit('unsupported '+c)
 							captureDone <- nil
 							return
 						case "deadline_no_reservation":
+							// The intent is durable before the clock crosses the deadline.
+							if err := os.WriteFile(clockPath+".next", []byte(strconv.FormatInt(deadline+1, 10)), 0600); err != nil {
+								captureDone <- err
+								return
+							}
+							if err := os.Rename(clockPath+".next", clockPath); err != nil {
+								captureDone <- err
+								return
+							}
 							for {
 								if _, e := os.Stat(filepath.Join(root, "phase0.not-dispatched")); e == nil {
 									captureDone <- nil
@@ -487,6 +505,7 @@ else:sys.exit('unsupported '+c)
 				if claim("dispatch") == nil {
 					t.Fatal("claim takeover accepted")
 				}
+				setClock(deadline + 1)
 			case "race":
 				results := make(chan error, 2)
 				go func() { results <- claim("dispatch") }()
@@ -496,12 +515,10 @@ else:sys.exit('unsupported '+c)
 					t.Fatal("not exactly one winning claim", first, second)
 				}
 			}
-			done := make(chan error, 1)
-			go func() { done <- worker.Wait() }()
 			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("worker: %v %s", err, workerLog.String())
+			case <-workerStopped:
+				if workerError != nil {
+					t.Fatalf("worker: %v %s", workerError, workerLog.String())
 				}
 			case <-time.After(12 * time.Second):
 				t.Fatal("worker did not exit")

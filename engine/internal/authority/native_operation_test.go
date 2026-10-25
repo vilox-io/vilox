@@ -40,9 +40,9 @@ func (p *compoundProvider) ObserveCandidate(ctx context.Context, d contracts.Dev
 	}
 	return candidate, err
 }
-func (p *compoundProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *compoundProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
 	call := int(p.full.Add(1))
-	observation, err := p.Provider.Observe(ctx, d)
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	if err != nil {
 		return observation, err
 	}
@@ -54,7 +54,9 @@ func (p *compoundProvider) Observe(ctx context.Context, d contracts.Device) (pro
 	if err = contracts.DecodeJSON(observation.Capture, &bookends); err != nil {
 		return observation, err
 	}
-	bookends.PeerTree = observation.Tree
+	if projection == contracts.ObserveCombined {
+		bookends.PeerTree = observation.Tree
+	}
 	observation.Capture, err = json.Marshal(bookends)
 	return observation, err
 }
@@ -104,12 +106,15 @@ func TestNativeActionOwnsCandidateWaitAndCapturesOnce(t *testing.T) {
 	ctx := context.Background()
 	outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("click"))
 	requireNativeOutcome(t, outcome, err, "succeeded")
-	if p.candidates.Load() != 2 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(outcome.ObservationRefs) != 1 || len(outcome.EvidenceRefs) != 2 || len(outcome.InputRefs) != 1 {
+	if p.candidates.Load() != 2 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(outcome.ObservationRefs) != 1 || len(outcome.EvidenceRefs) != 1 || len(outcome.InputRefs) != 1 {
 		t.Fatal("candidate reads became evidence or extra inputs", p.candidates.Load(), p.full.Load(), outcome, p.inputs())
 	}
 	var observation contracts.Observation
 	if _, err := a.Store.Get(ctx, "observation", outcome.ObservationID, &observation); err != nil {
 		t.Fatal(err)
+	}
+	if observation.Projection != contracts.ObserveTree || observation.ScreenshotRef != "" {
+		t.Fatal("semantic action requested pixels", observation)
 	}
 	command := p.inputs()[0]
 	if command.Observation.CaptureSeq != observation.CaptureSeq || command.RequestID != outcome.InputRefs[0] {
@@ -382,7 +387,7 @@ func TestNativeForeignInputGenerationCannotBeAdopted(t *testing.T) {
 	a, p, h := compoundFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	observation, err := a.Observe(ctx, "w", h.HoldID)
+	observation, err := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,14 +465,35 @@ func TestNativeJournalRetainsActualObservationOnFailure(t *testing.T) {
 	p.capture = func(_ int, c *providers.RawObservation) { c.AppContext = "outside.app" }
 	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("failed-frame"))
 	requireNativeOutcome(t, result, err, "failed")
-	if len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 2 || len(result.InputRefs) != 0 {
+	if len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 1 || len(result.InputRefs) != 0 {
 		t.Fatal("failed actual frame discarded", result)
 	}
 	var journal contracts.NativeOperationJournal
-	if _, err = a.Store.Get(context.Background(), "native_operation", result.OperationID, &journal); err != nil || len(journal.Outcome.EvidenceRefs) != 2 || journal.FinishedAt == "" {
+	if _, err = a.Store.Get(context.Background(), "native_operation", result.OperationID, &journal); err != nil || len(journal.Outcome.EvidenceRefs) != 1 || journal.FinishedAt == "" {
 		t.Fatal(journal, err)
 	}
 	if err = contracts.Validate("NativeOperationJournal", journal); err != nil {
 		t.Fatal("journal does not satisfy typed contract", err)
+	}
+}
+
+func TestSemanticContainerScrollUsesCurrentClippedIntegerGeometry(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	mutate := func(nodes []contracts.UINode) {
+		nodes[0].Bounds = []int64{21, 41, 300, 142}
+		nodes[0].Scrollable = boolRef(true)
+	}
+	p.candidate = func(_ context.Context, _ int, c *contracts.NativeCandidate) error { mutate(c.Tree); return nil }
+	p.capture = func(_ int, c *providers.RawObservation) { mutate(c.Tree) }
+	outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "scroll-once", Action: "scroll", Selector: map[string]any{"id": "login"}, Direction: "up", TimeoutMs: 2000})
+	requireNativeOutcome(t, outcome, err, "succeeded")
+	commands := p.inputs()
+	if len(commands) != 1 || commands[0].Operation != "swipe" {
+		t.Fatal(commands)
+	}
+	from, fromOK := commands[0].Params["from"].([]int64)
+	to, toOK := commands[0].Params["to"].([]int64)
+	if !fromOK || !toOK || from[0] != 160 || from[1] != 122 || to[1] != 61 {
+		t.Fatal("odd-size geometry produced fractional or external points", commands[0].Params)
 	}
 }

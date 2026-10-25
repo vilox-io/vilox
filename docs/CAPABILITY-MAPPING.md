@@ -9,7 +9,6 @@
 | 内置测试 API `test` / Flow / data / fixture | 内置测试作者 API（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 随共同底座提供的作者工具链；复用 Go 领域 API，基础操作不依赖 Test |
 | 作者 Locator / auto-wait / expect | Go Device actionability + 作者 Locator 门面 | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 当前等待分布在 TS/Go；目标统一迁至 Go Device，作者客户端不再另有等待 owner；输入仍以 inputId 单次准入 |
 | 原生复合定位、属性和正则 | Engine canonical Selector + 作者 Selector AST | `engine/internal/selector/parse.go`, `engine/internal/selector/resolve.go`, `worker/src/selector.ts` | Go RE2 是唯一匹配器；JS 不解释原生查询；未知事实不变成未找到 |
-| OCR / Screen 文本定位 | Engine 本地 Apple Vision + 作者 Screen 门面 | `engine/internal/screentext/`, `engine/internal/orchestrator/screentext.go`, `worker/src/screen.ts` | 只读取实际 masked 截图；同帧条件、图像哈希、行框与证据绑定；非 macOS 明确不可用 |
 | 跨页结构数据采集 | 作者 collect，输入仍由 Engine 准入 | `worker/src/collect.ts`, `worker/src/index.ts` | 必须证明起止边界、稳定键及连续顺序重叠；限页、冲突或未知操作保留 partial，不能当全量 |
 | 作者 Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
 | 作者 report / evidence / verdict | Engine sealed report + Mac App 视图 | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
@@ -30,7 +29,7 @@
 
 | 来源 | 吸收机制 | 明确不吸收 | 落点 |
 |---|---|---|---|
-| DITING Planner/Worker/frontier | 有预算的 intent、探索图、人工介入、证据关系和复测链 | PostgreSQL、多租户、漏洞/资产模型、transcript 重放 | `explore.go`, `model`, `evidence`, `verification.submit` |
+| DITING Planner/Worker/frontier | 明确目标的 intent、探索图、人工介入、证据关系和复测链 | PostgreSQL、多租户、漏洞/资产模型、transcript 重放 | `explore.go`, `model`, `evidence`, `verification.submit` |
 | gradation_air | 以 canonical case family、platform variant、Mock/fixture/oracle 版本迁移，不把 2265 个函数名当新 case | 运行旧 Python harness、旧全局 rules_store、旧代理 | `docs/research/`, `fixtures/cases/search.vilox.ts`, `docs/requirements.json` |
 | proxypin-mcp-workbench | 一个工作台内管理流量、API 资产、场景和 MCP | 独立 Mock MCP、全局规则模式 | `desktop/src/features/Network.tsx`, `network.*` |
 | bmitmproxy / Hassan | Flow→Mock 短路径、匹配解释、请求/响应编辑 | 把 addon 生命周期当宿主 authority | `engine/internal/netplane`, Network inspector |
@@ -99,16 +98,10 @@ Engine 第一次准入解析出的 `nodeId`，重复 inputId 查询不重新解�
 平台没有提供的事实保留未知，例如 iOS 不伪造 `scrollable`。遮挡后的事实列入
 `unavailableFields`，不能把 `[masked]` 当原生值做否定匹配。
 
-OCR 是原截图的只读派生，识别完成不刷新捕获时间。发布前仍核对原控制权、设备
-generation 和输入状态；真实点击独立执行原有的新鲜度和输入校验。
-当前已有真实 Apple Vision、SQLite 和证据链的本地集成检查，尚不等于三端截图
-与 OCR 点击的当前候选验收。
-最新候选在本机 accurate/revision 3 的官方 API 独立探针仍失败，旧通过记录不能
-覆盖当前失败。Apple Vision 沿用旧实现，并非多后端横评结论；多项目实际路线、
-不同执行位置及选型限制见[界面感知复核](research/SCREEN-PERCEPTION-COMPARISON.md)。
+当前没有捆绑OCR模型：Apple Vision专用实现、合同和作者Screen入口已移除。agent.readText通过readText用途连接实际RapidOCR API或支持图像的VLM，返回原文、原图坐标和来源证据；VLM不伪造OCR置信度，不兼容旧screen.read。树/DOM、视觉定位、图像问答和固定图像比较各自保留。协议与合成样本检查不代替真实模型/设备准确率，见[界面感知设计](SCREEN-PERCEPTION-DESIGN.md)。
 
 独立视觉定位已映射到 `Agent.locate → VisualTarget.read/click/type`。直接定位或
-搜索／精确两阶段共享同一模型预算；证据层内部从已核实截图裁图并保留原图引用、
+搜索／精确两阶段复用配置的视觉模型连接；证据层内部从已核实截图裁图并保留原图引用、
 区域和尺寸变换。延迟操作把历史目标图与当前截图明确分开，重新定位后再核对
 归属、视口、输入状态及目标像素；三端执行器在实际触点前比较同区域像素。
 视觉输入要求唯一真实 editable 节点，Canvas 可以坐标点击，不能伪造编辑属性。

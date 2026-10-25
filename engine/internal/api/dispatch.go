@@ -12,6 +12,8 @@ import (
 func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
+	case "plugin":
+		return s.pluginOperation(ctx, r)
 	case "engine":
 		return s.runtimeOperation(ctx, r)
 	case "request", "auth", "studio":
@@ -20,7 +22,7 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.workspaceOperation(ctx, p, r)
 	case "device", "media", "manual", "input":
 		return s.deviceOperation(ctx, p, r)
-	case "case", "verification", "run", "attempt", "model", "explore":
+	case "case", "verification", "run", "attempt", "model", "explore", "goal":
 		return s.testOperation(ctx, p, r)
 	case "network":
 		return s.networkOperation(ctx, p, r)

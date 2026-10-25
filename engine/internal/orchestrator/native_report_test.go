@@ -75,8 +75,8 @@ func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Devi
 	return receipt, err
 }
 
-func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d)
+func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	if err != nil {
 		return observation, err
 	}

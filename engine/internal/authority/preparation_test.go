@@ -91,8 +91,8 @@ type slowObservation struct {
 	first   bool
 }
 
-func (p *slowObservation) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d)
+func (p *slowObservation) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	if !p.first {
 		p.first = true
 		close(p.entered)

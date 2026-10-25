@@ -89,7 +89,7 @@ const device = { deviceId: "phone", platform: "android", model: "Demo", kind: "s
   readiness: { program: { status: "ready" } }, control: { status: "connected", sessionId: "native-session" } };
 function savedDraft(workspace, params) {
   return { caseId: params.caseId ?? "recorded-exact", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
-    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "now", inputs: {}, mockScopes: {}, sourceRefs: [], knowledgeRoots: [] };
+    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "now", inputs: {}, mockScopes: {}, documentRefs: [] };
 }
 function environment(override = async () => undefined, options = {}) {
   const previousGlobals = ["window", "localStorage", "indexedDB", "ResizeObserver"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);

@@ -19,7 +19,7 @@ type Scope struct {
 	OwnerID     string `json:"ownerId"`
 	OwnerScope  string `json:"ownerScope"`
 	App         string `json:"app"`
-	DebugPort   int    `json:"-"` // Engine's frozen App configuration, never Worker data.
+	DebugPort   int    `json:"-"` // Declared App debugger route; adapters verify its actual OS owner.
 }
 
 type Target = contracts.WebTarget

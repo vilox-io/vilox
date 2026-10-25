@@ -192,7 +192,7 @@ func (a *Authority) ResumeExecution(ctx context.Context, workspace string, stopp
 		}
 	} else if status.State == "idle" && stopped.Fenced && stopped.ActiveInputID == "" {
 		// An owned executor was replaced while host admission remained closed.
-		hello = contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: stopped.DeviceID, Platform: stopped.Platform, Session: status, Capabilities: stopped.Capabilities}
+		hello = contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: stopped.DeviceID, Platform: stopped.Platform, Session: status, Capabilities: stopped.Capabilities}
 	} else {
 		return stopped, errors.New("NATIVE_SESSION_NOT_DRAINED")
 	}

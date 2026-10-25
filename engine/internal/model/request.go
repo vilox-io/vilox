@@ -1,0 +1,74 @@
+package model
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+)
+
+// All provider protocols share one owned transport. A request is submitted
+// once; malformed answers and interrupted POSTs never trigger hidden retries.
+func (g *Gateway) postJSON(ctx context.Context, c Config, body any, responseLimit int64) ([]byte, error) {
+	return g.requestJSON(ctx, c, http.MethodPost, c.Endpoint, body, responseLimit)
+}
+
+func (g *Gateway) requestJSON(ctx context.Context, c Config, method, endpoint string, body any, responseLimit int64) ([]byte, error) {
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return g.requestHTTP(ctx, c, req, responseLimit)
+}
+
+func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, responseLimit int64) ([]byte, error) {
+	if disabled, _ := ctx.Value(inferenceDisabled{}).(bool); disabled {
+		return nil, errors.New("MODEL_CALLS_FORBIDDEN")
+	}
+	client, err := g.httpClient(c, false)
+	if err != nil {
+		return nil, err
+	}
+	req.GetBody = nil
+	if c.APIKey != "" {
+		if c.Protocol == "anthropic-messages" {
+			req.Header.Set("x-api-key", c.APIKey)
+			req.Header.Set("anthropic-version", "2023-06-01")
+		} else {
+			req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
+	}
+	if c.Protocol == "typesafe-systemone" && c.ExperimentalImages {
+		req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("MODEL_REQUEST_FAILED")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, errors.New("MODEL_PROVIDER_REJECTED")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil || int64(len(data)) > responseLimit {
+		return nil, errors.New("MODEL_RESPONSE_TOO_LARGE")
+	}
+	return data, nil
+}

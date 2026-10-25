@@ -36,7 +36,7 @@ globalThis.harmonyUtil={generateRandomUUID:()=>randomUUID().replaceAll('-',''),
  Base64Helper:class{encodeToStringSync(bytes){return Buffer.from(bytes).toString('base64');}}};
 const file=path.join(directory,'native.mjs');fs.writeFileSync(file,built.outputFiles[0].text);
 export const source=await import(pathToFileURL(file).href);
-export const schema=fs.readFileSync(path.resolve(here,'../../../contracts/schema.json'),'utf8');
+export const schema=fs.readFileSync(path.resolve(here,'../../../contracts/generated/native-schema.json'),'utf8');
 export const app='dev.vilox.demo';
 export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
 export function nativeLayout(state){return{attributes:{},children:[{attributes:{bundleName:app,accessibilityId:'42',hostWindowId:'7',hashcode:state.hash,
@@ -85,6 +85,6 @@ export function harness(){
  const id=()=>runtime.hello('device').session.sessionId;
  const command=(operation='type',params={},observation)=>({protocolVersion:'2.0.0',requestId:randomUUID(),sessionId:id(),sequence:String(++sequence),operation,params:{app,...params},...(observation?{observation:{captureSeq:observation.captureSeq,sessionId:observation.sessionId,appContext:observation.appContext,viewport:observation.viewport}}:{})});
  return{fixture,state,driver,config,runtime,calls,mutations,id,command,
-  observe:()=>runtime.observe(id()),status:()=>runtime.status(id()),stop:()=>runtime.stop(id()),
-  async type(text,replace=true){const observation=await runtime.observe(id());return runtime.execute(command('type',{selector:{nodeId:observation.tree[0].nodeId},text,replace},observation));}};
+  observe:(projection="combined")=>runtime.observe(id(),projection),status:()=>runtime.status(id()),stop:()=>runtime.stop(id()),
+  async type(text,replace=true){const observation=await runtime.observe(id(),"combined");return runtime.execute(command('type',{selector:{nodeId:observation.tree[0].nodeId},text,replace},observation));}};
 }

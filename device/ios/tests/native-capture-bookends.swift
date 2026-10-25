@@ -60,7 +60,7 @@ final class ObserveFixture {
     var calls = 0
     var sample: (CaptureFixture, Data, [[String: Any]]?)
     init(_ sample: (CaptureFixture, Data, [[String: Any]]?)) { self.sample = sample }
-    func capture(_ app: String) throws -> (CaptureFixture, Data, [[String: Any]]?) {
+    func capture(_ app: String, projection: String) throws -> (CaptureFixture, Data, [[String: Any]]?) {
         calls += 1
         precondition(app == current)
         return sample
@@ -70,7 +70,7 @@ final class ObserveFixture {
 let png = Data([1, 2, 3])
 let frame = CaptureFixture(sequence: "7", sessionId: "actual-session-fixture", app: "fixture.app", viewport: ["physicalSize": [80, 60]], tree: mainProjection.tree, treeComplete: true, keyboardVisible: false, png: png)
 let fixture = ObserveFixture((frame, png, peerProjection.tree))
-let output = try fixture.observe()
+let output = try fixture.observe(projection: "combined")
 let evidence = output["capture"] as! [String: Any]
 requireCapture(evidence["method"] as? String == "ios-xctest-bookends-v1", "foreground method is explicit")
 let source = evidence["source"] as! [String: String]
@@ -83,8 +83,15 @@ let wire = try JSONSerialization.data(withJSONObject: output)
 let decoded = try JSONSerialization.jsonObject(with: wire) as! [String: Any]
 requireCapture((decoded["capture"] as? [String: Any])?["peerTree"] != nil, "actual peer survives Foundation JSON")
 let screenFrame = CaptureFixture(sequence: "8", sessionId: "actual-session-fixture", app: "unknown", viewport: ["physicalSize": [80, 60]], tree: [], treeComplete: false, keyboardVisible: nil, png: png)
-let screen = try ObserveFixture((screenFrame, png, nil)).observe()
+let screen = try ObserveFixture((screenFrame, png, nil)).observe(projection: "combined")
 let screenEvidence = screen["capture"] as! [String: Any]
 requireCapture(screenEvidence["method"] as? String == "screen-only-v1" && screenEvidence["peerTree"] == nil, "screen-only never publishes fabricated peer samples")
 requireCapture((screen["tree"] as? [[String: Any]])?.isEmpty == true && screen["treeComplete"] as? Bool == false && screen["keyboardVisible"] == nil, "screen-only remains incomplete with unknown keyboard")
+let treeOutput = try ObserveFixture((frame, Data(), peerProjection.tree)).observe(projection: "tree")
+requireCapture(treeOutput["screenshot"] == nil && treeOutput["tree"] != nil, "tree projection omits pixels")
+requireCapture((treeOutput["capture"] as? [String: Any])?["method"] as? String == "tree-only-v1", "tree method is explicit")
+requireCapture((treeOutput["capture"] as? [String: Any])?["peerTree"] == nil, "tree projection does not publish an image bookend")
+let pixelOutput = try ObserveFixture((frame, png, nil)).observe(projection: "pixels")
+requireCapture(pixelOutput["screenshot"] != nil && pixelOutput["tree"] == nil && pixelOutput["treeComplete"] == nil && pixelOutput["keyboardVisible"] == nil, "pixels projection does not claim semantic facts")
+requireCapture((pixelOutput["capture"] as? [String: Any])?["method"] as? String == "pixels-only-v1", "pixel method is explicit")
 print("Swift capture bookends: production tree projection and observe wire checks passed; no XCTest/device execution")

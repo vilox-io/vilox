@@ -16,7 +16,7 @@ import (
 )
 
 func (o *Orchestrator) artifactScreenshot(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
-	observation, err := o.agentObservation(ctx, workspace, a)
+	observation, err := o.agentObservation(ctx, workspace, a, contracts.ObserveCombined)
 	if err != nil {
 		return nil, err
 	}

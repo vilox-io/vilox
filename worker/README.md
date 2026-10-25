@@ -85,3 +85,29 @@ WebView 的 `WebLocator.click()` / `fill()` 会在目标位于视口外时先调
 的 `web.scroll`，读回新的 DOM 与原生观察后才发送点击或输入；滚动有独立输入 ID
 和回执，未知或取消时不会继续激活目标。`scrollIntoViewIfNeeded()` 可显式调用同一
 链路。`read`、`waitFor` 和断言只读取，不会隐式滚动。
+
+
+## Goal execution
+
+`agent.act(goal, { inputs, until, allowVision })` advances a complete goal through the Engine's shared goal loop. Named inputs require exact `text` and `replace` values. Completion conditions use a portable selector, `visible`/`text`/`checked`, and an explicit expected value. A result contains actual child inputs and recorded steps; completing an operation is not a business verdict. The author runtime creates one `operationId` before submission. The obsolete `hints` and single-input result shape are not accepted.
+
+Set `decisionSource: "host"` to let an external host answer the same Engine-issued finite questions using `goal.get`/`goal.decide`; Engine retains ordering, input and cancellation ownership. This mode does not require a configured decider and does not qualify the initial run as AI-free. Optional `web: {url, rootPath, until}` binds App-owned DOM targets through the existing WebView Manager. Fixed `web` Flow actions and `check.web` preserve that scope and named input data; capture-local IDs are not reusable selectors. Model-dependent `act` steps remain ineligible for zero-model qualification, including host-guided steps.
+
+Flow supports `setup`, `steps`, and `cleanup` arrays using the same interpreter. Typed steps retain `valueFrom` references; `until` records explicit conditions; `scroll` records a portable container and direction. An `act` step remains model-dependent. `vilox case qualify` runs controlled Flow through fresh attempts with inference forbidden; arbitrary TypeScript is not automatically certified model-free.
+
+
+### 按用途读取界面
+
+`agent.query(instruction, schema)`默认只取树，结构化结果由生成用途回答。
+图像问答明确传`{ projection: "pixels" }`或`combined`，使用视觉用途；
+传`observationId`可复用同一设备/App的已有帧。
+
+`agent.readText({ observationId?, bounds? })`使用单独分配的文字提取用途，
+支持RapidOCR API及具备图像能力的Chat Completions／Anthropic连接。
+ROI不缩放；返回原文、原图坐标四边形、真实OCR score（如果有）、
+reader配置身份和来源证据。结果是普通只读事实，不提供click/type；
+模型或OCR结果不等于检查通过，也不能当作稳定原生selector。
+
+`agent.act`的有限候选决策继续使用Decision／Jev协议；传图不会把决策
+改为通用视觉生成。Jev图像资产需显式开启experimentalImages，否则
+明确失败。普通selector操作、确定性网络检查、固定图像基线无需模型。

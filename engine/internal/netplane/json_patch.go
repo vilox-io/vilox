@@ -40,7 +40,7 @@ func pointerTokens(path string) ([]string, error) {
 	return parts, nil
 }
 func validateJSONPatchRule(rule Rule) error {
-	if len(rule.JsonPatches) == 0 || len(rule.JsonPatches) > 256 || rule.Grpc || rule.MessageType != "" || len(rule.Patches) > 0 || len(rule.SchemaSources) > 0 || len(rule.SchemaRoots) > 0 {
+	if len(rule.JsonPatches) == 0 || len(rule.JsonPatches) > 256 || rule.Grpc || rule.MessageType != "" || len(rule.Patches) > 0 || (len(rule.SchemaSources) > 0 || len(rule.SchemaRoots) > 0) && (rule.RequestBody == nil || rule.RequestBody.MessageType == "") {
 		return errors.New("JSON_PATCH_RULE_INVALID")
 	}
 	total := 0
@@ -170,6 +170,13 @@ func strictJSON(raw []byte) (any, error) {
 	}
 	return value, nil
 }
+
+var (
+	errJSONPointerMissing = errors.New("JSON_POINTER_MISSING")
+	errJSONArrayMissing   = errors.New("JSON_ARRAY_INDEX_MISSING")
+	errJSONParentInvalid  = errors.New("JSON_POINTER_PARENT_INVALID")
+)
+
 func arrayIndex(token string, length int, addition bool) (int, error) {
 	if addition && token == "-" {
 		return length, nil
@@ -184,7 +191,7 @@ func arrayIndex(token string, length int, addition bool) (int, error) {
 	}
 	number, err := strconv.ParseUint(token, 10, 64)
 	if err != nil || number > uint64(length) || !addition && number == uint64(length) {
-		return 0, errors.New("JSON_ARRAY_INDEX_MISSING")
+		return 0, errJSONArrayMissing
 	}
 	return int(number), nil
 }
@@ -202,7 +209,7 @@ func lookupJSON(root any, tokens []string, addition bool) (any, bool, error) {
 				if last && addition {
 					return nil, false, nil
 				}
-				return nil, false, errors.New("JSON_POINTER_MISSING")
+				return nil, false, errJSONPointerMissing
 			}
 			current = next
 		case []any:
@@ -215,10 +222,21 @@ func lookupJSON(root any, tokens []string, addition bool) (any, bool, error) {
 			}
 			current = value[index]
 		default:
-			return nil, false, errors.New("JSON_POINTER_PARENT_INVALID")
+			return nil, false, errJSONParentInvalid
 		}
 	}
 	return current, true, nil
+}
+
+// A read distinguishes absent paths from null. Patch operations retain their
+// stricter parent/existence errors; those errors must not turn a missing fact
+// into a fabricated value or make the entire field read fail.
+func readJSONField(root any, tokens []string) (any, bool, error) {
+	value, present, err := lookupJSON(root, tokens, false)
+	if errors.Is(err, errJSONPointerMissing) || errors.Is(err, errJSONArrayMissing) || errors.Is(err, errJSONParentInvalid) {
+		return nil, false, nil
+	}
+	return value, present, err
 }
 func removeValidationValue(root any, tokens []string) (any, error) {
 	if len(tokens) == 0 {

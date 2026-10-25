@@ -10,7 +10,7 @@ import { flowMockRule } from "../src/network-flow-mock.ts";
 const require = createRequire(new URL("../../worker/package.json", import.meta.url));
 const Ajv2020 = require("ajv/dist/2020").default;
 const YAML = require("yaml");
-const schema = JSON.parse(readFileSync(new URL("../../contracts/schema.json", import.meta.url), "utf8"));
+const schema = JSON.parse(readFileSync(new URL("../../contracts/generated/schema.json", import.meta.url), "utf8"));
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 ajv.addSchema(schema);
 const validateRule = ajv.compile({ $ref: schema.$id + "#/$defs/NetworkRule" });

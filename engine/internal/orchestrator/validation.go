@@ -92,6 +92,11 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 		}
 
 	}
+	if kind == "qualification" {
+		if err := validateQualificationDefinition(d); err != nil {
+			return err
+		}
+	}
 	if kind == "regression" {
 		versions, e := o.Store.List(ctx, "case_version", d.WorkspaceID)
 		if e != nil {

@@ -27,7 +27,7 @@ func visualModelCapture(t *testing.T, g *Gateway, workspace string) string {
 	return shot
 }
 
-func TestVisualModelUsesCitedImagesAndOneSharedBudgetAcrossStages(t *testing.T) {
+func TestVisualModelUsesCitedImagesAndRecordsAllStages(t *testing.T) {
 	g, workspace := setupModel(t)
 	shot := visualModelCapture(t, g, workspace)
 	var calls atomic.Int32
@@ -57,16 +57,15 @@ func TestVisualModelUsesCitedImagesAndOneSharedBudgetAcrossStages(t *testing.T) 
 	}))
 	defer server.Close()
 	config := boundaryConfig(workspace, server.URL)
-	config.Budget.MaxSteps = 2
-	session := &Session{Started: time.Now(), Budget: config.Budget}
+	session := &Session{Started: time.Now()}
 	for _, definition := range []string{"ModelVisualSearch", "ModelVisualGround"} {
-		value, err := g.Decide(context.Background(), workspace, "attempt", config, session, definition, []string{shot}, "visible target")
+		value, err := g.Generate(context.Background(), workspace, "attempt", config, session, definition, []string{shot}, "visible target")
 		if err != nil || contracts.Validate(definition, value) != nil {
 			t.Fatal(value, err)
 		}
 	}
-	if _, err := g.Decide(context.Background(), workspace, "attempt", config, session, "ModelVisualGround", []string{shot}, "visible target"); err == nil || err.Error() != "MODEL_BUDGET_EXHAUSTED" || calls.Load() != 2 {
-		t.Fatal("visual stages bypassed shared session budget", err, calls.Load())
+	if _, err := g.Generate(context.Background(), workspace, "attempt", config, session, "ModelVisualGround", []string{shot}, "visible target"); err != nil || calls.Load() != 3 || session.Calls != 3 {
+		t.Fatal("visual stages were limited or not recorded", err, calls.Load(), session.Calls)
 	}
 }
 
@@ -92,14 +91,11 @@ func TestVisualModelOutputCannotCiteAnotherImageOrInventBoundsOnAbsence(t *testi
 			}))
 			defer server.Close()
 			config := boundaryConfig(workspace, server.URL)
-			_, err := g.Decide(context.Background(), workspace, "attempt", config, &Session{Started: time.Now(), Budget: config.Budget}, "ModelVisualGround", []string{shot}, "visible target")
+			_, err := g.Generate(context.Background(), workspace, "attempt", config, &Session{Started: time.Now()}, "ModelVisualGround", []string{shot}, "visible target")
 			if err == nil {
 				t.Fatal("unverifiable grounding accepted")
 			}
-			expected := int32(3)
-			if condition == "foreign-ref" {
-				expected = 1
-			}
+			expected := int32(1)
 			if calls.Load() != expected {
 				t.Fatal("format retry boundary", calls.Load(), expected, err)
 			}

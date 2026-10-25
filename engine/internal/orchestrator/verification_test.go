@@ -97,7 +97,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			if err = os.Mkdir(filepath.Join(workspace.Root, ".knowledge"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			for path, content := range map[string]string{"search.ts": "GET https://api.example.test/search returns {items:[]}", ".knowledge/search.md": "No search results renders No results."} {
+			for path, content := range map[string]string{"search.md": "GET https://api.example.test/search returns {items:[]}", ".knowledge/search.md": "No search results renders No results."} {
 				if err = os.WriteFile(filepath.Join(workspace.Root, path), []byte(content), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -108,8 +108,8 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			}
 			gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockFlow, nil))
 			expected := map[string]any{"empty": "No results"}
-			result, err := o.SubmitVerification(ctx, "w", "Verify search empty state", expected, "", "", selection.devices, nil,
-				"Open Search and submit", proposedScopes(), []string{"search.ts"}, []string{".knowledge"}, false, nil, false, nil, gateway)
+			result, err := o.SubmitVerification(ctx, "w", "Verify search empty state", expected, "", "", selection.devices,
+				"Open Search and submit", proposedScopes(), []string{"search.md"}, false, nil, false, nil, gateway)
 			if err != nil || result["state"] != "draft" || result["run"] != nil || result["plan"] != nil {
 				t.Fatal("device-free request did not remain a reviewable draft", result, err)
 			}
@@ -119,7 +119,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			}
 			assertSameJSON(t, draft["mockScopes"], proposedScopes())
 			assertSameJSON(t, draft["expected"], expected)
-			for _, want := range []string{"search.ts", "api.example.test/search", ".knowledge/search.md", "Open Search and submit", "No results", "search-response"} {
+			for _, want := range []string{"search.md", "api.example.test/search", "Open Search and submit", "No results", "search-response"} {
 				if !strings.Contains(requestBody(), want) {
 					t.Fatal("planner did not receive supplied context", want)
 				}
@@ -136,8 +136,10 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			}
 			assertSameJSON(t, status["deviceIds"], []string{})
 			assertSameJSON(t, status["mock"], proposedScopes())
-			assertSameJSON(t, status["sourceRefs"], []string{"search.ts"})
-			assertSameJSON(t, status["knowledgeRoots"], []string{".knowledge"})
+			assertSameJSON(t, status["documentRefs"], []string{"search.md"})
+			if _, exists := status["knowledgeRoots"]; exists {
+				t.Fatal("Test retained source knowledge declarations")
+			}
 			if status["contextDigest"] != draft["contextDigest"] {
 				t.Fatal("verification detached from draft context", status)
 			}
@@ -181,7 +183,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 	} {
 		t.Run(request.name, func(t *testing.T) {
 			for _, devices := range [][]string{nil, {}} {
-				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, nil, "", nil, nil, nil, request.execute, nil, false, nil, nil)
+				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, "", nil, nil, request.execute, nil, false, nil, nil)
 				if submitErr == nil || submitErr.Error() != "VERIFICATION_DEVICES_REQUIRED" || result != nil {
 					t.Fatal("missing explicit target was accepted", result, submitErr)
 				}
@@ -189,7 +191,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 		})
 	}
 	for _, devices := range [][]string{{""}, {"android", "android"}} {
-		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, nil, "", nil, nil, nil, false, nil, false, nil, nil); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
+		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, "", nil, nil, false, nil, false, nil, nil); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
 			t.Fatal("invalid explicit device selection accepted for draft", devices, err)
 		}
 	}
@@ -213,7 +215,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 		t.Fatal(err)
 	}
 	for _, selection := range []struct{ caseID, definition string }{{caseID, ""}, {"", version.DefinitionHash}} {
-		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
+		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
 		if err != nil || result["state"] != "planned" {
 			t.Fatal("execute=false did not produce a frozen plan", result, err)
 		}
@@ -238,7 +240,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 	}
 	// Execution remains explicit. This all-skipped fixture produces a real
 	// sealed incomplete run, not a fabricated successful device result.
-	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
+	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, "", nil, nil, true, nil, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +270,7 @@ func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
 	if err == nil || err.Error() != "FROZEN_CASE_REQUIRED" {
 		t.Fatal("unfrozen definition planned as regression", err)
 	}
@@ -277,7 +279,7 @@ func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T
 	if err = o.Store.Put(ctx, "definition", definition.DefinitionHash, "foreign", definition); err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, nil, "", nil, nil, nil, false, nil, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
 	if err == nil || err.Error() != "FORBIDDEN" {
 		t.Fatal("foreign definition planned", err)
 	}
@@ -297,7 +299,7 @@ func TestPlannerContextIsFrozenByTryAndFreezeAndSurvivesDraftRevision(t *testing
 	if err = os.WriteFile(path, []byte("Search returns the server-provided result."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := o.LoadContext(ctx, "w", nil, nil)
+	bundle, err := o.LoadContext(ctx, "w", []string{".knowledge/search.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +360,7 @@ func TestPlannerContextIsFrozenByTryAndFreezeAndSurvivesDraftRevision(t *testing
 	if len(refs) != 1 || refs[0].(map[string]any)["text"] != "Search returns the server-provided result." {
 		t.Fatal("context was reread from changed source", refs)
 	}
-	withoutContext, err := draftCollectionConfig(collectionDraft{SourceRefs: []string{}, KnowledgeRoots: []string{}, Expected: map[string]any{"manual": true}, UserPath: "manual"})
+	withoutContext, err := draftCollectionConfig(collectionDraft{DocumentRefs: []string{}, Expected: map[string]any{"manual": true}, UserPath: "manual"})
 	if err != nil || withoutContext["planningContext"] != nil {
 		t.Fatal("invented planner context for ordinary case", withoutContext, err)
 	}

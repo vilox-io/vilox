@@ -17,7 +17,7 @@ func TestObservationRetainedThroughResultHandoffUntilHoldRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	hold := contracts.Hold{HoldID: "hold", DeviceID: "device", WorkspaceID: "w", State: "active"}
-	observation := contracts.Observation{ObsID: "capture", DeviceID: hold.DeviceID, Origin: contracts.ObservationOrigin{HoldID: hold.HoldID}, TreeRef: item.EvidenceID, ScreenshotRef: item.EvidenceID}
+	observation := contracts.Observation{ObsID: "capture", DeviceID: hold.DeviceID, Origin: contracts.ObservationOrigin{HoldID: hold.HoldID}, TreeRef: item.EvidenceID, ScreenshotRef: item.EvidenceID, Projection: "combined"}
 	if err = ev.DB.Put(ctx, "observation", observation.ObsID, "w", observation); err != nil {
 		t.Fatal(err)
 	}

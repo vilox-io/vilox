@@ -167,8 +167,10 @@ async function request<T>(client: EngineClientConfig, input: EngineRequest, read
         },
       );
       req.on("error", () => fail("ENGINE_UNREACHABLE", "The RPC transport did not return a confirmed response; the operation result is unknown."));
-      timer = setTimeout(() => fail("ENGINE_REQUEST_TIMEOUT", "The RPC request timed out; the operation result is unknown."), 120000);
-      timer.unref();
+      if ((METHODS as Record<string, { lifetime: string }>)[input.method]?.lifetime !== "caller") {
+        timer = setTimeout(() => fail("ENGINE_REQUEST_TIMEOUT", "The RPC request timed out; the operation result is unknown."), 120000);
+        timer.unref();
+      }
       dispatch = "unknown";
       req.end(body);
     } catch {

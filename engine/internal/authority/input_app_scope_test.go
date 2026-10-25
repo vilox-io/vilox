@@ -22,8 +22,8 @@ type appScopeProvider struct {
 	commands []contracts.NativeCommand
 }
 
-func (p *appScopeProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d)
+func (p *appScopeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	observation.AppContext = p.app
 	return observation, err
 }
@@ -62,7 +62,7 @@ func inputScopeFixture(t *testing.T, live, frozen []string, captured string, use
 	}
 	p := &appScopeProvider{Provider: base, app: captured}
 	a.providers[base.Platform()] = p
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestObservedInputUsesItsAuthorizedAppWithoutChangingRequestIdentity(t *test
 			}
 			// No new capture is read to answer the original ID, including an
 			// unknown dispatch. The original observation is no longer usable.
-			if err := a.Store.Put(ctx, "observation", observation.ObsID, "w", contracts.Observation{ObsID: observation.ObsID}); err != nil {
+			if err := a.Store.Put(ctx, "observation", observation.ObsID, "w", contracts.Observation{ObsID: observation.ObsID, Projection: "combined"}); err != nil {
 				t.Fatal(err)
 			}
 			var again contracts.NativeInput
@@ -215,7 +215,7 @@ func TestCapturedAppScopeSelectionIsPlatformIndependent(t *testing.T) {
 	for _, platform := range []string{"android", "ios", "harmony"} {
 		policy := contracts.Workspace{Apps: map[string]string{platform: inputScopePrimary}, AllowedApps: map[string][]string{platform: {inputScopeSecondary}}}
 		for _, operation := range []string{"tap", "type", "key", "swipe", "gesture", "drag", "pinch", "web.click", "web.fill", "web.scroll"} {
-			observation := contracts.Observation{AppContext: inputScopeSecondary}
+			observation := contracts.Observation{AppContext: inputScopeSecondary, Projection: "combined"}
 			before := observation
 			app, err := authorizeInputAppScope(policy, platform, operation, inputScopePrimary, &observation)
 			if err != nil || app != inputScopeSecondary || !reflect.DeepEqual(observation, before) {

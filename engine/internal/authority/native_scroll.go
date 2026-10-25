@@ -9,19 +9,19 @@ import (
 )
 
 func swipePoints(box []int64, direction string) map[string]any {
-	x, y := float64(box[0]+box[2])/2, float64(box[1]+box[3])/2
-	left, right := float64(box[0])+float64(box[2]-box[0])*.2, float64(box[2])-float64(box[2]-box[0])*.2
-	top, bottom := float64(box[1])+float64(box[3]-box[1])*.2, float64(box[3])-float64(box[3]-box[1])*.2
-	var from, to []float64
+	x, y := (box[0]+box[2])/2, (box[1]+box[3])/2
+	left, right := box[0]+(box[2]-box[0])/5, box[2]-(box[2]-box[0])/5
+	top, bottom := box[1]+(box[3]-box[1])/5, box[3]-(box[3]-box[1])/5
+	var from, to []int64
 	switch direction {
 	case "down":
-		from, to = []float64{x, top}, []float64{x, bottom}
+		from, to = []int64{x, top}, []int64{x, bottom}
 	case "left":
-		from, to = []float64{right, y}, []float64{left, y}
+		from, to = []int64{right, y}, []int64{left, y}
 	case "right":
-		from, to = []float64{left, y}, []float64{right, y}
+		from, to = []int64{left, y}, []int64{right, y}
 	default:
-		from, to = []float64{x, bottom}, []float64{x, top}
+		from, to = []int64{x, bottom}, []int64{x, top}
 	}
 	return map[string]any{"from": from, "to": to, "durationMs": int64(400)}
 }

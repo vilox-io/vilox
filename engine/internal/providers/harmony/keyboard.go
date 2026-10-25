@@ -254,7 +254,10 @@ func (p *Provider) keyboardCaptureEnd(ctx context.Context, d contracts.Device, b
 	return nil, nil
 }
 
-func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	if projection == contracts.ObservePixels {
+		return p.PlatformProvider.Observe(ctx, d, projection)
+	}
 	before, beforeErr := p.keyboardCaptureStart(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return providers.RawObservation{}, err
@@ -262,7 +265,7 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 	if errors.Is(beforeErr, errKeyboardSourceChanged) {
 		return providers.RawObservation{}, beforeErr
 	}
-	observation, err := p.PlatformProvider.Observe(ctx, d)
+	observation, err := p.PlatformProvider.Observe(ctx, d, projection)
 	if err != nil {
 		return observation, err
 	}

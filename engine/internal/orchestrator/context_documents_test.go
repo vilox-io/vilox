@@ -217,12 +217,12 @@ func TestContextDocumentsLoadContextKeepsOriginalTextHashesAndKnowledge(t *testi
 			t.Fatal(err)
 		}
 	}
-	bundle, err := o.LoadContext(ctx, "w", []string{"requirements.csv", "requirements.xlsx", "requirements.docx", "requirements.xmind"}, nil)
+	bundle, err := o.LoadContext(ctx, "w", []string{"requirements.csv", "requirements.xlsx", "requirements.docx", "requirements.xmind"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.Documents) != 5 {
-		t.Fatal("explicit documents or existing knowledge behavior changed", bundle)
+	if len(bundle.Documents) != 4 {
+		t.Fatal("explicit requirement documents changed", bundle)
 	}
 	for _, document := range bundle.Documents {
 		if document.SHA256 != workersup.Hash(files[document.Path]) || document.Text == "" || strings.HasSuffix(document.Path, "ignored.csv") {
@@ -236,10 +236,9 @@ func TestContextDocumentsLoadContextKeepsOriginalTextHashesAndKnowledge(t *testi
 	if bundle.Digest != digest.Hash(canonical) {
 		t.Fatal("extracted text did not enter the canonical context digest")
 	}
-	// The new binary format support is explicit-source-only; scanning the
-	// knowledge convention must not begin ingesting spreadsheets implicitly.
-	if onlyKnowledge, err := o.LoadContext(ctx, "w", nil, nil); err != nil || len(onlyKnowledge.Documents) != 1 || onlyKnowledge.Documents[0].Path != ".knowledge/search.md" {
-		t.Fatal("default knowledge scan changed", onlyKnowledge, err)
+	// An existing repository knowledge directory is never implicitly ingested.
+	if onlyKnowledge, err := o.LoadContext(ctx, "w", nil); err != nil || len(onlyKnowledge.Documents) != 0 {
+		t.Fatal("Test unexpectedly scanned the source knowledge directory", onlyKnowledge, err)
 	}
 }
 
@@ -283,7 +282,7 @@ func TestContextDocumentsLoadContextRejectsEscapesRawAndTextBudgets(t *testing.T
 					refs = append(refs, name)
 				}
 			}
-			bundle, err := o.LoadContext(context.Background(), "w", refs, nil)
+			bundle, err := o.LoadContext(context.Background(), "w", refs)
 			if err == nil || len(bundle.Documents) != 0 || bundle.Digest != "" {
 				t.Fatal("failed import returned partial planner context", bundle, err)
 			}

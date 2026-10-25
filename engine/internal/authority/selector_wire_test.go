@@ -9,7 +9,7 @@ import (
 func TestInputNthSurvivesRPCDecodingAndNativeNarrowing(t *testing.T) {
 	a, _, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}

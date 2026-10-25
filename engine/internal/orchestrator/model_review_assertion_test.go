@@ -79,7 +79,8 @@ func reviewProvider(t *testing.T, o *Orchestrator, inspect func([]map[string]any
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, output)
 	}))
 	t.Cleanup(server.Close)
-	configureAgentModel(t, o, "reviewer", server.URL)
+	configureAgentModel(t, o, "generate", server.URL)
+	configureAgentModel(t, o, "vision", server.URL)
 	return &calls
 }
 func reviewEvidence(t *testing.T, o *Orchestrator, kind string, body any) string {
@@ -387,11 +388,11 @@ func TestValueProducerRecordsOnlyExecutedExpectedValue(t *testing.T) {
 
 func TestModelReviewUIUsesExecutedExpectedAndVisualRequiresBothFrames(t *testing.T) {
 	o, _, a := liveAgentAttempt(t)
-	observation, err := o.agentObservation(context.Background(), "w", a)
+	observation, err := o.agentObservation(context.Background(), "w", a, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := o.agentObservation(context.Background(), "w", a)
+	actual, err := o.agentObservation(context.Background(), "w", a, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}

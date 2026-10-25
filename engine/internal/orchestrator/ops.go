@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/model"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
@@ -19,6 +20,14 @@ import (
 	"sync"
 	"time"
 )
+
+func decodeOperationParams(params map[string]any, target any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	return contracts.DecodeJSON(raw, target)
+}
 
 func getString(p map[string]any, key string) string { s, _ := p[key].(string); return s }
 func object(p map[string]any, key string) map[string]any {
@@ -55,6 +64,12 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 	if a.Lifecycle != "running" {
 		return nil, errors.New("ATTEMPT_NOT_RUNNING")
 	}
+	if r.Kind == "qualification" {
+		ctx = model.WithoutInference(ctx)
+		if inferenceOperation(operation) {
+			return nil, errors.New("MODEL_CALLS_FORBIDDEN")
+		}
+	}
 	w, e := o.Workspace(ctx, workspace)
 	if e != nil {
 		return nil, e
@@ -64,6 +79,11 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return nil, e
 	}
 	switch operation {
+	case "net.flows", "net.fields":
+		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		return o.networkFacts(ctx, workspace, a, operation, params)
 	case "net.proxy":
 		// This route-only endpoint names the frozen App as a managed run client.
 		// Run cleanup retires that App process once; it never clears App data.
@@ -78,98 +98,25 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return o.webOperation(ctx, w, a, operation, params)
 	case "check.web":
 		return o.checkWeb(ctx, w, a, params)
-	case "agent.check":
-		return o.agentCheck(ctx, workspace, w, a, params)
-	case "agent.query":
-		return o.agentQuery(ctx, workspace, a, params)
-	case "screen.read":
+	case "agent.check", "agent.query", "agent.watch", "agent.readText", "agent.locate":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
 		}
-		return o.readScreenText(ctx, workspace, a, params)
+		return o.perceptionOperation(ctx, w, a, operation, params)
 	case "resolve":
 		return o.resolveSelectors(ctx, workspace, a, params)
-	case "agent.locate":
-		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
-			return nil, errors.New("ATTEMPT_CANCELLED")
-		}
-		return o.locateVisualTarget(ctx, workspace, a, params)
 	case "agent.targetInput":
 		return o.inputVisualTarget(ctx, principal, workspace, a, params)
 	case "agent.act":
-		goal := getString(params, "goal")
-		if goal == "" {
-			return nil, errors.New("AGENT_GOAL_REQUIRED")
-		}
-		public, leaveAction, err := o.enterAgentAction(ctx, a.AttemptID)
+		encoded, err := json.Marshal(params)
 		if err != nil {
 			return nil, err
 		}
-		defer leaveAction()
-		inputID := getString(params, "inputId")
-		request := map[string]any{"operation": "agent.act", "params": params}
-		if prior, exists, err := o.priorModelInput(ctx, workspace, a, inputID, request); exists || err != nil {
-			return map[string]any{"action": prior.Operation, "publicExplanation": "", "result": prior}, err
-		}
-		decisionID, cachedDecision, err := o.beginAgentDecision(ctx, workspace, a, inputID, request)
-		if err != nil {
+		var request contracts.GoalRequest
+		if err = contracts.DecodeJSON(encoded, &request); err != nil {
 			return nil, err
 		}
-		if cachedDecision != nil {
-			return cachedDecision, nil
-		}
-		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
-			return nil, &authority.Error{Code: "INPUT_FENCED", NotAdmitted: true}
-		}
-		if o.Model == nil {
-			return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
-		}
-		observation, err := o.agentObservation(ctx, workspace, a)
-		if err != nil {
-			return nil, err
-		}
-		config, session, err := o.agentModel(ctx, workspace, a.AttemptID)
-		if err != nil {
-			return nil, err
-		}
-		refs := nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)
-		hints := object(params, "hints")
-		if len(hints) > 0 {
-			hintBytes, _ := json.Marshal(hints)
-			goal += "\nOptional author hints (never authoritative): " + string(hintBytes)
-		}
-		decision, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, "ModelAction", refs, public.history.Goal(goal))
-		if err != nil {
-			return nil, err
-		}
-		if err := validateAgentEvidenceRefs(decision, refs); err != nil {
-			return nil, err
-		}
-		action := getString(decision, "action")
-		if action == "finish" || action == "wait" {
-			return decision, o.finishAgentDecision(ctx, workspace, decisionID, decision)
-		}
-		if action != "tap" && action != "type" && action != "swipe" && action != "key" {
-			return nil, errors.New("MODEL_ACTION_UNSUPPORTED")
-		}
-		actionParams := object(decision, "params")
-		fresh, actionParams, err := o.refreshModelAction(ctx, workspace, a, observation, action, actionParams)
-		if err != nil {
-			return nil, err
-		}
-		// The author runtime owns one input identity before inference. The model
-		// supplies no identity; Authority keeps the authored and final payload
-		// hashes on the same input record.
-		result, err := o.dispatchModelInput(ctx, principal, workspace, a, inputID, action, actionParams, fresh.ObsID, request)
-		if result.InputID != "" {
-			public.history.Native(result, getString(decision, "publicExplanation"), fresh.TreeRef, fresh.ScreenshotRef)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"action": action, "publicExplanation": getString(decision, "publicExplanation"), "result": result}, nil
-	case "agent.watch":
-		return o.agentWatch(ctx, workspace, a, params)
+		return o.runGoal(ctx, workspace, a, request)
 	case "launch", "terminate", "background", "tap", "type", "swipe", "key", "gesture", "drag", "pinch", "web.click", "web.fill", "web.scroll":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, &authority.Error{Code: "INPUT_FENCED", NotAdmitted: true}
@@ -227,7 +174,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			if boundObservationID != "" {
 				obs, e = o.boundObservation(ctx, workspace, a, boundObservationID)
 			} else {
-				obs, e = o.Authority.Observe(ctx, workspace, a.HoldID)
+				obs, e = o.Authority.Observe(ctx, workspace, a.HoldID, contracts.ObserveCombined)
 			}
 			if e != nil {
 				return nil, e
@@ -257,7 +204,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		}
 		return i, e
 	case "observe":
-		return o.attemptObservation(ctx, workspace, a)
+		return o.attemptObservation(ctx, workspace, a, contracts.ObserveCombined)
 	case "native.action", "native.scroll", "native.collect":
 		var outcome contracts.NativeOperationOutcome
 		var operationErr error
@@ -380,8 +327,8 @@ func nonEmptyRefs(values ...string) []string {
 	return refs
 }
 
-func (o *Orchestrator) attemptObservation(ctx context.Context, workspace string, a contracts.Attempt) (contracts.Observation, error) {
-	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID)
+func (o *Orchestrator) attemptObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection) (contracts.Observation, error) {
+	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID, projection)
 	if err != nil {
 		return contracts.Observation{}, err
 	}
@@ -391,7 +338,7 @@ func (o *Orchestrator) attemptObservation(ctx context.Context, workspace string,
 	return observation, nil
 }
 
-func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a contracts.Attempt) (contracts.Observation, error) {
+func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection) (contracts.Observation, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -404,7 +351,7 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 	if err != nil {
 		return contracts.Observation{}, err
 	}
-	observation, err := o.attemptObservation(ctx, workspace, a)
+	observation, err := o.attemptObservation(ctx, workspace, a, projection)
 	if err != nil {
 		return contracts.Observation{}, err
 	}
@@ -431,8 +378,8 @@ func (o *Orchestrator) boundObservation(ctx context.Context, workspace string, a
 
 // Model latency is not native latency. Refresh after inference and prove that
 // the model's target/context is unchanged before using a current capture.
-func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
-	current, err := o.agentObservation(ctx, workspace, a)
+func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
+	current, err := o.agentObservation(ctx, workspace, a, original.Projection)
 	if err != nil {
 		return current, nil, err
 	}
@@ -524,130 +471,6 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 		return current, nil, errors.New("MODEL_ACTION_UNSUPPORTED")
 	}
 	return current, actual, nil
-}
-
-func (o *Orchestrator) agentQuery(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
-	if o.Model == nil {
-		return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
-	}
-	instruction := getString(params, "instruction")
-	if instruction == "" {
-		return nil, errors.New("AGENT_QUERY_INSTRUCTION_REQUIRED")
-	}
-	schema := object(params, "schema")
-	if len(schema) == 0 {
-		return nil, errors.New("AGENT_QUERY_SCHEMA_REQUIRED")
-	}
-	observation, err := o.agentObservation(ctx, workspace, a)
-	if err != nil {
-		return nil, err
-	}
-	config, session, err := o.agentModel(ctx, workspace, a.AttemptID)
-	if err != nil {
-		return nil, err
-	}
-	schemaBytes, _ := json.Marshal(schema)
-	goal := instruction + "\nReturn value matching this JSON schema: " + string(schemaBytes)
-	decision, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, "AgentQuery", nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), goal)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateAgentEvidenceRefs(decision, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)); err != nil {
-		return nil, err
-	}
-	value, ok := decision["value"]
-	if !ok {
-		return nil, errors.New("MODEL_QUERY_VALUE_MISSING")
-	}
-	if err := contracts.ValidateJSONSchema(schema, value); err != nil {
-		return nil, errors.New("AGENT_QUERY_SCHEMA_MISMATCH")
-	}
-	return value, nil
-}
-
-func (o *Orchestrator) agentWatch(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
-	if o.Model == nil {
-		return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
-	}
-	instruction := getString(params, "instruction")
-	if instruction == "" {
-		return nil, errors.New("AGENT_WATCH_INSTRUCTION_REQUIRED")
-	}
-	schema := object(params, "schema")
-	if len(schema) == 0 {
-		return nil, errors.New("AGENT_WATCH_SCHEMA_REQUIRED")
-	}
-	duration := durationParam(params, 2500)
-	if raw, ok := numericValue(params["durationMs"]); ok {
-		duration = durationParam(map[string]any{"timeoutMs": raw}, 2500)
-	}
-	interval := durationParam(params, 500)
-	if raw, ok := numericValue(params["intervalMs"]); ok {
-		interval = durationParam(map[string]any{"timeoutMs": raw}, 500)
-	}
-	maxFrames := 6
-	if raw, ok := numericValue(params["maxFrames"]); ok && raw >= 1 && raw <= 64 {
-		maxFrames = int(raw)
-	}
-	watchCtx, cancel := context.WithTimeout(ctx, duration)
-	defer cancel()
-	frames := []map[string]any{}
-	result := func(status string) (any, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if len(frames) < 2 {
-			status = "incomplete"
-		}
-		return map[string]any{"frames": frames, "status": status}, nil
-	}
-	interrupted := func(err error) (any, error) {
-		if watchCtx.Err() != nil && ctx.Err() == nil {
-			return result("incomplete")
-		}
-		return nil, err
-	}
-	schemaBytes, _ := json.Marshal(schema)
-	for len(frames) < maxFrames {
-		if watchCtx.Err() != nil {
-			return result("complete")
-		}
-		observation, err := o.agentObservation(watchCtx, workspace, a)
-		if err != nil {
-			return interrupted(err)
-		}
-		config, session, err := o.agentModel(watchCtx, workspace, a.AttemptID)
-		if err != nil {
-			return interrupted(err)
-		}
-		goal := instruction + "\nReturn value matching this JSON schema: " + string(schemaBytes)
-		decision, err := o.Model.Decide(watchCtx, workspace, a.AttemptID, config, session, "AgentQuery", nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), goal)
-		if err != nil {
-			return interrupted(err)
-		}
-		if watchCtx.Err() != nil {
-			return result("incomplete")
-		}
-		if err := validateAgentEvidenceRefs(decision, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)); err != nil {
-			return nil, err
-		}
-		value := decision["value"]
-		if err := contracts.ValidateJSONSchema(schema, value); err != nil {
-			return nil, errors.New("AGENT_WATCH_SCHEMA_MISMATCH")
-		}
-		frames = append(frames, map[string]any{"observation": observation, "value": value, "publicExplanation": decision["publicExplanation"], "evidenceRefs": decision["evidenceRefs"]})
-		if len(frames) >= maxFrames {
-			return result("incomplete")
-		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-watchCtx.Done():
-			timer.Stop()
-			return result("complete")
-		case <-timer.C:
-		}
-	}
-	return result("incomplete")
 }
 
 func (o *Orchestrator) addAttemptEvidence(ctx context.Context, workspace, attemptID string, refs []string) error {
@@ -928,7 +751,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 	} else if observationID != "" {
 		observation, observeErr = o.boundObservation(ctx, w.WorkspaceID, a, observationID)
 	} else {
-		observation, observeErr = o.attemptObservation(ctx, w.WorkspaceID, a)
+		observation, observeErr = o.attemptObservation(ctx, w.WorkspaceID, a, contracts.ObserveCombined)
 	}
 	if err := ctx.Err(); err != nil {
 		return contracts.CheckResult{}, err

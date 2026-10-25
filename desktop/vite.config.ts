@@ -5,10 +5,10 @@ export default defineConfig({
     strictPort: true,
     host: "127.0.0.1",
     port: 5123,
-    proxy: process.env.VILOX_DEV_BRIDGE
+    proxy: process.env.VILOX_UI_BRIDGE
       ? {
           "/__vilox": {
-            target: process.env.VILOX_DEV_BRIDGE,
+            target: process.env.VILOX_UI_BRIDGE,
             changeOrigin: false,
             rewrite: (path) => path.replace(/^\/__vilox/, ""),
           },

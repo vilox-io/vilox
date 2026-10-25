@@ -79,7 +79,7 @@ func TestExplorationProvenanceParallelSameTitleKeepsDistinctOrigins(t *testing.T
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], errs[i] = o.sealExplorationAttempt(ctx, r, attempts[i], "shared goal", recordedExplorationSource)
+			results[i], errs[i] = o.sealExplorationAttempt(ctx, r, attempts[i], "shared goal", recordedExplorationSource, nil, nil)
 		}(i)
 	}
 	wg.Wait()
@@ -121,7 +121,7 @@ func TestExplorationProvenanceKeepsCommittedAttachmentThroughSealedReport(t *tes
 		t.Fatal("actual attachment operation did not commit", committed, err)
 	}
 	attachment := committed.Attachments[0]
-	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 	if err != nil || !reflect.DeepEqual(a.Attachments, committed.Attachments) || !contains(a.EvidenceRefs, attachment.EvidenceID) {
 		t.Fatal("sealing erased a committed attachment", a, err)
 	}
@@ -178,7 +178,7 @@ func TestExplorationProvenancePublicationRollsBackEveryWriteBoundary(t *testing.
 			if _, err := o.Store.DB.Exec(scenario.trigger); err != nil {
 				t.Fatal(err)
 			}
-			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 			if err == nil || scenario.conflict && !errors.Is(err, store.ErrConflict) || result.GeneratedDraft.CaseID != "" || result.Verdict.Headline == "explored" || result.SealedAt != "" {
 				t.Fatal("failed publication claimed a generated draft", result, err)
 			}
@@ -216,7 +216,7 @@ func TestExplorationProvenanceRequiresActualEvidenceAndMatchingUnsealedAttempt(t
 				}
 			}
 			beforeSeq, _ := o.Store.Seq(ctx)
-			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 			if err == nil || result.GeneratedDraft.CaseID != "" || result.Verdict.Headline == "explored" || result.SealedAt != "" {
 				t.Fatal("invalid producing facts published an association", result, err)
 			}
@@ -252,7 +252,7 @@ func TestExplorationProvenanceNeverOverridesIncompleteOrUnknownFacts(t *testing.
 			case "unresolved-cleanup":
 				a.Cleanup = []contracts.ResourceClosure{{ResourceID: "unresolved", OwnerScope: "attempt", OwnerID: a.AttemptID, Kind: "attempt_operations", Critical: true, RequiredForVerdict: true, Status: "unresolved"}}
 			}
-			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 			if err != nil || result.Verdict.Headline == "explored" || result.Verdict.Headline == "pass" || result.GeneratedDraft.CaseID == "" {
 				t.Fatal("recorded path promoted incomplete facts to success", result, err)
 			}
@@ -264,13 +264,13 @@ func TestExplorationProvenanceNeverOverridesIncompleteOrUnknownFacts(t *testing.
 }
 
 func TestExplorationProvenanceUnfinishedAttemptSealsWithoutPublishingDraft(t *testing.T) {
-	for _, lifecycle := range []string{"cancelled", "budget_exhausted", "input_failed"} {
+	for _, lifecycle := range []string{"cancelled", "model_unverified", "input_failed"} {
 		t.Run(lifecycle, func(t *testing.T) {
 			ctx := context.Background()
 			o, r := explorationProvenanceFixture(t, "android-a")
 			a := completedProvenanceAttempt(t, o, r, "android-a")
 			a.Lifecycle = lifecycle
-			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", "")
+			result, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", "", nil, nil)
 			if err != nil || result.SealedAt == "" || result.GeneratedDraft.CaseID != "" || result.Verdict.Headline == "explored" || result.Verdict.Headline == "pass" {
 				t.Fatal("unfinished exploration published a completed source", result, err)
 			}
@@ -286,7 +286,7 @@ func TestExplorationProvenanceEditsKeepHistoricalOriginAndOriginalAttemptRevisio
 	ctx := context.Background()
 	o, r := explorationProvenanceFixture(t, "android-a")
 	a := completedProvenanceAttempt(t, o, r, "android-a")
-	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestExplorationProvenanceReportFailureKeepsCommittedSourceAndAttempt(t *tes
 	ctx := context.Background()
 	o, r := explorationProvenanceFixture(t, "android-a")
 	a := completedProvenanceAttempt(t, o, r, "android-a")
-	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource)
+	a, err := o.sealExplorationAttempt(ctx, r, a, "shared goal", recordedExplorationSource, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

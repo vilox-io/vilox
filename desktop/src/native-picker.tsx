@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-export type PickerRequest = { mode: "workspace" | "source" | "knowledge" | "author"; root?: string };
+export type PickerRequest = { mode: "workspace" | "document" | "plugin" | "author"; root?: string };
 type PickerView = { busy: boolean; error: string };
 type PickerContext = { scope: string; enabled: boolean };
 type Invoke = (request: PickerRequest) => Promise<unknown>;
@@ -47,7 +47,7 @@ export function createPathPicker(
       const result = await invoke(request);
       if (!current() || result === null) return;
       if (!Array.isArray(result) || !result.length || result.length > 256 ||
-          (request.mode === "workspace" || request.mode === "knowledge") && result.length !== 1 ||
+          (request.mode === "workspace" || request.mode === "plugin") && result.length !== 1 ||
           result.some((item) => typeof item !== "string" || !item || item.length > 4096 || /[\x00-\x1f\x7f]/.test(item)))
         throw new Error("PICKER_RESPONSE_INVALID");
       accept(result as string[]);
@@ -71,7 +71,7 @@ export function PathPicker({ mode, root, scope, enabled, onPick, children }: {
   const [view, setView] = useState<PickerView>({ busy: false, error: "" });
   const available = nativePickerAvailable();
   const context = useRef<PickerContext>({ scope: "", enabled: false });
-  context.current = { scope: scope + "\n" + mode + "\n" + (root ?? ""), enabled: enabled && available && (mode === "workspace" || !!root) };
+  context.current = { scope: scope + "\n" + mode + "\n" + (root ?? ""), enabled: enabled && available && (mode === "workspace" || mode === "plugin" || !!root) };
   const controller = useMemo(() => createPathPicker(() => context.current, setView), []);
   useEffect(() => {
     controller.invalidate();
@@ -80,7 +80,7 @@ export function PathPicker({ mode, root, scope, enabled, onPick, children }: {
   if (!available) return null;
   return <>
     <button type="button" disabled={!context.current.enabled || view.busy} onClick={() =>
-      void controller.pick({ mode, ...(mode !== "workspace" ? { root } : {}) }, onPick)}>
+      void controller.pick({ mode, ...(mode !== "workspace" && mode !== "plugin" ? { root } : {}) }, onPick)}>
       {view.busy ? "正在选择…" : children}
     </button>
     {view.error && <p className="warning-text" role="alert">{view.error}</p>}

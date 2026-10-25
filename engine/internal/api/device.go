@@ -75,7 +75,11 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			return nil, errors.New("FORBIDDEN")
 		}
 		if r.Method == "manual.observe" {
-			return s.Authority.Observe(ctx, ws, hold)
+			projection := str(x, "projection")
+			if projection == "" {
+				projection = contracts.ObserveCombined
+			}
+			return s.Authority.Observe(ctx, ws, hold, projection)
 		}
 		switch r.Method {
 		case "manual.wait":

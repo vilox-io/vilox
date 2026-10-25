@@ -153,8 +153,8 @@ def _sign(path, identity):
 def sign_binaries(directory, identity):
     directory = Path(directory)
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
-    if (directory / 'vilox-dev-bridge').exists():
-        paths.append(directory / 'vilox-dev-bridge')
+    if (directory / 'vilox-ui-bridge').exists():
+        paths.append(directory / 'vilox-ui-bridge')
     if not all(path.is_file() and not path.is_symlink() for path in paths):
         raise ValueError('Complete owned Vilox candidate binaries are required')
     require_idle(paths)
@@ -193,7 +193,7 @@ if __name__ == '__main__':
     if args.check_idle:
         if args.identity:
             parser.error('--check-idle does not sign or accept --identity')
-        require_idle([args.binaries / name for name in ('vilox-engine', 'vilox', 'vilox-dev-bridge')])
+        require_idle([args.binaries / name for name in ('vilox-engine', 'vilox', 'vilox-ui-bridge')])
     else:
         if not args.identity:
             parser.error('--identity is required for signing')

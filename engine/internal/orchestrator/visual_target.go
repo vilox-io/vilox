@@ -49,9 +49,14 @@ func (o *Orchestrator) inputVisualTarget(ctx context.Context, principal authz.Pr
 		return contracts.NativeInput{}, err
 	}
 	defer release()
+	return o.inputVisualTargetLocked(ctx, principal, workspace, a, params)
+}
+
+// The caller owns the attempt's agent action gate.
+func (o *Orchestrator) inputVisualTargetLocked(ctx context.Context, principal authz.Principal, workspace string, a contracts.Attempt, params map[string]any) (contracts.NativeInput, error) {
 	authored := map[string]any{"operation": "agent.targetInput", "params": params}
 	inputID := getString(params, "inputId")
-	if prior, found, err := o.priorModelInput(ctx, workspace, a, inputID, authored); found || err != nil {
+	if prior, found, err := o.priorVisualInput(ctx, workspace, a, inputID, authored); found || err != nil {
 		return prior, err
 	}
 	var artifact visualTargetArtifact
@@ -75,14 +80,23 @@ func (o *Orchestrator) inputVisualTarget(ctx context.Context, principal authz.Pr
 	if _, err := o.saveVisualTarget(ctx, workspace, a, source, result); err != nil {
 		return contracts.NativeInput{}, err
 	}
-	current, err := o.agentObservation(ctx, workspace, a)
+	input, _, err := o.executeGroundedVisual(ctx, principal, workspace, a, source, result, inputID, params, authored)
+	return input, err
+}
+
+func (o *Orchestrator) executeGroundedVisual(ctx context.Context, principal authz.Principal, workspace string, a contracts.Attempt, source contracts.Observation, result contracts.VisualTargetResult, inputID string, params, authored map[string]any) (contracts.NativeInput, contracts.Observation, error) {
+	operation := getString(params, "operation")
+	projection := contracts.ObservePixels
+	if operation != "tap" {
+		projection = contracts.ObserveCombined
+	}
+	current, err := o.agentObservation(ctx, workspace, a, projection)
 	if err != nil {
-		return contracts.NativeInput{}, err
+		return contracts.NativeInput{}, current, err
 	}
 	if err := o.verifyVisualRegion(ctx, workspace, a, source, current, result.Bounds); err != nil {
-		return contracts.NativeInput{}, err
+		return contracts.NativeInput{}, current, err
 	}
-	operation := getString(params, "operation")
 	wire := map[string]any{"app": current.AppContext}
 	if operation == "tap" {
 		wire["x"] = (result.Bounds[0] + result.Bounds[2]) / 2
@@ -91,7 +105,7 @@ func (o *Orchestrator) inputVisualTarget(ctx context.Context, principal authz.Pr
 	} else {
 		node, err := visualEditable(current, result.Bounds)
 		if err != nil {
-			return contracts.NativeInput{}, err
+			return contracts.NativeInput{}, current, err
 		}
 		wire["selector"] = map[string]any{"nodeId": node.NodeID}
 		wire["text"] = params["text"]
@@ -99,7 +113,8 @@ func (o *Orchestrator) inputVisualTarget(ctx context.Context, principal authz.Pr
 			wire["replace"] = replace
 		}
 	}
-	return o.dispatchModelInput(ctx, principal, workspace, a, inputID, operation, wire, current.ObsID, authored)
+	input, err := o.dispatchVisualInput(ctx, principal, workspace, a, inputID, operation, wire, current.ObsID, authored)
+	return input, current, err
 }
 
 func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a contracts.Attempt, source contracts.Observation, result contracts.VisualTargetResult) (contracts.VisualTargetResult, error) {
@@ -114,7 +129,7 @@ func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a
 	result.TargetID = store.ID("visual_target")
 	// The evidence contains the immutable result before its own evidence ID
 	// exists. The stored document links that result to this exact evidence.
-	item, release, err := o.Evidence.PutProtocolPinned(ctx, workspace, result)
+	item, release, err := o.Evidence.PutVisualTargetPinned(ctx, workspace, result)
 	if err != nil {
 		return contracts.VisualTargetResult{}, err
 	}
@@ -134,6 +149,14 @@ func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a
 }
 
 func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string, a contracts.Attempt, description, precision string, reference *visualTargetArtifact) (contracts.VisualTargetResult, contracts.Observation, error) {
+	source, err := o.agentObservation(ctx, workspace, a, contracts.ObservePixels)
+	if err != nil {
+		return contracts.VisualTargetResult{}, source, err
+	}
+	return o.groundVisualObservation(ctx, workspace, a, source, description, precision, reference)
+}
+
+func (o *Orchestrator) groundVisualObservation(ctx context.Context, workspace string, a contracts.Attempt, source contracts.Observation, description, precision string, reference *visualTargetArtifact) (contracts.VisualTargetResult, contracts.Observation, error) {
 	empty := contracts.VisualTargetResult{}
 	if strings.TrimSpace(description) == "" {
 		return empty, contracts.Observation{}, errors.New("VISUAL_DESCRIPTION_REQUIRED")
@@ -143,8 +166,7 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 		return empty, contracts.Observation{}, err
 	}
 
-	source, err := o.agentObservation(ctx, workspace, a)
-	if err != nil {
+	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return empty, source, err
 	}
 	if reference != nil && !sameVisualOwner(reference.Source, source) {
@@ -155,7 +177,7 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 		return empty, source, err
 	}
 	defer release()
-	config, session, err := o.agentModel(ctx, workspace, a.AttemptID)
+	config, session, err := o.agentModelCapability(ctx, workspace, a.AttemptID, "vision")
 	if err != nil {
 		return empty, source, err
 	}
@@ -204,7 +226,7 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 			stageRefs = []string{referenceRef, frame.EvidenceID}
 			goal = "Locate the described visible target: " + description + ". REFERENCE imageIndex=0, evidenceRef=" + referenceRef + " is a historical crop of the originally chosen target. CURRENT imageIndex=1, evidenceRef=" + frame.EvidenceID + ". Find that same target in CURRENT; if identity is ambiguous return ambiguous. Return normalized bounds relative ONLY to CURRENT, never the REFERENCE. This is " + definition + "."
 		}
-		decision, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, definition, stageRefs, goal)
+		decision, err := o.Model.Generate(ctx, workspace, a.AttemptID, config, session, definition, stageRefs, goal)
 		if err != nil {
 			return empty, source, err
 		}

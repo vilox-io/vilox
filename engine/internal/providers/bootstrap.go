@@ -137,8 +137,8 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 func RuntimeCapabilities(platform string, native map[string]contracts.Capability) map[string]contracts.Capability {
 	out := map[string]contracts.Capability{}
 	for _, op := range []string{"observe", "tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate"} {
-		cap := contracts.Capability{Operation: op, Status: "unsupported", Basis: "operation is not exposed by the current native SDK runtime", CertaintyMode: "native_rpc", ProtocolVersion: contracts.ProtocolVersion}
-		if reported, ok := native[op]; ok && reported.Operation == op && reported.ProtocolVersion == contracts.ProtocolVersion && reported.CertaintyMode == "native_rpc" && (reported.Status == "available" || reported.Status == "needs_setup" || reported.Status == "unsupported") {
+		cap := contracts.Capability{Operation: op, Status: "unsupported", Basis: "operation is not exposed by the current native SDK runtime", CertaintyMode: "native_rpc", ProtocolVersion: contracts.NativeProtocolVersion}
+		if reported, ok := native[op]; ok && reported.Operation == op && reported.ProtocolVersion == contracts.NativeProtocolVersion && reported.CertaintyMode == "native_rpc" && (reported.Status == "available" || reported.Status == "needs_setup" || reported.Status == "unsupported") {
 			cap = reported
 		}
 		cap.ProbedAt = time.Now().UTC().Format(time.RFC3339Nano)

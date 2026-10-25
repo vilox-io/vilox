@@ -47,7 +47,7 @@ class LocalSigningTests(unittest.TestCase):
         return path
 
     def binaries(self):
-        return [self.file('candidate/' + name) for name in ('vilox-engine', 'vilox', 'vilox-dev-bridge')]
+        return [self.file('candidate/' + name) for name in ('vilox-engine', 'vilox', 'vilox-ui-bridge')]
 
     def inventory(self, raw=None, stderr=b''):
         return subprocess.CompletedProcess([], 0, raw or mapped(self.other), stderr)

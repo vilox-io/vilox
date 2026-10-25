@@ -7,6 +7,7 @@ import (
 )
 
 type RawObservation struct {
+	Projection      contracts.ObservationProjection
 	Capture         json.RawMessage `json:"capture"`
 	TreeStructure   string
 	TreeComplete    *bool
@@ -52,7 +53,7 @@ type Provider interface {
 	ValidateInstallArtifact(context.Context, contracts.Device, string, string) error
 	PreparationAdapter
 	ObserveCandidate(context.Context, contracts.Device) (contracts.NativeCandidate, error)
-	Observe(context.Context, contracts.Device) (RawObservation, error)
+	Observe(context.Context, contracts.Device, contracts.ObservationProjection) (RawObservation, error)
 	Execute(context.Context, contracts.Device, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
 	SessionStatus(context.Context, contracts.Device) (contracts.NativeExecutionStatus, error)
 	StopSession(context.Context, contracts.Device) (contracts.NativeSessionStopResult, error)

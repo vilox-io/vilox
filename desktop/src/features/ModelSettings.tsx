@@ -1,0 +1,167 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { call } from "../bridge";
+import type { ModelBindings, ModelConnection, ModelSettings as Settings } from "../generated/protocol";
+import type { Perform } from "../types";
+
+export const MODEL_CAPABILITIES = ["generate", "decide", "vision", "readText"] as const;
+type Capability = typeof MODEL_CAPABILITIES[number];
+type Context = { workspace: string; online: boolean };
+type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
+export type SettingsUpdate = { expectedRevision: number; connections: ModelConnection[]; bindings: ModelBindings };
+export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string };
+const protocols = ["chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
+const capabilityLabels: Record<Capability, string> = { generate: "生成：需求、Mock、用例", decide: "决策：候选选择与条件问题", vision: "视觉：截图定位与判断", readText: "文字提取：OCR或视觉模型" };
+
+export function supportsCapability(protocol: string, capability: Capability) {
+  return protocol === "chat-completions" || protocol === "anthropic-messages"
+    ? capability === "generate" || capability === "vision" || capability === "readText"
+    : protocol === "rapidocr-api" ? capability === "readText"
+    : (protocol === "openai-decisions" || protocol === "typesafe-systemone") && capability === "decide";
+}
+
+function configurationResult(value: Settings, workspace: string): Settings {
+  if (!value || value.workspaceId !== workspace || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      !Array.isArray(value.connections) || !value.bindings || typeof value.bindings !== "object") throw new Error("模型设置身份无效。");
+  const ids = new Set<string>();
+  for (const connection of value.connections) {
+    if (connection.workspaceId !== workspace || !connection.connectionId || ids.has(connection.connectionId) ||
+        !protocols.includes(connection.protocol) || !["openai", "anthropic", "typesafe", "rapidocr", "local"].includes(connection.provider) ||
+        typeof connection.endpoint !== "string" || typeof connection.model !== "string" || typeof connection.apiKey !== "string")
+      throw new Error("模型连接无法完整读取和编辑。");
+    ids.add(connection.connectionId);
+  }
+  for (const [name, id] of Object.entries(value.bindings)) {
+    const connection = value.connections.find((item) => item.connectionId === id);
+    if (!MODEL_CAPABILITIES.includes(name as Capability) || !connection || !supportsCapability(connection.protocol, name as Capability))
+      throw new Error("模型用途引用了不可用的连接。");
+  }
+  return value;
+}
+
+export function modelConnectionUpdate(form: FormData, settings: Settings, editingId = ""): SettingsUpdate {
+  const connectionId = editingId || String(form.get("connectionId") ?? "").trim();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(connectionId)) throw new Error("连接名称需使用字母、数字、点、横线或下划线。");
+  if (!editingId && settings.connections.some((item) => item.connectionId === connectionId)) throw new Error("此连接名称已存在，请选择该连接进行编辑。");
+  const protocol = String(form.get("protocol")) as ModelConnection["protocol"];
+  if (!protocols.includes(protocol)) throw new Error("请选择明确的接口协议。");
+  const provider = form.get("localOnly") === "on" ? "local" : protocol === "anthropic-messages" ? "anthropic" : protocol === "typesafe-systemone" ? "typesafe" : protocol === "rapidocr-api" ? "rapidocr" : "openai";
+  const connection: ModelConnection = { workspaceId: settings.workspaceId, connectionId, protocol, provider,
+    endpoint: String(form.get("endpoint") ?? "").trim(), model: String(form.get("model") ?? "").trim(),
+    apiKey: String(form.get("apiKey") ?? ""),
+    experimentalImages: protocol === "typesafe-systemone" && form.get("experimentalImages") === "on" };
+  const connections = settings.connections.filter((item) => item.connectionId !== editingId).concat(connection);
+  const bindings = { ...settings.bindings };
+  for (const capability of MODEL_CAPABILITIES) {
+    if (bindings[capability] === connectionId && !supportsCapability(protocol, capability)) delete bindings[capability];
+  }
+  return { expectedRevision: settings.revision, connections, bindings };
+}
+
+export function modelBindingUpdate(form: FormData, settings: Settings): SettingsUpdate {
+  const bindings: ModelBindings = {};
+  for (const capability of MODEL_CAPABILITIES) {
+    const id = String(form.get(capability) ?? "");
+    if (!id) continue;
+    const connection = settings.connections.find((item) => item.connectionId === id);
+    if (!connection || !supportsCapability(connection.protocol, capability)) throw new Error("连接不支持所选用途。");
+    bindings[capability] = id;
+  }
+  return { expectedRevision: settings.revision, connections: settings.connections, bindings };
+}
+
+export function createModelSettings(context: () => Context, notify: (view: ModelSettingsView) => void, invoke: Invoke = call) {
+  let revision = 0;
+  let view: ModelSettingsView = { ...context(), loading: false, saving: false, revision, error: "" };
+  const current = (at: number, owner: Context) => at === revision && context().online && context().workspace === owner.workspace;
+  const publish = (next: ModelSettingsView) => { view = next; notify(next); };
+  async function read(owner: Context, at: number) {
+    const value = await invoke<Settings>("model.get", owner.workspace, {});
+    if (!current(at, owner)) return;
+    const result = configurationResult(value, owner.workspace);
+    publish({ ...owner, loading: false, saving: false, revision: at, result, error: "" });
+    return result;
+  }
+  function failed(owner: Context, at: number, error: unknown) {
+    if (current(at, owner)) publish({ ...owner, loading: false, saving: false, revision: at,
+      error: `模型设置未确认，保存已停用：${error instanceof Error ? error.message : "读取失败"}` });
+  }
+  async function load() {
+    const owner = { ...context() }, at = ++revision;
+    publish({ ...owner, loading: owner.online, saving: false, revision: at, error: "" });
+    if (!owner.online) return;
+    try { return await read(owner, at); } catch (error) { failed(owner, at, error); }
+  }
+  async function save(update: SettingsUpdate) {
+    const owner = { ...context() };
+    if (!owner.online || view.loading || view.saving || !view.result || view.workspace !== owner.workspace)
+      throw new Error("请先成功读取当前项目的模型设置，再保存。");
+    if (update.expectedRevision !== view.result.revision) throw new Error("模型设置已变化，请重新读取。");
+    const at = ++revision;
+    publish({ ...owner, loading: false, saving: true, revision: at, error: "" });
+    try {
+      await invoke("model.configure", owner.workspace, update);
+      if (current(at, owner)) { const result = await read(owner, at); if (result) return result; }
+      throw new Error("保存后的读取已失效；请重新读取原项目确认结果。");
+    } catch (error) { failed(owner, at, error); throw error; }
+  }
+  return { load, save, invalidate() { revision++; } };
+}
+
+export function ModelConnectionFields({ connection }: { connection?: ModelConnection }) {
+  const [protocol, setProtocol] = useState<ModelConnection["protocol"]>(connection?.protocol ?? "chat-completions");
+  return <>
+    <label>连接名称<input name="connectionId" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}" defaultValue={connection?.connectionId ?? ""} readOnly={!!connection} placeholder="primary" /></label>
+    <label>接口协议<select name="protocol" value={protocol} onChange={(event) => setProtocol(event.target.value as ModelConnection["protocol"])}>
+      <option value="chat-completions">Chat Completions：生成 / 视觉</option><option value="anthropic-messages">Anthropic Messages：生成 / 视觉</option>
+      <option value="openai-decisions">OpenAI Decisions：决策</option><option value="typesafe-systemone">TypeSafe Jev System One：决策</option>
+      <option value="rapidocr-api">RapidOCR API：文字提取</option>
+    </select></label>
+    {connection && <p className="muted">更换接口协议时，不支持的用途会解除分配；可在用途列表中重新选择。</p>}
+    <label>完整请求端点<input type="url" name="endpoint" required defaultValue={connection?.endpoint ?? ""} placeholder="https://…" /></label>
+    <label>{protocol === "rapidocr-api" ? "已部署的 OCR 名称（配置标识）" : "模型标识"}<input name="model" required defaultValue={connection?.model ?? ""} /></label>
+    <label>API Key<input type="password" name="apiKey" defaultValue={connection?.apiKey ?? ""} autoComplete="off" /></label>
+    <label><input type="checkbox" name="localOnly" defaultChecked={connection?.provider === "local"} />仅连接本机服务</label>
+    {protocol === "typesafe-systemone" && <label><input type="checkbox" name="experimentalImages" defaultChecked={connection?.experimentalImages ?? false} />启用 Jev 实验图像输入</label>}
+  </>;
+}
+
+export function ModelSettings({ workspace, online, perform }: Context & { perform: Perform }) {
+  const context = useRef({ workspace, online }); context.current = { workspace, online };
+  const [view, setView] = useState<ModelSettingsView>({ workspace, online, loading: true, saving: false, revision: 0, error: "" });
+  const [selected, setSelected] = useState("");
+  const controller = useMemo(() => createModelSettings(() => context.current, setView), []);
+  useEffect(() => { setSelected(""); void controller.load(); return () => controller.invalidate(); }, [controller, workspace, online]);
+  const ready = online && view.workspace === workspace && !view.loading && !view.saving && !!view.result;
+  const settings = ready ? view.result : undefined;
+  const connection = settings?.connections.find((item) => item.connectionId === selected);
+  return <>
+    <p>配置连接，再分配生成、决策、视觉与文字提取用途。同一个实际支持相应能力的连接可以复用；固定用例无需模型。</p>
+    <p className="muted">Decision／Jev用于有限候选与条件决策，支持图像时可接收截图；不代表具备文字提取或坐标定位能力。协议选项描述接口形态，实际模型能力需验证。</p>
+    <button type="button" disabled={!online || view.saving} onClick={() => void controller.load()}>重新读取模型设置</button>
+    {!online ? <p role="status">执行引擎离线。</p> : view.loading ? <p role="status">正在读取模型设置…</p> : view.saving ? <p role="status">正在保存并读回模型设置…</p> : null}
+    {view.error && <p className="warning-text" role="alert">{view.error}</p>}
+    {settings && <>
+      <form key={`bindings:${view.revision}`} onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget);
+        void perform(() => controller.save(modelBindingUpdate(form, settings)), "模型用途已保存并读回。"); }}>
+        {MODEL_CAPABILITIES.map((capability) => <label key={capability}>{capabilityLabels[capability]}
+          <select name={capability} defaultValue={settings.bindings[capability] ?? ""}>
+            <option value="">未分配</option>
+            {settings.connections.filter((item) => supportsCapability(item.protocol, capability)).map((item) => <option key={item.connectionId} value={item.connectionId}>{item.connectionId} · {item.model}</option>)}
+          </select>
+        </label>)}
+        <button type="submit">保存用途分配</button>
+      </form>
+      <label>编辑连接<select value={selected} onChange={(event) => setSelected(event.target.value)}>
+        <option value="">新建连接</option>{settings.connections.map((item) => <option key={item.connectionId} value={item.connectionId}>{item.connectionId}</option>)}
+      </select></label>
+      <form key={`connection:${selected}:${view.revision}`} onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget);
+        void perform(() => controller.save(modelConnectionUpdate(form, settings, connection?.connectionId)), "模型连接已保存并读回。"); }}>
+        <ModelConnectionFields connection={connection} /><button className="primary">保存连接</button>
+      </form>
+      {connection && <button type="button" onClick={() => { const bindings = { ...settings.bindings };
+        for (const capability of MODEL_CAPABILITIES) if (bindings[capability] === connection.connectionId) delete bindings[capability];
+        void perform(() => controller.save({ expectedRevision: settings.revision, connections: settings.connections.filter((item) => item.connectionId !== connection.connectionId), bindings }), "连接及其用途分配已删除。");
+      }}>删除当前连接</button>}
+    </>}
+  </>;
+}

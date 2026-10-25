@@ -118,7 +118,7 @@ func lifetimeResponse(method string) any {
 	case "execute":
 		return contracts.NativeExecutionReply{RequestID: "request", SessionID: "session", Status: "completed"}
 	case "hello", "session/open":
-		return contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: "device", Platform: "ios", Session: contracts.NativeExecutionStatus{SessionID: "session", State: "idle"}, Capabilities: map[string]contracts.Capability{}}
+		return contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: "device", Platform: "ios", Session: contracts.NativeExecutionStatus{SessionID: "session", State: "idle"}, Capabilities: map[string]contracts.Capability{}}
 	case "session/status":
 		return contracts.NativeExecutionStatus{SessionID: "session", State: "idle"}
 	case "session/stop":

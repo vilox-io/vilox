@@ -21,7 +21,7 @@ func TestOwnedDocumentsPreserveScopeOrderAndAtomicChanges(t *testing.T) {
 			s.Close()
 		}
 	}()
-	for _, kind := range []string{"input", "closure"} {
+	for _, kind := range []string{"input", "closure", "goal"} {
 		t.Run(kind, func(t *testing.T) {
 			docs := []Doc{}
 			for _, row := range []struct{ id, workspace, owner string }{
@@ -161,7 +161,7 @@ func TestOwnedDocumentSetsExcludeHistoryAndPreserveGlobalOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, kind := range []string{"input", "closure"} {
+	for _, kind := range []string{"input", "closure", "goal"} {
 		t.Run(kind, func(t *testing.T) {
 			docs := []Doc{}
 			for i := 0; i < 2048; i++ {

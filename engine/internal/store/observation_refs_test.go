@@ -17,7 +17,7 @@ func TestObservationReferenceQueryFollowsOnlyRealLiveHold(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	hold := contracts.Hold{HoldID: "held", DeviceID: "device", WorkspaceID: "w", State: "active"}
-	observation := contracts.Observation{ObsID: "observation", DeviceID: hold.DeviceID, Origin: contracts.ObservationOrigin{HoldID: hold.HoldID}, TreeRef: "ev_tree", ScreenshotRef: "ev_shot"}
+	observation := contracts.Observation{ObsID: "observation", DeviceID: hold.DeviceID, Origin: contracts.ObservationOrigin{HoldID: hold.HoldID}, TreeRef: "ev_tree", ScreenshotRef: "ev_shot", Projection: "combined"}
 	for _, d := range []Doc{
 		{Kind: "hold", ID: hold.HoldID, Workspace: "w", Value: hold},
 		{Kind: "observation", ID: observation.ObsID, Workspace: "w", Value: observation},

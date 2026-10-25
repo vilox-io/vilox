@@ -25,7 +25,7 @@ func (e *VerificationError) Unwrap() error { return e.Cause }
 // definition or asks the planner for a draft and (by default) runs that draft.
 // The low-level case.* and run.* methods remain available to Studio, but they
 // are implementation steps rather than a second public authoring contract.
-func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, budget map[string]any, userPath string, mock map[string]any, sourceRefs []string, knowledgeRoots []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway) (map[string]any, error) {
+func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, userPath string, mock map[string]any, documentRefs []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway) (map[string]any, error) {
 	if base != nil && (goal == "" || caseID != "" || definitionHash != "" || base.CaseID == "" || base.Revision < 1) {
 		return nil, errors.New("VERIFICATION_BASE_CASE_INVALID")
 	}
@@ -46,7 +46,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if caseID != "" && definitionHash != "" {
 		return nil, errors.New("VERIFICATION_FROZEN_SELECTOR_AMBIGUOUS")
 	}
-	if (caseID != "" || definitionHash != "") && (goal != "" || len(expected) > 0 || len(budget) > 0 || userPath != "" || len(mock) > 0 || len(sourceRefs) > 0 || len(knowledgeRoots) > 0) {
+	if (caseID != "" || definitionHash != "") && (goal != "" || len(expected) > 0 || userPath != "" || len(mock) > 0 || len(documentRefs) > 0) {
 		return nil, errors.New("FROZEN_VERIFICATION_CONTEXT_NOT_ALLOWED")
 	}
 	requestID := store.ID("verification")
@@ -58,11 +58,9 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 		"caseId":          caseID,
 		"definitionHash":  definitionHash,
 		"deviceIds":       devices,
-		"budget":          budget,
 		"userPath":        userPath,
 		"mock":            mock,
-		"sourceRefs":      sourceRefs,
-		"knowledgeRoots":  knowledgeRoots,
+		"documentRefs":    documentRefs,
 		"execute":         execute,
 		"networkSessions": networkSessions,
 		"createdAt":       store.Now(),
@@ -147,7 +145,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if gateway == nil {
 		return fail(errors.New("VERIFICATION_PLANNER_UNAVAILABLE"))
 	}
-	draft, err := o.PlanDraftWithContext(ctx, workspace, goal, expected, mock, userPath, sourceRefs, knowledgeRoots, budget, base, gateway)
+	draft, err := o.PlanDraftWithContext(ctx, workspace, goal, expected, mock, userPath, documentRefs, base, gateway)
 	if err != nil {
 		return fail(err)
 	}
@@ -204,7 +202,7 @@ type runAdmission struct {
 
 func (o *Orchestrator) runAdmissionDocuments(ctx context.Context, run contracts.Run, admission runAdmission) ([]store.Doc, error) {
 	if admission.request == nil {
-		if admission.draft == nil || run.Kind != "draft" || admission.draft.definition.DefinitionHash != run.DefinitionHash {
+		if admission.draft == nil || run.Kind != "draft" && run.Kind != "qualification" || admission.draft.definition.DefinitionHash != run.DefinitionHash {
 			return nil, errors.New("DRAFT_ADMISSION_MISMATCH")
 		}
 		return []store.Doc{admission.draft.guard}, nil

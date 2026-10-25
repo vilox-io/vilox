@@ -171,10 +171,10 @@ App 管理读取不强制开 UI 执行器。安装等变更仍有 Device owner �
 |---|---|---|
 | `vilox case list / get / save` | 工作区、case/revision 或明确的 Flow 草稿文件 | 草稿、来源、版本与 CAS 结果 |
 | `vilox case collect` | 作者文件入口和配置 | TS/Flow 校验、依赖快照和定义身份；需要作者执行工具链 |
-| `vilox case plan` | 需求、预期、显式代码/知识/Mock/路径引用 | 模型生成的候选草稿；无模型时明确不可用，不妨碍手工作者用例 |
+| `vilox case plan` | 需求、预期、显式需求/接口/Mock/路径资料 | 模型生成的候选草稿；无模型时明确不可用，不妨碍手工作者用例 |
 | `vilox case try / freeze / export-ts` | 准确草稿/收集结果及设备/资源计划，或接受版本引用 | 真实试跑、接受后的不可变版本、单向 TS 导出；不把收集当成通过 |
 | `vilox verification submit / status / report` | 需求或已有定义、检查与上下文、目标/资源计划；后续 verificationId | 完整需求验证入口及同一运行/报告引用；复用 case/run 状态，不另造执行器 |
-| `vilox explore start` | 目标、边界、设备/网络与模型预算 | 探索 run/候选；通过 run 查询或取消；探索结束不自动证明业务通过 |
+| `vilox explore start` | 目标、边界与设备/网络 | 探索 run/候选；通过 run 查询或取消；探索结束不自动证明业务通过 |
 | `vilox run start` | 冻结定义、筛选、数据/平台变体、each_target 或分组 pool、目标/并发、failurePolicy 与资源计划 | 持久 runId 与最终采用计划；未启动 case 不占 worker 或端口 |
 | `vilox run list / status / details / watch` | 工作区或 runId | 列表、汇总、attempt/检查细节或增量事件；观看不重复提交 |
 | `vilox run cancel` | runId，可选准确 lane/设备范围 | 停止后续派发和真实结算；不把取消写成原生成功 |
@@ -188,7 +188,7 @@ App 管理读取不强制开 UI 执行器。安装等变更仍有 Device owner �
 |---|---|---|
 | `vilox report get / export / brief` | run/verification 引用、导出范围/新文件路径 | 同一报告、校验后的落盘包、带来源的修复 brief；不自动修改被测源码 |
 | `vilox evidence list / read / export` | 授权实体/证据引用、分块与输出路径 | 原始或视图数据及长度/哈希/完整性，受准确读取范围约束 |
-| `vilox model get / configure / review` | 模型角色、服务/模型配置与已有 secret 引用，或待审版本 | 实际配置/连接条件、模型审查建议；不自封业务真值 |
+| `vilox model get / configure / review` | 模型连接、generate/decide/vision/readText 用途分配，或待审版本 | 实际配置/连接条件、模型审查建议；不自封业务真值 |
 | `vilox policy get / update` | 工作区和准确配置修订 | 授权/保留/配额配置及 CAS 结果 |
 | `vilox baseline accept` | 准确候选和来源 | 显式接受的基线版本；不自动把当前错误画面变成正确结果 |
 
@@ -245,3 +245,51 @@ App 管理读取不强制开 UI 执行器。安装等变更仍有 Device owner �
 4. 管理、UI、网络、测试与恢复按实际平台/真机/模拟器 capability 验证；未支持/未运行/未知分别保留，不凭命令名计为验收通过。
 
 第 1 节随当前实现更新，第 2～5 节仍是目标目录；共同 Runtime 的实现与定向检查不能提升设备、模型、完整命令目录或发行验收状态。
+
+
+## 可选 CLI 与业务测试插件
+
+统一命令入口为 vilox。平台命令由一个私有 Bilibili CLI 插件提供，不要求测试 workspace 或启动 Engine；Dev 消费这些命令替代对应 Minions 调用。Test Studio 的 Bilibili 测试插件是另一安装物，只提供测试资产。
+
+```text
+vilox plugin install --source /path/to/bilibili-cli.vilox-plugin
+vilox plugin list
+vilox bilibili catalog
+vilox bilibili tapd bug get --project PROJECT --id BUG
+vilox bilibili fawkes build get --id BUILD
+vilox plugin install --source /path/to/bilibili-testing.vilox-plugin
+vilox --workspace WORKSPACE plugin case create --id bilibili-testing --version 0.1.0 --template search-content --inputs JSON
+vilox --workspace WORKSPACE plugin asset copy --id bilibili-testing --version 0.1.0 --asset ASSET --target fixtures/local.json
+```
+
+`plugin install/list/enable/remove` 通过同一 manager 在 CLI 本地执行。`plugin case create` 与资源读写由 Test API 提供，生成后仍走同一 case/run/report。MCP 只投影已登记的测试资源操作，平台插件不会因安装测试包而进入 Test MCP。命名与字段的现状以 `vilox help` 为准。
+
+目录包含一个操作不等于平台已接通：直接 API/MCP 的地址、账号、schema 与读写语义须真实成立。没有配置或服务绑定时明确失败，不自动调用 Minions。
+
+
+### 智能目标与无需模型复跑验证
+
+`vilox explore start`、作者 `agent.act` 使用同一目标合同。目标提供 `goal`，可选 `inputs`（具名的 `text` 与 `replace`）、`until`（selector/condition/expected）和 `allowVision`。探索仍显式选择 deviceIds；作者调用由运行上下文绑定设备，不再接收旧 hints 或单步 inputId。
+
+```ts
+const result = await agent.act("填写账户名称", {
+  inputs: { account: { text: "9007199254740993", replace: true } },
+  until: [{ selector: { id: "username" }, condition: "text", expected: "9007199254740993" }],
+});
+```
+
+Engine 从当前实际页面构造有限候选，已知输入直接引用，模型不能生成任意设备命令或替换输入。`completed` 表示独立目标条件满足，`explored` 表示探索结束；它们都不自动授予测试通过或无需模型资格。实际子输入、观察与停止阶段记录在目标过程里。
+
+| 入口 | 参数 | 结果 |
+|---|---|---|
+| `vilox goal get` / `vilox_goal_get` | attemptId、operationId | 当前目标、真实步骤及终态；未完成的同 ID 不重规划或续点 |
+| `vilox goal decide` / `vilox_goal_decide` | attemptId、operationId、decisionId、answers | 只回答当前目标发布的有限问题；不能注入控件或命令，响应不明时读回目标，不重复派发 |
+| `vilox case qualify` / `vilox_case_qualify` | caseId、expectedRevision、deviceIds、可选 networkSessions | 新的 qualification run；沿用既有调度/设备/网络所有者 |
+
+资格验证只接受依赖可证明的受控 Flow，要求明确 setup、cleanup 和业务检查，禁止 `act`、引擎模型与宿主决策；当前没有内置OCR。每个适用设备必须完成两次新的完整 attempt；失败、中断和跳过不授予该设备资格。不透明 TypeScript 依赖标为未证明，不通过 Engine 的零调用数猜测其依赖。结果写入已封存报告，绑定用例版本与实际设备覆盖；不自动冻结或接受基线。
+
+Flow 的 setup/cleanup 使用同一套步骤语法，分别在正文前后执行。`until` 保留明确条件，`scroll` 保留容器 selector 和方向，普通原生动作不需要截图。录制数据保存为可编辑输入值，Mock 复制实际绑定使用的不可变规则，不读取后来修改的手工会话规则。
+
+`decisionSource: "host"` 让Codex等宿主回答同一循环的问题，无需给Engine配置决策模型。`run.details`或`goal.get`返回pending中的decisionId、observationId、questions和证据引用；宿主按每个问题的name选择一个已提供的choice后调用goal.decide。宿主决策仍属于首次AI/人工指导，不能把Engine没有模型调用误解成无需AI回归。Engine重启后不会恢复等待或重放旧选择。
+
+目标的可选`web`声明App内明确的`url`、`rootPath`、按平台需要的`debugPort`与DOM `until`（selector/matcher/expected）。标准HTML控件根据实际DOM生成候选；DOM输入只选取`replace: true`的明确输入，不用替换操作冒充追加。原生与DOM预期都来自调用者，探索不会根据看到的结果反写预期。固定DOM Flow使用`web: {scope, selector, action: click|fill|scroll, valueFrom?}`，检查使用`check: {id, web: {scope, selector, matcher, expected}}`；仍通过原作者层和WebView Manager执行，没有第二套DOM解释器或设备所有者。平台要求App开放调试时，现有调试条件仍须满足。

@@ -207,4 +207,19 @@ func TestRunBindingKeepsItsOwnRulesProvenanceWhenManualSessionIsBorrowed(t *test
 	if current := capturedSession(t, n, s.SessionID); current.MockSetID != manual.MockSetID || current.MockRevision != manual.MockRevision {
 		t.Fatal("borrow overwrote saved manual provenance", current)
 	}
+	recorded, err := n.BindingRules(ctx, "w", binding.BindingID)
+	if err != nil || !reflect.DeepEqual(recorded, runRules) {
+		t.Fatal("recording copied current manual rules instead of executed rules", recorded, err)
+	}
+	recorded[0].Body = "edited copy"
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", []Rule{{ID: "later", Action: "mock", Status: 200, Body: "later"}}); err != nil {
+		t.Fatal(err)
+	}
+	recorded, err = n.BindingRules(ctx, "w", binding.BindingID)
+	if err != nil || !reflect.DeepEqual(recorded, runRules) {
+		t.Fatal("later binding or edited draft changed the recorded program", recorded, err)
+	}
+	if _, err := n.BindingRules(ctx, "other", binding.BindingID); err == nil {
+		t.Fatal("recording read another workspace's rules")
+	}
 }

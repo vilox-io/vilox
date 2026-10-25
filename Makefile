@@ -11,7 +11,7 @@ check:
 	cd desktop && npm run check && npm test
 engine:
 	mkdir -p dist
-	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox && go build -trimpath -o ../dist/vilox-dev-bridge ./cmd/vilox-dev-bridge
+	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox && go build -trimpath -o ../dist/vilox-ui-bridge ./cmd/vilox-ui-bridge
 worker:
 	cd worker && npm ci && npm run build
 desktop:

@@ -4,79 +4,74 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 )
 
-func TestAgentNonInputDecisionIsNeverReinferredUnderTheSameInputID(t *testing.T) {
-	for _, action := range []string{"wait", "finish"} {
-		t.Run(action, func(t *testing.T) {
-			o, _, attempt := liveAgentAttempt(t)
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				decision := fmt.Sprintf(`{"action":%q,"params":{},"publicExplanation":"observed fixture","evidenceRefs":[]}`, action)
-				fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, decision)
-			}))
-			defer server.Close()
-			configureAgentModel(t, o, "planner", server.URL)
-			principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
-			params := map[string]any{"goal": "inspect fixture", "inputId": "decision-1"}
-			first, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params)
-			if err != nil {
-				t.Fatal(err)
-			}
-			second, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params)
-			firstJSON, firstErr := json.Marshal(first)
-			secondJSON, secondErr := json.Marshal(second)
-			if err != nil || firstErr != nil || secondErr != nil || !bytes.Equal(firstJSON, secondJSON) || calls.Load() != 1 {
-				t.Fatal("response loss changed a no-input decision into another model action", first, second, calls.Load(), err)
-			}
-			for _, changed := range []map[string]any{
-				{"goal": "another task", "inputId": "decision-1"},
-				{"goal": "inspect fixture", "inputId": "decision-1", "hints": map[string]any{"operation": "tap"}},
-			} {
-				if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", changed); err == nil || err.Error() != "INPUT_ID_CONFLICT" || calls.Load() != 1 {
-					t.Fatal("changed authored intent reused a decision", err, calls.Load())
-				}
-			}
-			if inputs, err := o.Authority.Inputs(context.Background(), attempt.RunID); err != nil || len(inputs) != 0 {
-				t.Fatal("wait/finish fabricated native input", inputs, err)
-			}
-		})
-	}
-}
-
-func TestAgentIncompleteInferenceRequiresANewExplicitAuthoredAction(t *testing.T) {
+func TestGoalResultIsNeverReinferredUnderTheSameOperationID(t *testing.T) {
 	o, _, attempt := liveAgentAttempt(t)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		http.Error(w, "fixture unavailable", http.StatusServiceUnavailable)
+		writeGoalDecision(t, w, readGoalDecision(t, r), "Finish goal")
 	}))
 	defer server.Close()
-	configureAgentModel(t, o, "planner", server.URL)
+	configureAgentModel(t, o, "decide", server.URL)
 	principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
-	params := map[string]any{"goal": "inspect fixture", "inputId": "incomplete-1"}
-	if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err == nil {
-		t.Fatal("failed inference succeeded")
+	params := map[string]any{"goal": "inspect fixture", "operationId": "goal-1"}
+	first, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params)
+	if err != nil {
+		t.Fatal(err)
 	}
-	before := calls.Load()
-	if before == 0 {
-		t.Fatal("fixture did not reach inference")
+	second, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params)
+	left, _ := json.Marshal(first)
+	right, _ := json.Marshal(second)
+	if err != nil || !bytes.Equal(left, right) || calls.Load() != 1 {
+		t.Fatal(first, second, calls.Load(), err)
 	}
-	if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err == nil || err.Error() != "MODEL_ACTION_RESULT_INCOMPLETE" || calls.Load() != before {
-		t.Fatal("incomplete action silently re-inferred", err, before, calls.Load())
+	if first.(contracts.GoalResult).Status != "explored" {
+		t.Fatal(first)
 	}
-	params["inputId"] = "incomplete-2"
-	if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err == nil || calls.Load() <= before {
-		t.Fatal("new explicit authored action was not distinct", err, calls.Load())
+	if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", map[string]any{"goal": "another goal", "operationId": "goal-1"}); err == nil || err.Error() != "GOAL_ID_CONFLICT" {
+		t.Fatal(err)
 	}
 	if inputs, err := o.Authority.Inputs(context.Background(), attempt.RunID); err != nil || len(inputs) != 0 {
-		t.Fatal("model failure admitted native input", inputs, err)
+		t.Fatal(inputs, err)
+	}
+}
+func TestFailedGoalRequiresANewExplicitOperationAndKeepsOriginalFailure(t *testing.T) {
+	o, _, attempt := liveAgentAttempt(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "fixture unavailable", 503) }))
+	defer server.Close()
+	configureAgentModel(t, o, "decide", server.URL)
+	principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
+	params := map[string]any{"goal": "inspect fixture", "operationId": "failed-1"}
+	for range 2 {
+		if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err == nil || err.Error() != "MODEL_PROVIDER_REJECTED" {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal("failed goal was resubmitted", calls.Load())
+	}
+	params["operationId"] = "failed-2"
+	if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err == nil || calls.Load() != 2 {
+		t.Fatal(err, calls.Load())
+	}
+}
+func TestInterruptedGoalArtifactDoesNotResumeOrDispatch(t *testing.T) {
+	o, _, attempt := liveAgentAttempt(t)
+	request := contracts.GoalRequest{OperationID: "interrupted", Goal: "inspect fixture"}
+	if _, _, _, err := o.beginGoal(context.Background(), "w", attempt, request); err != nil {
+		t.Fatal(err)
+	}
+	result, err := o.runGoal(context.Background(), "w", attempt, request)
+	if err == nil || err.Error() != "GOAL_RESULT_INCOMPLETE" || len(result.Inputs) != 0 {
+		t.Fatal(result, err)
 	}
 }

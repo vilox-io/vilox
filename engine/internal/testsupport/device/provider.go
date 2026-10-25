@@ -84,10 +84,11 @@ func (p *Provider) Commands() []contracts.NativeCommand {
 func (p *Provider) device() contracts.Device {
 	caps := map[string]contracts.Capability{}
 	for _, op := range []string{"tap", "type", "swipe", "key", "gesture", "launch", "terminate", "observe", "reset.app-data", "reset.reinstall", "install"} {
-		caps[op] = contracts.Capability{Operation: op, Status: "available", Basis: "isolated SDK fixture, not device acceptance", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "native_rpc"}
+		caps[op] = contracts.Capability{Operation: op, Status: "available", Basis: "isolated SDK fixture, not device acceptance", ProtocolVersion: contracts.NativeProtocolVersion, CertaintyMode: "native_rpc"}
 		if op == "install" || op == "reset.app-data" || op == "reset.reinstall" {
 			capability := caps[op]
 			capability.CertaintyMode = "verified_tool_receipt"
+			capability.ProtocolVersion = contracts.ProtocolVersion
 			caps[op] = capability
 		}
 	}
@@ -147,7 +148,8 @@ func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (pr
 	readNodes := func() []contracts.UINode {
 		nodes := []contracts.UINode{}
 		for i, id := range []string{"login", "username", "password", "greeting", "badge", "save"} {
-			nodes = append(nodes, contracts.UINode{NodeID: id, ID: id, Text: texts[id], Package: "dev.vilox.fixture", Bounds: []int64{20, int64(40 + i*60), 300, int64(90 + i*60)}, Enabled: true, Clickable: true, Visible: func() *bool { v := true; return &v }(), Children: []contracts.UINode{}})
+			editable := id == "username" || id == "password"
+			nodes = append(nodes, contracts.UINode{Editable: &editable, NodeID: id, ID: id, Text: texts[id], Package: "dev.vilox.fixture", Bounds: []int64{20, int64(40 + i*60), 300, int64(90 + i*60)}, Enabled: true, Clickable: true, Visible: func() *bool { v := true; return &v }(), Children: []contracts.UINode{}})
 		}
 		return nodes
 	}
@@ -159,12 +161,27 @@ func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (pr
 		return providers.RawObservation{}, err
 	}
 	complete := true
-	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), SessionID: p.session}, nil
+	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), SessionID: p.session, Projection: "combined"}, nil
 }
-func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
 	facts, err := p.observationFacts(ctx, d)
 	if err != nil {
 		return facts, err
+	}
+	facts.Projection = projection
+	if projection != contracts.ObserveCombined {
+		method := "tree-only-v1"
+		if projection == contracts.ObservePixels {
+			method = "pixels-only-v1"
+			facts.Tree, facts.TreeComplete, facts.KeyboardVisible, facts.TreeStructure = nil, nil, nil, ""
+		}
+		facts.Capture, err = json.Marshal(map[string]any{"method": method, "source": map[string]any{"sessionId": d.SessionID}})
+		if err != nil {
+			return facts, err
+		}
+	}
+	if !contracts.ObservationHasPixels(projection) {
+		return facts, nil
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 360, 640))
 	for y := 0; y < 640; y++ {
@@ -298,7 +315,7 @@ func (p *Provider) OpenSession(_ context.Context, d contracts.Device) (contracts
 		return contracts.NativeHello{}, errors.New("SESSION_NOT_STOPPED")
 	}
 	p.session, p.status, p.sequence = store.ID("session"), "idle", 0
-	return contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: p.id, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: p.session, State: p.status}, Capabilities: p.device().Capabilities}, nil
+	return contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: p.id, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: p.session, State: p.status}, Capabilities: p.device().Capabilities}, nil
 }
 func (p *Provider) Reset(context.Context, contracts.Device, providers.ResetRequest) (string, error) {
 	p.mu.Lock()

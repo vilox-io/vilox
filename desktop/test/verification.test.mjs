@@ -40,13 +40,13 @@ function form(extra = {}) {
   return value;
 }
 
-test("optional structured context is omitted unless explicitly supplied, including knowledge directories", () => {
+test("optional requirement documents are explicit and no source knowledge directory is submitted", () => {
   assert.deepEqual(verificationParams(form()), { goal: "Verify search", deviceIds: ["android"], execute: true });
   const value = form({ userPath: "Open Search → Submit", expected: '{"emptyText":"No results"}', mock: JSON.stringify(draft.mockScopes),
-    sourceRefs: "docs/search.md\n src/search.ts \ndocs/search.md", knowledgeRoots: ".knowledge/search\n", execute: "draft" });
+    documentRefs: "docs/search.md\n docs/interfaces.md \ndocs/search.md", execute: "draft" });
   value.append("devices", "ios");
   assert.deepEqual(verificationParams(value), { goal: "Verify search", deviceIds: ["android", "ios"], execute: false, userPath: "Open Search → Submit",
-    expected: { emptyText: "No results" }, mock: draft.mockScopes, sourceRefs: ["docs/search.md", "src/search.ts"], knowledgeRoots: [".knowledge/search"] });
+    expected: { emptyText: "No results" }, mock: draft.mockScopes, documentRefs: ["docs/search.md", "docs/interfaces.md"] });
   assert.deepEqual(verificationParams(form({ mock: "{}" })).mock, {});
 });
 
@@ -58,11 +58,11 @@ test("invalid context cannot silently become a rounded Mock or an empty selectio
 
 test("a goal-only draft needs no device while execution and invalid explicit selections remain rejected", () => {
   const value = form({ execute: "draft", userPath: "Open Search → Submit", expected: '{"emptyText":"No results"}',
-    mock: JSON.stringify(draft.mockScopes), sourceRefs: "docs/search.md", knowledgeRoots: ".knowledge/search" });
+    mock: JSON.stringify(draft.mockScopes), documentRefs: "docs/search.md" });
   value.delete("devices");
   assert.deepEqual(verificationParams(value), { goal: "Verify search", deviceIds: [], execute: false,
     userPath: "Open Search → Submit", expected: { emptyText: "No results" }, mock: draft.mockScopes,
-    sourceRefs: ["docs/search.md"], knowledgeRoots: [".knowledge/search"] });
+    documentRefs: ["docs/search.md"] });
   value.set("execute", "run");
   assert.throws(() => verificationParams(value), /请选择验证设备/);
   value.set("execute", "draft");
@@ -239,7 +239,8 @@ test("stored locators cannot import parameters or a different workspace's pendin
 
 test("the UI exposes optional context and incomplete verification never advertises a sealed report", () => {
   const html = renderToStaticMarkup(createElement(Verification, { workspace: "project", devices: [], online: true, asOf: "10", mockSource: "{}", perform() {}, loadDraft() {}, openRun() {}, openReport() {} }));
-  for (const field of ["userPath", "mock", "expected", "sourceRefs", "knowledgeRoots"]) assert.match(html, new RegExp(`name="${field}"`));
+  for (const field of ["userPath", "mock", "expected", "documentRefs"]) assert.match(html, new RegExp(`name="${field}"`));
+  assert.doesNotMatch(html, /name="knowledgeRoots"|源码文件|选择知识目录/);
   assert.match(html, /上下文均可不填/);
   assert.match(html, /只生成待复核草稿时无需选择设备/);
   assert.match(html, /CSV、XLSX、DOCX、XMind/);
@@ -267,13 +268,11 @@ test("same-case requirement changes send baseCase through the unique verificatio
 test("omitted continuation declarations inherit while explicit clear controls send empty arrays", () => {
   const baseCase = { caseId: "search", revision: 4 }, value = form({ execute: "draft" });
   value.delete("devices");
-  assert.equal("sourceRefs" in verificationParams(value, baseCase), false);
+  assert.equal("documentRefs" in verificationParams(value, baseCase), false);
   assert.equal("knowledgeRoots" in verificationParams(value, baseCase), false);
-  value.set("clearSourceRefs", "on"); value.set("clearKnowledgeRoots", "on");
-  assert.deepEqual(verificationParams(value, baseCase).sourceRefs, []);
-  assert.deepEqual(verificationParams(value, baseCase).knowledgeRoots, []);
-  value.set("sourceRefs", "src/new.ts"); value.set("knowledgeRoots", "knowledge/new");
-  assert.deepEqual(verificationParams(value, baseCase).sourceRefs, ["src/new.ts"]);
-  assert.deepEqual(verificationParams(value, baseCase).knowledgeRoots, ["knowledge/new"]);
+  value.set("clearDocumentRefs", "on");
+  assert.deepEqual(verificationParams(value, baseCase).documentRefs, []);
+  value.set("documentRefs", "docs/new.md");
+  assert.deepEqual(verificationParams(value, baseCase).documentRefs, ["docs/new.md"]);
   for (const revision of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => verificationParams(value, { caseId: "search", revision }), /精确草稿版本/);
 });

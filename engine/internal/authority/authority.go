@@ -370,7 +370,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	i := contracts.NativeInput{InputID: id, HoldID: h.HoldID, Sequence: sequence, SessionID: d.SessionID, CertaintyMode: cap.CertaintyMode, OwnerID: h.OwnerID, DeviceID: d.DeviceID, AttemptID: attempt, Epoch: h.Epoch, PayloadHash: hash, AuthoredRequestHash: requestHash, Operation: op, Payload: auditPayload, StudioState: "planned", Settlement: "not_sent", CreatedAt: store.Now()}
 	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: hold, Workspace: workspace, Expected: &holdRevision, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &deviceRevision, ReadOnly: true})
 	if source, ok := a.providers[d.Platform].(providers.LifecycleSource); ok && nativeLifecycleOperation(op, params) {
-		command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
+		command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
 		return a.inputLifecycleSource(ctx, workspace, h, d, i, command, source, &scope, settleBudget, settledState)
 	}
 	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i, CreateOnly: true}}, "input.updated", id); e != nil {
@@ -413,7 +413,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	i = dispatch
 	d = nextDevice
-	command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
+	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
 	if RequiresObservation(op) {
 		command.Observation = contracts.NativeCaptureRef{CaptureSeq: obs.CaptureSeq, SessionID: obs.SessionID, AppContext: obs.AppContext, Viewport: obs.Viewport}
 	}

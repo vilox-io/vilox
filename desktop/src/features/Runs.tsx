@@ -30,6 +30,7 @@ import {
 } from "../components/ui";
 import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
 import { downloadReport, type ReportDownloadProgress } from "../report-download";
+import { GoalTrace } from "./GoalTrace";
 import { deviceLabel } from "../device-state";
 
 export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
@@ -231,6 +232,8 @@ export function RunTable({
                     ? "自然语言探索"
                     : r.kind === "draft"
                       ? "草稿试验"
+                      : r.kind === "qualification"
+                        ? "无需 AI 服务复跑验证"
                       : "冻结版本回归"}
                 </strong>
                 <small className="mono">{r.runId.slice(-12)}</small>
@@ -496,6 +499,13 @@ export function ReportView({
         {online ? "已校验清单" : "本机保存的封存版本，仅只读"}
       </p>
       <ReportNativeTimeline report={report} inputs={nativeInputs} />
+      {report.qualification && <section className="panel">
+        <h3>{report.qualification.status === "qualified" ? "测试驱动无需模型复跑：已验证" : "测试驱动无需模型复跑：未通过验证"}</h3>
+        <p>用例 {report.qualification.caseId} · r{report.qualification.revision}。只适用于本报告实际覆盖的设备与环境；不自动接受基线。</p>
+        <ul>{report.qualification.coverage.map(row => <li key={`${row.testId}:${row.deviceId}`}>
+          {deviceLabel(report.devices?.find(device => device.deviceId === row.deviceId), row.deviceId)} · {row.state} · 完整尝试 {row.attempts} 次
+        </li>)}</ul>
+      </section>}
       {report.matrix && report.devices && (
         <div className="panel table-scroll">
           <table>
@@ -559,6 +569,7 @@ export function ReportView({
       </div>
       {selected ? (
         <>
+          <GoalTrace goals={report.goals ?? []} devices={report.devices} attemptId={selected.attemptId} />
           {selected.generatedDraft && <GeneratedDraftLink attempt={selected} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
           <div className="dimension-row">
             <Badge

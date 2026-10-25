@@ -18,14 +18,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(here, '../../../worker/package.json'));
 const { build } = require('esbuild');
 const native = path.resolve(here, '../entry/src/main/ets/native');
+const nativeSchema = fs.readFileSync(path.resolve(here, '../../../contracts/generated/native-schema.json'), 'utf8');
 const bundle = await build({
   stdin: { contents: "export {NativeServer} from './NativeServer'; export {NativeUiTest} from './NativeUiTest'; export {NativeIdentity} from './NativeIdentity';", resolveDir: native, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   loader: { '.ets': 'ts' }, resolveExtensions: ['.ets', '.ts', '.js'],
   plugins: [{ name: 'sdk-read-lifetime-boundary', setup(builder) {
-    builder.onResolve({ filter: /^\.\/(LocalRuntime|SchemaValidator)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
-    builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'js', contents:
-      args.path === './LocalRuntime' ? 'export const LocalRuntime = { record() {} };' : 'export class SchemaValidator { validate() {} }' }));
+    builder.onResolve({ filter: /^\.\/LocalRuntime$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+    builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ loader: 'js', contents: 'export const LocalRuntime = { record() {} };' }));
     builder.onResolve({ filter: /^(@ohos\.|@kit\.)/ }, args => ({ path: args.path, namespace: 'sdk' }));
     builder.onLoad({ filter: /.*/, namespace: 'sdk' }, args => ({ loader: 'js', contents:
       args.path === '@ohos.net.socket' ? 'export default {constructTCPSocketServerInstance: () => fixture.socketServer};' :
@@ -125,9 +125,10 @@ async function harness({ pauseAt, beforeMessage, cleanupFailure = false, lostFir
   vm.runInNewContext(bundle.outputFiles[0].text, { fixture, module, exports: module.exports, Uint8Array, ArrayBuffer,
     setTimeout, console: { error: value => logs.push(value) } });
   const { NativeServer, NativeIdentity, NativeUiTest } = module.exports; nativeIdentity = NativeIdentity;
-  const server = new NativeServer({ deviceId: 'test-device', preparationId: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', '{}', new NativeUiTest(binding));
+  const server = new NativeServer({ deviceId: 'test-device', preparationId: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', nativeSchema, new NativeUiTest(binding));
   await server.start();
-  async function request(route = '/v2/observe', { lifetime = true, body = { sessionId: server.runtime.hello('test-device').session.sessionId }, headers = '' } = {}) {
+  async function request(route = '/v2/observe', { lifetime = true, body, projection = 'combined', headers = '' } = {}) {
+    if (body === undefined) body = { sessionId: server.runtime.hello('test-device').session.sessionId, ...(route === '/v2/observe' ? { projection } : {}) };
     const client = net.createConnection({ host: '127.0.0.1', port: tcp.address().port, allowHalfOpen: true });
     clients.add(client); client.on('close', () => clients.delete(client));
     client.on('error', () => {}); let received = '';
@@ -163,6 +164,46 @@ async function harness({ pauseAt, beforeMessage, cleanupFailure = false, lostFir
   };
 }
 
+async function productionReadTrace(route, projection) {
+  const h = await harness();
+  try {
+    const r = await h.request(route, { projection }); await r.done();
+    assert.match(r.connection.sends[0], /^HTTP\/1.1 200 OK/);
+    const response = JSON.parse(r.connection.sends[0].split('\r\n\r\n')[1]);
+    if (route === '/v2/observe') assert.equal(response.projection, projection);
+    assert.equal(h.status().state, 'idle'); assert.equal(h.executor.seq, 1); assert.equal(h.handles.size, 0);
+    assert.equal(h.calls.at(-1).route, 'call/BackendObjectsCleaner');
+    assert.equal(h.calls.filter(call => call.route === 'call/BackendObjectsCleaner').length, 1);
+    return h.calls.slice(0, -1).map(call => call.route);
+  } finally { await h.close(); }
+}
+// Derive cancellation points from the production path for each projection.
+// A newly added RPC must be tested too, rather than falling outside a numeric loop.
+const observationTraces = [];
+for (const projection of ['tree', 'pixels', 'combined']) observationTraces.push({ projection, routes: await productionReadTrace('/v2/observe', projection) });
+const candidateTrace = await productionReadTrace('/v2/candidate');
+test('production read traces honor every projection and expose all cancellation points', t => {
+  for (const profile of observationTraces) {
+    assert.ok(profile.routes.length > 0);
+    assert.equal(profile.routes.includes('screenshot'), profile.projection !== 'tree');
+    assert.equal(profile.routes.includes('layout'), profile.projection !== 'pixels');
+    t.diagnostic(profile.projection + ': ' + profile.routes.join(' -> '));
+  }
+  assert.ok(candidateTrace.length > 0); assert.equal(candidateTrace.includes('screenshot'), false);
+});
+test('invalid observation projections are rejected by the production validator before SDK admission', async () => {
+  const h = await harness();
+  try {
+    for (const projection of [undefined, 'auto']) {
+      const body = { sessionId: h.status().sessionId, ...(projection === undefined ? {} : { projection }) };
+      const r = await h.request('/v2/observe', { body }); await r.done();
+      assert.match(r.connection.sends[0], /^HTTP\/1.1 400 Bad Request/);
+      assert.equal(JSON.parse(r.connection.sends[0].split('\r\n\r\n')[1]).code, 'NATIVE_OBSERVATION_REQUEST_INVALID');
+      assert.equal(h.calls.length, 0); assert.equal(h.executor.seq, 0); assert.equal(h.status().state, 'idle');
+    }
+  } finally { await h.close(); }
+});
+
 for (const kind of ['close', 'error']) {
   test('queued declared read abandoned by ' + kind + ' starts no native RPC', async () => {
     const h = await harness({ beforeMessage: kind });
@@ -174,13 +215,14 @@ for (const kind of ['close', 'error']) {
     } finally { await h.close(); }
   });
 
-  for (let pauseAt = 1; pauseAt <= 12; pauseAt++) {
-    test('declared read ' + kind + ' during actual RPC ' + pauseAt + ' drains before stopping the next phase', async () => {
+  for (const profile of observationTraces) for (let pauseAt = 1; pauseAt <= profile.routes.length; pauseAt++) {
+    test('declared ' + profile.projection + ' read ' + kind + ' during actual RPC ' + pauseAt + ' drains before stopping the next phase', async () => {
       const h = await harness({ pauseAt });
       try {
-        const r = await h.request(); await h.reached.promise; await r.abandon(kind);
+        const r = await h.request('/v2/observe', { projection: profile.projection }); await h.reached.promise; await r.abandon(kind);
         assert.equal(h.active(), 1); assert.equal(h.status().state, 'running');
         assert.equal(h.calls.length, pauseAt); assert.equal(h.destroyed(), pauseAt - 1);
+        assert.deepEqual(h.calls.map(call => call.route), profile.routes.slice(0, pauseAt));
         assert.equal(h.executor.seq, 0); assert.equal(h.executor.frames.length, 0);
         const busy = await h.request(); await busy.done();
         assert.equal(JSON.parse(busy.connection.sends[0].split('\r\n\r\n')[1]).code, 'NATIVE_OBSERVATION_BUSY');
@@ -196,7 +238,7 @@ for (const kind of ['close', 'error']) {
         // The next independent observation reuses the one returned driver and
         // the shared handle ledger; the prior connection's check cannot leak.
         h.fixture.pauseAt = undefined;
-        const next = await h.request(); await next.done();
+        const next = await h.request('/v2/observe', { projection: profile.projection }); await next.done();
         assert.match(next.connection.sends[0], /^HTTP\/1.1 200 OK/);
         assert.equal(h.calls.filter(call => call.route === 'call/Driver.create').length, 1);
         assert.equal(h.executor.seq, 1); assert.equal(h.handles.size, 0);
@@ -289,12 +331,13 @@ for (const kind of ['close', 'error']) {
       assert.equal(h.executor.frames.length, 0); assert.deepEqual(r.connection.sends, []);
     } finally { await h.close(); }
   });
-  for (let pauseAt = 1; pauseAt <= 10; pauseAt++) {
+  for (let pauseAt = 1; pauseAt <= candidateTrace.length; pauseAt++) {
     test('candidate ' + kind + ' during RPC ' + pauseAt + ' drains and never publishes an input frame', async () => {
       const h = await harness({ pauseAt });
       try {
         const r = await h.request('/v2/candidate'); await h.reached.promise; await r.abandon(kind);
         assert.equal(h.active(), 1); assert.equal(h.status().state, 'running'); assert.equal(h.calls.length, pauseAt);
+        assert.deepEqual(h.calls.map(call => call.route), candidateTrace.slice(0, pauseAt));
         const busy = await h.request(); await busy.done();
         assert.equal(JSON.parse(busy.connection.sends[0].split('\r\n\r\n')[1]).code, 'NATIVE_OBSERVATION_BUSY');
         assert.equal(h.calls.length, pauseAt, 'observe must share the candidate native lane');

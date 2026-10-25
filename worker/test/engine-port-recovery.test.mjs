@@ -207,6 +207,30 @@ test("an absolute request timeout remains unknown and does not retry", async (t)
   });
 });
 
+test("model planning and review do not inherit the generic RPC deadline", async (t) => {
+  for (const method of ["case.planDraft", "verification.submit", "model.review", "attempt.op"]) {
+    const received = deferred();
+    let finish;
+    await withEngine((_input, response) => {
+      finish = () => response.end(JSON.stringify({ result: { completed: true } }));
+      received.resolve();
+    }, async ({ port, seen }) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      try {
+        let settled = false;
+        const waiting = port.call({ method, params: {} }).finally(() => { settled = true; });
+        await received.promise;
+        t.mock.timers.tick(600000);
+        await Promise.resolve();
+        assert.equal(settled, false, method);
+        finish();
+        assert.deepEqual(await waiting, { completed: true });
+        assert.equal(seen.length, 2);
+      } finally { t.mock.timers.reset(); }
+    });
+  }
+});
+
 test("ordinary share reports preserve result bytes while nonmutating errors remain marked nonmutating", async () => {
   await withEngine((input, response) => {
     if (input.method === "report.export") response.end(JSON.stringify({ result: { archiveId: "archive", fileName: "report.zip" } }));

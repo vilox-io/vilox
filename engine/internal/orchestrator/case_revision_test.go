@@ -63,13 +63,13 @@ func TestCaseDraftMissingContextDeclarationsRequiresResave(t *testing.T) {
 	if _, err := o.Store.Get(ctx, "case_draft", caseID, &draft); err != nil {
 		t.Fatal(err)
 	}
-	delete(draft, "sourceRefs")
+	delete(draft, "documentRefs")
 	if err := o.Store.Put(ctx, "case_draft", caseID, "w", draft); err != nil {
 		t.Fatal(err)
 	}
 	gateway, prompt := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
 	revision := *draftRevision(t, o, "w", caseID)
-	if _, err := o.PlanDraftWithContext(ctx, "w", "Continue", nil, nil, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway); err == nil || err.Error() != "CASE_CONTEXT_DECLARATIONS_REQUIRED" {
+	if _, err := o.PlanDraftWithContext(ctx, "w", "Continue", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway); err == nil || err.Error() != "CASE_CONTEXT_DECLARATIONS_REQUIRED" {
 		t.Fatal("missing declarations inferred from old text", err)
 	}
 	if prompt() != "" {
@@ -82,7 +82,7 @@ func TestCaseDraftMissingContextDeclarationsRequiresResave(t *testing.T) {
 	if _, err := o.Store.Get(ctx, "case_draft", caseID, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.SourceRefs == nil || saved.KnowledgeRoots == nil {
+	if saved.DocumentRefs == nil {
 		t.Fatal("explicit resave did not publish declarations")
 	}
 }

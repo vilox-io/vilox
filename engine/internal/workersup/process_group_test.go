@@ -3,6 +3,7 @@ package workersup
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/processgroup"
 	"errors"
 	"fmt"
 	"os"
@@ -55,7 +56,7 @@ const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;fs.writeFileSyn
 				f.release(mode)
 			}
 			authorResult(t, done, want)
-			if gone, err := workerGroupGone(parentPID); err != nil || !gone {
+			if gone, err := processgroup.Gone(parentPID); err != nil || !gone {
 				t.Fatal("parent Wait left its actual child group alive", parentPID, childPID, gone, err)
 			}
 			var closure contracts.ResourceClosure
@@ -85,7 +86,7 @@ func TestWorkerProcessGroupUnconfirmedProbeCannotCloseReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = signalWorkerGroup(cmd.Process.Pid, syscall.SIGKILL)
+		_ = processgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 	})
 	// A real live group cannot be called retired merely because an unrelated
@@ -94,15 +95,15 @@ func TestWorkerProcessGroupUnconfirmedProbeCannotCloseReceipt(t *testing.T) {
 	if err := parent.Run(); err != nil {
 		t.Fatal(err)
 	}
-	err = waitWorkerGroup(cmd.Process.Pid, time.Now())
-	if !errors.Is(err, ErrWorkerGroupUnconfirmed) {
+	err = processgroup.Wait(cmd.Process.Pid, time.Now())
+	if !errors.Is(err, processgroup.ErrExitUnconfirmed) {
 		t.Fatal("live group unexpectedly retired", err)
 	}
 	closure, err := workerRetirementClosure(contracts.ResourceClosure{OwnerID: "attempt", Status: "pending"}, nil, parent.ProcessState, err)
 	if !errors.Is(err, ErrWorkerGroupUnconfirmed) || closure.Status != "unresolved" || closure.ProofRef != "" {
 		t.Fatal("unconfirmed group was given a close receipt", closure, err)
 	}
-	if gone, err := workerGroupGone(cmd.Process.Pid); err != nil || gone {
+	if gone, err := processgroup.Gone(cmd.Process.Pid); err != nil || gone {
 		t.Fatal("read-only probe changed the real process", gone, err)
 	}
 }
@@ -127,11 +128,11 @@ func TestWorkerProcessGroupDarwinZombieRequiresActualReaping(t *testing.T) {
 		}
 	}()
 	awaitWorkerCondition(t, "owned zombie group", func() bool {
-		_, err := workerGroupGone(cmd.Process.Pid)
+		_, err := processgroup.Gone(cmd.Process.Pid)
 		return errors.Is(err, syscall.EPERM)
 	})
 	done := make(chan error, 1)
-	go func() { done <- waitWorkerGroup(cmd.Process.Pid, time.Now().Add(time.Second)) }()
+	go func() { done <- processgroup.Wait(cmd.Process.Pid, time.Now().Add(time.Second)) }()
 	select {
 	case err := <-done:
 		t.Fatal("EPERM was mistaken for group exit", err)

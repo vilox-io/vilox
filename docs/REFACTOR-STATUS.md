@@ -1,85 +1,70 @@
-# Vilox 重构进度与续接清单
+# Vilox 重构当前状态
 
-最后更新：2026-10-24T18:33:14.241883+00:00
+更新：2026-10-25。此文件只描述当前状态；旧阶段叙述已保存在`.checks/goal-trace-closeout-20261025/status-before-consolidation.md`，不作为当前完成证明。
 
-## 当前结论
+## 通用底座本地交付检查：已通过（2026-10-25）
 
-本轮五设备完整矩阵、设备名称/报告显示整改、构建签名及实际换包已完成。不能宣称整个产品已经达到极致性能或全部重构收尾：鸿蒙真机输入和端到端耗时仍有明显优化空间；OCR曾出现一次尚未定位根因的超时。真实AI模型闭环和iOS真机按用户要求后置。
+完整收据：`.checks/final-foundation-acceptance-20261025/DELIVERY.json`；全仓报告：`.checks/verification/run-en5omp2t/results.json`。Go依赖核对／vet／全仓race、Worker154项、Studio368项与构建、打包73项、Rust44项、iOS原生函数/读取生命周期、鸿蒙166项、临时Engine端到端和并发取消全部通过，检查期间源码未变。
 
-当前主线程单独执行，无活动子代理/Opus。分支main，提交前HEAD 10c23dac7f1f9a41fa3588143b15015d4d48fd0a。用户已授权将全部本地代码、测试和文档统一提交，包含原有8个暂存文件；实际提交SHA以git log为准，本次不推送远程。
+首轮完整检查曾因两份测试请求漏projection而失败；鸿蒙测试还绕过了正式schema。失败收据`.checks/verification/run-lh6xjdeu/results.json`保留。修复只改`engine/internal/contracts/protocol_contract_test.go`和`device/harmony/tests/read-cancellation.test.mjs`，生产代码逐文件核对未变。鸿蒙使用正式校验器，并从tree／pixels／combined及candidate的实际SDK调用序列生成全部取消点，不再依赖固定RPC总数；缺少/非法投影必须在SDK接入前被拒绝。
 
-## 当前产品和执行边界
+当前安装生产源码快照仍为9249fb0a…，完整检查快照为d150094b…；两者仅上述两份测试文件不同。CLI／Engine／Studio生产代码与检查对应源码一致，因此未为测试修正重复换包。CLI和MCP原8条运行逐项一致；Mac和Web均读取同一工作区，Web历史矩阵为24行×5列、110个适用通过单元格和10个平台跳过。此项只读取历史报告，没有重跑设备或模型。
 
-- Engine拥有设备会话、用例调度、网络/Mock、证据和报告。执行器只处理当前原生调用、读取、停止及资源收尾，不持久保存逐动作账本、不理解case。
-- 普通重连关闭旧执行源并重建本项目会话，不要求手机重启。未知动作不重放；具备重置前置条件时，可重试完整attempt。
-- 保留原Vilox Demo（dev.vilox.demo）。Mac/Web/CLI/MCP、独立App管理及独立抓包/Mock仍在产品内；无新旧协议双实现、整机boot恢复或隐式旧状态迁移。
-- 产品0.0.2，Android/Harmony code2，原生协议2.0.0。HTTPS CA、平台签名和系统调试信任保留；无产品Keychain凭证、加密存储或脱敏链。
-- 用户已改用vivo并停止ANA排查，不再对ANA发指令，也不能将ANA结果算成vivo结果。
+本轮本地交付检查已收尾；当前尚未Git提交或推送。真实模型、新目标流程五设备/性能，以及私有业务迁移继续以下方待验收清单为准，不能将本地检查写成这些范围已通过。
 
-## 五设备完整运行：已通过
+## 当前执行范围
 
-工作区workspace_18c1934ce6ec70f8a56dc770e64c5862，名称「Vilox 五设备并发验收 0.0.2」，根fixtures/cases。
-完整定义8afac5d601a1d140b7e60436ed666bf052fb4e58d4cef2fb8abb760d12565fbf。
-run_3c682e17bc202647b66dc9c805b1e450，kind=draft，已封存pass。是实际原生运行，不是冻结回归库发布或AI生成闭环验收。
+GPT主线程实现与复核；没有新增子代理或Opus。分支main，Git基线b1c43927。当前未提交的重构源码保留，本轮没有提交、推送或改动独立Dev会话。
 
-| 编号末尾 | 实际目标 | 适用通过 | 平台跳过 |
-| --- | --- | --- | --- |
-| 22fc09a2 | vivo X80/V2183A真机，10AC5710QH0014Q | 22/22 | 2 |
-| 15b825d4 | Android模拟器emulator-5584 | 22/22 | 2 |
-| cba2137f | iOS27模拟器56F741E8-4DEB-4AD1-B49F-6B32303CDC28 | 22/22 | 2 |
-| 1255354b | 原鸿蒙模拟器127.0.0.1:13585，API23 | 22/22 | 2 |
-| fb241c6c | 鸿蒙ALN-AL80真机23EGK24515000121，API26 | 22/22 | 2 |
+产品名Vilox Studio，Core／CLI／Engine／Test／手机产品及随包业务扩展的源码版本1.1.1；Dev独立3.0.0。协议2.0.0。保留原Vilox Demo（dev.vilox.demo）。Test只读取显式需求/协议资料，不扫描源码或.knowledge；知识与开发解释归Dev。
 
-原始24条注册用例覆盖native15、Hybrid3、首页4、搜索2；110个唯一test/device组合全部通过，无重试，另10项明确跳过。675条原生输入、53条run资源及733条attempt资源；本轮run/attempt资源全部closed，报告无缺失证据。
+## 已实现的底座
 
-封存payload与清单核对通过，最终换包后仍逐字节相同。报告保留运行当时的设备快照，不以当前别名回写历史；设备页与以后运行使用已配置的五个可读别名。
+- Go Engine独占设备输入、调度、网络、证据和结论；Mac/Web、CLI、MCP为客户端，测试作者API及Node Worker复用同一引擎。Mac/Web入口均保留，运行时可启动或复用，不再五分钟空闲退出。
+- Engine/native/shared权威合同分开，一条生成管线管理；三端原生执行器实现tree／pixels／combined投影。普通语义定位不强制截图；图像基线只取截图。
+- 自然语言探索、agent.act和宿主有限候选决策共用GoalRunner；原生及绑定DOM目标、精确具名输入、明确完成条件、动作证据和取消保持同一执行所有者。
+- 轨迹编译为可编辑Flow，保留真实动作、输入、明确UI/DOM检查、Mock和setup/cleanup。非可移植或视觉步骤保留模型依赖。探索结束不等于测试通过；case.qualify通过禁止模型的实际新attempt检查固定产物，不自动接受基线。
+- 生成、决策、视觉、文字提取为四用途；Decision／Jev继续走专用有限问题协议，图像输入不会改成通用生成。Jev图像资产需要明确启用；不静默丢图或换模型。
+- agent.readText已接真实RapidOCR API及VLM协议，支持已有帧、无缩放ROI、原图坐标、原文和来源证据；OCR保留真实score，VLM不伪造置信度。结果不能直接变成节点或获得输入权。
+- 五种只读感知操作共用取消接入边界。query/watch在采集前核对用途，watch复用本次绑定/会话；没有模型绑定不先消耗设备采集。
+- 独立App管理、独立抓包/Mock、多设备隔离与共享Mock资产、原始流量/请求字段、gRPC描述符等保留在现有产品内。CLI和testing扩展由同一扩展管理器管理，业务代码不进入通用设备底座。
+- Apple Vision专用OCR／screen.read、旧单步ModelAction、旧设备boot恢复和协议兼容分支已移除。没有token套餐/计价/预算、脱敏链、设备配对钥匙串或本地证据加密；抓包CA、平台签名和实际模型服务认证保留。
 
-收据统一位于.checks/device-execution-final-20261024/observe-repair：final-five-report.json、final-five-summary.json、summary-report-retention.json。
+完整设计：[最终架构](FINAL-VILOX-ARCHITECTURE.md)、[底座升级方案](FOUNDATION-UPGRADE-PROPOSAL.md)、[界面感知设计](SCREEN-PERCEPTION-DESIGN.md)。
 
-## 已实际安装的最终包
+## 本轮已收掉的问题
 
-源码db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911。
+Go轨迹编译器会扫描后续可移植selector，并在setup中自动添加“等待其可见”。这会把未来页面控件提前当作启动条件：例如Back之后才出现的搜索控件，执行Back前便开始等待；模型动作之后的目标也会被提前等待；明确“等待加载消失”还可能被改成相反的可见条件。
 
-- Mac：/Users/aeatho/Applications/Vilox Studio.app，0.0.2，现有Apple开发证书签名，旧包备份保留。
-- CLI：/Users/aeatho/bin/vilox；插件源：/Users/aeatho/plugins/vilox，同源0.0.2。当前Codex会话缓存未刷新，不宣称本会话MCP进程已换好；新包的独立MCP握手/工具目录校验通过。
-- Engine：runtime_434159bb36262c454d37c29c8d691976，PID54849，仍使用~/Library/Application Support/dev.vilox.studio。由新版Mac自动启动，无需手动start。
-- Web：http://127.0.0.1:58888；首页及入口JS与当前安装物逐字节一致。
-- LiveRun/报告/原生时间线共用设备标签函数，优先别名/型号，无名称时显示平台、已知类型和短编号。表头title保留完整ID。
-- 报告675条原生记录默认折叠，矩阵直接可见；实际CUA界面和截图已确认。原始记录没有删除，展开可查看。
+已删除这层推测性等待。每步复用Locator／Authority原有的可操作性等待；记录中的显式wait按原条件、原顺序保留，没有放宽超时或修改预期。Go生成的真实Flow由实际Worker parser/executor复现：修复前两种流程失败，修复后通过；显式消失等待也保留。设备和模型回调为受控注入，这不是手机验收。
 
-五设备通过时的安装物为557c9cc5…；到最终源码只变化3个UI文件与架构文档，Engine/三端执行器源码未变，没有为显示改动重复安装手机。source delta收据：final-native-engine-unchanged.json、final-report-summary-source-delta.json。
+本轮定向race、orchestrator完整race237.811s、API完整race147.217s及vet通过。最终CLI／Engine／Studio已同源签名安装，MCP读回的8条记录与换包前一致；Studio实际窗口确认在线和原报告。记录：`.checks/goal-trace-closeout-20261025/closeout.json`。
 
-插件构建与Studio构建均同源稳定，收据分别为candidate-002-report-summary/build-receipt.json、candidate-002-report-summary-studio/build-receipt.json；DMG位于dist/Vilox-0.0.2-macos-arm64-candidate.dmg。是本地开发签名，不是Developer ID公证发行。
+## 当前已安装版本与证据
 
-## 本轮底层整改及检查
+最近已完成交付的源码快照为9249fb0a…，包含本轮轨迹顺序修正和文档边界纠正。CLI为`~/bin/vilox`，Mac为`~/Applications/Vilox Studio.app`，共用`~/Library/Application Support/dev.vilox.studio`。之前8条运行和原工作区逐项核对未变；当前已安装MCP通过初始化、显式工作区选择及读取相同8条记录，Codex当前会话旧MCP热切换未验证。
 
-1. 三端hello遗漏observe能力已补齐；Android/Harmony回归、三端构建、五设备实际接入和完整运行通过。
-2. Android进程表按首列PID及剩余完整NAME解析，支持有空格的内核线程名，精确进程归属不变。
-3. Android采集预算耗尽归为既有capture_changed，不延长预算、不重放输入。
-4. 目标/窗口变化且SDK尚未输入时，原生明确rejected_before_effect/NATIVE_TARGET_CHANGED；Engine只对该事实在原动作预算内重新定位。新capture/子请求ID保留拒绝历史，SDK失败、未知或会话变化不重发。原后台切回失败项复测通过。
-5. 纯UI用例即使选择网络会话，也不再创建本轮代理端点。网络义务或显式network.scope才激活；独立手工网络会话保留。五设备全量已实际覆盖。
-6. 设备页五台目标已在无hold/activeInput后通过正式device.alias配置可读别名。报告时间线默认折叠，旧ACK文案去除。
+| 检查范围 | 已完成证据 | 实际边界 |
+| --- | --- | --- |
+| 感知路由、文字读取、SDK、界面 | Worker154、Studio368、打包73、相关Go包race/vet通过 | 受控协议和实际HTTP传输，不等于真实模型准确率 |
+| 轨迹顺序、取消接入与用途前置检查 | Go产物→实际Worker定向检查；orchestrator完整race237.811s、API147.217s及vet通过 | 代码检查后只修正文档，非文档源码逐项核对未变；安装快照9249fb0a… |
+| CLI／Engine／Studio同源安装 | 签名安装与ready、界面和记录读回通过 | 无发行公证；未推送 |
+| 可选RapidOCR服务 | 合成中英文、小字、长数字、深浅主题，1/3/5并发字段检查及Go adapter读回通过 | 没有与付费VLM做横评，不是三端业务截图验收 |
+| 历史五设备Demo矩阵 | 24个注册定义，每台22个适用执行，历史110次适用执行 | 旧源码/安装物的验收，不覆盖本轮新感知与目标循环 |
 
-首轮冻结全仓检查.checks/verification/run-mvejvtuc/results.json：源码f751f2d1…未变化，除Orchestrator一项实际Apple Vision集成30秒超时外，其余检查及Go包通过。原失败收据保留，不改成绿色。
+主要收据：`.checks/goal-trace-closeout-20261025/closeout.json`、`.checks/perception-implementation-20261025/delivery-status.json`、`.checks/perception-closeout-20261025/closeout.json`、`.checks/device-execution-final-20261024/progress.json`。
 
-原配置独立OCR复测2.460秒通过，Orchestrator整包race复验210.207秒通过；未修改识别模型/质量/配置/超时，超时根因仍未确认。随后仅改报告折叠UI和文档，最终UI构建及367项测试通过；Go二进制构建签名、本机UDS端到端和并发取消检查通过；contracts/layout、requirements81条映射和生成检查通过。Worker151、打包69、Rust及原生会话/读取生命周期检查已有本轮通过收据。不能把这些复验写成首轮全仓一次通过。
+## 性能事实与当前限制
 
-父线程已复核会话/重连/完整attempt恢复、Android未生效拒绝重定位、按需网络激活及显示链；审查范围/实际证据见parent-final-review.json。未声称所有仓库历史行都经过一次完整人工审阅。
+- 可选RapidOCR small模型本地合成样图默认线程CPU峰值867%、RSS1.50GB；同模型限制线程降至568%但延迟增加，RSS仍1.48GB。因此只接可选HTTP服务，不捆绑Python／ONNX，不默认常驻加载OCR；临时评测服务已关闭。
+- 前一轮无任务Engine短时采样CPU0–0.1%、RSS约36MB。这不是五设备活动负载或真实模型延迟证明。
+- 纯文本Jev自动先做OCR再决策的策略没有实现，当前图像Goal需要真正支持图像的决策配置；不把该未来能力算作已完成。
+- 真正的快速、稳定、准确仍需用同一组真实场景检查采集/推理/执行分段耗时及CPU/RSS；不能用本机协议测试代替。
 
-## 实际性能与后续工作
+## 尚待完成及已后置的验收
 
-334个活动ps样本：Engine CPU峰值59.7%，RSS峰值139.94MiB。这是OS滚动采样，不是正式吞吐或长稳压测，不与此前截图直接换算提速倍数。
+1. 真实模型闭环和视觉/文字准确率：当前用途未配置，用户已决定后置；未调用付费模型。
+2. 新感知和目标循环的五设备业务/性能验收：本轮未执行。iOS真机仍按用户要求后置，不据旧Demo结果宣称新功能通过。
+3. Bilibili私有业务：当前App协议/定位/预期、剩余244个旧搜索定义迁移和Provider精确绑定不属于通用底座已完成证明。各项最新权限和迁移状态需以私有仓库PROVIDER-STATUS.md核对，本轮没有重新执行内网写入或改Dev。
 
-端到端用例中位：vivo20.19秒、Android模拟器18.09秒、iOS模拟器25.81秒、Harmony模拟器25.98秒、Harmony真机50.46秒。树采集中位分别0.359/0.109/0.766/0.401/1.595秒；Harmony真机原生文本输入中位8.458秒。数据见five-final-engine-performance.jsonl及final-five-latency-breakdown.json。
-
-剩余事项：
-
-- 根据已录时间拆分定位Harmony输入/采集及整体用例耗时，完成受控压测；不能称极致性能已达标。
-- 查明OCR那次间歇性超时；独立和整包复验通过不等于已找到并修复根因。
-- 前次网络准备失败没有保存完整stage/cause，诊断保留仍需完善；不补造旧原因。
-- 真实AI模型闭环、iOS真机由用户明确后置；iOS15/16、所有手机gRPC协议场景以及API22/23真机并未由本轮矩阵验收。
-- 当前旧ANA的net_6ff50582ef500998dde6575c762035e4和route_44f872d7075902d531ed28e96b52fbed:route仅保留未决描述。用户已停止ANA排查，不能假称删除或结算。本轮Engine两次正式drain均正常退出，没有手机重启/强杀。
-
-旧v1状态完整归档在~/Library/Application Support/dev.vilox.studio.before-v2-20261024T151954Z，无旧DB兼容或改库解锁。上游当前跟踪137仓库引用/135公共项目；历史79条inventory是2026-10-18快照。shell宿主仅调研/自写只读探针且exit137，未采用，生产仍单一instrumentation路径。
-
-本次全部本地变更的提交已有用户明确授权，不推送远程。后续新Git交付、恢复子代理或Opus、删除旧记录和改库解锁仍须遵守用户授权范围。后续以本文件与.checks/device-execution-final-20261024/progress.json续接。
+当前测试、安装、限制和后续工作以此清单为准，不以历史“正在运行”“未安装”的阶段描述推翻后续收据。

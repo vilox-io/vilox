@@ -10,9 +10,13 @@ import (
 )
 
 // ValidateObservation checks bytes and geometry at the trust boundary, before
-// publishing readiness, masking, retaining evidence, or resolving input coordinates.
+// publishing readiness, retaining evidence, or resolving input coordinates.
 func ValidateObservation(o RawObservation, d contracts.Device) error {
-	if o.TreeStructure != "hierarchical" && o.TreeStructure != "flat" {
+	if o.Projection != contracts.ObserveTree && o.Projection != contracts.ObservePixels && o.Projection != contracts.ObserveCombined {
+		return errors.New("NATIVE_OBSERVATION_PROJECTION_INVALID")
+	}
+	hasTree, hasPixels := contracts.ObservationHasTree(o.Projection), contracts.ObservationHasPixels(o.Projection)
+	if hasTree && o.TreeStructure != "hierarchical" && o.TreeStructure != "flat" {
 		return errors.New("NATIVE_TREE_STRUCTURE_INVALID")
 	}
 	if o.SessionID == "" || o.SessionID != d.SessionID || o.AppContext == "" {
@@ -21,22 +25,30 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	if seq, err := strconv.ParseUint(o.CaptureSeq, 10, 64); err != nil || seq == 0 {
 		return errors.New("NATIVE_CAPTURE_SEQUENCE_INVALID")
 	}
-	if len(o.Screenshot) == 0 || len(o.Screenshot) > 32<<20 {
-		return errors.New("NATIVE_SCREENSHOT_BUDGET")
-	}
-	config, err := png.DecodeConfig(bytes.NewReader(o.Screenshot))
-	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return errors.New("NATIVE_SCREENSHOT_INVALID")
-	}
 	width, height, err := validateViewport(o.Viewport)
 	if err != nil {
 		return err
 	}
-	if width != config.Width || height != config.Height {
-		return errors.New("NATIVE_SCREENSHOT_GEOMETRY_MISMATCH")
+	if hasPixels {
+		if len(o.Screenshot) == 0 || len(o.Screenshot) > 32<<20 {
+			return errors.New("NATIVE_SCREENSHOT_BUDGET")
+		}
+		config, err := png.DecodeConfig(bytes.NewReader(o.Screenshot))
+		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {
+			return errors.New("NATIVE_SCREENSHOT_INVALID")
+		}
+		if width != config.Width || height != config.Height {
+			return errors.New("NATIVE_SCREENSHOT_GEOMETRY_MISMATCH")
+		}
+	} else if len(o.Screenshot) != 0 {
+		return errors.New("NATIVE_UNREQUESTED_PIXELS")
 	}
-	if err := validateObservationTree(o.Tree, o.TreeStructure, config.Width, config.Height); err != nil {
-		return err
+	if hasTree {
+		if err := validateObservationTree(o.Tree, o.TreeStructure, width, height); err != nil {
+			return err
+		}
+	} else if len(o.Tree) != 0 || o.TreeStructure != "" || o.TreeComplete != nil || o.KeyboardVisible != nil {
+		return errors.New("NATIVE_UNREQUESTED_TREE")
 	}
 	var capture contracts.NativeCaptureEvidence
 	if contracts.Validate("NativeCaptureEvidence", o.Capture) != nil || contracts.DecodeJSON(o.Capture, &capture) != nil {
@@ -44,6 +56,18 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	}
 	if capture.Source.SessionID != d.SessionID {
 		return errors.New("NATIVE_CAPTURE_SOURCE_MISMATCH")
+	}
+	if o.Projection == contracts.ObserveTree {
+		if capture.Method != "tree-only-v1" {
+			return errors.New("NATIVE_CAPTURE_METHOD_MISMATCH")
+		}
+		return nil
+	}
+	if o.Projection == contracts.ObservePixels {
+		if capture.Method != "pixels-only-v1" {
+			return errors.New("NATIVE_CAPTURE_METHOD_MISMATCH")
+		}
+		return nil
 	}
 	method := map[string]string{"android": "android-ax-bookends-v1", "ios": "ios-xctest-bookends-v1", "harmony": "harmony-uitest-bookends-v1"}[d.Platform]
 	if capture.Method == "screen-only-v1" {
@@ -55,7 +79,7 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	if method == "" || capture.Method != method {
 		return errors.New("NATIVE_CAPTURE_METHOD_MISMATCH")
 	}
-	if err := validateObservationTree(capture.PeerTree, o.TreeStructure, config.Width, config.Height); err != nil {
+	if err := validateObservationTree(capture.PeerTree, o.TreeStructure, width, height); err != nil {
 		return err
 	}
 	// Native compares its actual identities, fields and frame around the PNG.

@@ -57,32 +57,24 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	var promptsMu sync.Mutex
 	prompts := []string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-		}
-		prompt, _ := json.Marshal(request["messages"])
+		body := readGoalDecision(t, r)
 		promptsMu.Lock()
-		prompts = append(prompts, string(prompt))
+		prompts = append(prompts, string(body.Input))
 		promptsMu.Unlock()
-		response := `{"action":"tap","params":{"selector":{"id":"login"}},"publicExplanation":"fixture only","evidenceRefs":[]}`
-		switch calls.Add(1) {
-		case 3:
-			response = `{"action":"finish","params":{},"publicExplanation":"fixture observed","evidenceRefs":[]}`
-		case 2:
-			response = `{"action":"wait","params":{},"publicExplanation":"wait for fixture","evidenceRefs":[]}`
-		default:
-			// A real model can outlive the native capture's five-second input
-			// budget. Its target must be refreshed and rebound after inference.
+		prefix := "Finish goal"
+		if calls.Add(1) == 1 {
+			prefix = "tap id=\"login\""
 			time.Sleep(5100 * time.Millisecond)
 		}
-		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, response)
+		writeGoalDecision(t, w, body, prefix)
 	}))
 	defer server.Close()
-	if err = s.Put(ctx, "model_config", "w:planner", "w", model.Config{WorkspaceID: "w", Role: "planner", Provider: "local", Endpoint: server.URL, Model: "local-test-only", Budget: model.Budget{MaxSteps: 4, MaxTokens: 100000, MaxWallMs: 20000, MaxOutputTokens: 100}}); err != nil {
+	if _, err = configureModelConnection(ctx, g, "w", model.Config{WorkspaceID: "w", ConnectionID: "primary", Protocol: "openai-decisions", Provider: "local", Endpoint: server.URL, Model: "local-test-only"}, "decide"); err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Explore(ctx, "w", []string{"fake-device"}, "tap fixture then finish", nil, nil, g)
+
+	o.SetModel(g)
+	run, err := o.Explore(ctx, "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "tap fixture then finish"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,10 +134,8 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	}
 	promptsMu.Lock()
 	defer promptsMu.Unlock()
-	if len(prompts) != 3 || strings.Contains(prompts[0], "Recent public results") ||
-		!strings.Contains(prompts[1], "operation=tap; result=settled_ok; publicExplanation=fixture only") ||
-		!strings.Contains(prompts[2], "operation=wait; result=completed; publicExplanation=wait for fixture") {
-		t.Fatal("model did not receive only the preceding completed public records")
+	if len(prompts) != 2 || strings.Contains(prompts[0], "Recent public results") || !strings.Contains(prompts[1], "operation=tap; result=settled_ok") {
+		t.Fatal("completed history was not carried to the next decision", prompts)
 	}
 }
 
@@ -155,7 +145,7 @@ func TestExplorationDraftKeepsUniqueSelectorsAndInputMode(t *testing.T) {
 		{NodeID: "first", ID: "row", Text: "shared"},
 		{NodeID: "second", ID: "row", Text: "other"},
 		{NodeID: "third", ID: "other-row", Text: "shared"},
-	}}
+	}, Projection: "combined"}
 	params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": "a"}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}})
 	resolved, err := uiselect.Resolve(observation, object(params, "selector"))
 	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || getString(object(params, "selector"), "nodeId") != "" {
@@ -188,7 +178,7 @@ func TestExplorationDraftPreservesValidatedPortableRelations(t *testing.T) {
 			{NodeID: "capture:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "capture:first-key", ID: "sku", Text: "SKU-A"}}},
 			{NodeID: "capture:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "capture:second-key", ID: "sku", Text: "SKU-B"}}},
 		}},
-	}}
+	}, Projection: "combined"}
 	selector := map[string]any{"kind": "filter", "locator": map[string]any{"id": "row"}, "has": map[string]any{"id": "sku", "text": "SKU-A"}}
 	params := stableExplorationParams("tap", map[string]any{"selector": selector}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "capture:first"}})
 	if params == nil {
@@ -228,11 +218,11 @@ func TestExplorationDraftMustMatchActualFreshTarget(t *testing.T) {
 	original := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
 		{NodeID: "old:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "old:sku-a", ID: "sku", Text: "SKU-A"}}},
 		{NodeID: "old:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "old:sku-b", ID: "sku", Text: "SKU-B"}}},
-	}}
+	}, Projection: "combined"}
 	current := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
 		{NodeID: "new:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "new:sku-b", ID: "sku", Text: "SKU-B"}}},
 		{NodeID: "new:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "new:sku-a", ID: "sku", Text: "SKU-A"}}},
-	}}
+	}, Projection: "combined"}
 	source := map[string]any{"selector": map[string]any{"kind": "filter", "locator": map[string]any{"id": "row"}, "has": map[string]any{"id": "sku", "text": "SKU-A"}}}
 	if params := stableExplorationParams("tap", source, original, current, map[string]any{"selector": map[string]any{"nodeId": "new:first"}}); params != nil {
 		t.Fatal("relation now selects a different row from the actual successful input", params)

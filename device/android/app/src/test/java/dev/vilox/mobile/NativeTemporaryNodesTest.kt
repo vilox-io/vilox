@@ -38,7 +38,7 @@ class NativeTemporaryNodesTest {
             override fun getFilesDir() = directory
         }
         session = ExecutionSession("device")
-        capture = NativeCapture(ShadowInstrumentation.getInstrumentation().uiAutomation, session)
+        capture = NativeCapture(ShadowInstrumentation.getInstrumentation().uiAutomation, session) { android.graphics.Point(360, 640) }
     }
 
     @After fun close() {

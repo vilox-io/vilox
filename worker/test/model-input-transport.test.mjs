@@ -27,7 +27,7 @@ for (const operation of ["agent.act", "agent.targetInput"]) {
           attemptId: "a", workspaceId: "w", signal: new AbortController().signal, fenced: false, frozen: true };
         installRuntime(runtime);
         authorTest("model input", { requires: {} }, async () => {
-          const params = operation === "agent.act" ? { inputId: "once", goal: "open" }
+          const params = operation === "agent.act" ? { operationId: "once", goal: "open" }
             : { inputId: "once", targetId: "target", operation: "tap" };
           await assert.rejects(op(operation, params), /ENGINE_RESPONSE_(INVALID|INCOMPLETE)/);
           await assert.rejects(op("key", { inputId: "later", key: "Enter" }), error => error.code === "INPUT_FENCED");
@@ -37,7 +37,7 @@ for (const operation of ["agent.act", "agent.targetInput"]) {
         assert.equal(runtime.fenced, true);
         assert.equal(calls.length, 1);
         assert.equal(calls[0].params.operation, operation);
-        assert.equal(calls[0].params.params.inputId, "once");
+        assert.equal(calls[0].params.params[operation === "agent.act" ? "operationId" : "inputId"], "once");
       } finally {
         await new Promise(resolve => server.close(resolve));
         await rm(root, { recursive: true, force: true });

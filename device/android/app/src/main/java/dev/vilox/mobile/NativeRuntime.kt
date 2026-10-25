@@ -69,7 +69,7 @@ internal class NativeRuntime(
                 }.also { validator.validate("NativeExecutionReply", it) }
             }
             "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
-                validator.validate("NativeSessionRequest", payload)
+                validator.validate(if (path == "/v2/observe") "NativeObservationRequest" else "NativeSessionRequest", payload)
                 val (current, native, task) = synchronized(lifecycle) {
                     if (payload.getString("sessionId") != session.id) throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_CHANGED")
                     Triple(session, executor, try { session.beginRead() }
@@ -80,7 +80,7 @@ internal class NativeRuntime(
                 try {
                     checkRead()
                     val result = when (path) {
-                        "/v2/observe" -> native.observe(checkRead)
+                        "/v2/observe" -> native.observe(payload.getString("projection"), checkRead)
                         "/v2/candidate" -> native.candidate(checkRead)
                         else -> native.appContext(current.id, checkRead)
                     }

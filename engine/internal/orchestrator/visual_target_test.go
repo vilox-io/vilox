@@ -28,20 +28,24 @@ import (
 // native receipt is an isolated test injection, never platform acceptance.
 type visualProvider struct {
 	*testdevice.Provider
-	reads    atomic.Int32
-	inputs   atomic.Int32
-	changed  atomic.Bool
-	app      atomic.Bool
-	mu       sync.Mutex
-	commands []contracts.NativeCommand
+	reads       atomic.Int32
+	inputs      atomic.Int32
+	changed     atomic.Bool
+	app         atomic.Bool
+	mu          sync.Mutex
+	commands    []contracts.NativeCommand
+	projections []contracts.ObservationProjection
 }
 
-func (p *visualProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	raw, err := p.Provider.Observe(ctx, d)
+func (p *visualProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	raw, err := p.Provider.Observe(ctx, d, projection)
 	if err != nil {
 		return raw, err
 	}
 	p.reads.Add(1)
+	p.mu.Lock()
+	p.projections = append(p.projections, projection)
+	p.mu.Unlock()
 	var capture contracts.NativeCaptureEvidence
 	if err := contracts.DecodeJSON(raw.Capture, &capture); err != nil {
 		return raw, err
@@ -145,7 +149,7 @@ func visualFixture(t *testing.T, answer func(int, string) map[string]any) (*Orch
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, raw)
 	}))
 	t.Cleanup(server.Close)
-	configureAgentModel(t, o, "planner", server.URL)
+	configureAgentModel(t, o, "vision", server.URL)
 	return o, p, a, calls
 }
 
@@ -371,7 +375,7 @@ func TestVisualBoundsAndEditableFactsAreNeverGuessed(t *testing.T) {
 	}
 	yes, no := true, false
 	node := contracts.UINode{NodeID: "field", Enabled: true, Visible: &yes, Bounds: []int64{0, 0, 100, 100}, Editable: &yes}
-	obs := contracts.Observation{TreeComplete: &yes, Tree: []contracts.UINode{node}}
+	obs := contracts.Observation{TreeComplete: &yes, Tree: []contracts.UINode{node}, Projection: "combined"}
 	if actual, err := visualEditable(obs, []int64{10, 10, 20, 20}); err != nil || actual.NodeID != "field" {
 		t.Fatal(actual, err)
 	}

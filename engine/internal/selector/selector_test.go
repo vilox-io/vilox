@@ -24,7 +24,7 @@ func selectorFixture() contracts.Observation {
 	return contracts.Observation{ObsID: "observation", TreeStructure: "hierarchical", TreeComplete: selectorBool(true), Tree: []contracts.UINode{
 		{NodeID: "capture:0", ID: "list", Text: "", Enabled: true, Scrollable: selectorBool(true), Children: []contracts.UINode{first, second}},
 		child("capture:5", "outside", "已选"),
-	}}
+	}, Projection: "combined"}
 }
 func selectorIDs(nodes []contracts.UINode) []string {
 	result := []string{}
@@ -166,7 +166,7 @@ func TestSelectorRejectsUnboundedOrDivergentExpressions(t *testing.T) {
 	if err := Validate(map[string]any{"kind": "or", "locators": groups}); err == nil || err.Error() != "SELECTOR_EXPRESSION_BUDGET" {
 		t.Fatal(err)
 	}
-	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: selectorBool(true)}
+	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: selectorBool(true), Projection: "combined"}
 	for i := 0; i < 10000; i++ {
 		observation.Tree = append(observation.Tree, contracts.UINode{NodeID: fmt.Sprint(i), Enabled: true})
 	}

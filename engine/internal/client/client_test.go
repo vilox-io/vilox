@@ -139,3 +139,20 @@ func TestPreparationAndRecoveryPreservePlatformAndCallerDeadlines(t *testing.T) 
 		}
 	}
 }
+
+func TestModelAndAttemptCallsRetainTheirCallerLifetime(t *testing.T) {
+	for _, method := range []string{"case.planDraft", "verification.submit", "model.review", "attempt.op"} {
+		ctx, cancel := WithRPCBudget(context.Background(), method)
+		if _, bounded := ctx.Deadline(); bounded {
+			t.Fatal("model operation acquired a hidden RPC deadline", method)
+		}
+		cancel()
+		caller, finish := context.WithCancel(context.Background())
+		ctx, cancel = WithRPCBudget(caller, method)
+		finish()
+		if ctx.Err() != context.Canceled {
+			t.Fatal("model operation lost caller cancellation", method, ctx.Err())
+		}
+		cancel()
+	}
+}

@@ -48,6 +48,7 @@ type Orchestrator struct {
 	attemptOps       sync.Map
 	modelSessions    sync.Map
 	agentActions     sync.Map
+	hostDecisions    sync.Map
 }
 
 type agentModelSession struct {
@@ -60,10 +61,10 @@ type agentModelSession struct {
 func (o *Orchestrator) SetModel(g *model.Gateway) { o.Model = g }
 
 func (o *Orchestrator) agentModel(ctx context.Context, workspace, attemptID string) (model.Config, *model.Session, error) {
-	return o.agentModelRole(ctx, workspace, attemptID, "planner")
+	return o.agentModelCapability(ctx, workspace, attemptID, "generate")
 }
 
-func (o *Orchestrator) agentModelRole(ctx context.Context, workspace, attemptID, role string) (model.Config, *model.Session, error) {
+func (o *Orchestrator) agentModelCapability(ctx context.Context, workspace, attemptID, role string) (model.Config, *model.Session, error) {
 	if o.Model == nil {
 		return model.Config{}, nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
 	}
@@ -85,8 +86,9 @@ func (o *Orchestrator) agentModelRole(ctx context.Context, workspace, attemptID,
 }
 
 func (o *Orchestrator) clearAgentModel(attemptID string) {
-	o.modelSessions.Delete(attemptID + ":planner")
-	o.modelSessions.Delete(attemptID + ":reviewer")
+	for _, capability := range []string{model.GenerateCapability, model.DecideCapability, model.VisionCapability, model.ReadTextCapability} {
+		o.modelSessions.Delete(attemptID + ":" + capability)
+	}
 	o.agentActions.Delete(attemptID)
 }
 
@@ -130,7 +132,7 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 	if err := o.caseWorkspace(ctx, workspace, id); err != nil {
 		return nil, err
 	}
-	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "inputs": inputs, "draft": true, "updatedAt": store.Now(), "revision": int64(1), "sourceRefs": []string{}, "knowledgeRoots": []string{}}
+	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "inputs": inputs, "draft": true, "updatedAt": store.Now(), "revision": int64(1), "documentRefs": []string{}}
 	var existing map[string]any
 	var existingRevision int64
 	if revision, err := o.Store.Get(ctx, "case_draft", id, &existing); err == nil {
@@ -156,7 +158,7 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 				return nil, errors.New("MOCK_SCOPE_INVALID")
 			}
 		}
-		for _, key := range []string{"sourceRefs", "knowledgeRoots"} {
+		for _, key := range []string{"documentRefs"} {
 			if value, ok := existing[key]; ok && value != nil {
 				d[key] = value
 			}
@@ -269,7 +271,7 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 			// the reviewed draft merely because it shares a workspace.
 			config := map[string]any{}
 			for key, value := range def.Config {
-				if key != "workspaceSnapshot" && key != "frozenBaselines" && key != "frozenInstallArtifacts" {
+				if key != "workspaceSnapshot" && key != "frozenBaselines" && key != "frozenInstallArtifacts" && key != "authoring" {
 					config[key] = value
 				}
 			}
@@ -829,6 +831,13 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		definitionAvailable = true
 	}
 	report := map[string]any{"version": "1.0.0", "workspaceId": r.WorkspaceID, "run": r, "attempts": attempts, "sealedAt": r.SealedAt}
+	goals, err := o.runGoals(ctx, r.WorkspaceID, r, attempts)
+	if err != nil {
+		return err
+	}
+	if len(goals) > 0 {
+		report["goals"] = goals
+	}
 	ruleRevisions, mockStates, err := o.reportMockStates(ctx, r, attempts)
 	if err != nil {
 		return err
@@ -839,6 +848,13 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		if _, err := o.Store.Get(ctx, "exploration_definition", r.DefinitionHash, &exploration); err == nil {
 			report["explorationDefinition"] = exploration
 		}
+	}
+	if r.Kind == "qualification" {
+		proof, err := qualificationProof(r, definition, attempts, matrix)
+		if err != nil {
+			return err
+		}
+		report["qualification"] = proof
 	}
 	report["matrix"] = matrix
 	if r.Kind != "exploration" {

@@ -59,7 +59,7 @@ func TestContinuedDraftPersistsExactMockNumbersAndPlannerCannotChangeSuppliedRul
 				output["mockScopes"] = preciseDraftMock(t, "search-response", "9007199254740992")
 			}
 			gateway, request := localMockPlanner(t, o, output)
-			planned, err := o.PlanDraftWithContext(ctx, "w", "Extend this case", nil, original, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: 1}, gateway)
+			planned, err := o.PlanDraftWithContext(ctx, "w", "Extend this case", nil, original, "", nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: 1}, gateway)
 			if mode == "conflict" {
 				if err == nil || err.Error() != "CASE_PLAN_MOCK_CONFLICT" {
 					t.Fatal("planner replaced explicitly supplied rule", planned, err)

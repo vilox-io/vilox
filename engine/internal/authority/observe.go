@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contracts.Observation, error) {
+func (a *Authority) Observe(ctx context.Context, workspace, hold string, projection contracts.ObservationProjection) (contracts.Observation, error) {
 	h, e := a.Hold(ctx, hold, workspace)
 	if e != nil {
 		return contracts.Observation{}, e
@@ -52,7 +52,9 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 		}
 		start = store.Now()
 		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
-		native, e = readConnected(ctx, a, workspace, d, p.Observe)
+		native, e = readConnected(ctx, a, workspace, d, func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
+			return p.Observe(ctx, device, projection)
+		})
 		if e == nil {
 			e = ctx.Err()
 		}
@@ -84,22 +86,35 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 			return contracts.Observation{}, &observationError{"OBSERVATION_CAPTURE_CHANGED", e}
 		}
 	}
+	if native.Projection != projection {
+		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH")}
+	}
 	if e = providers.ValidateObservation(native, d); e != nil {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", e}
 	}
 	capture := &evidence.Capture{Tree: native.Tree, Screenshot: native.Screenshot, Platform: d.Platform, AppContext: native.AppContext, CaptureSeq: native.CaptureSeq}
-	raw := native.Screenshot
-	tree, releaseTree, e := a.Evidence.PutCapturedPinned(ctx, workspace, "tree", capture)
-	if e != nil {
-		return contracts.Observation{}, e
+	var tree, shot contracts.EvidenceItem
+	items := []*contracts.EvidenceItem{}
+	for _, part := range []struct {
+		requested bool
+		kind      string
+		item      *contracts.EvidenceItem
+	}{
+		{contracts.ObservationHasTree(projection), "tree", &tree},
+		{contracts.ObservationHasPixels(projection), "screenshot", &shot},
+	} {
+		if !part.requested {
+			continue
+		}
+		item, release, err := a.Evidence.PutCapturedPinned(ctx, workspace, part.kind, capture)
+		if err != nil {
+			return contracts.Observation{}, err
+		}
+		defer release()
+		*part.item = item
+		items = append(items, part.item)
 	}
-	defer releaseTree()
-	shot, releaseShot, e := a.Evidence.PutCapturedPinned(ctx, workspace, "screenshot", capture)
-	if e != nil {
-		return contracts.Observation{}, e
-	}
-	defer releaseShot()
-	for _, item := range []*contracts.EvidenceItem{&tree, &shot} {
+	for _, item := range items {
 		item.AppContext = native.AppContext
 		item.CaptureSeq = native.CaptureSeq
 		item.StudioStart = start
@@ -126,7 +141,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 	settled := native.SessionID == d.SessionID &&
 		sameControlConnection(current, d) && current.HoldID == hold && d.ActiveInputID == "" && current.ActiveInputID == "" &&
 		before == inputs && !inputs.Pending
-	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: native.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, SessionID: native.SessionID, AppContext: native.AppContext, Viewport: native.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: inputs.AfterInput, AfterSettled: settled, ContentHash: digest.Hash(raw), Tree: native.Tree, TreeStructure: native.TreeStructure, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID}
+	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: native.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, SessionID: native.SessionID, AppContext: native.AppContext, Viewport: native.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: inputs.AfterInput, AfterSettled: settled, ContentHash: shot.Hash, Tree: native.Tree, TreeStructure: native.TreeStructure, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID, Projection: projection}
 	o.InputStateHash = observedInputHash(h.OwnerID, d.DeviceID, inputs)
 	o.Origin = observationOrigin(d, hold)
 	o.TreeComplete = native.TreeComplete
@@ -160,8 +175,14 @@ func (a *Authority) validateCapture(ctx context.Context, workspace, hold string,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if observation.TreeStructure != "hierarchical" && observation.TreeStructure != "flat" {
-		return errors.New("NATIVE_TREE_STRUCTURE_INVALID")
+	if contracts.ObservationHasTree(observation.Projection) {
+		if observation.TreeStructure != "hierarchical" && observation.TreeStructure != "flat" {
+			return errors.New("NATIVE_TREE_STRUCTURE_INVALID")
+		}
+	} else if observation.Projection != contracts.ObservePixels {
+		return errors.New("NATIVE_OBSERVATION_PROJECTION_INVALID")
+	} else if len(observation.Tree) != 0 || observation.TreeStructure != "" || observation.TreeComplete != nil || observation.KeyboardVisible != nil {
+		return errors.New("NATIVE_UNREQUESTED_TREE")
 	}
 	_, revision, err := a.workspaceSnapshot(ctx, workspace)
 	if err != nil {

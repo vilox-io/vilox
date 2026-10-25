@@ -151,7 +151,7 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 	}
 	expectedParams := maps.Clone(payload)
 	expectedParams["artifact"] = s.Artifact.Path
-	if !reflect.DeepEqual(c.Params, expectedParams) || c.ProtocolVersion != contracts.ProtocolVersion || !reflect.DeepEqual(c.Observation, contracts.NativeCaptureRef{}) {
+	if !reflect.DeepEqual(c.Params, expectedParams) || c.ProtocolVersion != contracts.NativeProtocolVersion || !reflect.DeepEqual(c.Observation, contracts.NativeCaptureRef{}) {
 		return s, errors.New("NATIVE_LIFECYCLE_REQUEST_MISMATCH")
 	}
 

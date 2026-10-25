@@ -25,13 +25,21 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 	}
 	copyConfig := map[string]any{}
 	for k, v := range config {
-		if k == "workspaceSnapshot" {
+		if k == "workspaceSnapshot" || k == "authoring" {
 			return workersup.Definition{}, errors.New("RESERVED_DEFINITION_CONFIG_KEY")
 		}
 		copyConfig[k] = v
 	}
 	snapshot := WorkspaceSnapshot{Apps: w.Apps, AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins}
 	copyConfig["workspaceSnapshot"] = snapshot
+	authoringKind := "typescript"
+	if flow != "" {
+		authoringKind = "flow"
+		if len(entries) > 0 {
+			authoringKind = "mixed"
+		}
+	}
+	copyConfig["authoring"] = map[string]any{"kind": authoringKind, "flowSource": flow, "entryPoints": append([]string{}, entries...)}
 	baselines, e := o.Store.List(ctx, "baseline", workspace)
 	if e != nil {
 		return workersup.Definition{}, e

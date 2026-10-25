@@ -24,14 +24,14 @@ role = section(native, 'static NSString *ViloxRole', 'static BOOL ViloxHasTypedG
 text = section(native, 'static NSString *ViloxProjectedText', '// XCElementSnapshot getters can fault through AX')
 node = section(native, 'static NSDictionary *ViloxSerializeCaptureNode', '@implementation ViloxNativeEvents')
 project = 'private enum NativeCaptureTree' + swift.split('private enum NativeCaptureTree', 1)[1]
-observe = section(swift, '    func observe() throws -> [String: Any] {', '    private func logicalPoint')
+observe = section(swift, '    func observe(projection: String) throws -> [String: Any] {', '    private func logicalPoint')
 if swift.count('private enum NativeCaptureTree') != 1:
     raise SystemExit('Native capture projection source boundary changed')
 # Fixture execution below proves each pure helper uses its own input. These
 # call-site checks separately bind that helper to the real AFTER materialization.
 for binding in [
     '[peerNodes addObject:ViloxSerializeCaptureNode(afterFacts[index], visibleAfterChildren[index], confirmed)]',
-    'if (foreground) result[@"peerNodes"] = [peerNodes copy]',
+    'if (foreground && wantsTree) result[@"peerNodes"] = [peerNodes copy]',
 ]:
     if native.count(binding) != 1:
         raise SystemExit('Native peer lost its independent AFTER source')

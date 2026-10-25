@@ -1,0 +1,540 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vilox.dev/contracts/shared/schema.json",
+  "title": "Vilox Shared Value Types",
+  "$defs": {
+    "Capability": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "available",
+            "needs_setup",
+            "unsupported"
+          ]
+        },
+        "basis": {
+          "type": "string"
+        },
+        "probedAt": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "type": "string"
+        },
+        "certaintyMode": {
+          "type": "string",
+          "enum": [
+            "native_rpc",
+            "verified_tool_receipt"
+          ]
+        },
+        "supportedKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "status",
+        "basis",
+        "certaintyMode"
+      ],
+      "additionalProperties": false
+    },
+    "UINode": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "clickable": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UINode"
+          }
+        },
+        "checked": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "visible": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "focused": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "inputProtection": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "protected",
+            "public"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "placeholder": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "hint": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "role": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "scrollable": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "selected": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "editable": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "unavailableFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "id",
+              "text",
+              "class",
+              "package",
+              "label",
+              "placeholder",
+              "hint",
+              "role",
+              "enabled",
+              "visible",
+              "clickable",
+              "checked",
+              "focused",
+              "scrollable",
+              "selected",
+              "editable"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 17
+        }
+      },
+      "required": [
+        "nodeId",
+        "bounds",
+        "enabled",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Selector": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SelectorIdentity"
+        },
+        {
+          "$ref": "#/$defs/SelectorAnd"
+        },
+        {
+          "$ref": "#/$defs/SelectorOr"
+        },
+        {
+          "$ref": "#/$defs/SelectorDescendant"
+        },
+        {
+          "$ref": "#/$defs/SelectorFilter"
+        },
+        {
+          "$ref": "#/$defs/SelectorNth"
+        }
+      ]
+    },
+    "WebSelectorStep": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "css",
+            "testId",
+            "text",
+            "role",
+            "label",
+            "nth"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "includeHidden": {
+          "type": "boolean"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999,
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "nth"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "index"
+            ]
+          },
+          "else": {
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "WebSelector": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WebSelectorStep"
+          },
+          "maxItems": 16,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "TextLiteral": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "TextContains": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "contains"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "mode",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "TextRegex": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "regex"
+        },
+        "pattern": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "flags": {
+          "type": "string",
+          "pattern": "^(i?m?s?)$",
+          "maxLength": 3
+        }
+      },
+      "required": [
+        "mode",
+        "pattern"
+      ],
+      "additionalProperties": false
+    },
+    "TextMatch": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TextLiteral"
+        },
+        {
+          "$ref": "#/$defs/TextContains"
+        },
+        {
+          "$ref": "#/$defs/TextRegex"
+        }
+      ]
+    },
+    "SelectorIdentity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "nodeId": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "class": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "package": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "text": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "label": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "placeholder": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "hint": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "clickable": {
+          "type": "boolean"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "scrollable": {
+          "type": "boolean"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "SelectorAnd": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "and"
+        },
+        "locators": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Selector"
+          },
+          "minItems": 2,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "kind",
+        "locators"
+      ],
+      "additionalProperties": false
+    },
+    "SelectorOr": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "or"
+        },
+        "locators": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Selector"
+          },
+          "minItems": 2,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "kind",
+        "locators"
+      ],
+      "additionalProperties": false
+    },
+    "SelectorDescendant": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "descendant"
+        },
+        "ancestor": {
+          "$ref": "#/$defs/Selector"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "kind",
+        "ancestor",
+        "locator"
+      ],
+      "additionalProperties": false
+    },
+    "SelectorFilter": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "filter"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        },
+        "hasText": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "hasNotText": {
+          "$ref": "#/$defs/TextMatch"
+        },
+        "has": {
+          "$ref": "#/$defs/Selector"
+        },
+        "hasNot": {
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "kind",
+        "locator"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "hasText"
+          ]
+        },
+        {
+          "required": [
+            "hasNotText"
+          ]
+        },
+        {
+          "required": [
+            "has"
+          ]
+        },
+        {
+          "required": [
+            "hasNot"
+          ]
+        }
+      ]
+    },
+    "SelectorNth": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "nth"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "kind",
+        "locator",
+        "index"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

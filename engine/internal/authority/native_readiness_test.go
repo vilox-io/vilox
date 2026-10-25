@@ -17,8 +17,8 @@ import (
 type iosReadinessFixture struct{ *compoundProvider }
 
 func (*iosReadinessFixture) Platform() string { return "ios" }
-func (p *iosReadinessFixture) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	value, err := p.compoundProvider.Observe(ctx, d)
+func (p *iosReadinessFixture) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	value, err := p.compoundProvider.Observe(ctx, d, projection)
 	if err != nil {
 		return value, err
 	}
@@ -26,7 +26,9 @@ func (p *iosReadinessFixture) Observe(ctx context.Context, d contracts.Device) (
 	if err = contracts.DecodeJSON(value.Capture, &capture); err != nil {
 		return value, err
 	}
-	capture.Method = "ios-xctest-bookends-v1"
+	if projection == contracts.ObserveCombined {
+		capture.Method = "ios-xctest-bookends-v1"
+	}
 	value.Capture, err = json.Marshal(capture)
 	return value, err
 }
@@ -82,7 +84,7 @@ func TestIOSReadinessKeepsUnknownClickabilityOutOfComparisonAndUsesOnlyFinalInpu
 	if !full.Tree[0].Clickable || containsString(full.Tree[0].UnavailableFields, "clickable") || p.inputs()[0].Observation.CaptureSeq != full.CaptureSeq {
 		t.Fatal("input or evidence used candidate facts", full, p.inputs())
 	}
-	if _, err = uiselect.CompleteResolve(contracts.Observation{Tree: candidate, TreeStructure: "hierarchical", TreeComplete: boolRef(true)}, map[string]any{"id": "login", "clickable": false}); err != uiselect.ErrFactsUnavailable {
+	if _, err = uiselect.CompleteResolve(contracts.Observation{Tree: candidate, TreeStructure: "hierarchical", TreeComplete: boolRef(true), Projection: "combined"}, map[string]any{"id": "login", "clickable": false}); err != uiselect.ErrFactsUnavailable {
 		t.Fatal("unknown became false", err)
 	}
 }

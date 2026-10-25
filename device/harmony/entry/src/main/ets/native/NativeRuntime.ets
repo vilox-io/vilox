@@ -101,8 +101,8 @@ export class NativeRuntime {
       check(); this.executor.commitRead(); return result as T;
     } finally { this.executor.discardRead(); this.session.finish(task, uncertain); }
   }
-  async observe(id: string, current?: () => void): Promise<Capture> {
-    return this.read(id, (check: () => void) => this.executor.observe(check), current);
+  async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
+    return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);
   }
   async candidate(id: string, current?: () => void): Promise<NativeCandidate> {
     return this.read(id, (check: () => void) => this.executor.candidate(check), current);

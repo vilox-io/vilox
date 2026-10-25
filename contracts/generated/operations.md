@@ -16,6 +16,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `case.get` | `vilox case get` | `vilox_case_get` | view | required | `view` |
 | `case.list` | `vilox case list` | `vilox_case_list` | view | required | `view` |
 | `case.planDraft` | `vilox case plan-draft` | `vilox_case_plan_draft` | run | required | `run` |
+| `case.qualify` | `vilox case qualify` | `vilox_case_qualify` | run | required | `run` |
 | `case.save` | `vilox case save` | `vilox_case_save` | run | required | `run` |
 | `case.tryDraft` | `vilox case try-draft` | `vilox_case_try_draft` | run | required | `run` |
 | `device.alias` | `vilox device alias` | — | — | required | `policy.admin` |
@@ -44,6 +45,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `engine.stop` | — | — | — | optional | `engine.manage` |
 | `evidence.read` | `vilox evidence read` | `vilox_evidence_read` | view | required | `view` |
 | `explore.start` | `vilox explore start` | `vilox_explore_start` | run | required | `run` |
+| `goal.decide` | `vilox goal decide` | `vilox_goal_decide` | run | required | `run` |
+| `goal.get` | `vilox goal get` | `vilox_goal_get` | view | required | `view` |
 | `manual.action` | `vilox manual action` | `vilox_manual_action` | device | required | `control.manual` |
 | `manual.close` | `vilox manual close` | `vilox_manual_close` | device | required | `control.manual` |
 | `manual.collect` | `vilox manual collect` | `vilox_manual_collect` | device | required | `control.manual` |
@@ -79,6 +82,13 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.snapshots` | `vilox network snapshots` | `vilox_network_snapshots` | view | required | `view` |
 | `network.status` | `vilox network status` | `vilox_network_status` | view | required | `view` |
 | `network.streamChunks` | `vilox network stream-chunks` | `vilox_network_stream_chunks` | view | required | `view` |
+| `plugin.copyAsset` | `vilox plugin asset copy` | `vilox_plugin_asset_copy` | run | required | `run` |
+| `plugin.createCase` | `vilox plugin case create` | `vilox_plugin_case_create` | run | required | `run` |
+| `plugin.enable` | `vilox plugin enable` | — | — | optional | `policy.admin` |
+| `plugin.install` | `vilox plugin install` | — | — | optional | `policy.admin` |
+| `plugin.list` | `vilox plugin list` | `vilox_plugin_list` | view | optional | `view` |
+| `plugin.readAsset` | `vilox plugin asset read` | `vilox_plugin_asset_read` | view | optional | `view` |
+| `plugin.remove` | `vilox plugin remove` | — | — | optional | `policy.admin` |
 | `policy.get` | `vilox policy get` | `vilox_policy_get` | view | required | `view` |
 | `policy.update` | `vilox policy update` | — | — | required | `policy.admin` |
 | `report.brief` | `vilox report brief` | `vilox_report_brief` | view | required | `view` |
