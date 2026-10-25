@@ -21,14 +21,14 @@ def stop(_signal, _frame):
     raise KeyboardInterrupt
 signal.signal(signal.SIGTERM, stop)
 try:
-    bridge = subprocess.Popen([str(ROOT / 'dist/vilox-dev-bridge'), '--state', str(args.state)],
+    bridge = subprocess.Popen([str(ROOT / 'dist/vilox-ui-bridge'), '--state', str(args.state)],
                               stdout=subprocess.PIPE, text=True)
     children.append(bridge)
     url = bridge.stdout.readline().strip()
     if not url.startswith('http://127.0.0.1:'):
         raise RuntimeError('Authenticated Engine bridge did not become ready')
     vite = subprocess.Popen(['npm', 'run', 'dev'], cwd=ROOT / 'desktop',
-                            env={**os.environ, 'VILOX_DEV_BRIDGE': url}, start_new_session=True)
+                            env={**os.environ, 'VILOX_UI_BRIDGE': url}, start_new_session=True)
     children.append(vite)
     print(json.dumps({'ui': 'http://127.0.0.1:5123', 'bridge': url,
                       'state': str(args.state), 'engineStarted': False, 'tasksSubmitted': False}), flush=True)

@@ -46,7 +46,7 @@ if args.native_builds:
  before=preparation_after
 if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
-# Real Vision/process integration checks share this Mac with SDKs and simulators.
+# Process integration checks share this Mac with SDKs and simulators.
 # Bound package concurrency instead of changing their production deadlines.
 jobs=[('requirements',['python3','scripts/coverage-matrix.py','--check','--check-links','--self-test'],ROOT,None),('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('packaging',['python3','-m','unittest','discover','-s','packaging/test','-p','test_*.py'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./... && go test -race -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build && npm test'],ROOT/'desktop',None)]
 environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str(ROOT/'.toolchains/node/bin')+os.pathsep+os.environ.get('PATH','')}
@@ -62,7 +62,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
 if all(x['exitCode']==0 for x in results):
  results.append(run('studio-binaries-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:
-  results.append(run('studio-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox && go build -o ../dist/vilox-dev-bridge ./cmd/vilox-dev-bridge'],ROOT/'engine'))
+  results.append(run('studio-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox && go build -o ../dist/vilox-ui-bridge ./cmd/vilox-ui-bridge'],ROOT/'engine'))
  if results[-1]['exitCode']==0 and args.sign_identity:
   results.append(run('studio-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:

@@ -21,7 +21,7 @@ steps:
 func iterationTestDraft(t *testing.T, source string) map[string]any {
 	t.Helper()
 	return map[string]any{"caseId": "case", "workspaceId": "w", "revision": int64(1), "title": "Search", "sourceKind": "flow", "source": source,
-		"draft": true, "updatedAt": store.Now(), "inputs": map[string]string{"expected": "Search"}, "mockScopes": map[string]any{}, "sourceRefs": []string{}, "knowledgeRoots": []string{}}
+		"draft": true, "updatedAt": store.Now(), "inputs": map[string]string{"expected": "Search"}, "mockScopes": map[string]any{}, "documentRefs": []string{}}
 }
 
 func iterationCandidate(t *testing.T, baseline map[string]any) map[string]any {
@@ -200,7 +200,7 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	revision := baseline["revision"].(int64)
 	weakened := strings.Replace(iterationFlowSource, ", text: {equalsFrom: expected}", "", 1)
 	gateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
-	result, err := o.SubmitVerification(ctx, "w", "Change the old requirement", map[string]any{"screen": "Visibility is now sufficient"}, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Change the old requirement", map[string]any{"screen": "Visibility is now sufficient"}, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
 	if err != nil || result["state"] != "review_required" || result["run"] != nil {
 		t.Fatal("changed criteria were rejected or silently dispatched", result, err)
 	}
@@ -232,7 +232,7 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	// checking that model continuations and manual edits retain its baseline.
 	secondFlow := strings.Replace(weakened, "required: true}}", "required: true}, hint: ui}", 1) + "  - check: {id: hint, ui: {id: hint}}\n"
 	secondGateway, _ := localMockPlanner(t, o, plannerOutput(secondFlow, nil))
-	second, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: exact}, secondGateway)
+	second, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: exact}, secondGateway)
 	if err != nil || second["state"] != "review_required" || second["run"] != nil {
 		t.Fatal("second model iteration laundered the changed criterion", second, err)
 	}
@@ -271,7 +271,7 @@ func TestAdditiveVerificationRunsAndAutomaticAdmissionCannotBypassReview(t *test
 	caseID, revision := baseline["caseId"].(string), baseline["revision"].(int64)
 	added := strings.Replace(iterationFlowSource, "required: true}}", "required: true}, hint: ui}", 1) + "  - check: {id: hint, ui: {id: hint}}\n"
 	gateway, _ := localMockPlanner(t, o, plannerOutput(added, nil))
-	result, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
 	if err != nil || result["state"] != "running" || result["run"] == nil {
 		t.Fatal("additive planning was blocked unnecessarily", result, err)
 	}

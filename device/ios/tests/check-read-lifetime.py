@@ -23,7 +23,7 @@ class Server:
         with socket.socket() as reserved:
             reserved.bind(('127.0.0.1', 0))
             self.port = reserved.getsockname()[1]
-        self.process = subprocess.Popen([str(binary), str(self.port), str(ROOT / 'contracts/schema.json')],
+        self.process = subprocess.Popen([str(binary), str(self.port), str(ROOT / 'contracts/generated/native-schema.json')],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.events = queue.Queue()
         self.pending = []
@@ -78,6 +78,7 @@ class Server:
     def request(self, method, value=None, half_close=False, headers=()):
         if value is None:
             value = self.native_command() if method == 'execute' else {'sessionId': self.session_id}
+            if method == 'observe': value['projection'] = 'combined'
         client = socket.create_connection(('127.0.0.1', self.port), WAIT)
         body = json.dumps(value).encode()
         extra = ''.join(f'{header}\r\n' for header in headers)

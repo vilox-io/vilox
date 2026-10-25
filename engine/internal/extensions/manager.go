@@ -1,0 +1,425 @@
+package extensions
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+)
+
+type Manager struct {
+	Root string
+	Kind string
+}
+type registration struct {
+	Version string `json:"version"`
+	Enabled bool   `json:"enabled"`
+	Kind    string `json:"kind"`
+	Command string `json:"command,omitempty"`
+}
+
+func (m Manager) directory() string { return filepath.Join(m.Root, "plugins") }
+func (m Manager) lock() (*os.File, error) {
+	if err := os.MkdirAll(m.directory(), 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(m.directory(), ".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+func unlock(f *os.File) { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }
+
+func (m Manager) registry() (map[string]registration, error) {
+	values := map[string]registration{}
+	b, err := os.ReadFile(filepath.Join(m.directory(), "installed.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return values, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(b, &values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+func (m Manager) save(values map[string]registration) error {
+	b, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(m.directory(), ".registry-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(m.directory(), "installed.json"))
+}
+
+func (m Manager) installed(id string, r registration) (Installed, error) {
+	if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" && r.Kind != "testing" {
+		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
+	}
+	dir := filepath.Join(m.directory(), "packages", id, r.Version)
+	manifest, err := ReadManifest(dir)
+	if err != nil {
+		return Installed{}, err
+	}
+	if manifest.ID != id || manifest.Version != r.Version || manifest.Kind != r.Kind || manifest.Command != r.Command {
+		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
+	}
+	return Installed{Manifest: manifest, Enabled: r.Enabled, Directory: dir}, nil
+}
+
+func (m Manager) List() ([]Installed, error) {
+	if _, err := os.Stat(m.directory()); errors.Is(err, os.ErrNotExist) {
+		return []Installed{}, nil
+	} else if err != nil {
+		return nil, err
+	}
+	lock, err := m.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return nil, err
+	}
+	result := []Installed{}
+	for id, r := range values {
+		if m.Kind != "" && r.Kind != m.Kind {
+			continue
+		}
+		p, err := m.installed(id, r)
+		if err != nil {
+			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" && r.Kind != "testing" {
+				return nil, errors.New("PLUGIN_REGISTRY_INVALID")
+			}
+			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
+		}
+		if m.Kind == "" || p.Kind == m.Kind {
+			result = append(result, p)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result, nil
+}
+
+func (m Manager) Get(id string) (Installed, error) {
+	all, err := m.List()
+	if err != nil {
+		return Installed{}, err
+	}
+	for _, p := range all {
+		if p.ID == id {
+			if p.Problem != "" {
+				return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+			}
+			return p, nil
+		}
+	}
+	return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
+}
+
+// Install accepts an unpacked local package or a ZIP with its manifest at root.
+// Versions are immutable; replacing the active version never rewrites old assets.
+func (m Manager) Install(ctx context.Context, source string, reserved []string) (Installed, error) {
+	if err := os.MkdirAll(m.directory(), 0700); err != nil {
+		return Installed{}, err
+	}
+	temp, err := os.MkdirTemp(m.directory(), ".install-")
+	if err != nil {
+		return Installed{}, err
+	}
+	defer os.RemoveAll(temp)
+	info, err := os.Stat(source)
+	if err != nil {
+		return Installed{}, err
+	}
+	if info.IsDir() {
+		err = copyDirectory(ctx, source, temp)
+	} else {
+		err = extract(ctx, source, temp)
+	}
+	if err != nil {
+		return Installed{}, err
+	}
+	p, err := ReadManifest(temp)
+	if err != nil {
+		return Installed{}, err
+	}
+	if m.Kind != "" && p.Kind != m.Kind {
+		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
+	}
+	for _, name := range reserved {
+		if p.Command == name && p.Kind == "cli" {
+			return Installed{}, errors.New("PLUGIN_COMMAND_RESERVED")
+		}
+	}
+	lock, err := m.lock()
+	if err != nil {
+		return Installed{}, err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return Installed{}, err
+	}
+	for id, r := range values {
+		if id == p.ID && r.Kind != p.Kind {
+			return Installed{}, errors.New("PLUGIN_KIND_CHANGED")
+		}
+		if id != p.ID && p.Kind == "cli" && r.Command == p.Command {
+			return Installed{}, errors.New("PLUGIN_COMMAND_CONFLICT")
+		}
+	}
+	destination := filepath.Join(m.directory(), "packages", p.ID, p.Version)
+	if _, err = os.Stat(destination); err == nil {
+		return Installed{}, errors.New("PLUGIN_VERSION_ALREADY_INSTALLED")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Installed{}, err
+	}
+	if err = os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+		return Installed{}, err
+	}
+	if err = os.Rename(temp, destination); err != nil {
+		return Installed{}, err
+	}
+	values[p.ID] = registration{Version: p.Version, Enabled: true, Kind: p.Kind, Command: p.Command}
+	if err = m.save(values); err != nil {
+		return Installed{}, errors.Join(err, os.RemoveAll(destination))
+	}
+	return Installed{Manifest: p, Enabled: true, Directory: destination}, nil
+}
+
+func (m Manager) Enable(id string, enabled bool) (Installed, error) {
+	lock, err := m.lock()
+	if err != nil {
+		return Installed{}, err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return Installed{}, err
+	}
+	r, ok := values[id]
+	if !ok {
+		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
+	}
+	p, err := m.installed(id, r)
+	if err != nil {
+		return Installed{}, err
+	}
+	if m.Kind != "" && p.Kind != m.Kind {
+		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
+	}
+	r.Enabled = enabled
+	values[id] = r
+	if err = m.save(values); err != nil {
+		return Installed{}, err
+	}
+	p.Enabled = enabled
+	return p, nil
+}
+
+// Acquire selects the active version and leases it under the registry lock.
+// Removal cannot unlink the selected package between lookup and lease creation.
+func (m Manager) Acquire(id, expectedVersion string) (Installed, func(), error) {
+	lock, err := m.lock()
+	if err != nil {
+		return Installed{}, nil, err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return Installed{}, nil, err
+	}
+	r, ok := values[id]
+	if !ok {
+		return Installed{}, nil, errors.New("PLUGIN_NOT_INSTALLED")
+	}
+	if m.Kind != "" && r.Kind != m.Kind {
+		return Installed{}, nil, errors.New("PLUGIN_KIND_NOT_ALLOWED")
+	}
+	if !r.Enabled {
+		return Installed{}, nil, errors.New("PLUGIN_DISABLED")
+	}
+	if r.Version != expectedVersion {
+		return Installed{}, nil, errors.New("PLUGIN_VERSION_CHANGED")
+	}
+	p, err := m.installed(id, r)
+	if err != nil {
+		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+	}
+	f, err := os.OpenFile(filepath.Join(p.Directory, ".lease"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return Installed{}, nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+		f.Close()
+		return Installed{}, nil, err
+	}
+	return p, func() { unlock(f) }, nil
+}
+
+// Remove deletes only package-owned versions after all readers have released
+// them. User project cases, Mock edits and reports are stored elsewhere.
+func (m Manager) Remove(id string) error {
+	lock, err := m.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return err
+	}
+	r, ok := values[id]
+	if !ok {
+		return errors.New("PLUGIN_NOT_INSTALLED")
+	}
+	if !identifier.MatchString(id) || !version.MatchString(r.Version) {
+		return errors.New("PLUGIN_REGISTRY_INVALID")
+	}
+	if m.Kind != "" && r.Kind != m.Kind {
+		return errors.New("PLUGIN_KIND_NOT_ALLOWED")
+	}
+	parent := filepath.Join(m.directory(), "packages", id)
+	versions, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	leases := []*os.File{}
+	defer func() {
+		for _, f := range leases {
+			unlock(f)
+		}
+	}()
+	for _, entry := range versions {
+		if !entry.IsDir() {
+			continue
+		}
+		f, err := os.OpenFile(filepath.Join(parent, entry.Name(), ".lease"), os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			f.Close()
+			return errors.New("PLUGIN_BUSY")
+		}
+		leases = append(leases, f)
+	}
+	delete(values, id)
+	if err = m.save(values); err != nil {
+		return err
+	}
+	return os.RemoveAll(parent)
+}
+
+const packageBytes = 512 << 20
+
+func copyDirectory(ctx context.Context, source, target string) error {
+	var size int64
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if !RelativePath(rel) {
+			return errors.New("PLUGIN_PATH_INVALID")
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(target, rel), 0700)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("PLUGIN_REGULAR_FILE_REQUIRED")
+		}
+		size += info.Size()
+		if size > packageBytes {
+			return errors.New("PLUGIN_PACKAGE_TOO_LARGE")
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return copyFile(filepath.Join(target, rel), f, info.Mode())
+	})
+}
+func copyFile(path string, in io.Reader, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600|mode&0111)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, in)
+	return errors.Join(err, f.Close())
+}
+func extract(ctx context.Context, source, target string) error {
+	r, err := zip.OpenReader(source)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var size uint64
+	for _, f := range r.File {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		path := filepath.FromSlash(f.Name)
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !RelativePath(path) || !f.Mode().IsRegular() {
+			return errors.New("PLUGIN_PATH_INVALID")
+		}
+		size += f.UncompressedSize64
+		if size > packageBytes {
+			return errors.New("PLUGIN_PACKAGE_TOO_LARGE")
+		}
+		in, err := f.Open()
+		if err != nil {
+			return err
+		}
+		err = errors.Join(copyFile(filepath.Join(target, path), io.LimitReader(in, packageBytes+1), f.Mode()), in.Close())
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

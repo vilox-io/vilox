@@ -24,13 +24,13 @@ func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourcePath := filepath.Join(workspace.Root, "search.ts")
+	sourcePath := filepath.Join(workspace.Root, "search.md")
 	if err = os.WriteFile(sourcePath, []byte("search uses GET /search, original implementation"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	originalFlow := strings.Replace(generatedMockFlow, "steps:", "inputs: {query: string}\nsteps:", 1)
 	gateway, _ := localMockPlanner(t, o, plannerOutput(originalFlow, proposedScopes()))
-	original, err := o.PlanDraftWithContext(ctx, "w", "Search empty results", map[string]any{"empty": "No results"}, nil, "Search → Submit", []string{"search.ts"}, nil, nil, nil, gateway)
+	original, err := o.PlanDraftWithContext(ctx, "w", "Search empty results", map[string]any{"empty": "No results"}, nil, "Search → Submit", []string{"search.md"}, nil, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing
 	scopes["search-empty"].([]any)[0].(map[string]any)["body"] = `{"items":[],"hint":"Search again"}`
 	scopes["new-scope"] = []any{map[string]any{"id": "new-rule", "action": "pass", "host": "api.example.test", "path": "/hints"}}
 	gateway, prompt := localMockPlanner(t, o, plannerOutput(updatedFlow, scopes))
-	result, err := o.SubmitVerification(ctx, "w", "Add the hint requirement", map[string]any{"hint": "Search again"}, "", "", nil, nil, "", nil, nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: originalRevision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Add the hint requirement", map[string]any{"hint": "Search again"}, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: originalRevision}, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +131,13 @@ func TestCaseIterationConcurrentEditDoesNotOverwriteOrAttachMetadata(t *testing.
 	}))
 	defer server.Close()
 	gateway := model.New(o.Store, o.Evidence)
-	_, err := gateway.Configure(ctx, "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL, "model": "protocol-fixture", "budget": map[string]any{"maxSteps": 2, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}})
+	_, err := configureModelConnection(ctx, gateway, "w", model.Config{ConnectionID: "generate", Protocol: "chat-completions", Provider: "local", Endpoint: server.URL, Model: "protocol-fixture"}, "generate")
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := o.SubmitVerification(ctx, "w", "Add scenario", nil, "", "", nil, nil, "", nil, nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+		_, err := o.SubmitVerification(ctx, "w", "Add scenario", nil, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
 		done <- err
 	}()
 	<-entered
@@ -202,7 +202,7 @@ func TestCaseIterationRejectsForeignStaleTypeScriptAndMockConflict(t *testing.T)
 			if scenario == "stale" {
 				revision++
 			}
-			_, err = o.PlanDraftWithContext(ctx, workspace, "Continue scenario", nil, supplied, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+			_, err = o.PlanDraftWithContext(ctx, workspace, "Continue scenario", nil, supplied, "", nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
 			if err == nil {
 				t.Fatal("invalid baseline proposal accepted", scenario)
 			}

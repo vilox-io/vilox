@@ -131,7 +131,7 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
       if (saveFailure) throw saveFailure;
       return { caseId: params.caseId ?? "recorded", workspaceId: workspace,
         revision: (params.expectedRevision ?? 0) + 1, title: params.title, source: params.source, sourceKind: "flow", draft: true,
-        inputs: {}, mockScopes: {}, sourceRefs: [], knowledgeRoots: [], updatedAt: "2026-10-20T00:00:00Z" };
+        inputs: {}, mockScopes: {}, documentRefs: [], updatedAt: "2026-10-20T00:00:00Z" };
     }
     assert.fail("unexpected RPC " + method);
   };

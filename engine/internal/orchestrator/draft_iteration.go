@@ -489,7 +489,7 @@ func compareDraftCriteria(baseline, draft map[string]any) ([]map[string]any, err
 // Canonical validation applies to the complete stored object before the smaller
 // collection projection is decoded. DecodeJSON alone allows unknown fields.
 func validateCollectionDraft(snapshot map[string]any) error {
-	if snapshot["sourceRefs"] == nil || snapshot["knowledgeRoots"] == nil {
+	if snapshot["documentRefs"] == nil {
 		return errors.New("CASE_CONTEXT_DECLARATIONS_REQUIRED")
 	}
 	if err := contracts.Validate("CaseDraft", snapshot); err != nil {

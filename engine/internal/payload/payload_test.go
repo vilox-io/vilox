@@ -11,7 +11,7 @@ import (
 func payloadFixture(t *testing.T) (string, Manifest) {
 	t.Helper()
 	root := t.TempDir()
-	manifest := Manifest{Version: "0.0.2", ProtocolVersion: contracts.ProtocolVersion, BuildID: "build-current", Files: map[string]Entry{}}
+	manifest := Manifest{Version: "0.1.0", ProtocolVersion: contracts.ProtocolVersion, BuildID: "build-current", Files: map[string]Entry{}}
 	for _, name := range []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
 		full := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {

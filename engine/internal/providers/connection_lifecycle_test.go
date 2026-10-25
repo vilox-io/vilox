@@ -25,12 +25,12 @@ func TestNativeConnectionPinsHelloWithoutRequiringAForegroundCapture(t *testing.
 			if err := png.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, 4, 8))); err != nil {
 				t.Fatal(err)
 			}
-			observation := RawObservation{TreeStructure: "hierarchical", Tree: []contracts.UINode{}, Screenshot: pixels.Bytes(), AppContext: "dev.vilox.demo", SessionID: d.SessionID, CaptureSeq: "1", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{4, 8}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}}
+			observation := RawObservation{TreeStructure: "hierarchical", Tree: []contracts.UINode{}, Screenshot: pixels.Bytes(), AppContext: "dev.vilox.demo", SessionID: d.SessionID, CaptureSeq: "1", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{4, 8}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, Projection: "combined"}
 			observation.Capture, _ = json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"sessionId": d.SessionID}, "peerTree": []contracts.UINode{}})
 			if mode == "invalid-observation" {
 				observation.Screenshot = nil
 			}
-			hello := contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: d.Platform,
+			hello := contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, Platform: d.Platform,
 				Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}}
 			if mode == "wrong-device" {
 				hello.DeviceID = "other-device"
@@ -46,8 +46,8 @@ func TestNativeConnectionPinsHelloWithoutRequiringAForegroundCapture(t *testing.
 						// Exact native wire shape: a real screenshot can establish
 						// a connection without inventing a hierarchy or keyboard.
 						_ = json.NewEncoder(w).Encode(map[string]any{
-							"capture":       map[string]any{"method": "screen-only-v1", "source": map[string]any{"sessionId": d.SessionID}},
-							"treeStructure": "hierarchical", "treeComplete": false, "tree": []contracts.UINode{},
+							"capture":    map[string]any{"method": "pixels-only-v1", "source": map[string]any{"sessionId": d.SessionID}},
+							"projection": "pixels",
 							"screenshot": observation.Screenshot, "viewport": observation.Viewport,
 							"appContext": "unknown", "captureSeq": "1",
 							"sessionId": d.SessionID,
@@ -75,14 +75,18 @@ func TestNativeConnectionPinsHelloWithoutRequiringAForegroundCapture(t *testing.
 			}
 			if wantReady {
 				// Subsequent observations use the same connection without bootstrap.
-				observed, err := registry.Observe(ctx, result.Device)
+				projection := contracts.ObserveCombined
+				if mode == "screen-only" {
+					projection = contracts.ObservePixels
+				}
+				observed, err := registry.Observe(ctx, result.Device, projection)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if mode == "invalid-observation" && ValidateObservation(observed, result.Device) == nil {
 					t.Fatal("connected transport made an invalid capture acceptable")
 				}
-				if mode == "screen-only" && (observed.TreeComplete == nil || *observed.TreeComplete ||
+				if mode == "screen-only" && (observed.TreeComplete != nil ||
 					observed.KeyboardVisible != nil || observed.AppContext != "unknown" || len(observed.Tree) != 0) {
 					t.Fatal("screen-only connection manufactured UI facts", observed)
 				}

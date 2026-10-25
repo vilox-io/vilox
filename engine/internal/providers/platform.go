@@ -117,8 +117,8 @@ func (p *PlatformProvider) Discover(ctx context.Context) (Discovery, error) {
 	}
 	return Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
-func (p *PlatformProvider) Observe(c context.Context, d contracts.Device) (RawObservation, error) {
-	return p.Registry.Observe(c, d)
+func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projection contracts.ObservationProjection) (RawObservation, error) {
+	return p.Registry.Observe(c, d, projection)
 }
 
 func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Device) (contracts.NativeCandidate, error) {

@@ -12,7 +12,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const bundled = await build({ entryPoints: [join(root, "src/planning.ts")], bundle: true, write: false, platform: "node", format: "esm" });
 const { plan } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`);
-const schema = JSON.parse(await readFile(join(root, "../contracts/schema.json"), "utf8"));
+const schema = JSON.parse(await readFile(join(root, "../contracts/generated/schema.json"), "utf8"));
 const ajv = new Ajv2020({ strict: false }); ajv.addSchema(schema);
 const valid = ajv.compile({ ...schema["x-methods"]["verification.submit"].params, $defs: schema.$defs });
 
@@ -32,7 +32,7 @@ test("plan sends the exact same-case revision and preserves explicit empty conte
  const { createEnginePort } = await import(`data:text/javascript;base64,${Buffer.from(engineBundle.outputFiles[0].text).toString("base64")}`);
  try {
   const port = createEnginePort({ socket, token: "isolated-host", workspaceId: "workspace" });
-  const request = { goal: "Add empty-search hint", baseCase: { caseId: "search", revision: 3 }, sourceRefs: [], knowledgeRoots: [] };
+  const request = { goal: "Add empty-search hint", baseCase: { caseId: "search", revision: 3 }, documentRefs: [] };
   assert.deepEqual(await plan(request, port), { state: "draft" });
   assert.deepEqual(calls.map(call => call.method), ["studio.status", "verification.submit"]);
   assert.deepEqual(calls[1].params, { ...request, execute: false });

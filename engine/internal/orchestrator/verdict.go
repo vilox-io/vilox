@@ -60,7 +60,7 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 		v.Headline = "undetermined"
 		v.ExitCode = 2
 		v.Reasons = append(v.Reasons, "unsettled_input_or_critical_resource")
-	case a.Lifecycle == "cancelled" || a.Lifecycle == "timed_out" || a.Lifecycle == "prepare_failed" || a.Lifecycle == "budget_exhausted" || a.Lifecycle == "definition_mismatch" || a.Lifecycle == "host_interrupted" || allSkip:
+	case a.Lifecycle == "cancelled" || a.Lifecycle == "timed_out" || a.Lifecycle == "prepare_failed" || a.Lifecycle == "no_progress" || a.Lifecycle == "definition_mismatch" || a.Lifecycle == "host_interrupted" || allSkip:
 		v.Headline = "incomplete"
 		v.ExitCode = 3
 		v.Reasons = append(v.Reasons, a.Lifecycle)

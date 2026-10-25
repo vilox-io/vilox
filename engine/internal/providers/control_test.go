@@ -14,7 +14,7 @@ func TestControlProbeReadsOnlyCurrentSessionWithoutInputHistory(t *testing.T) {
 	device := contracts.Device{DeviceID: "device", Platform: "android", PreparationID: "prepare", SessionID: "session"}
 	for _, field := range []string{"matching", "protocol", "device", "platform", "session", "state"} {
 		t.Run(field, func(t *testing.T) {
-			hello := contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: device.DeviceID, Platform: device.Platform,
+			hello := contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, Platform: device.Platform,
 				Session: contracts.NativeExecutionStatus{SessionID: device.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}}
 			switch field {
 			case "protocol":

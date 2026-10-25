@@ -16,7 +16,7 @@ import (
 )
 
 // Distribution builds set these from the product manifest and source receipt.
-var buildVersion = "0.0.2"
+var buildVersion = "1.1.1"
 var buildSourceHash = "unversioned"
 
 func main() { os.Exit(run()) }
@@ -41,7 +41,26 @@ func run() int {
 		return 0
 	}
 	if args[0] == "help" {
+		if len(args) == 1 {
+			code := catalogHelp(os.Stdout, nil)
+			_, extra := pluginHelp(*root, nil)
+			if extra != 0 {
+				return extra
+			}
+			return code
+		}
+		if handled, code := pluginHelp(*root, args[1:]); handled {
+			return code
+		}
 		return catalogHelp(os.Stdout, args[1:])
+	}
+	if method, _ := catalogMethod(args); method == "plugin.list" || method == "plugin.install" || method == "plugin.enable" || method == "plugin.remove" {
+		return pluginCommand(*root, args)
+	}
+	if method, _ := catalogMethod(args); method == "" && args[0] != "engine" && args[0] != "web" && args[0] != "mcp" && args[0] != "exec" {
+		if handled, code := runExtension(*root, args); handled {
+			return code
+		}
 	}
 	if *socket == "" {
 		*socket = client.Socket(*root)

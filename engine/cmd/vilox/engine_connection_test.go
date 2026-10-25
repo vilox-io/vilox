@@ -98,7 +98,7 @@ func connectionPhase(t *testing.T, s *api.Server, phase string) {
 func connectionPayload(t *testing.T, l runtimecontrol.Launch, id string) {
 	t.Helper()
 	base := filepath.Join(filepath.Dir(l.State), "payload")
-	manifest := payload.Manifest{Version: "0.0.2", ProtocolVersion: contracts.ProtocolVersion, BuildID: "connection-test", InstallationID: id, Files: map[string]payload.Entry{}}
+	manifest := payload.Manifest{Version: "0.1.0", ProtocolVersion: contracts.ProtocolVersion, BuildID: "connection-test", InstallationID: id, Files: map[string]payload.Entry{}}
 	for _, name := range []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
 		full := filepath.Join(base, name)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {

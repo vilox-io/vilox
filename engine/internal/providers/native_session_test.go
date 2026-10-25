@@ -19,7 +19,7 @@ func sessionTestDevice() contracts.Device {
 	return contracts.Device{DeviceID: "device", Platform: "ios", PreparationID: "prepare", SessionID: "session"}
 }
 func sessionTestCommand(d contracts.Device) contracts.NativeCommand {
-	return contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, RequestID: "request", SessionID: d.SessionID,
+	return contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: "request", SessionID: d.SessionID,
 		Sequence: "1", Operation: "launch", Params: map[string]any{"app": "dev.vilox.demo"}}
 }
 func boundTestRegistry(t *testing.T, d contracts.Device, server *httptest.Server) (*AgentRegistry, *Agent) {
@@ -120,7 +120,7 @@ func TestSessionControlsUseExplicitSessionAndRejectForeignReplies(t *testing.T) 
 					}
 					reply := map[string]any{"sessionId": sessionID, "state": state}
 					if operation == "session/open" {
-						reply = map[string]any{"protocolVersion": contracts.ProtocolVersion, "deviceId": d.DeviceID, "platform": d.Platform, "session": reply, "capabilities": map[string]any{}}
+						reply = map[string]any{"protocolVersion": contracts.NativeProtocolVersion, "deviceId": d.DeviceID, "platform": d.Platform, "session": reply, "capabilities": map[string]any{}}
 					}
 					if mutation == "unknown-field" {
 						reply["journal"] = map[string]any{}
@@ -275,7 +275,7 @@ func TestNewSessionNeverRebindsAnOldCaptureReferenceToNewNodes(t *testing.T) {
 			json.NewEncoder(w).Encode(contracts.NativeSessionStopResult{SessionID: current, State: "stopped"})
 		case "/v2/session/open":
 			current = "new-session"
-			json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: d.Platform,
+			json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, Platform: d.Platform,
 				Session: contracts.NativeExecutionStatus{SessionID: current, State: "idle"}, Capabilities: map[string]contracts.Capability{}})
 		case "/v2/execute":
 			var command contracts.NativeCommand
@@ -305,7 +305,7 @@ func TestNewSessionNeverRebindsAnOldCaptureReferenceToNewNodes(t *testing.T) {
 	}
 	oldSession := d.SessionID
 	d.SessionID = hello.Session.SessionID
-	command := contracts.NativeCommand{ProtocolVersion: contracts.ProtocolVersion, RequestID: "old-frame", SessionID: d.SessionID, Sequence: "1", Operation: "tap",
+	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: "old-frame", SessionID: d.SessionID, Sequence: "1", Operation: "tap",
 		Params:      map[string]any{"app": "dev.vilox.demo", "selector": map[string]any{"nodeId": "1:0"}},
 		Observation: contracts.NativeCaptureRef{CaptureSeq: "1", SessionID: oldSession, AppContext: "dev.vilox.demo", Viewport: map[string]any{}}}
 	reply, err := registry.Execute(context.Background(), d, command)

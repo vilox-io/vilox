@@ -46,7 +46,7 @@ def require_unchanged(expected, phase):
 def verify_cli(runtime, manifest):
     identity = json.loads(subprocess.check_output(
         [str(runtime / 'bin/vilox'), 'version'], cwd='/tmp', text=True))
-    schema_hash = hashlib.sha256((ROOT / 'contracts/schema.json').read_bytes()).hexdigest()
+    schema_hash = hashlib.sha256((ROOT / 'contracts/generated/schema.json').read_bytes()).hexdigest()
     expected = {'version': manifest['version'], 'sourceTreeSha256': manifest['sourceTreeSha256'],
                 'protocolVersion': manifest['protocolVersion'], 'schemaHash': schema_hash}
     if any(identity.get(key) != value for key, value in expected.items()):

@@ -25,6 +25,7 @@ type compiledRule struct {
 	schemas *Schemas
 	wire    []byte
 	mock    bool
+	request *requestMatcher
 }
 
 type rulePlan struct {
@@ -33,6 +34,7 @@ type rulePlan struct {
 	compilations int
 	releases     []func()
 	once         sync.Once
+	requestBody  bool
 }
 
 func (p *rulePlan) close() {
@@ -133,6 +135,27 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 		return nil, err
 	}
 	schemas := map[string]*Schemas{}
+	schemaFor := func(rule Rule) (*Schemas, error) {
+		charge, err := protoSchemaCharge(rule.SchemaSources, rule.SchemaRoots)
+		if err != nil {
+			return nil, err
+		}
+		keyBytes, _ := json.Marshal([]any{rule.SchemaSources, rule.SchemaRoots})
+		key := digest.Hash(keyBytes)
+		if cached := schemas[key]; cached != nil {
+			return cached, nil
+		}
+		if err = reserve(charge); err != nil {
+			return nil, err
+		}
+		compiled, err := CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
+		if err != nil {
+			return nil, err
+		}
+		schemas[key] = compiled
+		p.compilations++
+		return compiled, nil
+	}
 	states := map[string]string{}
 	statePrograms := map[string]*compiledState{}
 	for _, rule := range p.rules {
@@ -140,6 +163,26 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 			return nil, err
 		}
 		entry := &compiledRule{}
+		if rule.RequestBody != nil {
+			p.requestBody = true
+			bound, e := jsonScratchBound(rule.RequestBody.Fields)
+			if e != nil {
+				return nil, e
+			}
+			if err = reserve(bound); err != nil {
+				return nil, err
+			}
+		}
+		if rule.RequestBody != nil && rule.RequestBody.MessageType != "" {
+			entry.schemas, err = schemaFor(rule)
+			if err != nil {
+				return nil, err
+			}
+		}
+		entry.request, err = compileRequestMatcher(rule, entry.schemas)
+		if err != nil {
+			return nil, err
+		}
 		if rule.State != nil {
 			hash := stateProgramHash(rule.State)
 			state := statePrograms[hash]
@@ -164,23 +207,9 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 			continue
 		}
 		if rule.Action == "patch" || rule.Action == "mock" && rule.MessageType != "" && rule.BodyBase64 == "" {
-			charge, e := protoSchemaCharge(rule.SchemaSources, rule.SchemaRoots)
-			if e != nil {
-				return nil, e
-			}
-			keyBytes, _ := json.Marshal([]any{rule.SchemaSources, rule.SchemaRoots})
-			key := digest.Hash(keyBytes)
-			entry.schemas = schemas[key]
-			if entry.schemas == nil {
-				if err = reserve(charge); err != nil {
-					return nil, err
-				}
-				entry.schemas, err = CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
-				if err != nil {
-					return nil, err
-				}
-				schemas[key] = entry.schemas
-				p.compilations++
+			entry.schemas, err = schemaFor(rule)
+			if err != nil {
+				return nil, err
 			}
 		}
 		if rule.Action == "mock" {

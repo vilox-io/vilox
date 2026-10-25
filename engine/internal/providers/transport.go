@@ -444,13 +444,16 @@ func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, met
 	}
 	return nil
 }
-func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device) (RawObservation, error) {
+func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (RawObservation, error) {
 	agent, err := r.Get(d)
 	if err != nil {
 		return RawObservation{}, err
 	}
 	var result RawObservation
-	err = agent.Call(ctx, "observe", contracts.NativeSessionRequest{SessionID: d.SessionID}, &result)
+	err = agent.Call(ctx, "observe", contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}, &result)
+	if err == nil && result.Projection != projection {
+		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
+	}
 	return result, err
 }
 func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {

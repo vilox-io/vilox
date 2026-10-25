@@ -794,16 +794,18 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     }
 }
 
-+ (NSDictionary *)captureForApplication:(XCUIApplication *)app error:(NSError **)error {
++ (NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error {
+    BOOL wantsTree = ![projection isEqualToString:@"pixels"];
+    BOOL wantsPixels = ![projection isEqualToString:@"tree"];
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
         BOOL foreground = app.state == XCUIApplicationStateRunningForeground;
         NSDictionary *geometry = foreground ? [self geometryForApplication:app error:error] : nil;
         if (foreground && !geometry) return nil;
         XCUIScreenshot *shot = nil;
-        XCUIElementQuery *rootQuery = foreground ? [app query] : nil;
-        XCUIElementQuery *descendants = foreground ? [app descendantsMatchingType:XCUIElementTypeAny] : nil;
-        if (foreground && (!ViloxRequires(rootQuery, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]) ||
+        XCUIElementQuery *rootQuery = foreground && wantsTree ? [app query] : nil;
+        XCUIElementQuery *descendants = foreground && wantsTree ? [app descendantsMatchingType:XCUIElementTypeAny] : nil;
+        if (foreground && wantsTree && (!ViloxRequires(rootQuery, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]) ||
             !ViloxRequires(descendants, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]))) {
             if (error) *error = ViloxEventError(@"XCTest snapshot-bound capture primitive unavailable");
             return nil;
@@ -812,7 +814,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         NSMutableArray<NSArray<NSNumber *> *> *children = [NSMutableArray new];
         NSMutableDictionary *editables = [NSMutableDictionary new];
         NSError *visibilityError = nil;
-        NSDictionary *visibility = foreground ? ViloxVisibilityAttributes(&visibilityError) : nil;
+        NSDictionary *visibility = foreground && wantsTree ? ViloxVisibilityAttributes(&visibilityError) : nil;
         NSMutableDictionary *beforeFields = [NSMutableDictionary new], *fullFields = [NSMutableDictionary new];
         NSMutableDictionary *afterFields = [NSMutableDictionary new], *visibleAfterFields = [NSMutableDictionary new];
         NSMutableDictionary *fullAfterFields = [NSMutableDictionary new];
@@ -821,7 +823,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         NSMutableArray<NSString *> *editableIdentities = [NSMutableArray new];
         NSArray<NSDictionary *> *captureFacts = @[], *afterFacts = @[];
         NSMutableArray *visibleAfterChildren = [NSMutableArray new];
-        if (foreground) {
+        if (foreground && wantsTree) {
             ViloxCapturePhase(&timing, "standard-before");
             id<XCUIElementSnapshot> before = [app snapshotWithError:error];
             NSArray *beforeFacts = before ? ViloxCaptureFacts(before, nil, ViloxHierarchyEditableBookend, [NSMutableArray new], [NSMutableArray new], beforeFields, error) : nil;
@@ -866,7 +868,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             // All F1 values belong to these exact held AX targets. Never use
             // app.query's root-only match as a descendant-value hierarchy.
             ViloxCapturePhase(&timing, "screenshot");
-            shot = XCUIScreen.mainScreen.screenshot;
+            if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
             ViloxCapturePhase(&timing, "visible-after");
             id<XCUIElementSnapshot> visibleAfter = ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError);
             ViloxCapturePhase(&timing, "facts-after/hitpoint");
@@ -897,16 +899,21 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             ViloxCapturePhase(&timing, NULL);
         } else {
             ViloxCapturePhase(&timing, "screenshot");
-            shot = XCUIScreen.mainScreen.screenshot;
+            if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
             ViloxCapturePhase(&timing, NULL);
-            geometry = @{@"orientation": @0, @"width": @(shot.image.size.width),
-                @"height": @(shot.image.size.height), @"foreground": @NO};
+            if (!geometry) {
+                CGSize logical = wantsPixels ? shot.image.size : UIScreen.mainScreen.bounds.size;
+                geometry = @{@"orientation": @0, @"width": @(logical.width),
+                    @"height": @(logical.height), @"foreground": @NO};
+            }
         }
         CGImageRef pixels = shot.image.CGImage;
-        if (!pixels || CGImageGetWidth(pixels) == 0 || CGImageGetHeight(pixels) == 0) {
+        if (wantsPixels && (!pixels || CGImageGetWidth(pixels) == 0 || CGImageGetHeight(pixels) == 0)) {
             if (error) *error = ViloxEventError(@"XCTest screenshot unavailable");
             return nil;
         }
+        NSUInteger pixelWidth = wantsPixels ? CGImageGetWidth(pixels) : (NSUInteger)llround([geometry[@"width"] doubleValue] * UIScreen.mainScreen.scale);
+        NSUInteger pixelHeight = wantsPixels ? CGImageGetHeight(pixels) : (NSUInteger)llround([geometry[@"height"] doubleValue] * UIScreen.mainScreen.scale);
         NSMutableArray *nodes = [NSMutableArray arrayWithCapacity:snapshots.count];
         NSMutableArray *peerNodes = [NSMutableArray arrayWithCapacity:afterFacts.count];
         BOOL keyboardVisible = NO;
@@ -952,9 +959,9 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         }
         NSMutableDictionary *result = [@{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
                  @"hitPoints": [hitPoints copy],
-                 @"keyboardVisible": @(keyboardVisible), @"png": shot.PNGRepresentation,
-                 @"width": @(CGImageGetWidth(pixels)), @"height": @(CGImageGetHeight(pixels))} mutableCopy];
-        if (foreground) result[@"peerNodes"] = [peerNodes copy];
+                 @"keyboardVisible": @(keyboardVisible), @"png": wantsPixels ? shot.PNGRepresentation : [NSData data],
+                 @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
+        if (foreground && wantsTree) result[@"peerNodes"] = [peerNodes copy];
         return [result copy];
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest capture exception");

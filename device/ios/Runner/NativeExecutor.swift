@@ -139,11 +139,11 @@ final class NativeExecutor {
         return result
     }
 
-    private func capture(_ app: String) throws -> (Capture, Data, [[String: Any]]?) {
+    private func capture(_ app: String, projection: String) throws -> (Capture, Data, [[String: Any]]?) {
         try checkReadable()
         let sessionId = session.id
         let value: [AnyHashable: Any]
-        do { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app)) }
+        do { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection) }
         catch let failure as NSError where failure.domain == ViloxNativeErrorDomain &&
             failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
             throw NativeObservationFailure.captureChanged
@@ -166,7 +166,7 @@ final class NativeExecutor {
               let keyboardVisible = value["keyboardVisible"] as? Bool,
               sequence < UInt64.max else { throw NativeObservationFailure.captureShapeInvalid }
         let rawPeerNodes: [[String: Any]]?
-        if foreground {
+        if foreground && projection != "pixels" {
             guard let peer = value["peerNodes"] as? [[String: Any]], peer.count == rawNodes.count else {
                 throw NativeObservationFailure.captureShapeInvalid
             }
@@ -207,9 +207,9 @@ final class NativeExecutor {
         }
         return (Capture(sequence: seq, sessionId: sessionId,
                         app: foreground ? app : "unknown",
-                        orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground, targets: targets,
+                        orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground && projection != "pixels", targets: targets,
                         nativeIdentities: nativeIdentities, hitPoints: hitPoints,
-                        keyboardVisible: foreground ? keyboardVisible : nil, png: png), png, peerTree)
+                        keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil, png: png), png, peerTree)
     }
 
     // This read proves only App context. It neither creates a UI observation
@@ -267,22 +267,26 @@ final class NativeExecutor {
         return result
     }
 
-    func observe() throws -> [String: Any] {
+    func observe(projection: String) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
-        let (frame, png, peerTree) = try capture(current)
+        let (frame, png, peerTree) = try capture(current, projection: projection)
         captures.append(frame)
         while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
-        var evidence: [String: Any] = ["method": frame.treeComplete ? "ios-xctest-bookends-v1" : "screen-only-v1",
-                                        "source": ["sessionId": session.id]]
-        if let peerTree { evidence["peerTree"] = peerTree }
-        var observation: [String: Any] = ["capture": evidence, "treeStructure": "hierarchical", "treeComplete": frame.treeComplete,
-                "tree": frame.tree, "screenshot": png.base64EncodedString(),
-                "appContext": frame.app, "viewport": frame.viewport,
-                "captureSeq": frame.sequence, "sessionId": frame.sessionId]
-        // A screenshot without the configured App's AX hierarchy cannot prove
-        // that the actual screen keyboard is absent. Preserve that unknown.
-        if let keyboardVisible = frame.keyboardVisible { observation["keyboardVisible"] = keyboardVisible }
+        let method = projection == "tree" ? "tree-only-v1" : projection == "pixels" ? "pixels-only-v1" :
+            frame.treeComplete ? "ios-xctest-bookends-v1" : "screen-only-v1"
+        var evidence: [String: Any] = ["method": method, "source": ["sessionId": session.id]]
+        if projection == "combined", let peerTree { evidence["peerTree"] = peerTree }
+        var observation: [String: Any] = ["projection": projection, "capture": evidence,
+            "appContext": frame.app, "viewport": frame.viewport,
+            "captureSeq": frame.sequence, "sessionId": frame.sessionId]
+        if projection != "pixels" {
+            observation["treeStructure"] = "hierarchical"
+            observation["treeComplete"] = frame.treeComplete
+            observation["tree"] = frame.tree
+            if let keyboardVisible = frame.keyboardVisible { observation["keyboardVisible"] = keyboardVisible }
+        }
+        if projection != "tree" { observation["screenshot"] = png.base64EncodedString() }
         return observation
     }
 

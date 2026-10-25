@@ -32,7 +32,7 @@ func TestBackgroundUsesTheSameObservationAdmissionAsScreenInputs(t *testing.T) {
 	if _, err = a.Input(ctx, "w", hold.HoldID, "", "missing", "background", params, ""); err == nil || err.Error() != "OBSERVATION_REQUIRED" {
 		t.Fatal("screen lifecycle action bypassed capture admission", err)
 	}
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,7 @@ XCTest 的不可命中结构节点可以包含真实可见的子元素。Locator
 
 ## 草稿、迭代与来源事务
 
-同一 Flow 用例的新增需求通过 `verification.submit` 的 `baseCase:{caseId,revision}` 明确续写，不能混用冻结回放的 `caseId` 或 `definitionHash`。Engine 在规划前读取该工作区的完整底稿、输入值、Mock、既有义务与历史上下文，再重新读取声明的源码／知识路径；遗漏路径声明时继承原声明，显式空数组清除显式声明并使用当前默认知识目录。旧文本仅是历史事实，不冒充当前源码。TypeScript 底稿继续由作者源码迭代，不自动转成 Flow。
+同一 Flow 用例的新增需求通过 `verification.submit` 的 `baseCase:{caseId,revision}` 明确续写，不能混用冻结回放的 `caseId` 或 `definitionHash`。Engine 在规划前读取该工作区的完整底稿、输入值、Mock、既有义务与历史上下文，再重新读取明确 documentRefs 中的需求/协议资料；遗漏时继承原声明，显式空数组清除资料引用，不改为扫描默认目录。旧文本仅是历史事实，不冒充本次重新读取的资料。被测 App 源码和研发知识由 Dev 处理，不进入 Test 的隐式读取链。TypeScript 底稿继续由作者源码迭代，不自动转成 Flow。
 
 草稿公开携带 `revision`；编辑、草稿试跑、引用草稿冻结与导出都必须指定 `expectedRevision`。规划结果把完整草稿和上下文一次 CAS 保存；期间被编辑就报 `REVISION_CONFLICT`，不覆盖、不自动重基。试跑和冻结还在最终提交事务中核对相同草稿版本。导出始终使用精确版本的一份内存快照。纯 `collectionId` 冻结仍是作者 TypeScript 收集路径，因其引用不可变定义而不接受草稿 revision。同 case 后续冻结递增 version，旧定义、运行与报告保持不变。
 

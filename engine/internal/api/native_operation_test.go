@@ -25,8 +25,8 @@ func (p *manualNativeProvider) ObserveCandidate(ctx context.Context, d contracts
 	c.KeyboardVisible = &v
 	return c, e
 }
-func (p *manualNativeProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	c, e := p.Provider.Observe(ctx, d)
+func (p *manualNativeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	c, e := p.Provider.Observe(ctx, d, projection)
 	v := false
 	c.KeyboardVisible = &v
 	return c, e

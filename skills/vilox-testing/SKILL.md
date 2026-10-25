@@ -5,7 +5,7 @@ description: 使用 Vilox 在 Android、iOS 或 HarmonyOS 真机与模拟器上�
 
 # Vilox testing
 
-Use the installed `vilox` CLI or `vilox-rune` MCP from the current coding
+Use the installed `vilox` CLI or `vilox-test` MCP from the current coding
 conversation. The canonical method table is `contracts/schema.json`; Desktop,
 CLI and MCP use the same authenticated host. Do not invent old tool aliases,
 profiles, migration readers or a second execution path.

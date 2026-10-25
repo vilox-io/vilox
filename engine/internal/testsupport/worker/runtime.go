@@ -16,7 +16,7 @@ func Write(t testing.TB, sdk, bootstrap string) string {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string]string{
-		"package.json":   `{"name":"@vilox/test","version":"0.0.2","type":"module","dependencies":{}}`,
+		"package.json":   `{"name":"@vilox/test","version":"0.1.0","type":"module","dependencies":{}}`,
 		"dist/index.js":  sdk,
 		"dist/runner.js": bootstrap,
 	} {

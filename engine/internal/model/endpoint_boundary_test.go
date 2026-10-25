@@ -19,30 +19,27 @@ import (
 	"time"
 )
 
-func boundaryBudget() Budget {
-	return Budget{MaxSteps: 5, MaxTokens: 100000, MaxOutputTokens: 100, MaxWallMs: 10000}
-}
 func boundaryConfig(w, endpoint string) Config {
-	return Config{WorkspaceID: w, Role: "planner", Provider: "local", Endpoint: endpoint, Model: "isolated-test", Budget: boundaryBudget()}
+	return Config{WorkspaceID: w, ConnectionID: "primary", Protocol: "chat-completions", Provider: "local", Endpoint: endpoint, Model: "isolated-test"}
 }
 func finishResponse(w http.ResponseWriter) {
-	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"action":"finish","params":{},"publicExplanation":"checked","evidenceRefs":[]}`}}}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"value":null,"publicExplanation":"checked","evidenceRefs":[]}`}}}})
 }
 func decide(g *Gateway, w string, c Config, refs []string, goal string) error {
-	_, err := g.Decide(context.Background(), w, "test", c, &Session{Started: time.Now(), Budget: c.Budget}, "ModelAction", refs, goal)
+	_, err := g.Generate(context.Background(), w, "test", c, &Session{Started: time.Now()}, "AgentQuery", refs, goal)
 	return err
 }
 
 func TestLocalLabelCannotSaveOrCallExternalHTTPS(t *testing.T) {
 	g, w := setupModel(t)
 	ctx := context.Background()
-	params := map[string]any{"provider": "local", "role": "planner", "endpoint": "https://outside.invalid/v1/chat/completions", "model": "isolated-test", "budget": boundaryBudget()}
+	params := connectionParams(0, []Config{boundaryConfig(w, "https://outside.invalid/v1/chat/completions")}, map[string]string{"generate": "primary"})
 	if _, err := g.Configure(ctx, w, params); err == nil {
 		t.Fatal("local label accepted an external HTTPS destination")
 	}
 	c := boundaryConfig(w, "https://outside.invalid/v1/chat/completions")
-	session := &Session{Started: time.Now(), Budget: c.Budget}
-	if _, err := g.Decide(ctx, w, "test", c, session, "ModelAction", nil, "goal"); err == nil || session.Calls != 0 {
+	session := &Session{Started: time.Now()}
+	if _, err := g.Generate(ctx, w, "test", c, session, "AgentQuery", nil, "goal"); err == nil || session.Calls != 0 {
 		t.Fatal("legacy configuration reached network admission", err)
 	}
 }
@@ -97,7 +94,8 @@ func TestLocalDialRefusesAnyNonLoopbackResolutionAndRebinding(t *testing.T) {
 	defer server.Close()
 	endpoint := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
 	g.resolver = &changingResolver{answers: [][]net.IPAddr{{{IP: net.ParseIP("127.0.0.1")}}, {{IP: net.ParseIP("127.0.0.1")}, {IP: net.ParseIP("192.0.2.2")}}}}
-	config, err := g.Configure(context.Background(), w, map[string]any{"provider": "local", "role": "planner", "endpoint": endpoint, "model": "isolated-test", "budget": boundaryBudget()})
+	config := boundaryConfig(w, endpoint)
+	_, err := g.Configure(context.Background(), w, connectionParams(0, []Config{config}, map[string]string{"generate": "primary"}))
 	if err != nil {
 		t.Fatal(err)
 	}

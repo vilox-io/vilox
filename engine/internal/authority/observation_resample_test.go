@@ -49,12 +49,12 @@ type changingCaptureProvider struct {
 	sequences     []string
 }
 
-func (p *changingCaptureProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *changingCaptureProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
 	p.calls++
 	if err := p.read(p.calls); err != nil {
 		return providers.RawObservation{}, err
 	}
-	o, err := p.Provider.Observe(ctx, d)
+	o, err := p.Provider.Observe(ctx, d, projection)
 	if err == nil {
 		p.sequences = append(p.sequences, o.CaptureSeq)
 	}
@@ -95,7 +95,7 @@ func TestChangedNativeCaptureDiscardsWholeCaptureBeforePublishing(t *testing.T) 
 				return nil
 			}}
 			a.providers[base.Platform()] = p
-			o, err := a.Observe(context.Background(), "w", hold.HoldID)
+			o, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
 			if err != nil || !o.AfterSettled || p.calls != failedRead+1 || p.inputs != 0 {
 				t.Fatal("capture did not recover without native input", err, p.calls, p.inputs)
 			}
@@ -131,7 +131,7 @@ func TestChangingCaptureIsBoundedAndNeverPublishesPartialEvidence(t *testing.T) 
 	a, base, hold := setup(t)
 	p := &changingCaptureProvider{Provider: base, read: func(int) error { return changed }}
 	a.providers[base.Platform()] = p
-	_, err := a.Observe(context.Background(), "w", hold.HoldID)
+	_, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
 	if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" || p.calls != contracts.ObservationCaptureAttempts || p.inputs != 0 || len(invalidatedCaptures(t, a)) != contracts.ObservationCaptureAttempts {
 		t.Fatal("changing capture exceeded its bound or lost diagnostics", err, p.calls, p.inputs)
 	}
@@ -153,7 +153,7 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 			}
 			p := &changingCaptureProvider{Provider: base, read: func(int) error { return failure }}
 			a.providers[base.Platform()] = p
-			_, err := a.Observe(context.Background(), "w", hold.HoldID)
+			_, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
 			if (code != "NATIVE_OBSERVATION_TRANSPORT_FAILED" && !errors.Is(err, failure) || code == "NATIVE_OBSERVATION_TRANSPORT_FAILED" && ObservationFailureCode(err) != "OBSERVATION_CONNECTION_INTERRUPTED") || p.calls != 1 || p.inputs != 0 || len(invalidatedCaptures(t, a)) != 0 {
 				t.Fatal("unproven capture change was retried", err, p.calls, p.inputs)
 			}
@@ -166,7 +166,7 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 		defer cancel()
 		p := &changingCaptureProvider{Provider: base, read: func(int) error { cancel(); return changed }}
 		a.providers[base.Platform()] = p
-		_, err := a.Observe(ctx, "w", hold.HoldID)
+		_, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 		if !errors.Is(err, context.Canceled) || p.calls != 1 || p.inputs != 0 {
 			t.Fatal("cancelled capture resampled", err, p.calls, p.inputs)
 		}
@@ -177,7 +177,7 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 		defer cancel()
 		p := &changingCaptureProvider{Provider: base, read: func(int) error { cancel(); return nil }}
 		a.providers[base.Platform()] = p
-		_, err := a.Observe(ctx, "w", hold.HoldID)
+		_, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 		if !errors.Is(err, context.Canceled) || p.calls != 1 || p.inputs != 0 {
 			t.Fatal("capture published after cancellation", err, p.calls, p.inputs)
 		}
@@ -205,7 +205,7 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 			return nil
 		}}
 		a.providers[base.Platform()] = p
-		o, err := a.Observe(ctx, "w", hold.HoldID)
+		o, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 		if err != nil || !o.AfterSettled {
 			t.Fatal("queued input interleaved with capture resampling", err, o.AfterSettled)
 		}

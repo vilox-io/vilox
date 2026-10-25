@@ -8,8 +8,6 @@ import (
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -89,7 +87,7 @@ func TestExplorationRejectsInvalidNetworkSelectionBeforeModelOrFreeze(t *testing
 		{"fake-device": foreign.SessionID}, {"fake-device": selected.SessionID, "second-target": selected.SessionID},
 	} {
 		// No model is configured: the network rejection must precede even model setup.
-		_, err := o.Explore(ctx, "w", []string{"fake-device", "second-target"}, "explore", nil, selection, model.New(o.Store, o.Evidence))
+		_, err := o.Explore(ctx, "w", []string{"fake-device", "second-target"}, contracts.GoalSpec{Goal: "explore"}, selection)
 		if err == nil || err.Error() != "NETWORK_SESSION_SELECTION_INVALID" {
 			t.Fatal(selection, err)
 		}
@@ -132,24 +130,24 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			var once sync.Once
 			release := func() { once.Do(func() { close(released) }) }
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				io.Copy(io.Discard, r.Body)
-				r.Body.Close()
+				body := readGoalDecision(t, r)
 				close(entered)
 				select {
 				case <-released:
 				case <-r.Context().Done():
 					return
 				}
-				fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"action\":\"finish\",\"params\":{},\"publicExplanation\":\"fixture only\",\"evidenceRefs\":[]}"}}]}`)
+				writeGoalDecision(t, w, body, "Finish goal")
 			}))
 			defer server.Close()
 			defer release()
 			gateway := model.New(o.Store, o.Evidence)
-			config := model.Config{WorkspaceID: "w", Role: "planner", Provider: "local", Endpoint: server.URL, Model: "network-selection-fixture", Budget: model.Budget{MaxSteps: 1, MaxTokens: 10000, MaxWallMs: 10000, MaxOutputTokens: 100}}
-			if err := o.Store.Put(ctx, "model_config", "w:planner", "w", config); err != nil {
+			config := model.Config{WorkspaceID: "w", ConnectionID: "primary", Protocol: "openai-decisions", Provider: "local", Endpoint: server.URL, Model: "network-selection-fixture"}
+			if _, err := configureModelConnection(ctx, gateway, "w", config, "decide"); err != nil {
 				t.Fatal(err)
 			}
-			run, err := o.Explore(ctx, "w", []string{"fake-device"}, "finish fixture", nil, selection, gateway)
+			o.SetModel(gateway)
+			run, err := o.Explore(ctx, "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "finish fixture"}, selection)
 			if err != nil {
 				t.Fatal(err)
 			}

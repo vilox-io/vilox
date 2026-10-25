@@ -68,7 +68,7 @@ func localMockPlanner(t *testing.T, o *Orchestrator, output map[string]any) (*mo
 	}))
 	t.Cleanup(server.Close)
 	gateway := model.New(o.Store, o.Evidence)
-	_, err := gateway.Configure(context.Background(), "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL + "/v1/chat/completions", "model": "protocol-fixture", "budget": map[string]any{"maxSteps": 5, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}})
+	_, err := configureModelConnection(context.Background(), gateway, "w", model.Config{ConnectionID: "generate", Protocol: "chat-completions", Provider: "local", Endpoint: server.URL + "/v1/chat/completions", Model: "protocol-fixture"}, "generate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +98,13 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 	if err = os.MkdirAll(filepath.Join(workspace.Root, ".knowledge"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for path, content := range map[string]string{"search.ts": "GET https://api.example.test/search returns {items:[]}", ".knowledge/search.md": "No search results renders No results."} {
+	for path, content := range map[string]string{"search.md": "GET https://api.example.test/search returns {items:[]}", ".knowledge/search.md": "No search results renders No results."} {
 		if err = os.WriteFile(filepath.Join(workspace.Root, path), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockFlow, proposedScopes()))
-	planned, err := o.PlanDraftWithContext(ctx, "w", "Verify search empty state", map[string]any{"empty": "No results"}, nil, "Open Search and submit", []string{"search.ts"}, nil, nil, nil, gateway)
+	planned, err := o.PlanDraftWithContext(ctx, "w", "Verify search empty state", map[string]any{"empty": "No results"}, nil, "Open Search and submit", []string{"search.md"}, nil, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 	if draft["draft"] != true || draft["contextDigest"] == "" || draft["publicExplanation"] == nil {
 		t.Fatal("missing reviewable proposal/context", draft)
 	}
-	for _, want := range []string{"search.ts", "api.example.test/search", ".knowledge/search.md", "Open Search and submit", "No results", "mockScopes", "不能捏造接口"} {
+	for _, want := range []string{"search.md", "api.example.test/search", "Open Search and submit", "No results", "mockScopes", "不能捏造接口"} {
 		if !strings.Contains(requestBody(), want) {
 			t.Fatal("missing explicit context or proposal contract", want)
 		}
@@ -176,9 +176,9 @@ func TestPlannerMockReferenceAndRuleRejections(t *testing.T) {
 		{"ui-takes-precedence", strings.Replace(generatedMockFlow, "network: {rule: search-response, within: \"10s\"}", "ui: {id: title}, network: {rule: search-response}", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
 		{"optional-only-check", strings.Replace(generatedMockFlow, "search-hit: network", "search-hit: {source: network, required: false}", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
 		{"no-mock-for-reference", generatedMockFlow, nil, "CASE_PLAN_NETWORK_SCOPE_MISSING"},
-		{"empty-scope", generatedMockFlow, map[string]any{" ": []any{map[string]any{"id": "r", "action": "pass"}}}, "MODEL_OUTPUT_UNVERIFIED"},
-		{"empty-rule-list", generatedMockFlow, map[string]any{"search-empty": []any{}}, "MODEL_OUTPUT_UNVERIFIED"},
-		{"unknown-rule-field", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass", "unknown": true}}}, "MODEL_OUTPUT_UNVERIFIED"},
+		{"empty-scope", generatedMockFlow, map[string]any{" ": []any{map[string]any{"id": "r", "action": "pass"}}}, "MODEL_OUTPUT_INVALID"},
+		{"empty-rule-list", generatedMockFlow, map[string]any{"search-empty": []any{}}, "MODEL_OUTPUT_INVALID"},
+		{"unknown-rule-field", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass", "unknown": true}}}, "MODEL_OUTPUT_INVALID"},
 		{"duplicate-rule-id", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass"}, map[string]any{"id": "r", "action": "pass"}}}, "MOCK_SCOPE_INVALID"},
 		{"mock-without-status", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "mock"}}}, "MOCK_SCOPE_INVALID"},
 		{"duplicate-yaml-key", generatedMockFlow + "network: {scope: search-empty}\n", proposedScopes(), "CASE_PLAN_FLOW_INVALID"},
@@ -218,7 +218,7 @@ func TestPlannerPreservesSuppliedMocksAndRejectsConflicts(t *testing.T) {
 				output = plannerOutput(generatedMockFlow, changed)
 			}
 			gateway, _ := localMockPlanner(t, o, output)
-			result, err := o.PlanDraftWithContext(context.Background(), "w", "Search", nil, supplied, "", nil, nil, nil, nil, gateway)
+			result, err := o.PlanDraftWithContext(context.Background(), "w", "Search", nil, supplied, "", nil, nil, gateway)
 			if mode == "changed" || mode == "removed" {
 				if err == nil || err.Error() != "CASE_PLAN_MOCK_CONFLICT" {
 					t.Fatal("supplied rules replaced", err)
@@ -248,7 +248,7 @@ func TestPlannerAllowsUIOnlyAndDoesNotInventMissingModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	unconfigured, _ := verificationFixture(t)
-	if _, err = unconfigured.PlanDraft(context.Background(), "w", "Open screen", model.New(unconfigured.Store, unconfigured.Evidence)); err == nil || err.Error() != "MODEL_ROLE_NOT_CONFIGURED" {
+	if _, err = unconfigured.PlanDraft(context.Background(), "w", "Open screen", model.New(unconfigured.Store, unconfigured.Evidence)); err == nil || err.Error() != "MODEL_CAPABILITY_NOT_CONFIGURED" {
 		t.Fatal(err)
 	}
 }

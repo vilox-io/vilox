@@ -90,7 +90,7 @@ func TestNativeScrollUsesSettledChildrenAndNoopIsAQuery(t *testing.T) {
 				if inputs[0].Operation != "swipe" {
 					t.Fatal(inputs)
 				}
-				from := inputs[0].Params["from"].([]float64)
+				from := inputs[0].Params["from"].([]int64)
 				if from[0] != 170 {
 					t.Fatal("swipe left explicit pane", inputs[0])
 				}
@@ -274,7 +274,7 @@ func TestNativeCollectFieldProjectionPreservesDescendantAndCompleteness(t *testi
 				}
 			}
 			complete := true
-			obs := contracts.Observation{Tree: tree, TreeStructure: "hierarchical", TreeComplete: &complete, KeyboardVisible: boolRef(false), Viewport: map[string]any{"physicalSize": []int64{360, 640}}}
+			obs := contracts.Observation{Tree: tree, TreeStructure: "hierarchical", TreeComplete: &complete, KeyboardVisible: boolRef(false), Viewport: map[string]any{"physicalSize": []int64{360, 640}}, Projection: "combined"}
 			request := collectRequest("fields")
 			request.Fields["value"] = contracts.NativeCollectField{Selector: map[string]any{"id": "field"}, Attribute: "text"}
 			if mode == "root" {
@@ -387,7 +387,7 @@ func TestNativeCollectRowByteCountMatchesStandardJSONEscaping(t *testing.T) {
 	request := collectRequest("escaped-row")
 	request.Fields = map[string]contracts.NativeCollectField{"key": {Attribute: "label"}, "text-one": {Attribute: "text"}, "text-two": {Attribute: "text"}, "enabled": {Attribute: "enabled"}}
 	complete := true
-	page, err := collectPage(contracts.Observation{ObsID: "obs-original", Tree: tree, TreeStructure: "hierarchical", TreeComplete: &complete, KeyboardVisible: boolRef(false), Viewport: map[string]any{"physicalSize": []int64{360, 640}}}, request)
+	page, err := collectPage(contracts.Observation{ObsID: "obs-original", Tree: tree, TreeStructure: "hierarchical", TreeComplete: &complete, KeyboardVisible: boolRef(false), Viewport: map[string]any{"physicalSize": []int64{360, 640}}, Projection: "combined"}, request)
 	if err != nil || len(page.rows) != 1 {
 		t.Fatal(err)
 	}

@@ -18,19 +18,18 @@ func (n *Netplane) Review(ctx context.Context, workspace, principal string, rule
 	if len(rules) > 1000 || len(flowIDs) > 100 {
 		return contracts.NetworkReview{}, errors.New("NETWORK_REVIEW_BUDGET")
 	}
-	if err := ValidateRules(ctx, rules); err != nil {
+	plan, err := compileRulePlan(ctx, validationRuleMemory, workspace, rules)
+	if err != nil {
 		return contracts.NetworkReview{}, err
 	}
-	// Freeze caller-owned maps/slices before asynchronous evidence reads.
+	defer plan.close()
+	rules = plan.rules
 	encoded, err := json.Marshal(rules)
 	if err != nil {
 		return contracts.NetworkReview{}, err
 	}
 	if len(encoded) > contracts.RPCRequestBytes {
 		return contracts.NetworkReview{}, errors.New("NETWORK_REVIEW_BUDGET")
-	}
-	if err := contracts.DecodeJSON(encoded, &rules); err != nil {
-		return contracts.NetworkReview{}, err
 	}
 	if rules == nil {
 		rules = []Rule{}
@@ -56,7 +55,11 @@ func (n *Netplane) Review(ctx context.Context, workspace, principal string, rule
 			loss("HEADER_MATCHES_FIRST_VALUE", rule.ID, "")
 		}
 		// These fields are deliberately absent from the matcher contract.
-		loss("REQUEST_BODY_SCHEME_PORT_NOT_MATCHED", rule.ID, "")
+		if rule.RequestBody == nil {
+			loss("REQUEST_BODY_SCHEME_PORT_NOT_MATCHED", rule.ID, "")
+		} else {
+			loss("REQUEST_SCHEME_PORT_NOT_MATCHED", rule.ID, "")
+		}
 		if rule.Action == "mock" {
 			loss("STATIC_RESPONSE_NOT_TIMING_REPLAY", rule.ID, "")
 		}
@@ -98,7 +101,28 @@ func (n *Netplane) Review(ctx context.Context, workspace, principal string, rule
 			return contracts.NetworkReview{}, errors.New("NETWORK_REVIEW_EXCHANGE_INVALID")
 		}
 		request.Header = http.Header(exchange.Request.Headers)
-		if chosen := selectRule(rules, request); chosen != nil {
+		chosen := selectRule(rules, request)
+		if plan.needsRequestBody(request) {
+			if flow.RequestBodyRef == "" {
+				loss("REQUEST_BODY_UNAVAILABLE", "", id)
+				review.Samples = append(review.Samples, sample)
+				continue
+			}
+			raw, _, release, err := n.Evidence.ReadOwned(ctx, flow.RequestBodyRef, workspace)
+			if err != nil {
+				return contracts.NetworkReview{}, err
+			}
+			scope := &rewriteScope{pool: n.captureMemory, workspace: workspace}
+			chosen, err = plan.selectBody(ctx, request, scope, raw)
+			scope.close()
+			release()
+			if err != nil {
+				loss("REQUEST_BODY_NOT_DECODED", "", id)
+				review.Samples = append(review.Samples, sample)
+				continue
+			}
+		}
+		if chosen != nil {
 			sample.State, sample.RuleID, sample.Action = "matched", chosen.ID, chosen.Action
 			if chosen.Action == "jsonPatch" || chosen.Action == "patch" {
 				loss("BODY_TRANSFORM_NOT_REPLAYED", chosen.ID, id)

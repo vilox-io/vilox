@@ -50,6 +50,7 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
 release = load('.codex-plugin/plugin.json')['version']
 for name in ['worker/package.json', 'desktop/package.json', 'desktop/src-tauri/tauri.conf.json',
              'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5',
+             'fixtures/extensions/demo-testing/vilox-plugin.json',
              'fixtures/harmony/oh-package.json5', 'fixtures/harmony/entry/oh-package.json5']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
@@ -100,7 +101,8 @@ if not build_numbers or len(set(build_numbers)) != 1 or build_numbers[0] < 1:
 allowed_imports = {
     'selector': {'contracts'},
     'store': {'contracts'},
-    'workersup': {'contracts', 'selector', 'store'},
+    'workersup': {'contracts', 'selector', 'store', 'processgroup'},
+    'processgroup': set(),
     'runtimecontrol': {'client', 'contracts', 'localipc', 'payload'},
 }
 forbidden_imports = {

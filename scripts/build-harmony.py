@@ -42,7 +42,7 @@ if result.returncode == 0 and args.project == 'device/harmony':
  with zipfile.ZipFile(artifact) as archive:
   code=archive.read('ets/modules.abc')
   if not code: raise SystemExit('Built Harmony bytecode is empty')
-  if archive.read('resources/rawfile/schema.json') != (ROOT/'contracts/generated/schema.json').read_bytes(): raise SystemExit('Built Harmony package has a different execution contract')
+  if archive.read('resources/rawfile/schema.json') != (ROOT/'contracts/generated/native-schema.json').read_bytes(): raise SystemExit('Built Harmony package has a different execution contract')
   for architecture in ['arm64','x86_64']:
    name='vilox-uitest-bridge-'+architecture+'.so'
    packaged=archive.read('resources/rawfile/'+name)

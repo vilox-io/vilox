@@ -6,6 +6,7 @@ import type { Draft, Perform } from "../types";
 import { appendPickedPaths, PathPicker } from "../native-picker";
 import { CaseIterationDiff } from "./CaseIterationDiff";
 import { parseEditorJSON } from "../editor-json";
+import { GoalExecution } from "./GoalExecution";
 
 export type VerificationLocator = { verificationId: string } | { request: StudioRequestReference };
 export type VerificationStatus = {
@@ -56,11 +57,11 @@ export function verificationParams(form: FormData, baseCase?: CaseDraftBase): Re
     if (!scope.trim() || !Array.isArray(rules) || !rules.length) throw new Error("每个 Mock scope 必须命名，并包含非空规则数组；{} 表示无给定 Mock。");
   const userPath = String(form.get("userPath") ?? "").trim();
   const lines = (key: string) => [...new Set(String(form.get(key) ?? "").split("\n").map((s) => s.trim()).filter(Boolean))];
-  const sourceRefs = lines("sourceRefs"), knowledgeRoots = lines("knowledgeRoots");
+  const documentRefs = lines("documentRefs");
   if (baseCase && (!baseCase.caseId || !Number.isSafeInteger(baseCase.revision) || baseCase.revision < 1)) throw new Error("续写需要当前用例的精确草稿版本。");
   return { goal, deviceIds, execute, ...(baseCase ? { baseCase: { caseId: baseCase.caseId, revision: baseCase.revision } } : {}),
     ...(expected ? { expected } : {}), ...(mock ? { mock } : {}), ...(userPath ? { userPath } : {}),
-    ...(sourceRefs.length || baseCase && form.get("clearSourceRefs") === "on" ? { sourceRefs } : {}), ...(knowledgeRoots.length || baseCase && form.get("clearKnowledgeRoots") === "on" ? { knowledgeRoots } : {}) };
+    ...(documentRefs.length || baseCase && form.get("clearDocumentRefs") === "on" ? { documentRefs } : {}) };
 }
 
 // Engine owns task facts. This controller stores only their scoped locator and
@@ -220,16 +221,15 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
   const [view, setView] = useState<VerificationView>({ busy: false, error: "", locator: initial });
   const [formError, setFormError] = useState("");
   const [mock, setMock] = useState("");
-  const [sourceRefs, setSourceRefs] = useState("");
-  const [knowledgeRoots, setKnowledgeRoots] = useState("");
+  const [documentRefs, setDocumentRefs] = useState("");
   const context = useRef({ workspace, online });
   context.current = { workspace, online };
   const controller = useMemo(() => createVerification(() => context.current, setView,
     (locator) => localStorage.setItem(storageKey, JSON.stringify(locator)), initial), [initial, storageKey]);
   useEffect(() => { controller.invalidate(); return () => controller.invalidate(); }, [controller, online]);
   useEffect(() => { void controller.refresh(); }, [controller, online, asOf]);
-  useEffect(() => { setMock(""); setFormError(""); setSourceRefs(""); setKnowledgeRoots(""); }, [baseCase?.caseId, baseCase?.revision]);
-  return <details open={!!view.locator || !!baseCase}>
+  useEffect(() => { setMock(""); setFormError(""); setDocumentRefs(""); }, [baseCase?.caseId, baseCase?.revision]);
+  return <><GoalExecution key={workspace} workspace={workspace} devices={devices} online={online} perform={perform} openRun={openRun} /><details open={!!view.locator || !!baseCase}>
     <summary>智能验证 · 需求、Mock 与操作路径</summary>
     {baseCase && <p className="notice" role="status">续写用例 <code>{baseCase.caseId}</code> · 草稿 revision {baseCase.revision}。
       规划期间原稿被修改将报冲突；旧冻结版本和运行结果不变。
@@ -247,16 +247,11 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
       <label>结构化预期（可选，JSON 对象）<textarea name="expected" spellCheck={false} placeholder={'{"emptyState":"暂无结果"}'} /></label>
       <label>给定 Mock scopes（可选，JSON 对象）<textarea name="mock" spellCheck={false} value={mock} onChange={(event) => setMock(event.target.value)} placeholder="留空由目标和接口依据提出草稿；{} 表示无给定 Mock" /></label>
       <button type="button" disabled={!online || view.busy} onClick={() => setMock(mockSource)}>使用当前编辑器的 Mock scopes</button>
-      <label>源码或文档路径（可选，每行一个工作区相对路径）<textarea name="sourceRefs" placeholder="docs/search.md" value={sourceRefs} onChange={(event) => setSourceRefs(event.target.value)} /></label>
-      {baseCase && <label><input type="checkbox" name="clearSourceRefs" />不继承原显式文件引用（上面填写新路径仍会使用）</label>}
-      <PathPicker mode="source" root={workspaceRoot} scope={workspace} enabled={online && !view.busy}
-        onPick={(paths) => setSourceRefs((current) => appendPickedPaths(current, paths))}>添加需求或源码文件</PathPicker>
-      <p className="muted">支持 Markdown、TXT、CSV、XLSX、DOCX、XMind 和源码文本；每个文件不超过 512 KiB，总原文与提取文本各不超过 4 MiB。文件须已在 Engine 工作区内；这里只引用路径，不上传附件。</p>
-      <label>知识目录（可选，每行一个工作区相对路径）<textarea name="knowledgeRoots" placeholder=".knowledge" value={knowledgeRoots} onChange={(event) => setKnowledgeRoots(event.target.value)} /></label>
-      {baseCase && <label><input type="checkbox" name="clearKnowledgeRoots" />不继承原知识目录，留空恢复默认 .knowledge</label>}
-      <PathPicker mode="knowledge" root={workspaceRoot} scope={workspace} enabled={online && !view.busy}
-        onPick={(paths) => setKnowledgeRoots((current) => appendPickedPaths(current, paths))}>选择知识目录</PathPicker>
-      <p className="muted">新建时留空使用工作区内可用的 .knowledge；续写留空继承原目录并重新读取，勾选上项可清除继承。默认目录不存在也可继续。</p>
+      <label>需求/协议资料路径（可选，每行一个工作区相对路径）<textarea name="documentRefs" placeholder="docs/search.md" value={documentRefs} onChange={(event) => setDocumentRefs(event.target.value)} /></label>
+      {baseCase && <label><input type="checkbox" name="clearDocumentRefs" />不继承原显式文件引用（上面填写新路径仍会使用）</label>}
+      <PathPicker mode="document" root={workspaceRoot} scope={workspace} enabled={online && !view.busy}
+        onPick={(paths) => setDocumentRefs((current) => appendPickedPaths(current, paths))}>添加需求/协议资料</PathPicker>
+      <p className="muted">支持 Markdown、TXT、CSV、XLSX、DOCX、XMind 及 JSON/YAML/Protobuf 协议说明；每个文件不超过 512 KiB，总原文与提取文本各不超过 4 MiB。文件须已在 Engine 工作区内；这里只引用路径，不上传附件。</p>
       <DeviceChoices devices={devices} />
       <label>提交方式<select name="execute"><option value="run">生成草稿并验证</option><option value="draft">只生成待复核草稿</option></select></label>
       <p className="muted">只生成待复核草稿时无需选择设备；实际执行验证时必须选择设备。草稿不会产生测试通过结论。</p>
@@ -266,5 +261,5 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
     </form>
     <VerificationDetails view={view} online={online} loadDraft={loadDraft} openRun={openRun} openReport={openReport} />
     {view.locator && <button type="button" disabled={!online || view.busy} onClick={() => void controller.refresh()}>读回当前任务状态</button>}
-  </details>;
+  </details></>;
 }

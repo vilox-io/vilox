@@ -463,7 +463,7 @@ IDB 源码就是这样做的：已知会静默失效的通道，在能力层直�
 
 - **Flow（YAML）**：录制和探索的产物，适合人工编辑。由 worker 里内置的解释器执行，发出的 op 和代码完全相同。可以单向导出为 TS。
 - **智能验证入口**：Codex/MCP 直接调用 `verification.submit`，Engine 保存请求与目标，复用冻结定义或生成可复核草稿；`verification.status` 和 `verification.report` 读取同一任务。用户不需要把这些内部步骤拼成第二套编排语言。
-- **上下文来源**：请求可以带 `mock`、`userPath`、`expected`、`sourceRefs` 和 `knowledgeRoots`。Engine 只读取工作区根目录下声明的源码与 `.knowledge/`，以相对路径和哈希冻结；模型输入使用脱敏快照，来源缺失时明确失败，不凭当前 cwd 或全局知识库猜测。
+- **上下文来源**：请求可以带 `mock`、`userPath`、`expected` 和明确的 `documentRefs` 需求/协议资料。Test 不解释被测 App 源码或隐式知识目录；源码与研发知识由 Dev 使用，Test 消费其生成的测试资产。原始测试资料按实际内容保留，不引入脱敏快照。当前产品分工以 FINAL-VILOX-ARCHITECTURE.md 为准。
 - **代码（TS）**：用于复杂逻辑、数据矩阵、后端 fixture。代码里可以调用 `flow("login.flow.yaml", params)`。
 - **收集**：收集 worker C0 没有设备权限，它执行模块顶层代码、注册测试、展开 `test.each`，输出 manifest。manifest 包括：testId（文件、标题路径、行哈希）、必选和可选检查项、平台、reset 要求、网络范围哈希、源码图哈希。
 - **冻结**：把源码模块图打包成一份内容寻址的快照（实现时用 esbuild 一类打包器，版本固定），连同 manifest、配置、全部 data.* 数据资产哈希、Mock 集、descriptor 集和作者 runtime 版本一起，生成 RunDefinition 哈希。attempt 内的 data.* 只读该快照，不回读工作目录 CSV；缺失或内容不符判定义不一致。
@@ -619,11 +619,11 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
 
 | 角色 | 可用工具 | 上下文 | 约束 |
 |---|---|---|---|
-| 规划（探索、`agent.act`） | 观察、提议动作（受 JSON Schema 约束的动作类型）、wait | 脱敏截图和树、目标、近 N 步公开记录 | 每个动作都走同一条准入路径；已隔离时宿主直接拒绝；预算包括步数、token、墙钟时间、费用 |
+| 规划（探索、`agent.act`） | 观察、提议动作（受 JSON Schema 约束的动作类型）、wait | 脱敏截图和树、目标、近 N 步公开记录 | 每个动作都走同一条准入路径；已隔离时宿主直接拒绝；不设置模型套餐、token/费用配额或调用/墙钟限额；服务端超限返回失败 |
 | 只读复核 | 只读证据引用 | 冻结的检查项文字、指定的证据；不包含被审对象的自述 | 输出不合 Schema、超时或异常，一律判 `unverified`，fail-closed（反对 Artemis 的 fail-open：AR2，[checker.py#L79-L119](https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/checker/checker.py#L79-L119)） |
 | 诊断 | 只读报告和证据 | 失败的 attempt | 只生成文字和 brief，没有任何设备工具 |
 
-- 格式重问最多 2 次。重问只是再问模型，不派发任何输入。
+- 格式错误直接返回失败，不隐式重问模型或补发输入。
 - 模型给出的 finish 或 done 只是一条事件，不是结论（C18、C24、C25；A38 finalrun）。
 - **私有思考不持久化、不展示**。只保存结构化输出、≤300 字的"公开说明"字段、工具调用和证据引用。
 - 错误日志不序列化任何设置对象（反例 B11，`runAgent.ts:206`）。
@@ -638,7 +638,7 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
 
 ### 4.7 判定：五个维度与标题
 
-**判定顺序**：先保留有效 fail；再检查未知输入/关键资源/未完成的结算；再处理取消、准备失败、预算耗尽及全部 skip；其余必选 unverified/not_run、证据缺失或无可判定业务来源记未决；最后分 flaky 与通过。主动取消造成的 not_run 不被更早的“任意 not_run”分支吞掉。用例合并先折叠允许的完整重试链，历史失败保留并标 flaky；运行再在用例×设备最终标题中按未通过 > 未决 > 未完成 > 不稳定 > 通过聚合。探索单列。
+**判定顺序**：先保留有效 fail；再检查未知输入/关键资源/未完成的结算；再处理取消、准备失败、目标无进展及全部 skip；其余必选 unverified/not_run、证据缺失或无可判定业务来源记未决；最后分 flaky 与通过。主动取消造成的 not_run 不被更早的“任意 not_run”分支吞掉。用例合并先折叠允许的完整重试链，历史失败保留并标 flaky；运行再在用例×设备最终标题中按未通过 > 未决 > 未完成 > 不稳定 > 通过聚合。探索单列。
 
 | 标题 | 条件（attempt 级先算，再按用例×设备合并） | 退出码 | 颜色 / 图标 |
 |---|---|---|---|

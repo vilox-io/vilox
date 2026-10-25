@@ -28,7 +28,7 @@ function harness(invoke, available = () => true) {
   const controller = createPathPicker(() => context, (view) => views.push(view), async (request) => {
     requests.push(request); return invoke(request);
   }, available);
-  return { controller, views, accepted, requests, pick: () => controller.pick({ mode: "source", root: "/project-a" }, (paths) => accepted.push(paths)),
+  return { controller, views, accepted, requests, pick: () => controller.pick({ mode: "document", root: "/project-a" }, (paths) => accepted.push(paths)),
     select: (patch) => { context = { ...context, ...patch }; } };
 }
 function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
@@ -36,7 +36,7 @@ function deferred() { let resolve; const promise = new Promise((done) => { resol
 test("picker fills the form with Rust's returned paths and does not submit an Engine request", async () => {
   const ui = harness(async () => ["docs/搜索 requirement.docx", "src/search.ts"]);
   await ui.pick();
-  assert.deepEqual(ui.requests, [{ mode: "source", root: "/project-a" }]);
+  assert.deepEqual(ui.requests, [{ mode: "document", root: "/project-a" }]);
   assert.deepEqual(ui.accepted, [["docs/搜索 requirement.docx", "src/search.ts"]]);
   assert.deepEqual(ui.views.at(-1), { busy: false, error: "" });
   assert.equal(appendPickedPaths(" docs/search.md\nsrc/search.ts\n", ["src/search.ts", "docs/搜索 requirement.docx"]),
@@ -90,14 +90,14 @@ test("the browser and disabled controls never invoke native APIs or invent a fil
   Object.defineProperty(globalThis, "window", { configurable: true, value: {}, writable: true });
   t.after(() => { if (previous) Object.defineProperty(globalThis, "window", previous); else delete globalThis.window; });
   assert.equal(nativePickerAvailable(), false);
-  assert.equal(renderToStaticMarkup(createElement(PathPicker, { mode: "source", root: "/workspace", scope: "w", enabled: true, onPick() {} }, "添加附件")), "");
+  assert.equal(renderToStaticMarkup(createElement(PathPicker, { mode: "document", root: "/workspace", scope: "w", enabled: true, onPick() {} }, "添加附件")), "");
   const web = harness(async () => assert.fail("browser invoked native picker"), () => false);
   await web.pick(); assert.equal(web.requests.length, 0);
   const disabled = harness(async () => assert.fail("disabled picker invoked"));
   disabled.select({ enabled: false }); await disabled.pick(); assert.equal(disabled.requests.length, 0);
   globalThis.window = { __TAURI_INTERNALS__: {} };
   assert.equal(nativePickerAvailable(), true);
-  const html = renderToStaticMarkup(createElement(PathPicker, { mode: "source", root: "/workspace", scope: "w", enabled: true, onPick() {} }, "添加附件"));
+  const html = renderToStaticMarkup(createElement(PathPicker, { mode: "document", root: "/workspace", scope: "w", enabled: true, onPick() {} }, "添加附件"));
   assert.match(html, /button type="button"/);
   assert.match(html, /添加附件/);
   assert.doesNotMatch(html, /type="file"|fakepath/);

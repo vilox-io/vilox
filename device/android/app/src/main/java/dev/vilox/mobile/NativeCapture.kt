@@ -33,7 +33,7 @@ internal object CaptureBounds {
     }
 }
 
-internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession) {
+internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession, private val displaySize: () -> android.graphics.Point) {
     private val seq = AtomicLong()
     private val eventGeneration = AtomicLong()
     init { ui.setOnAccessibilityEventListener { eventGeneration.incrementAndGet() } }
@@ -180,7 +180,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     // Readiness does not retain native targets or pixels. Only observe() can
     // publish an input frame; the final input guard still checks that frame.
-    fun candidate(current: () -> Unit = {}, displaySize: () -> android.graphics.Point): JSONObject {
+    fun candidate(current: () -> Unit = {}): JSONObject {
         current()
         val capture = seq.incrementAndGet().toString()
         val size = displaySize()
@@ -203,9 +203,73 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { releaseTargets(source.targets) }
     }
 
-    fun observe(current: () -> Unit = {}): JSONObject {
+    private fun publish(capture: String, projection: String, frame: Frame, peer: JSONArray? = null): JSONObject {
+        check(frame.sessionId == session.id) { "execution session changed during capture" }
+        val proof = JSONObject().put("method", when (projection) {
+            "tree" -> "tree-only-v1"
+            "pixels" -> "pixels-only-v1"
+            else -> "android-ax-bookends-v1"
+        }).put("source", JSONObject().put("sessionId", frame.sessionId))
+        if (peer != null) proof.put("peerTree", peer)
+        val result = JSONObject().put("projection", projection).put("capture", proof)
+            .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
+            .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(frame.width, frame.height)))
+                .put("logicalSize", JSONArray(listOf(frame.width, frame.height)))
+                .put("orientation", if (frame.width > frame.height) "landscape" else "portrait")
+                .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
+        if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", true)
+            .put("tree", frame.nodes).put("keyboardVisible", frame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
+        if (projection != "tree") result.put("screenshot", Base64.encodeToString(frame.png, Base64.NO_WRAP))
+        synchronized(frames) {
+            frames[capture] = frame
+            frameBytes += frame.png.size
+            while (frames.size > 16 || frameBytes > 64L * 1024 * 1024) frames.remove(frames.keys.first())?.let {
+                frameBytes -= it.png.size
+                releaseTargets(it.targets, frames.values.flatMap { kept -> kept.targets.values })
+            }
+        }
+        return result
+    }
+
+    private fun png(image: android.graphics.Bitmap): ByteArray {
+        val output = ByteArrayOutputStream()
+        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+        return output.toByteArray().also { require(it.size <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" } }
+    }
+
+    fun observe(projection: String, current: () -> Unit = {}): JSONObject {
         current()
         val capture = seq.incrementAndGet().toString()
+        val size = displaySize()
+        require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
+        if (projection == "tree") {
+            val source = snapshot(capture, 3000, current)
+            var retained = false
+            try {
+                current()
+                if (size != displaySize()) throw StableCapture.Changed()
+                clipTree(source.nodes, size.x, size.y)
+                return publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
+                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf())).also { retained = true }
+            } finally { if (!retained) releaseTargets(source.targets) }
+        }
+        if (projection == "pixels") {
+            val sessionId = session.id
+            val identity = ui.withActiveAccessibilityRoot { root ->
+                requireNotNull(root) { "active App unavailable" }
+                root.packageName.toString() to root.windowId
+            }
+            val windows = windows()
+            val image = ui.takeScreenshot() ?: error("screenshot unavailable")
+            try {
+                current()
+                val after = ui.withActiveAccessibilityRoot { root -> root?.packageName?.toString() to root?.windowId }
+                if (identity != after || image.width != size.x || image.height != size.y || size != displaySize()) throw StableCapture.Changed()
+                return publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
+                    windows, JSONArray(), emptyMap(), png(image)))
+            } finally { image.recycle() }
+        }
+        require(projection == "combined") { "unknown observation projection" }
         val stable = StableCapture(
             now = SystemClock::uptimeMillis,
             wait = { milliseconds -> current(); Thread.sleep(milliseconds); current() },
@@ -220,39 +284,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         var retained = false
         try {
             current()
-            val nodes = source.nodes
-            val peerNodes = JSONArray(stable.peer)
-            clipTree(nodes, image.width, image.height)
-            clipTree(peerNodes, image.width, image.height)
-            val output = ByteArrayOutputStream()
-            check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
-            val png = output.toByteArray()
-            require(png.size <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" }
-            check(source.fingerprint.sessionId == session.id) { "execution session changed during capture" }
-            synchronized(frames) {
-                frames[capture] = Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
-                    source.fingerprint.activeWindowId, source.fingerprint.windows, nodes, source.targets, png)
-                frameBytes += png.size
-                retained = true
-                while (frames.size > 16 || frameBytes > 64L * 1024 * 1024) frames.remove(frames.keys.first())?.let {
-                    frameBytes -= it.png.size
-                    releaseTargets(it.targets, frames.values.flatMap { frame -> frame.targets.values })
-                }
-            }
-            return JSONObject().put("treeStructure", "hierarchical").put("treeComplete", true).put("tree", nodes).put("screenshot", Base64.encodeToString(png, Base64.NO_WRAP))
-                .put("capture", JSONObject().put("method", "android-ax-bookends-v1")
-                    .put("source", JSONObject().put("sessionId", session.id))
-                    .put("peerTree", peerNodes))
-                .put("appContext", source.fingerprint.app)
-                .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(image.width, image.height)))
-                    .put("logicalSize", JSONArray(listOf(image.width, image.height)))
-                    .put("orientation", if (image.width > image.height) "landscape" else "portrait")
-                    .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
-                .put("captureSeq", capture).put("sessionId", source.fingerprint.sessionId)
-                .apply {
-                    // An empty window list is not proof that the IME is hidden.
-                    put("keyboardVisible", source.fingerprint.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
-                }
+            val peer = JSONArray(stable.peer)
+            clipTree(source.nodes, image.width, image.height)
+            clipTree(peer, image.width, image.height)
+            return publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
+                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, png(image)), peer).also { retained = true }
         } finally {
             image.recycle()
             if (!retained) releaseTargets(source.targets)
@@ -290,12 +326,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             NativePreflight.require(current?.packageName?.toString() == app && source.app == app, NativePreflight.Code.APP_CONTEXT_CHANGED)
         }
         NativePreflight.require(source.sessionId == session.id && command.getString("sessionId") == source.sessionId, NativePreflight.Code.SESSION_CHANGED)
-        // ACTION_SET_TEXT addresses the captured editable node. It does not
-        // inject a pointer and has no dependency on an IME's touch region.
-        if (operation == "type") return
-        val image = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { ui.takeScreenshot() ?: error("geometry unavailable") }
-        try { NativePreflight.require(source.width == image.width && source.height == image.height, NativePreflight.Code.VIEWPORT_CHANGED) }
-        finally { image.recycle() }
+        // Text and keys do not inject a screen point. App/session ownership
+        // still applies, but display dimensions cannot make them actionable.
+        if (operation == "type" || operation == "key") return
+        val size = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { displaySize() }
+        NativePreflight.require(source.width == size.x && source.height == size.y, NativePreflight.Code.VIEWPORT_CHANGED)
         val touch = if (operation in listOf("tap", "swipe", "gesture", "drag", "pinch")) touchGeometry(source) else null
         fun validPoint(x: Double, y: Double) = x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < source.width && y < source.height &&
             touch?.contains(x, y) == true && touch.contains(x.toFloat().toDouble(), y.toFloat().toDouble())

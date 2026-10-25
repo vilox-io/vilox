@@ -40,7 +40,7 @@ func TestFrozenVerificationRejectsDraftContextAndAmbiguousSelectors(t *testing.T
 	}
 	for _, execute := range []bool{false, true} {
 		for _, byCase := range []bool{false, true} {
-			for _, field := range []string{"goal", "expected", "budget", "userPath", "mock", "sourceRefs", "knowledgeRoots", "selectors"} {
+			for _, field := range []string{"goal", "expected", "userPath", "mock", "documentRefs", "selectors"} {
 				name := field + map[bool]string{false: "-plan", true: "-execute"}[execute] + map[bool]string{false: "-definition", true: "-case"}[byCase]
 				t.Run(name, func(t *testing.T) {
 					selectedCase, selectedDefinition := "", version.DefinitionHash
@@ -48,29 +48,25 @@ func TestFrozenVerificationRejectsDraftContextAndAmbiguousSelectors(t *testing.T
 						selectedCase, selectedDefinition = caseID, ""
 					}
 					var goal, path string
-					var expected, budget, mock map[string]any
-					var refs, roots []string
+					var expected, mock map[string]any
+					var refs []string
 					want := "FROZEN_VERIFICATION_CONTEXT_NOT_ALLOWED"
 					switch field {
 					case "goal":
 						goal = "a changed requirement"
 					case "expected":
 						expected = map[string]any{"search": "new behavior"}
-					case "budget":
-						budget = map[string]any{"maxSteps": 1}
 					case "userPath":
 						path = "Open the new Search tab"
 					case "mock":
 						mock = proposedScopes()
-					case "sourceRefs":
+					case "documentRefs":
 						refs = []string{"new-search.ts"}
-					case "knowledgeRoots":
-						roots = []string{".knowledge"}
 					case "selectors":
 						selectedCase, selectedDefinition = caseID, version.DefinitionHash
 						want = "VERIFICATION_FROZEN_SELECTOR_AMBIGUOUS"
 					}
-					result, submitErr := o.SubmitVerification(ctx, "w", goal, expected, selectedCase, selectedDefinition, []string{"android"}, budget, path, mock, refs, roots, execute, nil, false, nil, nil)
+					result, submitErr := o.SubmitVerification(ctx, "w", goal, expected, selectedCase, selectedDefinition, []string{"android"}, path, mock, refs, execute, nil, false, nil, nil)
 					if result != nil || submitErr == nil || submitErr.Error() != want {
 						t.Fatal("conflicting frozen request was accepted", result, submitErr)
 					}
@@ -106,7 +102,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			var result map[string]any
 			if mode == "draft" {
 				gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
-				result, err = o.SubmitVerification(ctx, "w", "Generate and verify Search", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, gateway)
+				result, err = o.SubmitVerification(ctx, "w", "Generate and verify Search", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, nil, gateway)
 			} else {
 				version, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
 				if freezeErr != nil {
@@ -116,7 +112,7 @@ WHEN NEW.kind='run.queued' BEGIN
 				if mode == "definition" {
 					selectedCase, selectedDefinition = "", version.DefinitionHash
 				}
-				result, err = o.SubmitVerification(ctx, "w", "", nil, selectedCase, selectedDefinition, []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
+				result, err = o.SubmitVerification(ctx, "w", "", nil, selectedCase, selectedDefinition, []string{"android"}, "", nil, nil, true, nil, false, nil, nil)
 			}
 			if err != nil || result["state"] != "running" {
 				t.Fatal(result, err)
@@ -180,12 +176,12 @@ func TestVerificationAdmissionFailureRollsBackEveryRunFactAndNeverDispatches(t *
 				var err error
 				if draft {
 					gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
-					result, err = o.SubmitVerification(ctx, "w", "Generate and verify", nil, "", "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, gateway)
+					result, err = o.SubmitVerification(ctx, "w", "Generate and verify", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, nil, gateway)
 				} else {
 					if _, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID)); freezeErr != nil {
 						t.Fatal(freezeErr)
 					}
-					result, err = o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, nil, "", nil, nil, nil, true, nil, false, nil, nil)
+					result, err = o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, "", nil, nil, true, nil, false, nil, nil)
 				}
 				var failure *VerificationError
 				if result != nil || !errors.As(err, &failure) || failure.State != "failed" || !strings.Contains(err.Error(), "injected") {

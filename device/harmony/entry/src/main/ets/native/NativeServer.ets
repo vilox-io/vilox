@@ -11,7 +11,7 @@ import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure } from './NativeReadError';
 import { NativeReadAbandoned } from './NativeUiTest';
 interface ResponseError { code: string; method: string; }
-interface RequestFields { deviceId: string; sessionId: string; }
+interface RequestFields { deviceId: string; sessionId: string; projection: string; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
   switch (path) {
@@ -167,12 +167,12 @@ export class NativeServer {
       this.validator.validate('input:' + command.operation, command.params);
       return this.runtime.execute(command);
     }
-    this.validator.validate('NativeSessionRequest', request);
+    this.validator.validate(path === '/v2/observe' ? 'NativeObservationRequest' : 'NativeSessionRequest', request);
     if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }
     if (path === '/v2/session/stop') { return this.runtime.stop(request.sessionId); }
     if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }
     if (path === '/v2/app-context') { return this.runtime.appContext(request.sessionId, current); }
-    if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, current); }
+    if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, request.projection, current); }
     if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, current); }
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }

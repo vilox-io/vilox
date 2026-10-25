@@ -16,15 +16,15 @@ import (
 )
 
 type ExplorationDefinition struct {
-	Goal            string              `json:"goal"`
-	Model           model.Config        `json:"model"`
+	contracts.GoalSpec
+	ModelConnection string              `json:"modelConnection"`
 	Workspace       contracts.Workspace `json:"workspaceSnapshot"`
 	DeviceIDs       []string            `json:"deviceIds"`
 	NetworkSessions map[string]string   `json:"networkSessions,omitempty"`
 	At              string              `json:"at"`
 }
 
-func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []string, goal string, budget map[string]any, networkSessions map[string]string, gateway *model.Gateway) (contracts.Run, error) {
+func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []string, goal contracts.GoalSpec, networkSessions map[string]string) (contracts.Run, error) {
 	runID := store.ID("explore")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -39,7 +39,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 	if err := o.Store.DispatchError(); err != nil {
 		return contracts.Run{}, err
 	}
-	if len(devices) == 0 || goal == "" || len(goal) > 4000 {
+	if len(devices) == 0 || goal.Goal == "" || len(goal.Goal) > 4000 {
 		return contracts.Run{}, errors.New("EXPLORATION_GOAL_AND_DEVICES_REQUIRED")
 	}
 	seen := map[string]bool{}
@@ -53,12 +53,16 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 	if err := o.validateNetworkSelection(workspace, devices, networkSessions); err != nil {
 		return contracts.Run{}, err
 	}
-	config, _, e := gateway.Start(ctx, workspace, "planner")
-	if e != nil {
-		return contracts.Run{}, e
-	}
-	if e = restrictBudget(&config.Budget, budget); e != nil {
-		return contracts.Run{}, e
+	var config model.Config
+	if goal.DecisionSource != "host" {
+		if o.Model == nil {
+			return contracts.Run{}, errors.New("MODEL_GATEWAY_UNAVAILABLE")
+		}
+		var err error
+		config, _, err = o.Model.Start(ctx, workspace, "decide")
+		if err != nil {
+			return contracts.Run{}, err
+		}
 	}
 	w, e := o.Workspace(ctx, workspace)
 	if e != nil {
@@ -68,7 +72,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 	if e != nil {
 		return contracts.Run{}, e
 	}
-	definition := ExplorationDefinition{Goal: goal, Model: config, Workspace: w, DeviceIDs: append([]string(nil), devices...), NetworkSessions: maps.Clone(networkSessions), At: store.Now()}
+	definition := ExplorationDefinition{GoalSpec: goal, ModelConnection: config.ConnectionID, Workspace: w, DeviceIDs: append([]string(nil), devices...), NetworkSessions: maps.Clone(networkSessions), At: store.Now()}
 	raw, _ := json.Marshal(definition)
 	hash := workersup.Hash(raw)
 	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "exploration_definition", ID: hash, Workspace: workspace, Value: definition, CreateOnly: true}}, "exploration.definition_frozen", hash, nil); e != nil {
@@ -81,32 +85,14 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 	launched = true
 	go func() {
 		defer finishRun()
-		o.explore(runCtx, r, definition, gateway)
+		o.explore(runCtx, r, definition, config)
 	}()
 	returned := r
 	returned.DeviceIDs = append([]string(nil), r.DeviceIDs...)
 	returned.NetworkSessions = maps.Clone(r.NetworkSessions)
 	return returned, nil
 }
-func restrictBudget(b *model.Budget, values map[string]any) error {
-	for name, target := range map[string]*int{"maxSteps": &b.MaxSteps, "maxTokens": &b.MaxTokens, "maxWallMs": &b.MaxWallMs} {
-		if value, exists := values[name]; exists {
-			n, ok := numericValue(value)
-			if !ok || n < 1 || n != float64(int(n)) || int(n) > *target {
-				return errors.New("REQUEST_BUDGET_CANNOT_EXPAND_PROJECT_POLICY")
-			}
-			*target = int(n)
-		}
-	}
-	for name := range values {
-		if name != "maxSteps" && name != "maxTokens" && name != "maxWallMs" {
-			return errors.New("UNKNOWN_EXPLORATION_BUDGET_FIELD")
-		}
-	}
-	return nil
-}
-func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition ExplorationDefinition, gateway *model.Gateway) {
-	session := &model.Session{Started: time.Now(), Budget: definition.Model.Budget}
+func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition ExplorationDefinition, config model.Config) {
 	var group sync.WaitGroup
 	var mu sync.Mutex
 	verdicts := []contracts.Verdict{}
@@ -129,7 +115,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 				mu.Unlock()
 				return
 			}
-			attempt := o.exploreDevice(deviceCtx, r, device, definition, gateway, session)
+			attempt := o.exploreDevice(deviceCtx, r, device, definition, config)
 			mu.Lock()
 			verdicts = append(verdicts, attempt.Verdict)
 			mu.Unlock()
@@ -166,7 +152,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 		o.reportSealFailed(r)
 	}
 }
-func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, device string, definition ExplorationDefinition, gateway *model.Gateway, session *model.Session) contracts.Attempt {
+func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, device string, definition ExplorationDefinition, config model.Config) contracts.Attempt {
 	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: "exploration", DeviceID: device, DefinitionHash: r.DefinitionHash, Lifecycle: "running", StartedAt: store.Now(), Checks: []contracts.CheckResult{}, Inputs: []contracts.NativeInput{}, Obligations: []contracts.Obligation{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true}
 	if err := o.registerAttempt(ctx, r, a); err != nil {
 		if cancelledRegistration(err) {
@@ -177,10 +163,13 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 		return failedAttempt(a, "exploration_registration_failed")
 	}
 	hold, e := o.Authority.Acquire(ctx, r.WorkspaceID, device, r.RunID, "run")
-	steps := []any{}
-	history := publicActionHistory{}
-	finished := false
+	defer o.clearAgentModel(a.AttemptID)
+	if definition.DecisionSource != "host" {
+		o.modelSessions.Store(a.AttemptID+":decide", agentModelSession{config: config, session: &model.Session{Started: time.Now()}})
+	}
 	draftSource := ""
+	draftInputs := map[string]string{}
+	draftMocks := map[string]any{}
 	if e != nil {
 		a.Lifecycle = "prepare_failed"
 	} else {
@@ -211,100 +200,37 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 				a.BindingID = binding.BindingID
 			}
 		}
-		for step := 0; a.Lifecycle == "running" && step < definition.Model.Budget.MaxSteps; step++ {
-			if o.Store.DispatchError() != nil {
-				a.Lifecycle = "host_interrupted"
-				break
-			}
-			if ctx.Err() != nil {
-				a.Lifecycle = "cancelled"
-				break
-			}
-			observation, err := o.Authority.Observe(ctx, r.WorkspaceID, hold.HoldID)
+		if a.Lifecycle == "running" {
+			goal := definition.GoalSpec
+			result, err := o.runGoal(ctx, r.WorkspaceID, a, contracts.GoalRequest{OperationID: store.ID("goal"), Goal: goal.Goal, Inputs: goal.Inputs, Until: goal.Until, AllowVision: goal.AllowVision, DecisionSource: goal.DecisionSource, Web: goal.Web})
+			a.Inputs = result.Inputs
+			a.EvidenceRefs = appendUnique(a.EvidenceRefs, result.EvidenceRefs...)
 			if err != nil {
-				a.Lifecycle = "observation_failed"
-				break
-			}
-			a.EvidenceRefs = append(a.EvidenceRefs, observation.TreeRef, observation.ScreenshotRef)
-			action, err := gateway.Decide(ctx, r.WorkspaceID, a.AttemptID, definition.Model, session, "ModelAction", []string{observation.TreeRef, observation.ScreenshotRef}, history.Goal(definition.Goal))
-			if err != nil {
-				if ctx.Err() != nil {
+				switch result.Status {
+				case "cancelled":
 					a.Lifecycle = "cancelled"
-				} else if err.Error() == "MODEL_BUDGET_EXHAUSTED" {
-					a.Lifecycle = "budget_exhausted"
-				} else {
+				case "no_progress":
+					a.Lifecycle = "no_progress"
+				case "interrupted", "failed":
+					a.Lifecycle = "input_failed"
+				default:
 					a.Lifecycle = "model_unverified"
 				}
-				break
-			}
-			if ctx.Err() != nil {
-				a.Lifecycle = "cancelled"
-				break
-			}
-			if err := validateAgentEvidenceRefs(action, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)); err != nil {
-				a.Lifecycle = "model_unverified"
-				break
-			}
-			kind, _ := action["action"].(string)
-			params, _ := action["params"].(map[string]any)
-			if params == nil {
-				params = map[string]any{}
-			}
-			if kind == "finish" {
-				finished = true
-				break
-			}
-			if kind == "wait" {
-				select {
-				case <-ctx.Done():
-					a.Lifecycle = "cancelled"
-				case <-time.After(300 * time.Millisecond):
-					history.Wait(getString(action, "publicExplanation"), observation.TreeRef, observation.ScreenshotRef)
-				}
-				continue
-			}
-			fresh, rebound, err := o.refreshModelAction(ctx, r.WorkspaceID, a, observation, kind, params)
-			if err != nil {
-				a.Lifecycle = "model_unverified"
-				break
-			}
-			params = rebound
-			a.EvidenceRefs = append(a.EvidenceRefs, fresh.TreeRef, fresh.ScreenshotRef)
-			d, err := o.Authority.Device(ctx, device)
-			if err != nil {
-				a.Lifecycle = "device_failed"
-				break
-			}
-			params["app"] = definition.Workspace.Apps[d.Platform]
-			input, err := o.Authority.Input(ctx, r.WorkspaceID, hold.HoldID, a.AttemptID, store.ID("input"), kind, params, fresh.ObsID)
-			if input.InputID != "" {
-				a.Inputs = append(a.Inputs, input)
-			}
-			history.Native(input, getString(action, "publicExplanation"), fresh.TreeRef, fresh.ScreenshotRef)
-			if err != nil || input.Settlement != "settled_ok" {
-				a.Lifecycle = "input_failed"
-				o.stopOwnedDevice(context.Background(), r, device)
-				break
-			}
-			// Capture-local node IDs are never frozen into replayable author code.
-			recorded := explorationStep(kind, stableExplorationParams(kind, action["params"], observation, fresh, params))
-			if recorded == nil {
-				a.Lifecycle = "draft_recording_failed"
-				break
-			}
-			steps = append(steps, recorded)
-		}
-		if !finished && a.Lifecycle == "running" {
-			a.Lifecycle = "budget_exhausted"
-		}
-		if finished {
-			a.Lifecycle = "completed"
-			source, err := json.MarshalIndent(map[string]any{"case": definition.Goal, "requires": map[string]any{}, "steps": steps}, "", "  ")
-			if err != nil {
-				a.Lifecycle = "draft_recording_failed"
-				a.EvidenceComplete = false
 			} else {
-				draftSource = string(source)
+				a.Lifecycle = "completed"
+				draftSource, draftInputs, err = compileGoalFlow(goal, result)
+				if err == nil && a.BindingID != "" {
+					rules, copyErr := o.Net.BindingRules(ctx, r.WorkspaceID, a.BindingID)
+					err = copyErr
+					if err == nil && len(rules) > 0 {
+						draftMocks["recorded-network"] = rules
+						draftSource, err = goalFlowNetwork(draftSource)
+					}
+				}
+				if err != nil {
+					a.Lifecycle = "draft_recording_failed"
+					a.EvidenceComplete = false
+				}
 			}
 		}
 
@@ -329,7 +255,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			a.Cleanup = append(a.Cleanup, resource)
 		}
 	}
-	sealed, err := o.sealExplorationAttempt(context.Background(), r, a, definition.Goal, draftSource)
+	sealed, err := o.sealExplorationAttempt(context.Background(), r, a, definition.Goal, draftSource, draftInputs, draftMocks)
 	if err != nil {
 		return failedAttempt(a, "exploration_seal_failed")
 	}
@@ -338,7 +264,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 
 // The recorded source and its producing Attempt become visible together only
 // after the exploration's actual inputs, evidence and cleanup facts are final.
-func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string) (contracts.Attempt, error) {
+func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string, inputs map[string]string, mockScopes map[string]any) (contracts.Attempt, error) {
 	failure := func(err error) (contracts.Attempt, error) {
 		a.GeneratedDraft = contracts.CaseDraftBase{}
 		return failedAttempt(a, "exploration_seal_failed"), err
@@ -393,7 +319,7 @@ func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.R
 	docs := []store.Doc{}
 	if source != "" {
 		origin := contracts.ExplorationOrigin{RunID: r.RunID, AttemptID: a.AttemptID, DeviceID: a.DeviceID, DefinitionHash: a.DefinitionHash, RecordedRevision: 1, EvidenceRefs: append([]string{}, refs...)}
-		draft, err := o.buildDraftLocked(ctx, r.WorkspaceID, "", goal+" · 探索草稿", source, "flow", nil, nil, nil, map[string]any{"explorationOrigin": origin})
+		draft, err := o.buildDraftLocked(ctx, r.WorkspaceID, "", goal+" · 探索草稿", source, "flow", inputs, mockScopes, nil, map[string]any{"explorationOrigin": origin})
 		if err != nil {
 			return failure(err)
 		}
@@ -498,6 +424,13 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if _, e := o.Status(ctx, workspace, a.RunID); e != nil {
 		return nil, e
 	}
+	run, err := o.Status(ctx, workspace, a.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if run.Kind == "qualification" {
+		return nil, errors.New("MODEL_CALLS_FORBIDDEN")
+	}
 	var check *contracts.CheckResult
 	for i := range a.Checks {
 		if a.Checks[i].ObligationID == obligationID {
@@ -538,6 +471,9 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 			if err != nil || !model.ReviewEvidenceKind(item.Kind) {
 				return "", nil
 			}
+			if assertion.UI != nil && item.Kind != "tree" || assertion.Network != nil && item.Kind != "network_flow" || assertion.Backend != nil && item.Kind != "backend_response" || (assertion.Agent != nil || assertion.Visual != nil) && item.Kind != "screenshot" {
+				return "", nil
+			}
 			if assertion.Network != nil && item.Kind == "network_flow" {
 				var flow contracts.Flow
 				if contracts.DecodeJSON(body, &flow) != nil || flow.BindingID != a.BindingID || flow.RuleID != assertion.Network.Rule || flow.DeviceID != a.DeviceID {
@@ -564,7 +500,7 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 			kinds[kind] = true
 		}
 	}
-	adequate := assertion.UI != nil && kinds["tree"] || assertion.Network != nil && kinds["network_flow"] || assertion.Backend != nil && kinds["backend_response"] || assertion.Agent != nil && (kinds["tree"] || kinds["screenshot"]) || assertion.Visual != nil && baseline && actualFrame
+	adequate := assertion.UI != nil && kinds["tree"] || assertion.Network != nil && kinds["network_flow"] || assertion.Backend != nil && kinds["backend_response"] || assertion.Agent != nil && kinds["screenshot"] || assertion.Visual != nil && baseline && actualFrame
 	if !adequate {
 		return nil, errors.New("REVIEW_CONTEXT_UNAVAILABLE")
 	}
@@ -574,7 +510,11 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if gateway == nil {
 		return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
 	}
-	config, session, e := gateway.Start(ctx, workspace, "reviewer")
+	capability := model.GenerateCapability
+	if kinds["screenshot"] {
+		capability = model.VisionCapability
+	}
+	config, session, e := gateway.Start(ctx, workspace, capability)
 	if e != nil {
 		return nil, e
 	}

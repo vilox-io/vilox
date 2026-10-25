@@ -39,3 +39,37 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 	}
 	return flow, err
 }
+
+// AssignNetworkFlowState is the one selection commit for a body-matched Flow.
+// Headers are already visible while its body arrives; the selected rule and
+// sequence ordinal become visible atomically before any response is delivered.
+func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocation) (decision contracts.NetworkMockDecision, result error) {
+	defer func() {
+		if result != nil && !errors.Is(result, ErrConflict) {
+			s.recordMockStateError(result)
+		}
+	}()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return decision, err
+	}
+	defer tx.Rollback()
+	var flow contracts.Flow
+	revision, err := mockRead(ctx, tx, "flow", request.FlowID, request.Workspace, &flow)
+	if err != nil {
+		return decision, err
+	}
+	if flow.FlowID != request.FlowID || flow.BindingID != request.BindingID || flow.RuleRevision != request.RuleRevision || flow.Lifecycle != "open" || flow.MockState != nil || flow.RuleID != "" {
+		return decision, ErrConflict
+	}
+	decision, err = s.allocateNetworkFlowState(ctx, tx, request)
+	if err != nil {
+		return decision, err
+	}
+	flow.RuleID, flow.MockState = request.Pin.RuleID, &decision
+	if err = contracts.Validate("Flow", flow); err != nil {
+		return decision, err
+	}
+	err = s.commitMockState(ctx, tx, request.Workspace, "flow.updated", flow.FlowID, []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: request.Workspace, Value: flow, Expected: &revision}})
+	return decision, err
+}

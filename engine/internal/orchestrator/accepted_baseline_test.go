@@ -103,7 +103,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 	}
 	weakened := strings.Replace(iterationFlowSource, ", text: {equalsFrom: expected}", "", 1)
 	firstGateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
-	planned, err := o.PlanDraftWithContext(ctx, "w", "Change old requirement", nil, nil, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: original["caseId"].(string), Revision: 1}, firstGateway)
+	planned, err := o.PlanDraftWithContext(ctx, "w", "Change old requirement", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: original["caseId"].(string), Revision: 1}, firstGateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 	}
 	assertSameJSON(t, saved["iteration"], r3["iteration"])
 	secondGateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
-	next, err := o.PlanDraftWithContext(ctx, "w", "Continue accepted requirement", nil, nil, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: r3["caseId"].(string), Revision: 3}, secondGateway)
+	next, err := o.PlanDraftWithContext(ctx, "w", "Continue accepted requirement", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: r3["caseId"].(string), Revision: 3}, secondGateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 	}
 	r5 := editAcceptedDraft(t, o, "w", r4, strings.Replace(weakened, "id: title", "id: another", 1))
 	thirdGateway, _ := localMockPlanner(t, o, plannerOutput(r5["source"].(string), nil))
-	third, err := o.PlanDraftWithContext(ctx, "w", "Continue unaccepted change", nil, nil, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: r5["caseId"].(string), Revision: 5}, thirdGateway)
+	third, err := o.PlanDraftWithContext(ctx, "w", "Continue unaccepted change", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: r5["caseId"].(string), Revision: 5}, thirdGateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestAcceptedBaselineFreezeDuringPlanningUsesFinalLockedSave(t *testing.T) {
 		server.Close()
 	})
 	gateway := model.New(o.Store, o.Evidence)
-	if _, err := gateway.Configure(ctx, "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL, "model": "accepted-baseline-fixture", "budget": map[string]any{"maxSteps": 2, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}}); err != nil {
+	if _, err := configureModelConnection(ctx, gateway, "w", model.Config{ConnectionID: "generate", Protocol: "chat-completions", Provider: "local", Endpoint: server.URL, Model: "accepted-baseline-fixture"}, "generate"); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -201,7 +201,7 @@ func TestAcceptedBaselineFreezeDuringPlanningUsesFinalLockedSave(t *testing.T) {
 	}
 	finished := make(chan result, 1)
 	go func() {
-		d, e := o.PlanDraftWithContext(ctx, "w", "Continue", nil, nil, "", nil, nil, nil, &contracts.CaseDraftBase{CaseID: draft["caseId"].(string), Revision: 1}, gateway)
+		d, e := o.PlanDraftWithContext(ctx, "w", "Continue", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: draft["caseId"].(string), Revision: 1}, gateway)
 		finished <- result{d, e}
 	}()
 	select {
@@ -376,7 +376,7 @@ func TestAcceptedBaselinePreservesExplorationReportAndOriginalRevision(t *testin
 	workerFixture, _ := verificationFixture(t)
 	o.Workers = &workersup.Supervisor{Store: o.Store, Node: workerFixture.Workers.Node, Bootstrap: workerFixture.Workers.Bootstrap}
 	a := completedProvenanceAttempt(t, o, run, "android-a")
-	a, err := o.sealExplorationAttempt(ctx, run, a, "Search", recordedExplorationSource)
+	a, err := o.sealExplorationAttempt(ctx, run, a, "Search", recordedExplorationSource, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

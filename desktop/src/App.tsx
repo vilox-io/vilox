@@ -12,10 +12,11 @@ import { CaseEditor, type CaseDraftOpenRequest } from "./features/Cases";
 import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
+import { PluginCenter } from "./features/Plugins";
 import { LiveRun } from "./features/LiveRun";
 import { downloadMessage, retainDownloadFeedback, subscribeNativeDownloads, type DownloadFeedback } from "./native-download";
 import { createSnapshotRefreshCoordinator, snapshotCollectionsForEvent, STUDIO_COLLECTIONS, type SnapshotRefreshCoordinator, type StudioCollection } from "./snapshot-refresh";
-type Page = "工作台" | "设备" | "用例" | "运行" | "网络" | "设置";
+type Page = "工作台" | "设备" | "用例" | "运行" | "网络" | "插件" | "设置";
 type StudioLiveSnapshot = {
   schemaHash: string; asOf: string; preparations: PreparationSummary[];
   workspaces: Workspace[]; devices: Device[]; candidates: DiscoveryCandidate[]; manualHolds: Hold[];
@@ -104,6 +105,7 @@ export function App() {
   }, [devices, attention]);
   const [search, setSearch] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [runActivity, setRunActivity] = useState<Record<string,string>>({});
   const [startupComplete, setStartupComplete] = useState(!("__TAURI_INTERNALS__" in window));
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -279,6 +281,7 @@ export function App() {
   }
   useEffect(() => {
     if (!startupComplete) return;
+    setRunActivity({});
     let disposed = false;
     let disconnected = false;
     let stop: (() => void) | undefined;
@@ -305,6 +308,10 @@ export function App() {
         workspace,
         (event) => {
           if (!current() || disconnected) return;
+          if (event.kind.startsWith("goal.") && event.data && typeof event.data === "object") {
+            const runId = (event.data as Record<string,unknown>).runId;
+            if (typeof runId === "string") setRunActivity(previous => previous[runId] === event.seq ? previous : { ...previous, [runId]: event.seq });
+          }
           // Every subscription starts after a bounded read establishes this owner.
           void refreshOwner.current?.coordinator.invalidate(snapshotCollectionsForEvent(event?.kind));
         },
@@ -424,7 +431,7 @@ export function App() {
           ＋ 新建工作区
         </button>
         <nav aria-label="主要导航">
-          {(["工作台", "设备", "用例", "运行", "网络"] as Page[]).map(
+          {(["工作台", "设备", "用例", "运行", "网络", "插件"] as Page[]).map(
             (name, i) => (
               <button
                 key={name}
@@ -436,7 +443,7 @@ export function App() {
                   if (name !== "运行") setReport(null);
                 }}
               >
-                <span>{["⌂", "▣", "≡", "▶", "⌁"][i]}</span>
+                <span>{["⌂", "▣", "≡", "▶", "⌁", "◇"][i]}</span>
                 <span>{name}</span>
                 <kbd>⌘{i + 1}</kbd>
               </button>
@@ -691,6 +698,7 @@ export function App() {
               <>
                 {selectedRun && !selectedRun.sealedAt && (
                   <LiveRun
+                    activityRevision={runActivity[selectedRun.runId]}
                     key={workspace + ":" + selectedRun.runId}
                     run={
                       runs.find((run) => run.runId === selectedRun.runId) ??
@@ -724,6 +732,10 @@ export function App() {
               perform={perform}
             />
           </>)}
+          {page === "插件" && <PluginCenter workspace={workspace} online={online} created={(reference) => {
+            setDraftOpenRequest({ ...reference, workspaceId:workspace, request:++draftOpenSequence.current });
+            setPage("用例");void refresh(["drafts"]);
+          }} />}
           {page === "设置" && (
             <Settings
               key={workspace}
@@ -799,7 +811,6 @@ export function App() {
                     goal: form.get("goal"),
                     deviceIds,
                     networkSessions,
-                    budget: {},
                   }),
                 ).then((value) => {
                   if (value) {

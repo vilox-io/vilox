@@ -12,14 +12,15 @@ import (
 func (s *Store) installOwnerIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
 CREATE INDEX IF NOT EXISTS docs_input_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='input';
-CREATE INDEX IF NOT EXISTS docs_closure_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='closure';`)
+CREATE INDEX IF NOT EXISTS docs_closure_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='closure';
+CREATE INDEX IF NOT EXISTS docs_goal_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='goal';`)
 	return err
 }
 
 // ListOwned preserves List's ordering and read snapshot while avoiding loading
 // unrelated historical payloads. Kind is a fixed internal discriminator.
 func (s *Store) ListOwned(ctx context.Context, kind, workspace string, owners ...string) ([]json.RawMessage, error) {
-	if kind != "input" && kind != "closure" {
+	if kind != "input" && kind != "closure" && kind != "goal" {
 		return nil, errors.New("OWNED_DOCUMENT_KIND_UNSUPPORTED")
 	}
 	if len(owners) == 0 {

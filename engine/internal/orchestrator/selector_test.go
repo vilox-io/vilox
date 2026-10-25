@@ -42,7 +42,7 @@ func selectorResolverFixture(t *testing.T) (*Orchestrator, contracts.Attempt, co
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}

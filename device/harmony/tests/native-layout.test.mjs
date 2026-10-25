@@ -121,12 +121,34 @@ test('changed native identity between snapshots returns capture invalidation and
 test('a stopped and reopened session discards all capture handles and rejects its former session',async()=>{
  const h=captureHarness(),old=h.id();await h.observe();h.stop();const hello=await h.runtime.open(old);
  assert.notEqual(hello.session.sessionId,old);assert.equal(h.runtime.executor.frames.length,0);assert.equal(h.runtime.executor.seq,0);
- await assert.rejects(h.runtime.observe(old),error=>error.code==='NATIVE_OBSERVATION_SESSION_CHANGED');
+ await assert.rejects(h.runtime.observe(old,"combined"),error=>error.code==='NATIVE_OBSERVATION_SESSION_CHANGED');
 });
 test('candidate takes one layout without screenshots or retained input handles',async()=>{
  const h=captureHarness(),candidate=await h.runtime.candidate(h.id());
  assert.equal(candidate.sessionId,h.id());assert.equal(candidate.captureSeq,'1');assert.equal(h.runtime.executor.frames.length,0);
  assert.equal(h.calls.some(call=>call.name==='screenshot'),false);assert.equal(Object.hasOwn(candidate,'source'),false);
+});
+test('tree observation retains actionable hierarchy without requesting pixels',async()=>{
+ const h=executionHarness();
+ h.fixture.hook=async name=>{if(name==='screenshot')throw new Error('tree capture requested pixels');};
+ const observed=await h.observe('tree');
+ assert.equal(observed.projection,'tree');assert.equal(observed.capture.method,'tree-only-v1');
+ assert.equal(observed.tree[0].id,h.state.id);assert.equal(observed.screenshot,undefined);
+ assert.equal(observed.capture.peerTree,undefined);
+ assert.equal(h.calls.filter(call=>call.name==='layout').length,1);
+ assert.equal(h.runtime.executor.frames[0].png.byteLength,0);
+ const reply=await h.runtime.execute(h.command('type',{selector:{nodeId:observed.tree[0].nodeId},text:'tree input',replace:true},observed));
+ assert.equal(reply.status,'completed');assert.equal(h.state.text,'tree input');
+});
+test('pixels observation captures the screen without reading or claiming a hierarchy',async()=>{
+ const h=executionHarness();
+ h.fixture.hook=async name=>{if(name==='layout')throw new Error('pixels capture requested hierarchy');};
+ const observed=await h.observe('pixels');
+ assert.equal(observed.projection,'pixels');assert.equal(observed.capture.method,'pixels-only-v1');
+ assert.equal(observed.tree,undefined);assert.equal(observed.treeComplete,undefined);
+ assert.equal(observed.treeStructure,undefined);assert.equal(observed.capture.peerTree,undefined);
+ assert.equal(typeof observed.screenshot,'string');
+ assert.equal(h.calls.filter(call=>call.name==='screenshot').length,1);
 });
 test('SDK diagnostics retain checked int32 codes only',()=>{
  for(const value of [0,1,-1,2147483647,-2147483648])assert.equal(source.nativeSDKCode({code:value}),value);

@@ -23,7 +23,7 @@ func TestObservationRejectsUnusableEvidenceBeforeReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return RawObservation{Capture: capture, TreeStructure: "hierarchical", Screenshot: pngData.Bytes(), SessionID: "session", CaptureSeq: "1", AppContext: "app", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{2, 4}, "orientation": "portrait", "transform": []int{2, 0, 0, 2, 0, 0}}, Tree: []contracts.UINode{node()}}
+		return RawObservation{Capture: capture, TreeStructure: "hierarchical", Screenshot: pngData.Bytes(), SessionID: "session", CaptureSeq: "1", AppContext: "app", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{2, 4}, "orientation": "portrait", "transform": []int{2, 0, 0, 2, 0, 0}}, Tree: []contracts.UINode{node()}, Projection: "combined"}
 	}
 	if err := ValidateObservation(valid(), device); err != nil {
 		t.Fatal(err)

@@ -7,28 +7,26 @@ import http from "node:http";
 import YAML from "yaml";
 import { parseJSON } from "./json.js";
 import { Agent, AgentWaitError } from "./agent.js";
-import { Screen, ScreenTextError } from "./screen.js";
 import { CollectError, type CollectOptions, type CollectResult } from "./collect.js";
 export { CollectError } from "./collect.js";
 export type { CollectOptions, CollectResult, CollectField, CollectAttribute, CollectedRow } from "./collect.js";
 import { immutableSelector, textMatch, descendant, resolveNodes, validateSelectorShape, recordFlowSelectors, SelectorError, type Selector } from "./selector.js";
 export { SelectorError } from "./selector.js";
 export type { Selector, TextMatch } from "./selector.js";
-import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint, NativeOperationOutcome, Observation } from "./generated/protocol.js";
+import type { AttemptResolveParams, AttemptResolveResult, NetworkProxyEndpoint, NativeOperationOutcome, Observation, AttemptNetFlowsParams, AttemptNetFieldsParams, NetworkFlowsReadResult, NetworkFieldsReadResult, GoalSpec, NativeWaitRequest, GoalWebScope, WebSelector } from "./generated/protocol.js";
 import type { OperationArgs, OperationParams, NativeInputArgs, NativeInputParams, NativeOperationArgs } from "./operation-contract.js";
-import { createWebViews, WebLocator, WebWaitError, WebOperationError, webAssertion, type WebViews, type WebLocatorAssertion } from "./webview.js";
+import { createWebViews, WebLocator, WebWaitError, WebOperationError, webAssertion, type WebViews, type WebLocatorAssertion, type WebPage } from "./webview.js";
 export { WebPage, WebLocator } from "./webview.js";
 export type { WebViews, WebLocatorAssertion } from "./webview.js";
 export { Agent, VisualTarget, VisualTargetError } from "./agent.js";
-export type { AgentActOptions, AgentObservation, VisualLocateOptions, VisualTargetResult } from "./agent.js";
-export { Screen, ScreenTextLocator, ScreenTextError } from "./screen.js";
-export type { ScreenTextConfig, ScreenTextLine, ScreenTextReadResult, ScreenTextOptions, ScreenTextMatchOptions, ScreenTextMatch } from "./screen.js";
+export type { AgentActOptions, AgentQueryOptions, AgentObservation, GoalSpec, GoalResult, VisualLocateOptions, VisualTargetResult } from "./agent.js";
+export type { TextReading, RecognizedTextLine, TextReaderIdentity } from "./generated/protocol.js";
 export type { NetworkRule } from "./generated/protocol.js";
 export * from "./engine-port.js";
 export * from "./planning.js";
 export * from "./replay.js";
 export * from "./reporting.js";
-export const VERSION = "0.0.2";
+export const VERSION = "1.1.1";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface TestOptions {
   requires: Record<
@@ -313,7 +311,7 @@ const failureCodes = new Set([
 function authorFailureCode(error: unknown, operation = false): string {
   if (error instanceof Error) {
     if (error.name === "AbortError") return "CANCELLED";
-    if (error instanceof ScreenTextError || error instanceof SelectorError || error instanceof CollectError) return error.code;
+    if (error instanceof SelectorError || error instanceof CollectError) return error.code;
     if (error instanceof AgentWaitError || error instanceof WebWaitError || error instanceof WebOperationError) return error.code;
     if (error.name === "UnsafeJSONInteger") return "UNSAFE_JSON_INTEGER";
     if (error.message.startsWith("DEFINITION_")) return "DEFINITION_MISMATCH";
@@ -444,13 +442,8 @@ async function sendOperation<T>(
         });
       },
     );
-    if (!["native.action", "native.scroll", "native.collect"].includes(operation)) req.setTimeout(120000, () =>
-      req.destroy(
-        new Error(
-          "Host op response timed out; native input MUST NOT be retried",
-        ),
-      ),
-    );
+    // The attempt and native operation own their deadlines. Adding an HTTP
+    // timer here would also impose a hidden deadline on model operations.
     req.on("error", fail);
     req.end(payload);
   });
@@ -470,7 +463,9 @@ async function resolveCapture(context: TestContext, observation: LocatorObservat
   if (!cached) { cached = new Map(); captures.set(observation, cached); }
   const missing = selectors.filter(selector => !cached.has(JSON.stringify(selector)));
   if (missing.length) {
-    const results = await resolveNodes(context.ui.resolve, observation, missing, signal);
+    const treeStructure = observation.treeStructure;
+    if (treeStructure !== "hierarchical" && treeStructure !== "flat") throw new SelectorError("NATIVE_TREE_STRUCTURE_INVALID");
+    const results = await resolveNodes(context.ui.resolve, { obsId: observation.obsId, treeStructure, tree: observation.tree }, missing, signal);
     missing.forEach((selector, index) => cached!.set(JSON.stringify(selector), results[index]));
   }
   return selectors.map(selector => cached!.get(JSON.stringify(selector))!);
@@ -570,6 +565,10 @@ export class Locator {
       durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
   async waitFor(timeoutMs = 10000): Promise<unknown> { return this.context.ui.wait(this.selector, timeoutMs); }
+  async scroll(direction: "up" | "down" | "left" | "right", options: { durationMs?: number; timeoutMs?: number } = {}): Promise<unknown> {
+    return this.native("native.action", { operationId: randomUUID(), action: "scroll", selector: this.selector, direction,
+      ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }), timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+  }
   async scrollIntoViewIfNeeded(options: { direction?: "up" | "down" | "left" | "right"; container?: Locator; maxSwipes?: number; timeoutMs?: number } = {}): Promise<void> {
     if (options.container !== undefined && (!(options.container instanceof Locator) || options.container.context !== this.context)) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
     await this.native("native.scroll", { operationId: randomUUID(), selector: this.selector,
@@ -624,7 +623,6 @@ export interface TestContext {
   readonly timeouts: Readonly<{ actionabilityMs: number }>;
   web: WebViews;
   agent: Agent;
-  screen: Screen;
   app: {
     launch: (options?: { arguments?: Record<string, string> }) => Promise<unknown>;
     terminate: () => Promise<unknown>;
@@ -650,6 +648,8 @@ export interface TestContext {
   };
   net: {
     proxy: () => Promise<NetworkProxyEndpoint>;
+    flows: (query?: AttemptNetFlowsParams) => Promise<NetworkFlowsReadResult>;
+    fields: (query: AttemptNetFieldsParams) => Promise<NetworkFieldsReadResult>;
     expectHit: (
       id: string,
       opts: { rule: string; within?: string; sourceStrength?: string },
@@ -766,7 +766,6 @@ export async function makeContext(
   const context: TestContext = {
     timeouts: Object.freeze({ actionabilityMs }),
     agent: undefined as unknown as Agent,
-    screen: new Screen(op, input, ownOperation, r.signal),
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal }),
     app: {
       launch: (options = {}) => input("launch", options),
@@ -800,6 +799,8 @@ export async function makeContext(
     },
     net: {
       proxy: () => op<NetworkProxyEndpoint>("net.proxy", {}),
+      flows: (query = {}) => op<NetworkFlowsReadResult>("net.flows", query),
+      fields: (query) => op<NetworkFieldsReadResult>("net.fields", query),
       expectHit: (id, opts) =>
         op("check.network", {
           obligationId: id,
@@ -1011,6 +1012,8 @@ interface FlowDoc {
   runtimeKinds?: Array<"physical" | "simulator">;
   network?: TestOptions["network"];
   steps: Array<string | Record<string, unknown>>;
+  setup?: Array<string | Record<string, unknown>>;
+  cleanup?: Array<string | Record<string, unknown>>;
 }
 function flowKey(value: unknown): NativeInputParams<"key">["key"] {
   switch (value) {
@@ -1028,6 +1031,45 @@ function flowSwipe(value: Record<string, unknown>): NativeInputParams<"swipe"> {
     throw new Error("Flow gesture duration invalid");
   return { from: value.from, to: value.to, ...(typeof durationMs === "number" ? { durationMs } : {}) };
 }
+function validateFlowCondition(value: unknown, acceptSelector: (selector: unknown) => void): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Flow condition");
+  const condition = value as Record<string, unknown>;
+  if (Object.keys(condition).some(key => !["selector", "condition", "expected"].includes(key)) ||
+      !["visible", "text", "checked"].includes(String(condition.condition)) ||
+      (condition.condition === "text" ? typeof condition.expected !== "string" : typeof condition.expected !== "boolean")) throw new Error("Invalid Flow condition");
+  acceptSelector(condition.selector);
+}
+function validateFlowWebSelector(value: unknown): asserts value is WebSelector {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "steps")) throw new Error("Invalid Flow DOM selector");
+  const steps = (value as WebSelector).steps;
+  if (!Array.isArray(steps) || !steps.length || steps.length > 16) throw new Error("Invalid Flow DOM selector");
+  for (const step of steps) {
+    if (!step || typeof step !== "object" || Object.keys(step).some(key => !["kind", "value", "name", "exact", "includeHidden", "index"].includes(key)) ||
+        !["css", "testId", "text", "role", "label", "nth"].includes(step.kind) ||
+        (step.kind === "nth" ? !Number.isInteger(step.index) || step.index! < 0 || step.index! > 999 : typeof step.value !== "string" || !step.value || step.value.length > 4096) ||
+        (step.exact !== undefined && typeof step.exact !== "boolean") || (step.includeHidden !== undefined && typeof step.includeHidden !== "boolean") ||
+        (step.name !== undefined && (typeof step.name !== "string" || step.name.length > 4096))) throw new Error("Invalid Flow DOM selector");
+  }
+}
+function validateFlowWebCondition(value: unknown): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Flow DOM condition");
+  const condition = value as Record<string, unknown>;
+  if (Object.keys(condition).some(key => !["selector", "matcher", "expected"].includes(key)) ||
+      !["visible", "text", "value", "enabled", "editable", "checked"].includes(String(condition.matcher)) ||
+      (["text", "value"].includes(String(condition.matcher)) ? typeof condition.expected !== "string" : typeof condition.expected !== "boolean")) throw new Error("Invalid Flow DOM condition");
+  validateFlowWebSelector(condition.selector);
+}
+function validateFlowWebScope(value: unknown): asserts value is GoalWebScope {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Flow DOM scope");
+  const scope = value as GoalWebScope;
+  if (Object.keys(scope).some(key => !["url", "rootPath", "until", "debugPort"].includes(key)) || typeof scope.url !== "string" || !scope.url || scope.url.length > 16384 ||
+      (scope.debugPort !== undefined && (!Number.isInteger(scope.debugPort) || scope.debugPort < 1025 || scope.debugPort > 65535)) ||
+      (scope.rootPath !== undefined && (!Array.isArray(scope.rootPath) || scope.rootPath.length > 16 || scope.rootPath.some(root => !root || typeof root !== "object" ||
+        Object.keys(root).some(key => !["kind", "selector", "expectedUrl"].includes(key)) || !["frame", "shadow"].includes(root.kind) ||
+        typeof root.selector !== "string" || !root.selector || root.selector.length > 4096 || root.kind === "frame" && (typeof root.expectedUrl !== "string" || !root.expectedUrl))))) throw new Error("Invalid Flow DOM scope");
+  if (scope.until !== undefined) { if (!Array.isArray(scope.until)) throw new Error("Invalid Flow DOM conditions"); for (const condition of scope.until) validateFlowWebCondition(condition); }
+}
+
 export function parseFlow(source: string): FlowDoc {
   const selectors: Selector[] = [];
   const acceptSelector = (value: unknown): void => {
@@ -1052,6 +1094,8 @@ export function parseFlow(source: string): FlowDoc {
         "requires",
         "inputs",
         "steps",
+        "setup",
+        "cleanup",
         "reset",
         "recovery",
         "platforms",
@@ -1060,7 +1104,9 @@ export function parseFlow(source: string): FlowDoc {
       ].includes(k)
     )
       throw new Error("Unknown Flow field: " + k);
-  for (const step of value.steps) {
+  if (value.setup !== undefined && !Array.isArray(value.setup) || value.cleanup !== undefined && !Array.isArray(value.cleanup))
+    throw new Error("Flow setup and cleanup must be step arrays");
+  for (const step of [...(value.setup ?? []), ...value.steps, ...(value.cleanup ?? [])]) {
     if (typeof step === "string") {
       if (step !== "launch" && step !== "terminate")
         throw new Error("Unknown Flow operation: " + step);
@@ -1080,6 +1126,34 @@ export function parseFlow(source: string): FlowDoc {
       case "tap":
       case "wait":
         acceptSelector(v);
+        break;
+      case "act": {
+        if (Object.keys(v).some(key => !["goal", "inputs", "until", "allowVision", "decisionSource", "web"].includes(key)) || typeof v.goal !== "string" || !v.goal.trim() ||
+            (v.allowVision !== undefined && typeof v.allowVision !== "boolean") ||
+            (v.decisionSource !== undefined && !["model", "host"].includes(String(v.decisionSource)))) throw new Error("Invalid Flow goal");
+        if (v.inputs !== undefined && (!v.inputs || typeof v.inputs !== "object" || Array.isArray(v.inputs) ||
+            Object.values(v.inputs).some(input => !input || typeof input !== "object" || Object.keys(input).some(key => !["text", "valueFrom", "replace"].includes(key)) ||
+              (typeof input.text === "string" ? input.valueFrom !== undefined : typeof input.valueFrom !== "string" || !input.valueFrom || input.text !== undefined) || typeof input.replace !== "boolean"))) throw new Error("Invalid Flow goal input");
+        if (v.until !== undefined) {
+          if (!Array.isArray(v.until)) throw new Error("Invalid Flow goal conditions");
+          for (const condition of v.until) { validateFlowCondition(condition, acceptSelector); }
+        }
+        if (v.web !== undefined) validateFlowWebScope(v.web);
+        break;
+      }
+      case "web": {
+        if (Object.keys(v).some(key => !["scope", "selector", "action", "valueFrom"].includes(key)) || !["click", "fill", "scroll"].includes(String(v.action)) ||
+            (v.action === "fill" ? typeof v.valueFrom !== "string" || !v.valueFrom : v.valueFrom !== undefined)) throw new Error("Invalid Flow DOM action");
+        validateFlowWebScope(v.scope); validateFlowWebSelector(v.selector);
+        if (v.scope.until !== undefined) throw new Error("Flow DOM action scope cannot contain checks");
+        break;
+      }
+      case "until":
+        validateFlowCondition(v, acceptSelector);
+        break;
+      case "scroll":
+        if (Object.keys(v).some(key => !["selector", "direction"].includes(key)) || !["up", "down", "left", "right"].includes(String(v.direction))) throw new Error("Invalid Flow container scroll");
+        acceptSelector(v.selector);
         break;
       case "type": {
         const permitted = [
@@ -1109,15 +1183,25 @@ export function parseFlow(source: string): FlowDoc {
         const obligation = value.requires[v.id];
         const source = typeof obligation === "string" ? obligation : obligation.source;
         const ui = v.ui as Record<string, unknown> | undefined;
+        const web = v.web as Record<string, unknown> | undefined;
         const network = v.network as Record<string, unknown> | undefined;
+        if ([ui, web, network].filter(Boolean).length !== 1) throw new Error("Flow check requires exactly one matcher");
         if (ui) {
           if (source !== "ui") throw new Error("Flow UI matcher requires a frozen UI obligation");
           acceptSelector(ui.selector ?? { id: ui.id });
+          if (Object.keys(ui).some(key => !["id", "selector", "text", "visible", "checked"].includes(key)) ||
+              ["text", "visible", "checked"].filter(key => ui[key] !== undefined).length > 1 ||
+              (ui.visible !== undefined && typeof ui.visible !== "boolean") || (ui.checked !== undefined && typeof ui.checked !== "boolean")) throw new Error("Flow UI matcher invalid");
           if (ui.text !== undefined) {
             const text = ui.text as Record<string, unknown>;
             if (!text || Object.keys(text).length !== 1 || !Object.keys(text).every((key) => key === "equals" || key === "equalsFrom"))
               throw new Error("Flow text matcher invalid");
           }
+        } else if (web) {
+          if (source !== "ui" || Object.keys(web).some(key => !["scope", "selector", "matcher", "expected"].includes(key))) throw new Error("Invalid Flow DOM check");
+          validateFlowWebScope(web.scope);
+          if (web.scope.until !== undefined) throw new Error("Flow DOM check scope cannot contain checks");
+          const { scope, ...condition } = web; validateFlowWebCondition(condition);
         } else if (network) {
           if (source !== "network" || typeof network.rule !== "string" || !network.rule)
             throw new Error("Flow network matcher requires a frozen network obligation and rule");
@@ -1163,13 +1247,42 @@ export async function executeFlow(
   params: Record<string, string>,
 ) {
   validateFlowInputs(doc, params);
-  for (const step of doc.steps) {
+  const webPages = new Map<string, Promise<WebPage>>();
+  let bodyFailure: unknown, bodyFailed = false;
+  try {
+    await executeFlowSteps(doc.setup ?? [], ctx, params, webPages);
+    await executeFlowSteps(doc.steps, ctx, params, webPages);
+  } catch (error) { bodyFailure = error; bodyFailed = true; }
+  try { await executeFlowSteps(doc.cleanup ?? [], ctx, params, webPages); }
+  catch (error) {
+    if (bodyFailed) throw new AggregateError([bodyFailure, error], `Flow body: ${String(bodyFailure)}; cleanup: ${String(error)}`);
+    throw error;
+  }
+  if (bodyFailed) throw bodyFailure;
+}
+async function flowWebPage(scope: GoalWebScope, ctx: TestContext, pages: Map<string, Promise<WebPage>>): Promise<WebPage> {
+  const key = JSON.stringify([scope.url, scope.rootPath ?? [], scope.debugPort]);
+  let page = pages.get(key);
+  if (!page) {
+    page = (async () => {
+      let current = await ctx.web.page({ url: scope.url, ...(scope.debugPort === undefined ? {} : { debugPort: scope.debugPort }) });
+      for (const root of scope.rootPath ?? []) current = root.kind === "frame" ? await current.frame(root.selector, root.expectedUrl!) : await current.shadow(root.selector);
+      return current;
+    })();
+    pages.set(key, page);
+  }
+  return page;
+}
+async function executeFlowSteps(steps: FlowDoc["steps"], ctx: TestContext, params: Record<string,string>, webPages: Map<string, Promise<WebPage>>) {
+  for (const step of steps) {
     if (ctx.signal.aborted) throw new Error("CANCELLED");
     if (step === "launch") {
+      webPages.clear();
       await ctx.app.launch();
       continue;
     }
     if (step === "terminate") {
+      webPages.clear();
       await ctx.app.terminate();
       continue;
     }
@@ -1181,6 +1294,34 @@ export async function executeFlow(
       case "tap":
         await ctx.ui.locator(v as Selector).click();
         break;
+      case "act": {
+        const goal = v.goal as string;
+        const inputs: NonNullable<GoalSpec["inputs"]> = {};
+        for (const [name, raw] of Object.entries((v.inputs ?? {}) as Record<string, { text?: string; valueFrom?: string; replace: boolean }>)) {
+          const text = raw.valueFrom === undefined ? raw.text : params[raw.valueFrom];
+          if (typeof text !== "string") throw new Error("Missing frozen Flow goal input");
+          inputs[name] = { text, replace: raw.replace };
+        }
+        await ctx.agent.act(goal, { inputs, ...(v.until === undefined ? {} : { until: v.until as GoalSpec["until"] }),
+          ...(v.allowVision === undefined ? {} : { allowVision: v.allowVision as boolean }),
+          ...(v.decisionSource === undefined ? {} : { decisionSource: v.decisionSource as GoalSpec["decisionSource"] }),
+          ...(v.web === undefined ? {} : { web: v.web as GoalWebScope }) });
+        break;
+      }
+      case "web": {
+        const page = await flowWebPage(v.scope as GoalWebScope, ctx, webPages);
+        const text = v.action === "fill" ? params[String(v.valueFrom)] : undefined;
+        if (v.action === "fill" && typeof text !== "string") throw new Error("Missing frozen Flow DOM input");
+        await page.mutate(`web.${v.action}` as "web.click" | "web.fill" | "web.scroll", v.selector as WebSelector, text);
+        break;
+      }
+      case "until":
+        await op("wait", v as unknown as NativeWaitRequest);
+        break;
+      case "scroll": {
+        await ctx.ui.locator(v.selector as Selector).scroll(v.direction as "up" | "down" | "left" | "right");
+        break;
+      }
       case "type": {
         const { id, selector, value, text, valueFrom, replace, ...rest } = v;
         if (Object.keys(rest).length)
@@ -1205,7 +1346,15 @@ export async function executeFlow(
             const expected = text.equalsFrom ? params[text.equalsFrom] : text.equals;
             if (expected === undefined) throw new Error("Missing Flow expected value");
             await expect.ui(String(v.id), target).toHaveText(expected);
+          } else if (typeof ui.checked === "boolean") {
+            await op("check.ui", { obligationId: String(v.id), selector: target, matcher: "checked", expected: ui.checked, timeoutMs: 10000 });
+          } else if (ui.visible === false) {
+            await op("check.ui", { obligationId: String(v.id), selector: target, matcher: "visible", expected: false, timeoutMs: 10000 });
           } else await expect.ui(String(v.id), target).toBeVisible();
+        } else if (v.web) {
+          const web = v.web as Record<string, unknown>;
+          const page = await flowWebPage(web.scope as GoalWebScope, ctx, webPages);
+          await page.assertion(web.selector as WebSelector, String(v.id), web.matcher as OperationParams<"check.web">["matcher"], web.expected, false);
         } else {
           const network = v.network as Record<string, string>;
           await ctx.net.expectHit(String(v.id), { rule: network.rule, within: network.within, sourceStrength: network.sourceStrength });

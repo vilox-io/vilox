@@ -52,8 +52,10 @@ class MaterialTests(unittest.TestCase):
         runtime = plugin / 'runtime'
         source_hash = source_hash or prepare.source_manifest()['sourceTreeSha256']
         version = json.loads((ROOT / 'desktop/package.json').read_text())['version']
-        schema = (ROOT / 'contracts/schema.json').read_bytes()
+        schema = (ROOT / 'contracts/generated/schema.json').read_bytes()
         schema_hash = hashlib.sha256(schema).hexdigest()
+        native_schema = (ROOT / 'contracts/generated/native-schema.json').read_bytes()
+        native_schema_hash = hashlib.sha256(native_schema).hexdigest()
         catalog = json.loads(schema)['x-methods']
         bootstrap_tools = sorted({'vilox_workspace_select'} | {info['mcp'] for name, info in catalog.items()
             if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
@@ -87,13 +89,13 @@ for line in sys.stdin:
             path.write_bytes(raw)
         (runtime / 'bin/vilox').chmod(0o755)
         with zipfile.ZipFile(runtime / 'native/vilox-device.apk', 'w') as archive:
-            archive.writestr('classes.dex', (native_hash + schema_hash).encode())
-            archive.writestr('assets/schema.json', schema)
+            archive.writestr('classes.dex', (native_hash + native_schema_hash).encode())
+            archive.writestr('assets/schema.json', native_schema)
         (runtime / 'native/vilox-demo.apk').write_bytes(b'controlled fixture APK, never installed')
         manifest = {'version': version, 'protocolVersion': json.loads((ROOT / 'contracts/generated/manifest.json').read_text())['protocolVersion'], 'buildId': uuid.uuid4().hex, 'development': True,
                     'sourceTreeSha256': source_hash, 'sourceAfterSha256': source_hash,
                     'sourceStable': True, 'missing': [], 'nodeVersion': 'controlled-fixture',
-                    'androidBuildProof': {'sourceHash': native_hash, 'schemaHash': schema_hash,
+                    'androidBuildProof': {'sourceHash': native_hash, 'schemaHash': native_schema_hash,
                       'sourceTreeSha256': source_hash,
                       'apkSha256': prepare.plugin_bundle.digest(runtime / 'native/vilox-device.apk'),
                       'demoSha256': prepare.plugin_bundle.digest(runtime / 'native/vilox-demo.apk')},

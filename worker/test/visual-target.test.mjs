@@ -39,6 +39,26 @@ async function fixture(handler) {
 
 const settled = params => ({ inputId: params.inputId, operation: params.operation, settlement: 'settled_ok' });
 
+test('perception calls declare their projection and text reading exposes facts without input', async () => {
+  const reading = { readingId: 'reading', observationId: 'obs', lines: [{ text: '9007199254740993', polygon: [[0,0],[10,0],[10,10],[0,10]], confidence: 0 }] };
+  const f = await fixture(call => ({ result: call.operation === 'agent.readText' ? reading : 'answer' }));
+  try {
+    await f.agent.query('Read the hierarchy', { type: 'string' });
+    await f.agent.query('Read the picture', { type: 'string' }, { projection: 'pixels', observationId: 'original-frame' });
+    const value = await f.agent.readText({ observationId: 'original-frame', bounds: [10,20,100,80] });
+    assert.deepEqual(f.calls.map(call => call.operation), ['agent.query','agent.query','agent.readText']);
+    assert.equal(f.calls[0].params.projection, 'tree');
+    assert.equal(f.calls[1].params.projection, 'pixels');
+    assert.equal(f.calls[1].params.observationId, 'original-frame');
+    assert.deepEqual(f.calls[2].params, { observationId: 'original-frame', bounds: [10,20,100,80] });
+    assert.equal(value.lines[0].text, '9007199254740993');
+    assert.equal(value.lines[0].confidence, 0);
+    assert.equal('click' in value, false); assert.equal('type' in value, false);
+    assert.equal(f.calls.some(call => call.params.inputId), false);
+    assert.equal(f.pending.size, 0);
+  } finally { await f.close(); }
+});
+
 test('visual target read is historical and deeply immutable; delayed actions send no cached coordinates', async () => {
   const f = await fixture(call => ({ result: call.operation === 'agent.locate' ? target() : settled(call.params) }));
   try {
@@ -114,12 +134,16 @@ test('cancelled and invalid visual requests never dispatch', async () => {
   } finally { await f.close(); }
 });
 
-test('Agent.act owns its input identity before inference and verifies native settlement', async () => {
-  const f = await fixture(call => ({ result: { action: 'tap', result: settled({ ...call.params, operation: 'tap' }) } }));
+test('Agent.act owns one goal identity and verifies every actual child input', async () => {
+  const f = await fixture(call => ({ result: { operationId: call.params.operationId, status: 'completed', stage: 'finished', code: '',
+    inputs: [settled({ inputId: 'actual-child', operation: 'type' })],
+    steps: [{ operationId: 'step', operation: 'type', inputRefs: ['actual-child'], evidenceRefs: [], portable: true, modelRequired: false }], evidenceRefs: [] } }));
   try {
-    await f.agent.act('open the menu', { selector: { kind: 'nth', locator: { role: 'button' }, index: 0 } });
+    const result = await f.agent.act('fill the field', { inputs: { name: { text: '', replace: true } }, until: [{ selector: { id: 'name' }, condition: 'text', expected: '' }] });
     assert.equal(f.calls.length, 1); assert.equal(f.calls[0].operation, 'agent.act');
-    assert.match(f.calls[0].params.inputId, /^[0-9a-f-]{36}$/);
-    assert.equal(f.calls[0].params.hints.selector.kind, 'nth');
+    assert.match(f.calls[0].params.operationId, /^[0-9a-f-]{36}$/);
+    assert.equal(f.calls[0].params.inputId, undefined); assert.equal(f.calls[0].params.hints, undefined);
+    assert.deepEqual(f.calls[0].params.inputs, { name: { text: '', replace: true } });
+    assert.equal(result.inputs[0].inputId, 'actual-child');
   } finally { await f.close(); }
 });

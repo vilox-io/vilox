@@ -95,12 +95,12 @@ func (m *Multi) ClosePreparationResource(ctx context.Context, r contracts.Prepar
 	}
 	return p.ClosePreparationResource(ctx, r, c)
 }
-func (m *Multi) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (m *Multi) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
 	p, e := m.p(d)
 	if e != nil {
 		return providers.RawObservation{}, e
 	}
-	return p.Observe(ctx, d)
+	return p.Observe(ctx, d, projection)
 }
 
 func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {

@@ -144,8 +144,9 @@ type MockAllocation struct {
 	Exhaustion                                 string
 }
 
-// allocateNetworkFlowState runs only inside the initial publisher job's
-// savepoint. No counter or decision is exposed until its outer FULL commit.
+// allocateNetworkFlowState runs inside the Flow selection transaction.
+// Header-only rules select at creation; body predicates select after the body
+// arrives. No counter or decision is visible before the same atomic commit.
 func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, request MockAllocation) (decision contracts.NetworkMockDecision, err error) {
 	// Read only this selected pin; a binding may contain many unrelated rules.
 	// Bound Go memory independently of the binding's entire JSON document.

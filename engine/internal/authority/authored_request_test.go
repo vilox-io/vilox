@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"errors"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestAuthoredInputIdentityQueriesBeforeObservationAndCannotChangeRequest(t *
 	if _, exists, err := a.PriorInputForRequest(ctx, "w", hold.HoldID, "", "model-once", request); exists || err != nil {
 		t.Fatal(exists, err)
 	}
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestAuthoredInputUnknownRemainsQueryableAndNeverDispatchesAgain(t *testing.
 	if err := provider.SetInputFault("model-unknown", "disconnect"); err != nil {
 		t.Fatal(err)
 	}
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}

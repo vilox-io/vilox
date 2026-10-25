@@ -187,7 +187,7 @@ func nativePreparationEndpoint(t *testing.T, r contracts.PreparationRecord, obse
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation := providers.RawObservation{SessionID: d.SessionID, AppContext: "dev.vilox.demo", CaptureSeq: "1", Tree: []contracts.UINode{}, TreeStructure: "hierarchical", Screenshot: screenshot.Bytes(), Viewport: map[string]any{"physicalSize": []int{1, 2}, "logicalSize": []int{1, 2}, "transform": []int{1, 0, 0, 1, 0, 0}, "orientation": "portrait"}, Capture: capture}
+	observation := providers.RawObservation{SessionID: d.SessionID, AppContext: "dev.vilox.demo", CaptureSeq: "1", Tree: []contracts.UINode{}, TreeStructure: "hierarchical", Screenshot: screenshot.Bytes(), Viewport: map[string]any{"physicalSize": []int{1, 2}, "logicalSize": []int{1, 2}, "transform": []int{1, 0, 0, 1, 0, 0}, "orientation": "portrait"}, Capture: capture, Projection: "combined"}
 	if err := providers.ValidateObservation(observation, d); err != nil {
 		t.Fatal("invalid native transport fixture", err)
 	}
@@ -195,7 +195,7 @@ func nativePreparationEndpoint(t *testing.T, r contracts.PreparationRecord, obse
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/v2/hello":
-			_ = json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}})
+			_ = json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}})
 		case "/v2/observe":
 			if !observationOK {
 				w.WriteHeader(http.StatusInternalServerError)

@@ -25,6 +25,7 @@ func interruptedAttempt(attempt contracts.Attempt) bool {
 // node handles and Mock state. Recovery never resumes an instruction offset.
 func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network string) bool {
 	assertionRetries, recoveries := 0, 0
+	qualificationPasses := 0
 	previous, reason := "", ""
 	for index := 0; ctx.Err() == nil; index++ {
 		current, err := o.Authority.Device(ctx, device.DeviceID)
@@ -38,6 +39,16 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 		attempt := o.runAttempt(ctx, run, definition, test, current, currentHold, network, index, previous, reason)
 		if ctx.Err() != nil || runCleanupUnresolved(attempt.Cleanup) {
 			return false
+		}
+		if run.Kind == "qualification" {
+			if attempt.Lifecycle != "completed" || attempt.Verdict.Headline != "pass" || interruptedAttempt(attempt) {
+				return false
+			}
+			qualificationPasses++
+			if qualificationPasses < 2 {
+				continue
+			}
+			return true
 		}
 		if interruptedAttempt(attempt) {
 			policy := test.Options.Recovery

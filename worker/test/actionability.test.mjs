@@ -40,7 +40,7 @@ test("compound transport awaits the Engine budget result without a second HTTP t
    assert.deepEqual(timeouts,[]);
    assert.equal(calls.length,1);
    await context.ui.observe();
-   assert.deepEqual(timeouts,[120000],"ordinary reads lost their existing transport limit");
+   assert.deepEqual(timeouts,[],"attempt reads gained a second transport deadline");
   },async request=>{
    if(request.operation==="observe")return {obsId:"explicit-read"};
    // Simulate the Engine retaining its result publication after the one-ms

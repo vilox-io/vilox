@@ -115,6 +115,22 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 		params := map[string]any{"selector": request.Selector}
 		native := request.Action
 		switch request.Action {
+		case "scroll":
+			if targets[0].Scrollable == nil || !*targets[0].Scrollable || containsString(targets[0].UnavailableFields, "scrollable") {
+				return operation.finish(ctx, "failed", errors.New("SCROLL_CONTAINER_REQUIRED"))
+			}
+			layout, err := uiselect.Layout(observation)
+			if err != nil {
+				return operation.finish(ctx, "failed", err)
+			}
+			box, visible := layout.Clip(targets[0])
+			if !visible {
+				return operation.finish(ctx, "failed", errors.New("LOCATOR_CAPTURE_GEOMETRY_REQUIRED"))
+			}
+			params, native = swipePoints(box, request.Direction), "swipe"
+			if request.DurationMs != 0 {
+				params["durationMs"] = request.DurationMs
+			}
 		case "type":
 			params["text"] = request.Text
 			replace := false
@@ -135,13 +151,13 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 			if layoutErr != nil {
 				return operation.finish(ctx, "failed", layoutErr)
 			}
-			centers := [][]float64{}
+			centers := [][]int64{}
 			for _, target := range targets {
 				box, visible := layout.Clip(target)
 				if !visible {
 					return operation.finish(ctx, "failed", errors.New("LOCATOR_CAPTURE_GEOMETRY_REQUIRED"))
 				}
-				centers = append(centers, []float64{float64(box[0]+box[2]) / 2, float64(box[1]+box[3]) / 2})
+				centers = append(centers, []int64{(box[0] + box[2]) / 2, (box[1] + box[3]) / 2})
 			}
 			params = map[string]any{"from": centers[0], "to": centers[1]}
 			duration := request.DurationMs

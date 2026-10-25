@@ -11,7 +11,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
-	"dev.vilox/engine/internal/screentext"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -56,10 +55,6 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)
-	var recognition *screentext.RecognitionError
-	if errors.As(e, &recognition) {
-		data = map[string]any{"source": "apple-vision", "operationCode": recognition.OperationCode, "nativeDomain": recognition.NativeDomain, "nativeCode": recognition.NativeCode, "cancelled": errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded)}
-	}
 	var admissionErr *appAdmissionError
 	if errors.As(e, &admissionErr) {
 		data = map[string]any{"appAdmission": "rejected_before_effect"}

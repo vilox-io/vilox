@@ -123,5 +123,9 @@ func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (an
 		}
 		matrix = caseResults(run, plan, attempts)
 	}
-	return map[string]any{"run": run, "attempts": attempts, "matrix": matrix}, nil
+	goals, err := o.runGoals(ctx, workspace, run, attempts)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"run": run, "attempts": attempts, "matrix": matrix, "goals": goals}, nil
 }

@@ -24,14 +24,14 @@ type waitingObservationProvider struct {
 	sequences     []string
 }
 
-func (p *waitingObservationProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+func (p *waitingObservationProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
 	call := int(p.reads.Add(1))
 	if p.read != nil {
 		if err := p.read(ctx, call); err != nil {
 			return providers.RawObservation{}, err
 		}
 	}
-	observation, err := p.Provider.Observe(ctx, d)
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	if err == nil {
 		if p.decorate != nil {
 			p.decorate(call, &observation)
@@ -130,7 +130,7 @@ func TestObservationWaitResamplesOnlyChangedCaptureAndPublishesNewFrame(t *testi
 			if err := json.Unmarshal(rows[0], &observation); err != nil || observation.CaptureSeq != p.sequences[0] {
 				t.Fatal("result reused a discarded frame", observation, err)
 			}
-			refs := []string{observation.TreeRef, observation.ScreenshotRef}
+			refs := nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)
 			if operation == "check.ui" {
 				refs = value.(contracts.CheckResult).EvidenceRefs
 			} else if value.(contracts.Observation).ObsID != observation.ObsID {
@@ -142,7 +142,7 @@ func TestObservationWaitResamplesOnlyChangedCaptureAndPublishesNewFrame(t *testi
 				}
 			}
 			items, err := o.Store.List(context.Background(), "evidence", "w")
-			if err != nil || len(items) != 2 || len(refs) != 2 {
+			if err != nil || len(items) != 1 || len(refs) != 1 || observation.ScreenshotRef != "" || observation.Projection != contracts.ObserveTree {
 				t.Fatal("changing reads published partial evidence", len(items), refs, err)
 			}
 		})
@@ -168,7 +168,9 @@ func TestObservationWaitDoesNotResampleHardFailures(t *testing.T) {
 						if err := contracts.DecodeJSON(observation.Capture, &capture); err != nil {
 							t.Fatal(err)
 						}
-						capture.PeerTree[0].Text = "Changed between native samples"
+						// A semantic read has no pixel bookend. Contradict the
+						// requested projection instead of indexing an absent peer.
+						capture.Method = "pixels-only-v1"
 						var err error
 						observation.Capture, err = json.Marshal(capture)
 						if err != nil {
@@ -219,7 +221,7 @@ func TestUIObservationCheckSingleReadWithoutWaitOrWithBoundCapture(t *testing.T)
 	for _, id := range []string{"current", "missing"} {
 		t.Run("bound/"+id, func(t *testing.T) {
 			o, p, attempt := waitingAttempt(t)
-			observation, err := o.attemptObservation(context.Background(), "w", attempt)
+			observation, err := o.attemptObservation(context.Background(), "w", attempt, contracts.ObserveCombined)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +330,7 @@ func TestNativeAttemptOperationRecordsActualEvidenceOnRejectedPostcondition(t *t
 		t.Fatal(err)
 	}
 	result, ok := value.(contracts.NativeOperationOutcome)
-	if !ok || result.Status != "failed" || result.Code != "CHECKED_STATE_UNAVAILABLE" || len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 2 || len(result.InputRefs) != 0 || p.inputs.Load() != 0 {
+	if !ok || result.Status != "failed" || result.Code != "CHECKED_STATE_UNAVAILABLE" || len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 1 || len(result.InputRefs) != 0 || p.inputs.Load() != 0 {
 		t.Fatal(value)
 	}
 	var stored contracts.Attempt

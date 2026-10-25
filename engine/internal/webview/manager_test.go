@@ -129,7 +129,7 @@ func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Devi
 	}
 	scope := Scope{WorkspaceID: "w", HoldID: "h", OwnerID: "owner", OwnerScope: "manual", App: "dev.vilox.demo"}
 	d := contracts.Device{DeviceID: "device", Platform: "android", HoldID: "h", Epoch: "1", SessionID: "native"}
-	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, SessionID: d.SessionID, AfterSettled: true, InputStateHash: "initial"}
+	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, SessionID: d.SessionID, AfterSettled: true, InputStateHash: "initial", Projection: "combined"}
 	for _, doc := range []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": scope.App}, Policy: map[string]any{"secretRefs": []string{}}, Evidence: map[string]any{}}}, {Kind: "hold", ID: "h", Workspace: "w", Value: contracts.Hold{HoldID: "h", DeviceID: d.DeviceID, OwnerID: "owner", State: "active"}}, {Kind: "device", ID: d.DeviceID, Value: d}} {
 		if err := db.Put(ctx, doc.Kind, doc.ID, doc.Workspace, doc.Value); err != nil {
 			t.Fatal(err)
@@ -331,5 +331,31 @@ func TestCDPOwnerVerificationRetainsPlatformError(t *testing.T) {
 	}
 	if _, err = b.Verify(context.Background()); !errors.Is(err, platformError) {
 		t.Fatal("platform read diagnosis lost", err)
+	}
+}
+
+type explicitPortAdapter struct {
+	browser Browser
+	port    int
+}
+
+func (a *explicitPortAdapter) Open(_ context.Context, _ contracts.Device, _ string, options Options, _ Resources) (Browser, error) {
+	a.port = options.DebugPort
+	return a.browser, nil
+}
+func TestExplicitDebuggerPortSelectsTransportWithoutChangingTheBoundOwner(t *testing.T) {
+	m, _, scope, device, observation, browser := managerFixture(t)
+	adapter := &explicitPortAdapter{browser: browser}
+	m.adapters[device.Platform] = adapter
+	binding, err := m.Bind(context.Background(), scope, device, observation, BindRequest{URL: "https://fixture.invalid/", DebugPort: 9222})
+	if err != nil || adapter.port != 9222 {
+		t.Fatal(binding, adapter.port, err)
+	}
+	if _, err := m.Inspect(context.Background(), scope, device, observation, InspectRequest{ContextID: binding.ContextID, Selector: Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}); err != nil {
+		t.Fatal("inspect required restating connection setup", err)
+	}
+	scope.DebugPort = 9333
+	if _, err := m.Bind(context.Background(), scope, device, observation, BindRequest{URL: binding.URL, DebugPort: 9222}); err == nil || err.Error() != "WEBVIEW_DEBUG_PORT_CONFLICT" {
+		t.Fatal("frozen App port was silently overridden", err)
 	}
 }

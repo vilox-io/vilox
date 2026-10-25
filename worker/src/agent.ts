@@ -2,11 +2,12 @@ import { op, OpError, runtime, type TestContext } from "./index.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./author-operation.js";
-import type { VisualTargetResult, NativeInput } from "./generated/protocol.js";
+import type { VisualTargetResult, NativeInput, GoalSpec, GoalResult, ObservationProjection, TextReading, AttemptAgentReadTextParams } from "./generated/protocol.js";
 import type { Selector } from "./selector.js";
 
 export type { VisualTargetResult } from "./generated/protocol.js";
 export interface VisualLocateOptions { readonly precision?: "direct" | "refine" }
+export interface AgentQueryOptions { readonly projection?: ObservationProjection; readonly observationId?: string }
 
 export class VisualTargetError extends Error {
   constructor(readonly code: string) { super(code); this.name = "VisualTargetError"; }
@@ -78,11 +79,8 @@ export class AgentWaitError extends Error {
   }
 }
 
-export interface AgentActOptions {
-  readonly selector?: Selector;
-  readonly operation?: "tap" | "type" | "swipe" | "key";
-  readonly params?: Record<string, unknown>;
-}
+export type AgentActOptions = Omit<GoalSpec, "goal">;
+export type { GoalSpec, GoalResult } from "./generated/protocol.js";
 
 export interface AgentObservation<T = Record<string, unknown>> {
   readonly observation: unknown;
@@ -97,19 +95,18 @@ export class Agent {
       throw new TypeError("AUTHOR_OPERATION_LIFECYCLE_REQUIRED");
   }
 
-  act(goal: string, options: AgentActOptions = {}): Promise<unknown> {
+  act(goal: string, options: AgentActOptions = {}): Promise<GoalResult> {
     return this.run(async () => {
       if (typeof goal !== "string" || !goal.trim()) throw new Error("AGENT_GOAL_REQUIRED");
-      const inputId = randomUUID();
-      const result = await op<{ action: string; result?: NativeInput }>("agent.act", {
-        goal, inputId,
-        hints: {
-          ...(options.operation ? { operation: options.operation } : {}),
-          ...(options.selector ? { selector: options.selector } : {}),
-          ...(options.params ? { params: options.params } : {}),
-        },
-      });
-      if (result?.action !== "finish" && result?.action !== "wait") settledInput(result?.result, inputId, result?.action);
+      const operationId = randomUUID();
+      const result = await op<GoalResult>("agent.act", { ...options, goal, operationId });
+      if (!result || result.operationId !== operationId || !["completed", "explored"].includes(result.status) ||
+          result.stage !== "finished" || result.code !== "" || !Array.isArray(result.inputs) || !Array.isArray(result.steps) || !Array.isArray(result.evidenceRefs))
+        { runtime().fenced = true; throw new OpError("GOAL_RESULT_INVALID", result); }
+      const refs = result.steps.flatMap(step => step.inputRefs);
+      if (new Set(refs).size !== refs.length || result.inputs.length !== refs.length ||
+          result.inputs.some(input => !refs.includes(input.inputId))) { runtime().fenced = true; throw new OpError("GOAL_RESULT_INVALID", result); }
+      for (const input of result.inputs) settledInput(input, input.inputId);
       return result;
     });
   }
@@ -131,10 +128,14 @@ export class Agent {
     return op("agent.check", { obligationId, expectation });
   }
 
-  async query<T = unknown>(instruction: string, schema: Record<string, unknown>): Promise<T> {
+  async query<T = unknown>(instruction: string, schema: Record<string, unknown>, options: AgentQueryOptions = {}): Promise<T> {
     if (!instruction.trim()) throw new Error("AGENT_QUERY_INSTRUCTION_REQUIRED");
     if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("AGENT_QUERY_SCHEMA_REQUIRED");
-    return op<T>("agent.query", { instruction, schema });
+    return op<T>("agent.query", { instruction, schema, projection: options.projection ?? "tree", ...(options.observationId === undefined ? {} : { observationId: options.observationId }) });
+  }
+
+  readText(options: AttemptAgentReadTextParams = {}): Promise<TextReading> {
+    return this.run(() => op<TextReading>("agent.readText", options));
   }
 
   async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: { timeoutMs?: number; intervalMs?: number } = {}): Promise<T> {
@@ -179,7 +180,7 @@ export class Agent {
   async watch<T = unknown>(
     instruction: string,
     schema: Record<string, unknown>,
-    options: { durationMs?: number; intervalMs?: number; maxFrames?: number } = {},
+    options: Pick<AgentQueryOptions, "projection"> & { durationMs?: number; intervalMs?: number; maxFrames?: number } = {},
   ): Promise<{ frames: AgentObservation[]; status: "complete" | "incomplete" }> {
     if (!instruction.trim()) throw new Error("AGENT_WATCH_INSTRUCTION_REQUIRED");
     if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("AGENT_WATCH_SCHEMA_REQUIRED");
@@ -189,6 +190,7 @@ export class Agent {
     return op("agent.watch", {
       instruction,
       schema,
+      projection: options.projection ?? "tree",
       durationMs: duration,
       intervalMs: interval,
       maxFrames,

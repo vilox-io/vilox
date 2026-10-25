@@ -46,7 +46,7 @@ export type WebCall = OperationCall;
 export type WebInput = NativeInputCall;
 export interface WebViews {
   targets(): Promise<WebTarget[]>;
-  page(options: { url: string; targetId?: string }): Promise<WebPage>;
+  page(options: { url: string; targetId?: string; debugPort?: number }): Promise<WebPage>;
 }
 
 function selector(steps: WebSelectorStep[]): WebSelector {
@@ -78,7 +78,7 @@ export function createWebViews(read: WebCall, input: WebInput, lifecycle: Author
   });
   return {
     targets: () => lifecycle.run(async () => { webActive(lifecycle); return read<WebTarget[]>("web.targets"); }),
-    page: options => bind({ url: options.url, ...(options.targetId ? { targetId: options.targetId } : {}) }),
+    page: options => bind({ url: options.url, ...(options.targetId ? { targetId: options.targetId } : {}), ...(options.debugPort === undefined ? {} : { debugPort: options.debugPort }) }),
   };
 }
 

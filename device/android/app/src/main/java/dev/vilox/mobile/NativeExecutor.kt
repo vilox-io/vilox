@@ -26,19 +26,19 @@ internal fun nativeOperationSupport(operation: String, sdk: Int): NativeOperatio
 
 /** Operation selection is separate from capture and from the owned event sequence. */
 internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val allowed: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
-    private val capture = NativeCapture(ui, session)
-    private val appCommand = AppCommand(ui, commandScript, userId)
-    init {
-        require(allowed.isNotEmpty()) { "explicit native App scope required" }
-        require(userId >= 0) { "explicit Android user required" }
-    }
-    fun observe(current: () -> Unit): JSONObject = capture.observe(current)
-    fun candidate(current: () -> Unit): JSONObject = capture.candidate(current) {
+    private val capture = NativeCapture(ui, session) {
         android.graphics.Point().also {
             @Suppress("DEPRECATION")
             (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealSize(it)
         }
     }
+    private val appCommand = AppCommand(ui, commandScript, userId)
+    init {
+        require(allowed.isNotEmpty()) { "explicit native App scope required" }
+        require(userId >= 0) { "explicit Android user required" }
+    }
+    fun observe(projection: String, current: () -> Unit): JSONObject = capture.observe(projection, current)
+    fun candidate(current: () -> Unit): JSONObject = capture.candidate(current)
     @Suppress("DEPRECATION")
     fun appContext(expectedSessionId: String, current: () -> Unit = {}): JSONObject {
         current()

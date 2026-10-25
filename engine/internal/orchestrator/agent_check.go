@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-// Semantic checks use the reviewer role and cannot become deterministic proof.
+// Image-semantic checks use the vision capability and cannot become deterministic proof.
 // Pixel comparisons remain a separate frozen-baseline check.visual operation.
 func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contracts.Workspace, a contracts.Attempt, params map[string]any) (contracts.CheckResult, error) {
 	id, expectation := getString(params, "obligationId"), getString(params, "expectation")
@@ -30,12 +30,12 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 	if assertion.State != "available" {
 		return o.recordCheckMethod(ctx, w, a, id, "visual", "model-review", "model_review", "unverified", nil, "executed assertion is not reviewable", request)
 	}
-	observation, err := o.agentObservation(ctx, workspace, a)
+	observation, err := o.agentObservation(ctx, workspace, a, contracts.ObservePixels)
 	if err != nil {
 		return contracts.CheckResult{}, err
 	}
 	refs := nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)
-	config, session, err := o.agentModelRole(ctx, workspace, a.AttemptID, "reviewer")
+	config, session, err := o.agentModelCapability(ctx, workspace, a.AttemptID, "vision")
 	if err != nil {
 		return o.recordCheckMethod(ctx, w, a, id, "visual", "model-review", "model_review", "unverified", refs, "reviewer unavailable", executedCheckRequest{"agent.check", params})
 	}

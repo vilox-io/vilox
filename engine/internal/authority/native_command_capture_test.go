@@ -15,7 +15,7 @@ func TestNativeInputProjectsCaptureReferenceIndependentOfHostTree(t *testing.T) 
 		provider := &selectorInputProvider{Provider: base}
 		a.providers[base.Platform()] = provider
 		ctx := context.Background()
-		observation, err := a.Observe(ctx, "w", hold.HoldID)
+		observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 		if err != nil {
 			t.Fatal(err)
 		}

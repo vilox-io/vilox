@@ -86,7 +86,7 @@ final class NativeExecutor {
     private let session: ExecutionSession
     init(session: ExecutionSession, config: [String: Any]) throws { self.session = session }
     func capabilities() -> [String: Any] { [:] }
-    func observe() throws -> [String: Any] {
+    func observe(projection: String) throws -> [String: Any] {
         Harness.read("observe")
         return ["tree": [], "captureSeq": "1", "sessionId": session.id]
     }

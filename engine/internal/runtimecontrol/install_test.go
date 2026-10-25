@@ -26,7 +26,7 @@ func installFixture(t *testing.T, directory, build string) {
 		}
 		files[relative] = payload.Entry{Size: int64(len(body))}
 	}
-	manifest := payload.Manifest{Version: "0.0.2", ProtocolVersion: contracts.ProtocolVersion, BuildID: build, Files: files}
+	manifest := payload.Manifest{Version: "0.1.0", ProtocolVersion: contracts.ProtocolVersion, BuildID: build, Files: files}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)

@@ -23,21 +23,25 @@ type scopedObservationProvider struct {
 	inputs    atomic.Int32
 }
 
-func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d)
+func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection)
 	if err != nil {
 		return observation, err
 	}
 	p.reads.Add(1)
-	observation.TreeStructure = p.structure
-	observation.Tree = scopedObservationTree()
+	if contracts.ObservationHasTree(projection) {
+		observation.TreeStructure = p.structure
+		observation.Tree = scopedObservationTree()
+	}
 	var capture contracts.NativeCaptureEvidence
 	if err := contracts.DecodeJSON(observation.Capture, &capture); err != nil {
 		return observation, err
 	}
 	// Materialize both fixture samples independently; neither sample borrows
 	// the other's nodes or replaces the peer with the primary result.
-	capture.PeerTree = scopedObservationTree()
+	if projection == contracts.ObserveCombined {
+		capture.PeerTree = scopedObservationTree()
+	}
 	observation.Capture, err = json.Marshal(capture)
 	return observation, err
 }
@@ -186,7 +190,7 @@ func TestSelectorOperationContractsRejectSeparateScope(t *testing.T) {
 
 func TestResolveCapturedSelectorDoesNotTreatUnknownAsEmpty(t *testing.T) {
 	visible := true
-	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &visible, Tree: []contracts.UINode{{NodeID: "actual", ID: "outside", Visible: &visible}}}
+	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &visible, Tree: []contracts.UINode{{NodeID: "actual", ID: "outside", Visible: &visible}}, Projection: "combined"}
 	if nodes, err := resolveCapturedSelector(observation, map[string]any{"id": "outside"}); err != nil || len(nodes) != 1 || nodes[0].NodeID != "actual" {
 		t.Fatal(nodes, err)
 	}

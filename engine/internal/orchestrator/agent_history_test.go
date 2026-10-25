@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/authz"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,40 +15,34 @@ func TestAgentActCarriesOnlyCompletedPublicResults(t *testing.T) {
 	o, _, attempt := liveAgentAttempt(t)
 	prompts := []string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
+		body := readGoalDecision(t, r)
+		prompts = append(prompts, string(body.Input))
+		prefix := "Finish goal"
+		if len(prompts) == 1 {
+			prefix = "tap id=\"login\""
 		}
-		prompt, _ := json.Marshal(body["messages"])
-		prompts = append(prompts, string(prompt))
-		decision := `{"action":"tap","params":{"selector":{"id":"login"}},"publicExplanation":"opened fixture","evidenceRefs":[]}`
-		if len(prompts) > 1 {
-			decision = `{"action":"finish","params":{},"publicExplanation":"finished fixture","evidenceRefs":[]}`
-		}
-		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, decision)
+		writeGoalDecision(t, w, body, prefix)
 	}))
 	defer server.Close()
-	configureAgentModel(t, o, "planner", server.URL)
+	configureAgentModel(t, o, "decide", server.URL)
 	principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
 	for index := range 2 {
-		params := map[string]any{"goal": "open fixture", "inputId": fmt.Sprintf("history-%d", index)}
+		params := map[string]any{"goal": "open fixture", "operationId": fmt.Sprintf("history-%d", index)}
 		if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err != nil {
 			t.Fatal(err)
 		}
 		if index == 0 {
-			// A repeated authored action queries its native receipt before any
-			// capture or inference, even though the page has since changed.
-			if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err != nil || len(prompts) != 1 {
-				t.Fatal("repeated model action was inferred again", err)
+			if _, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "agent.act", params); err != nil || len(prompts) != 2 {
+				t.Fatal("goal was inferred again", err)
 			}
 		}
 	}
-	if len(prompts) != 2 || strings.Contains(prompts[0], "Recent public results") || !strings.Contains(prompts[1], "operation=tap; result=settled_ok; publicExplanation=opened fixture") {
-		t.Fatal("agent did not use the completed result on its next current observation")
+	if len(prompts) != 3 || strings.Contains(prompts[0], "Recent public results") || !strings.Contains(prompts[1], "operation=tap; result=settled_ok") || !strings.Contains(prompts[2], "operation=tap; result=settled_ok") {
+		t.Fatal(prompts)
 	}
 	o.clearAgentModel(attempt.AttemptID)
 	if _, exists := o.agentActions.Load(attempt.AttemptID); exists {
-		t.Fatal("finished attempt retained its model action history")
+		t.Fatal("attempt retained goal history")
 	}
 }
 

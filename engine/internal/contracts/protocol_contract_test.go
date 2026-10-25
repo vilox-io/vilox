@@ -19,7 +19,9 @@ func TestProtocolContractsCoverAttemptAndNetworkLifecycles(t *testing.T) {
 		{"execution reset", "device.resetExecution", map[string]any{"deviceId": "device-1"}},
 		{"network CAS", "network.apply", map[string]any{"sessionIds": []any{"session-1", "session-2"}, "expectedGenerations": map[string]any{"session-1": "3", "session-2": "7"}, "revision": "review-current"}},
 		{"attempt tap", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "tap", "params": map[string]any{"inputId": "input-1", "selector": map[string]any{"nodeId": "login"}}}},
-		{"attempt agent query", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "agent.query", "params": map[string]any{"instruction": "read the badge", "schema": map[string]any{"type": "object"}}}},
+		{"attempt agent query", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "agent.query", "params": map[string]any{"instruction": "read the badge", "schema": map[string]any{"type": "object"}, "projection": "tree"}}},
+		{"attempt agent watch", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "agent.watch", "params": map[string]any{"instruction": "watch the badge", "schema": map[string]any{"type": "boolean"}, "projection": "pixels"}}},
+		{"attempt text read", "attempt.op", map[string]any{"attemptId": "attempt-1", "operation": "agent.readText", "params": map[string]any{"observationId": "obs-1", "bounds": []int{0, 0, 100, 50}}}},
 		{"attempt drag", "attempt.op", map[string]any{"attemptId": "a", "operation": "drag", "params": map[string]any{"inputId": "i", "from": []int{1, 2}, "to": []int{3, 4}}}},
 		{"attempt pinch", "attempt.op", map[string]any{"attemptId": "a", "operation": "pinch", "params": map[string]any{"inputId": "i", "center": []int{100, 100}, "scale": 1.5}}},
 		{"attempt background", "attempt.op", map[string]any{"attemptId": "a", "operation": "background", "params": map[string]any{"inputId": "i", "durationMs": 1000}}},
@@ -45,6 +47,26 @@ func TestProtocolContractsCoverAttemptAndNetworkLifecycles(t *testing.T) {
 	}
 	if err := Validate("method:network.apply", map[string]any{"sessionIds": []any{"session-1"}, "expectedGenerations": map[string]any{"session-1": "1"}, "rules": []any{}}); err == nil {
 		t.Fatal("unreviewed rules accepted by the final application contract")
+	}
+}
+
+func TestPerceptionRequestsRequireTheirDeclaredProjection(t *testing.T) {
+	for _, operation := range []string{"agent.query", "agent.watch"} {
+		params := map[string]any{"instruction": "read the current UI", "schema": map[string]any{"type": "string"}}
+		request := map[string]any{"attemptId": "attempt-1", "operation": operation, "params": params}
+		if err := Validate("method:attempt.op", request); err == nil {
+			t.Fatal("missing projection was accepted", operation)
+		}
+		for _, projection := range []string{"tree", "pixels", "combined"} {
+			params["projection"] = projection
+			if err := Validate("method:attempt.op", request); err != nil {
+				t.Fatal(operation, projection, err)
+			}
+		}
+		params["projection"] = "auto"
+		if err := Validate("method:attempt.op", request); err == nil {
+			t.Fatal("invented projection was accepted", operation)
+		}
 	}
 }
 

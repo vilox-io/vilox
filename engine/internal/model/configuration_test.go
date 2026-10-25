@@ -9,107 +9,113 @@ import (
 	"testing"
 )
 
-func storedConfiguration(workspace, role string) Config {
-	return Config{WorkspaceID: workspace, Role: role, Provider: "openai", Endpoint: "https://example.invalid/v1/chat/completions", Model: "configured-model", APIKey: "keychain:vilox/model-key",
-		Budget: Budget{MaxSteps: 17, MaxTokens: 456789, MaxWallMs: 180001, MaxOutputTokens: 2047, MaxCostMicros: 76543, InputMicrosPerMillion: 123, OutputMicrosPerMillion: 456}}
+func storedConfiguration(workspace, id string) Config {
+	return Config{WorkspaceID: workspace, ConnectionID: id, Provider: "openai", Protocol: "chat-completions", Endpoint: "https://example.invalid/v1/chat/completions", Model: "configured-model", APIKey: "fixture-api-key"}
 }
-
-func TestModelConfigurationReadPreservesAllFactsWithoutCredentialOrNetworkDependencies(t *testing.T) {
+func connectionParams(revision int64, connections []Config, bindings map[string]string) map[string]any {
+	return map[string]any{"expectedRevision": revision, "connections": connections, "bindings": bindings}
+}
+func TestModelSettingsReadIsScopedAndDoesNotCallProviders(t *testing.T) {
 	g, workspace := setupModel(t)
 	ctx := context.Background()
-	want := storedConfiguration(workspace, "planner")
-	// Go permits these int64 budgets. A reader must not truncate them to a
-	// JavaScript number; clients unable to edit them precisely must refuse saving.
-	want.Budget.MaxCostMicros = 9007199254740993
-	if err := g.Store.Put(ctx, "model_config", workspace+":planner", workspace, want); err != nil {
-		t.Fatal(err)
-	}
-	reader := &Gateway{Store: g.Store}
-	before, err := g.Store.Seq(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := reader.Configuration(ctx, workspace, "planner")
-	if err != nil || !got.Configured || got.WorkspaceID != workspace || got.Role != "planner" || got.Config == nil || !reflect.DeepEqual(*got.Config, want) {
-		t.Fatalf("configuration changed: %#v, %v", got, err)
-	}
-	if after, err := g.Store.Seq(ctx); err != nil || after != before {
-		t.Fatalf("read mutated state: %v -> %v, %v", before, after, err)
-	}
-}
-
-func TestModelConfigurationMissingIsExplicitAndRoleWorkspaceScoped(t *testing.T) {
-	g, workspace := setupModel(t)
-	ctx := context.Background()
-	reader := &Gateway{Store: g.Store}
-	missing, err := reader.Configuration(ctx, workspace, "reviewer")
-	if err != nil || missing.Configured || missing.Config != nil || missing.WorkspaceID != workspace || missing.Role != "reviewer" {
+	missing, err := g.Configuration(ctx, workspace)
+	if err != nil || missing.Revision != 0 || len(missing.Connections) != 0 || len(missing.Bindings) != 0 {
 		t.Fatal(missing, err)
 	}
-	for _, owner := range []string{workspace, "other"} {
-		if owner != workspace {
-			if err := g.Store.Put(ctx, "workspace", owner, owner, contracts.Workspace{WorkspaceID: owner}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		config := storedConfiguration(owner, "planner")
-		config.Model = owner + "-model"
-		if err := g.Store.Put(ctx, "model_config", owner+":planner", owner, config); err != nil {
-			t.Fatal(err)
-		}
-		got, err := reader.Configuration(ctx, owner, "planner")
-		if err != nil || got.Config == nil || !reflect.DeepEqual(*got.Config, config) {
-			t.Fatal(got, err)
-		}
+	want := storedConfiguration(workspace, "primary")
+	data := settingsData{WorkspaceID: workspace, Connections: []Config{want}, Bindings: map[string]string{"generate": "primary", "vision": "primary"}}
+	if err := g.Store.Put(ctx, "model_settings", workspace, workspace, data); err != nil {
+		t.Fatal(err)
 	}
-	missing, err = reader.Configuration(ctx, "other", "diagnostic")
-	if err != nil || missing.Configured || missing.Config != nil {
-		t.Fatal(missing, err)
+	before, _ := g.Store.Seq(ctx)
+	reader := &Gateway{Store: g.Store}
+	got, err := reader.Configuration(ctx, workspace)
+	if err != nil || got.Revision != 1 || !reflect.DeepEqual(got.settingsData, data) {
+		t.Fatal(got, err)
+	}
+	if after, _ := g.Store.Seq(ctx); after != before {
+		t.Fatal("configuration read mutated state")
+	}
+	config, _, err := reader.Start(ctx, workspace, VisionCapability)
+	if err != nil || !reflect.DeepEqual(config, want) {
+		t.Fatal(config, err)
+	}
+	if _, _, err = reader.Start(ctx, workspace, DecideCapability); err == nil {
+		t.Fatal("unbound decision capability became configured")
+	}
+	if err := g.Store.Put(ctx, "workspace", "other", "other", contracts.Workspace{WorkspaceID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := reader.Configuration(ctx, "other")
+	if err != nil || len(other.Connections) != 0 {
+		t.Fatal("workspace connection leaked", other, err)
 	}
 }
-
-func TestModelConfigurationRejectsInvalidOrCorruptIdentity(t *testing.T) {
-	g, workspace := setupModel(t)
+func TestModelSettingsSaveIsAtomicAndRejectsStaleOrInvalidBindings(t *testing.T) {
+	g, w := setupModel(t)
 	ctx := context.Background()
-	reader := &Gateway{Store: g.Store}
-	for _, request := range [][2]string{{"", "planner"}, {workspace, "unknown"}, {workspace, ""}} {
-		if _, err := reader.Configuration(ctx, request[0], request[1]); err == nil {
-			t.Fatalf("invalid identity accepted: %q", request)
+	connection := storedConfiguration(w, "primary")
+	first, err := g.Configure(ctx, w, connectionParams(0, []Config{connection}, map[string]string{"generate": "primary", "vision": "primary"}))
+	if err != nil || first.Revision != 1 {
+		t.Fatal(first, err)
+	}
+	changed := connection
+	changed.Model = "next"
+	if _, err = g.Configure(ctx, w, connectionParams(0, []Config{changed}, first.Bindings)); !errors.Is(err, store.ErrConflict) {
+		t.Fatal("stale write", err)
+	}
+	for _, bindings := range []map[string]string{{"decide": "primary"}, {"generate": "missing"}, {"planner": "primary"}} {
+		if _, err = g.Configure(ctx, w, connectionParams(1, []Config{changed}, bindings)); err == nil {
+			t.Fatal("invalid binding saved", bindings)
 		}
 	}
-	if _, err := reader.Configuration(ctx, "absent", "planner"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("nonexistent workspace treated as unconfigured: %v", err)
+	current, err := g.Configuration(ctx, w)
+	if err != nil || !reflect.DeepEqual(current, first) {
+		t.Fatal("rejected update partly changed settings", current, err)
 	}
-	for _, corrupt := range []Config{storedConfiguration("other", "planner"), storedConfiguration(workspace, "reviewer")} {
-		if err := g.Store.Put(ctx, "model_config", workspace+":planner", workspace, corrupt); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := reader.Configuration(ctx, workspace, "planner"); err == nil || err.Error() != "MODEL_CONFIG_IDENTITY_MISMATCH" {
-			t.Fatalf("mismatched document accepted: %v", err)
-		}
-	}
-	if err := g.Store.Put(ctx, "workspace", workspace, workspace, contracts.Workspace{WorkspaceID: "other"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reader.Configuration(ctx, workspace, "planner"); err == nil || err.Error() != "MODEL_CONFIG_WORKSPACE_MISMATCH" {
-		t.Fatalf("mismatched workspace accepted: %v", err)
+	second, err := g.Configure(ctx, w, connectionParams(1, []Config{changed}, map[string]string{"generate": "primary"}))
+	if err != nil || second.Revision != 2 || len(second.Bindings) != 1 {
+		t.Fatal(second, err)
 	}
 }
-
-func TestModelConfigurationDoesNotHideStorageOrDecodingFailure(t *testing.T) {
-	g, workspace := setupModel(t)
+func TestModelSettingsDoNotReadOldRoleRecordsOrAcceptOldRequests(t *testing.T) {
+	g, w := setupModel(t)
 	ctx := context.Background()
-	reader := &Gateway{Store: g.Store}
-	if err := g.Store.Put(ctx, "model_config", workspace+":planner", workspace, map[string]any{"workspaceId": workspace, "role": "planner", "budget": "invalid"}); err != nil {
+	if err := g.Store.Put(ctx, "model_config", w+":planner", w, storedConfiguration(w, "ignored")); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := reader.Configuration(ctx, workspace, "planner"); err == nil || result.Configured || result.Config != nil {
-		t.Fatalf("decode failure became an editable missing configuration: %#v, %v", result, err)
+	current, err := g.Configuration(ctx, w)
+	if err != nil || len(current.Connections) != 0 {
+		t.Fatal("old role document was loaded", current, err)
 	}
-	if err := g.Store.Close(); err != nil {
+	if _, err = g.Configure(ctx, w, map[string]any{"role": "planner", "provider": "openai", "endpoint": "https://example.invalid", "model": "old"}); err == nil {
+		t.Fatal("old request accepted")
+	}
+	for _, old := range []string{"planner", "reviewer", "diagnostic"} {
+		if _, _, err := g.Start(ctx, w, old); err == nil {
+			t.Fatal("old role alias accepted", old)
+		}
+	}
+}
+func TestModelSettingsRejectCorruptOwnershipAndDecodeFailures(t *testing.T) {
+	g, w := setupModel(t)
+	ctx := context.Background()
+	for _, data := range []any{
+		settingsData{WorkspaceID: "other", Connections: []Config{}, Bindings: map[string]string{}},
+		settingsData{WorkspaceID: w, Connections: []Config{storedConfiguration("other", "primary")}, Bindings: map[string]string{}},
+		map[string]any{"workspaceId": w, "connections": "broken", "bindings": map[string]string{}},
+	} {
+		if err := g.Store.Put(ctx, "model_settings", w, w, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.Configuration(ctx, w); err == nil {
+			t.Fatal("corrupt settings hidden")
+		}
+	}
+	if _, err := g.Configuration(ctx, ""); err == nil {
+		t.Fatal("empty workspace accepted")
+	}
+	if _, err := g.Configuration(ctx, "absent"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
-	}
-	if result, err := reader.Configuration(ctx, workspace, "planner"); err == nil || errors.Is(err, store.ErrNotFound) || result.Configured || result.Config != nil {
-		t.Fatalf("store failure became missing configuration: %#v, %v", result, err)
 	}
 }

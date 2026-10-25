@@ -147,7 +147,7 @@ export function CaseEditor({
   const [matrix, setMatrix] = useState<
     Array<{ testId: string; title: string; row?: Record<string, string> }>
   >([]);
-  const [review, setReview] = useState<{ action: "trial" | "freeze"; draft: Draft; visit: number; edit: number; collectionId?: string }>();
+  const [review, setReview] = useState<{ action: "trial" | "freeze" | "qualify"; draft: Draft; visit: number; edit: number; collectionId?: string }>();
   const [mockSource, setMockSource] = useState("{}");
   const [inputsSource, setInputsSource] = useState("{}");
   const [explanation, setExplanation] = useState("");
@@ -252,7 +252,7 @@ export function CaseEditor({
       setSaving(false);
     }
   }
-  async function reviewCurrent(action: "trial" | "freeze") {
+  async function reviewCurrent(action: "trial" | "freeze" | "qualify") {
     const result = await saveCurrent();
     if (!result.current) throw new Error("该版本已保存，但编辑器已有后续修改或已切换用例；请重新保存并审阅。");
     setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current,
@@ -477,6 +477,9 @@ export function CaseEditor({
           >
             在设备上试跑草稿
           </button>
+          <button disabled={!online || saving || dirty || !flowReady || !id} onClick={() => void perform(() => reviewCurrent("qualify"))}>
+            验证无需模型复跑
+          </button>
           <button
             disabled={!online || saving || !flowReady}
             onClick={() =>
@@ -519,9 +522,9 @@ export function CaseEditor({
         </div>
       </section>
       {review && (
-        <Modal title={review.action === "trial" ? "审阅并试跑已保存版本" : "审阅并冻结已保存版本"} close={() => setReview(undefined)}>
+        <Modal title={review.action === "trial" ? "审阅并试跑已保存版本" : review.action === "qualify" ? "审阅无需模型复跑验证" : "审阅并冻结已保存版本"} close={() => setReview(undefined)}>
           <CaseIterationDiff draft={review.draft} />
-          <p>本次只{review.action === "trial" ? "试跑" : "冻结"} <code>{review.draft.caseId}</code> · r{review.draft.revision}。修改编辑内容后须重新保存、审阅。</p>
+          <p>本次只{review.action === "trial" ? "试跑" : review.action === "qualify" ? "验证无需模型复跑" : "冻结"} <code>{review.draft.caseId}</code> · r{review.draft.revision}。修改编辑内容后须重新保存、审阅。</p>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -540,7 +543,7 @@ export function CaseEditor({
                     if (visit === editorVisit.current) setReview(undefined);
                     return;
                   }
-                  const run = await call<Run>("case.tryDraft", workspace, { ...params, deviceIds: form.getAll("devices") });
+                  const run = await call<Run>(selected.action === "qualify" ? "case.qualify" : "case.tryDraft", workspace, { ...params, deviceIds: form.getAll("devices") });
                   if (visit === editorVisit.current) {
                     setReview(undefined);
                     openRun(run);
@@ -551,12 +554,12 @@ export function CaseEditor({
               }, selected.action === "trial" ? "已提交该版本的草稿试验。" : "已冻结该版本；历史结果不会改变。");
             }}
           >
-            {review.action === "trial" && <DeviceChoices devices={devices} />}
+            {review.action !== "freeze" && <DeviceChoices devices={devices} />}
             <p className="muted">
-              {review.action === "trial" ? "仍走同一输入准入、日志、网络冲突和证据管线。" : "冻结不会自动执行，也不代表设备验证通过。"}
+              {review.action === "trial" ? "仍走同一输入准入、网络冲突和证据管线。" : review.action === "qualify" ? "每台设备执行两次完整新尝试，禁止模型调用；不自动修复或接受基线。源码依赖不透明或缺少前后置条件的用例不能授予资格。" : "冻结不会自动执行，也不代表设备验证通过。"}
             </p>
             <button className="primary" disabled={!online || submittingReview}>
-              {review.action === "trial" ? `试跑 r${review.draft.revision}（所选设备）` : `冻结 r${review.draft.revision}`}
+              {review.action === "trial" ? `试跑 r${review.draft.revision}（所选设备）` : review.action === "qualify" ? `验证 r${review.draft.revision}（所选设备）` : `冻结 r${review.draft.revision}`}
             </button>
           </form>
         </Modal>
@@ -585,7 +588,7 @@ export function CaseEditor({
               <textarea name="goal" required />
             </label>
             <button disabled={!online}>生成待复核草稿</button>
-            <p className="muted">有给定 Mock、操作路径或源码依据时，使用下方智能验证提交完整上下文。</p>
+            <p className="muted">有给定 Mock、操作路径或明确需求/协议依据时，使用下方智能验证提交完整上下文。</p>
           </form>
         </details>
         <Verification workspace={workspace} workspaceRoot={workspaceRoot} devices={devices} online={online} asOf={asOf}

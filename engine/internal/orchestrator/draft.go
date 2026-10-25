@@ -25,7 +25,7 @@ type collectionDraft struct {
 	Expected                               map[string]any
 	UserPath, ContextDigest                string
 	ContextRefs                            []ContextDocument
-	SourceRefs, KnowledgeRoots             []string
+	DocumentRefs                           []string
 	BaseCase                               *contracts.CaseDraftBase     `json:"baseCase,omitempty"`
 	Iteration                              map[string]any               `json:"iteration,omitempty"`
 	ExplorationOrigin                      *contracts.ExplorationOrigin `json:"explorationOrigin,omitempty"`
@@ -34,7 +34,7 @@ type collectionDraft struct {
 // Only planner-produced drafts carry a context snapshot. Validate its original
 // digest without rereading current sources, which may have changed since plan.
 func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
-	if draft.SourceRefs == nil || draft.KnowledgeRoots == nil {
+	if draft.DocumentRefs == nil {
 		return nil, errors.New("CASE_CONTEXT_DECLARATIONS_REQUIRED")
 	}
 	config := map[string]any{}
@@ -61,7 +61,7 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	if err != nil || workersup.Hash(raw) != draft.ContextDigest {
 		return nil, errors.New("DRAFT_CONTEXT_DIGEST_MISMATCH")
 	}
-	config["planningContext"] = map[string]any{"contextDigest": draft.ContextDigest, "contextRefs": draft.ContextRefs, "expected": draft.Expected, "userPath": draft.UserPath, "baseCase": draft.BaseCase, "sourceRefs": draft.SourceRefs, "knowledgeRoots": draft.KnowledgeRoots}
+	config["planningContext"] = map[string]any{"contextDigest": draft.ContextDigest, "contextRefs": draft.ContextRefs, "expected": draft.Expected, "userPath": draft.UserPath, "baseCase": draft.BaseCase, "documentRefs": draft.DocumentRefs}
 	return config, nil
 }
 
@@ -132,13 +132,13 @@ func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, ca
 		guard: store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil
 }
 func (o *Orchestrator) PlanDraft(ctx context.Context, workspace, goal string, gateway *model.Gateway) (any, error) {
-	return o.PlanDraftWithContext(ctx, workspace, goal, nil, nil, "", nil, nil, nil, nil, gateway)
+	return o.PlanDraftWithContext(ctx, workspace, goal, nil, nil, "", nil, nil, gateway)
 }
 
 // PlanDraftWithContext is the only model planning path. It receives the
-// supplied Mock, user path and explicit source/knowledge snapshot instead of
+// supplied Mock, user path and explicit requirement document snapshot instead of
 // asking the model to guess project context from cwd or hidden files.
-func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal string, expected map[string]any, mock map[string]any, userPath string, sourceRefs []string, knowledgeRoots []string, budget map[string]any, base *contracts.CaseDraftBase, gateway *model.Gateway) (any, error) {
+func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal string, expected map[string]any, mock map[string]any, userPath string, documentRefs []string, base *contracts.CaseDraftBase, gateway *model.Gateway) (any, error) {
 	if goal == "" || len(goal) > 8000 {
 		return nil, errors.New("CASE_GOAL_REQUIRED")
 	}
@@ -165,11 +165,8 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 		if _, err := draftCollectionConfig(previous); err != nil {
 			return nil, err
 		}
-		if sourceRefs == nil {
-			sourceRefs = append([]string{}, previous.SourceRefs...)
-		}
-		if knowledgeRoots == nil {
-			knowledgeRoots = append([]string{}, previous.KnowledgeRoots...)
+		if documentRefs == nil {
+			documentRefs = append([]string{}, previous.DocumentRefs...)
 		}
 		caseID, revision = base.CaseID, &actual
 		mergedExpected := map[string]any{}
@@ -195,24 +192,20 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 			return nil, err
 		}
 	}
-	config, session, e := gateway.Start(ctx, workspace, "planner")
+	config, session, e := gateway.Start(ctx, workspace, "generate")
 	if e != nil {
 		return nil, e
 	}
-	if e = restrictBudget(&config.Budget, budget); e != nil {
-		return nil, e
-	}
-	session.Budget = config.Budget
-	bundle, e := o.LoadContext(ctx, workspace, sourceRefs, knowledgeRoots)
+	bundle, e := o.LoadContext(ctx, workspace, documentRefs)
 	if e != nil {
 		return nil, e
 	}
-	contextPayload, e := json.Marshal(map[string]any{"userPath": userPath, "expected": expected, "mock": mock, "suppliedMock": suppliedMock, "baseDraft": baseline, "knowledge": bundle})
+	contextPayload, e := json.Marshal(map[string]any{"userPath": userPath, "expected": expected, "mock": mock, "suppliedMock": suppliedMock, "baseDraft": baseline, "documents": bundle})
 	if e != nil {
 		return nil, errors.New("CASE_PLAN_CONTEXT_INVALID")
 	}
-	prompt := "根据目标和显式上下文生成可审阅 Flow 草稿；Mock 规则和步骤都是待验证提案，不执行、不冻结、不产生通过结论。Flow 使用 case/requires/inputs/network/steps，步骤仅 launch/terminate/tap/type/wait/check。网络检查使用 check: {id: <network obligation>, network: {rule: <mock rule id>, within: \"10s\"}}，network.scope 必须引用 mockScopes 中存在的 scope，rule 必须属于该 scope，并在 requires 中声明 network 检查。本次 suppliedMock 是明确给定的规则，必须原样保留。新建时已有 Mock 不得替换、增删。续写时 baseDraft 是指定历史 revision 的完整底稿（其中源码上下文是当时事实，不是本次重新读取的文件）；默认保留其 inputs 声明、requires 义务及全部检查条件和触发位置，按新需求生成同一用例的完整 Flow，不只输出新增片段。明确的新需求可以提议修改或删除既有判据，系统会保存可审阅差异并停止自动执行；自由文本 expected 只是需求上下文，不证明新判据正确，也不授权静默改变旧检查。续写可提议修改或增加原 Mock 规则，未提及的旧 scope/规则由系统保留，不能静默删除；suppliedMock 同名规则不得改写。本次 knowledge 是重新读取的显式源码/知识依据。没有已有 Mock 时，可以基于目标、expected、userPath 和显式 sourceRefs/.knowledge 文档中的接口依据，在同一次输出的可选 mockScopes 中提议规范 NetworkRule；缺乏接口依据则生成 UI-only 草稿，不能捏造接口已真实存在或流量已捕获。不要把当前观察值自动当成业务预期。实际 Mock 命中和业务结果必须后续运行验证，不能直接应用到手工网络会话。\n目标：" + goal + "\n上下文：" + string(contextPayload)
-	value, e := gateway.Decide(ctx, workspace, workspace, config, session, "PlannedCase", nil, prompt)
+	prompt := "根据目标和显式上下文生成可审阅 Flow 草稿；Mock 规则和步骤都是待验证提案，不执行、不冻结、不产生通过结论。Flow 使用 case/requires/inputs/network/steps，步骤仅 launch/terminate/tap/type/wait/check。网络检查使用 check: {id: <network obligation>, network: {rule: <mock rule id>, within: \"10s\"}}，network.scope 必须引用 mockScopes 中存在的 scope，rule 必须属于该 scope，并在 requires 中声明 network 检查。本次 suppliedMock 是明确给定的规则，必须原样保留。新建时已有 Mock 不得替换、增删。续写时 baseDraft 是指定历史 revision 的完整底稿（其中需求上下文是当时事实，不是本次重新读取的文件）；默认保留其 inputs 声明、requires 义务及全部检查条件和触发位置，按新需求生成同一用例的完整 Flow，不只输出新增片段。明确的新需求可以提议修改或删除既有判据，系统会保存可审阅差异并停止自动执行；自由文本 expected 只是需求上下文，不证明新判据正确，也不授权静默改变旧检查。续写可提议修改或增加原 Mock 规则，未提及的旧 scope/规则由系统保留，不能静默删除；suppliedMock 同名规则不得改写。本次 documents 是显式提供的需求与测试说明。Test 不读取被测 App 源码或研发知识库。没有已有 Mock 时，可以基于目标、expected、userPath 和显式 documentRefs 需求/协议说明中的接口依据，在同一次输出的可选 mockScopes 中提议规范 NetworkRule；缺乏接口依据则生成 UI-only 草稿，不能捏造接口已真实存在或流量已捕获。不要把当前观察值自动当成业务预期。实际 Mock 命中和业务结果必须后续运行验证，不能直接应用到手工网络会话。\n目标：" + goal + "\n上下文：" + string(contextPayload)
+	value, e := gateway.Generate(ctx, workspace, workspace, config, session, "PlannedCase", nil, prompt)
 	if e != nil {
 		return nil, e
 	}
@@ -256,7 +249,7 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if expected == nil {
 		expected = map[string]any{}
 	}
-	metadata := map[string]any{"publicExplanation": value["publicExplanation"], "expected": expected, "userPath": userPath, "contextDigest": bundle.Digest, "contextRefs": bundle.Documents, "sourceRefs": append([]string{}, sourceRefs...), "knowledgeRoots": append([]string{}, knowledgeRoots...)}
+	metadata := map[string]any{"publicExplanation": value["publicExplanation"], "expected": expected, "userPath": userPath, "contextDigest": bundle.Digest, "contextRefs": bundle.Documents, "documentRefs": append([]string{}, documentRefs...)}
 	if base != nil {
 		metadata["baseCase"] = *base
 	}

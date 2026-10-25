@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { call } from "../bridge";
-import type { Attempt, Device, Run, Verdict } from "../generated/protocol";
+import type { Attempt, Device, Run, Verdict, GoalView } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge, names } from "../components/ui";
+import { GoalTrace } from "./GoalTrace";
 import { deviceLabel } from "../device-state";
 
 interface Details {
   run: Run;
   attempts: Attempt[];
+  goals: GoalView[];
   matrix: Array<{
     testId: string;
     title: string;
@@ -20,6 +22,7 @@ interface Details {
 
 export function LiveRun({
   run,
+  activityRevision,
   devices,
   workspace,
   online,
@@ -27,6 +30,7 @@ export function LiveRun({
   openReport,
 }: {
   run: Run;
+  activityRevision?: string;
   devices: Device[];
   workspace: string;
   online: boolean;
@@ -55,7 +59,7 @@ export function LiveRun({
     return () => {
       active = false;
     };
-  }, [run, workspace, online]);
+  }, [run, activityRevision, workspace, online]);
   const current = details?.run ?? run;
   return (
     <section className="panel run-live">
@@ -114,6 +118,7 @@ export function LiveRun({
               打开已封存报告
             </button>
           </div>
+          {details?.goals && <GoalTrace goals={details.goals} devices={devices} />}
           {details && (
             <div className="table-scroll">
               <table>
@@ -192,7 +197,7 @@ export function LiveRun({
                   未确认输入{" "}
                   {
                     attempt.inputs.filter((input) =>
-                      input.settlement.startsWith("unknown"),
+                      input.settlement === "interrupted" || input.settlement === "running",
                     ).length
                   }
                 </span>

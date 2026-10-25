@@ -27,7 +27,7 @@ func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
 	if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, false, errors.New("MODEL_ENDPOINT_INVALID")
 	}
-	if c.Provider != "local" && c.Provider != "openai" && c.Provider != "anthropic" {
+	if c.Provider != "local" && c.Provider != "openai" && c.Provider != "anthropic" && c.Provider != "typesafe" && c.Provider != "rapidocr" {
 		return nil, false, errors.New("MODEL_PROVIDER_INVALID")
 	}
 	local := c.Provider == "local" || localOnly
@@ -65,7 +65,7 @@ func resolveLoopback(ctx context.Context, resolver ipResolver, host string) ([]n
 	return addresses, nil
 }
 
-func (g *Gateway) httpClient(c Config, localOnly bool) (*http.Client, error) {
+func (g *Gateway) newHTTPClient(c Config, localOnly bool) (*http.Client, error) {
 	u, local, err := validateEndpoint(c, localOnly)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,9 @@ func (g *Gateway) httpClient(c Config, localOnly bool) (*http.Client, error) {
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
-	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: g.tlsRoots}}
+	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: g.tlsRoots},
+		MaxIdleConns: 16, MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second, ForceAttemptHTTP2: true}
 	if local {
 		expected := u.Hostname()
 		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -103,5 +105,5 @@ func (g *Gateway) httpClient(c Config, localOnly bool) (*http.Client, error) {
 			return nil, last
 		}
 	}
-	return &http.Client{Transport: transport, Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }

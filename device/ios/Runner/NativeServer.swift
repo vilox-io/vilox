@@ -286,7 +286,7 @@ final class NativeServer {
       case "/v2/execute":
         try execute(connection, request: request)
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
-        try validator.validate("NativeSessionRequest", request.params)
+        try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : "NativeSessionRequest", request.params)
         let current = try currentRuntime(required(request.params, "sessionId"))
         let task = try current.session.beginRead(sessionId: required(request.params, "sessionId"))
         observe(connection, request: request, requestStreamComplete: requestStreamComplete,
@@ -414,7 +414,7 @@ final class NativeServer {
           try self.validator.validate("NativeCandidate", value)
           return value
         }
-        return try current.executor.observe()
+        return try current.executor.observe(projection: required(request.params, "projection"))
       }
       guard read.beginResponse() else { return }
       self.sendObservation(connection, response: response, completion: read.finish)

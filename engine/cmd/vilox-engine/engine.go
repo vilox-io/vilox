@@ -122,6 +122,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return err
 	}
 	gateway := model.New(db, ev)
+	defer gateway.Close()
 	orch.SetModel(gateway)
 	studio, e := openStudio(c)
 	if e != nil {

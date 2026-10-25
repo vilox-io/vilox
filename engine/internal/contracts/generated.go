@@ -4,7 +4,9 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9780278d893d955726adec96b97f8faec3246e2d73b98218f3a93443e7fd5137"
+const SchemaHash = "fbe49d04c860256b89e2f658221edacb36b2c7f7a58bd8bda5b9e7a4de34a07e"
+const NativeSchemaHash = "9cf96e2393aeb9e5bc8b9bef0abd37570f7dd599fa2ad6686f099cf6a6b2dc38"
+const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -36,145 +38,76 @@ const SelectorTextBytes = 16384
 const SelectorEvaluationNodes = 1000000
 const SelectorEvaluationTextBytes = 67108864
 
-type Readiness struct {
-	Status      string `json:"status"`
-	Basis       string `json:"basis"`
-	CheckedAt   string `json:"checkedAt,omitempty,omitzero"`
-	EvidenceRef string `json:"evidenceRef,omitempty,omitzero"`
+type APIError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty,omitzero"`
 }
-type Capability struct {
-	Operation       string   `json:"operation"`
-	Status          string   `json:"status"`
-	Basis           string   `json:"basis"`
-	ProbedAt        string   `json:"probedAt,omitempty,omitzero"`
-	ProtocolVersion string   `json:"protocolVersion,omitempty,omitzero"`
-	CertaintyMode   string   `json:"certaintyMode"`
-	SupportedKeys   []string `json:"supportedKeys,omitempty,omitzero"`
+type APIRequest struct {
+	Method      string         `json:"method"`
+	WorkspaceID string         `json:"workspaceId,omitempty,omitzero"`
+	RequestID   string         `json:"requestId,omitempty,omitzero"`
+	Params      map[string]any `json:"params"`
 }
-type Device struct {
-	DeviceID             string                `json:"deviceId"`
-	PlatformIdentityRef  string                `json:"platformIdentityRef"`
-	Platform             string                `json:"platform"`
-	Model                string                `json:"model,omitempty,omitzero"`
-	OSVersion            string                `json:"osVersion,omitempty,omitzero"`
-	Alias                string                `json:"alias,omitempty,omitzero"`
-	BootIdentity         string                `json:"bootIdentity,omitempty,omitzero"`
-	Epoch                string                `json:"epoch"`
-	Fenced               bool                  `json:"fenced"`
-	HoldID               string                `json:"holdId,omitempty,omitzero"`
-	ConnectionGeneration string                `json:"connectionGeneration,omitempty,omitzero"`
-	Readiness            map[string]Readiness  `json:"readiness"`
-	Capabilities         map[string]Capability `json:"capabilities"`
-	ActiveInputID        string                `json:"activeInputId,omitempty,omitzero"`
-	DebugTarget          string                `json:"debugTarget,omitempty,omitzero"`
-	PreparationID        string                `json:"preparationId,omitempty,omitzero"`
-	Presence             DevicePresence        `json:"presence,omitempty,omitzero"`
-	Control              DeviceControl         `json:"control,omitempty,omitzero"`
-	Kind                 string                `json:"kind"`
-	Architectures        []string              `json:"architectures,omitempty,omitzero"`
-	NativeSequence       int64                 `json:"nativeSequence,omitempty,omitzero"`
-	SessionID            string                `json:"sessionId,omitempty,omitzero"`
+type APIResponse struct {
+	Result any      `json:"result,omitempty,omitzero"`
+	Error  APIError `json:"error,omitempty,omitzero"`
+	AsOf   string   `json:"asOf,omitempty,omitzero"`
 }
-type Workspace struct {
-	WorkspaceID    string              `json:"workspaceId"`
-	Name           string              `json:"name"`
-	Root           string              `json:"root"`
-	Apps           map[string]string   `json:"apps"`
-	AllowedApps    map[string][]string `json:"allowedApps,omitempty,omitzero"`
-	BackendOrigins []string            `json:"backendOrigins,omitempty,omitzero"`
-	Devices        map[string]string   `json:"devices,omitempty,omitzero"`
-	Policy         map[string]any      `json:"policy"`
-	CreatedAt      string              `json:"createdAt"`
-	Evidence       map[string]any      `json:"evidence"`
+type AgentFrame struct {
+	Observation       Observation `json:"observation"`
+	Value             any         `json:"value"`
+	PublicExplanation string      `json:"publicExplanation"`
+	EvidenceRefs      []string    `json:"evidenceRefs"`
 }
-type Hold struct {
-	HoldID       string `json:"holdId"`
-	DeviceID     string `json:"deviceId"`
-	WorkspaceID  string `json:"workspaceId"`
-	OwnerID      string `json:"ownerId"`
-	OwnerKind    string `json:"ownerKind"`
-	Epoch        string `json:"epoch"`
-	State        string `json:"state"`
-	RenewedAt    string `json:"renewedAt,omitempty,omitzero"`
-	ExpiresAt    string `json:"expiresAt,omitempty,omitzero"`
-	ReleaseProof string `json:"releaseProof,omitempty,omitzero"`
-	PrincipalID  string `json:"principalId,omitempty,omitzero"`
-	SessionID    string `json:"sessionId,omitempty,omitzero"`
+type AgentQuery struct {
+	Value             any      `json:"value"`
+	PublicExplanation string   `json:"publicExplanation"`
+	EvidenceRefs      []string `json:"evidenceRefs"`
 }
-type NativeInput struct {
-	InputID             string               `json:"inputId"`
-	OwnerID             string               `json:"ownerId"`
-	DeviceID            string               `json:"deviceId"`
-	AttemptID           string               `json:"attemptId,omitempty,omitzero"`
-	Epoch               string               `json:"epoch"`
-	PayloadHash         string               `json:"payloadHash"`
-	Operation           string               `json:"operation"`
-	Payload             any                  `json:"payload,omitempty,omitzero"`
-	StudioState         string               `json:"studioState"`
-	Settlement          string               `json:"settlement"`
-	Partial             bool                 `json:"partial,omitempty,omitzero"`
-	CreatedAt           string               `json:"createdAt"`
-	Receipt             Receipt              `json:"receipt,omitempty,omitzero"`
-	CertaintyMode       string               `json:"certaintyMode,omitempty,omitzero"`
-	ReleaseProofRef     string               `json:"releaseProofRef,omitempty,omitzero"`
-	AuthoredRequestHash string               `json:"authoredRequestHash,omitempty,omitzero"`
-	Sequence            string               `json:"sequence,omitempty,omitzero"`
-	SessionID           string               `json:"sessionId"`
-	HoldID              string               `json:"holdId,omitempty,omitzero"`
-	Execution           NativeExecutionReply `json:"execution,omitempty,omitzero"`
-	FinishedAt          string               `json:"finishedAt,omitempty,omitzero"`
-	ErrorCode           string               `json:"errorCode,omitempty,omitzero"`
+type AgentWatchResult struct {
+	Frames []AgentFrame `json:"frames"`
+	Status string       `json:"status"`
 }
-type Receipt struct {
-	InputID       string `json:"inputId"`
-	PayloadHash   string `json:"payloadHash"`
-	Epoch         string `json:"epoch"`
-	Seq           string `json:"seq,omitempty,omitzero"`
-	Outcome       string `json:"outcome"`
-	Source        string `json:"source"`
-	TerminalBasis string `json:"terminalBasis,omitempty,omitzero"`
-	Partial       bool   `json:"partial,omitempty,omitzero"`
-	ActiveContact bool   `json:"activeContact,omitempty,omitzero"`
-	At            string `json:"at"`
-	SessionID     string `json:"sessionId,omitempty,omitzero"`
+type AppInventory struct {
+	DeviceID   string         `json:"deviceId"`
+	Apps       []InstalledApp `json:"apps"`
+	Scope      string         `json:"scope"`
+	Complete   bool           `json:"complete"`
+	Source     string         `json:"source"`
+	ObservedAt string         `json:"observedAt"`
 }
-type ResourceClosure struct {
-	ResourceID         string         `json:"resourceId"`
-	Kind               string         `json:"kind"`
-	OwnerScope         string         `json:"ownerScope"`
-	OwnerID            string         `json:"ownerId"`
-	Critical           bool           `json:"critical"`
-	RequiredForVerdict bool           `json:"requiredForVerdict"`
-	Status             string         `json:"status"`
-	ProofRef           string         `json:"proofRef,omitempty,omitzero"`
-	Reason             string         `json:"reason,omitempty,omitzero"`
-	DeviceID           string         `json:"deviceId,omitempty,omitzero"`
-	Metadata           map[string]any `json:"metadata,omitempty,omitzero"`
+type AppOperation struct {
+	OperationID    string `json:"operationId"`
+	DeviceID       string `json:"deviceId"`
+	WorkspaceID    string `json:"workspaceId"`
+	PrincipalID    string `json:"principalId"`
+	Action         string `json:"action"`
+	AppID          string `json:"appId,omitempty,omitzero"`
+	ArtifactHash   string `json:"artifactHash,omitempty,omitzero"`
+	State          string `json:"state"`
+	HoldID         string `json:"holdId"`
+	EngineInstance string `json:"engineInstance"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+	Proof          string `json:"proof,omitempty,omitzero"`
+	ErrorCode      string `json:"errorCode,omitempty,omitzero"`
+	RequestHash    string `json:"requestHash"`
+	SourceID       string `json:"sourceId,omitempty,omitzero"`
+	Deadline       string `json:"deadline,omitempty,omitzero"`
+	ReceiptID      string `json:"receiptId,omitempty,omitzero"`
+	Resolution     string `json:"resolution,omitempty,omitzero"`
 }
-type CheckResult struct {
-	ObligationID      string                  `json:"obligationId"`
-	Required          bool                    `json:"required"`
-	Source            string                  `json:"source"`
-	Method            string                  `json:"method"`
-	SourceStrength    string                  `json:"sourceStrength,omitempty,omitzero"`
-	EvidenceRefs      []string                `json:"evidenceRefs,omitempty,omitzero"`
-	Status            string                  `json:"status"`
-	NotRunReason      string                  `json:"notRunReason,omitempty,omitzero"`
-	AfterUnknownInput bool                    `json:"afterUnknownInput"`
-	Message           string                  `json:"message,omitempty,omitzero"`
-	Assertion         *ExecutedCheckAssertion `json:"assertion,omitempty,omitzero"`
-}
-type Obligation struct {
-	ObligationID   string `json:"obligationId"`
-	Required       bool   `json:"required"`
-	Source         string `json:"source"`
-	SourceStrength string `json:"sourceStrength,omitempty,omitzero"`
-}
-type Verdict struct {
-	Headline string   `json:"headline"`
-	ExitCode int64    `json:"exitCode"`
-	Reasons  []string `json:"reasons"`
-	Flags    []string `json:"flags"`
+type AppRecoveryPlan struct {
+	PlanID            string `json:"planId"`
+	OperationID       string `json:"operationId"`
+	DeviceID          string `json:"deviceId"`
+	WorkspaceID       string `json:"workspaceId"`
+	CreatedAt         string `json:"createdAt"`
+	OperationRevision int64  `json:"operationRevision"`
+	Status            string `json:"status"`
+	SourceID          string `json:"sourceId,omitempty,omitzero"`
+	Reason            string `json:"reason,omitempty,omitzero"`
 }
 type Attempt struct {
 	AttemptID         string              `json:"attemptId"`
@@ -205,83 +138,457 @@ type Attempt struct {
 	RetryReason       string              `json:"retryReason,omitempty,omitzero"`
 	BaselineInputID   string              `json:"baselineInputId,omitempty,omitzero"`
 }
-type Run struct {
-	RunID              string            `json:"runId"`
-	WorkspaceID        string            `json:"workspaceId"`
-	DefinitionHash     string            `json:"definitionHash"`
-	DeviceIDs          []string          `json:"deviceIds"`
-	Kind               string            `json:"kind"`
-	Lifecycle          string            `json:"lifecycle"`
-	AttemptIDs         []string          `json:"attemptIds"`
-	Verdict            Verdict           `json:"verdict,omitempty,omitzero"`
-	Cleanup            []ResourceClosure `json:"cleanup,omitempty,omitzero"`
-	CreatedAt          string            `json:"createdAt"`
-	SealedAt           string            `json:"sealedAt,omitempty,omitzero"`
-	CancelRequested    bool              `json:"cancelRequested,omitempty,omitzero"`
-	AllowFlaky         bool              `json:"allowFlaky,omitempty,omitzero"`
-	CancelledDeviceIDs []string          `json:"cancelledDeviceIds,omitempty,omitzero"`
-	NetworkSessions    map[string]string `json:"networkSessions,omitempty,omitzero"`
+type AttemptAgentAct struct {
+	AttemptID string                `json:"attemptId"`
+	Operation any                   `json:"operation"`
+	Params    AttemptAgentActParams `json:"params"`
 }
-type NativeCaptureSource struct {
-	SessionID string `json:"sessionId"`
+type AttemptAgentActParams = GoalRequest
+type AttemptAgentCheck struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptAgentCheckParams `json:"params"`
 }
-type NativeCaptureEvidence struct {
-	Method   string              `json:"method"`
-	Source   NativeCaptureSource `json:"source"`
-	PeerTree []UINode            `json:"peerTree,omitempty,omitzero"`
+type AttemptAgentCheckParams struct {
+	ObligationID string `json:"obligationId"`
+	Expectation  string `json:"expectation"`
 }
-type ObservationOrigin struct {
-	HoldID         string `json:"holdId"`
-	ConnectionHash string `json:"connectionHash"`
+type AttemptAgentLocate struct {
+	AttemptID string                   `json:"attemptId"`
+	Operation any                      `json:"operation"`
+	Params    AttemptAgentLocateParams `json:"params"`
 }
-type Observation struct {
-	Origin               ObservationOrigin `json:"origin"`
-	ObsID                string            `json:"obsId"`
-	CaptureSeq           string            `json:"captureSeq"`
-	DeviceID             string            `json:"deviceId"`
-	Epoch                string            `json:"epoch"`
-	AppContext           string            `json:"appContext"`
-	Viewport             map[string]any    `json:"viewport"`
-	StudioStart          string            `json:"studioStart"`
-	StudioEnd            string            `json:"studioEnd"`
-	StudioMonotonicStart string            `json:"studioMonotonicStart,omitempty,omitzero"`
-	StudioMonotonicEnd   string            `json:"studioMonotonicEnd,omitempty,omitzero"`
-	DeviceTime           string            `json:"deviceTime,omitempty,omitzero"`
-	AfterInput           string            `json:"afterInput,omitempty,omitzero"`
-	AfterSettled         bool              `json:"afterSettled"`
-	ContentHash          string            `json:"contentHash"`
-	Tree                 []UINode          `json:"tree,omitempty,omitzero"`
-	TreeStructure        string            `json:"treeStructure"`
-	ScreenshotRef        string            `json:"screenshotRef,omitempty,omitzero"`
-	TreeRef              string            `json:"treeRef,omitempty,omitzero"`
-	StudioInstanceID     string            `json:"studioInstanceId"`
-	InputStateHash       string            `json:"inputStateHash"`
-	KeyboardVisible      *bool             `json:"keyboardVisible,omitempty,omitzero"`
-	TreeComplete         *bool             `json:"treeComplete,omitempty,omitzero"`
-	SessionID            string            `json:"sessionId"`
+type AttemptAgentLocateParams struct {
+	Description string `json:"description"`
+	Precision   string `json:"precision"`
 }
-type UINode struct {
-	NodeID            string   `json:"nodeId"`
-	ID                string   `json:"id,omitempty,omitzero"`
-	Text              string   `json:"text"`
-	Class             string   `json:"class,omitempty,omitzero"`
-	Package           string   `json:"package,omitempty,omitzero"`
-	Bounds            []int64  `json:"bounds"`
-	Enabled           bool     `json:"enabled"`
-	Clickable         bool     `json:"clickable,omitempty,omitzero"`
-	Children          []UINode `json:"children,omitempty,omitzero"`
-	Checked           *bool    `json:"checked,omitempty,omitzero"`
-	Visible           *bool    `json:"visible,omitempty,omitzero"`
-	Focused           *bool    `json:"focused,omitempty,omitzero"`
-	InputProtection   string   `json:"inputProtection,omitempty,omitzero"`
-	Label             *string  `json:"label,omitempty,omitzero"`
-	Placeholder       *string  `json:"placeholder,omitempty,omitzero"`
-	Hint              *string  `json:"hint,omitempty,omitzero"`
-	Role              *string  `json:"role,omitempty,omitzero"`
-	Scrollable        *bool    `json:"scrollable,omitempty,omitzero"`
-	Selected          *bool    `json:"selected,omitempty,omitzero"`
-	Editable          *bool    `json:"editable,omitempty,omitzero"`
-	UnavailableFields []string `json:"unavailableFields,omitempty,omitzero"`
+type AttemptAgentQuery struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptAgentQueryParams `json:"params"`
+}
+type AttemptAgentQueryParams struct {
+	Instruction   string                `json:"instruction"`
+	Schema        map[string]any        `json:"schema"`
+	Projection    ObservationProjection `json:"projection"`
+	ObservationID string                `json:"observationId,omitempty,omitzero"`
+}
+type AttemptAgentReadText struct {
+	AttemptID string                     `json:"attemptId"`
+	Operation any                        `json:"operation"`
+	Params    AttemptAgentReadTextParams `json:"params"`
+}
+type AttemptAgentReadTextParams struct {
+	ObservationID string  `json:"observationId,omitempty,omitzero"`
+	Bounds        []int64 `json:"bounds,omitempty,omitzero"`
+}
+type AttemptAgentTargetInput struct {
+	AttemptID string                        `json:"attemptId"`
+	Operation any                           `json:"operation"`
+	Params    AttemptAgentTargetInputParams `json:"params"`
+}
+type AttemptAgentTargetInputParams struct {
+	TargetID  string `json:"targetId"`
+	InputID   string `json:"inputId"`
+	Operation string `json:"operation"`
+	Text      string `json:"text,omitempty,omitzero"`
+	Replace   bool   `json:"replace,omitempty,omitzero"`
+}
+type AttemptAgentWatch struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptAgentWatchParams `json:"params"`
+}
+type AttemptAgentWatchParams struct {
+	Instruction string                `json:"instruction"`
+	Schema      map[string]any        `json:"schema"`
+	DurationMs  int64                 `json:"durationMs,omitempty,omitzero"`
+	IntervalMs  int64                 `json:"intervalMs,omitempty,omitzero"`
+	MaxFrames   int64                 `json:"maxFrames,omitempty,omitzero"`
+	Projection  ObservationProjection `json:"projection"`
+}
+type AttemptArtifactAttach struct {
+	AttemptID string                      `json:"attemptId"`
+	Operation any                         `json:"operation"`
+	Params    AttemptArtifactAttachParams `json:"params"`
+}
+type AttemptArtifactAttachParams struct {
+	Name        string  `json:"name"`
+	ContentType string  `json:"contentType"`
+	EvidenceID  string  `json:"evidenceId,omitempty,omitzero"`
+	Bounds      []int64 `json:"bounds,omitempty,omitzero"`
+	Text        string  `json:"text,omitempty,omitzero"`
+}
+type AttemptArtifactScreenshot struct {
+	AttemptID string                          `json:"attemptId"`
+	Operation any                             `json:"operation"`
+	Params    AttemptArtifactScreenshotParams `json:"params"`
+}
+type AttemptArtifactScreenshotParams struct {
+	Selector Selector `json:"selector"`
+}
+type AttemptAttachment struct {
+	Name        string  `json:"name"`
+	ContentType string  `json:"contentType"`
+	EvidenceID  string  `json:"evidenceId"`
+	Bounds      []int64 `json:"bounds,omitempty,omitzero"`
+}
+type AttemptBackend struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    AttemptBackendParams `json:"params"`
+}
+type AttemptBackendParams struct {
+	Method any    `json:"method"`
+	Path   string `json:"path"`
+	Body   any    `json:"body,omitempty,omitzero"`
+}
+type AttemptBackground struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptBackgroundParams `json:"params"`
+}
+type AttemptBackgroundParams struct {
+	InputID       string `json:"inputId"`
+	DurationMs    int64  `json:"durationMs,omitempty,omitzero"`
+	AbilityName   string `json:"abilityName,omitempty,omitzero"`
+	ObservationID string `json:"observationId,omitempty,omitzero"`
+	LaunchType    string `json:"launchType,omitempty,omitzero"`
+}
+type AttemptCheckBackend struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptCheckBackendParams `json:"params"`
+}
+type AttemptCheckBackendParams struct {
+	ObligationID string `json:"obligationId"`
+	Path         string `json:"path"`
+	Expected     any    `json:"expected,omitempty,omitzero"`
+}
+type AttemptCheckNetwork struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptCheckNetworkParams `json:"params"`
+}
+type AttemptCheckNetworkParams struct {
+	ObligationID   string `json:"obligationId"`
+	Rule           string `json:"rule"`
+	TimeoutMs      int64  `json:"timeoutMs,omitempty,omitzero"`
+	SourceStrength string `json:"sourceStrength,omitempty,omitzero"`
+}
+type AttemptCheckUI struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    AttemptCheckUIParams `json:"params"`
+}
+type AttemptCheckUIParams struct {
+	ObligationID  string   `json:"obligationId"`
+	Selector      Selector `json:"selector"`
+	Matcher       any      `json:"matcher"`
+	Expected      any      `json:"expected,omitempty,omitzero"`
+	TimeoutMs     int64    `json:"timeoutMs,omitempty,omitzero"`
+	ObservationID string   `json:"observationId,omitempty,omitzero"`
+}
+type AttemptCheckValue struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptCheckValueParams `json:"params"`
+}
+type AttemptCheckValueParams struct {
+	ObligationID string `json:"obligationId"`
+	Actual       any    `json:"actual"`
+	Expected     any    `json:"expected"`
+}
+type AttemptCheckVisual struct {
+	AttemptID string                   `json:"attemptId"`
+	Operation any                      `json:"operation"`
+	Params    AttemptCheckVisualParams `json:"params"`
+}
+type AttemptCheckVisualParams struct {
+	ObligationID string `json:"obligationId"`
+	Baseline     string `json:"baseline"`
+}
+type AttemptCheckWeb struct {
+	AttemptID string                `json:"attemptId"`
+	Operation string                `json:"operation"`
+	Params    AttemptCheckWebParams `json:"params"`
+}
+type AttemptCheckWebParams struct {
+	ObligationID string      `json:"obligationId"`
+	ContextID    string      `json:"contextId"`
+	Selector     WebSelector `json:"selector"`
+	Matcher      string      `json:"matcher"`
+	Expected     any         `json:"expected"`
+	TimeoutMs    int64       `json:"timeoutMs,omitempty,omitzero"`
+	Negated      bool        `json:"negated,omitempty,omitzero"`
+}
+type AttemptDrag struct {
+	AttemptID string            `json:"attemptId"`
+	Operation any               `json:"operation"`
+	Params    AttemptDragParams `json:"params"`
+}
+type AttemptDragParams struct {
+	From          []float64 `json:"from"`
+	To            []float64 `json:"to"`
+	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
+	InputID       string    `json:"inputId"`
+	ObservationID string    `json:"observationId,omitempty,omitzero"`
+}
+type AttemptFixtureClose struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptFixtureCloseParams `json:"params"`
+}
+type AttemptFixtureCloseParams struct {
+	Name   string `json:"name"`
+	Status any    `json:"status"`
+}
+type AttemptFixtureOpen struct {
+	AttemptID string                   `json:"attemptId"`
+	Operation any                      `json:"operation"`
+	Params    AttemptFixtureOpenParams `json:"params"`
+}
+type AttemptFixtureOpenParams struct {
+	Name string `json:"name"`
+}
+type AttemptGesture struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    AttemptGestureParams `json:"params"`
+}
+type AttemptGestureParams struct {
+	From          []float64 `json:"from"`
+	To            []float64 `json:"to"`
+	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
+	InputID       string    `json:"inputId"`
+	ObservationID string    `json:"observationId,omitempty,omitzero"`
+}
+type AttemptKey struct {
+	AttemptID string           `json:"attemptId"`
+	Operation any              `json:"operation"`
+	Params    AttemptKeyParams `json:"params"`
+}
+type AttemptKeyParams struct {
+	Key           string `json:"key"`
+	InputID       string `json:"inputId"`
+	ObservationID string `json:"observationId,omitempty,omitzero"`
+}
+type AttemptLaunch struct {
+	AttemptID string              `json:"attemptId"`
+	Operation any                 `json:"operation"`
+	Params    AttemptLaunchParams `json:"params"`
+}
+type AttemptLaunchParams struct {
+	Arguments   map[string]string `json:"arguments,omitempty,omitzero"`
+	AbilityName string            `json:"abilityName,omitempty,omitzero"`
+	InputID     string            `json:"inputId"`
+}
+type AttemptNativeAction struct {
+	AttemptID string              `json:"attemptId"`
+	Operation any                 `json:"operation"`
+	Params    NativeActionRequest `json:"params"`
+}
+type AttemptNativeCollect struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    NativeCollectRequest `json:"params"`
+}
+type AttemptNativeScroll struct {
+	AttemptID string              `json:"attemptId"`
+	Operation any                 `json:"operation"`
+	Params    NativeScrollRequest `json:"params"`
+}
+type AttemptNetFields struct {
+	AttemptID string                 `json:"attemptId"`
+	Operation string                 `json:"operation"`
+	Params    AttemptNetFieldsParams `json:"params"`
+}
+type AttemptNetFieldsParams struct {
+	FlowID        string            `json:"flowId"`
+	Part          string            `json:"part"`
+	Paths         []string          `json:"paths"`
+	MessageType   string            `json:"messageType,omitempty,omitzero"`
+	SchemaSources map[string]string `json:"schemaSources,omitempty,omitzero"`
+	SchemaRoots   []string          `json:"schemaRoots,omitempty,omitzero"`
+	Header        string            `json:"header,omitempty,omitzero"`
+	HeaderIndex   *int64            `json:"headerIndex,omitempty,omitzero"`
+}
+type AttemptNetFlows struct {
+	AttemptID string                `json:"attemptId"`
+	Operation string                `json:"operation"`
+	Params    AttemptNetFlowsParams `json:"params"`
+}
+type AttemptNetFlowsParams struct {
+	Host   string `json:"host,omitempty,omitzero"`
+	Path   string `json:"path,omitempty,omitzero"`
+	Method string `json:"method,omitempty,omitzero"`
+	Limit  int64  `json:"limit,omitempty,omitzero"`
+}
+type AttemptNetProxy struct {
+	AttemptID string                `json:"attemptId"`
+	Operation string                `json:"operation"`
+	Params    AttemptNetProxyParams `json:"params"`
+}
+type AttemptNetProxyParams struct {
+}
+type AttemptObserve struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    AttemptObserveParams `json:"params"`
+}
+type AttemptObserveParams = any
+type AttemptOperationRequest = any
+type AttemptPinch struct {
+	AttemptID string             `json:"attemptId"`
+	Operation any                `json:"operation"`
+	Params    AttemptPinchParams `json:"params"`
+}
+type AttemptPinchParams struct {
+	Center        []float64 `json:"center,omitempty,omitzero"`
+	Scale         float64   `json:"scale"`
+	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
+	InputID       string    `json:"inputId"`
+	ObservationID string    `json:"observationId,omitempty,omitzero"`
+	Selector      Selector  `json:"selector,omitempty,omitzero"`
+}
+type AttemptResolve struct {
+	AttemptID string               `json:"attemptId"`
+	Operation any                  `json:"operation"`
+	Params    AttemptResolveParams `json:"params"`
+}
+type AttemptResolveParams struct {
+	ObservationID string          `json:"observationId"`
+	Queries       []SelectorQuery `json:"queries"`
+}
+type AttemptResolveResult struct {
+	ObservationID string                `json:"observationId"`
+	Results       []SelectorQueryResult `json:"results"`
+}
+type AttemptSwipe struct {
+	AttemptID string             `json:"attemptId"`
+	Operation any                `json:"operation"`
+	Params    AttemptSwipeParams `json:"params"`
+}
+type AttemptSwipeParams struct {
+	From          []float64 `json:"from"`
+	To            []float64 `json:"to"`
+	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
+	InputID       string    `json:"inputId"`
+	ObservationID string    `json:"observationId,omitempty,omitzero"`
+}
+type AttemptTap struct {
+	AttemptID string           `json:"attemptId"`
+	Operation any              `json:"operation"`
+	Params    AttemptTapParams `json:"params"`
+}
+type AttemptTapParams struct {
+	Selector      Selector `json:"selector,omitempty,omitzero"`
+	X             float64  `json:"x,omitempty,omitzero"`
+	Y             float64  `json:"y,omitempty,omitzero"`
+	InputID       string   `json:"inputId"`
+	ObservationID string   `json:"observationId,omitempty,omitzero"`
+}
+type AttemptTerminate struct {
+	AttemptID string                 `json:"attemptId"`
+	Operation any                    `json:"operation"`
+	Params    AttemptTerminateParams `json:"params"`
+}
+type AttemptTerminateParams struct {
+	Arguments   map[string]string `json:"arguments,omitempty,omitzero"`
+	AbilityName string            `json:"abilityName,omitempty,omitzero"`
+	InputID     string            `json:"inputId"`
+}
+type AttemptType struct {
+	AttemptID string            `json:"attemptId"`
+	Operation any               `json:"operation"`
+	Params    AttemptTypeParams `json:"params"`
+}
+type AttemptTypeParams struct {
+	Selector      Selector `json:"selector"`
+	Text          string   `json:"text"`
+	Replace       bool     `json:"replace,omitempty,omitzero"`
+	InputID       string   `json:"inputId"`
+	ObservationID string   `json:"observationId,omitempty,omitzero"`
+}
+type AttemptWait struct {
+	AttemptID string            `json:"attemptId"`
+	Operation any               `json:"operation"`
+	Params    AttemptWaitParams `json:"params"`
+}
+type AttemptWaitParams struct {
+	Selector  Selector `json:"selector"`
+	Condition string   `json:"condition,omitempty,omitzero"`
+	Expected  any      `json:"expected,omitempty,omitzero"`
+	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
+}
+type AttemptWebBind struct {
+	AttemptID string               `json:"attemptId"`
+	Operation string               `json:"operation"`
+	Params    AttemptWebBindParams `json:"params"`
+}
+type AttemptWebBindParams struct {
+	TargetID        string    `json:"targetId,omitempty,omitzero"`
+	URL             string    `json:"url"`
+	ParentContextID string    `json:"parentContextId,omitempty,omitzero"`
+	RootPath        []WebRoot `json:"rootPath,omitempty,omitzero"`
+}
+type AttemptWebClick struct {
+	AttemptID string                `json:"attemptId"`
+	Operation string                `json:"operation"`
+	Params    AttemptWebClickParams `json:"params"`
+}
+type AttemptWebClickParams struct {
+	ContextID     string      `json:"contextId"`
+	CaptureID     string      `json:"captureId"`
+	Selector      WebSelector `json:"selector"`
+	InputID       string      `json:"inputId"`
+	ObservationID string      `json:"observationId"`
+}
+type AttemptWebFill struct {
+	AttemptID string               `json:"attemptId"`
+	Operation string               `json:"operation"`
+	Params    AttemptWebFillParams `json:"params"`
+}
+type AttemptWebFillParams struct {
+	ContextID     string      `json:"contextId"`
+	CaptureID     string      `json:"captureId"`
+	Selector      WebSelector `json:"selector"`
+	Text          string      `json:"text"`
+	InputID       string      `json:"inputId"`
+	ObservationID string      `json:"observationId"`
+}
+type AttemptWebInspect struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation string                  `json:"operation"`
+	Params    AttemptWebInspectParams `json:"params"`
+}
+type AttemptWebInspectParams struct {
+	ContextID string      `json:"contextId"`
+	Selector  WebSelector `json:"selector"`
+}
+type AttemptWebScroll struct {
+	AttemptID string                 `json:"attemptId"`
+	Operation string                 `json:"operation"`
+	Params    AttemptWebScrollParams `json:"params"`
+}
+type AttemptWebScrollParams struct {
+	ContextID     string      `json:"contextId"`
+	CaptureID     string      `json:"captureId"`
+	Selector      WebSelector `json:"selector"`
+	InputID       string      `json:"inputId"`
+	ObservationID string      `json:"observationId"`
+}
+type AttemptWebTargets struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation string                  `json:"operation"`
+	Params    AttemptWebTargetsParams `json:"params"`
+}
+type AttemptWebTargetsParams struct {
+}
+type AuthorFailure struct {
+	Stage string `json:"stage"`
+	Index int64  `json:"index"`
+	Code  string `json:"code"`
 }
 type Binding struct {
 	BindingID    string                `json:"bindingId"`
@@ -303,6 +610,230 @@ type Binding struct {
 	EndpointID   string                `json:"endpointId,omitempty,omitzero"`
 	RuleRevision string                `json:"ruleRevision,omitempty,omitzero"`
 	MockStates   []NetworkMockStatePin `json:"mockStates,omitempty,omitzero"`
+}
+type Capability struct {
+	Operation       string   `json:"operation"`
+	Status          string   `json:"status"`
+	Basis           string   `json:"basis"`
+	ProbedAt        string   `json:"probedAt,omitempty,omitzero"`
+	ProtocolVersion string   `json:"protocolVersion,omitempty,omitzero"`
+	CertaintyMode   string   `json:"certaintyMode"`
+	SupportedKeys   []string `json:"supportedKeys,omitempty,omitzero"`
+}
+type CaseDraft struct {
+	CaseID            string                   `json:"caseId"`
+	WorkspaceID       string                   `json:"workspaceId"`
+	Revision          int64                    `json:"revision"`
+	Title             string                   `json:"title"`
+	Source            string                   `json:"source"`
+	SourceKind        string                   `json:"sourceKind"`
+	Draft             bool                     `json:"draft"`
+	UpdatedAt         string                   `json:"updatedAt"`
+	Inputs            map[string]string        `json:"inputs"`
+	MockScopes        map[string][]NetworkRule `json:"mockScopes"`
+	PublicExplanation string                   `json:"publicExplanation,omitempty,omitzero"`
+	Expected          map[string]any           `json:"expected,omitempty,omitzero"`
+	UserPath          string                   `json:"userPath,omitempty,omitzero"`
+	ContextDigest     string                   `json:"contextDigest,omitempty,omitzero"`
+	ContextRefs       []map[string]any         `json:"contextRefs,omitempty,omitzero"`
+	BaseCase          CaseDraftBase            `json:"baseCase,omitempty,omitzero"`
+	DocumentRefs      []string                 `json:"documentRefs"`
+	Iteration         CaseIteration            `json:"iteration,omitempty,omitzero"`
+	ExplorationOrigin ExplorationOrigin        `json:"explorationOrigin,omitempty,omitzero"`
+}
+type CaseDraftBase struct {
+	CaseID   string `json:"caseId"`
+	Revision int64  `json:"revision"`
+}
+type CaseIteration struct {
+	Baseline        CaseIterationBaseline `json:"baseline"`
+	BaselineHash    string                `json:"baselineHash"`
+	CandidateHash   string                `json:"candidateHash"`
+	ChangesHash     string                `json:"changesHash"`
+	State           string                `json:"state"`
+	Changes         []CaseIterationChange `json:"changes"`
+	Error           string                `json:"error,omitempty,omitzero"`
+	BaselineVersion int64                 `json:"baselineVersion,omitempty,omitzero"`
+}
+type CaseIterationBaseline struct {
+	CaseID     string                   `json:"caseId"`
+	Revision   int64                    `json:"revision"`
+	Source     string                   `json:"source"`
+	Inputs     map[string]string        `json:"inputs"`
+	MockScopes map[string][]NetworkRule `json:"mockScopes"`
+}
+type CaseIterationChange struct {
+	Category   string `json:"category"`
+	Operation  string `json:"operation"`
+	ID         string `json:"id"`
+	Occurrence int64  `json:"occurrence,omitempty,omitzero"`
+	Before     any    `json:"before,omitempty,omitzero"`
+	After      any    `json:"after,omitempty,omitzero"`
+}
+type CaseVersion struct {
+	CaseID         string          `json:"caseId"`
+	Version        int64           `json:"version"`
+	WorkspaceID    string          `json:"workspaceId"`
+	Title          string          `json:"title"`
+	DefinitionHash string          `json:"definitionHash"`
+	FrozenAt       string          `json:"frozenAt,omitempty,omitzero"`
+	SourceKind     string          `json:"sourceKind"`
+	Draft          bool            `json:"draft"`
+	SourceDraft    json.RawMessage `json:"sourceDraft,omitempty,omitzero"`
+}
+type CheckResult struct {
+	ObligationID      string                  `json:"obligationId"`
+	Required          bool                    `json:"required"`
+	Source            string                  `json:"source"`
+	Method            string                  `json:"method"`
+	SourceStrength    string                  `json:"sourceStrength,omitempty,omitzero"`
+	EvidenceRefs      []string                `json:"evidenceRefs,omitempty,omitzero"`
+	Status            string                  `json:"status"`
+	NotRunReason      string                  `json:"notRunReason,omitempty,omitzero"`
+	AfterUnknownInput bool                    `json:"afterUnknownInput"`
+	Message           string                  `json:"message,omitempty,omitzero"`
+	Assertion         *ExecutedCheckAssertion `json:"assertion,omitempty,omitzero"`
+}
+type Device struct {
+	DeviceID             string                `json:"deviceId"`
+	PlatformIdentityRef  string                `json:"platformIdentityRef"`
+	Platform             string                `json:"platform"`
+	Model                string                `json:"model,omitempty,omitzero"`
+	OSVersion            string                `json:"osVersion,omitempty,omitzero"`
+	Alias                string                `json:"alias,omitempty,omitzero"`
+	BootIdentity         string                `json:"bootIdentity,omitempty,omitzero"`
+	Epoch                string                `json:"epoch"`
+	Fenced               bool                  `json:"fenced"`
+	HoldID               string                `json:"holdId,omitempty,omitzero"`
+	ConnectionGeneration string                `json:"connectionGeneration,omitempty,omitzero"`
+	Readiness            map[string]Readiness  `json:"readiness"`
+	Capabilities         map[string]Capability `json:"capabilities"`
+	ActiveInputID        string                `json:"activeInputId,omitempty,omitzero"`
+	DebugTarget          string                `json:"debugTarget,omitempty,omitzero"`
+	PreparationID        string                `json:"preparationId,omitempty,omitzero"`
+	Presence             DevicePresence        `json:"presence,omitempty,omitzero"`
+	Control              DeviceControl         `json:"control,omitempty,omitzero"`
+	Kind                 string                `json:"kind"`
+	Architectures        []string              `json:"architectures,omitempty,omitzero"`
+	NativeSequence       int64                 `json:"nativeSequence,omitempty,omitzero"`
+	SessionID            string                `json:"sessionId,omitempty,omitzero"`
+}
+type DeviceCarrier struct {
+	DebugTarget string `json:"debugTarget"`
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
+}
+type DeviceControl struct {
+	Status    string `json:"status"`
+	CheckedAt string `json:"checkedAt"`
+	Basis     string `json:"basis"`
+	SessionID string `json:"sessionId,omitempty,omitzero"`
+}
+type DeviceOperation struct {
+	OperationID string `json:"operationId"`
+	DeviceID    string `json:"deviceId"`
+	WorkspaceID string `json:"workspaceId"`
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
+	StartedAt   string `json:"startedAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	Code        string `json:"code,omitempty,omitzero"`
+	Result      any    `json:"result"`
+}
+type DevicePresence struct {
+	Status    string          `json:"status"`
+	CheckedAt string          `json:"checkedAt"`
+	Basis     string          `json:"basis"`
+	Carriers  []DeviceCarrier `json:"carriers"`
+}
+type DiscoveryCandidate struct {
+	CandidateID string `json:"candidateId"`
+	Platform    string `json:"platform"`
+	Kind        string `json:"kind"`
+	DebugTarget string `json:"debugTarget"`
+	Code        string `json:"code"`
+	CheckedAt   string `json:"checkedAt"`
+}
+type Event struct {
+	Seq         string `json:"seq"`
+	WorkspaceID string `json:"workspaceId"`
+	Kind        string `json:"kind"`
+	SubjectID   string `json:"subjectId"`
+	Data        any    `json:"data"`
+	At          string `json:"at"`
+}
+type EvidenceItem struct {
+	EvidenceID   string `json:"evidenceId"`
+	WorkspaceID  string `json:"workspaceId"`
+	Kind         string `json:"kind"`
+	Hash         string `json:"hash"`
+	Size         string `json:"size"`
+	Truncated    bool   `json:"truncated"`
+	CaptureSeq   string `json:"captureSeq,omitempty,omitzero"`
+	AfterInput   string `json:"afterInput,omitempty,omitzero"`
+	BindingID    string `json:"bindingId,omitempty,omitzero"`
+	FlowID       string `json:"flowId,omitempty,omitzero"`
+	ObligationID string `json:"obligationId,omitempty,omitzero"`
+	StudioStart  string `json:"studioStart,omitempty,omitzero"`
+	StudioEnd    string `json:"studioEnd,omitempty,omitzero"`
+	CreatedAt    string `json:"createdAt"`
+	ExpiresAt    string `json:"expiresAt,omitempty,omitzero"`
+	Availability string `json:"availability"`
+	AppContext   string `json:"appContext,omitempty,omitzero"`
+}
+type ExecutedAgentAssertion struct {
+	Expectation string `json:"expectation"`
+}
+type ExecutedBackendAssertion struct {
+	Path     string `json:"path"`
+	Expected any    `json:"expected"`
+}
+type ExecutedCheckAssertion struct {
+	State   string                    `json:"state"`
+	Reason  string                    `json:"reason,omitempty,omitzero"`
+	UI      *ExecutedUIAssertion      `json:"ui,omitempty,omitzero"`
+	Network *ExecutedNetworkAssertion `json:"network,omitempty,omitzero"`
+	Backend *ExecutedBackendAssertion `json:"backend,omitempty,omitzero"`
+	Value   *ExecutedValueAssertion   `json:"value,omitempty,omitzero"`
+	Visual  *ExecutedVisualAssertion  `json:"visual,omitempty,omitzero"`
+	Web     *ExecutedWebAssertion     `json:"web,omitempty,omitzero"`
+	Agent   *ExecutedAgentAssertion   `json:"agent,omitempty,omitzero"`
+}
+type ExecutedNetworkAssertion struct {
+	Rule           string `json:"rule"`
+	TimeoutMs      int64  `json:"timeoutMs,omitempty,omitzero"`
+	SourceStrength string `json:"sourceStrength"`
+}
+type ExecutedUIAssertion struct {
+	Selector      Selector `json:"selector"`
+	Matcher       string   `json:"matcher"`
+	Expected      any      `json:"expected,omitempty,omitzero"`
+	TimeoutMs     int64    `json:"timeoutMs,omitempty,omitzero"`
+	ObservationID string   `json:"observationId,omitempty,omitzero"`
+}
+type ExecutedValueAssertion struct {
+	Expected any `json:"expected"`
+}
+type ExecutedVisualAssertion struct {
+	Baseline   string `json:"baseline"`
+	EvidenceID string `json:"evidenceId"`
+	Hash       string `json:"hash"`
+}
+type ExecutedWebAssertion struct {
+	ContextID string      `json:"contextId"`
+	Selector  WebSelector `json:"selector"`
+	Matcher   string      `json:"matcher"`
+	Expected  any         `json:"expected"`
+	TimeoutMs int64       `json:"timeoutMs,omitempty,omitzero"`
+	Negated   bool        `json:"negated,omitempty,omitzero"`
+}
+type ExplorationOrigin struct {
+	RunID            string   `json:"runId"`
+	AttemptID        string   `json:"attemptId"`
+	DeviceID         string   `json:"deviceId"`
+	DefinitionHash   string   `json:"definitionHash"`
+	RecordedRevision int64    `json:"recordedRevision"`
+	EvidenceRefs     []string `json:"evidenceRefs"`
 }
 type Flow struct {
 	FlowID                   string               `json:"flowId"`
@@ -359,65 +890,260 @@ type Flow struct {
 	RuleRevision             string               `json:"ruleRevision,omitempty,omitzero"`
 	MockState                *NetworkMockDecision `json:"mockState,omitempty,omitzero"`
 }
-type EvidenceItem struct {
-	EvidenceID   string `json:"evidenceId"`
+type FrozenInstallArtifact struct {
+	Platform     string   `json:"platform"`
+	RuntimeKinds []string `json:"runtimeKinds"`
+	Sha256       string   `json:"sha256"`
+	Extension    string   `json:"extension"`
+	Size         string   `json:"size"`
+}
+type GoalAnswer struct {
+	Name   string `json:"name"`
+	Choice string `json:"choice"`
+}
+type GoalChoice struct {
+	Value       string `json:"value"`
+	Description string `json:"description"`
+}
+type GoalCondition struct {
+	Selector  Selector `json:"selector"`
+	Condition string   `json:"condition"`
+	Expected  any      `json:"expected"`
+}
+type GoalDecision struct {
+	DecisionID    string         `json:"decisionId"`
+	ObservationID string         `json:"observationId"`
+	App           string         `json:"app"`
+	Questions     []GoalQuestion `json:"questions"`
+	EvidenceRefs  []string       `json:"evidenceRefs"`
+}
+type GoalInput struct {
+	Text    string `json:"text"`
+	Replace bool   `json:"replace"`
+}
+type GoalQuestion struct {
+	Name         string       `json:"name"`
+	Instructions string       `json:"instructions"`
+	Choices      []GoalChoice `json:"choices"`
+}
+type GoalRequest struct {
+	OperationID    string               `json:"operationId"`
+	Goal           string               `json:"goal"`
+	Inputs         map[string]GoalInput `json:"inputs,omitempty,omitzero"`
+	Until          []GoalCondition      `json:"until,omitempty,omitzero"`
+	AllowVision    bool                 `json:"allowVision,omitempty,omitzero"`
+	DecisionSource string               `json:"decisionSource,omitempty,omitzero"`
+	Web            GoalWebScope         `json:"web,omitempty,omitzero"`
+}
+type GoalResult struct {
+	OperationID  string          `json:"operationId"`
+	Status       string          `json:"status"`
+	Code         string          `json:"code"`
+	Steps        []GoalTraceStep `json:"steps"`
+	Inputs       []NativeInput   `json:"inputs"`
+	EvidenceRefs []string        `json:"evidenceRefs"`
+	Stage        string          `json:"stage"`
+}
+type GoalSpec struct {
+	Goal           string               `json:"goal"`
+	Inputs         map[string]GoalInput `json:"inputs,omitempty,omitzero"`
+	Until          []GoalCondition      `json:"until,omitempty,omitzero"`
+	AllowVision    bool                 `json:"allowVision,omitempty,omitzero"`
+	DecisionSource string               `json:"decisionSource,omitempty,omitzero"`
+	Web            GoalWebScope         `json:"web,omitempty,omitzero"`
+}
+type GoalTraceStep struct {
+	OperationID   string         `json:"operationId"`
+	Operation     string         `json:"operation"`
+	Params        map[string]any `json:"params"`
+	InputRefs     []string       `json:"inputRefs"`
+	EvidenceRefs  []string       `json:"evidenceRefs"`
+	ObservationID string         `json:"observationId"`
+	Portable      bool           `json:"portable"`
+	ModelRequired bool           `json:"modelRequired"`
+}
+type GoalView struct {
+	OperationID    string          `json:"operationId"`
+	AttemptID      string          `json:"attemptId"`
+	DeviceID       string          `json:"deviceId"`
+	Goal           string          `json:"goal"`
+	State          string          `json:"state"`
+	Steps          []GoalTraceStep `json:"steps"`
+	Result         GoalResult      `json:"result,omitempty,omitzero"`
+	DecisionSource string          `json:"decisionSource"`
+	Pending        GoalDecision    `json:"pending,omitempty,omitzero"`
+}
+type GoalWebCondition struct {
+	Selector WebSelector `json:"selector"`
+	Matcher  string      `json:"matcher"`
+	Expected any         `json:"expected"`
+}
+type GoalWebScope struct {
+	URL       string             `json:"url"`
+	RootPath  []WebRoot          `json:"rootPath,omitempty,omitzero"`
+	Until     []GoalWebCondition `json:"until,omitempty,omitzero"`
+	DebugPort int64              `json:"debugPort,omitempty,omitzero"`
+}
+type Hold struct {
+	HoldID       string `json:"holdId"`
+	DeviceID     string `json:"deviceId"`
 	WorkspaceID  string `json:"workspaceId"`
-	Kind         string `json:"kind"`
-	Hash         string `json:"hash"`
-	Size         string `json:"size"`
-	Truncated    bool   `json:"truncated"`
-	CaptureSeq   string `json:"captureSeq,omitempty,omitzero"`
-	AfterInput   string `json:"afterInput,omitempty,omitzero"`
-	BindingID    string `json:"bindingId,omitempty,omitzero"`
-	FlowID       string `json:"flowId,omitempty,omitzero"`
-	ObligationID string `json:"obligationId,omitempty,omitzero"`
-	StudioStart  string `json:"studioStart,omitempty,omitzero"`
-	StudioEnd    string `json:"studioEnd,omitempty,omitzero"`
-	CreatedAt    string `json:"createdAt"`
+	OwnerID      string `json:"ownerId"`
+	OwnerKind    string `json:"ownerKind"`
+	Epoch        string `json:"epoch"`
+	State        string `json:"state"`
+	RenewedAt    string `json:"renewedAt,omitempty,omitzero"`
 	ExpiresAt    string `json:"expiresAt,omitempty,omitzero"`
-	Availability string `json:"availability"`
-	AppContext   string `json:"appContext,omitempty,omitzero"`
+	ReleaseProof string `json:"releaseProof,omitempty,omitzero"`
+	PrincipalID  string `json:"principalId,omitempty,omitzero"`
+	SessionID    string `json:"sessionId,omitempty,omitzero"`
 }
-type CaseVersion struct {
-	CaseID         string          `json:"caseId"`
-	Version        int64           `json:"version"`
-	WorkspaceID    string          `json:"workspaceId"`
-	Title          string          `json:"title"`
-	DefinitionHash string          `json:"definitionHash"`
-	FrozenAt       string          `json:"frozenAt,omitempty,omitzero"`
-	SourceKind     string          `json:"sourceKind"`
-	Draft          bool            `json:"draft"`
-	SourceDraft    json.RawMessage `json:"sourceDraft,omitempty,omitzero"`
+type ImageRegion struct {
+	EvidenceRef         string  `json:"evidenceRef"`
+	SourceScreenshotRef string  `json:"sourceScreenshotRef"`
+	SourceBounds        []int64 `json:"sourceBounds"`
+	Width               int64   `json:"width"`
+	Height              int64   `json:"height"`
 }
-type Event struct {
-	Seq         string `json:"seq"`
-	WorkspaceID string `json:"workspaceId"`
-	Kind        string `json:"kind"`
-	SubjectID   string `json:"subjectId"`
-	Data        any    `json:"data"`
-	At          string `json:"at"`
+type InstallArtifactSource struct {
+	Platform     string   `json:"platform"`
+	RuntimeKinds []string `json:"runtimeKinds"`
+	Path         string   `json:"path"`
 }
-type APIRequest struct {
-	Method      string         `json:"method"`
-	WorkspaceID string         `json:"workspaceId,omitempty,omitzero"`
-	RequestID   string         `json:"requestId,omitempty,omitzero"`
-	Params      map[string]any `json:"params"`
+type InstalledApp struct {
+	AppID   string `json:"appId"`
+	Name    string `json:"name,omitempty,omitzero"`
+	Version string `json:"version,omitempty,omitzero"`
 }
-type APIResponse struct {
-	Result any      `json:"result,omitempty,omitzero"`
-	Error  APIError `json:"error,omitempty,omitzero"`
-	AsOf   string   `json:"asOf,omitempty,omitzero"`
+type JSONPatchOperation struct {
+	Op    string          `json:"op"`
+	Path  string          `json:"path"`
+	From  *string         `json:"from,omitempty,omitzero"`
+	Value json.RawMessage `json:"value,omitempty,omitzero"`
 }
-type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data,omitempty,omitzero"`
+type ModelBindings struct {
+	Generate string `json:"generate,omitempty,omitzero"`
+	Decide   string `json:"decide,omitempty,omitzero"`
+	Vision   string `json:"vision,omitempty,omitzero"`
+	ReadText string `json:"readText,omitempty,omitzero"`
+}
+type ModelConnection struct {
+	WorkspaceID        string `json:"workspaceId,omitempty,omitzero"`
+	Provider           string `json:"provider"`
+	Endpoint           string `json:"endpoint"`
+	Model              string `json:"model"`
+	APIKey             string `json:"apiKey"`
+	ConnectionID       string `json:"connectionId"`
+	Protocol           string `json:"protocol"`
+	ExperimentalImages bool   `json:"experimentalImages,omitempty,omitzero"`
+}
+type ModelReview struct {
+	Status            string   `json:"status"`
+	PublicExplanation string   `json:"publicExplanation"`
+	EvidenceRefs      []string `json:"evidenceRefs"`
+}
+type ModelSettings struct {
+	WorkspaceID string            `json:"workspaceId"`
+	Revision    int64             `json:"revision"`
+	Connections []ModelConnection `json:"connections"`
+	Bindings    ModelBindings     `json:"bindings"`
+}
+type ModelTextExtraction struct {
+	Status string          `json:"status"`
+	Lines  []ModelTextLine `json:"lines"`
+}
+type ModelTextLine struct {
+	Text    string      `json:"text"`
+	Polygon [][]float64 `json:"polygon"`
+}
+type ModelVisualGround struct {
+	Status            string    `json:"status"`
+	Bounds            []float64 `json:"bounds,omitempty,omitzero"`
+	PublicExplanation string    `json:"publicExplanation"`
+	EvidenceRefs      []string  `json:"evidenceRefs"`
+}
+type ModelVisualSearch struct {
+	Status            string    `json:"status"`
+	Bounds            []float64 `json:"bounds,omitempty,omitzero"`
+	PublicExplanation string    `json:"publicExplanation"`
+	EvidenceRefs      []string  `json:"evidenceRefs"`
+}
+type NativeActionRequest struct {
+	OperationID    string   `json:"operationId"`
+	Action         string   `json:"action"`
+	Selector       Selector `json:"selector"`
+	TargetSelector Selector `json:"targetSelector,omitempty,omitzero"`
+	Text           string   `json:"text,omitempty,omitzero"`
+	Replace        *bool    `json:"replace,omitempty,omitzero"`
+	Checked        *bool    `json:"checked,omitempty,omitzero"`
+	Scale          float64  `json:"scale,omitempty,omitzero"`
+	DurationMs     int64    `json:"durationMs,omitempty,omitzero"`
+	TimeoutMs      int64    `json:"timeoutMs,omitempty,omitzero"`
+	Direction      string   `json:"direction,omitempty,omitzero"`
+}
+type NativeAppContext struct {
+	DeviceID   string `json:"deviceId"`
+	SessionID  string `json:"sessionId"`
+	AppContext string `json:"appContext"`
+}
+type NativeCandidate struct {
+	CaptureSeq      string         `json:"captureSeq"`
+	AppContext      string         `json:"appContext"`
+	Viewport        map[string]any `json:"viewport"`
+	Tree            []UINode       `json:"tree"`
+	TreeStructure   string         `json:"treeStructure"`
+	TreeComplete    bool           `json:"treeComplete"`
+	KeyboardVisible *bool          `json:"keyboardVisible,omitempty,omitzero"`
+	SessionID       string         `json:"sessionId"`
+}
+type NativeCaptureEvidence struct {
+	Method   string              `json:"method"`
+	Source   NativeCaptureSource `json:"source"`
+	PeerTree []UINode            `json:"peerTree,omitempty,omitzero"`
 }
 type NativeCaptureRef struct {
 	CaptureSeq string         `json:"captureSeq"`
 	AppContext string         `json:"appContext"`
 	Viewport   map[string]any `json:"viewport"`
 	SessionID  string         `json:"sessionId"`
+}
+type NativeCaptureSource struct {
+	SessionID string `json:"sessionId"`
+}
+type NativeCollectField struct {
+	Selector  Selector `json:"selector,omitempty,omitzero"`
+	Attribute string   `json:"attribute"`
+}
+type NativeCollectRange struct {
+	StartObserved bool   `json:"startObserved"`
+	EndObserved   bool   `json:"endObserved"`
+	Direction     string `json:"direction"`
+}
+type NativeCollectRequest struct {
+	OperationID string                        `json:"operationId"`
+	RowSelector Selector                      `json:"rowSelector"`
+	Container   Selector                      `json:"container"`
+	Start       Selector                      `json:"start"`
+	End         Selector                      `json:"end"`
+	Fields      map[string]NativeCollectField `json:"fields"`
+	StableKey   string                        `json:"stableKey"`
+	Direction   string                        `json:"direction,omitempty,omitzero"`
+	MaxPages    int64                         `json:"maxPages,omitempty,omitzero"`
+	MaxItems    int64                         `json:"maxItems,omitempty,omitzero"`
+	TimeoutMs   int64                         `json:"timeoutMs,omitempty,omitzero"`
+}
+type NativeCollectResult struct {
+	Coverage       string               `json:"coverage"`
+	Reason         string               `json:"reason"`
+	Range          NativeCollectRange   `json:"range"`
+	Pages          int64                `json:"pages"`
+	Rows           []NativeCollectedRow `json:"rows"`
+	ObservationIDs []string             `json:"observationIds"`
+}
+type NativeCollectedRow struct {
+	Key            string         `json:"key"`
+	Values         map[string]any `json:"values"`
+	ObservationIDs []string       `json:"observationIds"`
 }
 type NativeCommand struct {
 	ProtocolVersion string           `json:"protocolVersion"`
@@ -428,21 +1154,365 @@ type NativeCommand struct {
 	Params          map[string]any   `json:"params"`
 	Observation     NativeCaptureRef `json:"observation,omitempty,omitzero"`
 }
-type ModelAction struct {
-	Action            string         `json:"action"`
-	Params            map[string]any `json:"params"`
-	PublicExplanation string         `json:"publicExplanation"`
-	EvidenceRefs      []string       `json:"evidenceRefs"`
+type NativeExecutionReply struct {
+	RequestID string `json:"requestId"`
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"`
+	Code      string `json:"code,omitempty,omitzero"`
+	Partial   bool   `json:"partial,omitempty,omitzero"`
 }
-type ModelReview struct {
-	Status            string   `json:"status"`
-	PublicExplanation string   `json:"publicExplanation"`
-	EvidenceRefs      []string `json:"evidenceRefs"`
+type NativeExecutionStatus struct {
+	SessionID       string `json:"sessionId"`
+	State           string `json:"state"`
+	ActiveRequestID string `json:"activeRequestId,omitempty,omitzero"`
 }
-type ProtoPatch struct {
-	Path  []string        `json:"path"`
-	Op    string          `json:"op"`
-	Value json.RawMessage `json:"value,omitempty,omitzero"`
+type NativeHello struct {
+	ProtocolVersion string                `json:"protocolVersion"`
+	DeviceID        string                `json:"deviceId"`
+	Platform        string                `json:"platform"`
+	Session         NativeExecutionStatus `json:"session"`
+	Capabilities    map[string]Capability `json:"capabilities"`
+}
+type NativeHelloRequest struct {
+	DeviceID string `json:"deviceId"`
+}
+type NativeInput struct {
+	InputID             string               `json:"inputId"`
+	OwnerID             string               `json:"ownerId"`
+	DeviceID            string               `json:"deviceId"`
+	AttemptID           string               `json:"attemptId,omitempty,omitzero"`
+	Epoch               string               `json:"epoch"`
+	PayloadHash         string               `json:"payloadHash"`
+	Operation           string               `json:"operation"`
+	Payload             any                  `json:"payload,omitempty,omitzero"`
+	StudioState         string               `json:"studioState"`
+	Settlement          string               `json:"settlement"`
+	Partial             bool                 `json:"partial,omitempty,omitzero"`
+	CreatedAt           string               `json:"createdAt"`
+	Receipt             Receipt              `json:"receipt,omitempty,omitzero"`
+	CertaintyMode       string               `json:"certaintyMode,omitempty,omitzero"`
+	ReleaseProofRef     string               `json:"releaseProofRef,omitempty,omitzero"`
+	AuthoredRequestHash string               `json:"authoredRequestHash,omitempty,omitzero"`
+	Sequence            string               `json:"sequence,omitempty,omitzero"`
+	SessionID           string               `json:"sessionId"`
+	HoldID              string               `json:"holdId,omitempty,omitzero"`
+	Execution           NativeExecutionReply `json:"execution,omitempty,omitzero"`
+	FinishedAt          string               `json:"finishedAt,omitempty,omitzero"`
+	ErrorCode           string               `json:"errorCode,omitempty,omitzero"`
+}
+type NativeObservationRequest struct {
+	SessionID  string                `json:"sessionId"`
+	Projection ObservationProjection `json:"projection"`
+}
+type NativeOperationJournal struct {
+	OperationID string                 `json:"operationId"`
+	WorkspaceID string                 `json:"workspaceId"`
+	HoldID      string                 `json:"holdId"`
+	AttemptID   string                 `json:"attemptId,omitempty,omitzero"`
+	DeviceID    string                 `json:"deviceId"`
+	Kind        string                 `json:"kind"`
+	RequestHash string                 `json:"requestHash"`
+	Request     json.RawMessage        `json:"request"`
+	Outcome     NativeOperationOutcome `json:"outcome"`
+	StartedAt   string                 `json:"startedAt"`
+	FinishedAt  string                 `json:"finishedAt,omitempty,omitzero"`
+}
+type NativeOperationOutcome struct {
+	OperationID     string              `json:"operationId"`
+	Status          string              `json:"status"`
+	Code            string              `json:"code,omitempty,omitzero"`
+	ObservationID   string              `json:"observationId,omitempty,omitzero"`
+	ObservationRefs []string            `json:"observationRefs"`
+	InputRefs       []string            `json:"inputRefs"`
+	EvidenceRefs    []string            `json:"evidenceRefs"`
+	Collect         NativeCollectResult `json:"collect,omitempty,omitzero"`
+}
+type NativeOperationRequest = any
+type NativeReadError struct {
+	Method string `json:"method"`
+	Code   string `json:"code"`
+}
+type NativeScrollRequest struct {
+	OperationID string   `json:"operationId"`
+	Selector    Selector `json:"selector"`
+	Container   Selector `json:"container,omitempty,omitzero"`
+	Direction   string   `json:"direction,omitempty,omitzero"`
+	MaxSwipes   *int64   `json:"maxSwipes,omitempty,omitzero"`
+	TimeoutMs   int64    `json:"timeoutMs,omitempty,omitzero"`
+}
+type NativeSessionRequest struct {
+	SessionID string `json:"sessionId"`
+}
+type NativeSessionStopResult struct {
+	SessionID string `json:"sessionId"`
+	State     string `json:"state"`
+}
+type NativeTargetSelector struct {
+	NodeID string `json:"nodeId"`
+}
+type NativeWaitRequest struct {
+	Selector  Selector `json:"selector"`
+	Condition string   `json:"condition,omitempty,omitzero"`
+	Expected  any      `json:"expected,omitempty,omitzero"`
+	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
+}
+type NativeWaitResult struct {
+	Status          string       `json:"status"`
+	Code            string       `json:"code,omitempty,omitzero"`
+	Observation     *Observation `json:"observation,omitempty,omitzero"`
+	ObservationRefs []string     `json:"observationRefs"`
+	EvidenceRefs    []string     `json:"evidenceRefs"`
+}
+type NetworkAttemptEndpoint struct {
+	EndpointID          string `json:"endpointId"`
+	WorkspaceID         string `json:"workspaceId"`
+	SessionID           string `json:"sessionId"`
+	DeviceID            string `json:"deviceId"`
+	RunID               string `json:"runId"`
+	AttemptID           string `json:"attemptId"`
+	PlatformIdentityRef string `json:"platformIdentityRef"`
+	Kind                string `json:"kind"`
+	HostAddress         string `json:"hostAddress"`
+	ProxyAddress        string `json:"proxyAddress"`
+	RouteID             string `json:"routeId,omitempty,omitzero"`
+	BindingID           string `json:"bindingId,omitempty,omitzero"`
+	State               string `json:"state"`
+	CreatedAt           string `json:"createdAt"`
+	ClosedAt            string `json:"closedAt,omitempty,omitzero"`
+	AppID               string `json:"appId,omitempty,omitzero"`
+	DefinitionHash      string `json:"definitionHash"`
+	ClientGeneration    string `json:"clientGeneration"`
+	Delivered           bool   `json:"delivered"`
+	RetirementStatus    string `json:"retirementStatus"`
+	RetirementProofRef  string `json:"retirementProofRef,omitempty,omitzero"`
+	RetirementInputID   string `json:"retirementInputId,omitempty,omitzero"`
+}
+type NetworkEndpointClient struct {
+	AppID            string `json:"appId,omitempty,omitzero"`
+	DefinitionHash   string `json:"definitionHash"`
+	ClientGeneration string `json:"clientGeneration"`
+}
+type NetworkExchange struct {
+	Version           int64                   `json:"version"`
+	FlowID            string                  `json:"flowId"`
+	Request           NetworkRequestMetadata  `json:"request"`
+	Response          NetworkResponseMetadata `json:"response,omitempty,omitzero"`
+	ForwardedRequest  NetworkRequestMetadata  `json:"forwardedRequest,omitempty,omitzero"`
+	DeliveredResponse NetworkResponseMetadata `json:"deliveredResponse,omitempty,omitzero"`
+}
+type NetworkFieldFacts struct {
+	FlowID       string                       `json:"flowId"`
+	BindingID    string                       `json:"bindingId"`
+	Part         string                       `json:"part"`
+	ReadAt       string                       `json:"readAt"`
+	EvidenceRefs []string                     `json:"evidenceRefs"`
+	Values       map[string]NetworkFieldValue `json:"values"`
+}
+type NetworkFieldValue struct {
+	Present bool   `json:"present"`
+	Json    string `json:"json,omitempty,omitzero"`
+}
+type NetworkFieldsReadResult struct {
+	EvidenceID string            `json:"evidenceId"`
+	Facts      NetworkFieldFacts `json:"facts"`
+}
+type NetworkFlowFact struct {
+	FlowID     string `json:"flowId"`
+	Method     string `json:"method"`
+	URL        string `json:"url"`
+	Status     int64  `json:"status"`
+	RuleID     string `json:"ruleId,omitempty,omitzero"`
+	Lifecycle  string `json:"lifecycle"`
+	Incomplete bool   `json:"incomplete"`
+	Truncated  bool   `json:"truncated"`
+	Error      string `json:"error,omitempty,omitzero"`
+}
+type NetworkFlowFacts struct {
+	BindingID string            `json:"bindingId"`
+	ReadAt    string            `json:"readAt"`
+	Complete  bool              `json:"complete"`
+	HasMore   bool              `json:"hasMore"`
+	Flows     []NetworkFlowFact `json:"flows"`
+}
+type NetworkFlowPage struct {
+	Flows         []NetworkFlowSummary `json:"flows"`
+	NextCursor    string               `json:"nextCursor"`
+	HighWatermark string               `json:"highWatermark"`
+}
+type NetworkFlowRead struct {
+	FlowID      string `json:"flowId"`
+	SessionID   string `json:"sessionId"`
+	BindingID   string `json:"bindingId"`
+	DeviceID    string `json:"deviceId,omitempty,omitzero"`
+	Generation  string `json:"generation"`
+	WorkspaceID string `json:"workspaceId"`
+	SourceKind  string `json:"sourceKind"`
+	SourceID    string `json:"sourceId"`
+	Revision    string `json:"revision"`
+	Offset      string `json:"offset"`
+	Total       string `json:"total"`
+	Base64      string `json:"base64"`
+	NextCursor  string `json:"nextCursor"`
+}
+type NetworkFlowSummary struct {
+	FlowID           string `json:"flowId"`
+	SessionID        string `json:"sessionId"`
+	BindingID        string `json:"bindingId"`
+	DeviceID         string `json:"deviceId,omitempty,omitzero"`
+	Generation       string `json:"generation"`
+	Status           int64  `json:"status,omitempty,omitzero"`
+	SourceLevel      string `json:"sourceLevel"`
+	At               string `json:"at"`
+	Protocol         string `json:"protocol,omitempty,omitzero"`
+	Grpc             bool   `json:"grpc,omitempty,omitzero"`
+	Lifecycle        string `json:"lifecycle,omitempty,omitzero"`
+	Incomplete       bool   `json:"incomplete,omitempty,omitzero"`
+	Truncated        bool   `json:"truncated,omitempty,omitzero"`
+	ExchangeRef      string `json:"exchangeRef,omitempty,omitzero"`
+	StreamChunkCount int64  `json:"streamChunkCount,omitempty,omitzero"`
+	URLPreview       string `json:"urlPreview"`
+	URLTruncated     bool   `json:"urlTruncated"`
+	MethodPreview    string `json:"methodPreview"`
+	MethodTruncated  bool   `json:"methodTruncated"`
+	RuleIDPreview    string `json:"ruleIdPreview"`
+	RuleIDTruncated  bool   `json:"ruleIdTruncated"`
+}
+type NetworkFlowsReadResult struct {
+	EvidenceID string           `json:"evidenceId"`
+	Facts      NetworkFlowFacts `json:"facts"`
+}
+type NetworkMockCounterSnapshot struct {
+	RuleID           string `json:"ruleId"`
+	StateRef         string `json:"stateRef"`
+	Generation       string `json:"generation"`
+	ProgramHash      string `json:"programHash"`
+	Scope            string `json:"scope"`
+	GlobalAllocated  string `json:"globalAllocated"`
+	BindingAllocated string `json:"bindingAllocated"`
+}
+type NetworkMockDecision struct {
+	StateRef      string `json:"stateRef"`
+	Generation    string `json:"generation"`
+	Ordinal       string `json:"ordinal"`
+	ResponseIndex int64  `json:"responseIndex"`
+	Outcome       string `json:"outcome"`
+	Exhausted     bool   `json:"exhausted"`
+	ProgramHash   string `json:"programHash"`
+	RuleRevision  string `json:"ruleRevision"`
+	RuleID        string `json:"ruleId"`
+	BindingID     string `json:"bindingId"`
+}
+type NetworkMockResponse struct {
+	Status           int64               `json:"status"`
+	Headers          map[string][]string `json:"headers,omitempty,omitzero"`
+	Body             string              `json:"body,omitempty,omitzero"`
+	BodyBase64       string              `json:"bodyBase64,omitempty,omitzero"`
+	MessageType      string              `json:"messageType,omitempty,omitzero"`
+	SchemaSources    map[string]string   `json:"schemaSources,omitempty,omitzero"`
+	SchemaRoots      []string            `json:"schemaRoots,omitempty,omitzero"`
+	Grpc             bool                `json:"grpc,omitempty,omitzero"`
+	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
+	GrpcTrailersOnly *bool               `json:"grpcTrailersOnly,omitempty,omitzero"`
+}
+type NetworkMockSnapshot struct {
+	BindingID    string                       `json:"bindingId"`
+	RuleRevision string                       `json:"ruleRevision"`
+	AsOf         string                       `json:"asOf"`
+	States       []NetworkMockCounterSnapshot `json:"states"`
+}
+type NetworkMockState struct {
+	StateRef        string `json:"stateRef"`
+	WorkspaceID     string `json:"workspaceId"`
+	Scope           string `json:"scope"`
+	RuleRevision    string `json:"ruleRevision"`
+	StateID         string `json:"stateId,omitempty,omitzero"`
+	OriginBindingID string `json:"originBindingId,omitempty,omitzero"`
+	OriginSessionID string `json:"originSessionId,omitempty,omitzero"`
+	RuleID          string `json:"ruleId,omitempty,omitzero"`
+	ProgramHash     string `json:"programHash"`
+	HeadGeneration  string `json:"headGeneration"`
+	CreatedAt       string `json:"createdAt"`
+}
+type NetworkMockStateGeneration struct {
+	StateRef   string `json:"stateRef"`
+	Generation string `json:"generation"`
+	Allocated  string `json:"allocated"`
+	CreatedAt  string `json:"createdAt"`
+}
+type NetworkMockStatePin struct {
+	RuleID      string `json:"ruleId"`
+	StateRef    string `json:"stateRef"`
+	Generation  string `json:"generation"`
+	ProgramHash string `json:"programHash"`
+}
+type NetworkMockStateSelection struct {
+	SessionID  string `json:"sessionId"`
+	RuleID     string `json:"ruleId"`
+	StateRef   string `json:"stateRef"`
+	Generation string `json:"generation"`
+}
+type NetworkMockStateSpec struct {
+	StateID    string            `json:"stateId,omitempty,omitzero"`
+	Sequence   []NetworkMockStep `json:"sequence"`
+	Exhaustion string            `json:"exhaustion"`
+}
+type NetworkMockStateView struct {
+	State      NetworkMockState           `json:"state"`
+	Generation NetworkMockStateGeneration `json:"generation"`
+}
+type NetworkMockStep struct {
+	Count    int64               `json:"count"`
+	Response NetworkMockResponse `json:"response"`
+}
+type NetworkProxyEndpoint struct {
+	RouteID        string `json:"routeId"`
+	SessionID      string `json:"sessionId"`
+	BindingID      string `json:"bindingId"`
+	ProxyAddress   string `json:"proxyAddress"`
+	SourceStrength string `json:"sourceStrength"`
+	EndpointID     string `json:"endpointId"`
+	AttemptID      string `json:"attemptId"`
+}
+type NetworkRequestMetadata struct {
+	Method           string              `json:"method"`
+	URL              string              `json:"url"`
+	Host             string              `json:"host,omitempty,omitzero"`
+	Protocol         string              `json:"protocol,omitempty,omitzero"`
+	Headers          map[string][]string `json:"headers"`
+	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
+	ContentLength    string              `json:"contentLength,omitempty,omitzero"`
+	TransferEncoding []string            `json:"transferEncoding,omitempty,omitzero"`
+}
+type NetworkResponseMetadata struct {
+	Status           int64               `json:"status"`
+	Headers          map[string][]string `json:"headers"`
+	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
+	ContentLength    string              `json:"contentLength,omitempty,omitzero"`
+	TransferEncoding []string            `json:"transferEncoding,omitempty,omitzero"`
+	Protocol         string              `json:"protocol,omitempty,omitzero"`
+	StatusText       string              `json:"statusText,omitempty,omitzero"`
+	GrpcTrailersOnly *bool               `json:"grpcTrailersOnly,omitempty,omitzero"`
+}
+type NetworkReview struct {
+	ReviewID   string                `json:"reviewId"`
+	RulesHash  string                `json:"rulesHash"`
+	SchemaHash string                `json:"schemaHash"`
+	CreatedAt  string                `json:"createdAt"`
+	ExpiresAt  string                `json:"expiresAt"`
+	RuleCount  int64                 `json:"ruleCount"`
+	Losses     []NetworkReviewLoss   `json:"losses"`
+	Samples    []NetworkReviewSample `json:"samples"`
+}
+type NetworkReviewLoss struct {
+	Code   string `json:"code"`
+	RuleID string `json:"ruleId,omitempty,omitzero"`
+	FlowID string `json:"flowId,omitempty,omitzero"`
+}
+type NetworkReviewSample struct {
+	FlowID string `json:"flowId"`
+	RuleID string `json:"ruleId,omitempty,omitzero"`
+	Action string `json:"action,omitempty,omitzero"`
+	State  string `json:"state"`
 }
 type NetworkRule struct {
 	ID               string                `json:"id"`
@@ -468,7 +1538,112 @@ type NetworkRule struct {
 	Trailers         map[string][]string   `json:"trailers,omitempty,omitzero"`
 	GrpcTrailersOnly *bool                 `json:"grpcTrailersOnly,omitempty,omitzero"`
 	State            *NetworkMockStateSpec `json:"state,omitempty,omitzero"`
+	RequestBody      *RequestBodyMatch     `json:"requestBody,omitempty,omitzero"`
 }
+type NetworkSession struct {
+	SessionID     string                `json:"sessionId"`
+	WorkspaceID   string                `json:"workspaceId"`
+	DeviceID      string                `json:"deviceId,omitempty,omitzero"`
+	Generation    string                `json:"generation"`
+	State         string                `json:"state"`
+	Address       string                `json:"address"`
+	SourceAddress string                `json:"sourceAddress"`
+	Rules         []NetworkRule         `json:"rules"`
+	BorrowedBy    string                `json:"borrowedBy,omitempty,omitzero"`
+	BindingID     string                `json:"bindingId,omitempty,omitzero"`
+	MockSetID     string                `json:"mockSetId,omitempty,omitzero"`
+	MockRevision  string                `json:"mockRevision,omitempty,omitzero"`
+	RulesHash     string                `json:"rulesHash,omitempty,omitzero"`
+	RulesOmitted  bool                  `json:"rulesOmitted,omitempty,omitzero"`
+	RouteID       string                `json:"routeId,omitempty,omitzero"`
+	RuleRevision  string                `json:"ruleRevision,omitempty,omitzero"`
+	MockStates    []NetworkMockStatePin `json:"mockStates,omitempty,omitzero"`
+}
+type NetworkSnapshotPage struct {
+	Snapshots     []NetworkSnapshotSummary `json:"snapshots"`
+	NextCursor    string                   `json:"nextCursor"`
+	HighWatermark string                   `json:"highWatermark"`
+}
+type NetworkSnapshotSummary struct {
+	SnapshotID   string               `json:"snapshotId"`
+	WorkspaceID  string               `json:"workspaceId"`
+	SessionID    string               `json:"sessionId"`
+	DeviceID     string               `json:"deviceId,omitempty,omitzero"`
+	BindingID    string               `json:"bindingId"`
+	Generation   string               `json:"generation"`
+	Reason       string               `json:"reason"`
+	State        string               `json:"state"`
+	CreatedAt    string               `json:"createdAt"`
+	ExpiresAt    string               `json:"expiresAt"`
+	BorrowedBy   string               `json:"borrowedBy,omitempty,omitzero"`
+	Revision     string               `json:"revision"`
+	InFlight     int64                `json:"inFlight"`
+	FlowCount    int64                `json:"flowCount"`
+	RuleRevision string               `json:"ruleRevision,omitempty,omitzero"`
+	MockState    *NetworkMockSnapshot `json:"mockState,omitempty,omitzero"`
+}
+type NetworkStreamChunk struct {
+	ChunkID    string `json:"chunkId"`
+	FlowID     string `json:"flowId"`
+	SessionID  string `json:"sessionId"`
+	BindingID  string `json:"bindingId"`
+	DeviceID   string `json:"deviceId,omitempty,omitzero"`
+	EvidenceID string `json:"evidenceId"`
+	At         string `json:"at"`
+	Hash       string `json:"hash"`
+	Sequence   string `json:"sequence"`
+	Kind       string `json:"kind"`
+	Direction  string `json:"direction"`
+	Offset     string `json:"offset"`
+	Size       string `json:"size"`
+	FirstFrame int64  `json:"firstFrame,omitempty,omitzero"`
+	LastFrame  int64  `json:"lastFrame,omitempty,omitzero"`
+}
+type NetworkStreamPage struct {
+	Chunks        []NetworkStreamChunk `json:"chunks"`
+	NextCursor    string               `json:"nextCursor"`
+	HighWatermark string               `json:"highWatermark"`
+	Lifecycle     string               `json:"lifecycle"`
+	Truncated     bool                 `json:"truncated"`
+}
+type Obligation struct {
+	ObligationID   string `json:"obligationId"`
+	Required       bool   `json:"required"`
+	Source         string `json:"source"`
+	SourceStrength string `json:"sourceStrength,omitempty,omitzero"`
+}
+type Observation struct {
+	Origin               ObservationOrigin     `json:"origin"`
+	ObsID                string                `json:"obsId"`
+	CaptureSeq           string                `json:"captureSeq"`
+	DeviceID             string                `json:"deviceId"`
+	Epoch                string                `json:"epoch"`
+	AppContext           string                `json:"appContext"`
+	Viewport             map[string]any        `json:"viewport"`
+	StudioStart          string                `json:"studioStart"`
+	StudioEnd            string                `json:"studioEnd"`
+	StudioMonotonicStart string                `json:"studioMonotonicStart,omitempty,omitzero"`
+	StudioMonotonicEnd   string                `json:"studioMonotonicEnd,omitempty,omitzero"`
+	DeviceTime           string                `json:"deviceTime,omitempty,omitzero"`
+	AfterInput           string                `json:"afterInput,omitempty,omitzero"`
+	AfterSettled         bool                  `json:"afterSettled"`
+	ContentHash          string                `json:"contentHash,omitempty,omitzero"`
+	Tree                 []UINode              `json:"tree,omitempty,omitzero"`
+	TreeStructure        string                `json:"treeStructure,omitempty,omitzero"`
+	ScreenshotRef        string                `json:"screenshotRef,omitempty,omitzero"`
+	TreeRef              string                `json:"treeRef,omitempty,omitzero"`
+	StudioInstanceID     string                `json:"studioInstanceId"`
+	InputStateHash       string                `json:"inputStateHash"`
+	KeyboardVisible      *bool                 `json:"keyboardVisible,omitempty,omitzero"`
+	TreeComplete         *bool                 `json:"treeComplete,omitempty,omitzero"`
+	SessionID            string                `json:"sessionId"`
+	Projection           ObservationProjection `json:"projection"`
+}
+type ObservationOrigin struct {
+	HoldID         string `json:"holdId"`
+	ConnectionHash string `json:"connectionHash"`
+}
+type ObservationProjection = string
 type PlannedCase struct {
 	Title             string                   `json:"title"`
 	Source            string                   `json:"source"`
@@ -503,343 +1678,11 @@ type PreparationStep struct {
 	FinishedAt  string   `json:"finishedAt,omitempty,omitzero"`
 	ErrorCode   string   `json:"errorCode,omitempty,omitzero"`
 }
-type NativeReadError struct {
-	Method string `json:"method"`
-	Code   string `json:"code"`
-}
-type NativeAppContext struct {
-	DeviceID   string `json:"deviceId"`
-	SessionID  string `json:"sessionId"`
-	AppContext string `json:"appContext"`
-}
-type NativeHello struct {
-	ProtocolVersion string                `json:"protocolVersion"`
-	DeviceID        string                `json:"deviceId"`
-	Platform        string                `json:"platform"`
-	Session         NativeExecutionStatus `json:"session"`
-	Capabilities    map[string]Capability `json:"capabilities"`
-}
 type PreparationSummary struct {
 	PreparationID string            `json:"preparationId"`
 	DeviceID      string            `json:"deviceId"`
 	State         string            `json:"state"`
 	Steps         []PreparationStep `json:"steps"`
-}
-type DeviceCarrier struct {
-	DebugTarget string `json:"debugTarget"`
-	Kind        string `json:"kind"`
-	State       string `json:"state"`
-}
-type DevicePresence struct {
-	Status    string          `json:"status"`
-	CheckedAt string          `json:"checkedAt"`
-	Basis     string          `json:"basis"`
-	Carriers  []DeviceCarrier `json:"carriers"`
-}
-type DeviceControl struct {
-	Status    string `json:"status"`
-	CheckedAt string `json:"checkedAt"`
-	Basis     string `json:"basis"`
-	SessionID string `json:"sessionId,omitempty,omitzero"`
-}
-type Selector = any
-type AgentQuery struct {
-	Value             any      `json:"value"`
-	PublicExplanation string   `json:"publicExplanation"`
-	EvidenceRefs      []string `json:"evidenceRefs"`
-}
-type AgentFrame struct {
-	Observation       Observation `json:"observation"`
-	Value             any         `json:"value"`
-	PublicExplanation string      `json:"publicExplanation"`
-	EvidenceRefs      []string    `json:"evidenceRefs"`
-}
-type AgentWatchResult struct {
-	Frames []AgentFrame `json:"frames"`
-	Status string       `json:"status"`
-}
-type NetworkSession struct {
-	SessionID     string                `json:"sessionId"`
-	WorkspaceID   string                `json:"workspaceId"`
-	DeviceID      string                `json:"deviceId,omitempty,omitzero"`
-	Generation    string                `json:"generation"`
-	State         string                `json:"state"`
-	Address       string                `json:"address"`
-	SourceAddress string                `json:"sourceAddress"`
-	Rules         []NetworkRule         `json:"rules"`
-	BorrowedBy    string                `json:"borrowedBy,omitempty,omitzero"`
-	BindingID     string                `json:"bindingId,omitempty,omitzero"`
-	MockSetID     string                `json:"mockSetId,omitempty,omitzero"`
-	MockRevision  string                `json:"mockRevision,omitempty,omitzero"`
-	RulesHash     string                `json:"rulesHash,omitempty,omitzero"`
-	RulesOmitted  bool                  `json:"rulesOmitted,omitempty,omitzero"`
-	RouteID       string                `json:"routeId,omitempty,omitzero"`
-	RuleRevision  string                `json:"ruleRevision,omitempty,omitzero"`
-	MockStates    []NetworkMockStatePin `json:"mockStates,omitempty,omitzero"`
-}
-type AttemptOperationRequest = any
-type AttemptLaunchParams struct {
-	Arguments   map[string]string `json:"arguments,omitempty,omitzero"`
-	AbilityName string            `json:"abilityName,omitempty,omitzero"`
-	InputID     string            `json:"inputId"`
-}
-type AttemptLaunch struct {
-	AttemptID string              `json:"attemptId"`
-	Operation any                 `json:"operation"`
-	Params    AttemptLaunchParams `json:"params"`
-}
-type AttemptTerminateParams struct {
-	Arguments   map[string]string `json:"arguments,omitempty,omitzero"`
-	AbilityName string            `json:"abilityName,omitempty,omitzero"`
-	InputID     string            `json:"inputId"`
-}
-type AttemptTerminate struct {
-	AttemptID string                 `json:"attemptId"`
-	Operation any                    `json:"operation"`
-	Params    AttemptTerminateParams `json:"params"`
-}
-type AttemptTapParams struct {
-	Selector      Selector `json:"selector,omitempty,omitzero"`
-	X             float64  `json:"x,omitempty,omitzero"`
-	Y             float64  `json:"y,omitempty,omitzero"`
-	InputID       string   `json:"inputId"`
-	ObservationID string   `json:"observationId,omitempty,omitzero"`
-}
-type AttemptTap struct {
-	AttemptID string           `json:"attemptId"`
-	Operation any              `json:"operation"`
-	Params    AttemptTapParams `json:"params"`
-}
-type AttemptTypeParams struct {
-	Selector      Selector `json:"selector"`
-	Text          string   `json:"text"`
-	Replace       bool     `json:"replace,omitempty,omitzero"`
-	InputID       string   `json:"inputId"`
-	ObservationID string   `json:"observationId,omitempty,omitzero"`
-}
-type AttemptType struct {
-	AttemptID string            `json:"attemptId"`
-	Operation any               `json:"operation"`
-	Params    AttemptTypeParams `json:"params"`
-}
-type AttemptSwipeParams struct {
-	From          []float64 `json:"from"`
-	To            []float64 `json:"to"`
-	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
-	InputID       string    `json:"inputId"`
-	ObservationID string    `json:"observationId,omitempty,omitzero"`
-}
-type AttemptSwipe struct {
-	AttemptID string             `json:"attemptId"`
-	Operation any                `json:"operation"`
-	Params    AttemptSwipeParams `json:"params"`
-}
-type AttemptKeyParams struct {
-	Key           string `json:"key"`
-	InputID       string `json:"inputId"`
-	ObservationID string `json:"observationId,omitempty,omitzero"`
-}
-type AttemptKey struct {
-	AttemptID string           `json:"attemptId"`
-	Operation any              `json:"operation"`
-	Params    AttemptKeyParams `json:"params"`
-}
-type AttemptGestureParams struct {
-	From          []float64 `json:"from"`
-	To            []float64 `json:"to"`
-	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
-	InputID       string    `json:"inputId"`
-	ObservationID string    `json:"observationId,omitempty,omitzero"`
-}
-type AttemptGesture struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    AttemptGestureParams `json:"params"`
-}
-type AttemptCheckUIParams struct {
-	ObligationID  string   `json:"obligationId"`
-	Selector      Selector `json:"selector"`
-	Matcher       any      `json:"matcher"`
-	Expected      any      `json:"expected,omitempty,omitzero"`
-	TimeoutMs     int64    `json:"timeoutMs,omitempty,omitzero"`
-	ObservationID string   `json:"observationId,omitempty,omitzero"`
-}
-type AttemptCheckUI struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    AttemptCheckUIParams `json:"params"`
-}
-type AttemptCheckNetworkParams struct {
-	ObligationID   string `json:"obligationId"`
-	Rule           string `json:"rule"`
-	TimeoutMs      int64  `json:"timeoutMs,omitempty,omitzero"`
-	SourceStrength string `json:"sourceStrength,omitempty,omitzero"`
-}
-type AttemptCheckNetwork struct {
-	AttemptID string                    `json:"attemptId"`
-	Operation any                       `json:"operation"`
-	Params    AttemptCheckNetworkParams `json:"params"`
-}
-type AttemptCheckBackendParams struct {
-	ObligationID string `json:"obligationId"`
-	Path         string `json:"path"`
-	Expected     any    `json:"expected,omitempty,omitzero"`
-}
-type AttemptCheckBackend struct {
-	AttemptID string                    `json:"attemptId"`
-	Operation any                       `json:"operation"`
-	Params    AttemptCheckBackendParams `json:"params"`
-}
-type AttemptCheckValueParams struct {
-	ObligationID string `json:"obligationId"`
-	Actual       any    `json:"actual"`
-	Expected     any    `json:"expected"`
-}
-type AttemptCheckValue struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptCheckValueParams `json:"params"`
-}
-type AttemptCheckVisualParams struct {
-	ObligationID string `json:"obligationId"`
-	Baseline     string `json:"baseline"`
-}
-type AttemptCheckVisual struct {
-	AttemptID string                   `json:"attemptId"`
-	Operation any                      `json:"operation"`
-	Params    AttemptCheckVisualParams `json:"params"`
-}
-type AttemptBackendParams struct {
-	Method any    `json:"method"`
-	Path   string `json:"path"`
-	Body   any    `json:"body,omitempty,omitzero"`
-}
-type AttemptBackend struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    AttemptBackendParams `json:"params"`
-}
-type AttemptObserveParams = any
-type AttemptObserve struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    AttemptObserveParams `json:"params"`
-}
-type AttemptWaitParams struct {
-	Selector  Selector `json:"selector"`
-	Condition string   `json:"condition,omitempty,omitzero"`
-	Expected  any      `json:"expected,omitempty,omitzero"`
-	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
-}
-type AttemptWait struct {
-	AttemptID string            `json:"attemptId"`
-	Operation any               `json:"operation"`
-	Params    AttemptWaitParams `json:"params"`
-}
-type AttemptFixtureOpenParams struct {
-	Name string `json:"name"`
-}
-type AttemptFixtureOpen struct {
-	AttemptID string                   `json:"attemptId"`
-	Operation any                      `json:"operation"`
-	Params    AttemptFixtureOpenParams `json:"params"`
-}
-type AttemptFixtureCloseParams struct {
-	Name   string `json:"name"`
-	Status any    `json:"status"`
-}
-type AttemptFixtureClose struct {
-	AttemptID string                    `json:"attemptId"`
-	Operation any                       `json:"operation"`
-	Params    AttemptFixtureCloseParams `json:"params"`
-}
-type AttemptAgentActParams struct {
-	Goal    string         `json:"goal"`
-	Hints   map[string]any `json:"hints,omitempty,omitzero"`
-	InputID string         `json:"inputId"`
-}
-type AttemptAgentAct struct {
-	AttemptID string                `json:"attemptId"`
-	Operation any                   `json:"operation"`
-	Params    AttemptAgentActParams `json:"params"`
-}
-type AttemptAgentQueryParams struct {
-	Instruction string         `json:"instruction"`
-	Schema      map[string]any `json:"schema"`
-}
-type AttemptAgentQuery struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptAgentQueryParams `json:"params"`
-}
-type AttemptAgentWatchParams struct {
-	Instruction string         `json:"instruction"`
-	Schema      map[string]any `json:"schema"`
-	DurationMs  int64          `json:"durationMs,omitempty,omitzero"`
-	IntervalMs  int64          `json:"intervalMs,omitempty,omitzero"`
-	MaxFrames   int64          `json:"maxFrames,omitempty,omitzero"`
-}
-type AttemptAgentWatch struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptAgentWatchParams `json:"params"`
-}
-type AttemptDragParams struct {
-	From          []float64 `json:"from"`
-	To            []float64 `json:"to"`
-	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
-	InputID       string    `json:"inputId"`
-	ObservationID string    `json:"observationId,omitempty,omitzero"`
-}
-type AttemptDrag struct {
-	AttemptID string            `json:"attemptId"`
-	Operation any               `json:"operation"`
-	Params    AttemptDragParams `json:"params"`
-}
-type AttemptPinchParams struct {
-	Center        []float64 `json:"center,omitempty,omitzero"`
-	Scale         float64   `json:"scale"`
-	DurationMs    int64     `json:"durationMs,omitempty,omitzero"`
-	InputID       string    `json:"inputId"`
-	ObservationID string    `json:"observationId,omitempty,omitzero"`
-	Selector      Selector  `json:"selector,omitempty,omitzero"`
-}
-type AttemptPinch struct {
-	AttemptID string             `json:"attemptId"`
-	Operation any                `json:"operation"`
-	Params    AttemptPinchParams `json:"params"`
-}
-type AttemptBackgroundParams struct {
-	InputID       string `json:"inputId"`
-	DurationMs    int64  `json:"durationMs,omitempty,omitzero"`
-	AbilityName   string `json:"abilityName,omitempty,omitzero"`
-	ObservationID string `json:"observationId,omitempty,omitzero"`
-	LaunchType    string `json:"launchType,omitempty,omitzero"`
-}
-type AttemptBackground struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptBackgroundParams `json:"params"`
-}
-type AttemptArtifactScreenshotParams struct {
-	Selector Selector `json:"selector"`
-}
-type AttemptArtifactScreenshot struct {
-	AttemptID string                          `json:"attemptId"`
-	Operation any                             `json:"operation"`
-	Params    AttemptArtifactScreenshotParams `json:"params"`
-}
-type AttemptArtifactAttachParams struct {
-	Name        string  `json:"name"`
-	ContentType string  `json:"contentType"`
-	EvidenceID  string  `json:"evidenceId,omitempty,omitzero"`
-	Bounds      []int64 `json:"bounds,omitempty,omitzero"`
-	Text        string  `json:"text,omitempty,omitzero"`
-}
-type AttemptArtifactAttach struct {
-	AttemptID string                      `json:"attemptId"`
-	Operation any                         `json:"operation"`
-	Params    AttemptArtifactAttachParams `json:"params"`
 }
 type ProtoDecodeParams struct {
 	FlowID        string            `json:"flowId"`
@@ -850,246 +1693,10 @@ type ProtoDecodeParams struct {
 	Encoding      string            `json:"encoding,omitempty,omitzero"`
 	Framed        bool              `json:"framed"`
 }
-type AttemptAttachment struct {
-	Name        string  `json:"name"`
-	ContentType string  `json:"contentType"`
-	EvidenceID  string  `json:"evidenceId"`
-	Bounds      []int64 `json:"bounds,omitempty,omitzero"`
-}
-type AuthorFailure struct {
-	Stage string `json:"stage"`
-	Index int64  `json:"index"`
-	Code  string `json:"code"`
-}
-type AttemptAgentCheckParams struct {
-	ObligationID string `json:"obligationId"`
-	Expectation  string `json:"expectation"`
-}
-type AttemptAgentCheck struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptAgentCheckParams `json:"params"`
-}
-type JSONPatchOperation struct {
+type ProtoPatch struct {
+	Path  []string        `json:"path"`
 	Op    string          `json:"op"`
-	Path  string          `json:"path"`
-	From  *string         `json:"from,omitempty,omitzero"`
 	Value json.RawMessage `json:"value,omitempty,omitzero"`
-}
-type WebSocketFrame struct {
-	Direction     string `json:"direction"`
-	Seq           int64  `json:"seq"`
-	Opcode        int64  `json:"opcode"`
-	Fin           bool   `json:"fin"`
-	Rsv1          bool   `json:"rsv1"`
-	Rsv2          bool   `json:"rsv2"`
-	Rsv3          bool   `json:"rsv3"`
-	Masked        bool   `json:"masked"`
-	PayloadBase64 string `json:"payloadBase64"`
-}
-type WebSocketEvidence struct {
-	Version   int64            `json:"version"`
-	Frames    []WebSocketFrame `json:"frames"`
-	Truncated bool             `json:"truncated"`
-}
-type NetworkRequestMetadata struct {
-	Method           string              `json:"method"`
-	URL              string              `json:"url"`
-	Host             string              `json:"host,omitempty,omitzero"`
-	Protocol         string              `json:"protocol,omitempty,omitzero"`
-	Headers          map[string][]string `json:"headers"`
-	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
-	ContentLength    string              `json:"contentLength,omitempty,omitzero"`
-	TransferEncoding []string            `json:"transferEncoding,omitempty,omitzero"`
-}
-type NetworkResponseMetadata struct {
-	Status           int64               `json:"status"`
-	Headers          map[string][]string `json:"headers"`
-	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
-	ContentLength    string              `json:"contentLength,omitempty,omitzero"`
-	TransferEncoding []string            `json:"transferEncoding,omitempty,omitzero"`
-	Protocol         string              `json:"protocol,omitempty,omitzero"`
-	StatusText       string              `json:"statusText,omitempty,omitzero"`
-	GrpcTrailersOnly *bool               `json:"grpcTrailersOnly,omitempty,omitzero"`
-}
-type NetworkExchange struct {
-	Version           int64                   `json:"version"`
-	FlowID            string                  `json:"flowId"`
-	Request           NetworkRequestMetadata  `json:"request"`
-	Response          NetworkResponseMetadata `json:"response,omitempty,omitzero"`
-	ForwardedRequest  NetworkRequestMetadata  `json:"forwardedRequest,omitempty,omitzero"`
-	DeliveredResponse NetworkResponseMetadata `json:"deliveredResponse,omitempty,omitzero"`
-}
-type DiscoveryCandidate struct {
-	CandidateID string `json:"candidateId"`
-	Platform    string `json:"platform"`
-	Kind        string `json:"kind"`
-	DebugTarget string `json:"debugTarget"`
-	Code        string `json:"code"`
-	CheckedAt   string `json:"checkedAt"`
-}
-type InstallArtifactSource struct {
-	Platform     string   `json:"platform"`
-	RuntimeKinds []string `json:"runtimeKinds"`
-	Path         string   `json:"path"`
-}
-type FrozenInstallArtifact struct {
-	Platform     string   `json:"platform"`
-	RuntimeKinds []string `json:"runtimeKinds"`
-	Sha256       string   `json:"sha256"`
-	Extension    string   `json:"extension"`
-	Size         string   `json:"size"`
-}
-type WebTarget struct {
-	TargetID string `json:"targetId"`
-	App      string `json:"app"`
-	URL      string `json:"url"`
-	Title    string `json:"title"`
-}
-type WebRoot struct {
-	Kind        string `json:"kind"`
-	Selector    string `json:"selector"`
-	ExpectedURL string `json:"expectedUrl,omitempty,omitzero"`
-}
-type WebBinding struct {
-	ContextID           string    `json:"contextId"`
-	DeviceID            string    `json:"deviceId"`
-	App                 string    `json:"app"`
-	TargetID            string    `json:"targetId"`
-	URL                 string    `json:"url"`
-	DocumentID          string    `json:"documentId"`
-	RootPath            []WebRoot `json:"rootPath"`
-	Epoch               string    `json:"epoch"`
-	NativeObservationID string    `json:"nativeObservationId"`
-	SessionID           string    `json:"sessionId,omitempty,omitzero"`
-}
-type WebSelectorStep struct {
-	Kind          string `json:"kind"`
-	Value         string `json:"value,omitempty,omitzero"`
-	Name          string `json:"name,omitempty,omitzero"`
-	Exact         bool   `json:"exact,omitempty,omitzero"`
-	IncludeHidden bool   `json:"includeHidden,omitempty,omitzero"`
-	Index         *int64 `json:"index,omitempty,omitzero"`
-}
-type WebSelector struct {
-	Steps []WebSelectorStep `json:"steps"`
-}
-type WebBox struct {
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
-}
-type WebElement struct {
-	NodeID         string  `json:"nodeId"`
-	Tag            string  `json:"tag"`
-	ID             string  `json:"id"`
-	Text           string  `json:"text"`
-	TextComplete   bool    `json:"textComplete"`
-	Value          *string `json:"value,omitempty,omitzero"`
-	ValueAvailable bool    `json:"valueAvailable"`
-	Enabled        bool    `json:"enabled"`
-	Visible        bool    `json:"visible"`
-	Editable       bool    `json:"editable"`
-	Checked        *bool   `json:"checked,omitempty,omitzero"`
-	Focused        bool    `json:"focused"`
-	Bounds         WebBox  `json:"bounds"`
-}
-type WebInspection struct {
-	Binding     WebBinding   `json:"binding"`
-	CaptureID   string       `json:"captureId"`
-	Complete    bool         `json:"complete"`
-	Total       int64        `json:"total"`
-	Elements    []WebElement `json:"elements"`
-	EvidenceRef string       `json:"evidenceRef"`
-}
-type WebBindRequest struct {
-	TargetID        string    `json:"targetId,omitempty,omitzero"`
-	URL             string    `json:"url"`
-	ParentContextID string    `json:"parentContextId,omitempty,omitzero"`
-	RootPath        []WebRoot `json:"rootPath,omitempty,omitzero"`
-}
-type WebInspectRequest struct {
-	ContextID string      `json:"contextId"`
-	Selector  WebSelector `json:"selector"`
-}
-type WebAction struct {
-	App       string      `json:"app"`
-	ContextID string      `json:"contextId"`
-	CaptureID string      `json:"captureId"`
-	Selector  WebSelector `json:"selector"`
-	Text      *string     `json:"text,omitempty,omitzero"`
-}
-type AttemptWebClickParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
-}
-type AttemptWebClick struct {
-	AttemptID string                `json:"attemptId"`
-	Operation string                `json:"operation"`
-	Params    AttemptWebClickParams `json:"params"`
-}
-type AttemptWebFillParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	Text          string      `json:"text"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
-}
-type AttemptWebFill struct {
-	AttemptID string               `json:"attemptId"`
-	Operation string               `json:"operation"`
-	Params    AttemptWebFillParams `json:"params"`
-}
-type AttemptWebTargetsParams struct {
-}
-type AttemptWebTargets struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation string                  `json:"operation"`
-	Params    AttemptWebTargetsParams `json:"params"`
-}
-type AttemptWebBindParams struct {
-	TargetID        string    `json:"targetId,omitempty,omitzero"`
-	URL             string    `json:"url"`
-	ParentContextID string    `json:"parentContextId,omitempty,omitzero"`
-	RootPath        []WebRoot `json:"rootPath,omitempty,omitzero"`
-}
-type AttemptWebBind struct {
-	AttemptID string               `json:"attemptId"`
-	Operation string               `json:"operation"`
-	Params    AttemptWebBindParams `json:"params"`
-}
-type AttemptWebInspectParams struct {
-	ContextID string      `json:"contextId"`
-	Selector  WebSelector `json:"selector"`
-}
-type AttemptWebInspect struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation string                  `json:"operation"`
-	Params    AttemptWebInspectParams `json:"params"`
-}
-type AttemptCheckWebParams struct {
-	ObligationID string      `json:"obligationId"`
-	ContextID    string      `json:"contextId"`
-	Selector     WebSelector `json:"selector"`
-	Matcher      string      `json:"matcher"`
-	Expected     any         `json:"expected"`
-	TimeoutMs    int64       `json:"timeoutMs,omitempty,omitzero"`
-	Negated      bool        `json:"negated,omitempty,omitzero"`
-}
-type AttemptCheckWeb struct {
-	AttemptID string                `json:"attemptId"`
-	Operation string                `json:"operation"`
-	Params    AttemptCheckWebParams `json:"params"`
-}
-type ProxyRouteRequest struct {
-	Kind          string `json:"kind"`
-	DevicePort    int64  `json:"devicePort,omitempty,omitzero"`
-	AdvertiseHost string `json:"advertiseHost,omitempty,omitzero"`
 }
 type ProxyRoute struct {
 	RouteID              string            `json:"routeId"`
@@ -1117,21 +1724,34 @@ type ProxyRoute struct {
 	RunID                string            `json:"runId,omitempty,omitzero"`
 	AttemptID            string            `json:"attemptId,omitempty,omitzero"`
 }
-type NetworkProxyEndpoint struct {
-	RouteID        string `json:"routeId"`
-	SessionID      string `json:"sessionId"`
-	BindingID      string `json:"bindingId"`
-	ProxyAddress   string `json:"proxyAddress"`
-	SourceStrength string `json:"sourceStrength"`
-	EndpointID     string `json:"endpointId"`
-	AttemptID      string `json:"attemptId"`
+type ProxyRouteRequest struct {
+	Kind          string `json:"kind"`
+	DevicePort    int64  `json:"devicePort,omitempty,omitzero"`
+	AdvertiseHost string `json:"advertiseHost,omitempty,omitzero"`
 }
-type AttemptNetProxyParams struct {
+type Readiness struct {
+	Status      string `json:"status"`
+	Basis       string `json:"basis"`
+	CheckedAt   string `json:"checkedAt,omitempty,omitzero"`
+	EvidenceRef string `json:"evidenceRef,omitempty,omitzero"`
 }
-type AttemptNetProxy struct {
-	AttemptID string                `json:"attemptId"`
-	Operation string                `json:"operation"`
-	Params    AttemptNetProxyParams `json:"params"`
+type Receipt struct {
+	InputID       string `json:"inputId"`
+	PayloadHash   string `json:"payloadHash"`
+	Epoch         string `json:"epoch"`
+	Seq           string `json:"seq,omitempty,omitzero"`
+	Outcome       string `json:"outcome"`
+	Source        string `json:"source"`
+	TerminalBasis string `json:"terminalBasis,omitempty,omitzero"`
+	Partial       bool   `json:"partial,omitempty,omitzero"`
+	ActiveContact bool   `json:"activeContact,omitempty,omitzero"`
+	At            string `json:"at"`
+	SessionID     string `json:"sessionId,omitempty,omitzero"`
+}
+type RecognizedTextLine struct {
+	Text       string      `json:"text"`
+	Polygon    [][]float64 `json:"polygon"`
+	Confidence *float64    `json:"confidence,omitempty,omitzero"`
 }
 type ReportArchive struct {
 	ArchiveID  string `json:"archiveId"`
@@ -1150,223 +1770,58 @@ type ReportArchiveChunk struct {
 	Sha256     string `json:"sha256"`
 	Eof        bool   `json:"eof"`
 }
-type NetworkReviewLoss struct {
-	Code   string `json:"code"`
-	RuleID string `json:"ruleId,omitempty,omitzero"`
-	FlowID string `json:"flowId,omitempty,omitzero"`
+type RequestBodyMatch struct {
+	MessageType string          `json:"messageType,omitempty,omitzero"`
+	Fields      json.RawMessage `json:"fields"`
 }
-type NetworkReviewSample struct {
-	FlowID string `json:"flowId"`
-	RuleID string `json:"ruleId,omitempty,omitzero"`
-	Action string `json:"action,omitempty,omitzero"`
-	State  string `json:"state"`
+type ResourceClosure struct {
+	ResourceID         string         `json:"resourceId"`
+	Kind               string         `json:"kind"`
+	OwnerScope         string         `json:"ownerScope"`
+	OwnerID            string         `json:"ownerId"`
+	Critical           bool           `json:"critical"`
+	RequiredForVerdict bool           `json:"requiredForVerdict"`
+	Status             string         `json:"status"`
+	ProofRef           string         `json:"proofRef,omitempty,omitzero"`
+	Reason             string         `json:"reason,omitempty,omitzero"`
+	DeviceID           string         `json:"deviceId,omitempty,omitzero"`
+	Metadata           map[string]any `json:"metadata,omitempty,omitzero"`
 }
-type NetworkReview struct {
-	ReviewID   string                `json:"reviewId"`
-	RulesHash  string                `json:"rulesHash"`
-	SchemaHash string                `json:"schemaHash"`
-	CreatedAt  string                `json:"createdAt"`
-	ExpiresAt  string                `json:"expiresAt"`
-	RuleCount  int64                 `json:"ruleCount"`
-	Losses     []NetworkReviewLoss   `json:"losses"`
-	Samples    []NetworkReviewSample `json:"samples"`
+type Run struct {
+	RunID              string            `json:"runId"`
+	WorkspaceID        string            `json:"workspaceId"`
+	DefinitionHash     string            `json:"definitionHash"`
+	DeviceIDs          []string          `json:"deviceIds"`
+	Kind               string            `json:"kind"`
+	Lifecycle          string            `json:"lifecycle"`
+	AttemptIDs         []string          `json:"attemptIds"`
+	Verdict            Verdict           `json:"verdict,omitempty,omitzero"`
+	Cleanup            []ResourceClosure `json:"cleanup,omitempty,omitzero"`
+	CreatedAt          string            `json:"createdAt"`
+	SealedAt           string            `json:"sealedAt,omitempty,omitzero"`
+	CancelRequested    bool              `json:"cancelRequested,omitempty,omitzero"`
+	AllowFlaky         bool              `json:"allowFlaky,omitempty,omitzero"`
+	CancelledDeviceIDs []string          `json:"cancelledDeviceIds,omitempty,omitzero"`
+	NetworkSessions    map[string]string `json:"networkSessions,omitempty,omitzero"`
 }
-type NetworkFlowPage struct {
-	Flows         []NetworkFlowSummary `json:"flows"`
-	NextCursor    string               `json:"nextCursor"`
-	HighWatermark string               `json:"highWatermark"`
+type Selector = any
+type SelectorAnd struct {
+	Kind     any        `json:"kind"`
+	Locators []Selector `json:"locators"`
 }
-type NetworkSnapshotSummary struct {
-	SnapshotID   string               `json:"snapshotId"`
-	WorkspaceID  string               `json:"workspaceId"`
-	SessionID    string               `json:"sessionId"`
-	DeviceID     string               `json:"deviceId,omitempty,omitzero"`
-	BindingID    string               `json:"bindingId"`
-	Generation   string               `json:"generation"`
-	Reason       string               `json:"reason"`
-	State        string               `json:"state"`
-	CreatedAt    string               `json:"createdAt"`
-	ExpiresAt    string               `json:"expiresAt"`
-	BorrowedBy   string               `json:"borrowedBy,omitempty,omitzero"`
-	Revision     string               `json:"revision"`
-	InFlight     int64                `json:"inFlight"`
-	FlowCount    int64                `json:"flowCount"`
-	RuleRevision string               `json:"ruleRevision,omitempty,omitzero"`
-	MockState    *NetworkMockSnapshot `json:"mockState,omitempty,omitzero"`
+type SelectorDescendant struct {
+	Kind     any      `json:"kind"`
+	Ancestor Selector `json:"ancestor"`
+	Locator  Selector `json:"locator"`
 }
-type NetworkSnapshotPage struct {
-	Snapshots     []NetworkSnapshotSummary `json:"snapshots"`
-	NextCursor    string                   `json:"nextCursor"`
-	HighWatermark string                   `json:"highWatermark"`
+type SelectorFilter struct {
+	Kind       any       `json:"kind"`
+	Locator    Selector  `json:"locator"`
+	HasText    TextMatch `json:"hasText,omitempty,omitzero"`
+	HasNotText TextMatch `json:"hasNotText,omitempty,omitzero"`
+	Has        Selector  `json:"has,omitempty,omitzero"`
+	HasNot     Selector  `json:"hasNot,omitempty,omitzero"`
 }
-type NetworkStreamChunk struct {
-	ChunkID    string `json:"chunkId"`
-	FlowID     string `json:"flowId"`
-	SessionID  string `json:"sessionId"`
-	BindingID  string `json:"bindingId"`
-	DeviceID   string `json:"deviceId,omitempty,omitzero"`
-	EvidenceID string `json:"evidenceId"`
-	At         string `json:"at"`
-	Hash       string `json:"hash"`
-	Sequence   string `json:"sequence"`
-	Kind       string `json:"kind"`
-	Direction  string `json:"direction"`
-	Offset     string `json:"offset"`
-	Size       string `json:"size"`
-	FirstFrame int64  `json:"firstFrame,omitempty,omitzero"`
-	LastFrame  int64  `json:"lastFrame,omitempty,omitzero"`
-}
-type NetworkStreamPage struct {
-	Chunks        []NetworkStreamChunk `json:"chunks"`
-	NextCursor    string               `json:"nextCursor"`
-	HighWatermark string               `json:"highWatermark"`
-	Lifecycle     string               `json:"lifecycle"`
-	Truncated     bool                 `json:"truncated"`
-}
-type NetworkFlowSummary struct {
-	FlowID           string `json:"flowId"`
-	SessionID        string `json:"sessionId"`
-	BindingID        string `json:"bindingId"`
-	DeviceID         string `json:"deviceId,omitempty,omitzero"`
-	Generation       string `json:"generation"`
-	Status           int64  `json:"status,omitempty,omitzero"`
-	SourceLevel      string `json:"sourceLevel"`
-	At               string `json:"at"`
-	Protocol         string `json:"protocol,omitempty,omitzero"`
-	Grpc             bool   `json:"grpc,omitempty,omitzero"`
-	Lifecycle        string `json:"lifecycle,omitempty,omitzero"`
-	Incomplete       bool   `json:"incomplete,omitempty,omitzero"`
-	Truncated        bool   `json:"truncated,omitempty,omitzero"`
-	ExchangeRef      string `json:"exchangeRef,omitempty,omitzero"`
-	StreamChunkCount int64  `json:"streamChunkCount,omitempty,omitzero"`
-	URLPreview       string `json:"urlPreview"`
-	URLTruncated     bool   `json:"urlTruncated"`
-	MethodPreview    string `json:"methodPreview"`
-	MethodTruncated  bool   `json:"methodTruncated"`
-	RuleIDPreview    string `json:"ruleIdPreview"`
-	RuleIDTruncated  bool   `json:"ruleIdTruncated"`
-}
-type NetworkFlowRead struct {
-	FlowID      string `json:"flowId"`
-	SessionID   string `json:"sessionId"`
-	BindingID   string `json:"bindingId"`
-	DeviceID    string `json:"deviceId,omitempty,omitzero"`
-	Generation  string `json:"generation"`
-	WorkspaceID string `json:"workspaceId"`
-	SourceKind  string `json:"sourceKind"`
-	SourceID    string `json:"sourceId"`
-	Revision    string `json:"revision"`
-	Offset      string `json:"offset"`
-	Total       string `json:"total"`
-	Base64      string `json:"base64"`
-	NextCursor  string `json:"nextCursor"`
-}
-type CaseDraftBase struct {
-	CaseID   string `json:"caseId"`
-	Revision int64  `json:"revision"`
-}
-type ExplorationOrigin struct {
-	RunID            string   `json:"runId"`
-	AttemptID        string   `json:"attemptId"`
-	DeviceID         string   `json:"deviceId"`
-	DefinitionHash   string   `json:"definitionHash"`
-	RecordedRevision int64    `json:"recordedRevision"`
-	EvidenceRefs     []string `json:"evidenceRefs"`
-}
-type CaseIterationBaseline struct {
-	CaseID     string                   `json:"caseId"`
-	Revision   int64                    `json:"revision"`
-	Source     string                   `json:"source"`
-	Inputs     map[string]string        `json:"inputs"`
-	MockScopes map[string][]NetworkRule `json:"mockScopes"`
-}
-type CaseIterationChange struct {
-	Category   string `json:"category"`
-	Operation  string `json:"operation"`
-	ID         string `json:"id"`
-	Occurrence int64  `json:"occurrence,omitempty,omitzero"`
-	Before     any    `json:"before,omitempty,omitzero"`
-	After      any    `json:"after,omitempty,omitzero"`
-}
-type CaseIteration struct {
-	Baseline        CaseIterationBaseline `json:"baseline"`
-	BaselineHash    string                `json:"baselineHash"`
-	CandidateHash   string                `json:"candidateHash"`
-	ChangesHash     string                `json:"changesHash"`
-	State           string                `json:"state"`
-	Changes         []CaseIterationChange `json:"changes"`
-	Error           string                `json:"error,omitempty,omitzero"`
-	BaselineVersion int64                 `json:"baselineVersion,omitempty,omitzero"`
-}
-type CaseDraft struct {
-	CaseID            string                   `json:"caseId"`
-	WorkspaceID       string                   `json:"workspaceId"`
-	Revision          int64                    `json:"revision"`
-	Title             string                   `json:"title"`
-	Source            string                   `json:"source"`
-	SourceKind        string                   `json:"sourceKind"`
-	Draft             bool                     `json:"draft"`
-	UpdatedAt         string                   `json:"updatedAt"`
-	Inputs            map[string]string        `json:"inputs"`
-	MockScopes        map[string][]NetworkRule `json:"mockScopes"`
-	PublicExplanation string                   `json:"publicExplanation,omitempty,omitzero"`
-	Expected          map[string]any           `json:"expected,omitempty,omitzero"`
-	UserPath          string                   `json:"userPath,omitempty,omitzero"`
-	ContextDigest     string                   `json:"contextDigest,omitempty,omitzero"`
-	ContextRefs       []map[string]any         `json:"contextRefs,omitempty,omitzero"`
-	BaseCase          CaseDraftBase            `json:"baseCase,omitempty,omitzero"`
-	SourceRefs        []string                 `json:"sourceRefs"`
-	KnowledgeRoots    []string                 `json:"knowledgeRoots"`
-	Iteration         CaseIteration            `json:"iteration,omitempty,omitzero"`
-	ExplorationOrigin ExplorationOrigin        `json:"explorationOrigin,omitempty,omitzero"`
-}
-type ScreenTextConfig struct {
-	Languages          []string `json:"languages"`
-	RecognitionLevel   string   `json:"recognitionLevel"`
-	Revision           int64    `json:"revision"`
-	LanguageCorrection bool     `json:"languageCorrection"`
-	MinimumTextHeight  float64  `json:"minimumTextHeight"`
-}
-type ScreenTextLine struct {
-	Text       string    `json:"text"`
-	Confidence float64   `json:"confidence"`
-	Bounds     []float64 `json:"bounds"`
-}
-type ScreenTextReadResult struct {
-	ResultID      string           `json:"resultId"`
-	ObservationID string           `json:"observationId"`
-	CaptureSeq    string           `json:"captureSeq"`
-	DeviceID      string           `json:"deviceId"`
-	AppContext    string           `json:"appContext"`
-	ScreenshotRef string           `json:"screenshotRef"`
-	EvidenceID    string           `json:"evidenceId"`
-	Source        string           `json:"source"`
-	ImageHash     string           `json:"imageHash"`
-	Width         int64            `json:"width"`
-	Height        int64            `json:"height"`
-	Config        ScreenTextConfig `json:"config"`
-	Lines         []ScreenTextLine `json:"lines"`
-}
-type AttemptScreenReadParams struct {
-	Config    ScreenTextConfig `json:"config"`
-	TimeoutMs int64            `json:"timeoutMs,omitempty,omitzero"`
-}
-type AttemptScreenRead struct {
-	AttemptID string                  `json:"attemptId"`
-	Operation any                     `json:"operation"`
-	Params    AttemptScreenReadParams `json:"params"`
-}
-type TextLiteral = string
-type TextContains struct {
-	Mode  any    `json:"mode"`
-	Value string `json:"value"`
-}
-type TextRegex struct {
-	Mode    any    `json:"mode"`
-	Pattern string `json:"pattern"`
-	Flags   string `json:"flags,omitempty,omitzero"`
-}
-type TextMatch = any
 type SelectorIdentity struct {
 	ID          string    `json:"id,omitempty,omitzero"`
 	NodeID      string    `json:"nodeId,omitempty,omitzero"`
@@ -1386,34 +1841,14 @@ type SelectorIdentity struct {
 	Selected    bool      `json:"selected,omitempty,omitzero"`
 	Editable    bool      `json:"editable,omitempty,omitzero"`
 }
-type SelectorAnd struct {
-	Kind     any        `json:"kind"`
-	Locators []Selector `json:"locators"`
-}
-type SelectorOr struct {
-	Kind     any        `json:"kind"`
-	Locators []Selector `json:"locators"`
-}
-type SelectorDescendant struct {
-	Kind     any      `json:"kind"`
-	Ancestor Selector `json:"ancestor"`
-	Locator  Selector `json:"locator"`
-}
-type SelectorFilter struct {
-	Kind       any       `json:"kind"`
-	Locator    Selector  `json:"locator"`
-	HasText    TextMatch `json:"hasText,omitempty,omitzero"`
-	HasNotText TextMatch `json:"hasNotText,omitempty,omitzero"`
-	Has        Selector  `json:"has,omitempty,omitzero"`
-	HasNot     Selector  `json:"hasNot,omitempty,omitzero"`
-}
 type SelectorNth struct {
 	Kind    any      `json:"kind"`
 	Locator Selector `json:"locator"`
 	Index   int64    `json:"index"`
 }
-type NativeTargetSelector struct {
-	NodeID string `json:"nodeId"`
+type SelectorOr struct {
+	Kind     any        `json:"kind"`
+	Locators []Selector `json:"locators"`
 }
 type SelectorQuery struct {
 	QueryID  string   `json:"queryId"`
@@ -1425,30 +1860,80 @@ type SelectorQueryResult struct {
 	Complete           bool     `json:"complete"`
 	UnavailableReasons []string `json:"unavailableReasons"`
 }
-type AttemptResolveParams struct {
-	ObservationID string          `json:"observationId"`
-	Queries       []SelectorQuery `json:"queries"`
+type StudioCollection = string
+type StudioHistoryPage struct {
+	Collection StudioCollection `json:"collection"`
+	Revision   string           `json:"revision"`
+	AsOf       string           `json:"asOf"`
+	Unchanged  bool             `json:"unchanged"`
+	Items      []map[string]any `json:"items,omitempty,omitzero"`
+	NextCursor string           `json:"nextCursor,omitempty,omitzero"`
 }
-type AttemptResolveResult struct {
-	ObservationID string                `json:"observationId"`
-	Results       []SelectorQueryResult `json:"results"`
+type StudioRevisions struct {
+	Runs     string `json:"runs,omitempty,omitzero"`
+	Drafts   string `json:"drafts,omitempty,omitzero"`
+	Versions string `json:"versions,omitempty,omitzero"`
+	Sessions string `json:"sessions,omitempty,omitzero"`
 }
-type AttemptResolve struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    AttemptResolveParams `json:"params"`
+type TextContains struct {
+	Mode  any    `json:"mode"`
+	Value string `json:"value"`
 }
-type ModelVisualSearch struct {
-	Status            string    `json:"status"`
-	Bounds            []float64 `json:"bounds,omitempty,omitzero"`
-	PublicExplanation string    `json:"publicExplanation"`
-	EvidenceRefs      []string  `json:"evidenceRefs"`
+type TextLiteral = string
+type TextMatch = any
+type TextReaderIdentity struct {
+	ConnectionID    string `json:"connectionId"`
+	Protocol        string `json:"protocol"`
+	ConfiguredModel string `json:"configuredModel"`
+	Kind            string `json:"kind"`
 }
-type ModelVisualGround struct {
-	Status            string    `json:"status"`
-	Bounds            []float64 `json:"bounds,omitempty,omitzero"`
-	PublicExplanation string    `json:"publicExplanation"`
-	EvidenceRefs      []string  `json:"evidenceRefs"`
+type TextReading struct {
+	ReadingID     string               `json:"readingId"`
+	ObservationID string               `json:"observationId"`
+	DeviceID      string               `json:"deviceId"`
+	CaptureSeq    string               `json:"captureSeq"`
+	AppContext    string               `json:"appContext"`
+	Frame         ImageRegion          `json:"frame"`
+	Reader        TextReaderIdentity   `json:"reader"`
+	Status        string               `json:"status"`
+	Lines         []RecognizedTextLine `json:"lines"`
+	DurationMs    int64                `json:"durationMs"`
+	EvidenceRefs  []string             `json:"evidenceRefs"`
+	EvidenceID    string               `json:"evidenceId"`
+}
+type TextRegex struct {
+	Mode    any    `json:"mode"`
+	Pattern string `json:"pattern"`
+	Flags   string `json:"flags,omitempty,omitzero"`
+}
+type UINode struct {
+	NodeID            string   `json:"nodeId"`
+	ID                string   `json:"id,omitempty,omitzero"`
+	Text              string   `json:"text"`
+	Class             string   `json:"class,omitempty,omitzero"`
+	Package           string   `json:"package,omitempty,omitzero"`
+	Bounds            []int64  `json:"bounds"`
+	Enabled           bool     `json:"enabled"`
+	Clickable         bool     `json:"clickable,omitempty,omitzero"`
+	Children          []UINode `json:"children,omitempty,omitzero"`
+	Checked           *bool    `json:"checked,omitempty,omitzero"`
+	Visible           *bool    `json:"visible,omitempty,omitzero"`
+	Focused           *bool    `json:"focused,omitempty,omitzero"`
+	InputProtection   string   `json:"inputProtection,omitempty,omitzero"`
+	Label             *string  `json:"label,omitempty,omitzero"`
+	Placeholder       *string  `json:"placeholder,omitempty,omitzero"`
+	Hint              *string  `json:"hint,omitempty,omitzero"`
+	Role              *string  `json:"role,omitempty,omitzero"`
+	Scrollable        *bool    `json:"scrollable,omitempty,omitzero"`
+	Selected          *bool    `json:"selected,omitempty,omitzero"`
+	Editable          *bool    `json:"editable,omitempty,omitzero"`
+	UnavailableFields []string `json:"unavailableFields,omitempty,omitzero"`
+}
+type Verdict struct {
+	Headline string   `json:"headline"`
+	ExitCode int64    `json:"exitCode"`
+	Reasons  []string `json:"reasons"`
+	Flags    []string `json:"flags"`
 }
 type VisualTargetFrame struct {
 	EvidenceID          string  `json:"evidenceId"`
@@ -1478,430 +1963,114 @@ type VisualTargetResult struct {
 	EvidenceRefs      []string            `json:"evidenceRefs"`
 	EvidenceID        string              `json:"evidenceId"`
 }
-type AttemptAgentLocateParams struct {
-	Description string `json:"description"`
-	Precision   string `json:"precision"`
+type WebAction struct {
+	App       string      `json:"app"`
+	ContextID string      `json:"contextId"`
+	CaptureID string      `json:"captureId"`
+	Selector  WebSelector `json:"selector"`
+	Text      *string     `json:"text,omitempty,omitzero"`
 }
-type AttemptAgentTargetInputParams struct {
-	TargetID  string `json:"targetId"`
-	InputID   string `json:"inputId"`
-	Operation string `json:"operation"`
-	Text      string `json:"text,omitempty,omitzero"`
-	Replace   bool   `json:"replace,omitempty,omitzero"`
+type WebBindRequest struct {
+	TargetID        string    `json:"targetId,omitempty,omitzero"`
+	URL             string    `json:"url"`
+	ParentContextID string    `json:"parentContextId,omitempty,omitzero"`
+	RootPath        []WebRoot `json:"rootPath,omitempty,omitzero"`
+	DebugPort       int64     `json:"debugPort,omitempty,omitzero"`
 }
-type AttemptAgentLocate struct {
-	AttemptID string                   `json:"attemptId"`
-	Operation any                      `json:"operation"`
-	Params    AttemptAgentLocateParams `json:"params"`
+type WebBinding struct {
+	ContextID           string    `json:"contextId"`
+	DeviceID            string    `json:"deviceId"`
+	App                 string    `json:"app"`
+	TargetID            string    `json:"targetId"`
+	URL                 string    `json:"url"`
+	DocumentID          string    `json:"documentId"`
+	RootPath            []WebRoot `json:"rootPath"`
+	Epoch               string    `json:"epoch"`
+	NativeObservationID string    `json:"nativeObservationId"`
+	SessionID           string    `json:"sessionId,omitempty,omitzero"`
 }
-type AttemptAgentTargetInput struct {
-	AttemptID string                        `json:"attemptId"`
-	Operation any                           `json:"operation"`
-	Params    AttemptAgentTargetInputParams `json:"params"`
+type WebBox struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
 }
-type AttemptWebScrollParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
+type WebElement struct {
+	NodeID         string  `json:"nodeId"`
+	Tag            string  `json:"tag"`
+	ID             string  `json:"id"`
+	Text           string  `json:"text"`
+	TextComplete   bool    `json:"textComplete"`
+	Value          *string `json:"value,omitempty,omitzero"`
+	ValueAvailable bool    `json:"valueAvailable"`
+	Enabled        bool    `json:"enabled"`
+	Visible        bool    `json:"visible"`
+	Editable       bool    `json:"editable"`
+	Checked        *bool   `json:"checked,omitempty,omitzero"`
+	Focused        bool    `json:"focused"`
+	Bounds         WebBox  `json:"bounds"`
 }
-type AttemptWebScroll struct {
-	AttemptID string                 `json:"attemptId"`
-	Operation string                 `json:"operation"`
-	Params    AttemptWebScrollParams `json:"params"`
-}
-type ModelBudget struct {
-	MaxSteps               int64 `json:"maxSteps"`
-	MaxTokens              int64 `json:"maxTokens"`
-	MaxWallMs              int64 `json:"maxWallMs"`
-	MaxOutputTokens        int64 `json:"maxOutputTokens"`
-	MaxCostMicros          int64 `json:"maxCostMicros"`
-	InputMicrosPerMillion  int64 `json:"inputMicrosPerMillion"`
-	OutputMicrosPerMillion int64 `json:"outputMicrosPerMillion"`
-}
-type ModelConfiguration struct {
-	WorkspaceID string      `json:"workspaceId"`
-	Role        string      `json:"role"`
-	Provider    string      `json:"provider"`
-	Endpoint    string      `json:"endpoint"`
-	Model       string      `json:"model"`
-	Budget      ModelBudget `json:"budget"`
-	APIKey      string      `json:"apiKey"`
-}
-type ModelConfigurationResult struct {
-	WorkspaceID string             `json:"workspaceId"`
-	Role        string             `json:"role"`
-	Configured  bool               `json:"configured"`
-	Config      ModelConfiguration `json:"config,omitempty,omitzero"`
-}
-type ExecutedUIAssertion struct {
-	Selector      Selector `json:"selector"`
-	Matcher       string   `json:"matcher"`
-	Expected      any      `json:"expected,omitempty,omitzero"`
-	TimeoutMs     int64    `json:"timeoutMs,omitempty,omitzero"`
-	ObservationID string   `json:"observationId,omitempty,omitzero"`
-}
-type ExecutedNetworkAssertion struct {
-	Rule           string `json:"rule"`
-	TimeoutMs      int64  `json:"timeoutMs,omitempty,omitzero"`
-	SourceStrength string `json:"sourceStrength"`
-}
-type ExecutedBackendAssertion struct {
-	Path     string `json:"path"`
-	Expected any    `json:"expected"`
-}
-type ExecutedValueAssertion struct {
-	Expected any `json:"expected"`
-}
-type ExecutedVisualAssertion struct {
-	Baseline   string `json:"baseline"`
-	EvidenceID string `json:"evidenceId"`
-	Hash       string `json:"hash"`
-}
-type ExecutedWebAssertion struct {
+type WebInspectRequest struct {
 	ContextID string      `json:"contextId"`
 	Selector  WebSelector `json:"selector"`
-	Matcher   string      `json:"matcher"`
-	Expected  any         `json:"expected"`
-	TimeoutMs int64       `json:"timeoutMs,omitempty,omitzero"`
-	Negated   bool        `json:"negated,omitempty,omitzero"`
 }
-type ExecutedAgentAssertion struct {
-	Expectation string `json:"expectation"`
+type WebInspection struct {
+	Binding     WebBinding   `json:"binding"`
+	CaptureID   string       `json:"captureId"`
+	Complete    bool         `json:"complete"`
+	Total       int64        `json:"total"`
+	Elements    []WebElement `json:"elements"`
+	EvidenceRef string       `json:"evidenceRef"`
 }
-type ExecutedCheckAssertion struct {
-	State   string                    `json:"state"`
-	Reason  string                    `json:"reason,omitempty,omitzero"`
-	UI      *ExecutedUIAssertion      `json:"ui,omitempty,omitzero"`
-	Network *ExecutedNetworkAssertion `json:"network,omitempty,omitzero"`
-	Backend *ExecutedBackendAssertion `json:"backend,omitempty,omitzero"`
-	Value   *ExecutedValueAssertion   `json:"value,omitempty,omitzero"`
-	Visual  *ExecutedVisualAssertion  `json:"visual,omitempty,omitzero"`
-	Web     *ExecutedWebAssertion     `json:"web,omitempty,omitzero"`
-	Agent   *ExecutedAgentAssertion   `json:"agent,omitempty,omitzero"`
-}
-type NetworkAttemptEndpoint struct {
-	EndpointID          string `json:"endpointId"`
-	WorkspaceID         string `json:"workspaceId"`
-	SessionID           string `json:"sessionId"`
-	DeviceID            string `json:"deviceId"`
-	RunID               string `json:"runId"`
-	AttemptID           string `json:"attemptId"`
-	PlatformIdentityRef string `json:"platformIdentityRef"`
-	Kind                string `json:"kind"`
-	HostAddress         string `json:"hostAddress"`
-	ProxyAddress        string `json:"proxyAddress"`
-	RouteID             string `json:"routeId,omitempty,omitzero"`
-	BindingID           string `json:"bindingId,omitempty,omitzero"`
-	State               string `json:"state"`
-	CreatedAt           string `json:"createdAt"`
-	ClosedAt            string `json:"closedAt,omitempty,omitzero"`
-	AppID               string `json:"appId,omitempty,omitzero"`
-	DefinitionHash      string `json:"definitionHash"`
-	ClientGeneration    string `json:"clientGeneration"`
-	Delivered           bool   `json:"delivered"`
-	RetirementStatus    string `json:"retirementStatus"`
-	RetirementProofRef  string `json:"retirementProofRef,omitempty,omitzero"`
-	RetirementInputID   string `json:"retirementInputId,omitempty,omitzero"`
-}
-type NetworkEndpointClient struct {
-	AppID            string `json:"appId,omitempty,omitzero"`
-	DefinitionHash   string `json:"definitionHash"`
-	ClientGeneration string `json:"clientGeneration"`
-}
-type InstalledApp struct {
-	AppID   string `json:"appId"`
-	Name    string `json:"name,omitempty,omitzero"`
-	Version string `json:"version,omitempty,omitzero"`
-}
-type AppInventory struct {
-	DeviceID   string         `json:"deviceId"`
-	Apps       []InstalledApp `json:"apps"`
-	Scope      string         `json:"scope"`
-	Complete   bool           `json:"complete"`
-	Source     string         `json:"source"`
-	ObservedAt string         `json:"observedAt"`
-}
-type AppOperation struct {
-	OperationID    string `json:"operationId"`
-	DeviceID       string `json:"deviceId"`
-	WorkspaceID    string `json:"workspaceId"`
-	PrincipalID    string `json:"principalId"`
-	Action         string `json:"action"`
-	AppID          string `json:"appId,omitempty,omitzero"`
-	ArtifactHash   string `json:"artifactHash,omitempty,omitzero"`
-	State          string `json:"state"`
-	HoldID         string `json:"holdId"`
-	EngineInstance string `json:"engineInstance"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
-	Proof          string `json:"proof,omitempty,omitzero"`
-	ErrorCode      string `json:"errorCode,omitempty,omitzero"`
-	RequestHash    string `json:"requestHash"`
-	SourceID       string `json:"sourceId,omitempty,omitzero"`
-	Deadline       string `json:"deadline,omitempty,omitzero"`
-	ReceiptID      string `json:"receiptId,omitempty,omitzero"`
-	Resolution     string `json:"resolution,omitempty,omitzero"`
-}
-type StudioCollection = string
-type StudioRevisions struct {
-	Runs     string `json:"runs,omitempty,omitzero"`
-	Drafts   string `json:"drafts,omitempty,omitzero"`
-	Versions string `json:"versions,omitempty,omitzero"`
-	Sessions string `json:"sessions,omitempty,omitzero"`
-}
-type StudioHistoryPage struct {
-	Collection StudioCollection `json:"collection"`
-	Revision   string           `json:"revision"`
-	AsOf       string           `json:"asOf"`
-	Unchanged  bool             `json:"unchanged"`
-	Items      []map[string]any `json:"items,omitempty,omitzero"`
-	NextCursor string           `json:"nextCursor,omitempty,omitzero"`
-}
-type NativeWaitRequest struct {
-	Selector  Selector `json:"selector"`
-	Condition string   `json:"condition,omitempty,omitzero"`
-	Expected  any      `json:"expected,omitempty,omitzero"`
-	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
-}
-type NativeWaitResult struct {
-	Status          string       `json:"status"`
-	Code            string       `json:"code,omitempty,omitzero"`
-	Observation     *Observation `json:"observation,omitempty,omitzero"`
-	ObservationRefs []string     `json:"observationRefs"`
-	EvidenceRefs    []string     `json:"evidenceRefs"`
-}
-type NativeActionRequest struct {
-	OperationID    string   `json:"operationId"`
-	Action         string   `json:"action"`
-	Selector       Selector `json:"selector"`
-	TargetSelector Selector `json:"targetSelector,omitempty,omitzero"`
-	Text           string   `json:"text,omitempty,omitzero"`
-	Replace        *bool    `json:"replace,omitempty,omitzero"`
-	Checked        *bool    `json:"checked,omitempty,omitzero"`
-	Scale          float64  `json:"scale,omitempty,omitzero"`
-	DurationMs     int64    `json:"durationMs,omitempty,omitzero"`
-	TimeoutMs      int64    `json:"timeoutMs,omitempty,omitzero"`
-}
-type NativeScrollRequest struct {
-	OperationID string   `json:"operationId"`
-	Selector    Selector `json:"selector"`
-	Container   Selector `json:"container,omitempty,omitzero"`
-	Direction   string   `json:"direction,omitempty,omitzero"`
-	MaxSwipes   *int64   `json:"maxSwipes,omitempty,omitzero"`
-	TimeoutMs   int64    `json:"timeoutMs,omitempty,omitzero"`
-}
-type NativeCollectField struct {
-	Selector  Selector `json:"selector,omitempty,omitzero"`
-	Attribute string   `json:"attribute"`
-}
-type NativeCollectRequest struct {
-	OperationID string                        `json:"operationId"`
-	RowSelector Selector                      `json:"rowSelector"`
-	Container   Selector                      `json:"container"`
-	Start       Selector                      `json:"start"`
-	End         Selector                      `json:"end"`
-	Fields      map[string]NativeCollectField `json:"fields"`
-	StableKey   string                        `json:"stableKey"`
-	Direction   string                        `json:"direction,omitempty,omitzero"`
-	MaxPages    int64                         `json:"maxPages,omitempty,omitzero"`
-	MaxItems    int64                         `json:"maxItems,omitempty,omitzero"`
-	TimeoutMs   int64                         `json:"timeoutMs,omitempty,omitzero"`
-}
-type NativeCollectedRow struct {
-	Key            string         `json:"key"`
-	Values         map[string]any `json:"values"`
-	ObservationIDs []string       `json:"observationIds"`
-}
-type NativeCollectRange struct {
-	StartObserved bool   `json:"startObserved"`
-	EndObserved   bool   `json:"endObserved"`
-	Direction     string `json:"direction"`
-}
-type NativeCollectResult struct {
-	Coverage       string               `json:"coverage"`
-	Reason         string               `json:"reason"`
-	Range          NativeCollectRange   `json:"range"`
-	Pages          int64                `json:"pages"`
-	Rows           []NativeCollectedRow `json:"rows"`
-	ObservationIDs []string             `json:"observationIds"`
-}
-type NativeOperationOutcome struct {
-	OperationID     string              `json:"operationId"`
-	Status          string              `json:"status"`
-	Code            string              `json:"code,omitempty,omitzero"`
-	ObservationID   string              `json:"observationId,omitempty,omitzero"`
-	ObservationRefs []string            `json:"observationRefs"`
-	InputRefs       []string            `json:"inputRefs"`
-	EvidenceRefs    []string            `json:"evidenceRefs"`
-	Collect         NativeCollectResult `json:"collect,omitempty,omitzero"`
-}
-type NativeOperationRequest = any
-type NativeOperationJournal struct {
-	OperationID string                 `json:"operationId"`
-	WorkspaceID string                 `json:"workspaceId"`
-	HoldID      string                 `json:"holdId"`
-	AttemptID   string                 `json:"attemptId,omitempty,omitzero"`
-	DeviceID    string                 `json:"deviceId"`
-	Kind        string                 `json:"kind"`
-	RequestHash string                 `json:"requestHash"`
-	Request     json.RawMessage        `json:"request"`
-	Outcome     NativeOperationOutcome `json:"outcome"`
-	StartedAt   string                 `json:"startedAt"`
-	FinishedAt  string                 `json:"finishedAt,omitempty,omitzero"`
-}
-type AttemptNativeAction struct {
-	AttemptID string              `json:"attemptId"`
-	Operation any                 `json:"operation"`
-	Params    NativeActionRequest `json:"params"`
-}
-type AttemptNativeScroll struct {
-	AttemptID string              `json:"attemptId"`
-	Operation any                 `json:"operation"`
-	Params    NativeScrollRequest `json:"params"`
-}
-type AttemptNativeCollect struct {
-	AttemptID string               `json:"attemptId"`
-	Operation any                  `json:"operation"`
-	Params    NativeCollectRequest `json:"params"`
-}
-type NativeCandidate struct {
-	CaptureSeq      string         `json:"captureSeq"`
-	AppContext      string         `json:"appContext"`
-	Viewport        map[string]any `json:"viewport"`
-	Tree            []UINode       `json:"tree"`
-	TreeStructure   string         `json:"treeStructure"`
-	TreeComplete    bool           `json:"treeComplete"`
-	KeyboardVisible *bool          `json:"keyboardVisible,omitempty,omitzero"`
-	SessionID       string         `json:"sessionId"`
-}
-type AppRecoveryPlan struct {
-	PlanID            string `json:"planId"`
-	OperationID       string `json:"operationId"`
-	DeviceID          string `json:"deviceId"`
-	WorkspaceID       string `json:"workspaceId"`
-	CreatedAt         string `json:"createdAt"`
-	OperationRevision int64  `json:"operationRevision"`
-	Status            string `json:"status"`
-	SourceID          string `json:"sourceId,omitempty,omitzero"`
-	Reason            string `json:"reason,omitempty,omitzero"`
-}
-type NetworkMockResponse struct {
-	Status           int64               `json:"status"`
-	Headers          map[string][]string `json:"headers,omitempty,omitzero"`
-	Body             string              `json:"body,omitempty,omitzero"`
-	BodyBase64       string              `json:"bodyBase64,omitempty,omitzero"`
-	MessageType      string              `json:"messageType,omitempty,omitzero"`
-	SchemaSources    map[string]string   `json:"schemaSources,omitempty,omitzero"`
-	SchemaRoots      []string            `json:"schemaRoots,omitempty,omitzero"`
-	Grpc             bool                `json:"grpc,omitempty,omitzero"`
-	Trailers         map[string][]string `json:"trailers,omitempty,omitzero"`
-	GrpcTrailersOnly *bool               `json:"grpcTrailersOnly,omitempty,omitzero"`
-}
-type NetworkMockStep struct {
-	Count    int64               `json:"count"`
-	Response NetworkMockResponse `json:"response"`
-}
-type NetworkMockStateSpec struct {
-	StateID    string            `json:"stateId,omitempty,omitzero"`
-	Sequence   []NetworkMockStep `json:"sequence"`
-	Exhaustion string            `json:"exhaustion"`
-}
-type NetworkMockStatePin struct {
-	RuleID      string `json:"ruleId"`
-	StateRef    string `json:"stateRef"`
-	Generation  string `json:"generation"`
-	ProgramHash string `json:"programHash"`
-}
-type NetworkMockStateSelection struct {
-	SessionID  string `json:"sessionId"`
-	RuleID     string `json:"ruleId"`
-	StateRef   string `json:"stateRef"`
-	Generation string `json:"generation"`
-}
-type NetworkMockState struct {
-	StateRef        string `json:"stateRef"`
-	WorkspaceID     string `json:"workspaceId"`
-	Scope           string `json:"scope"`
-	RuleRevision    string `json:"ruleRevision"`
-	StateID         string `json:"stateId,omitempty,omitzero"`
-	OriginBindingID string `json:"originBindingId,omitempty,omitzero"`
-	OriginSessionID string `json:"originSessionId,omitempty,omitzero"`
-	RuleID          string `json:"ruleId,omitempty,omitzero"`
-	ProgramHash     string `json:"programHash"`
-	HeadGeneration  string `json:"headGeneration"`
-	CreatedAt       string `json:"createdAt"`
-}
-type NetworkMockStateGeneration struct {
-	StateRef   string `json:"stateRef"`
-	Generation string `json:"generation"`
-	Allocated  string `json:"allocated"`
-	CreatedAt  string `json:"createdAt"`
-}
-type NetworkMockStateView struct {
-	State      NetworkMockState           `json:"state"`
-	Generation NetworkMockStateGeneration `json:"generation"`
-}
-type NetworkMockDecision struct {
-	StateRef      string `json:"stateRef"`
-	Generation    string `json:"generation"`
-	Ordinal       string `json:"ordinal"`
-	ResponseIndex int64  `json:"responseIndex"`
-	Outcome       string `json:"outcome"`
-	Exhausted     bool   `json:"exhausted"`
-	ProgramHash   string `json:"programHash"`
-	RuleRevision  string `json:"ruleRevision"`
-	RuleID        string `json:"ruleId"`
-	BindingID     string `json:"bindingId"`
-}
-type NetworkMockCounterSnapshot struct {
-	RuleID           string `json:"ruleId"`
-	StateRef         string `json:"stateRef"`
-	Generation       string `json:"generation"`
-	ProgramHash      string `json:"programHash"`
-	Scope            string `json:"scope"`
-	GlobalAllocated  string `json:"globalAllocated"`
-	BindingAllocated string `json:"bindingAllocated"`
-}
-type NetworkMockSnapshot struct {
-	BindingID    string                       `json:"bindingId"`
-	RuleRevision string                       `json:"ruleRevision"`
-	AsOf         string                       `json:"asOf"`
-	States       []NetworkMockCounterSnapshot `json:"states"`
-}
-type DeviceOperation struct {
-	OperationID string `json:"operationId"`
-	DeviceID    string `json:"deviceId"`
-	WorkspaceID string `json:"workspaceId"`
+type WebRoot struct {
 	Kind        string `json:"kind"`
-	State       string `json:"state"`
-	StartedAt   string `json:"startedAt"`
-	UpdatedAt   string `json:"updatedAt"`
-	Code        string `json:"code,omitempty,omitzero"`
-	Result      any    `json:"result"`
+	Selector    string `json:"selector"`
+	ExpectedURL string `json:"expectedUrl,omitempty,omitzero"`
 }
-type NativeExecutionReply struct {
-	RequestID string `json:"requestId"`
-	SessionID string `json:"sessionId"`
-	Status    string `json:"status"`
-	Code      string `json:"code,omitempty,omitzero"`
-	Partial   bool   `json:"partial,omitempty,omitzero"`
+type WebSelector struct {
+	Steps []WebSelectorStep `json:"steps"`
 }
-type NativeExecutionStatus struct {
-	SessionID       string `json:"sessionId"`
-	State           string `json:"state"`
-	ActiveRequestID string `json:"activeRequestId,omitempty,omitzero"`
+type WebSelectorStep struct {
+	Kind          string `json:"kind"`
+	Value         string `json:"value,omitempty,omitzero"`
+	Name          string `json:"name,omitempty,omitzero"`
+	Exact         bool   `json:"exact,omitempty,omitzero"`
+	IncludeHidden bool   `json:"includeHidden,omitempty,omitzero"`
+	Index         *int64 `json:"index,omitempty,omitzero"`
 }
-type NativeSessionStopResult struct {
-	SessionID string `json:"sessionId"`
-	State     string `json:"state"`
+type WebSocketEvidence struct {
+	Version   int64            `json:"version"`
+	Frames    []WebSocketFrame `json:"frames"`
+	Truncated bool             `json:"truncated"`
 }
-type NativeSessionRequest struct {
-	SessionID string `json:"sessionId"`
+type WebSocketFrame struct {
+	Direction     string `json:"direction"`
+	Seq           int64  `json:"seq"`
+	Opcode        int64  `json:"opcode"`
+	Fin           bool   `json:"fin"`
+	Rsv1          bool   `json:"rsv1"`
+	Rsv2          bool   `json:"rsv2"`
+	Rsv3          bool   `json:"rsv3"`
+	Masked        bool   `json:"masked"`
+	PayloadBase64 string `json:"payloadBase64"`
 }
-type NativeHelloRequest struct {
-	DeviceID string `json:"deviceId"`
+type WebTarget struct {
+	TargetID string `json:"targetId"`
+	App      string `json:"app"`
+	URL      string `json:"url"`
+	Title    string `json:"title"`
+}
+type Workspace struct {
+	WorkspaceID    string              `json:"workspaceId"`
+	Name           string              `json:"name"`
+	Root           string              `json:"root"`
+	Apps           map[string]string   `json:"apps"`
+	AllowedApps    map[string][]string `json:"allowedApps,omitempty,omitzero"`
+	BackendOrigins []string            `json:"backendOrigins,omitempty,omitzero"`
+	Devices        map[string]string   `json:"devices,omitempty,omitzero"`
+	Policy         map[string]any      `json:"policy"`
+	CreatedAt      string              `json:"createdAt"`
+	Evidence       map[string]any      `json:"evidence"`
 }
 
 var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "web.click": true, "web.fill": true, "web.scroll": true}
@@ -1915,110 +2084,121 @@ type MethodInfo struct {
 	MCP         string
 	MCPPolicy   string
 	Description string
+	Lifetime    string
 }
 
 var Methods = map[string]MethodInfo{
-	"studio.status":                    {"view", false, false, "optional", "studio status", "vilox_studio_status", "view", "studio.status through the authoritative Vilox Engine."},
-	"workspace.list":                   {"view", false, false, "optional", "workspace list", "vilox_workspace_list", "view", "workspace.list through the authoritative Vilox Engine."},
-	"workspace.create":                 {"policy.admin", true, false, "optional", "workspace create", "", "", "workspace.create through the authoritative Vilox Engine."},
-	"workspace.update":                 {"policy.admin", true, true, "required", "workspace update", "", "", "workspace.update through the authoritative Vilox Engine."},
-	"device.list":                      {"view", false, false, "optional", "device list", "vilox_device_list", "view", "device.list through the authoritative Vilox Engine."},
-	"device.readiness":                 {"view", false, false, "optional", "device readiness", "vilox_device_readiness", "view", "device.readiness through the authoritative Vilox Engine."},
-	"device.prepare":                   {"control.manual", true, false, "required", "device prepare", "vilox_device_prepare", "device", "device.prepare through the authoritative Vilox Engine."},
-	"device.alias":                     {"policy.admin", true, false, "required", "device alias", "", "", "device.alias through the authoritative Vilox Engine."},
-	"manual.open":                      {"control.manual", true, false, "required", "manual open", "vilox_manual_open", "device", "manual.open through the authoritative Vilox Engine."},
-	"manual.renew":                     {"control.manual", true, false, "required", "manual renew", "vilox_manual_renew", "device", "manual.renew through the authoritative Vilox Engine."},
-	"manual.close":                     {"control.manual", true, false, "required", "manual close", "vilox_manual_close", "device", "manual.close through the authoritative Vilox Engine."},
-	"manual.stop":                      {"control.manual", true, false, "required", "manual stop", "vilox_manual_stop", "device", "manual.stop through the authoritative Vilox Engine."},
-	"manual.observe":                   {"control.manual", false, false, "required", "manual observe", "vilox_manual_observe", "device", "manual.observe through the authoritative Vilox Engine."},
-	"manual.input":                     {"control.manual", true, false, "required", "manual input", "vilox_manual_input", "device", "manual.input through the authoritative Vilox Engine."},
-	"device.diagnostics":               {"view", false, false, "optional", "device diagnostics", "vilox_device_diagnostics", "view", "device.diagnostics through the authoritative Vilox Engine."},
-	"case.list":                        {"view", false, false, "required", "case list", "vilox_case_list", "view", "case.list through the authoritative Vilox Engine."},
-	"case.save":                        {"run", true, false, "required", "case save", "vilox_case_save", "run", "case.save through the authoritative Vilox Engine."},
-	"case.collect":                     {"run", true, false, "required", "case collect", "vilox_case_collect", "run", "case.collect through the authoritative Vilox Engine."},
-	"case.freeze":                      {"run", true, true, "required", "case freeze", "vilox_case_freeze", "freeze", "case.freeze through the authoritative Vilox Engine."},
-	"verification.submit":              {"run", true, false, "required", "verification submit", "vilox_verification_submit", "run", "verification.submit through the authoritative Vilox Engine."},
-	"verification.status":              {"view", false, false, "required", "verification status", "vilox_verification_status", "view", "verification.status through the authoritative Vilox Engine."},
-	"verification.report":              {"view", false, false, "required", "verification report", "vilox_verification_report", "view", "verification.report through the authoritative Vilox Engine."},
-	"case.exportTS":                    {"view", false, false, "required", "case export-ts", "vilox_case_export_ts", "view", "case.exportTS through the authoritative Vilox Engine."},
-	"run.start":                        {"run", true, false, "required", "run start", "vilox_run_start", "run", "run.start through the authoritative Vilox Engine."},
-	"run.list":                         {"view", false, false, "required", "run list", "vilox_run_list", "view", "run.list through the authoritative Vilox Engine."},
-	"run.status":                       {"view", false, false, "required", "run status", "vilox_run_status", "view", "run.status through the authoritative Vilox Engine."},
-	"run.cancel":                       {"run", true, false, "required", "run cancel", "vilox_run_cancel", "run", "run.cancel through the authoritative Vilox Engine."},
-	"attempt.op":                       {"attempt", false, false, "required", "attempt op", "", "", "attempt.op through the authoritative Vilox Engine."},
-	"report.get":                       {"view", false, false, "required", "report get", "vilox_report_get", "view", "report.get through the authoritative Vilox Engine."},
-	"report.export":                    {"view", true, false, "required", "report export", "vilox_report_export", "view", "report.export through the authoritative Vilox Engine."},
-	"report.brief":                     {"view", true, false, "required", "report brief", "vilox_report_brief", "view", "report.brief through the authoritative Vilox Engine."},
-	"evidence.read":                    {"view", false, false, "required", "evidence read", "vilox_evidence_read", "view", "evidence.read through the authoritative Vilox Engine."},
-	"network.status":                   {"view", false, false, "required", "network status", "vilox_network_status", "view", "network.status through the authoritative Vilox Engine."},
-	"network.flows":                    {"view", false, false, "required", "network flows", "vilox_network_flows", "view", "network.flows through the authoritative Vilox Engine."},
-	"network.open":                     {"network.manual", true, false, "required", "network open", "vilox_network_open", "network", "Open one independent capture/Mock listener. Device association is optional; an explicit device is required for a prepared device route."},
-	"network.apply":                    {"network.manual", true, false, "required", "network apply", "vilox_network_apply", "network", "network.apply through the authoritative Vilox Engine."},
-	"network.close":                    {"network.manual", true, false, "required", "network close", "vilox_network_close", "network", "network.close through the authoritative Vilox Engine."},
-	"network.resume":                   {"network.manual", true, false, "required", "network resume", "vilox_network_resume", "network", "network.resume through the authoritative Vilox Engine."},
-	"network.ca":                       {"network.manual", false, false, "required", "network ca", "vilox_network_ca", "network", "network.ca through the authoritative Vilox Engine."},
-	"network.snapshot":                 {"network.manual", true, false, "required", "network snapshot", "vilox_network_snapshot", "network", "network.snapshot through the authoritative Vilox Engine."},
-	"policy.get":                       {"view", false, false, "required", "policy get", "vilox_policy_get", "view", "policy.get through the authoritative Vilox Engine."},
-	"policy.update":                    {"policy.admin", true, true, "required", "policy update", "", "", "policy.update through the authoritative Vilox Engine."},
-	"baseline.accept":                  {"policy.admin", true, true, "required", "baseline accept", "", "", "baseline.accept through the authoritative Vilox Engine."},
-	"model.get":                        {"view", false, false, "required", "model get", "vilox_model_get", "view", "model.get through the authoritative Vilox Engine."},
-	"model.configure":                  {"policy.admin", true, true, "required", "model configure", "", "", "model.configure through the authoritative Vilox Engine."},
-	"explore.start":                    {"run", true, false, "required", "explore start", "vilox_explore_start", "run", "explore.start through the authoritative Vilox Engine."},
-	"model.review":                     {"run", true, false, "required", "model review", "vilox_model_review", "run", "model.review through the authoritative Vilox Engine."},
-	"studio.snapshot":                  {"view", false, false, "optional", "studio snapshot", "vilox_studio_snapshot", "view", "Read current device ownership and requested history collections in one SQLite snapshot. Defaults to first 50 items per collection; knownRevisions suppresses unchanged body reads. Empty collections requests only current facts and revision metadata. History is never implicitly unbounded."},
-	"run.cancelDevice":                 {"run", true, false, "required", "run cancel-device", "vilox_run_cancel_device", "run", "run.cancelDevice through the authoritative Vilox Engine."},
-	"media.open":                       {"control.manual", true, false, "required", "media open", "vilox_media_open", "device", "media.open through the authoritative Vilox Engine."},
-	"media.close":                      {"control.manual", true, false, "required", "media close", "vilox_media_close", "device", "media.close through the authoritative Vilox Engine."},
-	"device.connectWireless":           {"control.manual", true, true, "required", "device connect-wireless", "", "", "device.connectWireless through the authoritative Vilox Engine."},
-	"report.open":                      {"view", true, false, "required", "report open", "vilox_report_open", "view", "report.open through the authoritative Vilox Engine."},
-	"report.renew":                     {"view", true, false, "required", "report renew", "vilox_report_renew", "view", "report.renew through the authoritative Vilox Engine."},
-	"report.close":                     {"view", true, false, "required", "report close", "vilox_report_close", "view", "report.close through the authoritative Vilox Engine."},
-	"case.tryDraft":                    {"run", true, false, "required", "case try-draft", "vilox_case_try_draft", "run", "case.tryDraft through the authoritative Vilox Engine."},
-	"case.planDraft":                   {"run", true, false, "required", "case plan-draft", "vilox_case_plan_draft", "run", "case.planDraft through the authoritative Vilox Engine."},
-	"run.details":                      {"view", false, false, "required", "run details", "vilox_run_details", "view", "run.details through the authoritative Vilox Engine."},
-	"request.status":                   {"view", false, false, "optional", "request status", "vilox_request_status", "view", "request.status through the authoritative Vilox Engine."},
-	"auth.delegateMcp":                 {"bootstrap.mcp", true, false, "required", "", "", "", "auth.delegateMcp through the authoritative Vilox Engine."},
-	"device.reattach":                  {"control.manual", true, false, "required", "device reattach", "vilox_device_reattach", "device", "device.reattach through the authoritative Vilox Engine."},
-	"device.preparations":              {"view", false, false, "required", "device preparations", "vilox_device_preparations", "view", "device.preparations through the authoritative Vilox Engine."},
-	"device.closePreparationResources": {"policy.admin", true, true, "required", "device close-preparation-resources", "", "", "device.closePreparationResources through the authoritative Vilox Engine."},
-	"network.snapshots":                {"view", false, false, "required", "network snapshots", "vilox_network_snapshots", "view", "network.snapshots through the authoritative Vilox Engine."},
-	"auth.delegateProgram":             {"view", true, false, "required", "", "", "", "Delegate explicitly requested device, network or run domains to a local program in one workspace; read-only by default."},
-	"auth.revokeProgram":               {"view", true, false, "required", "", "", "", "auth.revokeProgram through the authoritative Vilox Engine."},
-	"network.decodeProto":              {"view", false, true, "required", "network decode-proto", "", "", "network.decodeProto through the authoritative Vilox Engine."},
-	"device.candidates":                {"view", false, false, "optional", "device candidates", "vilox_device_candidates", "view", "device.candidates through the authoritative Vilox Engine."},
-	"network.prepareRoute":             {"network.manual", true, false, "required", "network prepare-route", "vilox_network_prepare_route", "network", "network.prepareRoute through the authoritative Vilox Engine."},
-	"network.route":                    {"view", false, false, "required", "network route", "vilox_network_route", "view", "network.route through the authoritative Vilox Engine."},
-	"report.exportRead":                {"view", false, false, "required", "report export-read", "vilox_report_export_read", "view", "report.exportRead through the authoritative Vilox Engine."},
-	"report.exportClose":               {"view", true, false, "required", "report export-close", "vilox_report_export_close", "view", "report.exportClose through the authoritative Vilox Engine."},
-	"network.review":                   {"network.manual", true, false, "required", "network review", "vilox_network_review", "network", "network.review through the authoritative Vilox Engine."},
-	"network.snapshotFlows":            {"view", false, false, "required", "network snapshot-flows", "vilox_network_snapshot_flows", "view", "network.snapshotFlows through the authoritative Vilox Engine."},
-	"network.streamChunks":             {"view", false, false, "required", "network stream-chunks", "vilox_network_stream_chunks", "view", "network.streamChunks through the authoritative Vilox Engine."},
-	"network.snapshotInfo":             {"view", false, false, "required", "network snapshot-info", "vilox_network_snapshot_info", "view", "network.snapshotInfo through the authoritative Vilox Engine."},
-	"network.flowRead":                 {"view", false, false, "required", "network flow-read", "vilox_network_flow_read", "view", "network.flowRead through the authoritative Vilox Engine."},
-	"engine.status":                    {"view", false, false, "optional", "", "vilox_engine_status", "view", "engine.status through the authoritative Vilox Engine."},
-	"engine.stop":                      {"engine.manage", true, false, "optional", "", "", "", "engine.stop through the authoritative Vilox Engine."},
-	"engine.shutdownStatus":            {"view", false, false, "optional", "", "vilox_engine_shutdown_status", "view", "engine.shutdownStatus through the authoritative Vilox Engine."},
-	"device.app.list":                  {"view", false, false, "optional", "device app list", "vilox_device_app_list", "view", "List apps from the selected platform tool without preparing a UI executor."},
-	"device.app.install":               {"device.manage", true, false, "optional", "device app install", "vilox_device_app_install", "device", "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required."},
-	"device.app.uninstall":             {"device.manage", true, false, "optional", "device app uninstall", "vilox_device_app_uninstall", "device", "Uninstall an exact app, deleting its local data. Requires device management permission."},
-	"device.app.launch":                {"device.manage", true, false, "optional", "device app launch", "vilox_device_app_launch", "device", "Launch an exact app without a test session. Harmony requires an explicit ability and module."},
-	"device.app.terminate":             {"device.manage", true, false, "optional", "device app terminate", "vilox_device_app_terminate", "device", "Terminate the exact app using the selected platform management tool."},
-	"device.app.open-url":              {"device.manage", true, false, "optional", "device app open-url", "vilox_device_app_open_url", "device", "Open a URL in an explicitly selected app, subject to platform support."},
-	"auth.delegateDevice":              {"bootstrap.mcp", true, false, "optional", "", "", "", "auth.delegateDevice through the authoritative Vilox Engine."},
-	"studio.page":                      {"view", false, false, "required", "studio page", "vilox_studio_page", "view", "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation."},
-	"case.get":                         {"view", false, false, "required", "case get", "vilox_case_get", "view", "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned."},
-	"manual.wait":                      {"control.manual", false, false, "required", "manual wait", "vilox_manual_wait", "device", "Native wait through the shared Vilox Device execution path."},
-	"manual.action":                    {"control.manual", true, false, "required", "manual action", "vilox_manual_action", "device", "Native action through the shared Vilox Device execution path."},
-	"manual.scroll":                    {"control.manual", true, false, "required", "manual scroll", "vilox_manual_scroll", "device", "Native scroll through the shared Vilox Device execution path."},
-	"manual.collect":                   {"control.manual", true, false, "required", "manual collect", "vilox_manual_collect", "device", "Native collect through the shared Vilox Device execution path."},
-	"device.app.recovery.plan":         {"view", false, false, "optional", "device app recovery plan", "vilox_device_app_recovery_plan", "view", "Inspect recovery of the exact original App operation without dispatching a new action."},
-	"device.app.reconcile":             {"device.manage", true, false, "optional", "device app reconcile", "vilox_device_app_reconcile", "device", "Import an original App operation result without repeating its action."},
-	"device.app.recovery.execute":      {"device.manage", true, true, "optional", "device app recovery execute", "", "", "Retire only the original execution source or its exact platform transaction under the measured recovery plan."},
-	"network.rules.save":               {"network.manual", true, false, "required", "network rules save", "vilox_network_rules_save", "network", "Save an immutable workspace rule revision without requiring a traffic preview."},
-	"network.mockState.get":            {"view", false, false, "required", "network state get", "vilox_network_state_get", "view", "Read a pinned Mock state generation."},
-	"network.mockState.reset":          {"network.manual", true, false, "required", "network state reset", "vilox_network_state_reset", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply."},
-	"device.operation.get":             {"view", false, false, "optional", "device operation get", "vilox_device_operation_get", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects."},
-	"device.resetExecution":            {"control.manual", true, false, "required", "device reset-execution", "vilox_device_reset_execution", "device", "Stop the current execution session and open a fresh session without rebooting or clearing App data. Does not replay manual inputs."},
+	"studio.status":                    {"view", false, false, "optional", "studio status", "vilox_studio_status", "view", "studio.status through the authoritative Vilox Engine.", "rpc"},
+	"workspace.list":                   {"view", false, false, "optional", "workspace list", "vilox_workspace_list", "view", "workspace.list through the authoritative Vilox Engine.", "rpc"},
+	"workspace.create":                 {"policy.admin", true, false, "optional", "workspace create", "", "", "workspace.create through the authoritative Vilox Engine.", "rpc"},
+	"workspace.update":                 {"policy.admin", true, true, "required", "workspace update", "", "", "workspace.update through the authoritative Vilox Engine.", "rpc"},
+	"device.list":                      {"view", false, false, "optional", "device list", "vilox_device_list", "view", "device.list through the authoritative Vilox Engine.", "rpc"},
+	"device.readiness":                 {"view", false, false, "optional", "device readiness", "vilox_device_readiness", "view", "device.readiness through the authoritative Vilox Engine.", "rpc"},
+	"device.prepare":                   {"control.manual", true, false, "required", "device prepare", "vilox_device_prepare", "device", "device.prepare through the authoritative Vilox Engine.", "rpc"},
+	"device.alias":                     {"policy.admin", true, false, "required", "device alias", "", "", "device.alias through the authoritative Vilox Engine.", "rpc"},
+	"manual.open":                      {"control.manual", true, false, "required", "manual open", "vilox_manual_open", "device", "manual.open through the authoritative Vilox Engine.", "rpc"},
+	"manual.renew":                     {"control.manual", true, false, "required", "manual renew", "vilox_manual_renew", "device", "manual.renew through the authoritative Vilox Engine.", "rpc"},
+	"manual.close":                     {"control.manual", true, false, "required", "manual close", "vilox_manual_close", "device", "manual.close through the authoritative Vilox Engine.", "rpc"},
+	"manual.stop":                      {"control.manual", true, false, "required", "manual stop", "vilox_manual_stop", "device", "manual.stop through the authoritative Vilox Engine.", "rpc"},
+	"manual.observe":                   {"control.manual", false, false, "required", "manual observe", "vilox_manual_observe", "device", "manual.observe through the authoritative Vilox Engine.", "rpc"},
+	"manual.input":                     {"control.manual", true, false, "required", "manual input", "vilox_manual_input", "device", "manual.input through the authoritative Vilox Engine.", "rpc"},
+	"device.diagnostics":               {"view", false, false, "optional", "device diagnostics", "vilox_device_diagnostics", "view", "device.diagnostics through the authoritative Vilox Engine.", "rpc"},
+	"case.list":                        {"view", false, false, "required", "case list", "vilox_case_list", "view", "case.list through the authoritative Vilox Engine.", "rpc"},
+	"case.save":                        {"run", true, false, "required", "case save", "vilox_case_save", "run", "case.save through the authoritative Vilox Engine.", "rpc"},
+	"case.collect":                     {"run", true, false, "required", "case collect", "vilox_case_collect", "run", "case.collect through the authoritative Vilox Engine.", "rpc"},
+	"case.freeze":                      {"run", true, true, "required", "case freeze", "vilox_case_freeze", "freeze", "case.freeze through the authoritative Vilox Engine.", "rpc"},
+	"verification.submit":              {"run", true, false, "required", "verification submit", "vilox_verification_submit", "run", "verification.submit through the authoritative Vilox Engine.", "caller"},
+	"verification.status":              {"view", false, false, "required", "verification status", "vilox_verification_status", "view", "verification.status through the authoritative Vilox Engine.", "rpc"},
+	"verification.report":              {"view", false, false, "required", "verification report", "vilox_verification_report", "view", "verification.report through the authoritative Vilox Engine.", "rpc"},
+	"case.exportTS":                    {"view", false, false, "required", "case export-ts", "vilox_case_export_ts", "view", "case.exportTS through the authoritative Vilox Engine.", "rpc"},
+	"run.start":                        {"run", true, false, "required", "run start", "vilox_run_start", "run", "run.start through the authoritative Vilox Engine.", "rpc"},
+	"run.list":                         {"view", false, false, "required", "run list", "vilox_run_list", "view", "run.list through the authoritative Vilox Engine.", "rpc"},
+	"run.status":                       {"view", false, false, "required", "run status", "vilox_run_status", "view", "run.status through the authoritative Vilox Engine.", "rpc"},
+	"run.cancel":                       {"run", true, false, "required", "run cancel", "vilox_run_cancel", "run", "run.cancel through the authoritative Vilox Engine.", "rpc"},
+	"attempt.op":                       {"attempt", false, false, "required", "attempt op", "", "", "attempt.op through the authoritative Vilox Engine.", "caller"},
+	"report.get":                       {"view", false, false, "required", "report get", "vilox_report_get", "view", "report.get through the authoritative Vilox Engine.", "rpc"},
+	"report.export":                    {"view", true, false, "required", "report export", "vilox_report_export", "view", "report.export through the authoritative Vilox Engine.", "rpc"},
+	"report.brief":                     {"view", true, false, "required", "report brief", "vilox_report_brief", "view", "report.brief through the authoritative Vilox Engine.", "rpc"},
+	"evidence.read":                    {"view", false, false, "required", "evidence read", "vilox_evidence_read", "view", "evidence.read through the authoritative Vilox Engine.", "rpc"},
+	"network.status":                   {"view", false, false, "required", "network status", "vilox_network_status", "view", "network.status through the authoritative Vilox Engine.", "rpc"},
+	"network.flows":                    {"view", false, false, "required", "network flows", "vilox_network_flows", "view", "network.flows through the authoritative Vilox Engine.", "rpc"},
+	"network.open":                     {"network.manual", true, false, "required", "network open", "vilox_network_open", "network", "Open one independent capture/Mock listener. Device association is optional; an explicit device is required for a prepared device route.", "rpc"},
+	"network.apply":                    {"network.manual", true, false, "required", "network apply", "vilox_network_apply", "network", "network.apply through the authoritative Vilox Engine.", "rpc"},
+	"network.close":                    {"network.manual", true, false, "required", "network close", "vilox_network_close", "network", "network.close through the authoritative Vilox Engine.", "rpc"},
+	"network.resume":                   {"network.manual", true, false, "required", "network resume", "vilox_network_resume", "network", "network.resume through the authoritative Vilox Engine.", "rpc"},
+	"network.ca":                       {"network.manual", false, false, "required", "network ca", "vilox_network_ca", "network", "network.ca through the authoritative Vilox Engine.", "rpc"},
+	"network.snapshot":                 {"network.manual", true, false, "required", "network snapshot", "vilox_network_snapshot", "network", "network.snapshot through the authoritative Vilox Engine.", "rpc"},
+	"policy.get":                       {"view", false, false, "required", "policy get", "vilox_policy_get", "view", "policy.get through the authoritative Vilox Engine.", "rpc"},
+	"policy.update":                    {"policy.admin", true, true, "required", "policy update", "", "", "policy.update through the authoritative Vilox Engine.", "rpc"},
+	"baseline.accept":                  {"policy.admin", true, true, "required", "baseline accept", "", "", "baseline.accept through the authoritative Vilox Engine.", "rpc"},
+	"model.get":                        {"view", false, false, "required", "model get", "vilox_model_get", "view", "model.get through the authoritative Vilox Engine.", "rpc"},
+	"model.configure":                  {"policy.admin", true, true, "required", "model configure", "", "", "model.configure through the authoritative Vilox Engine.", "rpc"},
+	"explore.start":                    {"run", true, false, "required", "explore start", "vilox_explore_start", "run", "explore.start through the authoritative Vilox Engine.", "rpc"},
+	"model.review":                     {"run", true, false, "required", "model review", "vilox_model_review", "run", "model.review through the authoritative Vilox Engine.", "caller"},
+	"studio.snapshot":                  {"view", false, false, "optional", "studio snapshot", "vilox_studio_snapshot", "view", "Read current device ownership and requested history collections in one SQLite snapshot. Defaults to first 50 items per collection; knownRevisions suppresses unchanged body reads. Empty collections requests only current facts and revision metadata. History is never implicitly unbounded.", "rpc"},
+	"run.cancelDevice":                 {"run", true, false, "required", "run cancel-device", "vilox_run_cancel_device", "run", "run.cancelDevice through the authoritative Vilox Engine.", "rpc"},
+	"media.open":                       {"control.manual", true, false, "required", "media open", "vilox_media_open", "device", "media.open through the authoritative Vilox Engine.", "rpc"},
+	"media.close":                      {"control.manual", true, false, "required", "media close", "vilox_media_close", "device", "media.close through the authoritative Vilox Engine.", "rpc"},
+	"device.connectWireless":           {"control.manual", true, true, "required", "device connect-wireless", "", "", "device.connectWireless through the authoritative Vilox Engine.", "rpc"},
+	"report.open":                      {"view", true, false, "required", "report open", "vilox_report_open", "view", "report.open through the authoritative Vilox Engine.", "rpc"},
+	"report.renew":                     {"view", true, false, "required", "report renew", "vilox_report_renew", "view", "report.renew through the authoritative Vilox Engine.", "rpc"},
+	"report.close":                     {"view", true, false, "required", "report close", "vilox_report_close", "view", "report.close through the authoritative Vilox Engine.", "rpc"},
+	"case.tryDraft":                    {"run", true, false, "required", "case try-draft", "vilox_case_try_draft", "run", "case.tryDraft through the authoritative Vilox Engine.", "rpc"},
+	"case.planDraft":                   {"run", true, false, "required", "case plan-draft", "vilox_case_plan_draft", "run", "case.planDraft through the authoritative Vilox Engine.", "caller"},
+	"run.details":                      {"view", false, false, "required", "run details", "vilox_run_details", "view", "run.details through the authoritative Vilox Engine.", "rpc"},
+	"request.status":                   {"view", false, false, "optional", "request status", "vilox_request_status", "view", "request.status through the authoritative Vilox Engine.", "rpc"},
+	"auth.delegateMcp":                 {"bootstrap.mcp", true, false, "required", "", "", "", "auth.delegateMcp through the authoritative Vilox Engine.", "rpc"},
+	"device.reattach":                  {"control.manual", true, false, "required", "device reattach", "vilox_device_reattach", "device", "device.reattach through the authoritative Vilox Engine.", "rpc"},
+	"device.preparations":              {"view", false, false, "required", "device preparations", "vilox_device_preparations", "view", "device.preparations through the authoritative Vilox Engine.", "rpc"},
+	"device.closePreparationResources": {"policy.admin", true, true, "required", "device close-preparation-resources", "", "", "device.closePreparationResources through the authoritative Vilox Engine.", "rpc"},
+	"network.snapshots":                {"view", false, false, "required", "network snapshots", "vilox_network_snapshots", "view", "network.snapshots through the authoritative Vilox Engine.", "rpc"},
+	"auth.delegateProgram":             {"view", true, false, "required", "", "", "", "Delegate explicitly requested device, network or run domains to a local program in one workspace; read-only by default.", "rpc"},
+	"auth.revokeProgram":               {"view", true, false, "required", "", "", "", "auth.revokeProgram through the authoritative Vilox Engine.", "rpc"},
+	"network.decodeProto":              {"view", false, true, "required", "network decode-proto", "", "", "network.decodeProto through the authoritative Vilox Engine.", "rpc"},
+	"device.candidates":                {"view", false, false, "optional", "device candidates", "vilox_device_candidates", "view", "device.candidates through the authoritative Vilox Engine.", "rpc"},
+	"network.prepareRoute":             {"network.manual", true, false, "required", "network prepare-route", "vilox_network_prepare_route", "network", "network.prepareRoute through the authoritative Vilox Engine.", "rpc"},
+	"network.route":                    {"view", false, false, "required", "network route", "vilox_network_route", "view", "network.route through the authoritative Vilox Engine.", "rpc"},
+	"report.exportRead":                {"view", false, false, "required", "report export-read", "vilox_report_export_read", "view", "report.exportRead through the authoritative Vilox Engine.", "rpc"},
+	"report.exportClose":               {"view", true, false, "required", "report export-close", "vilox_report_export_close", "view", "report.exportClose through the authoritative Vilox Engine.", "rpc"},
+	"network.review":                   {"network.manual", true, false, "required", "network review", "vilox_network_review", "network", "network.review through the authoritative Vilox Engine.", "rpc"},
+	"network.snapshotFlows":            {"view", false, false, "required", "network snapshot-flows", "vilox_network_snapshot_flows", "view", "network.snapshotFlows through the authoritative Vilox Engine.", "rpc"},
+	"network.streamChunks":             {"view", false, false, "required", "network stream-chunks", "vilox_network_stream_chunks", "view", "network.streamChunks through the authoritative Vilox Engine.", "rpc"},
+	"network.snapshotInfo":             {"view", false, false, "required", "network snapshot-info", "vilox_network_snapshot_info", "view", "network.snapshotInfo through the authoritative Vilox Engine.", "rpc"},
+	"network.flowRead":                 {"view", false, false, "required", "network flow-read", "vilox_network_flow_read", "view", "network.flowRead through the authoritative Vilox Engine.", "rpc"},
+	"engine.status":                    {"view", false, false, "optional", "", "vilox_engine_status", "view", "engine.status through the authoritative Vilox Engine.", "rpc"},
+	"engine.stop":                      {"engine.manage", true, false, "optional", "", "", "", "engine.stop through the authoritative Vilox Engine.", "rpc"},
+	"engine.shutdownStatus":            {"view", false, false, "optional", "", "vilox_engine_shutdown_status", "view", "engine.shutdownStatus through the authoritative Vilox Engine.", "rpc"},
+	"device.app.list":                  {"view", false, false, "optional", "device app list", "vilox_device_app_list", "view", "List apps from the selected platform tool without preparing a UI executor.", "rpc"},
+	"device.app.install":               {"device.manage", true, false, "optional", "device app install", "vilox_device_app_install", "device", "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.", "rpc"},
+	"device.app.uninstall":             {"device.manage", true, false, "optional", "device app uninstall", "vilox_device_app_uninstall", "device", "Uninstall an exact app, deleting its local data. Requires device management permission.", "rpc"},
+	"device.app.launch":                {"device.manage", true, false, "optional", "device app launch", "vilox_device_app_launch", "device", "Launch an exact app without a test session. Harmony requires an explicit ability and module.", "rpc"},
+	"device.app.terminate":             {"device.manage", true, false, "optional", "device app terminate", "vilox_device_app_terminate", "device", "Terminate the exact app using the selected platform management tool.", "rpc"},
+	"device.app.open-url":              {"device.manage", true, false, "optional", "device app open-url", "vilox_device_app_open_url", "device", "Open a URL in an explicitly selected app, subject to platform support.", "rpc"},
+	"auth.delegateDevice":              {"bootstrap.mcp", true, false, "optional", "", "", "", "auth.delegateDevice through the authoritative Vilox Engine.", "rpc"},
+	"studio.page":                      {"view", false, false, "required", "studio page", "vilox_studio_page", "view", "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation.", "rpc"},
+	"case.get":                         {"view", false, false, "required", "case get", "vilox_case_get", "view", "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.", "rpc"},
+	"manual.wait":                      {"control.manual", false, false, "required", "manual wait", "vilox_manual_wait", "device", "Native wait through the shared Vilox Device execution path.", "rpc"},
+	"manual.action":                    {"control.manual", true, false, "required", "manual action", "vilox_manual_action", "device", "Native action through the shared Vilox Device execution path.", "rpc"},
+	"manual.scroll":                    {"control.manual", true, false, "required", "manual scroll", "vilox_manual_scroll", "device", "Native scroll through the shared Vilox Device execution path.", "rpc"},
+	"manual.collect":                   {"control.manual", true, false, "required", "manual collect", "vilox_manual_collect", "device", "Native collect through the shared Vilox Device execution path.", "rpc"},
+	"device.app.recovery.plan":         {"view", false, false, "optional", "device app recovery plan", "vilox_device_app_recovery_plan", "view", "Inspect recovery of the exact original App operation without dispatching a new action.", "rpc"},
+	"device.app.reconcile":             {"device.manage", true, false, "optional", "device app reconcile", "vilox_device_app_reconcile", "device", "Import an original App operation result without repeating its action.", "rpc"},
+	"device.app.recovery.execute":      {"device.manage", true, true, "optional", "device app recovery execute", "", "", "Retire only the original execution source or its exact platform transaction under the measured recovery plan.", "rpc"},
+	"network.rules.save":               {"network.manual", true, false, "required", "network rules save", "vilox_network_rules_save", "network", "Save an immutable workspace rule revision without requiring a traffic preview.", "rpc"},
+	"network.mockState.get":            {"view", false, false, "required", "network state get", "vilox_network_state_get", "view", "Read a pinned Mock state generation.", "rpc"},
+	"network.mockState.reset":          {"network.manual", true, false, "required", "network state reset", "vilox_network_state_reset", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc"},
+	"device.operation.get":             {"view", false, false, "optional", "device operation get", "vilox_device_operation_get", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects.", "rpc"},
+	"device.resetExecution":            {"control.manual", true, false, "required", "device reset-execution", "vilox_device_reset_execution", "device", "Stop the current execution session and open a fresh session without rebooting or clearing App data. Does not replay manual inputs.", "rpc"},
+	"plugin.list":                      {"view", false, false, "optional", "plugin list", "vilox_plugin_list", "view", "Manage optional testing extensions and project case templates.", "rpc"},
+	"plugin.install":                   {"policy.admin", true, false, "optional", "plugin install", "", "", "Manage optional testing extensions and project case templates.", "rpc"},
+	"plugin.enable":                    {"policy.admin", true, false, "optional", "plugin enable", "", "", "Manage optional testing extensions and project case templates.", "rpc"},
+	"plugin.remove":                    {"policy.admin", true, false, "optional", "plugin remove", "", "", "Manage optional testing extensions and project case templates.", "rpc"},
+	"plugin.createCase":                {"run", true, false, "required", "plugin case create", "vilox_plugin_case_create", "run", "Manage optional testing extensions and project case templates.", "rpc"},
+	"plugin.readAsset":                 {"view", false, false, "optional", "plugin asset read", "vilox_plugin_asset_read", "view", "Read an installed testing fixture, protocol or recipe without changing it.", "rpc"},
+	"plugin.copyAsset":                 {"run", true, false, "required", "plugin asset copy", "vilox_plugin_asset_copy", "run", "Create a project-owned asset copy; existing user files are never overwritten.", "rpc"},
+	"goal.get":                         {"view", false, false, "required", "goal get", "vilox_goal_get", "view", "Read one attempt goal, recorded actions and its actual terminal result.", "rpc"},
+	"case.qualify":                     {"run", true, false, "required", "case qualify", "vilox_case_qualify", "run", "Validate a controlled Flow in fresh attempts with model access forbidden; qualification never accepts a baseline.", "rpc"},
+	"goal.decide":                      {"run", true, false, "required", "goal decide", "vilox_goal_decide", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e8c5574a76b4cd0f5d053bd1661caa4f8e0acaa08a2cf54ecedf56e2b8542073", "ios": "032a350c1d7d5d3470f6a427b3f5ecf964895c56102be6337685172a713de65a", "harmony": "fc6a21bd07c29c78c8b00cdbbdee13e651092725d4eac722b8fee761d6cda37a"}
+var NativeSourceHashes = map[string]string{"android": "e9bcbd7983e23aea3d42502f90eb25f1b2d39bae609b836ef6cc9e20f3571653", "ios": "8685c229e92fa4a8eb5dc702a3e48a3d79d84e5f36b71a26d934e119c6b5d5e8", "harmony": "72ab51a908de799727e60885a3a349918153d7de780d9c9d5daf04c174f08f8a"}

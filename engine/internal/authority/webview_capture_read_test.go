@@ -19,7 +19,7 @@ func captureReadBinding(observation contracts.Observation) contracts.WebBinding 
 func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 	a, _, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestWebBindingReadStillRejectsChangedAuthority(t *testing.T) {
 			a, _, hold := setup(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			observation, err := a.Observe(ctx, "w", hold.HoldID)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,6 +1,6 @@
 [package]
 name = "vilox-desktop"
-version = "0.0.2"
+version = "1.1.1"
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "=2.7.3", features = [] }

@@ -3024,35 +3024,6 @@
       }
     },
     {
-      "id": "WG05",
-      "area": "worker",
-      "requirement": "本地OCR读取、同帧文本条件与观察绑定点击",
-      "sources": [
-        "engine/internal/screentext",
-        "engine/internal/orchestrator/screentext.go",
-        "engine/internal/authority/observe.go",
-        "worker/src/screen.ts"
-      ],
-      "checks": "真实Apple Vision+SQLite/evidence集成及取消/失效检查已有本地收据；只读派生不伪造新capture或延长5秒输入权限。非macOS明确unsupported。三端实际屏幕与点击仍待验收。",
-      "review": "pending_current_verification",
-      "evidence": [],
-      "implementationState": "source_mapped",
-      "boundedAcceptance": {
-        "assessmentRef": "ocr",
-        "immutableCandidateSourceTreeSha256": "78244bb2b7035b58eacd712d02b192cf2fdb79439a80c55dbeccc82a04c5ef52",
-        "localSuiteReceipt": ".checks/verification/run-x0mbdsxw/results.json",
-        "localSuiteNames": [
-          "go",
-          "worker"
-        ],
-        "scopeReceipts": [
-          ".checks/verification/run-x0mbdsxw/results.json"
-        ],
-        "fullRequirementAccepted": false,
-        "laterWorkingTreeChangesCovered": false
-      }
-    },
-    {
       "id": "WG06",
       "area": "worker",
       "requirement": "跨页结构采集有边界、稳定键、连续顺序证明和partial结果",
@@ -3087,11 +3058,11 @@
         "worker/src/agent.ts",
         "worker/src/index.ts",
         "engine/internal/orchestrator/visual_target.go",
-        "engine/internal/orchestrator/model_input.go",
+        "engine/internal/orchestrator/visual_input.go",
         "engine/internal/authority/authored_request.go",
         "engine/internal/model/gateway.go",
         "engine/internal/evidence/screenshot_region.go",
-        "engine/internal/evidence/derived_protocol.go",
+        "engine/internal/evidence/visual_target.go",
         "device/android/app/src/main/java/dev/vilox/mobile/VisualGuard.kt",
         "device/ios/Runner/NativeExecutor.swift",
         "device/harmony/entry/src/main/ets/native/VisualGuard.ets",
@@ -3331,7 +3302,7 @@
       ]
     },
     "installedRuntime": {
-      "version": "0.0.2",
+      "version": "0.1.0",
       "protocol": "2.0.0",
       "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
       "runtimeId": "runtime_434159bb36262c454d37c29c8d691976",
@@ -6088,6 +6059,39 @@
         "executionSelection": "Current Codex GPT parent final review is required. Reviewer selection follows the user; Opus is deferred until the user-selected implementation stage completes. Historical scores/verdicts are not current-source acceptance.",
         "pendingScope": "Final current-root diff, upstream/downstream contracts, matching artifact identity and actual scoped receipts; no overall review pass claimed by this bounded docs audit."
       }
+    },
+    "ocrRemoval20261025": {
+      "decision": "User requested removal of the built-in Apple Vision OCR chain. Future OCR or vision extraction requires a separately selected and verified provider; no compatibility route or empty provider facade.",
+      "retiredRequirement": {
+        "id": "WG05",
+        "area": "worker",
+        "requirement": "本地OCR读取、同帧文本条件与观察绑定点击",
+        "sources": [
+          "engine/internal/screentext",
+          "engine/internal/orchestrator/screentext.go",
+          "engine/internal/authority/observe.go",
+          "worker/src/screen.ts"
+        ],
+        "checks": "真实Apple Vision+SQLite/evidence集成及取消/失效检查已有本地收据；只读派生不伪造新capture或延长5秒输入权限。非macOS明确unsupported。三端实际屏幕与点击仍待验收。",
+        "review": "pending_current_verification",
+        "evidence": [],
+        "implementationState": "source_mapped",
+        "boundedAcceptance": {
+          "assessmentRef": "ocr",
+          "immutableCandidateSourceTreeSha256": "78244bb2b7035b58eacd712d02b192cf2fdb79439a80c55dbeccc82a04c5ef52",
+          "localSuiteReceipt": ".checks/verification/run-x0mbdsxw/results.json",
+          "localSuiteNames": [
+            "go",
+            "worker"
+          ],
+          "scopeReceipts": [
+            ".checks/verification/run-x0mbdsxw/results.json"
+          ],
+          "fullRequirementAccepted": false,
+          "laterWorkingTreeChangesCovered": false
+        }
+      },
+      "removalIsNotAnOcrFixOrAcceptance": true
     }
   },
   "independentReview": {
@@ -6100,7 +6104,7 @@
   },
   "releaseCandidate": {
     "state": "development_signed_installed_scoped_acceptance_complete",
-    "version": "0.0.2",
+    "version": "0.1.0",
     "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
     "schemaHash": "da13f02e2857ce05764a547c48492b9ec07898f849e51855f6d87e95cdc66885",
     "receipt": ".checks/device-execution-final-20261024/candidate-002-report-summary/build-receipt.json",
@@ -6116,7 +6120,7 @@
     "nativeQualificationAccepted": false,
     "simulatorMatrixAcceptedForCurrentWorkingTree": false,
     "modelAcceptanceDeferred": true,
-    "dmg": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/dist/Vilox-0.0.2-macos-arm64-candidate.dmg",
+    "dmg": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/dist/Vilox-0.1.0-macos-arm64-candidate.dmg",
     "dmgSha256": "1d6dac9277a2f1711f84efebd197cc698bfc3e77699c5960e70e7a339b892f40",
     "plugin": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/device-execution-final-20261024/candidate-002-report-summary/plugin",
     "pendingAcceptance": [
@@ -6133,7 +6137,6 @@
     "WG02",
     "WG03",
     "WG04",
-    "WG05",
     "WG06",
     "WG07"
   ]

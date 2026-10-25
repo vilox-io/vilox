@@ -96,7 +96,7 @@ func (s *nativeScope) read(ctx context.Context) (contracts.Observation, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.Observation{}, err
 	}
-	observation, err := s.authority.Observe(ctx, s.workspace, s.hold.HoldID)
+	observation, err := s.authority.Observe(ctx, s.workspace, s.hold.HoldID, contracts.ObserveTree)
 	if observation.ObsID != "" {
 		s.observations = addRefs(s.observations, observation.ObsID)
 		s.evidence = addRefs(s.evidence, observation.TreeRef, observation.ScreenshotRef)
@@ -208,7 +208,7 @@ func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation,
 	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: s.device.Epoch, SessionID: candidate.SessionID,
 		AppContext: candidate.AppContext, Viewport: candidate.Viewport, Tree: candidate.Tree, TreeStructure: candidate.TreeStructure,
 		TreeComplete: &complete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
-		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID)}
+		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID), Projection: "combined"}
 	return projected, s.acceptFrame(ctx, projected)
 }
 func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Observation) error {

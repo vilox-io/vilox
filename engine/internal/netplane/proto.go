@@ -184,7 +184,7 @@ func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (pro
 			}
 			object := []byte(`{"` + field.JSONName() + `":` + string(value) + `}`)
 			scratch := dynamicpb.NewMessage(target.Descriptor())
-			if e = protojson.Unmarshal(object, scratch); e != nil {
+			if e = (protojson.UnmarshalOptions{Resolver: dynamicpb.NewTypes(s.Files)}).Unmarshal(object, scratch); e != nil {
 				return nil, e
 			}
 			if !scratch.Has(field) && string(value) != "null" {
@@ -260,13 +260,17 @@ func (s *Schemas) FromJSON(message string, body []byte) ([]byte, error) {
 		return nil, errors.New("descriptor is not a message")
 	}
 	value := dynamicpb.NewMessage(md)
-	if e = protojson.Unmarshal(body, value); e != nil {
+	if e = (protojson.UnmarshalOptions{Resolver: dynamicpb.NewTypes(s.Files)}).Unmarshal(body, value); e != nil {
 		return nil, e
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(value)
 }
 
 func (s *Schemas) ToJSON(message string, body []byte) ([]byte, error) {
+	return s.toJSON(message, body, false)
+}
+
+func (s *Schemas) toJSON(message string, body []byte, defaultValues bool) ([]byte, error) {
 	descriptor, err := s.Files.FindDescriptorByName(protoreflect.FullName(message))
 	if err != nil {
 		return nil, err
@@ -279,5 +283,5 @@ func (s *Schemas) ToJSON(message string, body []byte) ([]byte, error) {
 	if err := proto.Unmarshal(body, value); err != nil {
 		return nil, err
 	}
-	return (protojson.MarshalOptions{UseProtoNames: true, Indent: "  "}).Marshal(value)
+	return (protojson.MarshalOptions{UseProtoNames: true, Indent: "  ", EmitDefaultValues: defaultValues, Resolver: dynamicpb.NewTypes(s.Files)}).Marshal(value)
 }

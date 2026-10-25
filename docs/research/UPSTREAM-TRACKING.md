@@ -1,10 +1,14 @@
 # 上游项目跟踪总表
 
-更新于 `2026-10-24T17:29:48.459732+00:00`。登记 **137 条公开仓库引用、135 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+更新于 `2026-10-25T09:28:45.920490+00:00`。登记 **142 条公开仓库引用、140 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+
+最新补充：[OCR与视觉用途设计](updates/2026-10-25-perception-routing.md)，新核对RapidOCR/PaddleOCR两个远端HEAD并读取指定文档；仅候选登记，未执行后端或比较性能。完整设计见[界面感知](../SCREEN-PERCEPTION-DESIGN.md)。
 
 新增 [Android 执行器宿主核对与失败探针](updates/2026-10-24-android-executor-host-probe.md)：仅新核对1个仓库；未采用，未升级功能验收状态。以下三端远程批量检查保持其原日期和范围。
 
-最新一轮由主线程完成 [三端连接与操作结果研究](updates/2026-10-23-device-connections-and-operation-results.md) · [逐仓提交、选读与边界](updates/2026-10-23-device-connections-and-operation-results.sources.json)：134 个远程 HEAD、49 个相对可比旧记录发生变化，选取 30 个项目；28 个筛选归档与 Airtest/Poco 同提交文件补取。DITING 仅定位核对；另选读 go-ios 固定版本和 hypium-driver 发布包。没有实施本轮建议、执行上游或产生新设备验收。
+最新专项为主线程独立完成的[智能测试底座研究](updates/2026-10-24-decision-driven-testing.md) · [固定提交与选读范围](updates/2026-10-24-decision-driven-testing.sources.json)：11个远程HEAD、41份取回文件，10个项目选读实现，Eve仅定位/文件组织核对。已形成[最终建议版](../FOUNDATION-UPGRADE-PROPOSAL.md)，未实施、未调用模型、未做设备测试。
+
+前次主线程完成 [三端连接与操作结果研究](updates/2026-10-23-device-connections-and-operation-results.md) · [逐仓提交、选读与边界](updates/2026-10-23-device-connections-and-operation-results.sources.json)：134 个远程 HEAD、49 个相对可比旧记录发生变化，选取 30 个项目；28 个筛选归档与 Airtest/Poco 同提交文件补取。DITING 仅定位核对；另选读 go-ios 固定版本和 hypium-driver 发布包。没有实施本轮建议、执行上游或产生新设备验收。
 
 远端 HEAD 是检查时的版本；取回文件不等于读完整仓库，只有 HEAD 回执也不算读过实现。原用户来源、历史记录和吸收／实施／验证回执保留，未逐项验证的状态不升级。
 
@@ -93,7 +97,7 @@
 | [openharmony/developtools_hdc](https://github.com/openharmony/developtools_hdc) | 调研补充 | [`8efffcf2fa2f`](https://github.com/openharmony/developtools_hdc/commit/8efffcf2fa2f5d4f997f2de8eb287432959417c8) | 三端连接选读；实施／验收待逐项核对 |
 | [openharmony/testfwk_arkxtest](https://github.com/openharmony/testfwk_arkxtest) | 调研补充 | [`f59296c77aac`](https://github.com/openharmony/testfwk_arkxtest/commit/f59296c77aac5037a9335c317af58de3a0c22ecb) | 三端连接选读；实施／验收待逐项核对 |
 | [openharmony/window_window_manager](https://github.com/openharmony/window_window_manager) | 调研补充 | [`8b0d8fe1b973`](https://github.com/openharmony/window_window_manager/commit/8b0d8fe1b973d865904c942c286b3d2a3b9b08e7) | 来源记录；实施／验收待逐项核对 |
-| [OpenMinis/iCTRL](https://github.com/OpenMinis/iCTRL) | 精确链接／名称 | [`874f528759b1`](https://github.com/OpenMinis/iCTRL/commit/874f528759b1b977971a06cc4a3594d169eb77b9) | 三端连接选读；实施／验收待逐项核对 |
+| [OpenMinis/iCTRL](https://github.com/OpenMinis/iCTRL) | 精确链接／名称 | [`874f528759b1`](https://github.com/OpenMinis/iCTRL/commit/874f528759b1b977971a06cc4a3594d169eb77b9) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [RedwindA/ictrl](https://github.com/RedwindA/ictrl) | 调研补充 | [`9fd0a7cc2081`](https://github.com/RedwindA/ictrl/commit/9fd0a7cc20819a1612f7d62ffbec5989d23f018e) | [fork 身份核实](EXECUTION-MECHANISMS-20261022.md)；未深读实现 |
 | [wix-incubator/DetoxSync](https://github.com/wix-incubator/DetoxSync) | 调研补充 | [`90f993520d80`](https://github.com/wix-incubator/DetoxSync/commit/90f993520d8076ba42c089527d236f8cd86b123b) | 来源记录；实施／验收待逐项核对 |
 | [zhihu/appium-harmonyos-driver](https://github.com/zhihu/appium-harmonyos-driver) | 调研补充 | [`025ddf92f040`](https://github.com/zhihu/appium-harmonyos-driver/commit/025ddf92f040d40d300dd73a0febade5a833df68) | 三端连接选读；实施／验收待逐项核对 |
@@ -107,12 +111,13 @@
 | [AirtestProject/Poco](https://github.com/AirtestProject/Poco) | 调研补充 | [`2481259f64c9`](https://github.com/AirtestProject/Poco/commit/2481259f64c9f9fd4c78a611bd57880558144113) | 三端连接选读；实施／验收待逐项核对 |
 | [alipay/SoloPi](https://github.com/alipay/SoloPi) | 调研补充 | [`47d12f490448`](https://github.com/alipay/SoloPi/commit/47d12f4904488b9c4bab5db3b0d164a83df36519) | 历史来源；实施／验收待逐项核对 |
 | [bytedance/Fastbot_Android](https://github.com/bytedance/Fastbot_Android) | 调研补充 | [`d057b99115ca`](https://github.com/bytedance/Fastbot_Android/commit/d057b99115caf0c315d2b3bd6950326f3a51045c) | 来源记录；实施／验收待逐项核对 |
+| [codeceptjs/CodeceptJS](https://github.com/codeceptjs/CodeceptJS) | 调研补充 | [`0597db80b4e8`](https://github.com/codeceptjs/CodeceptJS/commit/0597db80b4e85e5f0f591ed18f3009e5e5c95d88) | [智能测试选读：1份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [ecnusse/Kea2](https://github.com/ecnusse/Kea2) | 调研补充 | [`a294f566527a`](https://github.com/ecnusse/Kea2/commit/a294f566527aacf629a0793c53e70fb020824d0e) | 历史来源；实施／验收待逐项核对 |
 | [google-deepmind/android_env](https://github.com/google-deepmind/android_env) | 调研补充 | [`e0299c58e74e`](https://github.com/google-deepmind/android_env/commit/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb) | 三端连接选读；实施／验收待逐项核对 |
 | [honeynet/droidbot](https://github.com/honeynet/droidbot) | 调研补充 | [`cc4cc93cc539`](https://github.com/honeynet/droidbot/commit/cc4cc93cc53941ccc188c59ef45ab173e2347113) | 来源记录；实施／验收待逐项核对 |
 | [hypothesisworks/hypothesis](https://github.com/hypothesisworks/hypothesis) | 调研补充 | [`5057a16cd98b`](https://github.com/hypothesisworks/hypothesis/commit/5057a16cd98bf2882848a031d3d50f1d25ba8b73) | 历史来源；实施／验收待逐项核对 |
 | [leancodepl/patrol](https://github.com/leancodepl/patrol) | 调研补充 | [`c5defac580a6`](https://github.com/leancodepl/patrol/commit/c5defac580a619822a502836234c800697b153ff) | 来源记录；实施／验收待逐项核对 |
-| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`436309bdbd0a`](https://github.com/mobile-dev-inc/maestro/commit/436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027) | 三端连接选读；实施／验收待逐项核对 |
+| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`da0f0f2b7ad3`](https://github.com/mobile-dev-inc/maestro/commit/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [schemathesis/schemathesis](https://github.com/schemathesis/schemathesis) | 调研补充 | [`24fb8ea613b2`](https://github.com/schemathesis/schemathesis/commit/24fb8ea613b28344c5ea80962292e252b334d525) | 历史来源；实施／验收待逐项核对 |
 | [Tencent/GAutomator](https://github.com/Tencent/GAutomator) | 调研补充 | [`2d61ec1487e1`](https://github.com/Tencent/GAutomator/commit/2d61ec1487e1790ea11634e2fd69de6631b16e2b) | 历史来源；实施／验收待逐项核对 |
 | [wix/Detox](https://github.com/wix/Detox) | 调研补充 | [`d80a57405142`](https://github.com/wix/Detox/commit/d80a57405142839dfe47ae95de6a191c42c3a7be) | 来源记录；实施／验收待逐项核对 |
@@ -139,7 +144,7 @@
 | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | 调研补充 | [`0c4107acbecb`](https://github.com/microsoft/playwright-mcp/commit/0c4107acbecb75472b23c05c0e42471a0011874f) | 接口方案；实施／验收待逐项核对 |
 | [mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp) | 精确链接／名称 | [`c659f8ee3487`](https://github.com/mobile-next/mobile-mcp/commit/c659f8ee34873a832adea7daca9c69172d887e70) | 三端连接选读；实施／验收待逐项核对 |
 | [mobile-next/mobilecli](https://github.com/mobile-next/mobilecli) | 精确链接／名称 | [`31e0f7d1ba4d`](https://github.com/mobile-next/mobilecli/commit/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c) | 三端连接选读；实施／验收待逐项核对 |
-| [mobile-next/mobilewright](https://github.com/mobile-next/mobilewright) | 精确链接／名称 | [`c346c608b71c`](https://github.com/mobile-next/mobilewright/commit/c346c608b71c188beacd1f80e800a7288a74b53d) | 接口方案；实施／验收待逐项核对 |
+| [mobile-next/mobilewright](https://github.com/mobile-next/mobilewright) | 精确链接／名称 | [`ae41e9e97ab8`](https://github.com/mobile-next/mobilewright/commit/ae41e9e97ab8faa855501814593ab711bcdf2c29) | [智能测试选读：1份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 
 ## 智能测试／Agent／工作流参考
 
@@ -154,15 +159,15 @@
 | [danielealbano/android-remote-control-mcp](https://github.com/danielealbano/android-remote-control-mcp) | 调研补充 | [`c2c2c6e09e94`](https://github.com/danielealbano/android-remote-control-mcp/commit/c2c2c6e09e945dc2cb64b0ea653574f81e46c007) | 历史来源；实施／验收待逐项核对 |
 | [devagrawal09/jev-review](https://github.com/devagrawal09/jev-review) | 精确链接 | [`31f89602797f`](https://github.com/devagrawal09/jev-review/commit/31f89602797fb7bea007f8a480bf368bf564954e) | 版本登记；实施／验收待逐项核对 |
 | [droid-ash/finalrun-agent](https://github.com/droid-ash/finalrun-agent) | 调研补充 | [`6cdcae797833`](https://github.com/droid-ash/finalrun-agent/commit/6cdcae797833a953964c01d5a19ec7453f1d1c72) | 历史来源；实施／验收待逐项核对 |
-| [droidrun/mobile-jev](https://github.com/droidrun/mobile-jev) | 精确链接 | [`395fc222beac`](https://github.com/droidrun/mobile-jev/commit/395fc222beac4f059f9a0beb337d114a2b066e99) | 历史来源；实施／验收待逐项核对 |
+| [droidrun/mobile-jev](https://github.com/droidrun/mobile-jev) | 精确链接 | [`395fc222beac`](https://github.com/droidrun/mobile-jev/commit/395fc222beac4f059f9a0beb337d114a2b066e99) | [智能测试选读：2份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [droidrun/mobilerun](https://github.com/droidrun/mobilerun)<br>别名：droidrun/droidrun | 精确链接／名称 | [`3b62bd767131`](https://github.com/droidrun/mobilerun/commit/3b62bd767131db32bce2632d55f3372b62fff015) | 三端连接选读；实施／验收待逐项核对 |
 | [droidrun/mobilerun-portal](https://github.com/droidrun/mobilerun-portal) | 调研补充 | [`da4e384d10f9`](https://github.com/droidrun/mobilerun-portal/commit/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf) | 三端连接选读；实施／验收待逐项核对 |
 | [edgecasehuman/droidsight](https://github.com/edgecasehuman/droidsight) | 调研补充 | [`acc44d942b4d`](https://github.com/edgecasehuman/droidsight/commit/acc44d942b4d679d8e5c49ea439b5c8c06868e99) | 历史来源；实施／验收待逐项核对 |
 | [ellipsis-dev/blink](https://github.com/ellipsis-dev/blink) | 精确链接 | [`a621ede75649`](https://github.com/ellipsis-dev/blink/commit/a621ede75649303a933828c18c27ad800bb43ef0) | 版本登记；实施／验收待逐项核对 |
 | [Fox-Islam/android-agent](https://github.com/Fox-Islam/android-agent) | 调研补充 | [`178423903409`](https://github.com/Fox-Islam/android-agent/commit/178423903409b8310eeb2d8017526a3b74f363a5) | [执行机制选读：4 份／所列范围](EXECUTION-MECHANISMS-20261022.md)；新建议未实施，未验收 |
-| [google-research/android_world](https://github.com/google-research/android_world) | 调研补充 | [`55ddaf5edc6f`](https://github.com/google-research/android_world/commit/55ddaf5edc6f6c25673aed343907d5b9dca66f84) | 三端连接选读；实施／验收待逐项核对 |
+| [google-research/android_world](https://github.com/google-research/android_world) | 调研补充 | [`55ddaf5edc6f`](https://github.com/google-research/android_world/commit/55ddaf5edc6f6c25673aed343907d5b9dca66f84) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [google/Accessibility-Test-Framework-for-Android](https://github.com/google/Accessibility-Test-Framework-for-Android) | 调研补充 | [`c65cab02b2a8`](https://github.com/google/Accessibility-Test-Framework-for-Android/commit/c65cab02b2a845c29c3da100d6adefd345a144e3) | 历史来源；实施／验收待逐项核对 |
-| [google/artemis](https://github.com/google/artemis) | 精确链接／名称 | [`351ca8422f7b`](https://github.com/google/artemis/commit/351ca8422f7b5b54e80a9c1ce03a222e02415b6b) | 三端连接选读；实施／验收待逐项核对 |
+| [google/artemis](https://github.com/google/artemis) | 精确链接／名称 | [`351ca8422f7b`](https://github.com/google/artemis/commit/351ca8422f7b5b54e80a9c1ce03a222e02415b6b) | [智能测试选读：5份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [heyjunpenn/awesome-jev](https://github.com/heyjunpenn/awesome-jev) | 精确链接 | [`119d8cf59d7f`](https://github.com/heyjunpenn/awesome-jev/commit/119d8cf59d7faf059b4e09c12db2039f1d84ad61) | 版本登记；实施／验收待逐项核对 |
 | [HuolalaTech/hadice](https://github.com/HuolalaTech/hadice) | 精确链接 | [`5b1cfdb2f6a7`](https://github.com/HuolalaTech/hadice/commit/5b1cfdb2f6a7365f5ef118cf0d7d60d4f1c95b25) | 来源记录；实施／验收待逐项核对 |
 | [IPADS-SAI/MobiAgent](https://github.com/IPADS-SAI/MobiAgent) | 精确链接 | [`4ee794021bb3`](https://github.com/IPADS-SAI/MobiAgent/commit/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff) | 历史来源；实施／验收待逐项核对 |
@@ -173,6 +178,7 @@
 | [minitap-ai/mobile-use](https://github.com/minitap-ai/mobile-use) | 精确链接 | [`88daffb20281`](https://github.com/minitap-ai/mobile-use/commit/88daffb20281e0f0a4bb5c5049005c078f63cad6) | 历史来源；实施／验收待逐项核对 |
 | [modstart-lib/linkandroid](https://github.com/modstart-lib/linkandroid) | 精确链接 | [`e5b710882493`](https://github.com/modstart-lib/linkandroid/commit/e5b710882493ea2f7a0e940fee9c8f839c6d6bd9) | 来源记录；实施／验收待逐项核对 |
 | [nano-muse/nanoMuse](https://github.com/nano-muse/nanoMuse) | 精确链接 | [`65a95a965c0c`](https://github.com/nano-muse/nanoMuse/commit/65a95a965c0ce4682639551099b6b5b504b46912) | 来源记录；实施／验收待逐项核对 |
+| [perixtar/jev-e2e](https://github.com/perixtar/jev-e2e) | 调研补充 | [`509f63767975`](https://github.com/perixtar/jev-e2e/commit/509f6376797563cf8ce140a3eb21b74a82c4f668) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [qkal/Canny](https://github.com/qkal/Canny) | 精确链接 | [`f2c5e5377944`](https://github.com/qkal/Canny/commit/f2c5e53779445d60dc4a09d2dbced2308fccb820) | 版本登记；实施／验收待逐项核对 |
 | [ShawnPana/phone-harness](https://github.com/ShawnPana/phone-harness) | 精确链接 | [`a80f8845e125`](https://github.com/ShawnPana/phone-harness/commit/a80f8845e125269545bbf462967fe7b620691422) | 历史来源；实施／验收待逐项核对 |
 | [sheng1111/MobileAgent](https://github.com/sheng1111/MobileAgent) | 调研补充 | [`97505750f6f6`](https://github.com/sheng1111/MobileAgent/commit/97505750f6f6b5547c172ff81c7e0ae97fc30154) | [执行机制选读：2 份／所列范围](EXECUTION-MECHANISMS-20261022.md)；新建议未实施，未验收 |
@@ -180,15 +186,23 @@
 | [software-mansion/argent](https://github.com/software-mansion/argent) | 调研补充 | [`9565991fb18f`](https://github.com/software-mansion/argent/commit/9565991fb18fc9bc1d04dd3c54ba49e697317f85) | 历史来源；实施／验收待逐项核对 |
 | [takahirom/arbigent](https://github.com/takahirom/arbigent) | 调研补充 | [`f28f63d32bb5`](https://github.com/takahirom/arbigent/commit/f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8) | 历史来源；实施／验收待逐项核对 |
 | [TencentQQGYLab/AppAgent](https://github.com/TencentQQGYLab/AppAgent) | 精确链接 | [`2c1900422caf`](https://github.com/TencentQQGYLab/AppAgent/commit/2c1900422caf6f9e94e96d5dd984b530e5a5fbf8) | 来源记录；实施／验收待逐项核对 |
-| [tester-army/e2e](https://github.com/tester-army/e2e) | 精确链接 | [`69e123b17e04`](https://github.com/tester-army/e2e/commit/69e123b17e04ed624df16d32f3b1ef95ce22c083) | 历史来源；实施／验收待逐项核对 |
+| [tester-army/e2e](https://github.com/tester-army/e2e) | 精确链接 | [`69e123b17e04`](https://github.com/tester-army/e2e/commit/69e123b17e04ed624df16d32f3b1ef95ce22c083) | [智能测试选读：11份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [TianyuCodings/JevHarness](https://github.com/TianyuCodings/JevHarness) | 精确链接 | [`d7676033c34c`](https://github.com/TianyuCodings/JevHarness/commit/d7676033c34c0e5636829b769d3641a2e61580f1) | 版本登记；实施／验收待逐项核对 |
+| [vercel/eve](https://github.com/vercel/eve) | 调研补充 | [`9f73f9dbe584`](https://github.com/vercel/eve/commit/9f73f9dbe5841253657b9037614cb43887937fe8) | [定位核对：2份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [vostride/agent-qa](https://github.com/vostride/agent-qa) | 调研补充 | [`312bd13be5a6`](https://github.com/vostride/agent-qa/commit/312bd13be5a6969f8e680e026faa6aaf20a0ce8b) | 历史来源；实施／验收待逐项核对 |
-| [web-infra-dev/midscene](https://github.com/web-infra-dev/midscene) | 调研补充 | [`5ba6f2382c1c`](https://github.com/web-infra-dev/midscene/commit/5ba6f2382c1c8020c8538850900a88cb831cad13) | 接口方案；实施／验收待逐项核对 |
+| [web-infra-dev/midscene](https://github.com/web-infra-dev/midscene) | 调研补充 | [`5ba6f2382c1c`](https://github.com/web-infra-dev/midscene/commit/5ba6f2382c1c8020c8538850900a88cb831cad13) | [智能测试选读：7份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 |
 | [wuyoscar/jev-skill](https://github.com/wuyoscar/jev-skill) | 精确链接 | [`86b19a2c9856`](https://github.com/wuyoscar/jev-skill/commit/86b19a2c9856cc908ad29b5cf02ff1c4e7323c09) | 版本登记；实施／验收待逐项核对 |
 | [X-PLUG/MobileAgent](https://github.com/X-PLUG/MobileAgent) | 精确链接 | [`11cea575561f`](https://github.com/X-PLUG/MobileAgent/commit/11cea575561fb7800b5fb6b6cafa56f7a91de11f) | 来源记录；实施／验收待逐项核对 |
 | [xinwang-nwpu/jev-mobile](https://github.com/xinwang-nwpu/jev-mobile) | 精确链接 | [`679a90a955d7`](https://github.com/xinwang-nwpu/jev-mobile/commit/679a90a955d72e6f11bbfcc2d17bb39185c536f4) | 历史来源；实施／验收待逐项核对 |
 | [zai-org/Open-AutoGLM](https://github.com/zai-org/Open-AutoGLM) | 调研补充 | [`86f55382982f`](https://github.com/zai-org/Open-AutoGLM/commit/86f55382982fb054e8fc98ca80609dff8a2cdc3c) | 来源记录；实施／验收待逐项核对 |
 | [zhongerxin/iPhone-use](https://github.com/zhongerxin/iPhone-use) | 精确链接／名称 | [`3ce9c080534e`](https://github.com/zhongerxin/iPhone-use/commit/3ce9c080534e89fab91a237bf1c53a4a7e9d80a7) | 来源记录；实施／验收待逐项核对 |
+
+## 界面感知／文字识别
+
+| 项目 | 用户来源 | 最后检查 HEAD | 来源／吸收状态 |
+| --- | --- | --- | --- |
+| [RapidAI/RapidOCR](https://github.com/RapidAI/RapidOCR) | 调研补充 | [`cee004f994a3`](https://github.com/RapidAI/RapidOCR/commit/cee004f994a32f6cbb860e8d3de846a729ecec64) | 官方用法文档核对；后端选型、实施及验收均未完成 |
+| [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | 调研补充 | [`dab3fe353790`](https://github.com/PaddlePaddle/PaddleOCR/commit/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf) | 官方用法文档核对；后端选型、实施及验收均未完成 |
 
 ## 内部与业务参考
 

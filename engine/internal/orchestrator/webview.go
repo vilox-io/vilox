@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/webview"
 	"dev.vilox/engine/internal/workersup"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -25,6 +24,13 @@ func (o *Orchestrator) webScope(ctx context.Context, w contracts.Workspace, a co
 		return webview.Scope{}, d, errors.New("WORKSPACE_APP_NOT_DECLARED")
 	}
 	scope := webview.Scope{WorkspaceID: w.WorkspaceID, HoldID: h.HoldID, OwnerID: h.OwnerID, OwnerScope: h.OwnerKind, AttemptID: a.AttemptID, App: app}
+	run, err := o.Status(ctx, w.WorkspaceID, a.RunID)
+	if err != nil {
+		return scope, d, err
+	}
+	if run.Kind == "exploration" {
+		return scope, d, nil
+	}
 	var definition workersup.Definition
 	if _, err = o.Store.Get(ctx, "definition", a.DefinitionHash, &definition); err != nil {
 		return scope, d, err
@@ -41,13 +47,6 @@ func (o *Orchestrator) webScope(ctx context.Context, w contracts.Workspace, a co
 	return scope, d, nil
 }
 
-func decodeWebParams(params map[string]any, target any) error {
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	return contracts.DecodeJSON(raw, target)
-}
 func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, a contracts.Attempt, operation string, params map[string]any) (any, error) {
 	manager := o.Authority.WebViews
 	if manager == nil {
@@ -57,7 +56,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 	if err != nil {
 		return nil, err
 	}
-	observation, err := o.agentObservation(ctx, w.WorkspaceID, a)
+	observation, err := o.agentObservation(ctx, w.WorkspaceID, a, contracts.ObserveTree)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +69,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 		result, err = manager.Targets(ctx, scope, d, observation)
 	case "web.bind":
 		var request contracts.WebBindRequest
-		if err = decodeWebParams(params, &request); err != nil {
+		if err = decodeOperationParams(params, &request); err != nil {
 			return nil, err
 		}
 		var binding contracts.WebBinding
@@ -81,7 +80,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 		result = binding
 	case "web.inspect":
 		var request contracts.WebInspectRequest
-		if err = decodeWebParams(params, &request); err != nil {
+		if err = decodeOperationParams(params, &request); err != nil {
 			return nil, err
 		}
 		var inspection contracts.WebInspection

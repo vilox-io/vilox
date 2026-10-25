@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 
-const methods = JSON.parse(readFileSync("../contracts/schema.json", "utf8"))["x-methods"];
+const methods = JSON.parse(readFileSync("../contracts/generated/schema.json", "utf8"))["x-methods"];
 
 // Inspect the actual bridge calls, including generic calls and shorthand keys.
 // Dynamic objects are left to Engine validation; this check never invents their values.

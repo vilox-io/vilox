@@ -14,8 +14,8 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(rename_all = "camelCase")]
 enum Mode {
     Workspace,
-    Source,
-    Knowledge,
+    Document,
+    Plugin,
     Author,
     Package,
 }
@@ -65,8 +65,8 @@ struct Selection {
 impl Selection {
     fn new(request: PickerRequest) -> Result<Self, String> {
         let root = match (request.mode, request.root) {
-            (Mode::Workspace | Mode::Package, None) => None,
-            (Mode::Workspace | Mode::Package, Some(_)) => {
+            (Mode::Workspace | Mode::Package | Mode::Plugin, None) => None,
+            (Mode::Workspace | Mode::Package | Mode::Plugin, Some(_)) => {
                 return Err("PICKER_REQUEST_INVALID".into())
             }
             (_, Some(root)) if valid_path_text(&root) && Path::new(&root).is_absolute() => {
@@ -92,7 +92,7 @@ impl Selection {
         };
         if paths.is_empty()
             || paths.len() > 256
-            || matches!(self.mode, Mode::Workspace | Mode::Knowledge | Mode::Package)
+            || matches!(self.mode, Mode::Workspace | Mode::Plugin | Mode::Package)
                 && paths.len() != 1
         {
             return Err("PICKER_SELECTION_INVALID".into());
@@ -109,7 +109,7 @@ impl Selection {
             let metadata = path
                 .metadata()
                 .map_err(|_| "PICKER_SELECTION_UNAVAILABLE".to_string())?;
-            let directory = matches!(self.mode, Mode::Workspace | Mode::Knowledge);
+            let directory = self.mode == Mode::Workspace;
             if directory && !metadata.is_dir() || !directory && !metadata.is_file() {
                 return Err("PICKER_SELECTION_TYPE_INVALID".into());
             }
@@ -194,25 +194,35 @@ pub async fn studio_pick(
     let (send, receive) = tokio::sync::oneshot::channel();
     let complete = completion(reservation, send);
     match selection.mode {
-        Mode::Workspace | Mode::Knowledge => {
+        Mode::Workspace => {
             dialog
-                .set_title(if selection.mode == Mode::Workspace {
-                    "选择作者项目目录"
-                } else {
-                    "选择工作区内的知识目录"
-                })
+                .set_title("选择测试项目目录")
                 .pick_folder(move |value| {
                     complete(value.map(|value| vec![value]));
                 });
         }
-        Mode::Source | Mode::Author => {
+        Mode::Plugin => {
+            dialog
+                .set_title("选择测试插件包")
+                .add_filter("Vilox plugin / ZIP", &["vilox-plugin", "zip"])
+                .pick_file(move |value| {
+                    complete(value.map(|value| vec![value]));
+                });
+        }
+        Mode::Document | Mode::Author => {
             dialog = if selection.mode == Mode::Author {
                 dialog.set_title("选择工作区内的测试作者文件").add_filter(
                     "TypeScript / JavaScript",
                     &["ts", "tsx", "js", "jsx", "mjs", "mts", "cts", "cjs"],
                 )
             } else {
-                dialog.set_title("选择工作区内的需求或源码文件")
+                dialog.set_title("选择项目内的需求文档").add_filter(
+                    "需求与测试说明",
+                    &[
+                        "md", "markdown", "txt", "csv", "xlsx", "docx", "xmind", "json", "jsonl",
+                        "yaml", "yml", "proto",
+                    ],
+                )
             };
             dialog.pick_files(complete);
         }
@@ -283,7 +293,7 @@ mod tests {
         symlink(&path, &alias).unwrap();
         assert_eq!(
             fixture
-                .selection(Mode::Source)
+                .selection(Mode::Document)
                 .finish(Some(vec![path, alias]))
                 .unwrap(),
             Some(vec!["搜索 requirement.md".into()])
@@ -292,10 +302,9 @@ mod tests {
         std::fs::create_dir(&directory).unwrap();
         assert_eq!(
             fixture
-                .selection(Mode::Knowledge)
-                .finish(Some(vec![directory]))
-                .unwrap(),
-            Some(vec![".knowledge".into()])
+                .selection(Mode::Document)
+                .finish(Some(vec![directory])),
+            Err("PICKER_SELECTION_TYPE_INVALID".into())
         );
     }
 
@@ -310,16 +319,16 @@ mod tests {
         for candidate in [external, escape] {
             assert_eq!(
                 fixture
-                    .selection(Mode::Source)
+                    .selection(Mode::Document)
                     .finish(Some(vec![candidate])),
                 Err("PICKER_OUTSIDE_WORKSPACE".into())
             );
         }
         assert_eq!(
             fixture
-                .selection(Mode::Knowledge)
+                .selection(Mode::Document)
                 .finish(Some(vec![sibling.0.clone()])),
-            Err("PICKER_OUTSIDE_WORKSPACE".into())
+            Err("PICKER_SELECTION_TYPE_INVALID".into())
         );
         let prefix = fixture.0.with_file_name(format!(
             "{}-sibling",
@@ -327,10 +336,10 @@ mod tests {
         ));
         std::fs::create_dir(&prefix).unwrap();
         let result = fixture
-            .selection(Mode::Knowledge)
+            .selection(Mode::Document)
             .finish(Some(vec![prefix.clone()]));
         std::fs::remove_dir(prefix).unwrap();
-        assert_eq!(result, Err("PICKER_OUTSIDE_WORKSPACE".into()));
+        assert_eq!(result, Err("PICKER_SELECTION_TYPE_INVALID".into()));
     }
 
     #[test]
@@ -339,7 +348,9 @@ mod tests {
         let file = fixture.0.join("test.vilox.ts");
         std::fs::write(&file, "export {}").unwrap();
         assert_eq!(
-            fixture.selection(Mode::Knowledge).finish(Some(vec![file])),
+            fixture
+                .selection(Mode::Document)
+                .finish(Some(vec![fixture.0.clone()])),
             Err("PICKER_SELECTION_TYPE_INVALID".into())
         );
         assert_eq!(
@@ -350,26 +361,32 @@ mod tests {
         );
         assert_eq!(
             fixture
-                .selection(Mode::Knowledge)
+                .selection(Mode::Document)
                 .finish(Some(vec![fixture.0.clone()])),
-            Err("PICKER_OUTSIDE_WORKSPACE".into())
+            Err("PICKER_SELECTION_TYPE_INVALID".into())
         );
         assert_eq!(
             fixture
-                .selection(Mode::Source)
+                .selection(Mode::Document)
                 .finish(Some(vec![fixture.0.join("missing")])),
             Err("PICKER_SELECTION_UNAVAILABLE".into())
         );
         assert!(Selection::new(PickerRequest {
-            mode: Mode::Source,
+            mode: Mode::Document,
             root: None
         })
         .is_err());
         assert!(Selection::new(PickerRequest {
-            mode: Mode::Source,
+            mode: Mode::Document,
             root: Some("relative".into())
         })
         .is_err());
+        for mode in ["source", "knowledge"] {
+            assert!(serde_json::from_value::<PickerRequest>(
+                serde_json::json!({"mode":mode,"root":"/tmp"})
+            )
+            .is_err());
+        }
         assert!(
             serde_json::from_value::<PickerRequest>(serde_json::json!({"mode":"arbitrary"}))
                 .is_err()
@@ -381,7 +398,7 @@ mod tests {
         let spaced = fixture.0.join(" leading-space.md");
         std::fs::write(&spaced, "Content").unwrap();
         assert_eq!(
-            fixture.selection(Mode::Source).finish(Some(vec![spaced])),
+            fixture.selection(Mode::Document).finish(Some(vec![spaced])),
             Err("PICKER_SELECTION_UNREPRESENTABLE".into())
         );
     }
@@ -395,7 +412,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(selection.finish(None).unwrap(), None);
-        assert_eq!(fixture.selection(Mode::Source).finish(None).unwrap(), None);
+        assert_eq!(
+            fixture.selection(Mode::Document).finish(None).unwrap(),
+            None
+        );
         assert_eq!(
             selection.finish(Some(vec![fixture.0.clone()])).unwrap(),
             Some(vec![fixture

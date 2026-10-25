@@ -12,7 +12,7 @@ function memoryStorage() {
 }
 function receipt(workspace, params) {
   return { caseId: params.caseId ?? "original-case", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
-    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "2026-10-20T00:00:00Z", inputs: {}, mockScopes: {}, sourceRefs: [], knowledgeRoots: [] };
+    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "2026-10-20T00:00:00Z", inputs: {}, mockScopes: {}, documentRefs: [] };
 }
 function harness({ invoke, storage = memoryStorage(), selected = owner } = {}) {
   const cache = recordingSaveCache(storage), requests = [], views = [];

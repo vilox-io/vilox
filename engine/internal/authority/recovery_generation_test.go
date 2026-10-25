@@ -41,7 +41,7 @@ func TestSessionResetInvalidatesOldNodeWithoutRewritingInterruptedHistory(t *tes
 	a, p, h := setup(t)
 	ctx := context.Background()
 	completedBindingFixture(t, a, h.DeviceID, "w")
-	before, e := a.Observe(ctx, "w", h.HoldID)
+	before, e := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined)
 	if e != nil {
 		t.Fatal(e)
 	}

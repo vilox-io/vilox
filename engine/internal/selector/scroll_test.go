@@ -12,7 +12,7 @@ func scrollNode(id string, bounds []int64, children ...contracts.UINode) contrac
 	return contracts.UINode{NodeID: id, ID: id, Enabled: true, Visible: selectorBool(true), Bounds: bounds, Children: children}
 }
 func scrollCapture(nodes ...contracts.UINode) contracts.Observation {
-	return contracts.Observation{Tree: nodes, TreeStructure: "hierarchical", TreeComplete: selectorBool(true), KeyboardVisible: selectorBool(false), Viewport: map[string]any{"physicalSize": []int64{400, 800}}}
+	return contracts.Observation{Tree: nodes, TreeStructure: "hierarchical", TreeComplete: selectorBool(true), KeyboardVisible: selectorBool(false), Viewport: map[string]any{"physicalSize": []int64{400, 800}}, Projection: "combined"}
 }
 func TestScrollSurfaceNeverBorrowsOverlappingSiblingOrOtherPane(t *testing.T) {
 	left := scrollNode("left", []int64{0, 100, 190, 500})

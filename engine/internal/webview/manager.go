@@ -87,7 +87,13 @@ func ownerKey(scope Scope) string { return scope.WorkspaceID + "\x00" + scope.Ow
 func browserKey(scope Scope, device string) string {
 	return ownerKey(scope) + "\x00" + scope.HoldID + "\x00" + scope.AttemptID + "\x00" + device + "\x00" + scope.App
 }
-func sameScope(a, b Scope) bool                   { return a == b }
+func sameScope(a, b Scope) bool {
+	// The port selects a verified App debugger transport, not a separate
+	// authorization owner. A bound context retains its actual browser/port;
+	// inspect/action callers need only the same workspace, App and attempt.
+	a.DebugPort, b.DebugPort = 0, 0
+	return a == b
+}
 func attemptKey(workspace, attempt string) string { return workspace + "\x00" + attempt }
 
 // Caller holds m.mu. No remote operation or owner lock is taken while m.mu is held.
@@ -220,6 +226,12 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, obse
 }
 
 func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation, request BindRequest) (Binding, error) {
+	if request.DebugPort != 0 {
+		if request.DebugPort < 1025 || request.DebugPort > 65535 || s.DebugPort != 0 && s.DebugPort != int(request.DebugPort) {
+			return Binding{}, errors.New("WEBVIEW_DEBUG_PORT_CONFLICT")
+		}
+		s.DebugPort = int(request.DebugPort)
+	}
 	if err := m.validate(ctx, s, d, observation, false); err != nil {
 		return Binding{}, err
 	}

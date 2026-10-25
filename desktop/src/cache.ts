@@ -5,6 +5,7 @@ import type {
   Device,
   Verdict,
   NativeInput,
+  GoalView,
 } from "./generated/protocol";
 export interface NativeInputOrigin {
   inputId: string;
@@ -45,6 +46,8 @@ export interface Report {
   workspaceId: string;
   run: Run;
   attempts: Attempt[];
+  goals?: GoalView[];
+  qualification?: { status: string; caseId: string; revision: number; mode: string; modelPolicy: string; freshAttemptsRequired: number; coverage: Array<{ testId: string; deviceId: string; state: string; attempts: number }> };
   sealedAt: string;
   manifestHash: string;
   sealedPayloadBase64: string;

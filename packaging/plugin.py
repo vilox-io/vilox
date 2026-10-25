@@ -262,7 +262,7 @@ def build(output, sign_identity=None):
     shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
     shutil.copy2(android / 'demo/build/outputs/apk/debug/demo-debug.apk', native / 'vilox-demo.apk')
     expected_android = json.loads((ROOT / 'contracts/generated/native-source-manifest.json').read_text())['android']['sourceHash']
-    expected_schema = digest(ROOT / 'contracts/schema.json')
+    expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
     android_proof = verify_android(native / 'vilox-device.apk', expected_android, expected_schema)
     sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Android/sdk')
     build_tools = sorted((path for path in (sdk / 'build-tools').glob('*/aapt')
@@ -326,7 +326,7 @@ def runtime_identity(manifest):
 def configure_entry(plugin, runtime):
     runtime = runtime.resolve()
     _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
-    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-rune': {
+    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-test': {
         'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}}})
     write_json(plugin / '.codex-plugin/installation.json', {
         'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
@@ -407,12 +407,12 @@ def verify(plugin):
             raise SystemExit('Installed runtime identity differs from its bundled copy')
         verify_runtime(runtime, manifest)
     command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}
-    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
+    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-test': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
     if (identity.get('version') != manifest['version'] or identity.get('sourceTreeSha256') != manifest['sourceTreeSha256']
             or identity.get('protocolVersion') != manifest['protocolVersion']
-            or identity.get('schemaHash') != digest(ROOT / 'contracts/schema.json')):
+            or identity.get('schemaHash') != digest(ROOT / 'contracts/generated/schema.json')):
         raise SystemExit('CLI compiled identity differs from runtime manifest')
     messages = '\n'.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': {}})
                          for i, method in [(1, 'initialize'), (2, 'tools/list')]) + '\n'
@@ -477,7 +477,7 @@ def install(plugin, destination):
         raise SystemExit('Refusing to replace an unreviewed plugin source symlink')
     if destination.exists():
         old = read_json(destination / '.codex-plugin/plugin.json')
-        if old.get('name') != 'vilox':
+        if old.get('name') != 'vilox-test':
             raise SystemExit('Destination is not the Vilox plugin')
     immutable = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)

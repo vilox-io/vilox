@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "vilox-demo-tests",
+  "name": "Vilox Demo",
+  "version": "1.1.1",
+  "kind": "testing",
+  "description": "通用插件生命周期与原有 Demo 自测；不依赖私有插件、Dev、知识库或公司平台。",
+  "templates": [
+    {
+      "id": "counter",
+      "title": "Demo 计数器",
+      "description": "启动原有 Vilox Demo，点击计数器并检查结果。",
+      "source": "counter.flow.yaml",
+      "sourceKind": "flow"
+    }
+  ]
+}
