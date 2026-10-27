@@ -78,6 +78,7 @@ type liveCDPAdapter struct {
 	base    string
 	app     string
 	browser Browser
+	verify  func()
 }
 
 func (a *liveCDPAdapter) Open(_ context.Context, _ contracts.Device, app string, _ Options, _ Resources) (Browser, error) {
@@ -85,13 +86,51 @@ func (a *liveCDPAdapter) Open(_ context.Context, _ contracts.Device, app string,
 		return nil, errors.New("test App differs")
 	}
 	browser, err := NewCDPBrowser(a.base, app, func(context.Context) (Owner, error) {
+		if a.verify != nil {
+			a.verify()
+		}
 		return Owner{App: app, ProcessID: "isolated-browser", ProcessStart: "test-process", Proof: "explicit-protocol-test-double"}, nil
 	}, func(context.Context) error { return nil })
 	a.browser = browser
 	return browser, err
 }
 
-func currentInspection(t *testing.T, m *Manager, s Scope, d contracts.Device, obs contracts.Observation, binding Binding, selector Selector) Inspection {
+func TestDOMInputFreshnessStartsWhenInspectionIsPublished(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<button data-testid="action" onclick="this.textContent='Done'">Action</button>`)
+	}))
+	defer server.Close()
+	url := server.URL + "/"
+	m, db, s, d, anchor, _ := managerFixture(t)
+	adapter := &liveCDPAdapter{base: chromeFixture(t, url), app: s.App}
+	m.adapters[d.Platform] = adapter
+	binding, err := m.Bind(context.Background(), s, d, anchor, BindRequest{URL: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The real DOM snapshot precedes the final owner read and publication.
+	// Hold that read past the old renderer lifetime, without aging the Engine's
+	// not-yet-published inspection or changing the actual target.
+	verifications := 0
+	adapter.verify = func() {
+		verifications++
+		if verifications == 2 {
+			<-time.After(captureInputLifetime + 50*time.Millisecond)
+		}
+	}
+	selector := testID("action")
+	inspection := currentInspection(t, m, s, d, anchor, binding, selector)
+	adapter.verify = nil
+	if receipt := liveAction(t, m, db, s, &d, &anchor, inspection, selector, "web.click", nil); receipt.Outcome != "native_settled_ok" {
+		t.Fatal("a fresh published inspection was rejected by a second renderer clock", receipt)
+	}
+	if result := currentInspection(t, m, s, d, anchor, binding, selector); result.Elements[0].Text != "Done" {
+		t.Fatal("DOM action did not execute", result)
+	}
+}
+
+func currentInspection(t *testing.T, m *Manager, s Scope, d contracts.Device, obs NativeAnchor, binding Binding, selector Selector) Inspection {
 	t.Helper()
 	inspection, err := m.Inspect(context.Background(), s, d, obs, InspectRequest{ContextID: binding.ContextID, Selector: selector})
 	if err != nil {
@@ -102,7 +141,7 @@ func currentInspection(t *testing.T, m *Manager, s Scope, d contracts.Device, ob
 func testID(value string) Selector {
 	return Selector{Steps: []SelectorStep{{Kind: "testId", Value: value}}}
 }
-func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts.Device, obs *contracts.Observation, inspection Inspection, selector Selector, operation string, value *string) contracts.Receipt {
+func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts.Device, obs *NativeAnchor, inspection Inspection, selector Selector, operation string, value *string) contracts.Receipt {
 	t.Helper()
 	ctx := context.Background()
 	id := store.ID("web-input")
@@ -132,7 +171,7 @@ func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts
 	if err := db.Put(ctx, "device", d.DeviceID, "", *d); err != nil {
 		t.Fatal(err)
 	}
-	obs.ObsID = store.ID("obs")
+	obs.AnchorID = store.ID("obs")
 	obs.InputStateHash = store.ID("state")
 	return receipt
 }

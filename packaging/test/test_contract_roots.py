@@ -37,6 +37,14 @@ class ContractRootsTest(unittest.TestCase):
         self.assertNotEqual(compiler.encode(engine), compiler.encode(next_engine))
         self.assertEqual(compiler.encode(native), compiler.encode(next_native))
 
+    def test_web_inputs_belong_to_engine_not_native_executor(self):
+        engine, native = compiler.compile_contracts(self.root)
+        web = {"web.click", "web.fill", "web.scroll"}
+        self.assertTrue(web <= engine["x-input-operations"].keys())
+        self.assertFalse(web & native["x-input-operations"].keys())
+        self.assertTrue(all(not engine["x-input-operations"][op]["x-requires-observation"] for op in web))
+        self.assertNotIn("WebBinding", native["$defs"])
+
     def test_shared_geometry_changes_reach_both_consumers(self):
         engine, native = compiler.compile_contracts(self.root)
         self.edit("shared.schema.json", lambda d: d["$defs"]["UINode"]["properties"].update(

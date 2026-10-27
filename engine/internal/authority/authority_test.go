@@ -132,7 +132,7 @@ func TestFailedStopWritePoisonsAdmission(t *testing.T) {
 func TestOldHostCaptureCannotBeUsedForInputAfterRestart(t *testing.T) {
 	a, p, h := setup(t)
 	ctx := context.Background()
-	obs, e := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined)
+	obs, e := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if e != nil {
 		t.Fatal(e)
 	}

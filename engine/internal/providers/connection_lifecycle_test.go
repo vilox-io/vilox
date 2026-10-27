@@ -79,7 +79,7 @@ func TestNativeConnectionPinsHelloWithoutRequiringAForegroundCapture(t *testing.
 				if mode == "screen-only" {
 					projection = contracts.ObservePixels
 				}
-				observed, err := registry.Observe(ctx, result.Device, projection)
+				observed, err := registry.Observe(ctx, result.Device, projection, CaptureOptions{Keyboard: true})
 				if err != nil {
 					t.Fatal(err)
 				}

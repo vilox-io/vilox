@@ -31,6 +31,8 @@ internal class NativeRuntime(
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
     fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
+        val started = android.os.SystemClock.elapsedRealtimeNanos()
+        try {
         when (path) {
             "/v2/hello" -> return synchronized(lifecycle) {
                 validator.validate("NativeHelloRequest", payload)
@@ -69,7 +71,11 @@ internal class NativeRuntime(
                 }.also { validator.validate("NativeExecutionReply", it) }
             }
             "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
-                validator.validate(if (path == "/v2/observe") "NativeObservationRequest" else "NativeSessionRequest", payload)
+                validator.validate(when (path) {
+                    "/v2/observe" -> "NativeObservationRequest"
+                    "/v2/candidate" -> "NativeCandidateRequest"
+                    else -> "NativeSessionRequest"
+                }, payload)
                 val (current, native, task) = synchronized(lifecycle) {
                     if (payload.getString("sessionId") != session.id) throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_CHANGED")
                     Triple(session, executor, try { session.beginRead() }
@@ -91,7 +97,10 @@ internal class NativeRuntime(
                 } catch (error: NativeReadFailure) { throw error }
                 catch (_: ExecutionSession.Stopped) { throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_STOPPING") }
                 catch (_: ReadAbandoned) { throw NativeReadFailure("NATIVE_OBSERVATION_TRANSPORT_FAILED") }
-                catch (_: StableCapture.Changed) { throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED") }
+                catch (error: StableCapture.Changed) {
+                    android.util.Log.w("ViloxNative", "native capture changed: $path ${error.message}")
+                    throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED")
+                }
                 catch (_: StableCapture.Unavailable) { throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED") }
                 catch (error: Exception) {
                     android.util.Log.e("ViloxNative", "native read failed: $path", error)
@@ -99,6 +108,10 @@ internal class NativeRuntime(
                 } finally { current.finishRead(task) }
             }
             else -> throw IllegalArgumentException("NATIVE_METHOD_UNSUPPORTED")
+        }
+        } finally {
+            android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
+                " sessionId=" + session.id + " duration_ns=" + (android.os.SystemClock.elapsedRealtimeNanos() - started))
         }
     }
 

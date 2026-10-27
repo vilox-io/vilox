@@ -90,7 +90,7 @@ final class NativeExecutor {
         Harness.read("observe")
         return ["tree": [], "captureSeq": "1", "sessionId": session.id]
     }
-    func candidate() throws -> [String: Any] {
+    func candidate(fields: [String]) throws -> [String: Any] {
         Harness.read("candidate")
         return ["tree": [], "captureSeq": "1", "sessionId": session.id,
                 "appContext": "dev.vilox.demo", "viewport": [:],
@@ -117,13 +117,13 @@ final class NativeExecutor {
         let uncertain = Harness.uncertainNextInput
         Harness.uncertainNextInput = false
         Harness.lock.unlock()
-        Harness.emit("input-start")
+        Harness.emit("input-start", ["requestId": command["requestId"]!])
         DispatchQueue.global().async {
             gate?.wait()
             DispatchQueue.main.async {
                 let result = self.session.finish(task, status: uncertain ? "interrupted" : "completed",
                     code: uncertain ? "NATIVE_EVENT_COMPLETION_UNCONFIRMED" : nil)!
-                Harness.emit("input-settled")
+                Harness.emit("input-settled", ["requestId": command["requestId"]!])
                 completion(result)
             }
         }

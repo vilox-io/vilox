@@ -1,9 +1,19 @@
 package contracts
 
+// A busy rejection consumed the protocol sequence, but admitted no SDK work.
+// It can permit a new request; the original ledger entry remains unchanged.
+func NativeBusyRejection(input NativeInput) bool {
+	return input.CertaintyMode == "native_rpc" && input.Settlement == "rejected_before_effect" && !input.Partial &&
+		input.Execution.RequestID == input.InputID && input.Execution.SessionID == input.SessionID &&
+		input.Execution.Status == "rejected" && input.Execution.Code == "NATIVE_EXECUTOR_BUSY" && !input.Execution.Partial
+}
+
 // CompletedInput checks the actual completion channel used by an Engine step.
 // A native RPC and a platform installer have different producers and replies.
 func CompletedInput(input NativeInput) bool {
-	if input.Settlement != "settled_ok" { return false }
+	if input.Settlement != "settled_ok" {
+		return false
+	}
 	switch input.CertaintyMode {
 	case "native_rpc":
 		return input.Execution.RequestID == input.InputID && input.Execution.SessionID == input.SessionID && input.Execution.Status == "completed"

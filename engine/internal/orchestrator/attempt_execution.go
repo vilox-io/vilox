@@ -7,6 +7,8 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -22,6 +24,12 @@ func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contr
 func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int, previous, retryReason string) contracts.Attempt {
 	obs, definitionErr := obligations(t)
 	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
+	var preparationStage string
+	var preparationError error
+	failPreparation := func(stage string, cause error) {
+		a.Lifecycle = "prepare_failed"
+		preparationStage, preparationError = stage, cause
+	}
 	for _, v := range obs {
 		strength := v.SourceStrength
 		if strength == "" {
@@ -50,7 +58,10 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		input, err := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform)}, "")
 		cancel()
 		if err != nil || input.Settlement != "settled_ok" {
-			a.Lifecycle = "prepare_failed"
+			if err == nil {
+				err = fmt.Errorf("baseline input %s: %s", input.Settlement, input.ErrorCode)
+			}
+			failPreparation("reset", err)
 		} else {
 			a.BaselineInputID = input.InputID
 		}
@@ -58,16 +69,16 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 
 	needsNetwork := requiresNetwork(t) || t.Options.Network.Scope != ""
 	if a.Lifecycle == "running" && needsNetwork && networkSession == "" {
-		a.Lifecycle = "prepare_failed"
+		failPreparation("network.admission", errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"))
 	}
 	if a.Lifecycle == "running" && needsNetwork && networkSession != "" {
 		rules, err := networkRules(ctx, def, t)
 		if err != nil {
-			a.Lifecycle = "prepare_failed"
+			failPreparation("network.rules", err)
 		} else {
 			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules)
 			if activateErr != nil {
-				a.Lifecycle = "prepare_failed"
+				failPreparation("network.activate", activateErr)
 			} else {
 				a.BindingID = binding.BindingID
 			}
@@ -79,13 +90,16 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if a.Lifecycle == "running" {
 		token, err := o.Auth.Attempt(ctx, a.AttemptID, r.WorkspaceID)
 		if err != nil {
-			a.Lifecycle = "prepare_failed"
+			failPreparation("authorization", err)
 		} else {
 			timeout := time.Duration(t.Options.TimeoutMs) * time.Millisecond
 			if timeout <= 0 {
 				a.Lifecycle = "definition_mismatch"
 			} else {
-				result, executeErr := o.Workers.ExecuteAttempt(ctx, def, t.TestID, a.AttemptID, token, timeout)
+				execution, cancelExecution := context.WithTimeout(ctx, timeout)
+				o.boundAttemptExecution(a.AttemptID, execution)
+				result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, token, timeout)
+				cancelExecution()
 				failures, failureErr := authorFailures(result)
 				a.AuthorFailures = failures
 				switch {
@@ -108,7 +122,28 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			}
 		}
 	}
+	if preparationError != nil {
+		if err := o.recordPreparationFailure(context.WithoutCancel(ctx), r.WorkspaceID, a, preparationStage, preparationError); err != nil {
+			a.EvidenceComplete = false
+			slog.Error("Attempt preparation diagnostic unavailable", "attemptId", a.AttemptID, "stage", preparationStage, "cause", preparationError, "evidenceError", err)
+		}
+	}
 	return o.finishAttempt(r, def, t, d, h, a)
+}
+
+// Preparation runs before the author, so its errors are Engine evidence rather
+// than AuthorFailures. Link the original cause durably before releasing its pin;
+// the sealed attempt/report then keeps it even when no worker was launched.
+func (o *Orchestrator) recordPreparationFailure(ctx context.Context, workspace string, attempt contracts.Attempt, stage string, cause error) error {
+	item, release, err := o.Evidence.PutPinned(ctx, workspace, "attempt_preparation", evidenceJSON(map[string]any{
+		"attemptId": attempt.AttemptID, "runId": attempt.RunID, "deviceId": attempt.DeviceID,
+		"stage": stage, "error": cause.Error(),
+	}))
+	if err != nil {
+		return err
+	}
+	defer release()
+	return o.addAttemptEvidence(ctx, workspace, attempt.AttemptID, []string{item.EvidenceID})
 }
 
 func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {

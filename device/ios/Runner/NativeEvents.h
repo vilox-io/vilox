@@ -17,10 +17,11 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error;
-+ (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error;
-+ (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
++ (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue error:(NSError **)error;
 + (nullable id)recordForOperation:(NSString *)operation
                            point:(CGPoint)point
                              end:(CGPoint)end
@@ -34,7 +35,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
           completion:(void (^)(BOOL success, NSString *basis))completion
                error:(NSError **)error;
 + (nullable NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
-// Read-only transition confirmation; call after the synchronous Home call returns.
+// Read-only transition confirmation; call after the synchronous desktop activation returns.
 + (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
 @end
 

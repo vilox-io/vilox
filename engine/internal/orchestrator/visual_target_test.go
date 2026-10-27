@@ -37,8 +37,8 @@ type visualProvider struct {
 	projections []contracts.ObservationProjection
 }
 
-func (p *visualProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	raw, err := p.Provider.Observe(ctx, d, projection)
+func (p *visualProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	raw, err := p.Provider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return raw, err
 	}

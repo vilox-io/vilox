@@ -28,7 +28,7 @@ final class DemoNetworkClient {
         guard let api = environment["VILOX_DEMO_API_ORIGIN"], let origin = URL(string: api),
               let apiParts = URLComponents(url: origin, resolvingAgainstBaseURL: false), apiParts.scheme?.lowercased() == "http", apiParts.host != nil, apiParts.user == nil, apiParts.password == nil,
               apiParts.query == nil, apiParts.fragment == nil, apiParts.path.isEmpty || apiParts.path == "/",
-              let route = environment["VILOX_DEMO_PROXY_URL"], let parts = URLComponents(string: route), parts.scheme?.lowercased() == "http", let host = parts.host,
+              let route = environment["VILOX_DEMO_PROXY_URL"], let parts = URLComponents(string: route), parts.scheme?.lowercased() == "http", let host = parts.url?.host,
               let port = parts.port, port > 0, port < 65536, parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil, parts.path.isEmpty || parts.path == "/" else { throw DemoNetworkError.configuration }
         self.origin = origin
         proxyAddress = String(route.dropFirst("http://".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))

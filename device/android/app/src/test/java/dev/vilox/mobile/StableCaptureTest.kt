@@ -1,9 +1,35 @@
 package dev.vilox.mobile
 
+import android.view.accessibility.AccessibilityEvent
 import org.junit.Assert.*
 import org.junit.Test
 
 class StableCaptureTest {
+    @Test fun stateOnlyReadsAcceptTheFirstValidSampleWithoutTakingPixelsOrWaiting() {
+        val reader = Reader()
+        val accepted = CaptureRead({ reader.time }, { reader.waits.add(it) }).read(80) { remaining ->
+            reader.stateAt(++reader.states).also { remaining() }
+        }
+        assertEquals(1, accepted.handle)
+        assertEquals(10L, reader.time)
+        assertEquals(0, reader.images)
+        assertTrue(reader.waits.isEmpty())
+    }
+
+    @Test fun stateOnlyReadsCanOutlastSeveralKeyboardTransitionSamplesWithinTheOriginalDeadline() {
+        val reader = Reader()
+        val accepted = CaptureRead({ reader.time }, { reader.time += it }).read(200) { remaining ->
+            val attempt = ++reader.states
+            reader.time += 10
+            remaining()
+            if (attempt < 5) throw StableCapture.Changed()
+            attempt
+        }
+        assertEquals(5, accepted)
+        assertEquals(150L, reader.time)
+        assertEquals(0, reader.images)
+    }
+
     private val root = Any()
     private val window = CaptureWindow(7, 1, 0, null, emptyList(), listOf(0, 0, 320, 640), true, true, false, "Demo",
         0, listOf(TouchRect(0, 0, 320, 640)), true)
@@ -43,6 +69,41 @@ class StableCaptureTest {
         assertEquals(2, result.state.handle)
         assertEquals(listOf(1), reader.releasedStates)
         assertTrue(reader.releasedImages.isEmpty())
+    }
+
+    @Test fun caretSelectionDoesNotDiscardAnOtherwiseIdenticalCapture() {
+        val generation = CaptureGeneration()
+        val reader = Reader()
+        reader.stateAt = { reader.time += 10; State(it, fingerprint().copy(eventGeneration = generation.get())) }
+        reader.imageAt = {
+            reader.time += 10
+            generation.record(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            it
+        }
+        val result = reader.read(80)
+        assertEquals(2, result.state.handle)
+        assertEquals(1, result.image)
+        assertEquals(fingerprint().nodeValues, result.peer)
+        assertTrue(reader.waits.isEmpty())
+    }
+
+    @Test fun actualContentFocusAndWindowEventsStillDiscardTheEarlierCapture() {
+        for (event in listOf(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_VIEW_FOCUSED)) {
+            val generation = CaptureGeneration()
+            val reader = Reader()
+            reader.stateAt = { reader.time += 10; State(it, fingerprint().copy(eventGeneration = generation.get())) }
+            reader.imageAt = {
+                reader.time += 10
+                if (it == 1) generation.record(event)
+                it
+            }
+            val result = reader.read()
+            assertEquals(4, result.state.handle)
+            assertEquals(2, result.image)
+            assertEquals(listOf(1), reader.releasedImages)
+        }
     }
 
     private fun rejectThenAccept(changed: CaptureFingerprint) {

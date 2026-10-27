@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
@@ -93,11 +94,11 @@ func addRefs(current []string, refs ...string) []string {
 	}
 	return current
 }
-func (s *nativeScope) read(ctx context.Context) (contracts.Observation, error) {
+func (s *nativeScope) read(ctx context.Context, options providers.CaptureOptions) (contracts.Observation, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.Observation{}, err
 	}
-	observation, err := s.authority.Observe(ctx, s.workspace, s.hold.HoldID, contracts.ObserveTree)
+	observation, err := s.authority.Observe(ctx, s.workspace, s.hold.HoldID, contracts.ObserveTree, options)
 	if observation.ObsID != "" {
 		s.observations = addRefs(s.observations, observation.ObsID)
 		s.evidence = addRefs(s.evidence, observation.TreeRef, observation.ScreenshotRef)
@@ -161,7 +162,9 @@ func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (s
 // Facts are transient native state, never a retained input Observation. The
 // plan chooses candidate or complete tree facts before any I/O; both sources
 // use the same ownership, cancellation and changed-capture boundary.
-func (s *nativeScope) readFacts(ctx context.Context, complete bool) (contracts.Observation, error) {
+func (s *nativeScope) readFacts(ctx context.Context, complete bool, options providers.CaptureOptions) (contracts.Observation, error) {
+	ctx = executiontrace.Bind(ctx, s.attempt, s.device.DeviceID)
+	defer executiontrace.Stage(ctx, "capture.facts")()
 	releaseNative, err := s.authority.nativeTurn(ctx, s.device.DeviceID)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -178,11 +181,14 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool) (contracts.O
 	if provider == nil {
 		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
 	}
-	method, reader := "candidate", provider.ObserveCandidate
+	method := "candidate"
+	reader := func(ctx context.Context, device contracts.Device) (contracts.NativeCandidate, error) {
+		return provider.ObserveCandidate(ctx, device, options)
+	}
 	if complete {
 		method = "observe"
 		reader = func(ctx context.Context, device contracts.Device) (contracts.NativeCandidate, error) {
-			raw, err := provider.Observe(ctx, device, contracts.ObserveTree)
+			raw, err := provider.Observe(ctx, device, contracts.ObserveTree, options)
 			if err != nil {
 				return contracts.NativeCandidate{}, err
 			}
@@ -204,7 +210,7 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool) (contracts.O
 	if err != nil {
 		return contracts.Observation{}, err
 	}
-	if err = providers.ValidateCandidate(candidate, s.device); err != nil {
+	if err = providers.ValidateCandidate(candidate, s.device, options); err != nil {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", err}
 	}
 	after, err := s.candidateState(ctx, received)
@@ -311,34 +317,47 @@ func nativePause(ctx context.Context) error {
 	}
 }
 
-// waitCapture alone owns the native readiness cadence. A permanent read error
-// never becomes a timeout; only a proven changing capture permits another read.
+// A stable target needs two distinct samples, not two candidates followed by
+// another full capture. The first ready sample seeds the comparison; the next
+// read already supplies the final complete frame. A condition wait starts with
+// a full read for the common already-ready case, then polls transient facts
+// while its predicate is unsatisfied. Required fields select the source before
+// I/O; a failed read never triggers another source as a fallback.
+// A permanent read error never becomes a timeout. Only a proven changing
+// capture permits another read under the original deadline.
 func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativeReadiness, predicate func(contracts.Observation) (string, bool, error)) (contracts.Observation, error) {
-	var candidate string
+	ctx = executiontrace.Bind(ctx, s.attempt, s.device.DeviceID)
+	defer executiontrace.Stage(ctx, "target.readiness")()
+	var previousSignature string
 	var lastSequence uint64
 	var lastFull contracts.Observation
+	first := true
 	for {
 		if err := ctx.Err(); err != nil {
 			return lastFull, err
 		}
+		retained := policy.complete || !stable && first || previousSignature != ""
+		first = false
 		var frame contracts.Observation
 		var err error
-		if policy.complete {
-			frame, err = s.read(ctx)
+		if retained {
+			frame, err = s.read(ctx, policy.capture)
 		} else {
-			frame, err = s.readFacts(ctx, false)
+			frame, err = s.readFacts(ctx, false, policy.capture)
 		}
 		if err != nil {
 			if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" {
 				return contracts.Observation{}, err
 			}
-			candidate = ""
+			previousSignature = ""
 			lastFull = contracts.Observation{}
 		} else {
-			if policy.complete {
+			if retained {
 				lastFull = frame
 			}
+			resolved := executiontrace.Stage(ctx, "selector.predicate")
 			signature, ready, err := predicate(frame)
+			resolved()
 			if err != nil {
 				return contracts.Observation{}, err
 			}
@@ -346,41 +365,12 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 				return lastFull, err
 			}
 			sequence := s.sequence
-			if ready && (!stable || sequence != lastSequence && signature == candidate && candidate != "") {
-				if policy.complete {
-					// This sample already is a complete retained observation.
-					// Reuse it; never manufacture a second final-read obligation.
-					return frame, nil
-				}
-				// Only this complete native capture can become evidence or
-				// grant input admission. Never input using candidate node IDs.
-				full, readErr := s.read(ctx)
-				if readErr != nil {
-					if ObservationFailureCode(readErr) != "OBSERVATION_CAPTURE_CHANGED" {
-						return full, readErr
-					}
-					candidate = ""
-					lastFull = contracts.Observation{}
-				} else {
-					finalSignature, finalReady, finalErr := predicate(full)
-					if finalErr != nil {
-						return full, finalErr
-					}
-					if err = ctx.Err(); err != nil {
-						return full, err
-					}
-					if finalReady && finalSignature == signature {
-						return full, nil
-					}
-					// The final capture changed the candidate facts. Require
-					// a new pair under this same original total budget.
-					candidate = ""
-					lastFull = full
-				}
+			if retained && ready && (!stable || sequence != lastSequence && signature == previousSignature && previousSignature != "") {
+				return frame, nil
 			} else if sequence != lastSequence {
-				candidate = ""
+				previousSignature = ""
 				if ready {
-					candidate = signature
+					previousSignature = signature
 				}
 			}
 			lastSequence = sequence

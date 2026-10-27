@@ -5,13 +5,16 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/store"
 	"howett.net/plist"
 )
@@ -48,6 +51,7 @@ type inspectorWire struct {
 	resources   Resources
 	resource    string
 	selectedApp string
+	trace       bool
 }
 
 func openInspectorWire(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error), resources Resources) (*inspectorWire, error) {
@@ -60,9 +64,11 @@ func openInspectorWire(ctx context.Context, app string, dial func(context.Contex
 	conn, err := dial(ctx)
 	if err != nil {
 		_ = resources.Closed(context.Background(), resource, "inspector-dial-ended-before-session")
+		slog.Warn("WebKit inspector transport unavailable", "app", app, "cause", err)
 		return nil, errors.New("IOS_WEBINSPECTOR_TRANSPORT_UNAVAILABLE")
 	}
 	w := &inspectorWire{conn: conn, apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 256), done: make(chan struct{}), identifier: strings.ToUpper(store.ID("inspector")), resources: resources, resource: resource}
+	w.trace = executiontrace.TraceID(ctx) != ""
 	go w.readLoop()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -100,12 +106,20 @@ func (w *inspectorWire) send(selector string, args map[string]any) error {
 	frame := make([]byte, 4+len(body))
 	binary.BigEndian.PutUint32(frame[:4], uint32(len(body)))
 	copy(frame[4:], body)
+	if w.trace {
+		slog.Info("WebKit frame send", "wire", w.identifier, "selector", selector, "bytes", len(frame), "app", args["WIRApplicationIdentifierKey"], "page", args["WIRPageIdentifierKey"], "sender", args["WIRSenderKey"])
+	}
 	for len(frame) > 0 {
 		n, err := w.conn.Write(frame)
 		if err != nil || n <= 0 {
 			return errors.New("WEBKIT_WRITE_UNCONFIRMED")
 		}
 		frame = frame[n:]
+	}
+	// The paired device service requires an empty service message to flush a
+	// completed frame. Simulator sockets have no such transport requirement.
+	if flusher, ok := w.conn.(interface{ FlushMessage() error }); ok {
+		return flusher.FlushMessage()
 	}
 	return nil
 }
@@ -114,8 +128,12 @@ func (w *inspectorWire) readLoop() {
 	defer close(w.done)
 	for {
 		var length [4]byte
-		if _, err := io.ReadFull(w.conn, length[:]); err != nil {
-			w.fail(errors.New("WEBKIT_READ_ENDED"))
+		n, err := io.ReadFull(w.conn, length[:])
+		if w.trace {
+			slog.Info("WebKit frame header received", "wire", w.identifier, "bytes", n, "error", err)
+		}
+		if err != nil {
+			w.fail(&DispatchError{Code: "WEBKIT_READ_ENDED", Cause: err})
 			return
 		}
 		size := binary.BigEndian.Uint32(length[:])
@@ -124,8 +142,12 @@ func (w *inspectorWire) readLoop() {
 			return
 		}
 		body := make([]byte, size)
-		if _, err := io.ReadFull(w.conn, body); err != nil {
-			w.fail(errors.New("WEBKIT_MESSAGE_INCOMPLETE"))
+		n, err = io.ReadFull(w.conn, body)
+		if w.trace {
+			slog.Info("WebKit frame body received", "wire", w.identifier, "expectedBytes", size, "bytes", n, "error", err)
+		}
+		if err != nil {
+			w.fail(&DispatchError{Code: "WEBKIT_MESSAGE_INCOMPLETE", Cause: err})
 			return
 		}
 		var message map[string]any
@@ -134,6 +156,7 @@ func (w *inspectorWire) readLoop() {
 			return
 		}
 		if err := w.receive(message); err != nil {
+			slog.Warn("WebKit inspector message rejected", "selector", text(message["__selector"]), "cause", err)
 			w.fail(err)
 			return
 		}
@@ -323,6 +346,14 @@ func (w *inspectorWire) receive(message map[string]any) error {
 		}
 		if len(raw) > maxProtocolBytes || !json.Valid(raw) {
 			return errors.New("WEBKIT_DATA_INVALID")
+		}
+		if w.trace {
+			var metadata struct {
+				ID     int    `json:"id"`
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(raw, &metadata)
+			slog.Info("WebKit message queued", "wire", w.identifier, "app", argument["WIRApplicationIdentifierKey"], "destination", argument["WIRDestinationKey"], "id", metadata.ID, "method", metadata.Method, "queuedBefore", len(w.messages))
 		}
 		select {
 		case w.messages <- append(json.RawMessage{}, raw...):
@@ -659,7 +690,7 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 	if p.closed || ctx.Err() != nil {
 		return nil, &DispatchError{Code: "WEBKIT_PAGE_CLOSED_BEFORE_SEND"}
 	}
-	deadline, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
+	deadline, cancel := protocolCallContext(ctx, mutation)
 	defer cancel()
 	p.next++
 	innerID := p.next
@@ -668,15 +699,28 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 	outer, _ := json.Marshal(map[string]any{"id": outerID, "method": "Target.sendMessageToTarget", "params": map[string]any{"targetId": p.target, "message": string(inner)}})
 	stop := context.AfterFunc(deadline, func() { _ = p.wire.conn.Close() })
 	defer stop()
+	sendStarted := time.Now()
+	sendStage := executiontrace.Stage(ctx, "webview.webkit.send")
 	if err := p.wire.send("_rpc_forwardSocketData:", map[string]any{"WIRApplicationIdentifierKey": p.app.ID, "WIRPageIdentifierKey": p.page.ID, "WIRSessionIdentifierKey": p.sender, "WIRSenderKey": p.sender, "WIRSocketDataKey": outer}); err != nil {
+		sendStage()
 		p.closed = true
 		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_UNCONFIRMED"}
 	}
+	sendStage()
+	sendDuration := time.Since(sendStarted)
+	replyStage := executiontrace.Stage(ctx, "webview.webkit.reply")
+	defer replyStage()
+	if p.wire.trace {
+		slog.InfoContext(ctx, "WebKit command sent", "wire", p.wire.identifier, "id", innerID, "method", method, "bytes", len(outer), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages))
+	}
+	received := []string{}
 	for {
 		raw, err := p.wire.next(deadline)
 		if err != nil {
 			p.closed = true
-			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNCONFIRMED"}
+			slog.WarnContext(ctx, "WebKit command response unavailable", "method", method, "app", p.app.Bundle,
+				"wire", p.wire.identifier, "target", p.target, "cause", err, "underlyingCause", errors.Unwrap(err), "contextError", deadline.Err(), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages), "received", received)
+			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNCONFIRMED", Cause: err}
 		}
 		var envelope struct {
 			ID     int             `json:"id"`
@@ -690,6 +734,9 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 		if json.Unmarshal(raw, &envelope) != nil {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_INVALID"}
 		}
+		if len(received) < 16 {
+			received = append(received, fmt.Sprintf("outer=%d method=%s target=%s", envelope.ID, envelope.Method, envelope.Params.TargetID))
+		}
 		if envelope.ID == outerID && len(envelope.Error) > 0 {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_OUTER_COMMAND_FAILED"}
 		}
@@ -698,11 +745,15 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 		}
 		var reply struct {
 			ID     int             `json:"id"`
+			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal([]byte(envelope.Params.Message), &reply) != nil {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_INNER_REPLY_INVALID"}
+		}
+		if len(received) < 16 {
+			received = append(received, fmt.Sprintf("inner=%d method=%s result=%t error=%t", reply.ID, reply.Method, len(reply.Result) > 0, len(reply.Error) > 0))
 		}
 		if reply.ID != innerID {
 			continue

@@ -1,6 +1,10 @@
 # 上游项目跟踪总表
 
-更新于 `2026-10-25T13:05:08.114129+00:00`。登记 **142 条公开仓库引用、140 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+更新于 `2026-10-25T19:58:25.562673+00:00`。登记 **142 条公开仓库引用、140 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+
+本轮故障链复核：[后台／WebInspector／IPv6 代理／收尾准入](updates/2026-10-26-native-failure-root-causes.md)。仅更新 WDA 与 go-ios 的远端检查和相关函数证据，未扩大审计范围。
+
+本轮执行链实测：[同模拟器方案对照](updates/2026-10-25-execution-pipeline-comparison.md) · [最新提交和选读边界](updates/2026-10-25-execution-pipeline-comparison.sources.json)。14 个远端 HEAD、49 份取回文件，明确按函数登记选读；Vilox 两种采集方案各跑两轮三端热点。尚未完成全量回归和压力验证，上游性能未复现。
 
 最新复核：[等待、输入与跨App通用性](updates/2026-10-25-device-waiting-review.md) · [来源与实际选读范围](updates/2026-10-25-device-waiting-review.sources.json)：补取28份，合计9仓45份取回文件；发现通用生命周期缺口，修订方案，未实施性能/生命周期整改。
 
@@ -121,7 +125,7 @@
 | [honeynet/droidbot](https://github.com/honeynet/droidbot) | 调研补充 | [`cc4cc93cc539`](https://github.com/honeynet/droidbot/commit/cc4cc93cc53941ccc188c59ef45ab173e2347113) | 来源记录；实施／验收待逐项核对 |
 | [hypothesisworks/hypothesis](https://github.com/hypothesisworks/hypothesis) | 调研补充 | [`5057a16cd98b`](https://github.com/hypothesisworks/hypothesis/commit/5057a16cd98bf2882848a031d3d50f1d25ba8b73) | 历史来源；实施／验收待逐项核对 |
 | [leancodepl/patrol](https://github.com/leancodepl/patrol) | 调研补充 | [`c5defac580a6`](https://github.com/leancodepl/patrol/commit/c5defac580a619822a502836234c800697b153ff) | 来源记录；实施／验收待逐项核对 |
-| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`da0f0f2b7ad3`](https://github.com/mobile-dev-inc/Maestro/commit/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |
+| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`da0f0f2b7ad3`](https://github.com/mobile-dev-inc/maestro/commit/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4) | [智能测试选读：3份取回／所列范围](updates/2026-10-24-decision-driven-testing.md)；本轮建议未实施、未验收 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |
 | [schemathesis/schemathesis](https://github.com/schemathesis/schemathesis) | 调研补充 | [`24fb8ea613b2`](https://github.com/schemathesis/schemathesis/commit/24fb8ea613b28344c5ea80962292e252b334d525) | 历史来源；实施／验收待逐项核对 |
 | [Tencent/GAutomator](https://github.com/Tencent/GAutomator) | 调研补充 | [`2d61ec1487e1`](https://github.com/Tencent/GAutomator/commit/2d61ec1487e1790ea11634e2fd69de6631b16e2b) | 历史来源；实施／验收待逐项核对 |
 | [wix/Detox](https://github.com/wix/Detox) | 调研补充 | [`d80a57405142`](https://github.com/wix/Detox/commit/d80a57405142839dfe47ae95de6a191c42c3a7be) | 来源记录；实施／验收待逐项核对 |
@@ -141,7 +145,7 @@
 | [appium/appium-mcp](https://github.com/appium/appium-mcp) | 调研补充 | [`16c788058379`](https://github.com/appium/appium-mcp/commit/16c78805837943eb0daaddc2164a9d7cf1c57127) | 接口方案；实施／验收待逐项核对 |
 | [autodevice/autodevice-js](https://github.com/autodevice/autodevice-js) | 调研补充 | [`e7dc45dc5fe9`](https://github.com/autodevice/autodevice-js/commit/e7dc45dc5fe998e6e8191262beb9003d40720beb) | 历史来源；实施／验收待逐项核对 |
 | [browserbase/stagehand](https://github.com/browserbase/stagehand) | 调研补充 | [`8023f34161d6`](https://github.com/browserbase/stagehand/commit/8023f34161d650c196dc343d2c232fb5e129a826) | 来源记录；实施／验收待逐项核对 |
-| [callstack/agent-device](https://github.com/callstack/agent-device)<br>别名：callstackincubator/agent-device | 名称 | [`7ee441f2f1a3`](https://github.com/callstack/agent-device/commit/7ee441f2f1a38955030e3b5319ad6bad3b88d286) | 三端连接选读；实施／验收待逐项核对 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |
+| [callstack/agent-device](https://github.com/callstack/agent-device)<br>别名：callstackincubator/agent-device | 名称 | [`45125d717b20`](https://github.com/callstack/agent-device/commit/45125d717b207736dd47bc7969edbff7807a6e6d) | 三端连接选读；实施／验收待逐项核对 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |
 | [itsmostafa/typesafe-mcp](https://github.com/itsmostafa/typesafe-mcp) | 精确链接 | [`fa9e4d0c88a2`](https://github.com/itsmostafa/typesafe-mcp/commit/fa9e4d0c88a288eae6a501918b1c3ce2dd236624) | 版本登记；实施／验收待逐项核对 |
 | [jkudish/jev-mcp](https://github.com/jkudish/jev-mcp) | 精确链接 | [`6faa53961ade`](https://github.com/jkudish/jev-mcp/commit/6faa53961ade29edd0a9a2381ce74f84d64540b0) | 版本登记；实施／验收待逐项核对 |
 | [microsoft/playwright](https://github.com/microsoft/playwright) | 调研补充 | [`8c1b148f3d73`](https://github.com/microsoft/playwright/commit/8c1b148f3d73120aa90f10119920358062fda177) | 来源记录；实施／验收待逐项核对 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |

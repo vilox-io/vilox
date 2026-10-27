@@ -79,8 +79,8 @@ static NSString *identity(id ax) { return ViloxSnapshotIdentity(snapshot(ax, @[]
 
 // Hierarchy fixtures supply only already-captured facts. Identity extraction and
 // occurrence grouping both execute the actual production functions.
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> value, NSDictionary *visibility, BOOL captureHitPoints, NSError **error) {
-    (void)visibility; (void)captureHitPoints; (void)error;
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> value, NSDictionary *visibility, BOOL captureHitPoints, NSSet<NSString *> *fields, NSError **error) {
+    (void)visibility; (void)captureHitPoints; (void)fields; (void)error;
     SnapshotFixture *fixture = (SnapshotFixture *)value;
     fixture.fullFactsReads++;
     if (fixture.forbidFullFacts) [NSException raise:@"UnusedAXAttribute" format:@"unused full-facts getter was called"];
@@ -97,7 +97,7 @@ static BOOL ViloxCaptureReject(NSError **error, NSString *stage) {
 static BOOL hierarchy(NSArray *leaves, NSError **error) {
     SnapshotFixture *root = snapshot(element(1, 99, 99, nil), leaves);
     NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
-    NSArray *facts = ViloxCaptureFacts(root, nil, ViloxHierarchyComplete, snapshots, children, [NSMutableDictionary new], error);
+    NSArray *facts = ViloxCaptureFacts(root, nil, ViloxHierarchyComplete, snapshots, children, [NSMutableDictionary new], nil, error);
     if (facts) require(facts.count == leaves.count + 1 && [children[0] count] == leaves.count,
                        @"every structural occurrence is preserved without AX deduplication");
     return facts != nil;
@@ -143,13 +143,13 @@ int main(void) {
         SnapshotFixture *cycle = snapshot(element(1, 33, 44, nil), @[]);
         cycle.children = @[cycle];
         NSError *cycleError = nil;
-        require(ViloxCaptureFacts(cycle, nil, ViloxHierarchyComplete, [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], &cycleError) == nil,
+        require(ViloxCaptureFacts(cycle, nil, ViloxHierarchyComplete, [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, &cycleError) == nil,
                 @"same-object ancestor cycle is rejected");
         require([cycleError.localizedDescription isEqualToString:@"XCTest snapshot hierarchy contains a cycle"], @"cycle diagnosis is structural");
         cycle.children = @[];
         SnapshotFixture *aliasRoot = snapshot(base, @[snapshot(same, @[]), snapshot(element(1, 55, 66, nil), @[])]);
         NSMutableArray *aliasSnapshots = [NSMutableArray new], *aliasChildren = [NSMutableArray new];
-        NSArray *aliasFacts = ViloxCaptureFacts(aliasRoot, nil, ViloxHierarchyComplete, aliasSnapshots, aliasChildren, [NSMutableDictionary new], nil);
+        NSArray *aliasFacts = ViloxCaptureFacts(aliasRoot, nil, ViloxHierarchyComplete, aliasSnapshots, aliasChildren, [NSMutableDictionary new], nil, nil);
         NSDictionary *counts = ViloxIdentityCounts(aliasFacts);
         require(aliasFacts.count == 3 && [counts[baseKey] unsignedIntegerValue] == 2, @"root aliases are grouped across the complete tree");
         require([aliasChildren[0] isEqual:@[@1, @2]] && [aliasChildren[1] count] == 0,
@@ -162,24 +162,24 @@ int main(void) {
         SnapshotFixture *bookendRoot = snapshot(element(1, 90, 91, nil), @[container, bookendField]);
         NSMutableDictionary *bookendFields = [NSMutableDictionary new];
         NSArray *bookend = ViloxCaptureFacts(bookendRoot, nil, ViloxHierarchyEditableBookend,
-            [NSMutableArray new], [NSMutableArray new], bookendFields, nil);
+            [NSMutableArray new], [NSMutableArray new], bookendFields, nil, nil);
         require(bookend.count == 3 && container.fullFactsReads == 0, @"standard bookends skip unused noneditable full facts");
         require(bookendRoot.fullFactsReads == 1 && bookendField.fullFactsReads == 1 && bookendFields.count == 1,
                 @"root and editable keep their complete bookend facts");
         require(ViloxCaptureFacts(bookendRoot, nil, ViloxHierarchyComplete,
-            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil) == nil,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, nil) == nil,
                 @"visible projection still validates every full-facts getter");
         for (NSArray *order in @[@[container, bookendField], @[bookendField, container]]) {
             container.ax = bookendField.ax;
             bookendRoot.children = order;
             require(ViloxCaptureFacts(bookendRoot, nil, ViloxHierarchyEditableBookend,
-                [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil) == nil,
+                [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, nil) == nil,
                     @"lightweight container aliases still reject an editable in either order");
         }
         bookendRoot.ax = bookendField.ax;
         bookendRoot.children = @[bookendField];
         require(ViloxCaptureFacts(bookendRoot, nil, ViloxHierarchyEditableBookend,
-            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil) == nil,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, nil) == nil,
                 @"root aliases remain part of the complete editable uniqueness check");
         require(identity(element(1, 0, 0, [NSData data])) != nil, @"native token-only zero numeric components are representable");
         require(identity(element(0, ULLONG_MAX, ULLONG_MAX, nil)) != nil, @"unsigned identity fields are not truncated");

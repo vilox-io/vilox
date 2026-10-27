@@ -32,6 +32,7 @@ const bundle = await build({
       args.path === '@ohos.net.http' ? 'export default {RequestMethod:{GET:"GET",POST:"POST"},HttpDataType:{STRING:0},createHttp:()=>fixture.createHttp()};' :
       args.path === '@ohos.util' ? 'export default fixture.util;' :
       args.path === '@ohos.deviceInfo' ? 'export default {productModel:"SDK fixture",osFullName:"SDK fixture"};' :
+      args.path === '@ohos.systemDateTime' ? 'export default {TimeType:{STARTUP:0},getUptime:()=>performance.now()};' :
       args.path === '@kit.TestKit' ? 'export const abilityDelegatorRegistry = {};' : 'export default {};' }));
   } }],
 });
@@ -123,12 +124,12 @@ async function harness({ pauseAt, beforeMessage, cleanupFailure = false, lostFir
   };
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, { fixture, module, exports: module.exports, Uint8Array, ArrayBuffer,
-    setTimeout, console: { error: value => logs.push(value) } });
+    setTimeout, performance, console: { error: value => logs.push(value), info() {} } });
   const { NativeServer, NativeIdentity, NativeUiTest } = module.exports; nativeIdentity = NativeIdentity;
   const server = new NativeServer({ deviceId: 'test-device', preparationId: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', nativeSchema, new NativeUiTest(binding));
   await server.start();
   async function request(route = '/v2/observe', { lifetime = true, body, projection = 'combined', headers = '' } = {}) {
-    if (body === undefined) body = { sessionId: server.runtime.hello('test-device').session.sessionId, ...(route === '/v2/observe' ? { projection } : {}) };
+    if (body === undefined) body = { sessionId: server.runtime.hello('test-device').session.sessionId, ...(route === '/v2/observe' ? { projection } : route === '/v2/candidate' ? { fields: ['id', 'text', 'visible', 'keyboardVisible'] } : {}) };
     const client = net.createConnection({ host: '127.0.0.1', port: tcp.address().port, allowHalfOpen: true });
     clients.add(client); client.on('close', () => clients.delete(client));
     client.on('error', () => {}); let received = '';

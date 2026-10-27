@@ -9,7 +9,6 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	uiselect "dev.vilox/engine/internal/selector"
 )
 
 // This adapter supplies iOS-shaped scripted facts to the real Authority. It
@@ -17,8 +16,8 @@ import (
 type iosReadinessFixture struct{ *compoundProvider }
 
 func (*iosReadinessFixture) Platform() string { return "ios" }
-func (p *iosReadinessFixture) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	value, err := p.compoundProvider.Observe(ctx, d, projection)
+func (p *iosReadinessFixture) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	value, err := p.compoundProvider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return value, err
 	}
@@ -60,32 +59,97 @@ func unavailableHitPoints(nodes []contracts.UINode) {
 		unavailableHitPoints(nodes[i].Children)
 	}
 }
-func TestIOSReadinessKeepsUnknownClickabilityOutOfComparisonAndUsesOnlyFinalInputFrame(t *testing.T) {
+
+func TestNativeCaptureRequirementsFollowTheConsumer(t *testing.T) {
+	for _, operation := range []string{"action", "wait", "scroll", "collect"} {
+		t.Run(operation, func(t *testing.T) {
+			var a *Authority
+			var p *compoundProvider
+			var hold contracts.Hold
+			if operation == "scroll" || operation == "collect" {
+				a, p, hold, _ = nativePages(t, []func() []contracts.UINode{func() []contracts.UINode {
+					return nativeList([]string{"key"}, true, true, true)
+				}})
+			} else {
+				a, p, hold = compoundFixture(t)
+			}
+			var plans []providers.CaptureOptions
+			var current providers.CaptureOptions
+			p.captureOptions = func(options providers.CaptureOptions) {
+				current = options
+				plans = append(plans, options)
+			}
+			p.candidateOptions = p.captureOptions
+			original := p.candidate
+			p.candidate = func(ctx context.Context, call int, value *contracts.NativeCandidate) error {
+				if original != nil {
+					if err := original(ctx, call, value); err != nil {
+						return err
+					}
+				}
+				if !current.Keyboard {
+					value.KeyboardVisible = nil
+				}
+				return nil
+			}
+			// Model a platform whose keyboard fact requires an auxiliary
+			// source. An omitted requirement remains unknown, never false.
+			p.fullRead = func(_ context.Context, _ int, observation *providers.RawObservation) error {
+				if !current.Keyboard {
+					observation.KeyboardVisible = nil
+				}
+				return nil
+			}
+			ctx := context.Background()
+			switch operation {
+			case "action":
+				result, err := a.ActionNative(ctx, "w", hold.HoldID, "", tapRequest("required-facts"))
+				requireNativeOutcome(t, result, err, "succeeded")
+			case "wait":
+				result, err := a.WaitNative(ctx, "w", hold.HoldID, "", contracts.NativeWaitRequest{Selector: map[string]any{"id": "login"}, TimeoutMs: 2000})
+				if err != nil || result.Status != "matched" {
+					t.Fatal(result, err)
+				}
+			case "scroll":
+				result, err := a.ScrollNative(ctx, "w", hold.HoldID, "", contracts.NativeScrollRequest{OperationID: "required-facts", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, TimeoutMs: 2000})
+				requireNativeOutcome(t, result, err, "noop")
+			case "collect":
+				result, err := a.CollectNative(ctx, "w", hold.HoldID, "", collectRequest("required-facts"))
+				requireNativeOutcome(t, result, err, "succeeded")
+			}
+			wanted := 2
+			if operation == "wait" {
+				wanted = 1
+			}
+			if len(plans) != wanted {
+				t.Fatal("unexpected native capture count", plans)
+			}
+			for _, plan := range plans {
+				if plan.Keyboard != (operation == "scroll" || operation == "collect") {
+					t.Fatal("capture omitted a consumed fact or collected unrelated metadata", operation, plan)
+				}
+			}
+		})
+	}
+}
+func TestIOSReadinessUsesOnlyTheFinalRetainedInputFrame(t *testing.T) {
 	a, p, h := compoundFixture(t)
 	useIOSReadiness(t, a, p, h)
-	var candidate []contracts.UINode
 	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
 		unavailableHitPoints(value.Tree)
-		candidate = value.Tree
 		return nil
 	}
-	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("ios-cheap"))
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("ios-retained"))
 	requireNativeOutcome(t, result, err, "succeeded")
-	if p.candidates.Load() != 2 || p.full.Load() != 1 || len(p.inputs()) != 1 {
+	if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 1 {
 		t.Fatal(p.candidates.Load(), p.full.Load(), p.inputs())
-	}
-	if !containsString(candidate[0].UnavailableFields, "clickable") {
-		t.Fatal("raw candidate facts were changed")
 	}
 	var full contracts.Observation
 	if _, err = a.Store.Get(context.Background(), "observation", result.ObservationID, &full); err != nil {
 		t.Fatal(err)
 	}
 	if !full.Tree[0].Clickable || containsString(full.Tree[0].UnavailableFields, "clickable") || p.inputs()[0].Observation.CaptureSeq != full.CaptureSeq {
-		t.Fatal("input or evidence used candidate facts", full, p.inputs())
-	}
-	if _, err = uiselect.CompleteResolve(contracts.Observation{Tree: candidate, TreeStructure: "hierarchical", TreeComplete: boolRef(true), Projection: "combined"}, map[string]any{"id": "login", "clickable": false}); err != uiselect.ErrFactsUnavailable {
-		t.Fatal("unknown became false", err)
+		t.Fatal("input or evidence used another capture", full, p.inputs())
 	}
 }
 func TestIOSClickableSelectorsChooseCompleteReadsBeforeDispatch(t *testing.T) {
@@ -148,7 +212,7 @@ func TestIOSReadinessCoversCheckedPostconditionScrollAndCollection(t *testing.T)
 		p.input = func(command contracts.NativeCommand) error { checked.Store(true); return nil }
 		result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "checked", Action: "setChecked", Selector: map[string]any{"id": "login"}, Checked: boolRef(true), TimeoutMs: 2000})
 		requireNativeOutcome(t, result, err, "succeeded")
-		if p.candidates.Load() != 3 || p.full.Load() != 2 || len(p.inputs()) != 1 {
+		if p.candidates.Load() != 1 || p.full.Load() != 2 || len(p.inputs()) != 1 {
 			t.Fatal(result, p.candidates.Load(), p.full.Load())
 		}
 	})
@@ -165,12 +229,12 @@ func TestIOSReadinessCoversCheckedPostconditionScrollAndCollection(t *testing.T)
 		}
 		result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", contracts.NativeScrollRequest{OperationID: "scroll", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, TimeoutMs: 2000})
 		requireNativeOutcome(t, result, err, "noop")
-		if p.candidates.Load() != 2 || p.full.Load() != 1 || len(p.inputs()) != 0 {
+		if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 0 {
 			t.Fatal(result, p.candidates.Load(), p.full.Load())
 		}
 	})
 	for _, explicit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "collect_cheap", true: "collect_field_clickable"}[explicit], func(t *testing.T) {
+		t.Run(map[bool]string{false: "collect_text", true: "collect_field_clickable"}[explicit], func(t *testing.T) {
 			tree := func() []contracts.UINode {
 				nodes := nativeList([]string{"key"}, true, true, false)
 				row := &nodes[0].Children[1]
@@ -198,7 +262,7 @@ func TestIOSReadinessCoversCheckedPostconditionScrollAndCollection(t *testing.T)
 			}
 			result, err := a.CollectNative(context.Background(), "w", h.HoldID, "", request)
 			requireNativeOutcome(t, result, err, "succeeded")
-			wantCandidates, wantFull := int32(2), int32(1)
+			wantCandidates, wantFull := int32(1), int32(1)
 			if explicit {
 				wantCandidates, wantFull = 0, 2
 			}

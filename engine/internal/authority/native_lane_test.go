@@ -93,7 +93,7 @@ func TestNativeTurnCancelsAnActuallyQueuedCall(t *testing.T) {
 	}
 }
 
-func (p *heldCapture) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+func (p *heldCapture) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	if p.calls.Add(1) == 1 {
 		close(p.entered)
 		select {
@@ -102,7 +102,7 @@ func (p *heldCapture) Observe(ctx context.Context, d contracts.Device, projectio
 			return providers.RawObservation{}, ctx.Err()
 		}
 	}
-	return p.Provider.Observe(ctx, d, projection)
+	return p.Provider.Observe(ctx, d, projection, options)
 }
 
 // Exercise the public capture/input entry points, not only the queue primitive.
@@ -110,7 +110,7 @@ func (p *heldCapture) Observe(ctx context.Context, d contracts.Device, projectio
 func TestNativeCaptureSerializesReadersAndCancelledInput(t *testing.T) {
 	a, provider, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,10 @@ func TestNativeCaptureSerializesReadersAndCancelledInput(t *testing.T) {
 	release := func() { once.Do(func() { close(blocked.release) }) }
 	t.Cleanup(release)
 	finished := make(chan error, 1)
-	go func() { _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined); finished <- err }()
+	go func() {
+		_, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+		finished <- err
+	}()
 	select {
 	case <-blocked.entered:
 	case <-time.After(5 * time.Second):
@@ -135,14 +138,14 @@ func TestNativeCaptureSerializesReadersAndCancelledInput(t *testing.T) {
 				var err error
 				switch operation {
 				case "observe":
-					_, err = a.Observe(queued, "w", hold.HoldID, contracts.ObserveCombined)
+					_, err = a.Observe(queued, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 				case "candidate":
 					scope, scopeErr := a.nativeScope(queued, "w", hold.HoldID, "")
 					if scopeErr != nil {
 						result <- scopeErr
 						return
 					}
-					_, err = scope.readFacts(queued, false)
+					_, err = scope.readFacts(queued, false, providers.CaptureOptions{})
 				case "input":
 					_, err = a.Input(queued, "w", hold.HoldID, "", "queued-input", "tap", map[string]any{"selector": map[string]any{"id": "login"}}, observation.ObsID)
 				}
@@ -170,7 +173,7 @@ func TestNativeCaptureSerializesReadersAndCancelledInput(t *testing.T) {
 	if err := <-finished; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined); err != nil {
+	if _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true}); err != nil {
 		t.Fatal("lane did not reopen", err)
 	}
 }

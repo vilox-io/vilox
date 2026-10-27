@@ -9,9 +9,13 @@ import (
 )
 
 // CloseIdlePreparations retires sources owned or reattached by this Engine.
-// Historical, unbound preparations remain historical. Active input ownership
-// is never discarded just to allow a shutdown.
+// Historical, unbound preparations remain historical. A fenced owner without
+// live work may keep its unresolved outcome/hold while its executor is closed.
+// Closing that producer must never become a successful-input/release proof.
 func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
+	if err := a.CheckShutdown(); err != nil {
+		return err
+	}
 	devices, err := a.Store.List(ctx, "device", "")
 	if err != nil {
 		return err
@@ -45,11 +49,20 @@ func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
 				continue
 			}
 		}
-		if device.HoldID != "" || device.ActiveInputID != "" {
+		if device.ActiveInputID != "" || device.HoldID != "" && !device.Fenced {
 			failures = append(failures, fmt.Errorf("%s: DEVICE_BUSY", device.DeviceID))
 			continue
 		}
-		if _, err := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, "", map[string]bool{}, nil); err != nil {
+		ownerHold := device.HoldID
+		if ownerHold != "" {
+			hold, err := a.Hold(ctx, ownerHold, record.WorkspaceID)
+			if err != nil || hold.DeviceID != device.DeviceID {
+				failures = append(failures, fmt.Errorf("%s: PREPARATION_OWNER_UNCONFIRMED", device.DeviceID))
+				continue
+			}
+		}
+		owner := preparationClosure{holdID: ownerHold, retainBinding: ownerHold != ""}
+		if _, err := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", device.DeviceID, err))
 		}
 	}

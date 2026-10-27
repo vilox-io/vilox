@@ -134,3 +134,28 @@ func TestScrollVisibleTargetDoesNotNeedBroaderAncestorUniqueness(t *testing.T) {
 		t.Fatal("complete target unnecessarily resolved unique broader scope", surface, err)
 	}
 }
+
+func TestScrollSurfaceUsesKnownAxisWithoutGuessingMissingGeometry(t *testing.T) {
+	pane := scrollNode("pane", []int64{0, 100, 300, 600}, scrollNode("target", []int64{300, 200, 300, 250}))
+	pane.Scrollable = selectorBool(true)
+	pane.Children[0].Visible = selectorBool(false)
+	for _, container := range []any{nil, map[string]any{"id": "pane"}} {
+		surface, err := ScrollTarget(scrollCapture(pane), map[string]any{"id": "target"}, container)
+		if err != nil || surface.AllowsScroll("up") || surface.AllowsScroll("down") || !surface.AllowsScroll("left") || !surface.AllowsScroll("right") {
+			t.Fatal("vertical movement cannot reveal a horizontally clipped target", surface, err)
+		}
+	}
+	pane.Children[0].Bounds = []int64{100, 600, 150, 600}
+	surface, err := ScrollTarget(scrollCapture(pane), map[string]any{"id": "target"}, nil)
+	if err != nil || !surface.AllowsScroll("up") || !surface.AllowsScroll("down") || surface.AllowsScroll("left") || surface.AllowsScroll("right") {
+		t.Fatal("horizontal movement cannot reveal a vertically clipped target", surface, err)
+	}
+	for _, bounds := range [][]int64{nil, {0, 0, 0, 0}} {
+		surface := ScrollSurface{Bounds: pane.Bounds, TargetBounds: bounds}
+		for _, direction := range []string{"up", "down", "left", "right"} {
+			if !surface.AllowsScroll(direction) {
+				t.Fatal("unknown target geometry invented an axis", surface, direction)
+			}
+		}
+	}
+}

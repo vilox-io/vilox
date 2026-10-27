@@ -56,26 +56,30 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 	if err != nil {
 		return nil, err
 	}
-	observation, err := o.agentObservation(ctx, w.WorkspaceID, a, contracts.ObserveTree)
+	anchor, release, err := o.Authority.ObserveWebContext(ctx, w.WorkspaceID, a.HoldID, a.AttemptID)
 	if err != nil {
 		return nil, err
 	}
-	if err = o.Authority.ValidateCaptureRead(ctx, w.WorkspaceID, a.HoldID, observation); err != nil {
+	defer release()
+	if err = o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, []string{anchor.EvidenceRef}); err != nil {
+		return nil, err
+	}
+	if err = o.Authority.ValidateWebAnchorRead(ctx, w.WorkspaceID, a.HoldID, anchor); err != nil {
 		return nil, err
 	}
 	var result any
 	switch operation {
 	case "web.targets":
-		result, err = manager.Targets(ctx, scope, d, observation)
+		result, err = manager.Targets(ctx, scope, d, anchor)
 	case "web.bind":
 		var request contracts.WebBindRequest
 		if err = decodeOperationParams(params, &request); err != nil {
 			return nil, err
 		}
 		var binding contracts.WebBinding
-		binding, err = manager.Bind(ctx, scope, d, observation, request)
+		binding, err = manager.Bind(ctx, scope, d, anchor, request)
 		if err == nil {
-			err = o.Authority.EnableWebBinding(ctx, w.WorkspaceID, a.HoldID, observation, binding)
+			err = o.Authority.EnableWebBinding(ctx, w.WorkspaceID, a.HoldID, anchor, binding)
 		}
 		result = binding
 	case "web.inspect":
@@ -84,7 +88,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 			return nil, err
 		}
 		var inspection contracts.WebInspection
-		inspection, err = manager.Inspect(ctx, scope, d, observation, request)
+		inspection, err = manager.Inspect(ctx, scope, d, anchor, request)
 		if err == nil {
 			err = o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, []string{inspection.EvidenceRef})
 		}
@@ -95,7 +99,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, 
 	if err != nil {
 		return nil, err
 	}
-	if err = o.Authority.ValidateCaptureRead(ctx, w.WorkspaceID, a.HoldID, observation); err != nil {
+	if err = o.Authority.ValidateWebAnchorRead(ctx, w.WorkspaceID, a.HoldID, anchor); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -156,7 +160,7 @@ func (o *Orchestrator) checkWeb(ctx context.Context, w contracts.Workspace, a co
 	for {
 		value, err := o.webOperation(ctx, w, a, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
 		if err != nil {
-			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", "unverified", refs, "DOM observation unavailable", executedCheckRequest{"check.web", params})
+			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", "unverified", refs, "DOM observation unavailable: "+err.Error(), executedCheckRequest{"check.web", params})
 		}
 		view := value.(contracts.WebInspection)
 		refs = []string{view.EvidenceRef}

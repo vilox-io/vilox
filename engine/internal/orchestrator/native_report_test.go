@@ -37,6 +37,7 @@ type nativeReportProvider struct {
 	unknownReset   bool
 	interruptTap   bool
 	tapInterrupted bool
+	failTap        bool
 }
 
 func (p *nativeReportProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
@@ -53,7 +54,11 @@ func (p *nativeReportProvider) Execute(ctx context.Context, d contracts.Device, 
 			return contracts.NativeExecutionReply{}, err
 		}
 	}
-	return p.Provider.Execute(ctx, d, command)
+	reply, err := p.Provider.Execute(ctx, d, command)
+	if err == nil && p.failTap && command.Operation == "tap" && reply.Status == "completed" {
+		reply.Status, reply.Code = "failed", "FIXTURE_NATIVE_FAILED"
+	}
+	return reply, err
 }
 
 func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
@@ -75,8 +80,8 @@ func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Devi
 	return receipt, err
 }
 
-func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d, projection)
+func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -105,9 +110,30 @@ func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, 
 	return observation, err
 }
 
+func (p *nativeReportProvider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
+	value, err := p.Provider.ObserveCandidate(ctx, d, options)
+	if err != nil {
+		return value, err
+	}
+	p.mu.Lock()
+	reset := p.resets > 1
+	p.mu.Unlock()
+	if !reset {
+		for index := range value.Tree {
+			if value.Tree[index].ID == "login" {
+				value.Tree[index].Text = "before-reset"
+			}
+		}
+	}
+	return value, nil
+}
+
 // Runs the actual orchestration/supervisor/author-operation/authority path. The
 // fake provider is explicit isolated transport; none of this is device proof.
-type nativeRunOptions struct{ unknownReset, interruptTap, recoverTap bool }
+type nativeRunOptions struct {
+	unknownReset, interruptTap, recoverTap, nextCase bool
+	firstFailure                                     string
+}
 
 func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *nativeReportProvider, contracts.Run) {
 	t.Helper()
@@ -126,7 +152,7 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fakeProvider.Close() })
-	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: options.unknownReset, interruptTap: options.interruptTap}
+	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: options.unknownReset, interruptTap: options.interruptTap, failTap: options.firstFailure == "native"}
 	auth := authz.New(db)
 	a := authority.New(db, ev, []providers.Provider{provider})
 	if _, err = a.List(ctx, true); err != nil {
@@ -148,6 +174,21 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
  const failures=[];try{await call('launch',{inputId:id+':launch'});await call('tap',{inputId:id+':tap',selector:{id:'login'}});await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'})}catch(error){failures.push({stage:'body',index:0,code:error.message})}
  console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures}));`
 	}
+	if options.firstFailure != "" {
+		script = `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const id=process.env.VILOX_ATTEMPT_ID;
+ const call=async(operation,params)=>{const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:id,operation,params})});const body=await response.json();if(!response.ok)throw Error(body.error.code);return body};
+ const mode=` + strconv.Quote(options.firstFailure) + `;const failures=[];
+ try{await call('launch',{inputId:id+':launch'});
+ if(t.testId==='login'){
+  if(mode==='fixture'){await call('fixture.open',{name:'business'});await call('fixture.close',{name:'business',status:'unresolved'});throw Error('FIXTURE_CLEANUP_UNRESOLVED');}
+  if(mode==='observation')throw Error('OBSERVATION_CAPTURE_CHANGED');
+  if(mode==='native')await call('tap',{inputId:id+':tap',selector:{id:'login'}});
+  if(mode==='timeout'){setInterval(()=>{},1000);await new Promise(()=>{});}
+ }
+ await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:t.testId==='login'?'wrong':'登录'});
+ }catch(error){failures.push({stage:'body',index:0,code:error.message})}
+ console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures}));`
+	}
 	bootstrap := testworker.Write(t, "export const isolated=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
 	test := workersup.ManifestTest{TestID: "login", Title: "login after reset", Hash: "native-report-fixture"}
@@ -155,8 +196,11 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	test.Options.TimeoutMs = 5000
 	test.Options.Retry = 1
 	test.Options.Reset = map[string]string{"android": "app-data"}
-	if options.interruptTap {
+	if options.interruptTap || options.firstFailure != "" {
 		test.Options.Retry = 0
+	}
+	if options.firstFailure == "timeout" {
+		test.Options.TimeoutMs = 1000
 	}
 	if options.recoverTap {
 		test.Options.Recovery.Max = 1
@@ -174,7 +218,14 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	}
 	artifacts := []map[string]any{{"platform": "android", "runtimeKinds": []string{"physical", "simulator"}, "sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	manifest := []workersup.ManifestTest{test}
+	if options.nextCase {
+		next := test
+		next.TestID, next.Title = "next", "next case on the same device"
+		next.Options.TimeoutMs = 5000
+		manifest = append(manifest, next)
+	}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: manifest, Config: config}
 	raw, _ := json.Marshal(snapshot)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -193,7 +244,7 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: definition.DefinitionHash, Workspace: "w", Value: definition}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: definition.DefinitionHash}}, {Kind: "input", ID: foreign.InputID, Workspace: "w", Value: foreign}}, "fixture", "native-report", nil); err != nil {
 		t.Fatal(err)
 	}
-	if options.interruptTap {
+	if options.interruptTap || options.firstFailure != "" {
 		if _, err := a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); err != nil {
 			t.Fatal(err)
 		}

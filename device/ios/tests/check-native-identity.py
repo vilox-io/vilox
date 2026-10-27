@@ -76,3 +76,5 @@ subprocess.run(['python3', str(HERE / 'check-hit-point.py')], check=True)
 subprocess.run(['python3', str(HERE / 'check-wire-booleans.py')], check=True)
 
 subprocess.run(['python3', str(HERE / 'check-capture-bookends.py')], check=True)
+subprocess.run(['python3', str(HERE / 'check-text-records.py')], check=True)
+subprocess.run(['python3', str(HERE / 'check-candidate-geometry.py')], check=True)

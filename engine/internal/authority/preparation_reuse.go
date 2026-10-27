@@ -110,6 +110,6 @@ func (a *Authority) retireIdlePreparation(ctx context.Context, id string, reques
 			return errors.New("NATIVE_ARTIFACT_FILE_REQUIRED")
 		}
 	}
-	_, err = a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, "", map[string]bool{}, nil)
+	_, err = a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, preparationClosure{}, map[string]bool{}, nil)
 	return err
 }

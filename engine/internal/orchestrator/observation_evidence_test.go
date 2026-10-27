@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestKeyboardInputDoesNotCaptureUnrequestedPixels(t *testing.T) {
+	o, _, attempt := liveAgentAttempt(t)
+	principal := authz.Principal{Kind: "worker", AttemptID: attempt.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{"w"}}
+	_, err := o.Op(context.Background(), principal, "w", attempt.AttemptID, "key", map[string]any{"inputId": "keyboard-tree-only", "key": "Backspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if len(attempt.EvidenceRefs) != 1 {
+		t.Fatal("keyboard input captured an image or lost its source tree", attempt.EvidenceRefs)
+	}
+	_, item, err := evidenceRead(t, o.Evidence, context.Background(), attempt.EvidenceRefs[0], "w")
+	if err != nil || item.Kind != "tree" {
+		t.Fatal("keyboard source is not its actual tree", item, err)
+	}
+}
+
 func TestAttemptObservationEvidenceSurvivesFailedNativeAction(t *testing.T) {
 	for _, operation := range []string{"observe", "tap"} {
 		t.Run(operation, func(t *testing.T) {

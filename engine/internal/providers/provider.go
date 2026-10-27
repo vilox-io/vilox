@@ -30,6 +30,30 @@ type Prepared struct {
 }
 type ResetRequest struct{ Mode, App, Artifact string }
 
+// CaptureOptions carries the consumer's read requirements. Value-only reads
+// need neither unrelated native attributes nor a separate keyboard inventory.
+type CaptureOptions struct {
+	Keyboard bool
+	Fields   []string
+}
+
+// CandidateFields is explicit on the wire, including the ordinary complete
+// readiness read. A scalar reader supplies its own selector/property union.
+func (o CaptureOptions) CandidateFields() []string {
+	if len(o.Fields) != 0 {
+		return o.Fields
+	}
+	return []string{"id", "text", "class", "bounds", "enabled", "visible", "checked", "focused", "label", "placeholder", "hint", "role", "selected", "editable", "scrollable", "inputProtection", "keyboardVisible"}
+}
+func (o CaptureOptions) NeedsVisibility() bool {
+	for _, field := range o.CandidateFields() {
+		if field == "visible" || field == "keyboardVisible" {
+			return true
+		}
+	}
+	return false
+}
+
 // ToolExecutor is the platform's App/installer port, separate from the native
 // UI RPC. Its reply describes the actual platform tool, never an invented
 // executor response or a test verdict.
@@ -52,8 +76,9 @@ type Provider interface {
 	ProbeControl(context.Context, contracts.Device) error
 	ValidateInstallArtifact(context.Context, contracts.Device, string, string) error
 	PreparationAdapter
-	ObserveCandidate(context.Context, contracts.Device) (contracts.NativeCandidate, error)
-	Observe(context.Context, contracts.Device, contracts.ObservationProjection) (RawObservation, error)
+	AppContext(context.Context, contracts.Device) (string, error)
+	ObserveCandidate(context.Context, contracts.Device, CaptureOptions) (contracts.NativeCandidate, error)
+	Observe(context.Context, contracts.Device, contracts.ObservationProjection, CaptureOptions) (RawObservation, error)
 	Execute(context.Context, contracts.Device, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
 	SessionStatus(context.Context, contracts.Device) (contracts.NativeExecutionStatus, error)
 	StopSession(context.Context, contracts.Device) (contracts.NativeSessionStopResult, error)

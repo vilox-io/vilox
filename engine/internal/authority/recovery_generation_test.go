@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"reflect"
 	"testing"
 )
@@ -41,7 +42,7 @@ func TestSessionResetInvalidatesOldNodeWithoutRewritingInterruptedHistory(t *tes
 	a, p, h := setup(t)
 	ctx := context.Background()
 	completedBindingFixture(t, a, h.DeviceID, "w")
-	before, e := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined)
+	before, e := a.Observe(ctx, "w", h.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if e != nil {
 		t.Fatal(e)
 	}

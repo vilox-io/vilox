@@ -11,8 +11,8 @@ func (a *Authority) SetWebViews(manager *webview.Manager) { a.WebViews = manager
 
 // A debugger binding grants only these tool-backed operations on the current
 // native generation. It is neither a second device lease nor a native journal.
-func (a *Authority) EnableWebBinding(ctx context.Context, workspace, hold string, observation contracts.Observation, binding contracts.WebBinding) error {
-	if err := a.ValidateCaptureRead(ctx, workspace, hold, observation); err != nil {
+func (a *Authority) EnableWebBinding(ctx context.Context, workspace, hold string, anchor webview.NativeAnchor, binding contracts.WebBinding) error {
+	if err := a.ValidateWebAnchorRead(ctx, workspace, hold, anchor); err != nil {
 		return err
 	}
 	h, err := a.Hold(ctx, hold, workspace)
@@ -26,15 +26,15 @@ func (a *Authority) EnableWebBinding(ctx context.Context, workspace, hold string
 	if err != nil {
 		return err
 	}
-	if d.Fenced || d.ActiveInputID != "" || d.HoldID != hold || d.Epoch != binding.Epoch || d.SessionID != binding.SessionID || d.DeviceID != binding.DeviceID || observation.AppContext != binding.App {
+	if d.Fenced || d.ActiveInputID != "" || d.HoldID != hold || d.Epoch != binding.Epoch || d.SessionID != binding.SessionID || d.DeviceID != binding.DeviceID || anchor.AppContext != binding.App {
 		return errors.New("WEBVIEW_BINDING_GENERATION_CHANGED")
 	}
 	inputs, readErr := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
 	if readErr != nil {
 		return readErr
 	}
-	if observation.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
-		return errors.New("STALE_OBSERVATION")
+	if anchor.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
+		return errors.New("WEB_NATIVE_ANCHOR_STALE")
 	}
 	if d.Capabilities == nil {
 		d.Capabilities = map[string]contracts.Capability{}

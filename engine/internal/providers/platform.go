@@ -117,12 +117,12 @@ func (p *PlatformProvider) Discover(ctx context.Context) (Discovery, error) {
 	}
 	return Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
-func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projection contracts.ObservationProjection) (RawObservation, error) {
-	return p.Registry.Observe(c, d, projection)
+func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
+	return p.Registry.Observe(c, d, projection, options)
 }
 
-func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
-	return p.Registry.ObserveCandidate(c, d)
+func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Device, options CaptureOptions) (contracts.NativeCandidate, error) {
+	return p.Registry.ObserveCandidate(c, d, options)
 }
 
 var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")

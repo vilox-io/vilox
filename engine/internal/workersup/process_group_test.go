@@ -235,13 +235,13 @@ const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(t
 	two := f.run(context.Background(), "attempt", "remaining-two", 10*time.Second)
 	f.started("remaining-one")
 	f.started("remaining-two")
-	ctx, cancel := context.WithCancel(context.Background())
-	third := f.run(ctx, "attempt", "still-blocked", 10*time.Second)
-	f.queued(1)
-	cancel()
-	authorResult(t, third, context.Canceled)
-	if _, err := os.Stat(filepath.Join(f.root, "started-still-blocked")); !os.IsNotExist(err) {
-		t.Fatal("unknown producer did not count against the total budget", err)
+	third := f.run(context.Background(), "attempt", "independent-third", 10*time.Second)
+	f.started("independent-third")
+	f.release("independent-third")
+	authorResult(t, third, nil)
+	var originalClosure contracts.ResourceClosure
+	if _, err := f.s.Store.Get(context.Background(), "closure", "unconfirmed:worker", &originalClosure); err != nil || originalClosure.Status != "unresolved" || originalClosure.ProofRef != "" {
+		t.Fatal("independent work fabricated retirement of an unknown group")
 	}
 	f.release("remaining-one")
 	f.release("remaining-two")

@@ -79,7 +79,7 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			if projection == "" {
 				projection = contracts.ObserveCombined
 			}
-			return s.Authority.Observe(ctx, ws, hold, projection)
+			return s.Authority.Observe(ctx, ws, hold, projection, providers.CaptureOptions{Keyboard: true})
 		}
 		switch r.Method {
 		case "manual.wait":

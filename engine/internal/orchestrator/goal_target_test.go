@@ -16,8 +16,8 @@ type modelRefreshProvider struct {
 	moved bool
 }
 
-func (p *modelRefreshProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	o, err := p.Provider.Observe(ctx, d, projection)
+func (p *modelRefreshProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	o, err := p.Provider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return o, err
 	}

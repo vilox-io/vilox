@@ -23,6 +23,7 @@ export const names: Record<string, string> = {
   cancelled: "已取消",
   author_error: "脚本异常",
   definition_mismatch: "定义不一致",
+  prepare_failed: "准备失败",
   pass: "通过",
   fail: "未通过",
   undetermined: "未决",

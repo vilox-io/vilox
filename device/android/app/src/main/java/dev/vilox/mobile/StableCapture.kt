@@ -1,5 +1,38 @@
 package dev.vilox.mobile
 
+import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.atomic.AtomicLong
+
+/** Selection offsets are not capture facts; input preflight reads the live caret. */
+internal class CaptureGeneration {
+    private val sequence = AtomicLong()
+    fun get(): Long = sequence.get()
+    fun record(eventType: Int): Boolean {
+        if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
+        sequence.incrementAndGet()
+        return true
+    }
+}
+
+/** Resample only invalidated reads; successful reads never wait for a quiet interval. */
+internal class CaptureRead(private val now: () -> Long, private val wait: (Long) -> Unit) {
+    fun <Value> read(timeoutMillis: Long, sample: (() -> Long) -> Value): Value {
+        require(timeoutMillis in 1..5000)
+        val deadline = now() + timeoutMillis
+        fun remaining(): Long = (deadline - now()).also { if (it <= 0) throw StableCapture.Unavailable() }
+        while (now() < deadline) {
+            try {
+                return sample(::remaining)
+            } catch (_: StableCapture.Changed) {
+                // Invalidated reads have no native effect. Transport, cancellation
+                // and SDK errors propagate; only the next sample is attempted.
+            }
+            wait(minOf(25, remaining()))
+        }
+        throw StableCapture.Unavailable()
+    }
+}
+
 /** Only reads are repeated. A changing capture never admits or repeats an input. */
 internal class StableCapture<State : Any, Image : Any>(
     private val now: () -> Long,
@@ -10,15 +43,12 @@ internal class StableCapture<State : Any, Image : Any>(
     private val releaseState: (State) -> Unit,
     private val releaseImage: (Image) -> Unit,
 ) {
-    class Changed : IllegalStateException("NATIVE_CAPTURE_CHANGED")
+    class Changed(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
     class Unavailable : IllegalStateException("NATIVE_CAPTURE_NOT_STABLE")
     data class Result<State, Image, Peer>(val state: State, val image: Image, val peer: Peer)
 
     fun <Peer : Any> read(timeoutMillis: Long, projectBefore: (State) -> Peer): Result<State, Image, Peer> {
-        require(timeoutMillis in 1..5000)
-        val deadline = now() + timeoutMillis
-        fun remaining(): Long = (deadline - now()).also { if (it <= 0) throw Unavailable() }
-        while (now() < deadline) {
+        return CaptureRead(now, wait).read(timeoutMillis) capture@ { remaining ->
             var before: State? = null
             var after: State? = null
             var image: Image? = null
@@ -35,10 +65,9 @@ internal class StableCapture<State : Any, Image : Any>(
                     // its native handles are still released by this scope.
                     val peer = projectBefore(before)
                     accepted = true
-                    return Result(after, image, peer)
+                    return@capture Result(after, image, peer)
                 }
-            } catch (_: Changed) {
-                // Only this read is retried. No input is admitted here.
+                throw Changed()
             } finally {
                 before?.let(releaseState)
                 if (!accepted) {
@@ -46,11 +75,7 @@ internal class StableCapture<State : Any, Image : Any>(
                     image?.let(releaseImage)
                 }
             }
-            // Yield after a changed capture, without adding a quiet interval
-            // to successful reads. Locator actionability owns target stability.
-            wait(minOf(25, remaining()))
         }
-        throw Unavailable()
     }
 }
 

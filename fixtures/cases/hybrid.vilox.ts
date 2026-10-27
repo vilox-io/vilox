@@ -12,7 +12,7 @@ async function hybrid(context: TestContext): Promise<WebPage> {
     const targets = (await context.web.targets()).filter(target => target.title === 'Vilox hybrid Demo');
     if (targets.length > 1) throw new Error('DEMO_HYBRID_TARGET_AMBIGUOUS');
     return targets[0] ?? false;
-  });
+  }, { projection: 'none' });
   return context.web.page({ url: target.url, targetId: target.targetId });
 }
 

@@ -95,20 +95,28 @@ func (m *Multi) ClosePreparationResource(ctx context.Context, r contracts.Prepar
 	}
 	return p.ClosePreparationResource(ctx, r, c)
 }
-func (m *Multi) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+func (m *Multi) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	p, e := m.p(d)
 	if e != nil {
 		return providers.RawObservation{}, e
 	}
-	return p.Observe(ctx, d, projection)
+	return p.Observe(ctx, d, projection, options)
 }
 
-func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+func (m *Multi) AppContext(ctx context.Context, d contracts.Device) (string, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return "", err
+	}
+	return p.AppContext(ctx, d)
+}
+
+func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
 	p, err := m.p(d)
 	if err != nil {
 		return contracts.NativeCandidate{}, err
 	}
-	return p.ObserveCandidate(ctx, d)
+	return p.ObserveCandidate(ctx, d, options)
 }
 func (m *Multi) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p, err := m.p(d)

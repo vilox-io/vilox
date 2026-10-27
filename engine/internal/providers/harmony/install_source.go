@@ -317,17 +317,9 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 	}
 	s.DoneAt = time.Unix(at, 0).UTC().Format(time.RFC3339Nano)
 	s.DoneHash = sourceHash(records["done"])
-	total := 0
-	s.Evidence = map[string][]byte{}
-	for name, raw := range records {
-		if raw == nil {
-			continue
-		}
-		total += len(raw)
-		if len(raw) > 256<<10 || total > 512<<10 {
-			return s, errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_BUDGET")
-		}
-		s.Evidence[name] = append([]byte{}, raw...)
+	s.Evidence, err = installationEvidence(records)
+	if err != nil {
+		return s, err
 	}
 	if s.Decision == "retire" && len(s.Phases) == 0 {
 		s.Outcome = "retired_before_effect"
@@ -339,6 +331,22 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		s.Proof = "harmony-install-source:" + sourceNonce(b) + ":" + s.DoneHash
 	}
 	return s, nil
+}
+
+func installationEvidence(records map[string][]byte) (map[string][]byte, error) {
+	evidence := map[string][]byte{}
+	total := 0
+	for name, raw := range records {
+		if raw == nil {
+			continue
+		}
+		total += len(raw)
+		if len(raw) > 256<<10 || total > 512<<10 {
+			return nil, errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_BUDGET")
+		}
+		evidence[name] = append([]byte{}, raw...)
+	}
+	return evidence, nil
 }
 
 // Phase aggregation consumes only already interpreted original receipts. This
@@ -440,10 +448,13 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	if err != nil {
 		return s, err
 	}
-	if s.DoneHash == "" {
+	if s.DoneHash == "" && s.Decision != "retire" {
 		return s, nil
 	}
-	// Complete original done is required before process absence has any meaning.
+	// A closed retirement gate admits no package command. Its original worker
+	// may have exited before writing done; actual process closure can finish
+	// that source without inventing an installation result. A dispatched source
+	// still requires its original terminal command evidence.
 	raw, err = p.installationShell(ctx, b.Plan.Device, "set -eu; if [ -d /proc/"+s.Binding.PID+" ]; then /bin/toybox cat /proc/"+s.Binding.PID+"/stat; else printf 'absent\\n'; fi")
 	if err != nil {
 		return s, err
@@ -462,6 +473,15 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		}
 		// A reused PID cannot be signalled. It does establish that the old birth ended.
 		s.ProducerClosed = fields[19] != s.Binding.Birth
+	}
+	if s.DoneHash == "" && s.ProducerClosed {
+		s.Evidence, err = installationEvidence(records)
+		if err != nil {
+			return s, err
+		}
+		s.Evidence["producer.closed"] = append([]byte{}, raw...)
+		s.Outcome = "retired_before_effect"
+		s.Proof = "harmony-install-source-retired:" + sourceNonce(s.Binding) + ":" + s.DecisionHash + ":" + s.Binding.ReadyHash
 	}
 	return s, nil
 }
@@ -510,7 +530,7 @@ func (p *Provider) awaitInstallation(ctx context.Context, b installSourceBinding
 		if err != nil {
 			return s, err
 		}
-		if s.DoneHash != "" && s.ProducerClosed {
+		if s.ProducerClosed && (s.DoneHash != "" || s.Outcome == "retired_before_effect" && s.Proof != "") {
 			return s, nil
 		}
 		select {
@@ -550,7 +570,19 @@ func (p *Provider) closeInstallationMaterial(ctx context.Context, s installSourc
 		return s, errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	b := s.Binding
-	body := "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/done") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(s.DoneHash) + " ]; if [ -e " + word(b.Root+"/artifact.hap") + " ] || [ -L " + word(b.Root+"/artifact.hap") + " ]; then [ -f " + word(b.Root+"/artifact.hap") + " ]; [ ! -L " + word(b.Root+"/artifact.hap") + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(b.Plan.ArtifactHash) + " ]; /bin/toybox rm " + word(b.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(b.Root)
+	terminal, terminalHash := "done", s.DoneHash
+	if terminalHash == "" && s.Outcome == "retired_before_effect" && len(s.Evidence["producer.closed"]) > 0 {
+		terminalHash = s.DecisionHash
+		if s.Evidence["claim/decision"] != nil {
+			terminal = "claim/decision"
+		} else if s.Evidence["claim/retired"] != nil {
+			terminal = "claim/retired"
+		}
+	}
+	if terminalHash == "" {
+		return s, errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	body := "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/"+terminal) + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(terminalHash) + " ]; if [ -e " + word(b.Root+"/artifact.hap") + " ] || [ -L " + word(b.Root+"/artifact.hap") + " ]; then [ -f " + word(b.Root+"/artifact.hap") + " ]; [ ! -L " + word(b.Root+"/artifact.hap") + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(b.Plan.ArtifactHash) + " ]; /bin/toybox rm " + word(b.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(b.Root)
 	_, err := p.installationShellVia(ctx, b.Plan.Device, body, run)
 	if err == nil {
 		s.MaterialClosed = true

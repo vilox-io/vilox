@@ -29,8 +29,7 @@ CREATE TRIGGER IF NOT EXISTS input_generation_update AFTER UPDATE OF body,worksp
  WHERE COALESCE(json_extract(OLD.body,'$.ownerId'),'')!=COALESCE(json_extract(NEW.body,'$.ownerId'),'') OR COALESCE(json_extract(OLD.body,'$.deviceId'),'')!=COALESCE(json_extract(NEW.body,'$.deviceId'),'')
  ON CONFLICT(owner,device) DO UPDATE SET revision=revision+1;
 END;
-INSERT OR IGNORE INTO input_generation(owner,device,revision)
- SELECT COALESCE(json_extract(body,'$.ownerId'),''),COALESCE(json_extract(body,'$.deviceId'),''),1 FROM docs WHERE kind='input' GROUP BY json_extract(body,'$.ownerId'),json_extract(body,'$.deviceId');`
+`
 
 func (s *Store) installInputState(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, inputStateSchema)

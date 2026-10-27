@@ -265,6 +265,7 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}
+	policy.capture.Keyboard = true
 	direction := request.Direction
 	if direction == "" {
 		direction = "up"

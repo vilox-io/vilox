@@ -124,84 +124,79 @@ func authorResult(t *testing.T, done <-chan error, want error) {
 	}
 }
 
-func TestWorkerAdmissionActualProcessesShareTotalAndCompilationQuota(t *testing.T) {
+func TestWorkerAdmissionRunsEveryIndependentAttemptWhileSerializingCompilation(t *testing.T) {
 	f := newAuthorProcessFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c1 := f.run(ctx, "collect", "collect-1", 20*time.Second)
+	first := f.run(ctx, "collect", "collect-1", 20*time.Second)
 	f.started("collect-1")
-	c2 := f.run(ctx, "export-flow", "compile-2", 20*time.Second)
+	second := f.run(ctx, "export-flow", "compile-2", 20*time.Second)
 	f.queued(1)
-	a1 := f.run(ctx, "attempt", "attempt-1", 20*time.Second)
-	a2 := f.run(ctx, "attempt", "attempt-2", 20*time.Second)
-	f.started("attempt-1")
-	f.started("attempt-2")
-	a3 := f.run(ctx, "attempt", "attempt-3", 20*time.Second)
-	f.queued(2)
-	if _, err := f.s.Store.Get(context.Background(), "closure", "attempt-3:worker", nil); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("queued attempt created a fake execution closure", err)
+	var attempts []<-chan error
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("attempt-%d", i)
+		attempts = append(attempts, f.run(ctx, "attempt", id, 20*time.Second))
 	}
-	f.release("attempt-1")
-	authorResult(t, a1, nil)
-	f.started("attempt-3") // An ineligible older collection cannot block it.
-	f.release("collect-1")
-	authorResult(t, c1, nil)
-	f.started("compile-2")
-	for _, id := range []string{"attempt-2", "attempt-3", "compile-2"} {
-		f.release(id)
+	for i := 0; i < 6; i++ {
+		f.started(fmt.Sprintf("attempt-%d", i))
 	}
-	for _, done := range []<-chan error{a2, a3, c2} {
+	f.queued(1)
+	for i, done := range attempts {
+		f.release(fmt.Sprintf("attempt-%d", i))
 		authorResult(t, done, nil)
 	}
+	f.release("collect-1")
+	authorResult(t, first, nil)
+	f.started("compile-2")
+	f.release("compile-2")
+	authorResult(t, second, nil)
 	data, err := os.ReadFile(filepath.Join(f.root, "events"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var active, compile, peak, compilePeak, starts int
+	active, compiling, peak, compilePeak, starts := 0, 0, 0, 0, 0
 	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
 		var event struct{ Event, Kind string }
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
+		if json.Unmarshal(line, &event) != nil {
+			t.Fatal(string(line))
 		}
 		delta := -1
 		if event.Event == "start" {
-			delta, starts = 1, starts+1
+			delta = 1
+			starts++
 		}
 		active += delta
 		if event.Kind == "collect" || event.Kind == "export-flow" {
-			compile += delta
+			compiling += delta
 		}
-		peak, compilePeak = max(peak, active), max(compilePeak, compile)
-		if active > workerLimit || compile > compilationLimit || active < 0 || compile < 0 {
-			t.Fatalf("actual process quota breached active=%d compilation=%d\n%s", active, compile, data)
+		peak = max(peak, active)
+		compilePeak = max(compilePeak, compiling)
+		if compiling > compilationLimit || active < 0 || compiling < 0 {
+			t.Fatal("invalid lifecycle accounting", active, compiling)
 		}
 	}
-	if starts != 5 || peak != 3 || compilePeak != 1 || active != 0 || compile != 0 {
-		t.Fatalf("expected actual overlap and complete exit: starts=%d peak=%d compilePeak=%d active=%d compiling=%d\n%s", starts, peak, compilePeak, active, compile, data)
+	if starts != 8 || peak != 7 || compilePeak != 1 || active != 0 || compiling != 0 {
+		t.Fatal("independent work was globally capped or compilation overlapped", starts, peak, compilePeak, active, compiling)
 	}
 	rows, err := f.s.Store.List(context.Background(), "closure", "")
-	if err != nil || len(rows) != 5 {
-		t.Fatal("missing managed author closures", len(rows), err)
+	if err != nil || len(rows) != 8 {
+		t.Fatal("missing owned process receipts", len(rows), err)
 	}
 	for _, row := range rows {
-		var closure contracts.ResourceClosure
-		if err := contracts.DecodeJSON(row, &closure); err != nil || closure.Status != "closed" || closure.Metadata["processGroupId"] == nil {
-			t.Fatal("author process missing group retirement", closure, err)
+		var c contracts.ResourceClosure
+		if contracts.DecodeJSON(row, &c) != nil || c.Status != "closed" || c.Metadata["processGroupId"] == nil {
+			t.Fatal("process was not actually retired", c)
 		}
 	}
 }
 
-func TestWorkerAdmissionBoundedQueueCancellationAndDeadlineStartNoProcess(t *testing.T) {
+func TestWorkerCompilationQueueCancellationAndDeadlineStartNoProcess(t *testing.T) {
 	f := newAuthorProcessFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var active []<-chan error
-	for i := 0; i < workerLimit; i++ {
-		id := fmt.Sprintf("active-%d", i)
-		active = append(active, f.run(ctx, "attempt", id, 30*time.Second))
-		f.started(id)
-	}
-	deadline := f.run(ctx, "attempt", "expired-in-queue", 25*time.Millisecond)
+	held := f.run(ctx, "collect", "active-compiler", 30*time.Second)
+	f.started("active-compiler")
+	deadline := f.run(ctx, "collect", "expired-in-queue", 25*time.Millisecond)
 	authorResult(t, deadline, ErrWorkerTimedOut)
 	f.queued(0)
 	var queued []<-chan error
@@ -209,16 +204,16 @@ func TestWorkerAdmissionBoundedQueueCancellationAndDeadlineStartNoProcess(t *tes
 	for i := 0; i < workerQueueLimit; i++ {
 		queuedCtx, queuedCancel := context.WithCancel(ctx)
 		cancels = append(cancels, queuedCancel)
-		queued = append(queued, f.run(queuedCtx, "attempt", fmt.Sprintf("queued-%d", i), 30*time.Second))
+		queued = append(queued, f.run(queuedCtx, "collect", fmt.Sprintf("queued-%d", i), 30*time.Second))
 	}
 	f.queued(workerQueueLimit)
-	full := f.run(ctx, "attempt", "queue-overflow", time.Second)
+	full := f.run(ctx, "collect", "queue-overflow", time.Second)
 	authorResult(t, full, ErrWorkerQueueFull)
 	cancels[17]()
 	authorResult(t, queued[17], context.Canceled)
 	f.queued(workerQueueLimit - 1)
 	replacementCtx, replacementCancel := context.WithCancel(ctx)
-	replacement := f.run(replacementCtx, "attempt", "replacement", 30*time.Second)
+	replacement := f.run(replacementCtx, "collect", "replacement", 30*time.Second)
 	f.queued(workerQueueLimit)
 	for _, cancel := range cancels {
 		cancel()
@@ -232,27 +227,25 @@ func TestWorkerAdmissionBoundedQueueCancellationAndDeadlineStartNoProcess(t *tes
 	authorResult(t, replacement, context.Canceled)
 	f.queued(0)
 	rows, err := f.s.Store.List(context.Background(), "closure", "")
-	if err != nil || len(rows) != workerLimit {
+	if err != nil || len(rows) != 1 {
 		t.Fatal("waiting/canceled authors produced execution closures", len(rows), err)
 	}
 	started, err := filepath.Glob(filepath.Join(f.root, "started-*"))
-	if err != nil || len(started) != workerLimit {
+	if err != nil || len(started) != 1 {
 		t.Fatal("queued/expired/canceled author reached actual process start", started, err)
 	}
-	for i, done := range active {
-		f.release(fmt.Sprintf("active-%d", i))
-		authorResult(t, done, nil)
-	}
+	f.release("active-compiler")
+	authorResult(t, held, nil)
 }
 
 func TestWorkerAdmissionCanceledGrantRacesDoNotLeakSlots(t *testing.T) {
 	var pool workerAdmission
 	for range 100 {
 		ctx, cancel := context.WithCancel(context.Background())
-		held := make([]func(), workerLimit)
+		held := make([]func(), compilationLimit)
 		for i := range held {
 			var err error
-			held[i], err = pool.acquire(context.Background(), false)
+			held[i], err = pool.acquire(context.Background(), true)
 			if err != nil {
 				t.Fatal(err)
 			}

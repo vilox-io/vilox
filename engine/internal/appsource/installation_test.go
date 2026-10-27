@@ -12,6 +12,26 @@ import (
 	"time"
 )
 
+func TestRetiredProducerClosureDoesNotFabricateOriginalCompletion(t *testing.T) {
+	cp := providers.AppInstallationCheckpoint{Outcome: "retired_before_effect", Proof: "closed-retirement-gate-and-ended-producer", ProducerClosed: true, MaterialClosed: true,
+		Evidence: map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "producer.closed": []byte("absent\n")}}
+	result, ok := installationResult(&cp)
+	if !ok || result.Outcome != "rejected_before_effect" || cp.Evidence["done"] != nil {
+		t.Fatal("independent source closure required a fabricated original done", result, ok)
+	}
+	for _, outcome := range []string{"settled_ok", "settled_error", "unknown"} {
+		other := cp
+		other.Outcome = outcome
+		if _, ok := installationResult(&other); ok {
+			t.Fatal("producer absence was accepted as an original command result", outcome)
+		}
+	}
+	cp.ProducerClosed = false
+	if _, ok := installationResult(&cp); ok {
+		t.Fatal("live producer was closed")
+	}
+}
+
 func TestInstallationCheckpointPreventsFalseBeforeEffectClosure(t *testing.T) {
 	m, spec, _ := sourceFixture(t, "installation-partial")
 	spec.Device.Platform = "harmony"
@@ -77,6 +97,23 @@ func TestInstallationCheckpointOwnTerminalResult(t *testing.T) {
 	}
 	if _, err = m.Close(context.Background(), b, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInstallationNoDispatchCheckpointPreservesPlatformReceipt(t *testing.T) {
+	m, spec, _ := sourceFixture(t, "installation-not-dispatched")
+	spec.Device.Platform = "harmony"
+	spec.Request.Action = "install"
+	b, err := m.Prepare(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Dispatch(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	s := awaitSource(t, m, b, func(s Snapshot) bool { return s.Closed && s.Journal.Result != nil })
+	if s.Journal.Result.Outcome != "settled_error" || s.Journal.Installation == nil || string(s.Journal.Installation.Evidence["phase0.not-dispatched"]) != "original platform no-dispatch receipt" {
+		t.Fatal("producer no-dispatch evidence was rejected or lost", s)
 	}
 }
 

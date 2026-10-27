@@ -136,17 +136,17 @@ func matches(i contracts.NativeInput, r contracts.Receipt) bool {
 func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "running"
 }
-func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, obsID string) (contracts.NativeInput, error) {
-	return a.input(ctx, workspace, hold, attempt, id, op, params, obsID, "", nil, false)
+func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID string) (contracts.NativeInput, error) {
+	return a.input(ctx, workspace, hold, attempt, id, op, params, sourceID, "", nil, false)
 }
 
-// RetireNetworkClient admits only the finalizer's preclaimed termination. It
-// retains the original hold and fence while closing that hold's App producer.
-func (a *Authority) RetireNetworkClient(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
+// RetireRunApp admits only the finalizer's preclaimed termination of the
+// frozen App after managed producers have closed. It keeps the original hold.
+func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
 	return a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
 }
 
-func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, obsID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
+func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
 	if a.poisoned.Load() || a.Store.DispatchError() != nil {
 		return contracts.NativeInput{}, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
@@ -155,7 +155,13 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return contracts.NativeInput{}, e
 	}
 	// A repeated ID is a query, including when the device or original hold is fenced.
-	b, e := json.Marshal(map[string]any{"operation": op, "params": params, "observationId": obsID})
+	identity := map[string]any{"operation": op, "params": params}
+	if webview.IsInput(op) {
+		identity["anchorId"] = sourceID
+	} else {
+		identity["observationId"] = sourceID
+	}
+	b, e := json.Marshal(identity)
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
@@ -208,7 +214,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	defer releaseNative()
 	var scope inputScope
 	if retiring {
-		scope, e = a.networkRetirementPolicy(ctx, workspace, attempt, id, op, obsID, params, h, preview)
+		scope, e = a.appRetirementPolicy(ctx, workspace, attempt, id, op, sourceID, params, h, preview)
 	} else {
 		scope, e = a.inputPolicy(ctx, workspace, attempt, h)
 	}
@@ -217,8 +223,8 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	policy := scope.workspace
 	app, _ := params["app"].(string)
-	if !inputUsesObservedApp(op) {
-		if app, e = authorizeInputAppScope(policy, preview.Platform, op, app, nil); e != nil {
+	if !inputUsesCapturedApp(op) {
+		if app, e = authorizeInputAppScope(policy, preview.Platform, op, app, ""); e != nil {
 			return contracts.NativeInput{}, e
 		}
 	}
@@ -308,12 +314,37 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return old, errors.New("KEY_CAPABILITY_UNAVAILABLE")
 	}
 	var obs contracts.Observation
+	var anchor webview.NativeAnchor
+	if webview.IsInput(op) {
+		if sourceID == "" {
+			m.Unlock()
+			return old, &Error{Code: "WEB_NATIVE_ANCHOR_REQUIRED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
+		}
+		revision, err := a.Store.GetInWorkspace(ctx, "web_native_anchor", sourceID, workspace, &anchor)
+		if err != nil {
+			m.Unlock()
+			return old, err
+		}
+		inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
+		if err == nil {
+			err = a.webAnchorCurrent(anchor, h, d, inputs, 5*time.Second)
+		}
+		if err == nil {
+			app, err = authorizeInputAppScope(policy, d.Platform, op, app, anchor.AppContext)
+		}
+		if err != nil {
+			m.Unlock()
+			return old, err
+		}
+		wireParams["app"], auditPayload["app"] = app, app
+		scope.guards = append(scope.guards, store.Doc{Kind: "web_native_anchor", ID: sourceID, Workspace: workspace, Expected: &revision, ReadOnly: true})
+	}
 	if RequiresObservation(op) {
-		if obsID == "" {
+		if sourceID == "" {
 			m.Unlock()
 			return old, &Error{Code: "OBSERVATION_REQUIRED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
-		if _, e = a.Store.GetInWorkspace(ctx, "observation", obsID, workspace, &obs); e != nil {
+		if _, e = a.Store.GetInWorkspace(ctx, "observation", sourceID, workspace, &obs); e != nil {
 			m.Unlock()
 			return old, e
 		}
@@ -333,7 +364,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			return old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
 
-		app, e = authorizeInputAppScope(policy, d.Platform, op, app, &obs)
+		app, e = authorizeInputAppScope(policy, d.Platform, op, app, obs.AppContext)
 		if e != nil {
 			m.Unlock()
 			return old, e
@@ -443,7 +474,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		if a.WebViews == nil {
 			e = errors.New("WEBVIEW_UNAVAILABLE")
 		} else {
-			receipt, e = a.WebViews.Execute(nativeCtx, d, command, obs)
+			receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
 		}
 	} else if cap.CertaintyMode == "native_rpc" {
 		reply, e = provider.Execute(nativeCtx, d, command)
@@ -546,8 +577,8 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	return i, nil
 }
 
-// Lifecycle inputs which do not address a captured screen have no observation.
-// Every screen-bound input shares the same identity and ownership admission.
+// Native screen inputs require a native Observation. DOM inputs instead bind
+// their own App-context anchor; both use the same ownership/input ledger.
 func RequiresObservation(operation string) bool { return contracts.InputRequiresObservation[operation] }
 
 func (a *Authority) uncertain(workspace string, i contracts.NativeInput, reason string) (contracts.NativeInput, error) {

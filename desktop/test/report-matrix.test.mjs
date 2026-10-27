@@ -56,9 +56,27 @@ test("explicit inapplicability needs no verdict and never crashes report renderi
   assert.doesNotMatch(html, /badge pass/);
 });
 test("applicable incomplete cell keeps its incomplete verdict", () => {
-  const html = render({ applicable: true, status: "not_run", verdict: { headline: "incomplete" } });
+  const html = render({ applicable: true, status: "not_run", verdict: { headline: "incomplete", exitCode: 3, reasons: [], flags: [] } });
   assert.doesNotMatch(html, /平台不适用/);
   assert.match(html, /badge incomplete/);
+});
+test("preparation failure is distinct from queued work and exposes attempt-only evidence", () => {
+  const verdict = { headline: "incomplete", exitCode: 3, reasons: ["prepare_failed"], flags: [] };
+  const failed = { ...attempt("prepare-failed", 0), lifecycle: "prepare_failed", verdict,
+    evidenceRefs: ["ev_original_prepare_cause", "ev_original_prepare_cause"] };
+  const html = render({ applicable: true, status: "finished", verdict }, { attempts: [failed] });
+  assert.match(html, /准备失败/);
+  assert.match(html, /准备阶段失败，本次用例步骤和断言未执行/);
+  assert.match(html, /aria-label="本次尝试证据"/);
+  assert.equal((html.match(/查看尝试证据/g) ?? []).length, 1);
+  assert.equal(verdict.headline, "incomplete");
+  assert.deepEqual(verdict.reasons, ["prepare_failed"]);
+  for (const [status, label] of [["queued", "排队"], ["running", "执行中"]]) {
+    const queued = render({ applicable: true, status });
+    assert.match(queued, new RegExp(`badge ${status}`));
+    assert.match(queued, new RegExp(label));
+    assert.doesNotMatch(queued, /准备失败/);
+  }
 });
 function input(inputId, operation, extra = {}) {
   return {

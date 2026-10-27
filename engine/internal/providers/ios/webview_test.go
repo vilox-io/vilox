@@ -16,16 +16,3 @@ func TestPhysicalWebInspectorProcessMustBelongToExactInstalledBundle(t *testing.
 		t.Fatal("ambiguous main process accepted")
 	}
 }
-func TestRSDInspectorServiceRequiresSelectedHardwareIdentity(t *testing.T) {
-	handshake := map[string]any{"MessageType": "Handshake", "Properties": map[string]any{"UniqueDeviceID": "selected-phone"}, "Services": map[string]any{"com.apple.webinspector.shim.remote": map[string]any{"Port": "12345"}}}
-	if port, err := inspectorServicePort(handshake, "selected-phone"); err != nil || port != 12345 {
-		t.Fatal(port, err)
-	}
-	if _, err := inspectorServicePort(handshake, "another-phone"); err == nil {
-		t.Fatal("RSD address substituted for hardware identity")
-	}
-	handshake["Services"] = map[string]any{}
-	if _, err := inspectorServicePort(handshake, "selected-phone"); err == nil {
-		t.Fatal("missing shim silently fell back to another service")
-	}
-}

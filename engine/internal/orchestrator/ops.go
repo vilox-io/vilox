@@ -6,7 +6,9 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/model"
+	"dev.vilox/engine/internal/providers"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
@@ -50,10 +52,14 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return nil, err
 	}
 	defer leave()
+	ctx, cancelOperation := o.attemptOperationContext(ctx, attemptID)
+	defer cancelOperation()
 	var a contracts.Attempt
 	if _, e := o.Store.Get(ctx, "attempt", attemptID, &a); e != nil {
 		return nil, e
 	}
+	ctx = executiontrace.Bind(ctx, attemptID, a.DeviceID)
+	defer executiontrace.Stage(ctx, "attempt."+operation)()
 	if a.SealedAt != "" {
 		return nil, errors.New("ATTEMPT_SEALED")
 	}
@@ -129,6 +135,8 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		delete(actual, "inputId")
 		boundObservationID := getString(actual, "observationId")
 		delete(actual, "observationId")
+		boundAnchorID := getString(actual, "anchorId")
+		delete(actual, "anchorId")
 		if id == "" {
 			return nil, errors.New("INPUT_ID_REQUIRED")
 		}
@@ -168,13 +176,17 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			}
 		}
 
-		obsID := ""
+		obsID := boundAnchorID
 		if authority.RequiresObservation(operation) {
 			var obs contracts.Observation
 			if boundObservationID != "" {
 				obs, e = o.boundObservation(ctx, workspace, a, boundObservationID)
 			} else {
-				obs, e = o.Authority.Observe(ctx, workspace, a.HoldID, contracts.ObserveCombined)
+				projection := contracts.ObserveCombined
+				if operation == "key" || operation == "background" {
+					projection = contracts.ObserveTree
+				}
+				obs, e = o.Authority.Observe(ctx, workspace, a.HoldID, projection, providers.CaptureOptions{Keyboard: true})
 			}
 			if e != nil {
 				return nil, e
@@ -344,7 +356,7 @@ func nonEmptyRefs(values ...string) []string {
 }
 
 func (o *Orchestrator) attemptObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection) (contracts.Observation, error) {
-	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID, projection)
+	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID, projection, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		return contracts.Observation{}, err
 	}
@@ -746,28 +758,28 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 	observationID := getString(p, "observationId")
 	var observation contracts.Observation
 	var observeErr error
-	if _, explicit := p["timeoutMs"]; explicit && observationID == "" {
-		request.TimeoutMs = durationParam(p, 10000).Milliseconds()
-		result, waitErr := o.Authority.WaitNative(ctx, w.WorkspaceID, a.HoldID, a.AttemptID, request)
+	var evidenceRefs []string
+	var matched bool
+	var conditionErr error
+	if observationID != "" {
+		observation, observeErr = o.boundObservation(ctx, w.WorkspaceID, a, observationID)
+		evidenceRefs = nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)
+	} else {
+		if _, explicit := p["timeoutMs"]; explicit {
+			request.TimeoutMs = durationParam(p, 10000).Milliseconds()
+		}
+		result, release, readErr := o.Authority.CheckNativeCondition(ctx, w.WorkspaceID, a.HoldID, a.AttemptID, request)
+		if release != nil {
+			defer release()
+		}
 		evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		evidenceErr := o.addAttemptEvidence(evidenceCtx, w.WorkspaceID, a.AttemptID, result.EvidenceRefs)
 		cancel()
 		if evidenceErr != nil {
 			return contracts.CheckResult{}, evidenceErr
 		}
-		if result.Observation != nil {
-			observation = *result.Observation
-		}
-		observeErr = waitErr
-		// A completed nonmatching capture can establish failure at the end of
-		// a wait. An interrupted/late capture has no assertion evidence.
-		if result.Status == "timed_out" && observation.ObsID != "" {
-			observeErr = nil
-		}
-	} else if observationID != "" {
-		observation, observeErr = o.boundObservation(ctx, w.WorkspaceID, a, observationID)
-	} else {
-		observation, observeErr = o.attemptObservation(ctx, w.WorkspaceID, a, contracts.ObserveCombined)
+		observation, evidenceRefs, observeErr = result.State, result.EvidenceRefs, readErr
+		matched, conditionErr = result.Matched, result.ConditionErr
 	}
 	if err := ctx.Err(); err != nil {
 		return contracts.CheckResult{}, err
@@ -780,7 +792,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 	if err != nil {
 		return contracts.CheckResult{}, err
 	}
-	matched, conditionErr := authority.NativeCondition(observation, request)
+	if observationID != "" {
+		matched, conditionErr = authority.NativeCondition(observation, request)
+	}
 	switch {
 	case conditionErr != nil:
 		status, message = "unverified", conditionErr.Error()
@@ -791,7 +805,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 	case matched:
 		status, message = "pass", ""
 	}
-	return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", status, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), message, executedCheckRequest{"check.ui", p})
+	return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", status, evidenceRefs, message, executedCheckRequest{"check.ui", p})
 }
 
 func (o *Orchestrator) checkNetwork(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {

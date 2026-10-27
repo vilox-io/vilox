@@ -80,7 +80,7 @@ test("输入按键和 Locator 读取", {
   // Preserve a focused editor's caret; a second tap may select a word on iOS.
   const focused = await input.isFocused();
   if (focused === undefined) throw new Error("FOCUS_STATE_UNAVAILABLE");
-  if (!await context.ui.keyboardVisible() || focused === false) await input.click();
+  if (focused === false) await input.click();
   await context.ui.key("Backspace");
   await expect(input, "text").toHaveText("Vilox");
   await expect(await input.inputValue(), "readback").toEqual("Vilox");

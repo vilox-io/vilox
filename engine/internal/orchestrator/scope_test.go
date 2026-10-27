@@ -23,8 +23,8 @@ type scopedObservationProvider struct {
 	inputs    atomic.Int32
 }
 
-func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d, projection)
+func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -46,8 +46,8 @@ func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Dev
 	return observation, err
 }
 
-func (p *scopedObservationProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
-	candidate, err := p.Provider.ObserveCandidate(ctx, d)
+func (p *scopedObservationProvider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
+	candidate, err := p.Provider.ObserveCandidate(ctx, d, options)
 	if err != nil {
 		return candidate, err
 	}
@@ -128,7 +128,7 @@ func TestFlatScopedOperationsCannotBecomeAbsenceOrPass(t *testing.T) {
 					t.Fatal(err)
 				}
 				check := value.(contracts.CheckResult)
-				if check.Status != "unverified" || check.Message != "UI_HIERARCHY_UNAVAILABLE" || len(check.EvidenceRefs) != 2 {
+				if check.Status != "unverified" || check.Message != "UI_HIERARCHY_UNAVAILABLE" || len(check.EvidenceRefs) != 1 {
 					t.Fatal("unknown ancestry became a UI verdict", check)
 				}
 				for _, ref := range check.EvidenceRefs {
@@ -160,7 +160,7 @@ func TestHierarchicalEmptyScopeRejectsOverlappingSiblingWhileGlobalFlatCheckRema
 				t.Fatal(err)
 			}
 			check := value.(contracts.CheckResult)
-			if check.Status != test.want || len(check.EvidenceRefs) != 2 || p.inputs.Load() != 0 {
+			if check.Status != test.want || len(check.EvidenceRefs) != 1 || p.inputs.Load() != 0 {
 				t.Fatal("scope/global identity changed", check, p.inputs.Load())
 			}
 		})

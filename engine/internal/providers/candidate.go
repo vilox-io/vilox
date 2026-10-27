@@ -11,7 +11,7 @@ import (
 
 // ValidateCandidate accepts readiness facts only. A candidate has no pixels,
 // retained input target, observation ID, or permission to dispatch an input.
-func ValidateCandidate(c contracts.NativeCandidate, d contracts.Device) error {
+func ValidateCandidate(c contracts.NativeCandidate, d contracts.Device, options CaptureOptions) error {
 	if c.SessionID == "" || c.SessionID != d.SessionID || c.AppContext == "" {
 		return errors.New("NATIVE_CANDIDATE_IDENTITY_MISMATCH")
 	}
@@ -25,7 +25,7 @@ func ValidateCandidate(c contracts.NativeCandidate, d contracts.Device) error {
 	if err != nil {
 		return err
 	}
-	return validateObservationTree(c.Tree, c.TreeStructure, width, height)
+	return validateNativeTree(c.Tree, c.TreeStructure, width, height, options.NeedsVisibility())
 }
 
 func validateViewport(view map[string]any) (int, int, error) {

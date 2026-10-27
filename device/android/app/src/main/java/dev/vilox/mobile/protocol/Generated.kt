@@ -27,6 +27,10 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `keyboardVisible`: Boolean? = null,
   val `sessionId`: String,
 )
+@Serializable data class NativeCandidateRequest(
+  val `sessionId`: String,
+  val `fields`: List<String>,
+)
 @Serializable data class NativeCaptureEvidence(
   val `method`: String,
   val `source`: NativeCaptureSource,
@@ -172,15 +176,4 @@ typealias TextMatch = JsonElement
   val `selected`: Boolean? = null,
   val `editable`: Boolean? = null,
   val `unavailableFields`: List<String>? = null,
-)
-@Serializable data class WebSelector(
-  val `steps`: List<WebSelectorStep>,
-)
-@Serializable data class WebSelectorStep(
-  val `kind`: String,
-  val `value`: String? = null,
-  val `name`: String? = null,
-  val `exact`: Boolean? = null,
-  val `includeHidden`: Boolean? = null,
-  val `index`: Long? = null,
 )

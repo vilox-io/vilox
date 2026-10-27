@@ -22,8 +22,8 @@ type appScopeProvider struct {
 	commands []contracts.NativeCommand
 }
 
-func (p *appScopeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d, projection)
+func (p *appScopeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection, options)
 	observation.AppContext = p.app
 	return observation, err
 }
@@ -62,7 +62,7 @@ func inputScopeFixture(t *testing.T, live, frozen []string, captured string, use
 	}
 	p := &appScopeProvider{Provider: base, app: captured}
 	a.providers[base.Platform()] = p
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestObservedInputRequiresBothLiveAndFrozenAppScopeBeforeAdmission(t *testin
 func TestLifecycleAppStaysPrimaryAndBackgroundCannotRetargetItsLaunchMetadata(t *testing.T) {
 	for _, operation := range []string{"launch", "terminate", "install", "reset", "background"} {
 		policy := contracts.Workspace{Apps: map[string]string{"android": inputScopePrimary}, AllowedApps: map[string][]string{"android": {inputScopeSecondary}}}
-		if _, err := authorizeInputAppScope(policy, "android", operation, inputScopeSecondary, nil); err == nil {
+		if _, err := authorizeInputAppScope(policy, "android", operation, inputScopeSecondary, ""); err == nil {
 			t.Fatal("secondary lifecycle target was implicitly selected", operation)
 		}
 	}
@@ -217,7 +217,7 @@ func TestCapturedAppScopeSelectionIsPlatformIndependent(t *testing.T) {
 		for _, operation := range []string{"tap", "type", "key", "swipe", "gesture", "drag", "pinch", "web.click", "web.fill", "web.scroll"} {
 			observation := contracts.Observation{AppContext: inputScopeSecondary, Projection: "combined"}
 			before := observation
-			app, err := authorizeInputAppScope(policy, platform, operation, inputScopePrimary, &observation)
+			app, err := authorizeInputAppScope(policy, platform, operation, inputScopePrimary, observation.AppContext)
 			if err != nil || app != inputScopeSecondary || !reflect.DeepEqual(observation, before) {
 				t.Fatal(platform, operation, app, err)
 			}

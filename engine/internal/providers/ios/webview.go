@@ -3,6 +3,7 @@ package ios
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"
 	"errors"
@@ -15,9 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	goios "github.com/danielpaulus/go-ios/ios"
-	ioshttp "github.com/danielpaulus/go-ios/ios/http"
 )
 
 type iosWebViewAdapter struct{ provider *Provider }
@@ -134,7 +132,9 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 	if err := a.foreground(ctx, d, app); err != nil {
 		return webview.Owner{}, err
 	}
+	appsRead := executiontrace.Stage(ctx, "webkit.owner.app_inventory")
 	raw, err := providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"devicectl", "device", "info", "apps", "--device", id, "--json-output", "/dev/stdout"}, Timeout: 5 * time.Second})
+	appsRead()
 	if err != nil {
 		return webview.Owner{}, err
 	}
@@ -149,7 +149,9 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 	if contracts.DecodeJSON(raw, &apps) != nil || apps.Info.Outcome != "success" || apps.Result.Apps == nil {
 		return webview.Owner{}, errors.New("IOS_WEBVIEW_APP_INVENTORY_UNCONFIRMED")
 	}
+	processesRead := executiontrace.Stage(ctx, "webkit.owner.process_inventory")
 	raw, err = providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"devicectl", "device", "info", "processes", "--device", id, "--json-output", "/dev/stdout"}, Timeout: 5 * time.Second})
+	processesRead()
 	if err != nil {
 		return webview.Owner{}, err
 	}
@@ -174,95 +176,14 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 	return owner, nil
 }
 
-func inspectorServicePort(handshake map[string]any, udid string) (int, error) {
-	properties, ok := handshake["Properties"].(map[string]any)
-	if !ok || properties["UniqueDeviceID"] != udid || handshake["MessageType"] != "Handshake" {
-		return 0, errors.New("IOS_WEBINSPECTOR_RSD_HARDWARE_DIFFERS")
-	}
-	services, ok := handshake["Services"].(map[string]any)
-	if !ok {
-		return 0, errors.New("IOS_WEBINSPECTOR_RSD_SERVICES_UNCONFIRMED")
-	}
-	service, ok := services["com.apple.webinspector.shim.remote"].(map[string]any)
-	if !ok {
-		return 0, errors.New("IOS_WEBINSPECTOR_RSD_SERVICE_UNAVAILABLE")
-	}
-	raw, ok := service["Port"].(string)
-	if !ok {
-		return 0, errors.New("IOS_WEBINSPECTOR_RSD_PORT_INVALID")
-	}
-	port, err := strconv.Atoi(raw)
-	if err != nil || port < 1 || port > 65535 {
-		return 0, errors.New("IOS_WEBINSPECTOR_RSD_PORT_INVALID")
-	}
-	return port, nil
-}
-
-// Existing CoreDevice tunnel and service availability are prerequisites. This
-// function never pairs a device, mounts an image, or starts a tunnel service.
+// Physical WebInspector uses the already paired Apple device service. CoreDevice
+// execution tunnels do not guarantee an RSD listener at a fixed TCP port.
 func (a *iosWebViewAdapter) physicalConnection(ctx context.Context, d contracts.Device) (io.ReadWriteCloser, error) {
 	id, simulator, err := iosTarget(d)
 	if err != nil || simulator {
 		return nil, errors.New("IOS_PHYSICAL_WEBVIEW_TARGET_REQUIRED")
 	}
-	endpoint, err := providers.IOSControlEndpoint(ctx, a.provider.Tool, id)
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := url.Parse(endpoint)
-	if err != nil {
-		return nil, err
-	}
-	address := parsed.Hostname()
-	deadline := time.Now().Add(8 * time.Second)
-	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
-		deadline = value
-	}
-	dialer := net.Dialer{Deadline: deadline}
-	rsd, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address, "58783"))
-	if err != nil {
-		return nil, errors.New("IOS_WEBINSPECTOR_RSD_UNAVAILABLE")
-	}
-	_ = rsd.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = rsd.Close() })
-	defer stop()
-	defer rsd.Close()
-	tcp, ok := rsd.(*net.TCPConn)
-	if !ok {
-		return nil, errors.New("IOS_WEBINSPECTOR_RSD_TRANSPORT_INVALID")
-	}
-	httpConnection, err := ioshttp.NewHttpConnection(tcp)
-	if err != nil {
-		return nil, errors.New("IOS_WEBINSPECTOR_RSD_HANDSHAKE_FAILED")
-	}
-	xpc, err := goios.CreateXpcConnection(httpConnection)
-	if err != nil {
-		return nil, errors.New("IOS_WEBINSPECTOR_RSD_HANDSHAKE_FAILED")
-	}
-	handshake, err := xpc.ReceiveOnClientServerStream()
-	if err != nil {
-		return nil, errors.New("IOS_WEBINSPECTOR_RSD_HANDSHAKE_FAILED")
-	}
-	port, err := inspectorServicePort(handshake, id)
-	if err != nil {
-		return nil, err
-	}
-	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
-	if err != nil {
-		return nil, errors.New("IOS_WEBINSPECTOR_SHIM_UNAVAILABLE")
-	}
-	_ = connection.SetDeadline(deadline)
-	if err := goios.RsdCheckin(connection); err != nil {
-		connection.Close()
-		return nil, errors.New("IOS_WEBINSPECTOR_SHIM_CHECKIN_FAILED")
-	}
-	_ = connection.SetDeadline(time.Time{})
-	current, err := providers.IOSControlEndpoint(ctx, a.provider.Tool, id)
-	if err != nil || current != endpoint {
-		connection.Close()
-		return nil, errors.New("IOS_WEBINSPECTOR_COREDEVICE_ROUTE_CHANGED")
-	}
-	return connection, nil
+	return openPairedInspector(ctx, id)
 }
 
 func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options, resources webview.Resources) (webview.Browser, error) {
@@ -273,12 +194,26 @@ func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app st
 	if err != nil {
 		return nil, err
 	}
+	// Bind the installed executable/PID once per inspector lifetime. The wire
+	// independently tracks the exact PID, bundle and connection generation;
+	// a restarted App invalidates this browser and an explicit fresh bind opens
+	// another. Re-enumerating every installed App/process between DOM capture
+	// and input can expire an otherwise current capture on a physical device.
+	var pinned webview.WebKitOwner
+	if simulator {
+		pinned, err = a.simulatorOwner(ctx, d, app)
+	} else {
+		pinned.Native, err = a.physicalOwner(ctx, d, app)
+		pinned.ApplicationIdentifier = app
+	}
+	if err != nil {
+		return nil, err
+	}
 	verify := func(callCtx context.Context) (webview.WebKitOwner, error) {
-		if simulator {
-			return a.simulatorOwner(callCtx, d, app)
+		if err := a.foreground(callCtx, d, app); err != nil {
+			return webview.WebKitOwner{}, err
 		}
-		owner, err := a.physicalOwner(callCtx, d, app)
-		return webview.WebKitOwner{Native: owner, ApplicationIdentifier: app}, err
+		return pinned, nil
 	}
 	dial := func(callCtx context.Context) (io.ReadWriteCloser, error) {
 		if !simulator {

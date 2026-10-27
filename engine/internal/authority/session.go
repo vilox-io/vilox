@@ -154,7 +154,7 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 
 func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
 	if input.CertaintyMode == "verified_tool_receipt" {
-		return !pending(input) && input.Settlement != "interrupted" || a.lifecycleReleaseResolved(ctx, input)
+		return !pending(input) && input.Settlement != "interrupted" || a.lifecycleReleaseResolved(ctx, input) || a.webReleaseResolved(ctx, input)
 	}
 	if input.Settlement != "interrupted" {
 		return !pending(input)
@@ -250,7 +250,8 @@ func (a *Authority) restartExecutor(ctx context.Context, workspace string, expec
 	if _, err := a.Store.GetInWorkspace(ctx, "preparation", expected.PreparationID, workspace, &record); err != nil {
 		return expected, err
 	}
-	if _, err := a.closePreparation(ctx, workspace, record.PreparationID, expected.HoldID, map[string]bool{}, nil); err != nil {
+	owner := preparationClosure{holdID: expected.HoldID, retainBinding: true}
+	if _, err := a.closePreparation(ctx, workspace, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
 		return expected, err
 	}
 	if err := a.closeLiveCalls(ctx, expected.DeviceID); err != nil {

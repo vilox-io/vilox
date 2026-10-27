@@ -4,6 +4,7 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| 当前执行链计时、三端同模拟器 A/B、最新源码深读与尚未完成项 | [方案对照](updates/2026-10-25-execution-pipeline-comparison.md) · [固定来源](updates/2026-10-25-execution-pipeline-comparison.sources.json) |
 | 再次复核等待/输入完整调用链与跨App通用性；明确待整改的生命周期缺口 | [深度复核](updates/2026-10-25-device-waiting-review.md) · [固定来源与选读范围](updates/2026-10-25-device-waiting-review.sources.json) |
 | 设备底座性能：三端实测、iOS采集拆分、7仓最新源码选读与整体优化（待实施） | [整体优化方案](../DEVICE-EXECUTION-PERFORMANCE.md) · [专项研究](updates/2026-10-25-device-execution-performance.md) · [固定来源](updates/2026-10-25-device-execution-performance.sources.json) |
 | OCR/视觉最终分工、按需路由、后端候选、性能与实际缺口；最新设计未等同新后端已实现 | [界面感知设计](../SCREEN-PERCEPTION-DESIGN.md) · [本轮来源](updates/2026-10-25-perception-routing.md) |
@@ -38,3 +39,5 @@
 后续记录放在 `updates/YYYY-MM-DD-主题.md`，并更新总表的最后检查版本和状态。旧回执不覆盖，新提交不自动照搬。跨平台、网络、客户端、智能测试和用例维护分别按实际问题比较；有更合适的项目可以继续补入。10月23日的三端连接研究检查134个公开项目的远端HEAD，选读其中30个项目；10月24日本次智能测试专项另核11仓，取回41份文件。各轮数字不相加充当全仓审查或设备验收，具体范围以专项来源记录为准。
 
 这里只建立可持续维护的登记和文档入口；没有创建定时任务，也没有自动拉取执行上游代码。
+
+- [2026-10-26 原生失败链复核](updates/2026-10-26-native-failure-root-causes.md)：iPhone 后台、WebInspector、IPv6 代理与未派发关闭请求的收尾。

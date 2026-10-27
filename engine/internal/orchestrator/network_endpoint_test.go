@@ -121,14 +121,14 @@ func TestManagedNetworkFinalizerTerminatesOnceAndReclaimsEndpoints(t *testing.T)
 	if err := o.retireDeviceExecution(context.Background(), "w", h); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.retireNetworkClients(context.Background(), r, h.DeviceID, h); err != nil {
+	if err := o.retireRunApp(context.Background(), r, h.DeviceID, h); err != nil {
 		t.Fatal(err)
 	}
 	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
 	if err != nil || len(inputs) != 1 || inputs[0].Operation != "terminate" || inputs[0].Settlement != "settled_ok" {
 		t.Fatal(inputs, err)
 	}
-	if err := o.retireNetworkClients(context.Background(), r, h.DeviceID, h); err != nil {
+	if err := o.retireRunApp(context.Background(), r, h.DeviceID, h); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := o.Authority.Inputs(context.Background(), r.RunID)
@@ -145,14 +145,14 @@ func TestManagedNetworkFinalizerTerminatesOnceAndReclaimsEndpoints(t *testing.T)
 
 func TestManagedNetworkUnexposedAndUIOnlyDoNotTerminateApp(t *testing.T) {
 	o, r, h, _, _ := managedNetworkFixture(t, nil)
-	if err := o.retireNetworkClients(context.Background(), r, h.DeviceID, h); err != nil {
+	if err := o.retireRunApp(context.Background(), r, h.DeviceID, h); err != nil {
 		t.Fatal(err)
 	}
 	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
 	if err != nil || len(inputs) != 0 {
 		t.Fatal("unexposed endpoint terminated App", inputs, err)
 	}
-	if err := o.retireNetworkClients(context.Background(), contracts.Run{RunID: "ui-only", WorkspaceID: "w"}, h.DeviceID, h); err != nil {
+	if err := o.retireRunApp(context.Background(), contracts.Run{RunID: "ui-only", WorkspaceID: "w"}, h.DeviceID, h); err != nil {
 		t.Fatal(err)
 	}
 	inputs, _ = o.Authority.Inputs(context.Background(), r.RunID)
@@ -183,7 +183,7 @@ func TestManagedNetworkCancelledFinalizerTerminatesFrozenApp(t *testing.T) {
 			if err := o.retireDeviceExecution(ctx, "w", h); err != nil {
 				t.Fatal(err)
 			}
-			if err := o.retireNetworkClients(ctx, r, h.DeviceID, h); err != nil {
+			if err := o.retireRunApp(ctx, r, h.DeviceID, h); err != nil {
 				t.Fatal(err)
 			}
 			inputs, err := o.Authority.Inputs(ctx, r.RunID)
@@ -213,7 +213,7 @@ func TestManagedNetworkCancellationStillStopsUnknownInput(t *testing.T) {
 	if err != nil || !device.Fenced || device.SessionID != h.SessionID {
 		t.Fatal("unknown input bypassed native stop", device, err)
 	}
-	if err := o.retireNetworkClients(ctx, r, h.DeviceID, h); err == nil {
+	if err := o.retireRunApp(ctx, r, h.DeviceID, h); err == nil {
 		t.Fatal("cross-epoch termination or reservation reclamation admitted")
 	}
 	inputs, err := o.Authority.Inputs(ctx, r.RunID)
@@ -264,6 +264,10 @@ func TestManagedNetworkReconciliationRetiresOriginalFencedClientAndRestoresSessi
 		t.Fatal(err)
 	}
 	if _, err := o.ResetDeviceExecution(ctx, "w", d, h); err != nil {
+		rows, _ := o.Store.List(ctx, "closure", "w")
+		for _, row := range rows {
+			t.Log(string(row))
+		}
 		t.Fatal(err)
 	}
 	completionReleased(t, o, h, nil)
@@ -364,7 +368,7 @@ func TestManagedNetworkHeldTerminationNeverReclaimsOrRetriesUnknownInput(t *test
 	}
 	o.Authority.SetSettleTimeoutForTest(50 * time.Millisecond)
 	done := make(chan error, 1)
-	go func() { done <- o.retireNetworkClients(context.Background(), r, h.DeviceID, h) }()
+	go func() { done <- o.retireRunApp(context.Background(), r, h.DeviceID, h) }()
 	select {
 	case <-p.entered:
 	case <-time.After(3 * time.Second):
@@ -391,7 +395,7 @@ func TestManagedNetworkHeldTerminationNeverReclaimsOrRetriesUnknownInput(t *test
 	case <-time.After(3 * time.Second):
 		t.Fatal("unknown input did not return fenced")
 	}
-	if err := o.retireNetworkClients(context.Background(), r, h.DeviceID, h); err == nil {
+	if err := o.retireRunApp(context.Background(), r, h.DeviceID, h); err == nil {
 		t.Fatal("unknown termination retried or reclaimed")
 	}
 	if p.calls.Load() != 1 {

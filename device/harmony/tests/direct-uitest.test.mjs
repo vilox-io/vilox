@@ -22,6 +22,7 @@ const built = await build({
     builder.onLoad({ filter: /.*/, namespace: 'sdk' }, args => ({ loader: 'js', contents:
       args.path === '@kit.TestKit' ? 'export const Driver={create:()=>fixture.driver()}, UiDriver={create:()=>fixture.ax()}, BY={id:id=>fixture.by(id)}, PointerMatrix={create:(...args)=>fixture.matrix(...args)};' :
       args.path === '@ohos.file.fs' ? 'export default fixture.fs;' :
+      args.path === '@ohos.systemDateTime' ? 'export default {TimeType:{STARTUP:0},getUptime:()=>performance.now()};' :
       args.path === '@ohos.util' ? 'export default {TextDecoder:{create:()=>({decodeWithStream:bytes=>new TextDecoder("utf-8",{fatal:true}).decode(bytes)})}};' :
       'export default {};'
     }));

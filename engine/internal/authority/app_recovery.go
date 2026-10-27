@@ -852,13 +852,15 @@ func (a *Authority) harmonyInstallationRetirementHistory(ctx context.Context, op
 		if readErr != nil || !snapshot.Closed || snapshot.Alive || !appInstallationCommandsClosed(snapshot) {
 			return history, "unresolved", "APP_INSTALLATION_RETIREMENT_PRODUCER_UNCONFIRMED", nil
 		}
-		cp := snapshot.Journal.Installation
-		if cp == nil || cp.SourceID != expected.SourceID || cp.OperationID != expected.OperationID || cp.RequestHash != expected.RequestHash || cp.Deadline != expected.Deadline || !bytes.Equal(cp.Binding, expected.Binding) || !cp.ProducerClosed || cp.Proof == "" || len(cp.Evidence["job"]) == 0 || len(cp.Evidence["ready"]) == 0 || len(cp.Evidence["done"]) == 0 {
-			return history, "unresolved", "APP_INSTALLATION_RETIREMENT_TERMINAL_UNCONFIRMED", nil
+		// A stopped retirement attempt which issued no mutating command cannot
+		// obstruct a fresh, explicitly admitted retirement. The original remote
+		// installation remains pinned and must still supply its own closure.
+		if len(snapshot.Journal.Commands) == 0 && snapshot.Journal.Result != nil && snapshot.Journal.Result.Outcome == "unknown" {
+			history = append(history, action.Plan.PlanID+":"+action.Source.Binding.Spec.SourceID+":no-retirement-command")
+			continue
 		}
-		switch cp.Outcome {
-		case "settled_ok", "settled_error", "retired_before_effect":
-		default:
+		cp := snapshot.Journal.Installation
+		if cp == nil || cp.SourceID != expected.SourceID || cp.OperationID != expected.OperationID || cp.RequestHash != expected.RequestHash || cp.Deadline != expected.Deadline || !bytes.Equal(cp.Binding, expected.Binding) || !cp.HasTerminalEvidence() {
 			return history, "unresolved", "APP_INSTALLATION_RETIREMENT_TERMINAL_UNCONFIRMED", nil
 		}
 		if cp.MaterialClosed && snapshot.Journal.Result != nil && snapshot.Journal.Result.Outcome == "settled_ok" {

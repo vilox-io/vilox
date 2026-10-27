@@ -33,6 +33,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
     }
     private val appCommand = AppCommand(ui, commandScript, userId)
+    @Suppress("DEPRECATION")
+    private val appFocus = AppFocus(ui, userId,
+        (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.displayId,
+        Build.VERSION.SDK_INT)
+
     init {
         require(allowed.isNotEmpty()) { "explicit native App scope required" }
         require(userId >= 0) { "explicit Android user required" }
@@ -43,12 +48,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     fun appContext(expectedSessionId: String, current: () -> Unit = {}): JSONObject {
         current()
         require(expectedSessionId == session.id) { "execution session changed" }
-        val root = ui.rootInActiveWindow ?: error("active App unavailable")
-        val app = try {
-            check(root.refresh()) { "active App unavailable" }
-            root.packageName?.toString() ?: error("active App unavailable")
-        } finally { root.recycle() }
-        check(app in allowed) { "App context changed" }
+        val app = appFocus.current(current)?.takeIf { it in allowed } ?: "unknown"
         current()
         return JSONObject().put("deviceId", session.deviceId).put("sessionId", session.id).put("appContext", app)
     }
@@ -162,7 +162,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             // AccessibilityNodeInfo remains bound to the original native node;
                             // keyboard-driven layout changes never become a fresh selector lookup.
                             target.refresh() && target.isEditable && target.isEnabled &&
-                                target.isVisibleToUser && ui.withActiveAccessibilityRoot { it?.packageName?.toString() == params.getString("app") } &&
+                                target.isVisibleToUser && appFocus.current { session.checkCurrent(admitted) } == params.getString("app") &&
                                 (target.isPassword || TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == original)
                         } && sequence.perform {
                             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -208,7 +208,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             }
                             var stream:java.io.InputStream?=null
                             val args=appCommand.launchArguments(intent!!)
-                            val submitted=sequence.verify { ui.withActiveAccessibilityRoot { it?.packageName?.toString() == background } } && sequence.perform {
+                            val submitted=sequence.verify { appFocus.current { session.checkCurrent(admitted) } == background } && sequence.perform {
                                 stream=appCommand.start(command.getString("sequence"),"resume",args)
                                 true
                             }
@@ -281,7 +281,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val deadline = SystemClock.uptimeMillis() + 3000
         do {
             session.checkCurrent(task)
-            val app = ui.withActiveAccessibilityRoot { it?.packageName?.toString() }
+            val app = appFocus.current { session.checkCurrent(task) }
             if (app != null && accepts(app)) return app
             val remaining = deadline - SystemClock.uptimeMillis()
             if (remaining <= 0) return null

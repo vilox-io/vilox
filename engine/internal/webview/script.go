@@ -15,13 +15,13 @@ func fixedFunction(parameters, body string) string {
 }
 
 var resolveRootFunction = fixedFunction("config", `if(!this.defaultView || this.defaultView.document!==this || this.URL!==config.url)throw Error("DOCUMENT_CHANGED");return rootPath(this,config.rootPath);`)
-var inspectFunction = fixedFunction("root,config", `live(this,root,config);const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value}),rendererNow:performance.now(),timeOrigin:performance.timeOrigin},nodes};`)
+var inspectFunction = fixedFunction("root,config", `live(this,root,config);const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
 var actionFunction = fixedFunction("root,capture,config", `
 let effected=false;
 try{
  live(this,root,config);
- if(!capture || !capture.snapshot || performance.timeOrigin!==capture.snapshot.timeOrigin || performance.now()-capture.snapshot.rendererNow>5000 || performance.now()<capture.snapshot.rendererNow)throw Error("CAPTURE_EXPIRED");
+ if(!capture || !capture.snapshot)throw Error("CAPTURE_UNAVAILABLE");
  const matches=query(root,config.selector);
  if(!capture.snapshot.complete || capture.nodes.length!==1 || matches.length!==1 || matches[0]!==capture.nodes[0])throw Error("TARGET_CHANGED_OR_AMBIGUOUS");
  const element=matches[0],before=state(element),expected=capture.snapshot.elements[0];

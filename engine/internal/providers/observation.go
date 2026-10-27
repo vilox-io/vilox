@@ -96,6 +96,10 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 }
 
 func validateObservationTree(tree []contracts.UINode, structure string, width, height int) error {
+	return validateNativeTree(tree, structure, width, height, true)
+}
+
+func validateNativeTree(tree []contracts.UINode, structure string, width, height int, requireVisibility bool) error {
 	seen, count := map[string]bool{}, 0
 	var walk func([]contracts.UINode, int) error
 	walk = func(nodes []contracts.UINode, depth int) error {
@@ -111,7 +115,7 @@ func validateObservationTree(tree []contracts.UINode, structure string, width, h
 				return errors.New("NATIVE_NODE_IDENTITY_INVALID")
 			}
 			seen[n.NodeID] = true
-			if n.Visible == nil {
+			if requireVisibility && n.Visible == nil {
 				return errors.New("NATIVE_NODE_VISIBILITY_UNCONFIRMED")
 			}
 			b := n.Bounds

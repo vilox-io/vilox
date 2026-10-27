@@ -4554,13 +4554,13 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "nativeObservationId": {
+        "sessionId": {
+          "type": "string"
+        },
+        "nativeAnchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
-        },
-        "sessionId": {
-          "type": "string"
         }
       },
       "required": [
@@ -4572,7 +4572,7 @@
         "documentId",
         "rootPath",
         "epoch",
-        "nativeObservationId"
+        "nativeAnchorId"
       ],
       "additionalProperties": false
     },
@@ -4821,7 +4821,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -4832,7 +4832,7 @@
         "captureId",
         "selector",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -4885,7 +4885,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -4897,7 +4897,7 @@
         "selector",
         "text",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -6973,7 +6973,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -6984,7 +6984,7 @@
         "captureId",
         "selector",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -10061,6 +10061,11 @@
         },
         "modelRequired": {
           "type": "boolean"
+        },
+        "nativeAnchorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
@@ -14317,5 +14322,121 @@
     "selectorTextBytes": 16384,
     "selectorEvaluationNodes": 1000000,
     "selectorEvaluationTextBytes": 67108864
+  },
+  "x-input-operations": {
+    "web.click": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "maxLength": 300,
+          "minLength": 1
+        },
+        "contextId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "captureId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/WebSelector"
+        },
+        "inputId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "app",
+        "contextId",
+        "captureId",
+        "selector"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false
+    },
+    "web.fill": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "maxLength": 300,
+          "minLength": 1
+        },
+        "contextId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "captureId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/WebSelector"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 16384,
+          "x-preserve-presence": true
+        },
+        "inputId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "app",
+        "contextId",
+        "captureId",
+        "selector",
+        "text"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false
+    },
+    "web.scroll": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "maxLength": 300,
+          "minLength": 1
+        },
+        "contextId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "captureId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/WebSelector"
+        },
+        "inputId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "app",
+        "contextId",
+        "captureId",
+        "selector"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false
+    }
   }
 }

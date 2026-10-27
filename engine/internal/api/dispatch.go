@@ -7,9 +7,12 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 )
 
 func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	ctx = executiontrace.Request(ctx, r.RequestID)
+	defer executiontrace.Stage(ctx, "api."+r.Method)()
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
 	case "plugin":

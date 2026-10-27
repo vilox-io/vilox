@@ -275,7 +275,7 @@ func TestKeyboardCandidateUsesItsOwnCompleteWindowBracket(t *testing.T) {
 					cancel()
 				}
 			}
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).ObserveCandidate(ctx, d)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).ObserveCandidate(ctx, d, providers.CaptureOptions{Keyboard: true})
 			switch scenario {
 			case "changed inventory", "changed focus":
 				if providers.NativeReadFailureCode(err) != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
@@ -344,6 +344,49 @@ func keyboardCommands(t *testing.T, log string) string {
 	return string(commands)
 }
 
+func TestSemanticTreeAndValueReadsDoNotCollectKeyboardInventories(t *testing.T) {
+	for _, mode := range []string{"tree", "candidate"} {
+		t.Run(mode, func(t *testing.T) {
+			d := keyboardDevice()
+			// Metadata is deliberately unreadable. It is not a prerequisite for
+			// native layout facts, nor may an unproven producer bit survive.
+			f := keyboardReadTool(t, "unavailable keyboard inventory")
+			observation := nativeKeyboardCapture(d)
+			observation.Projection = contracts.ObserveTree
+			observation.Screenshot = nil
+			observation.Capture, _ = json.Marshal(contracts.NativeCaptureEvidence{Method: "tree-only-v1", Source: contracts.NativeCaptureSource{SessionID: d.SessionID}})
+			p := New(f.tool, nativeKeyboardRegistry(t, d, observation, f.log, nil))
+			var keyboard *bool
+			var err error
+			if mode == "tree" {
+				var got providers.RawObservation
+				got, err = p.Observe(context.Background(), d, contracts.ObserveTree, providers.CaptureOptions{})
+				keyboard = got.KeyboardVisible
+				if got.CaptureSeq != "1" || got.SessionID != d.SessionID || got.Projection != contracts.ObserveTree {
+					t.Fatal("native tree binding changed", got, err)
+				}
+			} else {
+				var got contracts.NativeCandidate
+				got, err = p.ObserveCandidate(context.Background(), d, providers.CaptureOptions{})
+				keyboard = got.KeyboardVisible
+				if got.CaptureSeq != "1" || got.SessionID != d.SessionID || !got.TreeComplete {
+					t.Fatal("native value binding changed", got, err)
+				}
+			}
+			if err != nil || keyboard != nil {
+				t.Fatal("unrequested keyboard metadata changed semantic read", keyboard, err)
+			}
+			expected := "/v2/observe\n"
+			if mode == "candidate" {
+				expected = "/v2/candidate\n"
+			}
+			if got := keyboardCommands(t, f.log); got != expected {
+				t.Fatal("semantic read opened an auxiliary tool or retried native I/O", got)
+			}
+		})
+	}
+}
+
 func TestKeyboardObservePinsExactHardwareSessionAndCarrier(t *testing.T) {
 	for name, fixture := range map[string]struct {
 		dump string
@@ -352,7 +395,7 @@ func TestKeyboardObservePinsExactHardwareSessionAndCarrier(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := keyboardDevice()
 			f := keyboardReadTool(t, fixture.dump)
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			requireKeyboardCapture(t, got, err)
 			if got.KeyboardVisible == nil || *got.KeyboardVisible != fixture.want {
 				t.Fatal("complete bracket lost actual state", got.KeyboardVisible)
@@ -403,7 +446,7 @@ func TestKeyboardObserveSeparatesChangedSourceFromUnavailableIdentity(t *testing
 						change()
 					}
 				}
-				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 				if invalid == "hardware" || invalid == "boot" {
 					if !errors.Is(err, errKeyboardSourceChanged) {
 						t.Fatal("confirmed change became optional metadata failure", err)
@@ -430,7 +473,7 @@ func TestKeyboardObserveSeparatesChangedSourceFromUnavailableIdentity(t *testing
 				d.DebugTarget = ""
 			}
 			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			requireKeyboardCapture(t, got, err)
 			if got.KeyboardVisible != nil {
 				t.Fatal("missing device identity accepted")
@@ -458,7 +501,7 @@ func TestKeyboardObserveRequiresBothNativeIdentityProofs(t *testing.T) {
 						change(value)
 					}
 				}
-				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 				if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil {
 					t.Fatal("mismatching native identity became optional metadata", err)
 				}
@@ -501,7 +544,7 @@ func TestKeyboardObserveWithoutKernelBootRequiresHardwareAndNativeBookends(t *te
 					value.(*contracts.NativeHello).Session.SessionID = "other"
 				}
 			}
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			commands := keyboardCommands(t, f.log)
 			if strings.Contains(commands, "'cat'") || d.BootIdentity != "" {
 				t.Fatal("optional metadata queried or fabricated a boot identity")
@@ -531,7 +574,7 @@ func TestKeyboardMetadataDoesNotInvalidateNativeCaptureWhenUnavailable(t *testin
 		t.Run(strings.Split(dump, "\n")[0], func(t *testing.T) {
 			d := keyboardDevice()
 			f := keyboardReadTool(t, dump)
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			requireKeyboardCapture(t, got, err)
 			if got.KeyboardVisible != nil {
 				t.Fatal("unavailable metadata became false")
@@ -540,28 +583,75 @@ func TestKeyboardMetadataDoesNotInvalidateNativeCaptureWhenUnavailable(t *testin
 	}
 }
 
-func TestKeyboardProbeBudgetDoesNotShortenNativeCapture(t *testing.T) {
+func TestKeyboardReadCancellationDrainsAtEachIdentityBoundary(t *testing.T) {
 	for name, boundary := range map[string]int{"before": 1, "after": 2} {
 		t.Run(name, func(t *testing.T) {
 			d := keyboardDevice()
 			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			entered := make(chan struct{})
 			mutate := func(r *http.Request, count int, _ any) {
 				if r.URL.Path == "/v2/hello" && count == boundary {
+					close(entered)
 					<-r.Context().Done()
 				}
 			}
-			start := time.Now()
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
-			requireKeyboardCapture(t, got, err)
-			if got.KeyboardVisible != nil || time.Since(start) > keyboardMetadataProbeBudget+2*time.Second {
-				t.Fatal("optional probe was unbounded or became a known keyboard state")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate))
+			type result struct {
+				observation providers.RawObservation
+				err         error
+			}
+			returned := make(chan result, 1)
+			go func() {
+				got, err := provider.Observe(ctx, d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+				returned <- result{got, err}
+			}()
+			// Cancel only after the requested native boundary is actually
+			// blocked. Subprocess startup time must not select the test phase.
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("read did not reach its controlled identity boundary")
+			}
+			cancel()
+			select {
+			case got := <-returned:
+				if !errors.Is(got.err, context.Canceled) || got.observation.KeyboardVisible != nil {
+					t.Fatal("cancelled read published a keyboard fact or lost cancellation", got.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancelled native read did not drain")
 			}
 			commands := keyboardCommands(t, f.log)
-			wantHello := 2 // a timed-out first probe does not suppress final identity verification
-			if strings.Count(commands, "/v2/hello") != wantHello || strings.Count(commands, "/v2/observe") != 1 || strings.Count(commands, "'hidumper'") != boundary {
-				t.Fatal("timed-out metadata was retried or suppressed native capture")
+			if strings.Count(commands, "/v2/hello") != boundary || strings.Count(commands, "/v2/observe") != boundary-1 || strings.Count(commands, "'hidumper'") != 2*(boundary-1) {
+				t.Fatal("cancelled read continued querying or retried its metadata", commands)
 			}
 		})
+	}
+}
+
+func TestKeyboardWindowReadSharesTheNativeReadDeadline(t *testing.T) {
+	d := keyboardDevice()
+	f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+	body, err := os.ReadFile(f.tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each real tool reply takes longer than the removed independent 3s cap,
+	// but both bookends and the native capture fit the original 10s read limit.
+	body = []byte(strings.ReplaceAll(string(body), "cat "+word(f.inventory), "sleep 3.1; cat "+word(f.inventory)))
+	if err := os.WriteFile(f.tool, body, 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+	requireKeyboardCapture(t, got, err)
+	if got.KeyboardVisible == nil || !*got.KeyboardVisible {
+		t.Fatal("complete in-budget window evidence became unknown", got.KeyboardVisible)
+	}
+	commands := keyboardCommands(t, f.log)
+	if strings.Count(commands, "'hidumper'") != 2 || strings.Count(commands, "/v2/observe") != 1 {
+		t.Fatal("read retried instead of completing its one capture", commands)
 	}
 }
 
@@ -584,7 +674,7 @@ func TestKeyboardObserveCannotAttachMetadataToChangedNativeCapture(t *testing.T)
 					capture.Capture, _ = json.Marshal(evidence)
 				}
 			}
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil || strings.Count(keyboardCommands(t, f.log), "'hidumper'") != 1 {
 				t.Fatal("changed native identity accepted keyboard metadata")
 			}
@@ -613,7 +703,7 @@ func TestKeyboardObserveRequiresIdenticalCompleteWindowBookends(t *testing.T) {
 					}
 				}
 			}
-			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			changed := name == "keyboard disappeared" || strings.HasPrefix(name, "same boolean")
 			if changed {
 				if providers.NativeReadFailureCode(err) != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
@@ -647,7 +737,7 @@ func TestKeyboardObserveRetainsConfirmedSourceChangeWhenMetadataIsUnavailable(t 
 			}
 		}
 	}
-	_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined)
+	_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if !errors.Is(err, errKeyboardSourceChanged) {
 		t.Fatal("failed metadata swallowed positively observed source change", err)
 	}
@@ -668,7 +758,7 @@ func TestKeyboardObserveCancellationStartsNoLaterRead(t *testing.T) {
 					cancel()
 				}
 			}
-			_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(ctx, d, contracts.ObserveCombined)
+			_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(ctx, d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatal("canceled observation did not preserve cancellation", err)
 			}

@@ -36,7 +36,7 @@ func TestBrowserSetupAndRetirementAreIsolatedByScope(t *testing.T) {
 			d2, obs2, second := d1, obs1, first
 			d2.DeviceID, d2.HoldID = "second-device", "second-hold"
 			second.HoldID = d2.HoldID
-			obs2.DeviceID = d2.DeviceID
+			obs2.DeviceID, obs2.HoldID = d2.DeviceID, d2.HoldID
 			for _, doc := range []store.Doc{
 				{Kind: "device", ID: d2.DeviceID, Value: d2},
 				{Kind: "hold", ID: d2.HoldID, Workspace: second.WorkspaceID, Value: contracts.Hold{HoldID: d2.HoldID, DeviceID: d2.DeviceID, OwnerID: second.OwnerID, State: "active"}},

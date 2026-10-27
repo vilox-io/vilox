@@ -4,17 +4,21 @@ import (
 	"sort"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	uiselect "dev.vilox/engine/internal/selector"
 )
 
-// Native candidates do not grant input authority. iOS omits expensive hit-point
-// clickability from its readiness sample; an expression requesting that fact
-// chooses retained complete reads before the first read, never on read failure.
+// This plan records selector dependencies and the facts an action compares.
+// Pure property reads can omit iOS hit points unless explicitly requested.
+// A transient sample may establish target stability, but only the final
+// complete capture can be retained or authorize input.
 type nativeReadiness struct {
 	complete      bool
 	omitClickable bool
+	readFields    []string
 	fields        []string
 	snapshot      bool
+	capture       providers.CaptureOptions
 }
 
 func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeReadiness, error) {
@@ -22,12 +26,16 @@ func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeRead
 	fields := map[string]bool{"id": true, "class": true, "package": true, "bounds": true,
 		"enabled": true, "visible": true, "clickable": true, "editable": true, "inputProtection": true}
 	needsClickable := containsString(attributes, "clickable")
+	readFields := map[string]bool{"id": true, "class": true, "bounds": true, "enabled": true}
 	for _, query := range queries {
 		dependencies, err := uiselect.Attributes(query)
 		if err != nil {
 			return nativeReadiness{}, err
 		}
 		needsClickable = needsClickable || containsString(dependencies, "clickable")
+		for _, field := range dependencies {
+			readFields[field] = true
+		}
 		guard, err := uiselect.InputGuard(query)
 		if err != nil {
 			return nativeReadiness{}, err
@@ -41,11 +49,18 @@ func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeRead
 	}
 	for _, name := range attributes {
 		fields[name] = true
+		if name != "count" {
+			readFields[name] = true
+		}
 	}
 	policy := nativeReadiness{snapshot: snapshot, complete: s.device.Platform == "ios" && needsClickable, omitClickable: s.device.Platform == "ios" && !needsClickable}
 	for name := range fields {
 		policy.fields = append(policy.fields, name)
 	}
+	for field := range readFields {
+		policy.readFields = append(policy.readFields, field)
+	}
+	sort.Strings(policy.readFields)
 	sort.Strings(policy.fields)
 	return policy, nil
 }

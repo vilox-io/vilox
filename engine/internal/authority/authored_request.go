@@ -68,10 +68,10 @@ func (a *Authority) PriorInputForRequest(ctx context.Context, workspace, hold, a
 	return input, true, nil
 }
 
-func (a *Authority) InputForRequest(ctx context.Context, workspace, hold, attempt, id, operation string, params map[string]any, observationID string, request map[string]any) (contracts.NativeInput, error) {
+func (a *Authority) InputForRequest(ctx context.Context, workspace, hold, attempt, id, operation string, params map[string]any, sourceID string, request map[string]any) (contracts.NativeInput, error) {
 	hash, err := a.InputRequestHash(workspace, request)
 	if err != nil {
 		return contracts.NativeInput{}, err
 	}
-	return a.input(ctx, workspace, hold, attempt, id, operation, params, observationID, hash, nil, false)
+	return a.input(ctx, workspace, hold, attempt, id, operation, params, sourceID, hash, nil, false)
 }

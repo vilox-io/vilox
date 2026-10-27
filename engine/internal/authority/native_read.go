@@ -6,6 +6,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/executiontrace"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 )
@@ -14,6 +15,8 @@ import (
 // the caller has linked it to the attempt/manual owner. A read ID is never
 // published as an Observation and cannot authorize a later native input.
 func (a *Authority) ReadNative(ctx context.Context, workspace, hold, attempt string, request contracts.NativeReadRequest) (contracts.NativeReadResult, func(), error) {
+	ctx = executiontrace.Bind(ctx, attempt, "")
+	defer executiontrace.Stage(ctx, "native.read.total")()
 	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
 	if err := contracts.Validate("NativeReadRequest", request); err != nil {
 		return result, nil, err
@@ -29,11 +32,14 @@ func (a *Authority) ReadNative(ctx context.Context, workspace, hold, attempt str
 	if err != nil {
 		return result, nil, err
 	}
+	ctx = executiontrace.Bind(ctx, attempt, scope.device.DeviceID)
 	policy, err := scope.readiness(queries, request.Property)
 	if err != nil {
 		return result, nil, err
 	}
-	state, err := scope.readFacts(ctx, policy.complete)
+	policy.capture.Keyboard = request.Property == "keyboardVisible"
+	policy.capture.Fields = policy.readFields
+	state, err := scope.readFacts(ctx, policy.complete, policy.capture)
 	if err != nil {
 		return result, nil, err
 	}
@@ -44,7 +50,9 @@ func (a *Authority) ReadNative(ctx context.Context, workspace, hold, attempt str
 			result.Code = "KEYBOARD_STATE_UNAVAILABLE"
 		}
 	} else {
+		resolved := executiontrace.Stage(ctx, "selector.resolve")
 		resolution, err := uiselect.Resolve(state, request.Selector)
+		resolved()
 		if err != nil {
 			return result, nil, err
 		}
@@ -76,7 +84,9 @@ func (a *Authority) ReadNative(ctx context.Context, workspace, hold, attempt str
 			"sessionId": state.SessionID, "viewport": state.Viewport, "tree": state.Tree,
 			"treeStructure": state.TreeStructure, "treeComplete": state.TreeComplete, "keyboardVisible": state.KeyboardVisible},
 	})
+	published := executiontrace.Stage(ctx, "evidence.publish_read")
 	item, release, err := a.Evidence.PutPinned(ctx, workspace, "native-read", body)
+	published()
 	if err != nil {
 		return result, nil, err
 	}

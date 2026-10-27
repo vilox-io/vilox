@@ -288,9 +288,15 @@ func (a *Authority) Preparations(ctx context.Context, workspace, device string) 
 // Closure runs only after the original executor has returned, in reverse resource order.
 // It cannot release input holds or turn an uncertain native effect into a success.
 func (a *Authority) ClosePreparationResources(ctx context.Context, workspace, id string) (contracts.PreparationRecord, error) {
-	return a.closePreparation(ctx, workspace, id, "", map[string]bool{}, nil)
+	return a.closePreparation(ctx, workspace, id, preparationClosure{}, map[string]bool{}, nil)
 }
-func (a *Authority) closePreparation(ctx context.Context, workspace, id, ownerHold string, seen map[string]bool, carrier *contracts.Device) (contracts.PreparationRecord, error) {
+
+type preparationClosure struct {
+	holdID        string
+	retainBinding bool // Executor replacement must record closure before publishing its new session, including when idle.
+}
+
+func (a *Authority) closePreparation(ctx context.Context, workspace, id string, owner preparationClosure, seen map[string]bool, carrier *contracts.Device) (contracts.PreparationRecord, error) {
 	var r contracts.PreparationRecord
 	if seen[id] {
 		return r, errors.New("PREPARATION_DEPENDENCY_CYCLE")
@@ -331,7 +337,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, ownerHo
 		if loadErr != nil {
 			return r, loadErr
 		}
-		retired, retireErr := a.retirePreparationBinding(ctx, r, d, ownerHold != "")
+		retired, retireErr := a.retirePreparationBinding(ctx, r, d, owner.retainBinding)
 		if retireErr != nil || retired == nil {
 			return r, retireErr
 		}
@@ -342,7 +348,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, ownerHo
 		lock.Unlock()
 		return r, err
 	}
-	if (d.HoldID != "" || d.ActiveInputID != "") && (ownerHold == "" || !d.Fenced || d.HoldID != ownerHold) {
+	if (d.HoldID != "" || d.ActiveInputID != "") && (owner.holdID == "" || !d.Fenced || d.HoldID != owner.holdID) {
 		lock.Unlock()
 		return r, errors.New("DEVICE_BUSY")
 	}
@@ -403,7 +409,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, ownerHo
 		if dependency == r.PreparationID || parent.PreparationID != dependency || parent.DeviceID != r.DeviceID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "needs_attention" && parent.State != "resources_closed") {
 			return r, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
 		}
-		if _, err = a.closePreparation(bound, parent.WorkspaceID, dependency, ownerHold, seen, carrier); err != nil {
+		if _, err = a.closePreparation(bound, parent.WorkspaceID, dependency, owner, seen, carrier); err != nil {
 			persist, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			lock.Lock()
 			currentRevision, loadErr := a.Store.Get(persist, "preparation", id, &r)
@@ -498,7 +504,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, ownerHo
 	if err != nil {
 		return r, err
 	}
-	retired, err := a.retirePreparationBinding(ctx, r, d, ownerHold != "")
+	retired, err := a.retirePreparationBinding(ctx, r, d, owner.retainBinding)
 	if err != nil {
 		return r, err
 	}

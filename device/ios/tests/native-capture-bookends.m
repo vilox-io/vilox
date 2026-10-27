@@ -28,7 +28,7 @@ static void requireBoolean(NSDictionary *node, NSString *key, BOOL value) {
     require(fact && CFGetTypeID((__bridge CFTypeRef)fact) == CFBooleanGetTypeID(), @"known false remains JSON boolean");
     require(fact.boolValue == value, @"captured boolean value is preserved");
 }
-int main(void) {
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // These two materialized samples intentionally differ. The producer's
         // native equality guard would reject them as a capture; here they prove
@@ -55,7 +55,28 @@ int main(void) {
         require(readyNode[@"clickable"] == nil && [readyNode[@"unavailableFields"] isEqual:@[@"clickable"]],
                 @"readiness wire omits clickability and explicitly marks its unknown state");
         requireBoolean(readyNode, @"visible", NO);
+        [readiness removeObjectForKey:@"visible"];
+        NSDictionary *valueNode = ViloxSerializeCaptureNode(readiness, @[], nil);
+        require(valueNode[@"visible"] == nil && valueNode[@"clickable"] == nil &&
+            [valueNode[@"unavailableFields"] isEqual:@[@"visible", @"clickable"]],
+            @"value-only facts preserve unrequested visibility as unknown, never false");
+        require([valueNode[@"text"] isEqualToString:@"readiness"] && [valueNode[@"bounds"] isEqual:readyNode[@"bounds"]],
+            @"omitting visibility leaves the actual value and geometry intact");
 
+        NSMutableDictionary *sparse = facts(XCUIElementTypeButton, @"unused");
+        for (NSString *field in @[@"label", @"placeholder", @"selected", @"focused", @"hittable", @"visible"]) [sparse removeObjectForKey:field];
+        NSDictionary *sparseNode = ViloxSerializeCaptureNode(sparse, @[], nil);
+        require([sparseNode[@"text"] isEqualToString:@""] && [sparseNode[@"unavailableFields"] containsObject:@"text"],
+                @"unrequested noneditable text is unknown rather than known empty");
+        requireBoolean(sparseNode, @"enabled", NO);
+        require(sparseNode[@"focused"] == nil && [sparseNode[@"unavailableFields"] containsObject:@"focused"],
+                @"optional unrequested focus stays unknown while required enabled preserves its actual value");
+        if (argc == 2) {
+            NSError *wireError = nil;
+            NSData *sample = [NSJSONSerialization dataWithJSONObject:sparseNode options:0 error:&wireError];
+            require(sample != nil && wireError == nil && [sample writeToFile:[NSString stringWithUTF8String:argv[1]] atomically:YES],
+                    @"actual scalar serializer output is available to the projection/schema test");
+        }
         NSDictionary *empty = ViloxSerializeCaptureNode(facts(XCUIElementTypeTextField, @"field name"), @[], @"");
         require([empty[@"text"] isEqualToString:@""] && [empty[@"label"] isEqualToString:@"field name"], @"known empty content remains distinct from its label");
         requireBoolean(empty, @"editable", YES); require([empty[@"placeholder"] isEqualToString:@""], @"known empty placeholder stays present");

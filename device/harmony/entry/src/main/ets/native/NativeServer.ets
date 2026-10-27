@@ -167,7 +167,7 @@ export class NativeServer {
       this.validator.validate('input:' + command.operation, command.params);
       return this.runtime.execute(command);
     }
-    this.validator.validate(path === '/v2/observe' ? 'NativeObservationRequest' : 'NativeSessionRequest', request);
+    this.validator.validate(path === '/v2/observe' ? 'NativeObservationRequest' : path === '/v2/candidate' ? 'NativeCandidateRequest' : 'NativeSessionRequest', request);
     if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }
     if (path === '/v2/session/stop') { return this.runtime.stop(request.sessionId); }
     if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }

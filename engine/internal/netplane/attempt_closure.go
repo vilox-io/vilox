@@ -190,6 +190,21 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 		stored.RetirementStatus, stored.RetirementProofRef = "reclaimable", proof
 		docs = append(docs, store.Doc{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &er})
 	}
+	// The endpoint owner closes its delivered-client obligation in the same
+	// transaction as reclamation. App termination itself belongs to the common
+	// run finalizer; a separate network finalizer must not dispatch it again.
+	var clients contracts.ResourceClosure
+	resourceID := run + ":" + device + ":network_clients"
+	cr, err := n.DB.GetInWorkspace(ctx, "closure", resourceID, workspace, &clients)
+	if err == nil {
+		if clients.Kind != "managed_network_client" || clients.OwnerScope != "run" || clients.OwnerID != run || clients.DeviceID != device || !clients.Critical {
+			return errors.New("NETWORK_CLIENT_OWNER_CHANGED")
+		}
+		clients.Status, clients.ProofRef, clients.Reason = "closed", "network-clients-reclaimed:"+run+":"+device, ""
+		docs = append(docs, store.Doc{Kind: "closure", ID: resourceID, Workspace: workspace, Value: clients, Expected: &cr})
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 	return n.DB.Batch(ctx, docs, "network.clients_retired", run, nil)
 }
 
@@ -213,6 +228,14 @@ func (n *Netplane) ClaimRetirementInput(ctx context.Context, workspace, run, dev
 	}
 	if id == "" {
 		id = candidate
+	} else if id != candidate && candidate != "" {
+		var rejected contracts.NativeInput
+		if _, err := n.DB.GetInWorkspace(ctx, "input", id, workspace, &rejected); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		if contracts.NativeBusyRejection(rejected) && rejected.OwnerID == run && rejected.DeviceID == device && rejected.Operation == "terminate" {
+			id = candidate
+		}
 	}
 	if id == "" {
 		return "", errors.New("NETWORK_RETIREMENT_INPUT_REQUIRED")

@@ -112,7 +112,7 @@ func (p *Provider) RetireAppInstallation(ctx context.Context, d contracts.Device
 	if err != nil {
 		return c, err
 	}
-	if s.DoneHash == "" || !s.ProducerClosed {
+	if s.Proof == "" || !s.ProducerClosed {
 		s, err = p.awaitInstallation(ctx, b)
 		if err != nil {
 			return c, err

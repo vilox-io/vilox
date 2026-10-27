@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -9,10 +10,33 @@ import (
 const attemptOperationDrainTimeout = 6 * time.Minute // exceeds every admitted native and backend operation budget
 
 type attemptOperations struct {
-	mu      sync.Mutex
-	closing bool
-	active  int
-	done    chan struct{}
+	mu       sync.Mutex
+	closing  bool
+	active   int
+	deadline time.Time
+	done     chan struct{}
+}
+
+// The author and its Engine operations share the same frozen case deadline.
+// Unbounded Engine-owned work has no author deadline; shorter RPC/operation
+// deadlines still win through the parent context.
+func (o *Orchestrator) boundAttemptExecution(id string, ctx context.Context) {
+	ops := o.operations(id)
+	deadline, _ := ctx.Deadline()
+	ops.mu.Lock()
+	ops.deadline = deadline
+	ops.mu.Unlock()
+}
+
+func (o *Orchestrator) attemptOperationContext(ctx context.Context, id string) (context.Context, context.CancelFunc) {
+	ops := o.operations(id)
+	ops.mu.Lock()
+	deadline := ops.deadline
+	ops.mu.Unlock()
+	if deadline.IsZero() {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline)
 }
 
 func (o *Orchestrator) operations(id string) *attemptOperations {

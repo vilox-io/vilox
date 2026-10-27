@@ -15,18 +15,19 @@ import (
 
 type manualNativeProvider struct {
 	*testdevice.Provider
-	candidates, inputs atomic.Int32
+	reads, inputs atomic.Int32
 }
 
-func (p *manualNativeProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
-	p.candidates.Add(1)
-	c, e := p.Provider.ObserveCandidate(ctx, d)
+func (p *manualNativeProvider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
+	p.reads.Add(1)
+	c, e := p.Provider.ObserveCandidate(ctx, d, options)
 	v := false
 	c.KeyboardVisible = &v
 	return c, e
 }
-func (p *manualNativeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	c, e := p.Provider.Observe(ctx, d, projection)
+func (p *manualNativeProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	p.reads.Add(1)
+	c, e := p.Provider.Observe(ctx, d, projection, options)
 	v := false
 	c.KeyboardVisible = &v
 	return c, e
@@ -108,11 +109,11 @@ func testManualNativeMethods(t *testing.T, kind string) {
 			// This test checks identity, settlement and duplicate admission, not
 			// latency. Leave room for race instrumentation and durable evidence IO.
 			call.request["timeoutMs"] = 5000
-			before := p.candidates.Load()
+			before := p.reads.Load()
 			foreign := principal
 			foreign.ID = "another-client"
 			req := contracts.APIRequest{Method: call.method, WorkspaceID: "native", Params: map[string]any{"holdId": hold.HoldID, "request": call.request}}
-			if _, err := s.deviceOperation(ctx, foreign, req); err == nil || err.Error() != "FORBIDDEN" || p.candidates.Load() != before {
+			if _, err := s.deviceOperation(ctx, foreign, req); err == nil || err.Error() != "FORBIDDEN" || p.reads.Load() != before {
 				t.Fatal("foreign client read native state", err)
 			}
 			status, response := request(t, s, token, call.method, "native", client.RequestID(), req.Params)
@@ -125,13 +126,13 @@ func testManualNativeMethods(t *testing.T, kind string) {
 				t.Fatal(string(raw))
 			}
 			if call.method != "manual.wait" {
-				reads := p.candidates.Load()
+				reads := p.reads.Load()
 				status, again := request(t, s, token, call.method, "native", client.RequestID(), req.Params)
 				if status != 200 || again.Error.Code != "" {
 					t.Fatal(status, again.Error)
 				}
 				next, _ := json.Marshal(again.Result)
-				if string(raw) != string(next) || p.candidates.Load() != reads {
+				if string(raw) != string(next) || p.reads.Load() != reads {
 					t.Fatal("manual duplicate resumed", string(next))
 				}
 			}

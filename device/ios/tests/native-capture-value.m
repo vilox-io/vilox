@@ -33,8 +33,8 @@ typedef NS_ENUM(NSUInteger, XCUIElementType) {
 
 // The test controls only the XCTest snapshot boundary. Value selection,
 // identity checks and canonical empty/placeholder handling are production code.
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, BOOL captureHitPoints, NSError **error) {
-    (void)visibility; (void)captureHitPoints; (void)error;
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, BOOL captureHitPoints, NSSet<NSString *> *fields, NSError **error) {
+    (void)visibility; (void)captureHitPoints; (void)fields; (void)error;
     return ((ValueSnapshot *)snapshot).facts;
 }
 #include "NativeCaptureValue.inc"

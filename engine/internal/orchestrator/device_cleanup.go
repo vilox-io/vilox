@@ -74,7 +74,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			}
 		}
 		if networkErr == nil {
-			networkErr = o.retireNetworkClients(ctx, r, device, hold)
+			networkErr = o.retireRunApp(ctx, r, device, hold)
 		}
 		clear, err := o.Authority.ClosuresClearDevice(ctx, r.RunID, device)
 		if err != nil || networkErr != nil {

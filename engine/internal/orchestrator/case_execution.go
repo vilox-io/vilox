@@ -37,8 +37,15 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 			return false
 		}
 		attempt := o.runAttempt(ctx, run, definition, test, current, currentHold, network, index, previous, reason)
-		if ctx.Err() != nil || runCleanupUnresolved(attempt.Cleanup) {
+		if ctx.Err() != nil || attempt.SealedAt == "" {
 			return false
+		}
+		// RequiredForVerdict preserves business/fixture cleanup failures in the
+		// result. Only an unclosed critical producer prevents another case.
+		for _, resource := range attempt.Cleanup {
+			if resource.Critical && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
+				return false
+			}
 		}
 		if run.Kind == "qualification" {
 			if attempt.Lifecycle != "completed" || attempt.Verdict.Headline != "pass" || interruptedAttempt(attempt) {
@@ -86,7 +93,10 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 			previous, reason = attempt.AttemptID, "assertion"
 			continue
 		}
-		return attempt.Lifecycle == "completed" || attempt.Verdict.Headline == "fail"
+		// The sealed verdict describes this case, not whether the device queue
+		// may advance. Author errors and timeouts retain their failed result;
+		// interrupted inputs and unresolved producers are handled above.
+		return true
 	}
 	return false
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,10 @@ import (
 	"syscall"
 	"time"
 )
+
+// Native reads have one end-to-end deadline, including platform metadata.
+// A caller's earlier deadline always wins.
+const NativeReadTimeout = 10 * time.Second
 
 // TransportError reports observed request writes, not a guessed SDK result.
 // An interrupted write is never retried by the transport.
@@ -121,21 +126,28 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	a.calls.Add(1)
 	a.mu.Unlock()
 	defer a.calls.Done()
-	bound, cancelBinding := context.WithCancel(a.root)
-	stopCaller := context.AfterFunc(ctx, cancelBinding)
-	defer stopCaller()
+	bound, cancelBinding := context.WithCancel(ctx)
+	stopBinding := context.AfterFunc(a.root, cancelBinding)
+	defer stopBinding()
 	defer cancelBinding()
 	ctx = bound
-	budget := 10 * time.Second
+	defer executiontrace.Stage(ctx, "native.rpc."+method)()
+	budget := NativeReadTimeout
 	if method == "session/status" || method == "session/stop" {
 		budget = 3 * time.Second
 	}
 	if method != "execute" {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, budget)
-		defer cancel()
+		// An action/condition owns its read deadline. Only unbounded reads
+		// need the transport default; short control operations keep their cap.
+		if _, bounded := ctx.Deadline(); !read || !bounded {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, budget)
+			defer cancel()
+		}
 	}
+	encoded := executiontrace.Stage(ctx, "native.encode")
 	b, e := json.Marshal(in)
+	encoded()
 	if e != nil {
 		return fail(observationRequestInvalid, &TransportError{Cause: e})
 	}
@@ -145,6 +157,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
+	if id := executiontrace.TraceID(ctx); id != "" {
+		r.Header.Set("X-Vilox-Trace-ID", id)
+	}
 	if read || method == "app-context" {
 		// This internal read contract keeps the request stream open until the
 		// response. A peer FIN then explicitly abandons the read, rather than
@@ -152,11 +167,14 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		r.Header.Set("X-Vilox-Read-Lifetime", "connection")
 	}
 	write := &nativeWrite{}
+	connectionReady := executiontrace.Stage(ctx, "native.connection")
+	firstByte := executiontrace.Stage(ctx, "native.first_byte")
 	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		connectionReady()
 		if conn, ok := info.Conn.(*trackedNativeConn); ok {
 			conn.current.Store(write)
 		}
-	}}))
+	}, GotFirstResponseByte: firstByte}))
 	client := a.Control
 	if method == "execute" {
 		client = a.InputClient
@@ -172,7 +190,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if read && resp.StatusCode != http.StatusOK {
 		limit = 4096
 	}
+	readBody := executiontrace.Stage(ctx, "native.response_body")
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	readBody()
 	if e != nil {
 		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
 	}
@@ -190,6 +210,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
 		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
 	}[method]
+	defer executiontrace.Stage(ctx, "native.validate_decode")()
 	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
 		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})
 	}
@@ -444,7 +465,7 @@ func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, met
 	}
 	return nil
 }
-func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (RawObservation, error) {
+func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
 	agent, err := r.Get(d)
 	if err != nil {
 		return RawObservation{}, err
@@ -456,14 +477,14 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 	}
 	return result, err
 }
-func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, options CaptureOptions) (contracts.NativeCandidate, error) {
 	agent, err := r.Get(d)
 	if err != nil {
 		return contracts.NativeCandidate{}, observationFailure(observationBindingFailed, err)
 	}
 	var result contracts.NativeCandidate
-	if err = agent.Call(ctx, "candidate", contracts.NativeSessionRequest{SessionID: d.SessionID}, &result); err == nil {
-		if err = ValidateCandidate(result, d); err != nil {
+	if err = agent.Call(ctx, "candidate", contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: options.CandidateFields()}, &result); err == nil {
+		if err = ValidateCandidate(result, d, options); err != nil {
 			err = observationFailure(observationValidationFailed, err)
 		}
 	}

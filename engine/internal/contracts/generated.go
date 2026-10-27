@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8dded9370fafde991ebdea403de32f000daf59e25730136000f92283103225ab"
-const NativeSchemaHash = "a2d41c5dfb86d6cc2f2829a0456a0a12cb91b39b9344598baf65474361fda97a"
+const SchemaHash = "9afb5794b32a94b5ef774e64481a105d697eab9df2ecf17a392b1df2d548097f"
+const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
 const RPCRequestBytes = 67108864
@@ -545,11 +545,11 @@ type AttemptWebClick struct {
 	Params    AttemptWebClickParams `json:"params"`
 }
 type AttemptWebClickParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
+	ContextID string      `json:"contextId"`
+	CaptureID string      `json:"captureId"`
+	Selector  WebSelector `json:"selector"`
+	InputID   string      `json:"inputId"`
+	AnchorID  string      `json:"anchorId"`
 }
 type AttemptWebFill struct {
 	AttemptID string               `json:"attemptId"`
@@ -557,12 +557,12 @@ type AttemptWebFill struct {
 	Params    AttemptWebFillParams `json:"params"`
 }
 type AttemptWebFillParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	Text          string      `json:"text"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
+	ContextID string      `json:"contextId"`
+	CaptureID string      `json:"captureId"`
+	Selector  WebSelector `json:"selector"`
+	Text      string      `json:"text"`
+	InputID   string      `json:"inputId"`
+	AnchorID  string      `json:"anchorId"`
 }
 type AttemptWebInspect struct {
 	AttemptID string                  `json:"attemptId"`
@@ -579,11 +579,11 @@ type AttemptWebScroll struct {
 	Params    AttemptWebScrollParams `json:"params"`
 }
 type AttemptWebScrollParams struct {
-	ContextID     string      `json:"contextId"`
-	CaptureID     string      `json:"captureId"`
-	Selector      WebSelector `json:"selector"`
-	InputID       string      `json:"inputId"`
-	ObservationID string      `json:"observationId"`
+	ContextID string      `json:"contextId"`
+	CaptureID string      `json:"captureId"`
+	Selector  WebSelector `json:"selector"`
+	InputID   string      `json:"inputId"`
+	AnchorID  string      `json:"anchorId"`
 }
 type AttemptWebTargets struct {
 	AttemptID string                  `json:"attemptId"`
@@ -960,14 +960,15 @@ type GoalSpec struct {
 	Web            GoalWebScope         `json:"web,omitempty,omitzero"`
 }
 type GoalTraceStep struct {
-	OperationID   string         `json:"operationId"`
-	Operation     string         `json:"operation"`
-	Params        map[string]any `json:"params"`
-	InputRefs     []string       `json:"inputRefs"`
-	EvidenceRefs  []string       `json:"evidenceRefs"`
-	ObservationID string         `json:"observationId"`
-	Portable      bool           `json:"portable"`
-	ModelRequired bool           `json:"modelRequired"`
+	OperationID    string         `json:"operationId"`
+	Operation      string         `json:"operation"`
+	Params         map[string]any `json:"params"`
+	InputRefs      []string       `json:"inputRefs"`
+	EvidenceRefs   []string       `json:"evidenceRefs"`
+	ObservationID  string         `json:"observationId"`
+	Portable       bool           `json:"portable"`
+	ModelRequired  bool           `json:"modelRequired"`
+	NativeAnchorID string         `json:"nativeAnchorId,omitempty,omitzero"`
 }
 type GoalView struct {
 	OperationID    string          `json:"operationId"`
@@ -1102,6 +1103,10 @@ type NativeCandidate struct {
 	TreeComplete    bool           `json:"treeComplete"`
 	KeyboardVisible *bool          `json:"keyboardVisible,omitempty,omitzero"`
 	SessionID       string         `json:"sessionId"`
+}
+type NativeCandidateRequest struct {
+	SessionID string   `json:"sessionId"`
+	Fields    []string `json:"fields"`
 }
 type NativeCaptureEvidence struct {
 	Method   string              `json:"method"`
@@ -2002,16 +2007,16 @@ type WebBindRequest struct {
 	DebugPort       int64     `json:"debugPort,omitempty,omitzero"`
 }
 type WebBinding struct {
-	ContextID           string    `json:"contextId"`
-	DeviceID            string    `json:"deviceId"`
-	App                 string    `json:"app"`
-	TargetID            string    `json:"targetId"`
-	URL                 string    `json:"url"`
-	DocumentID          string    `json:"documentId"`
-	RootPath            []WebRoot `json:"rootPath"`
-	Epoch               string    `json:"epoch"`
-	NativeObservationID string    `json:"nativeObservationId"`
-	SessionID           string    `json:"sessionId,omitempty,omitzero"`
+	ContextID      string    `json:"contextId"`
+	DeviceID       string    `json:"deviceId"`
+	App            string    `json:"app"`
+	TargetID       string    `json:"targetId"`
+	URL            string    `json:"url"`
+	DocumentID     string    `json:"documentId"`
+	RootPath       []WebRoot `json:"rootPath"`
+	Epoch          string    `json:"epoch"`
+	SessionID      string    `json:"sessionId,omitempty,omitzero"`
+	NativeAnchorID string    `json:"nativeAnchorId"`
 }
 type WebBox struct {
 	X      float64 `json:"x"`
@@ -2097,7 +2102,7 @@ type Workspace struct {
 	Evidence       map[string]any      `json:"evidence"`
 }
 
-var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "web.click": true, "web.fill": true, "web.scroll": true}
+var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "web.click": false, "web.fill": false, "web.scroll": false}
 
 type MethodInfo struct {
 	Scope       string
@@ -2225,4 +2230,4 @@ var Methods = map[string]MethodInfo{
 	"goal.decide":                      {"run", true, false, "required", "goal decide", "vilox_goal_decide", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "4388be7c18640a670004a5f8bd3eb91f52f1a252fdc26e0916fdbefef62ac3da", "ios": "bb8a1fa07b0db4407980e7a0fe1a5da024c219d9e0348571dcb11dd0abfd6222", "harmony": "a9a14bac39851ae10e79bbaf74f90dc5b5d1538f77dfeb3f6a9486504bde9a34"}
+var NativeSourceHashes = map[string]string{"android": "5ce3112d9572768ca343158209405f1cb77007a7cf17fed5c700ace8681c24fc", "ios": "be423ea45b77dd5d8395fd9d80235bf3b3ff1f6ba58efbe5ea2d0b081ddb7280", "harmony": "2e743450551bdc8eaa1059e892ff10fad7797145636fb72b277598aea5356ac5"}

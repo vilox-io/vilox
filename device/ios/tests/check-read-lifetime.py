@@ -43,6 +43,8 @@ class Server:
     def read_diagnostics(self):
         for line in self.process.stderr:
             self.diagnostics.append(line.rstrip())
+            if 'stage=native.enqueued' in line and 'requestId=drain-' in line:
+                self.events.put({'event': 'input-enqueued'})
             for name in ('NATIVE_READ_CANCELLED_QUEUED', 'NATIVE_READ_CANCELLED_ACTIVE',
                          'NATIVE_READ_PEER_WRITE_CLOSED'):
                 if name in line:
@@ -79,6 +81,7 @@ class Server:
         if value is None:
             value = self.native_command() if method == 'execute' else {'sessionId': self.session_id}
             if method == 'observe': value['projection'] = 'combined'
+            if method == 'candidate': value['fields'] = ['id', 'text', 'visible', 'keyboardVisible']
         client = socket.create_connection(('127.0.0.1', self.port), WAIT)
         body = json.dumps(value).encode()
         extra = ''.join(f'{header}\r\n' for header in headers)
@@ -217,19 +220,62 @@ def checks(server):
                 assert client.recv(1) == b'', 'invalid declaration accepted'
             total += 1
 
+    # A disconnected synchronous read still owns XCTest. A later mutation must
+    # reach admission only after that same UI queue has drained the read.
+    for method in ('observe', 'candidate', 'app-context'):
+        before = server.counts()
+        server.command('slow-next-read')
+        reading = server.request(method, headers=declaration)
+        server.wait('read-start', method=method, count=before['reads'] + 1)
+        server.abort(reading)
+        server.wait('NATIVE_READ_CANCELLED_ACTIVE')
+        command = server.native_command()
+        writing = server.request('execute', command, headers=('X-Vilox-Trace-ID: drain-' + method,))
+        server.wait('input-enqueued')
+        assert server.call('session/status')['state'] == 'running'
+        server.command('release-read')
+        result = server.response(writing)
+        assert result['status'] == 'completed', ('read cancellation caused a later input to be rejected', result)
+        server.drain_main()
+        assert server.counts()['inputs'] == before['inputs'] + 1
+        assert server.call('session/status')['state'] == 'idle'
+        total += 1
+
+    # Stop can overtake a mutation which is queued behind an abandoned read.
+    # Releasing the read must not turn that unadmitted mutation into an effect.
+    before = server.counts()
+    server.command('slow-next-read')
+    reading = server.request('observe', headers=declaration)
+    server.wait('read-start', method='observe', count=before['reads'] + 1)
+    server.abort(reading)
+    server.wait('NATIVE_READ_CANCELLED_ACTIVE')
+    command = server.native_command()
+    writing = server.request('execute', command, headers=('X-Vilox-Trace-ID: drain-stop',))
+    server.wait('input-enqueued')
+    assert server.call('session/stop')['state'] == 'stopping'
+    server.command('release-read')
+    result = server.response(writing)
+    assert result['status'] == 'rejected' and result['code'] == 'NATIVE_SESSION_STOPPING'
+    server.drain_main()
+    assert server.counts()['inputs'] == before['inputs']
+    assert server.call('session/status')['state'] == 'stopped'
+    server.session_id = server.call('session/open')['session']['sessionId']
+    server.sequence = 0
+    total += 1
+
     # Socket disappearance never revokes or duplicates a submitted SDK call.
     before = server.counts()['inputs']
     server.command('hold-input')
     command = server.native_command()
     client = server.request('execute', command)
-    server.wait('input-start')
+    server.wait('input-start', requestId=command['requestId'])
     server.abort(client)
     assert server.call('session/status')['activeRequestId'] == command['requestId']
     assert server.call('execute', command)['code'] == 'NATIVE_SEQUENCE_REJECTED'
     assert server.call('session/stop')['state'] == 'stopping'
     assert server.call('session/open', status=400)['code'] == 'NATIVE_SESSION_NOT_STOPPED'
     server.command('release-input')
-    server.wait('input-settled')
+    server.wait('input-settled', requestId=command['requestId'])
     server.drain_main()
     assert server.counts()['inputs'] == before + 1
     assert server.call('session/status')['state'] == 'stopped'

@@ -2,6 +2,7 @@ package dev.vilox.mobile
 
 import android.app.UiAutomation
 import android.graphics.BitmapFactory
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.RegionIterator
@@ -35,8 +36,17 @@ internal object CaptureBounds {
 
 internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession, private val displaySize: () -> android.graphics.Point) {
     private val seq = AtomicLong()
-    private val eventGeneration = AtomicLong()
-    init { ui.setOnAccessibilityEventListener { eventGeneration.incrementAndGet() } }
+    private val eventGeneration = CaptureGeneration()
+    @Volatile private var lastEventType = 0
+    @Volatile private var lastEventWindow = -1
+    @Volatile private var lastContentChanges = 0
+    init { ui.setOnAccessibilityEventListener { event ->
+        if (eventGeneration.record(event.eventType)) {
+            lastEventType = event.eventType
+            lastEventWindow = event.windowId
+            lastContentChanges = event.contentChangeTypes
+        }
+    } }
     private data class Frame(val app: String, val sessionId: String, val width: Int, val height: Int, val windowId: Int,
                              val windows: List<CaptureWindow>, val nodes: JSONArray,
                              val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray)
@@ -157,14 +167,31 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val nodes = tree(root, 0, 0, capture, targets = targets, fresh = true, clip = false, deadline = deadline, current = current)
             val windows = windows()
             current()
-            if (windows.none { it.id == root.windowId } || generation != eventGeneration.get() || sessionId != session.id)
-                throw StableCapture.Changed()
+            val afterGeneration = eventGeneration.get()
+            if (windows.none { it.id == root.windowId } || generation != afterGeneration || sessionId != session.id)
+                throw StableCapture.Changed("capture=$capture rootWindow=${root.windowId} windows=${windows.map { it.id }} " +
+                    "events=$generation->$afterGeneration lastType=$lastEventType lastWindow=$lastEventWindow " +
+                    "contentChanges=$lastContentChanges sessionChanged=${sessionId != session.id}")
             val fingerprint = CaptureFingerprint(sessionId, root.packageName?.toString() ?: "unknown", root.windowId,
                 generation, windows, nodes.toString(), targets.toMap())
             return Snapshot(fingerprint, nodes, targets.toMap()).also { retained = true }
         } finally {
             if (!retained) releaseTargets(targets)
         }
+    }
+
+    private fun readSnapshot(capture: String, size: Point, current: () -> Unit): Snapshot = CaptureRead(
+        SystemClock::uptimeMillis,
+        { milliseconds -> current(); Thread.sleep(milliseconds); current() },
+    ).read(3000) { remaining ->
+        val source = snapshot(capture, remaining(), current)
+        var accepted = false
+        try {
+            current()
+            remaining()
+            if (size != displaySize() || source.fingerprint.sessionId != session.id) throw StableCapture.Changed()
+            source.also { accepted = true }
+        } finally { if (!accepted) releaseTargets(source.targets) }
     }
 
     private fun clipTree(nodes: JSONArray, width: Int, height: Int) {
@@ -185,9 +212,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val capture = seq.incrementAndGet().toString()
         val size = displaySize()
         require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
-        val source = snapshot(capture, 3000, current)
+        val source = readSnapshot(capture, size, current)
         try {
-            if (size != displaySize() || source.fingerprint.sessionId != session.id) throw StableCapture.Changed()
             current()
             val nodes = source.nodes
             clipTree(nodes, size.x, size.y)
@@ -243,7 +269,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val size = displaySize()
         require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
         if (projection == "tree") {
-            val source = snapshot(capture, 3000, current)
+            val source = readSnapshot(capture, size, current)
             var retained = false
             try {
                 current()

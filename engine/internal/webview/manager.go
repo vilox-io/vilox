@@ -46,6 +46,10 @@ type captured struct {
 	at             time.Time
 }
 
+// Input freshness starts when the complete inspection is published. The
+// renderer revalidates the actual document, root, node and state atomically
+// with the action; it must not apply another clock starting before the remote
+// owner reads and evidence publication needed to produce this inspection.
 const captureInputLifetime = 5 * time.Second
 
 type boundContext struct {
@@ -101,7 +105,7 @@ func (m *Manager) scopeClosed(s Scope, device string) bool {
 	return m.shuttingDown || m.closed[ownerKey(s)] || m.closed[ownerKey(s)+"\x00"+device] || s.AttemptID != "" && m.closedAttempts[attemptKey(s.WorkspaceID, s.AttemptID)]
 }
 
-func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation, allowActive bool) error {
+func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, allowActive bool) error {
 	if m.db == nil || m.evidence == nil || s.WorkspaceID == "" || s.HoldID == "" || s.OwnerID == "" || s.App == "" || d.DeviceID == "" {
 		return errors.New("WEBVIEW_ENGINE_SCOPE_REQUIRED")
 	}
@@ -119,8 +123,8 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, obs
 	if _, err := m.db.Get(ctx, "device", d.DeviceID, &current); err != nil || current.HoldID != s.HoldID || current.Epoch != d.Epoch || current.SessionID != d.SessionID || current.Fenced || !allowActive && current.ActiveInputID != "" {
 		return errors.New("WEBVIEW_DEVICE_CONTEXT_CHANGED")
 	}
-	if observation.ObsID == "" || !observation.AfterSettled || observation.DeviceID != d.DeviceID || observation.AppContext != s.App || observation.Epoch != d.Epoch || observation.SessionID != d.SessionID || observation.InputStateHash == "" {
-		return errors.New("WEBVIEW_NATIVE_OBSERVATION_REQUIRED")
+	if anchor.AnchorID == "" || anchor.WorkspaceID != s.WorkspaceID || anchor.HoldID != s.HoldID || anchor.OwnerID != s.OwnerID || anchor.DeviceID != d.DeviceID || anchor.AppContext != s.App || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.InputStateHash == "" {
+		return errors.New("WEBVIEW_NATIVE_ANCHOR_REQUIRED")
 	}
 	if s.AttemptID != "" {
 		var attempt contracts.Attempt
@@ -164,7 +168,7 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 		if err != nil {
 			return nil, errors.Join(errors.New("WEBVIEW_PREVIOUS_BROWSER_CLOSURE_UNCONFIRMED"), err)
 		}
-		// An explicit new bind after a fresh native observation may establish a
+		// An explicit new bind after a fresh native anchor may establish a
 		// restarted App. Existing contexts keep their old, now closed owner.
 	}
 	if adapter == nil {
@@ -177,7 +181,9 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	}
 	browser, err := adapter.Open(ctx, d, s.App, Options{DebugPort: s.DebugPort}, sink)
 	if err != nil {
-		_ = sink.Closed(context.Background(), resource, "browser-setup-returned-before-context")
+		if closeErr := sink.Closed(context.Background(), resource, "browser-setup-returned-before-context"); closeErr != nil {
+			return nil, fmt.Errorf("WEBVIEW_SETUP_CLOSURE_UNCONFIRMED: %w", closeErr)
+		}
 		return nil, err
 	}
 	owner, err := browser.Verify(ctx)
@@ -194,12 +200,15 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	m.mu.Unlock()
 	return value, nil
 }
-func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation) ([]Target, error) {
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor) ([]Target, error) {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return nil, err
 	}
 	browser, err := m.browser(ctx, s, d, false)
 	if err != nil {
+		if errors.Is(err, ErrNoTargets) {
+			return []Target{}, m.validate(ctx, s, d, anchor, false)
+		}
 		return nil, err
 	}
 	browser.mu.Lock()
@@ -219,20 +228,20 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, obse
 			return nil, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
 		}
 	}
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return nil, err
 	}
 	return inventory.Targets, nil
 }
 
-func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation, request BindRequest) (Binding, error) {
+func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request BindRequest) (Binding, error) {
 	if request.DebugPort != 0 {
 		if request.DebugPort < 1025 || request.DebugPort > 65535 || s.DebugPort != 0 && s.DebugPort != int(request.DebugPort) {
 			return Binding{}, errors.New("WEBVIEW_DEBUG_PORT_CONFLICT")
 		}
 		s.DebugPort = int(request.DebugPort)
 	}
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return Binding{}, err
 	}
 	if request.URL == "" || len(request.URL) > 16384 || validateRoots(request.RootPath) != nil {
@@ -245,7 +254,7 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observa
 	}
 	browser.mu.Lock()
 	defer browser.mu.Unlock()
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return Binding{}, err
 	}
 	if browser.closed {
@@ -320,10 +329,10 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observa
 	if before != after {
 		return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return Binding{}, err
 	}
-	binding := Binding{ContextID: store.ID("web"), DeviceID: d.DeviceID, App: s.App, TargetID: targetID, URL: request.URL, DocumentID: documentID, RootPath: append([]Root{}, request.RootPath...), Epoch: d.Epoch, SessionID: d.SessionID, NativeObservationID: observation.ObsID}
+	binding := Binding{ContextID: store.ID("web"), DeviceID: d.DeviceID, App: s.App, TargetID: targetID, URL: request.URL, DocumentID: documentID, RootPath: append([]Root{}, request.RootPath...), Epoch: d.Epoch, SessionID: d.SessionID, NativeAnchorID: anchor.AnchorID}
 	if err := contracts.Validate("WebBinding", binding); err != nil {
 		return Binding{}, errors.New("WEBVIEW_BINDING_CONTRACT_INVALID")
 	}
@@ -353,8 +362,8 @@ func callParams(entry *boundContext, function string, args []any, byValue bool) 
 func objectArg(id string) map[string]any { return map[string]any{"objectId": id} }
 func valueArg(value any) map[string]any  { return map[string]any{"value": value} }
 
-func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation, request InspectRequest) (Inspection, error) {
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (Inspection, error) {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return Inspection{}, err
 	}
 	if err := validateSelector(request.Selector); err != nil {
@@ -403,11 +412,11 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, obse
 	if owner != entry.owner.owner {
 		return Inspection{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	if err := m.validate(ctx, s, d, observation, false); err != nil {
+	if err := m.validate(ctx, s, d, anchor, false); err != nil {
 		return Inspection{}, err
 	}
 	binding := entry.binding
-	binding.NativeObservationID = observation.ObsID
+	binding.NativeAnchorID = anchor.AnchorID
 	inspection := Inspection{Binding: binding, CaptureID: store.ID("dom"), Complete: snapshot.Complete, Total: int64(snapshot.Total), Elements: snapshot.Elements}
 	for index := range inspection.Elements {
 		inspection.Elements[index].NodeID = fmt.Sprintf("%s:%d", inspection.CaptureID, index)
@@ -432,7 +441,6 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, obse
 	// Keep the producer pin until owner cleanup. The Orchestrator persists its
 	// attempt/check evidence references before closing this owner.
 	entry.owner.pins = append(entry.owner.pins, evidencePin{attempt: s.AttemptID, release: release})
-	entry.captures[inspection.CaptureID] = captured{inspection: inspection, selector: request.Selector, objectID: object, inputStateHash: observation.InputStateHash, at: time.Now()}
 	entry.order = append(entry.order, inspection.CaptureID)
 	for len(entry.order) > 16 {
 		old := entry.order[0]
@@ -441,12 +449,13 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, obse
 		delete(entry.captures, old)
 		_, _ = entry.page.Call(ctx, "Runtime.releaseObject", map[string]any{"objectId": value.objectID}, false)
 	}
+	entry.captures[inspection.CaptureID] = captured{inspection: inspection, selector: request.Selector, objectID: object, inputStateHash: anchor.InputStateHash, at: time.Now()}
 	return inspection, nil
 }
 
 // Execute neither admits nor settles device state. It returns only the
 // matching verified-tool receipt after an admitted single-send protocol call.
-func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, observation contracts.Observation) (contracts.Receipt, error) {
+func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, anchor NativeAnchor) (contracts.Receipt, error) {
 	var admitted contracts.NativeInput
 	if _, err := m.db.Get(ctx, "input", command.RequestID, &admitted); err != nil {
 		return contracts.Receipt{}, err
@@ -482,7 +491,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if action.App != entry.scope.App || command.SessionID != d.SessionID || d.Epoch != entry.binding.Epoch || d.SessionID != entry.binding.SessionID {
 		return reject("web context identity differs")
 	}
-	if err := m.validate(ctx, entry.scope, d, observation, true); err != nil {
+	if err := m.validate(ctx, entry.scope, d, anchor, true); err != nil {
 		return reject(err.Error())
 	}
 	if _, err := m.db.GetInWorkspace(ctx, "input", command.RequestID, entry.scope.WorkspaceID, &admitted); err != nil || admitted.AttemptID != entry.scope.AttemptID || admitted.OwnerID != entry.scope.OwnerID || admitted.DeviceID != d.DeviceID || admitted.Operation != command.Operation || admitted.CertaintyMode != "verified_tool_receipt" || admitted.StudioState != "dispatching" || d.ActiveInputID != command.RequestID {
@@ -493,7 +502,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	capture, ok := entry.captures[action.CaptureID]
-	if !ok || time.Since(capture.at) > captureInputLifetime || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inputStateHash != observation.InputStateHash {
+	if !ok || time.Since(capture.at) > captureInputLifetime || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inspection.Binding.NativeAnchorID != anchor.AnchorID || capture.inputStateHash != anchor.InputStateHash {
 		return reject("web capture stale or selector changed")
 	}
 	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
@@ -503,7 +512,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if entry.owner.closed || err != nil || owner != entry.owner.owner {
 		return reject("App owner changed before DOM input")
 	}
-	if err := m.validate(ctx, entry.scope, d, observation, true); err != nil {
+	if err := m.validate(ctx, entry.scope, d, anchor, true); err != nil {
 		return reject(err.Error())
 	}
 	m.mu.Lock()
@@ -540,22 +549,24 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if result.Phase != "completed" {
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_EFFECT_UNCONFIRMED"}
 	}
-	if after, err := entry.owner.browser.Verify(ctx); err != nil || after != entry.owner.owner {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_APP_CONTEXT_CHANGED_AFTER_DISPATCH"}
-	}
 	// A complete protocol reply proves this synchronous DOM call ended. It does
-	// not assert navigation, network completion, or business correctness.
+	// not assert navigation, network completion, foreground state, or business
+	// correctness. Those are subsequent observations. Rechecking App state with
+	// a cancelled caller would discard the original command's known completion.
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	digest := sha256.Sum256(raw)
-	proof, release, err := m.evidence.PutPinned(ctx, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.RequestID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
+	proof, release, err := m.evidence.PutPinned(persist, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.RequestID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
 	if err != nil {
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
 	}
-	if err := m.db.Put(ctx, "webview_input_receipt", command.RequestID, entry.scope.WorkspaceID, map[string]any{"evidenceId": proof.EvidenceID, "inputId": command.RequestID}); err != nil {
+	if err := m.db.Put(persist, "webview_input_receipt", command.RequestID, entry.scope.WorkspaceID, map[string]any{"evidenceId": proof.EvidenceID, "inputId": command.RequestID}); err != nil {
 		release()
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
 	}
 	entry.owner.pins = append(entry.owner.pins, evidencePin{attempt: entry.scope.AttemptID, release: release})
 	receipt.Outcome = "native_settled_ok"
+	receipt.At = store.Now()
 	receipt.TerminalBasis = "dom-protocol-reply:" + proof.EvidenceID
 	return receipt, nil
 }

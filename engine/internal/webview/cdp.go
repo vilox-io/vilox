@@ -54,20 +54,32 @@ func protocolDeadline(ctx context.Context) time.Time {
 	return deadline
 }
 
+// Cancellation stops admission and read-only work. A mutation already admitted
+// at the single-send boundary keeps its reply drain under the original protocol
+// deadline, so cancellation cannot discard an actual completion a moment later.
+// Deadline/transport loss still returns Sent:true; no request is repeated.
+func protocolCallContext(ctx context.Context, mutation bool) (context.Context, context.CancelFunc) {
+	deadline := protocolDeadline(ctx)
+	if mutation {
+		ctx = context.WithoutCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
 func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || ctx.Err() != nil {
 		return nil, &DispatchError{Code: "WEBVIEW_PROTOCOL_CLOSED_BEFORE_SEND"}
 	}
+	callCtx, cancel := protocolCallContext(ctx, mutation)
+	defer cancel()
 	p.next++
 	id := p.next
-	deadline := protocolDeadline(ctx)
+	deadline, _ := callCtx.Deadline()
 	_ = p.conn.SetWriteDeadline(deadline)
 	_ = p.conn.SetReadDeadline(deadline)
-	// Cancellation closes this connection instead of leaving a read producer
-	// alive whose late reply could be mistaken for another command.
-	stop := context.AfterFunc(ctx, func() { _ = p.conn.Close() })
+	stop := context.AfterFunc(callCtx, func() { _ = p.conn.Close() })
 	defer stop()
 	if err := p.conn.WriteJSON(map[string]any{"id": id, "method": method, "params": params}); err != nil {
 		p.closed = true

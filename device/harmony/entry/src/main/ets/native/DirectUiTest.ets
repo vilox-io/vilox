@@ -2,6 +2,7 @@ import { Driver, UiDriver, UiComponent, UiWindow, BY, PointerMatrix } from '@kit
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import { NativeAPIFailure } from './NativeReadError';
+import { executionStage } from './ExecutionTiming';
 import { NativeReadAbandoned } from './NativeUiTest';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
   NativePoint, NativePointers, NativeInputMode, AccessibilityScope } from './UiTestBackend';
@@ -36,6 +37,7 @@ export class DirectUiTest implements UiTestBackend {
     if (this.current) { this.current(); }
     if (this.session.active !== 0) { throw new Error('concurrent official UiTest call rejected'); }
     this.session.active++;
+    const finished = executionStage(this.preparationId, 'sdk.' + api);
     try {
       const result = await action();
       if (this.current) { this.current(); }
@@ -43,7 +45,7 @@ export class DirectUiTest implements UiTestBackend {
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
       throw new NativeAPIFailure(error, api);
-    } finally { this.session.active--; }
+    } finally { this.session.active--; finished(); }
   }
   async cleanup(drain: boolean = false): Promise<void> {
     // A direct call is awaited to its actual settlement, including abandoned
