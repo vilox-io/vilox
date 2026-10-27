@@ -127,6 +127,17 @@ func (m *Manager) PrepareEndpoint(ctx context.Context, session contracts.Network
 	return m.prepare(ctx, session, device, request, &endpoint)
 }
 
+func (m *Manager) OccupiedPorts(ctx context.Context, route Route) (map[int]bool, error) {
+	if route.Kind == "direct" {
+		return nil, nil
+	}
+	adapter, ok := m.adapters[route.Platform].(ReverseAdapter)
+	if !ok {
+		return nil, errors.New("PROXY_REVERSE_PORT_INVENTORY_UNAVAILABLE")
+	}
+	return adapter.ProxyPorts(ctx, Device(route))
+}
+
 func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession, device contracts.Device, request Request, endpoint *contracts.NetworkAttemptEndpoint) (Route, error) {
 	unlock := m.lock(session.SessionID)
 	defer unlock()

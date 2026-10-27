@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+func (p *Provider) ProxyPorts(ctx context.Context, device contracts.Device) (map[int]bool, error) {
+	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
+		return nil, err
+	}
+	raw, err := p.shell(ctx, device, []string{"cat", "/proc/net/tcp", "/proc/net/tcp6"})
+	if err != nil {
+		return nil, err
+	}
+	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
+		return nil, err
+	}
+	return proxyroute.TCPPorts(raw)
+}
+
 func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, hostAddress string, devicePort int64) (map[string]string, error) {
 	if devicePort == 0 {
 		return proxyroute.DirectPlan(), nil

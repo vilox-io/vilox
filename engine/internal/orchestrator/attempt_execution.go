@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
@@ -135,10 +136,20 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 // than AuthorFailures. Link the original cause durably before releasing its pin;
 // the sealed attempt/report then keeps it even when no worker was launched.
 func (o *Orchestrator) recordPreparationFailure(ctx context.Context, workspace string, attempt contracts.Attempt, stage string, cause error) error {
-	item, release, err := o.Evidence.PutPinned(ctx, workspace, "attempt_preparation", evidenceJSON(map[string]any{
+	diagnostic := map[string]any{
 		"attemptId": attempt.AttemptID, "runId": attempt.RunID, "deviceId": attempt.DeviceID,
 		"stage": stage, "error": cause.Error(),
-	}))
+	}
+	var command *providers.CommandError
+	if errors.As(cause, &command) {
+		// Process output is already bounded by the transport. Keep it in the
+		// scoped evidence, rather than losing it in the public error code.
+		diagnostic["command"] = map[string]any{
+			"exitCode": command.ExitCode, "stdout": string(command.Stdout),
+			"stderr": string(command.Stderr), "outputComplete": command.OutputComplete,
+		}
+	}
+	item, release, err := o.Evidence.PutPinned(ctx, workspace, "attempt_preparation", evidenceJSON(diagnostic))
 	if err != nil {
 		return err
 	}

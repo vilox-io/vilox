@@ -3,12 +3,46 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/workersup"
 )
+
+func TestPreparationFailureRetainsWrappedCommandDiagnosticsInOwnedEvidence(t *testing.T) {
+	o, w := boundaryOrchestrator(t)
+	ctx := context.Background()
+	a := contracts.Attempt{AttemptID: "attempt", RunID: "run", DeviceID: "device", Lifecycle: "running", EvidenceComplete: true}
+	if err := o.Store.Put(ctx, "attempt", a.AttemptID, w.WorkspaceID, a); err != nil {
+		t.Fatal(err)
+	}
+	cause := &providers.CommandError{ExitCode: 1, Stdout: []byte("partial output\n"), Stderr: []byte("cannot bind listener: Address already in use\n"), OutputComplete: true}
+	if err := o.recordPreparationFailure(ctx, w.WorkspaceID, a, "network.activate", fmt.Errorf("route: %w", cause)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Store.Get(ctx, "attempt", a.AttemptID, &a); err != nil || len(a.EvidenceRefs) != 1 {
+		t.Fatal(a, err)
+	}
+	body, _, release, err := o.Evidence.ReadOwned(ctx, a.EvidenceRefs[0], w.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var diagnostic struct {
+		Error, Stage string
+		Command      struct {
+			ExitCode       int
+			Stdout, Stderr string
+			OutputComplete bool
+		}
+	}
+	if err := json.Unmarshal(body, &diagnostic); err != nil || diagnostic.Error != "route: PLATFORM_COMMAND_FAILED" || diagnostic.Stage != "network.activate" || diagnostic.Command.ExitCode != 1 || diagnostic.Command.Stdout != string(cause.Stdout) || diagnostic.Command.Stderr != string(cause.Stderr) || !diagnostic.Command.OutputComplete {
+		t.Fatal(string(body), err)
+	}
+}
 
 func TestPreparationFailureRetainsActualStageAndCauseWithoutAuthorOrInput(t *testing.T) {
 	for _, scenario := range []struct{ name, scope, session, stage, cause string }{

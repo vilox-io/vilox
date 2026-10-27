@@ -22,6 +22,13 @@ type Adapter interface {
 	VerifyProxyRoute(context.Context, Route) error
 }
 
+// ReverseAdapter also inventories the device's TCP namespace. Host listeners
+// alone cannot establish that the same port is available on the phone.
+type ReverseAdapter interface {
+	Adapter
+	ProxyPorts(context.Context, contracts.Device) (map[int]bool, error)
+}
+
 // Claim atomically links the network owner, route plan and closure before I/O.
 // Netplane supplies this hook while retaining its listener/session ownership.
 type Claim func(context.Context, contracts.NetworkSession, Route, contracts.ResourceClosure) error

@@ -126,6 +126,12 @@ func TestClosingDuringActivationCannotOverwriteSealedProducer(t *testing.T) {
 type recoveryReverseProbe struct {
 	open, close, inspected atomic.Int64
 	present                atomic.Bool
+	occupied               map[int]bool
+	inventoryError         error
+}
+
+func (p *recoveryReverseProbe) ProxyPorts(context.Context, contracts.Device) (map[int]bool, error) {
+	return p.occupied, p.inventoryError
 }
 
 func (*recoveryReverseProbe) PlanProxyRoute(context.Context, contracts.Device, string, int64) (map[string]string, error) {

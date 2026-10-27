@@ -4,15 +4,69 @@ import (
 	"bufio"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestAttemptEndpointChecksDevicePortsBeforePlanningOrDispatch(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		t.Run(fmt.Sprint(unavailable), func(t *testing.T) {
+			n := setupNet(t)
+			p := &recoveryReverseProbe{occupied: map[int]bool{}}
+			// Host ports in this range remain usable, but the phone owns them.
+			for port := 49152; port < 62000; port++ {
+				p.occupied[port] = true
+			}
+			if unavailable {
+				p.inventoryError = errors.New("device inventory unavailable")
+			}
+			n.Routes = proxyroute.New(n.DB, map[string]proxyroute.Adapter{"android": p}, "studio", n.ClaimProxyRoute, n.VerifyProxyListener)
+			ctx := context.Background()
+			s, err := n.Open(ctx, Session{WorkspaceID: "w", DeviceID: "phone", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := contracts.Device{DeviceID: "phone", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:hardware", DebugTarget: "selected"}
+			if _, err := n.PrepareProxyRoute(ctx, "w", s.SessionID, d, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := n.Borrow(ctx, "w", s.SessionID, d.DeviceID, "run"); err != nil {
+				t.Fatal(err)
+			}
+			b, err := n.ActivateRun(ctx, "w", d.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", nil)
+			endpoints, readErr := n.RunEndpoints(ctx, "w", "run", d.DeviceID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if unavailable {
+				if !errors.Is(err, p.inventoryError) || len(endpoints) != 0 || p.open.Load() != 1 {
+					t.Fatal("unreadable phone inventory dispatched a route", endpoints, p.open.Load(), err)
+				}
+				return
+			}
+			if err != nil || len(endpoints) != 1 || p.open.Load() != 2 {
+				t.Fatal(endpoints, p.open.Load(), err)
+			}
+			e := endpoints[0]
+			_, port, splitErr := net.SplitHostPort(e.ProxyAddress)
+			number, parseErr := strconv.Atoi(port)
+			if splitErr != nil || parseErr != nil || p.occupied[number] || e.HostAddress != e.ProxyAddress || e.EndpointID != b.EndpointID {
+				t.Fatal("phone-owned port selected", e, splitErr, parseErr)
+			}
+			if _, err := n.CloseRun(ctx, "w", s.SessionID, d.DeviceID, "run"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func startEndpoint(t *testing.T, n *Netplane, s Session, run, attempt, body string) (contracts.Binding, contracts.NetworkProxyEndpoint) {
 	t.Helper()

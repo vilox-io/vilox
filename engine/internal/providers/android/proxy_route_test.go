@@ -31,12 +31,37 @@ func proxyADB(t *testing.T, deletion string) (*Provider, string, string, string)
 	body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
 		"if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-selected device transport_id:7\\nneighbor device transport_id:8\\n'; exit; fi\n" +
 		"[ \"$1\" = -t ] && [ \"$2\" = 7 ] || exit 30\n" +
-		"case \"$3\" in\n shell) case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) cat " + shellWord(serial) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *) exit 31;; esac;;\n" +
+		"case \"$3\" in\n shell) case \"$4\" in *\"'/proc/net/tcp'\"*) cat " + shellWord(filepath.Join(root, "tcp")) + "; [ ! -f " + shellWord(root+"/after-port-serial") + " ] || cp " + shellWord(root+"/after-port-serial") + " " + shellWord(serial) + ";; *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) cat " + shellWord(serial) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *) exit 31;; esac;;\n" +
 		"reverse) case \"$4\" in --list) if [ -f " + shellWord(state) + " ]; then cat " + shellWord(state) + "; fi; " +
 		"for identity in boot serial; do [ ! -f " + shellWord(root) + "/after-$identity ] || cp " + shellWord(root) + "/after-$identity " + shellWord(root) + "/$identity; done;;\n" +
 		"--no-rebind) [ \"$5\" = tcp:18899 ] && [ \"$6\" = tcp:28999 ] || exit 32; printf 'UsbFfs tcp:18899 tcp:28999\\n' > " + shellWord(state) + ";;\n" +
 		"--remove) [ \"$5\" = tcp:18899 ] || exit 33; " + deletion + ";; *) exit 34;; esac;;\n *) exit 35;; esac\n"
 	return New(androidFakeTool(t, body), nil), state, log, boot
+}
+
+func TestProxyPortsReadsPhoneNamespaceWithoutChangingMappings(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		p, _, log, boot := proxyADB(t, "")
+		root := filepath.Dir(boot)
+		raw := "sl local_address rem_address st\n0: 0100007F:C000 00000000:0000 0A\nsl local_address remote_address st\n1: 408408245CE630B424B6FD59BA60A19B:C004 00000000000000000000000000000000:0000 09\n"
+		if err := os.WriteFile(filepath.Join(root, "tcp"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if changed {
+			if err := os.WriteFile(filepath.Join(root, "after-port-serial"), []byte("other-phone"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d := contracts.Device{DeviceID: "selected", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "usb-selected"}
+		ports, err := p.ProxyPorts(context.Background(), d)
+		if changed && err == nil || !changed && (err != nil || !ports[49152] || !ports[49156] || len(ports) != 2) {
+			t.Fatal(ports, err)
+		}
+		commands, err := os.ReadFile(log)
+		if err != nil || strings.Contains(string(commands), "reverse ") || !strings.Contains(string(commands), "'/proc/net/tcp' '/proc/net/tcp6'") {
+			t.Fatal("port inventory mutated the carrier", string(commands), err)
+		}
+	}
 }
 func adbRoute(t *testing.T, p *Provider) proxyroute.Route {
 	t.Helper()

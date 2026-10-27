@@ -55,3 +55,49 @@ Raw receipts are in `.checks/execution-speed-20261027/`.
 Candidate results and limitations are maintained in `docs/REFACTOR-STATUS.md`.
 Passing functional checks alone does not prove a speed improvement. SDK and
 transport stage timings are inclusive and must not be added together.
+
+## iOS hierarchy attribute demand: measured and rejected
+
+The current Appium WebDriverAgent source was rechecked at
+[`3d6a4e03`](https://github.com/appium/WebDriverAgent/tree/3d6a4e03cdd673e540289c610f7e189f8ffea434).
+`XCUIElement+FBUtilities.m` obtains standard snapshots through `snapshotWithError:`
+and custom snapshots through the query's unique snapshot. Its descendant binding
+uses native identities and explicitly avoids an unrelated stale `lastSnapshot`.
+This supports preserving native binding and distinguishing snapshot purposes;
+it does not establish a performance result for Vilox's attribute projection.
+
+Vilox's candidate fact reader already omits unused scalar getters, but its
+visibility hierarchy still requested the full default attribute set. The
+experimental attribute planner mapped candidate fields to SDK logical key paths
+before requesting that hierarchy. Structural reads retained element type, identifier,
+frame and enabled state; text also required label, value, placeholder, selection
+and focus. Checked/placeholder reads retained value and placeholder. The SDK
+performed the AX mapping and transport sanitization; the trial supplied no numeric
+attribute guesses. Complete retained observations and target input preflight
+kept their existing complete plan.
+
+The trial's production function loaded against this Mac's Xcode 27 `XCUIAutomation`
+framework requested 9 attributes for ID/visibility, 10 for label/visibility,
+12 for text/visibility and 11 for checked/visibility, versus 24 for the complete
+plan. This is a local SDK mapping check, not a device timing result. Trial
+production-function tests separately checked field dependencies, unknown wire fields,
+complete logical Value preservation and invalid SDK mappings.
+
+Both runs used the same existing iOS 27 simulator, identical definition hash,
+config, original 24 registered definitions (22 applicable), assertions and
+timeouts, with Studio open and no concurrent host builds/tests. Baseline
+`run_17b989625b26e426829036c93012461b` took 310.943s; trial
+`run_e4a50341bc2ab04091885cb58fdda528` took 308.320s. Both passed 22 attempts,
+69 checks and 128 settled inputs, closed 149 resources and had no extra attempts.
+The 0.84% wall-time reduction is not an established gain: Runner CPU was
+43.40s versus 43.58s and peak RSS 359.45 versus 359.58MiB. Engine mean CPU was
+7.49% versus 7.44% of one core, peak RSS 135.09 versus 134.81MiB.
+
+The trial was not retained. Reducing requested attributes did not establish a
+useful execution-cost reduction in this comparison, so it does not justify another
+native attribute contract. Production source/generated identities and installed runtime,
+CLI, plugin and Studio return to the qualified `698e72f` implementation. The
+experimental patch, source copies, signed builds, native logs and full comparison
+receipts remain in `.checks/ios-attribute-demand-20261027/`. This does not prove
+there is no possible benefit in a different workload, or that iOS performance
+has reached a limit.
