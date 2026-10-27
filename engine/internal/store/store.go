@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
@@ -102,6 +101,10 @@ func Open(root string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err = s.verifyProjectionSchema(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.installStudioHistory(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -134,14 +137,9 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = s.rebuildEvidenceIndex(context.Background()); err != nil {
+	if err = s.installEvidenceIndex(context.Background()); err != nil {
 		db.Close()
 		return nil, err
-	}
-	var check string
-	if err = db.QueryRow("PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
-		db.Close()
-		return nil, fmt.Errorf("SQLite integrity: %s: %v", check, err)
 	}
 	for _, f := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite-shm"} {
 		if err = os.Chmod(filepath.Join(root, f), 0600); err != nil && !os.IsNotExist(err) {

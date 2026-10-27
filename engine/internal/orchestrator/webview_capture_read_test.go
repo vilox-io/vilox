@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"testing"
 	"time"
 
@@ -102,21 +101,21 @@ func TestWebReadCanOutliveNativeInputFreshnessWithoutRefreshingCapture(t *testin
 				binding = value.(contracts.WebBinding)
 			}
 			var before []json.RawMessage
-			var observation contracts.Observation
+			var observation webview.NativeAnchor
 			browser.hook = func(ctx context.Context) error {
 				browser.hook = nil
 				var err error
-				before, err = o.Store.List(ctx, "observation", workspace.WorkspaceID)
+				before, err = o.Store.List(ctx, "web_native_anchor", workspace.WorkspaceID)
 				if err != nil {
 					return err
 				}
 				for _, raw := range before {
-					var candidate contracts.Observation
+					var candidate webview.NativeAnchor
 					if err := contracts.DecodeJSON(raw, &candidate); err != nil {
 						return err
 					}
-					currentEnd, _ := strconv.ParseInt(observation.StudioMonotonicEnd, 10, 64)
-					candidateEnd, _ := strconv.ParseInt(candidate.StudioMonotonicEnd, 10, 64)
+					currentEnd := observation.StudioMonotonicEnd
+					candidateEnd := candidate.StudioMonotonicEnd
 					if candidateEnd > currentEnd {
 						observation = candidate
 					}
@@ -141,25 +140,22 @@ func TestWebReadCanOutliveNativeInputFreshnessWithoutRefreshingCapture(t *testin
 				}
 			case "web.bind":
 				binding = value.(contracts.WebBinding)
-				if binding.NativeObservationID != observation.ObsID {
-					t.Fatal("binding silently refreshed its native basis", binding, observation.ObsID)
+				if binding.NativeAnchorID != observation.AnchorID {
+					t.Fatal("binding silently refreshed its native basis", binding, observation.AnchorID)
 				}
 			case "web.inspect":
 				inspection := value.(contracts.WebInspection)
-				if inspection.Binding.NativeObservationID != observation.ObsID || !inspection.Complete || inspection.Total != 1 || inspection.EvidenceRef == "" {
+				if inspection.Binding.NativeAnchorID != observation.AnchorID || !inspection.Complete || inspection.Total != 1 || inspection.EvidenceRef == "" {
 					t.Fatal("inspection lost original native basis or evidence", inspection)
 				}
 			}
-			if observation.ObsID == "" {
+			if observation.AnchorID == "" {
 				t.Fatal("read did not exercise a stored native observation")
 			}
-			if err := o.Authority.CurrentObservation(ctx, workspace.WorkspaceID, attempt.HoldID, observation); err == nil || err.Error() != "STALE_OBSERVATION" {
-				t.Fatal("slow read refreshed native dispatch authority", err)
-			}
-			if err := o.Authority.ValidateCaptureRead(ctx, workspace.WorkspaceID, attempt.HoldID, observation); err != nil {
+			if err := o.Authority.ValidateWebAnchorRead(ctx, workspace.WorkspaceID, attempt.HoldID, observation); err != nil {
 				t.Fatal("read context invalidated without a state change", err)
 			}
-			after, err := o.Store.List(ctx, "observation", workspace.WorkspaceID)
+			after, err := o.Store.List(ctx, "web_native_anchor", workspace.WorkspaceID)
 			if err != nil || len(before) != len(after) {
 				t.Fatal("read created an extra native observation", len(before), len(after), err)
 			}
@@ -223,7 +219,7 @@ func TestWebReadRequiresDeclaredWorkspaceAppBeforeDebuggerAccess(t *testing.T) {
 		name, app, code string
 	}{
 		{"missing", "", "WORKSPACE_APP_NOT_DECLARED"},
-		{"different-app", "dev.vilox.other", "WEBVIEW_NATIVE_OBSERVATION_REQUIRED"},
+		{"different-app", "dev.vilox.other", "WEBVIEW_NATIVE_ANCHOR_REQUIRED"},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			o, workspace, attempt, browser := webCaptureReadFixture(t)

@@ -216,7 +216,7 @@ func TestCloseTimeoutPreservesUnknownInputAndLiveSource(t *testing.T) {
 	if err = provider.SetInputFault("shutdown-unknown", "disconnect"); err != nil {
 		t.Fatal(err)
 	}
-	observation, err := o.Authority.Observe(context.Background(), "w", attempt.HoldID, contracts.ObserveCombined)
+	observation, err := o.Authority.Observe(context.Background(), "w", attempt.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}

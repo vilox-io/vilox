@@ -163,7 +163,7 @@ func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (pr
 	complete := true
 	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), SessionID: p.session, Projection: "combined"}, nil
 }
-func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	facts, err := p.observationFacts(ctx, d)
 	if err != nil {
 		return facts, err
@@ -194,7 +194,19 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	facts.Screenshot = b.Bytes()
 	return facts, nil
 }
-func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+func (p *Provider) AppContext(ctx context.Context, d contracts.Device) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d.SessionID != p.session {
+		return "", errors.New("NATIVE_SESSION_CHANGED")
+	}
+	return "dev.vilox.fixture", nil
+}
+
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
 	facts, err := p.observationFacts(ctx, d)
 	return contracts.NativeCandidate{CaptureSeq: facts.CaptureSeq, SessionID: facts.SessionID, AppContext: facts.AppContext, Viewport: facts.Viewport, Tree: facts.Tree, TreeStructure: facts.TreeStructure, TreeComplete: true}, err
 }

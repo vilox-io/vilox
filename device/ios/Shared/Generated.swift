@@ -25,6 +25,10 @@ struct NativeCandidate: Codable {
   var `keyboardVisible`: Bool?
   var `sessionId`: String
 }
+struct NativeCandidateRequest: Codable {
+  var `sessionId`: String
+  var `fields`: [String]
+}
 struct NativeCaptureEvidence: Codable {
   var `method`: String
   var `source`: NativeCaptureSource
@@ -170,15 +174,4 @@ struct UINode: Codable {
   var `selected`: Bool?
   var `editable`: Bool?
   var `unavailableFields`: [String]?
-}
-struct WebSelector: Codable {
-  var `steps`: [WebSelectorStep]
-}
-struct WebSelectorStep: Codable {
-  var `kind`: String
-  var `value`: String?
-  var `name`: String?
-  var `exact`: Bool?
-  var `includeHidden`: Bool?
-  var `index`: Int64?
 }

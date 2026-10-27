@@ -62,8 +62,8 @@ type changingStructureProvider struct {
 	reads      int
 }
 
-func (p *changingStructureProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d, projection)
+func (p *changingStructureProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -77,7 +77,7 @@ func TestObservationStoresEachIndependentCaptureStructure(t *testing.T) {
 		t.Run(structure, func(t *testing.T) {
 			a, provider, hold := setup(t)
 			a.providers[provider.Platform()] = &changingStructureProvider{Provider: provider, structures: []string{structure}}
-			observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil || observation.TreeStructure != structure {
 				t.Fatal("producer structure was discarded", observation.TreeStructure, err)
 			}
@@ -98,7 +98,7 @@ func TestObservationStoresEachIndependentCaptureStructure(t *testing.T) {
 	changing := &changingStructureProvider{Provider: provider, structures: []string{"hierarchical", "flat"}}
 	a.providers[provider.Platform()] = changing
 	for _, want := range changing.structures {
-		observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
+		observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 		if err != nil || observation.TreeStructure != want {
 			t.Fatal("independent native sample lost its structure", observation, err)
 		}

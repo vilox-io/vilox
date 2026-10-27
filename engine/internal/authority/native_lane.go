@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/executiontrace"
 )
 
 // State changes and native work have separate lifetimes. A device has one
@@ -49,6 +50,7 @@ func (m *deviceLock) Unlock() {
 }
 
 func (a *Authority) nativeTurn(ctx context.Context, device string) (func(), error) {
+	defer executiontrace.Stage(executiontrace.Bind(ctx, "", device), "native.queue")()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

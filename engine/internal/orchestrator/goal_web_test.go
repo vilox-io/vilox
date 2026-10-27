@@ -67,6 +67,9 @@ func TestGoalDOMUsesOneBoundContextAndCompilesPortableCaseWithExplicitCheck(t *t
 	if err != nil || result.Status != "completed" || len(result.Inputs) != 1 || result.Inputs[0].Settlement != "settled_ok" || result.Inputs[0].CertaintyMode != "verified_tool_receipt" || browser.sends != 1 {
 		t.Fatal(result, err, browser.sends)
 	}
+	if len(result.Steps) != 1 || result.Steps[0].NativeAnchorID == "" || result.Steps[0].ObservationID != "" {
+		t.Fatal("DOM input lost its own source identity", result.Steps)
+	}
 	source, inputs, err := compileGoalFlow(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs, Web: request.Web}, result)
 	if err != nil || inputs["account"] != browser.value || !strings.Contains(source, "goal-web-check-1") || strings.Contains(source, "contextId") || strings.Contains(source, "captureId") || strings.Contains(source, "nodeId") || strings.Contains(source, "\"act\"") {
 		t.Fatal(source, err)

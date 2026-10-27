@@ -3278,58 +3278,57 @@
     }
   },
   "currentAcceptance": {
-    "state": "five_device_deterministic_matrix_and_installed_product_shell_verified",
-    "updatedAt": "2026-10-24T18:31:05.521716+00:00",
-    "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
+    "state": "current_execution_pipeline_six_device_two_rounds_verified",
+    "updatedAt": "2026-10-27T07:05:09.626931+00:00",
+    "sourceTreeSha256": "09eab9560a7d2f34444af589879fdd8eee7300beac1160ad3145b2f77631d740",
     "currentWholeProductAccepted": false,
-    "sourceReviewScope": "Scoped parent source review of current session/reconnect/case boundaries, pre-effect resampling, demand-driven network activation and report/device UI. Not universal product correctness.",
+    "sourceReviewScope": "Parent review of affected execution timing, native read/input contracts, worker lifetime, WebView transport and closure, storage projections, report device labels, source/package/runtime identity. Broader product and deferred AI acceptance are not implied.",
     "deviceMatrix": {
-      "runId": "run_3c682e17bc202647b66dc9c805b1e450",
-      "acceptedRuntimeSource": "557c9cc5e93891d888a7fb01280b91820ed31d1fcf44f681c734642f2d76eac6",
-      "applicablePass": 110,
-      "platformSkips": 10,
-      "attempts": 110,
-      "retries": 0,
-      "reportVerified": true,
-      "evidenceIssues": 0,
-      "allRunAndAttemptResourcesClosed": true,
-      "scope": "Android physical vivo + Android simulator + iOS simulator + Harmony simulator API23 + Harmony physical API26, original24 Demo cases,22 applicable per device, draft run",
+      "runs": [
+        "run_e614c97a4fd64cdf68aec212bb555664",
+        "run_f9b00a0aae9a4219f3e527ed47341ca0"
+      ],
+      "scope": "Original24 Demo definitions;Android vivo+original simulator,iPhone12+iOS27 original simulator,Harmony API26 phone+API23 original simulator;22 applicable per device per round;draft runs,not publication of frozen cases.",
+      "attemptsPassed": 264,
+      "checksPassed": 840,
+      "settledInputs": 1602,
+      "rejectedBeforeEffect": 4,
+      "unknownInputs": 0,
+      "requiredAttemptResourcesClosed": 1764,
+      "parentNetworkSessionsClosed": 12,
+      "platformSkipsPerRound": 12,
+      "noExtraAttempts": true,
       "receipts": [
-        ".checks/device-execution-final-20261024/observe-repair/final-five-summary.json",
-        ".checks/device-execution-final-20261024/observe-repair/final-five-report.json",
-        ".checks/device-execution-final-20261024/observe-repair/final-native-engine-unchanged.json",
-        ".checks/device-execution-final-20261024/observe-repair/final-report-summary-source-delta.json"
+        ".checks/execution-pipeline-20261025/forward-recovery2-six-full-verification.json",
+        ".checks/execution-pipeline-20261025/forward-recovery2-six-repeat-verification.json"
       ]
     },
     "installedRuntime": {
-      "version": "0.1.0",
+      "version": "1.1.1",
       "protocol": "2.0.0",
-      "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
-      "runtimeId": "runtime_434159bb36262c454d37c29c8d691976",
-      "pid": 54849,
+      "sourceTreeSha256": "09eab9560a7d2f34444af589879fdd8eee7300beac1160ad3145b2f77631d740",
+      "runtimeId": "runtime_33aea8a9089c784b851b9f748133439c",
+      "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+      "pid": 96102,
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
+      "webURL": "http://127.0.0.1:58526",
       "MacCliPluginSourceReplaced": true,
       "currentCodexPluginCacheRefreshed": false,
-      "MacAutomaticallyStartedEngine": true,
-      "webURL": "http://127.0.0.1:58888"
+      "freshStdioMcpVerified": true
     },
-    "fullLocalVerificationPassed": false,
-    "fullLocalVerificationReceipt": ".checks/verification/run-mvejvtuc/results.json",
-    "currentFullVerification": "Original frozen full run had one actual Apple Vision deadline; unchanged focused repeat2.460s and full Orchestrator repeat210.207s passed. Original failed receipt retained. Remaining binary/UDS smoke/cancel checks and final UI367 tests passed.",
+    "fullLocalVerificationPassed": true,
+    "fullLocalVerificationReceipt": ".checks/verification/run-782uue3c/results.json",
+    "sourceUnchangedDuringVerification": true,
+    "parentSourceReviewReceipt": ".checks/execution-pipeline-20261025/forward-recovery2-parent-final-review.json",
     "notAccepted": [
-      "Actual AI model loop and iOS physical are explicitly deferred by user.",
-      "Original full-run OCR deadline root cause remains unconfirmed despite successful focused and full-package repeats.",
-      "Formal high-load/long-duration performance and all-protocol phone gRPC coverage are not established by this Demo matrix.",
-      "Historical ANA route closure remains unresolved; user stopped ANA investigation."
+      "Actual AI service and extra business App acceptance deferred by user.",
+      "Harmony timed background return remains singleton-only; non-singleton implementation not claimed.",
+      "Two complete repeated matrices are not a multihour leak proof or a claim of absolute performance optimum.",
+      "Historical retired-device unknown inputs/resource obligations remain; only current run resources are claimed closed.",
+      "New installed stdio MCP verified; currently-open Codex connection reload not claimed.",
+      "Development signed candidate, not production notarized."
     ],
-    "priorSourceAcceptanceLedger": ".checks/device-execution-final-20261024/observe-repair/prior-current-acceptance-ledger.json",
-    "parentSourceReviewReceipt": ".checks/device-execution-final-20261024/observe-repair/parent-final-review.json",
-    "composedLocalChecksPassed": true,
-    "reportDisplay": {
-      "deviceLabelsUnified": true,
-      "timelineDefaultCollapsed": true,
-      "receipt": ".checks/device-execution-final-20261024/observe-repair/final-studio-ui-verification.json"
-    }
+    "priorSourceAcceptanceLedger": ".checks/execution-pipeline-20261025/requirements-before-final-09eab956.json"
   },
   "historicalDeliveryRecords": {
     "lastLocalVerification": ".checks/verification/run-gajkg58m/results.json",
@@ -6095,41 +6094,41 @@
     }
   },
   "independentReview": {
-    "verdict": "pending_whole_product",
-    "parentAcceptance": "scoped_repairs_and_runtime_paths_reviewed_whole_worktree_review_pending",
-    "scope": "Final current source and actual scoped verification receipts",
-    "executionSelection": "Current Codex GPT parent. No subagent or Opus review in this closeout.",
-    "currentScopedReviewReceipt": ".checks/foundation-audit-20261022/candidate-acceptance/delivery-webview-parent-review.json",
-    "pendingScope": "Full existing worktree requirements/contracts/regression review. New documentation-only delta checked separately; earlier workers or historical scores do not constitute final parent review."
+    "verdict": "scoped_parent_review_passed_whole_product_not_claimed",
+    "parentAcceptance": "current_execution_pipeline_and_actual_six_device_receipts_reviewed",
+    "scope": "Parent review of affected execution timing, native read/input contracts, worker lifetime, WebView transport and closure, storage projections, report device labels, source/package/runtime identity. Broader product and deferred AI acceptance are not implied.",
+    "executionSelection": "Current Codex GPT root only;no new subagent or Opus review.",
+    "currentScopedReviewReceipt": ".checks/execution-pipeline-20261025/forward-recovery2-parent-final-review.json",
+    "pendingScope": "Deferred actual AI loop,extra business apps,broader product/release gates and declared singleton limitation;see currentAcceptance.notAccepted."
   },
   "releaseCandidate": {
-    "state": "development_signed_installed_scoped_acceptance_complete",
-    "version": "0.1.0",
-    "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
-    "schemaHash": "da13f02e2857ce05764a547c48492b9ec07898f849e51855f6d87e95cdc66885",
-    "receipt": ".checks/device-execution-final-20261024/candidate-002-report-summary/build-receipt.json",
-    "studioBuildReceipt": ".checks/device-execution-final-20261024/candidate-002-report-summary-studio/build-receipt.json",
-    "parentArtifactReviewReceipt": ".checks/device-execution-final-20261024/observe-repair/final-studio-ui-verification.json",
+    "state": "development_signed_installed_execution_pipeline_accepted",
+    "version": "1.1.1",
+    "sourceTreeSha256": "09eab9560a7d2f34444af589879fdd8eee7300beac1160ad3145b2f77631d740",
+    "schemaHash": "9afb5794b32a94b5ef774e64481a105d697eab9df2ecf17a392b1df2d548097f",
+    "receipt": ".checks/execution-pipeline-20261025/forward-recovery2-runtime/build-receipt.json",
+    "studioBuildReceipt": ".checks/execution-pipeline-20261025/forward-recovery2-studio/build-receipt.json",
+    "parentArtifactReviewReceipt": ".checks/execution-pipeline-20261025/forward-recovery2-parent-final-review.json",
     "developmentSigningPerformed": true,
     "productionSigned": false,
     "notarized": false,
     "currentWorkingTreeAccepted": false,
     "candidateSourceMatchesWorkingTree": true,
     "installedRuntimeMatchesWorkingTree": true,
-    "installedServicesReplacedThisRound": true,
-    "nativeQualificationAccepted": false,
-    "simulatorMatrixAcceptedForCurrentWorkingTree": false,
+    "buildReceiptNativeQualificationAccepted": false,
+    "currentNativeMatrixAccepted": true,
     "modelAcceptanceDeferred": true,
-    "dmg": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/dist/Vilox-0.1.0-macos-arm64-candidate.dmg",
-    "dmgSha256": "1d6dac9277a2f1711f84efebd197cc698bfc3e77699c5960e70e7a339b892f40",
-    "plugin": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/device-execution-final-20261024/candidate-002-report-summary/plugin",
+    "dmg": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/dist/Vilox-1.1.1-macos-arm64-candidate.dmg",
+    "dmgSha256": "25590d798be23d88101911c04fc10e1301c19a13431f524df2dbd6ea6a26846f",
+    "plugin": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/forward-recovery2-runtime/plugin",
     "pendingAcceptance": [
-      "Actual AI model loop and iOS physical are explicitly deferred by user.",
-      "Original full-run OCR deadline root cause remains unconfirmed despite successful focused and full-package repeats.",
-      "Formal high-load/long-duration performance and all-protocol phone gRPC coverage are not established by this Demo matrix.",
-      "Historical ANA route closure remains unresolved; user stopped ANA investigation."
-    ],
-    "priorSourceAcceptanceLedger": ".checks/parallel-final-audit-20261023/prior-current-acceptance-ledger.json"
+      "Actual AI service and extra business App acceptance deferred by user.",
+      "Harmony timed background return remains singleton-only; non-singleton implementation not claimed.",
+      "Two complete repeated matrices are not a multihour leak proof or a claim of absolute performance optimum.",
+      "Historical retired-device unknown inputs/resource obligations remain; only current run resources are claimed closed.",
+      "New installed stdio MCP verified; currently-open Codex connection reload not claimed.",
+      "Development signed candidate, not production notarized."
+    ]
   },
   "focusedRequirements": [
     "WR02",

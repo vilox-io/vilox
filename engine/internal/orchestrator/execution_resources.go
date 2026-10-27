@@ -82,6 +82,11 @@ func (o *Orchestrator) recoverExecutionResources(ctx context.Context, run contra
 	if err := o.Auth.RevokeAttempts(ctx, run.AttemptIDs, run.WorkspaceID); err != nil {
 		return err
 	}
+	if o.Authority != nil && o.Authority.WebViews != nil {
+		if err := o.Authority.WebViews.RecoverOwner(ctx, run.WorkspaceID, run.RunID); err != nil {
+			return err
+		}
+	}
 	attempts := map[string]bool{}
 	for _, id := range run.AttemptIDs {
 		attempts[id] = true

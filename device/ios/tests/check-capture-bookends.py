@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory(prefix='vilox-capture-bookends-') as directory:
     subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-Wall', '-Wextra', '-Werror',
                     '-framework', 'Foundation', '-framework', 'CoreGraphics',
                     '-I', str(path), str(HERE / 'native-capture-bookends.m'), '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
+    sample = path / 'scalar-node.json'
+    subprocess.run([str(binary), str(sample)], check=True)
     main = path / 'main.swift'
     fixture = (HERE / 'native-capture-bookends.swift').read_text()
     if fixture.count('// PRODUCTION_OBSERVE') != 1:
@@ -52,6 +53,6 @@ with tempfile.TemporaryDirectory(prefix='vilox-capture-bookends-') as directory:
     errors = (HERE.parent / 'Runner/NativeReadError.swift').read_text()
     main.write_text('import Foundation\nimport CoreGraphics\nimport Dispatch\n' + errors + project + fixture)
     swift_binary = path / 'swift-check'
-    subprocess.run(['xcrun', 'swiftc', '-warnings-as-errors', str(main), '-framework', 'Foundation',
+    subprocess.run(['xcrun', 'swiftc', '-warnings-as-errors', str(HERE.parent / 'Shared/JSONValue.swift'), str(main), '-framework', 'Foundation',
                     '-framework', 'CoreGraphics', '-o', str(swift_binary)], check=True)
-    subprocess.run([str(swift_binary)], check=True)
+    subprocess.run([str(swift_binary), str(sample), str(HERE.parent.parent.parent / 'contracts/generated/native-schema.json')], check=True)

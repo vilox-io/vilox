@@ -58,7 +58,11 @@ def compile_contracts(directory: Path):
 
     native = flatten("native.schema.json")
     engine = flatten("schema.json", include_all=True)
-    engine["x-input-operations"] = copy.deepcopy(native["x-input-operations"])
+    native_inputs = native["x-input-operations"]
+    engine_inputs = engine.get("x-input-operations", {})
+    if set(native_inputs) & set(engine_inputs):
+        raise ValueError("Duplicate native and Engine input operations")
+    engine["x-input-operations"] = {**copy.deepcopy(native_inputs), **engine_inputs}
     engine["x-platform-input-defaults"] = copy.deepcopy(native["x-platform-input-defaults"])
     return engine, native
 

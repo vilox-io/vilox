@@ -18,6 +18,7 @@ import type {
   CheckResult,
   ModelReview,
   CaseDraftBase,
+  Verdict,
 } from "../generated/protocol";
 import {
   Badge,
@@ -51,6 +52,13 @@ const authorStages: Record<AuthorFailure["stage"], string> = {
   fixture: "fixture 收尾",
   operation: "作者操作 operation",
 };
+
+function VerdictBadge({ verdict, state = "incomplete" }: { verdict?: Verdict; state?: string }) {
+  const preparationFailed = verdict?.headline === "incomplete" && verdict.reasons.includes("prepare_failed");
+  return <Badge state={preparationFailed ? "fail" : verdict?.headline ?? state}>
+    {preparationFailed ? "准备失败" : undefined}
+  </Badge>;
+}
 
 function validRegion(bounds?: readonly number[]): bounds is readonly number[] {
   return !!bounds && bounds.length === 4 && bounds.every((value) => Number.isSafeInteger(value) && value >= 0) &&
@@ -538,7 +546,7 @@ export function ReportView({
                       const notApplicable = row?.status === "skip" || row?.applicable === false;
                       return (
                         <td key={device.deviceId}>
-                          {notApplicable ? <span title="不计入这台设备的必测项"><Badge state="skip">平台不适用</Badge></span> : <Badge state={row?.verdict?.headline ?? "incomplete"} />}
+                          {notApplicable ? <span title="不计入这台设备的必测项"><Badge state="skip">平台不适用</Badge></span> : <VerdictBadge verdict={row?.verdict} state={row?.status === "queued" || row?.status === "running" ? row.status : "incomplete"} />}
                         </td>
                       );
                     })}
@@ -561,7 +569,7 @@ export function ReportView({
               setUnavailable("");
             }}
           >
-            <Badge state={a.verdict?.headline ?? "undetermined"} />
+            <VerdictBadge verdict={a.verdict} state={a.lifecycle} />
             {deviceLabel(report.devices?.find((device) => device.deviceId === a.deviceId), a.deviceId)}{" "}
             · 第 {a.index + 1} 次
           </button>
@@ -570,6 +578,9 @@ export function ReportView({
       {selected ? (
         <>
           <GoalTrace goals={report.goals ?? []} devices={report.devices} attemptId={selected.attemptId} />
+          {selected.lifecycle === "prepare_failed" && <p className="warning-text" role="status">
+            准备阶段失败，本次用例步骤和断言未执行。尝试证据记录了具体阶段与原因。
+          </p>}
           {selected.generatedDraft && <GeneratedDraftLink attempt={selected} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
           <div className="dimension-row">
             <Badge
@@ -677,6 +688,12 @@ export function ReportView({
                   <strong>{authorStages[failure.stage]}</strong>
                   <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
                 </div>)}
+              </section>}
+              {!!selected.evidenceRefs?.length && <section aria-label="本次尝试证据">
+                <h3>本次尝试证据</h3>
+                <div className="actions">{Array.from(new Set(selected.evidenceRefs)).map(id => <button
+                  className="subtle" key={id} onClick={() => void openEvidence(id)}
+                >查看尝试证据 {id.slice(-8)}</button>)}</div>
               </section>}
               {!!selected.attachments?.length && <section className="report-attachments" aria-label="本次尝试附件">
                 <h3>本次尝试附件</h3>

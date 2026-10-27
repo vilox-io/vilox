@@ -50,7 +50,7 @@ func TestNativeCandidateRefreshesAReadCrossingControlLifetime(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	candidate, err := scope.readFacts(ctx, false)
+	candidate, err := scope.readFacts(ctx, false, providers.CaptureOptions{})
 	if err != nil || candidate.ObsID != "" || time.Since(checked) <= controlFactLifetime {
 		t.Fatal("matching live response was rejected at the old fact deadline", candidate, err)
 	}
@@ -72,12 +72,12 @@ func TestNativeCandidateCannotOverwriteLaterControlFailure(t *testing.T) {
 	}
 	// The candidate has already been received and validated. A failure saved
 	// before its lane recheck is a later host fact and must remain authoritative.
-	candidate, err := p.ObserveCandidate(ctx, scope.device)
+	candidate, err := p.ObserveCandidate(ctx, scope.device, providers.CaptureOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	received := time.Now()
-	if err = providers.ValidateCandidate(candidate, scope.device); err != nil {
+	if err = providers.ValidateCandidate(candidate, scope.device, providers.CaptureOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	revision := setCandidateControl(t, a, h.DeviceID, func(c *contracts.DeviceControl) {
@@ -107,7 +107,7 @@ func TestNativeCandidateRefreshIsNotOneDeviceWritePerPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = scope.readFacts(ctx, false); err != nil {
+	if _, err = scope.readFacts(ctx, false, providers.CaptureOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var first contracts.Device
@@ -116,7 +116,7 @@ func TestNativeCandidateRefreshIsNotOneDeviceWritePerPoll(t *testing.T) {
 		t.Fatal("due control fact was not refreshed once", initial, firstRevision, err)
 	}
 	for range 10 {
-		if _, err = scope.readFacts(ctx, false); err != nil {
+		if _, err = scope.readFacts(ctx, false, providers.CaptureOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}

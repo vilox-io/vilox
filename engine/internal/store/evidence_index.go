@@ -70,23 +70,23 @@ func changesEvidence(docs []Doc) bool {
 }
 
 const evidenceIndexSchema = `
-CREATE TABLE evidence_index(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL CHECK(typeof(size)='integer' AND size>=0),created_ns INTEGER,expires_ns INTEGER,FOREIGN KEY(hash,size) REFERENCES evidence_objects(hash,size));
-CREATE INDEX evidence_expiry ON evidence_index(workspace,expires_ns,id);
-CREATE INDEX evidence_created_age ON evidence_index(workspace,created_ns,id);
-CREATE INDEX evidence_hash ON evidence_index(hash);
-CREATE INDEX evidence_unconfirmed ON evidence_index(workspace) WHERE created_ns IS NULL OR expires_ns IS NULL;
-CREATE TABLE evidence_object_refs(hash TEXT PRIMARY KEY,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0));
-CREATE TABLE evidence_workspace_objects(workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0),PRIMARY KEY(workspace,hash));
-CREATE TABLE evidence_workspace_usage(workspace TEXT PRIMARY KEY,bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=0));
+CREATE TABLE IF NOT EXISTS evidence_index(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL CHECK(typeof(size)='integer' AND size>=0),created_ns INTEGER,expires_ns INTEGER,FOREIGN KEY(hash,size) REFERENCES evidence_objects(hash,size));
+CREATE INDEX IF NOT EXISTS evidence_expiry ON evidence_index(workspace,expires_ns,id);
+CREATE INDEX IF NOT EXISTS evidence_created_age ON evidence_index(workspace,created_ns,id);
+CREATE INDEX IF NOT EXISTS evidence_hash ON evidence_index(hash);
+CREATE INDEX IF NOT EXISTS evidence_unconfirmed ON evidence_index(workspace) WHERE created_ns IS NULL OR expires_ns IS NULL;
+CREATE TABLE IF NOT EXISTS evidence_object_refs(hash TEXT PRIMARY KEY,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0));
+CREATE TABLE IF NOT EXISTS evidence_workspace_objects(workspace TEXT NOT NULL,hash TEXT NOT NULL,size INTEGER NOT NULL,refs INTEGER NOT NULL CHECK(refs>0),PRIMARY KEY(workspace,hash));
+CREATE TABLE IF NOT EXISTS evidence_workspace_usage(workspace TEXT PRIMARY KEY,bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=0));
 CREATE TABLE IF NOT EXISTS evidence_reference_revision(workspace TEXT PRIMARY KEY,revision INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS docs_observation_hold ON docs(workspace,json_extract(body,'$.origin.holdId'),id) WHERE kind='observation';
-CREATE TRIGGER evidence_index_insert AFTER INSERT ON evidence_index BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_index_insert AFTER INSERT ON evidence_index BEGIN
  SELECT CASE WHEN EXISTS(SELECT 1 FROM evidence_object_refs WHERE hash=NEW.hash AND size!=NEW.size) THEN RAISE(ABORT,'EVIDENCE_OBJECT_SIZE_CONFLICT') END;
  INSERT INTO evidence_workspace_usage(workspace,bytes) VALUES(NEW.workspace,CASE WHEN EXISTS(SELECT 1 FROM evidence_workspace_objects WHERE workspace=NEW.workspace AND hash=NEW.hash) THEN 0 ELSE NEW.size END) ON CONFLICT(workspace) DO UPDATE SET bytes=bytes+excluded.bytes;
  INSERT INTO evidence_workspace_objects(workspace,hash,size,refs) VALUES(NEW.workspace,NEW.hash,NEW.size,1) ON CONFLICT(workspace,hash) DO UPDATE SET refs=refs+1;
  INSERT INTO evidence_object_refs(hash,size,refs) VALUES(NEW.hash,NEW.size,1) ON CONFLICT(hash) DO UPDATE SET refs=refs+1;
 END;
-CREATE TRIGGER evidence_index_delete AFTER DELETE ON evidence_index BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_index_delete AFTER DELETE ON evidence_index BEGIN
  UPDATE evidence_workspace_usage SET bytes=bytes-CASE WHEN (SELECT refs FROM evidence_workspace_objects WHERE workspace=OLD.workspace AND hash=OLD.hash)=1 THEN OLD.size ELSE 0 END WHERE workspace=OLD.workspace;
  DELETE FROM evidence_workspace_objects WHERE workspace=OLD.workspace AND hash=OLD.hash AND refs=1;
  UPDATE evidence_workspace_objects SET refs=refs-1 WHERE workspace=OLD.workspace AND hash=OLD.hash;
@@ -94,48 +94,25 @@ CREATE TRIGGER evidence_index_delete AFTER DELETE ON evidence_index BEGIN
  UPDATE evidence_object_refs SET refs=refs-1 WHERE hash=OLD.hash;
 END;
 CREATE TRIGGER IF NOT EXISTS evidence_doc_delete AFTER DELETE ON docs WHEN OLD.kind='evidence' BEGIN DELETE FROM evidence_index WHERE id=OLD.id; END;
-CREATE TRIGGER evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND OLD.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;`
 
-// These tables are derived from the current authoritative docs, not a second
-// reader or a migration of historical evidence. Rebuilding is startup-only and
-// atomic: a crash cannot expose half-rebuilt quota/refcount state.
-func (s *Store) rebuildEvidenceIndex(ctx context.Context) error {
+// Projections persist with their documents. Every document write updates them
+// in the same transaction; opening a Store must not drop and rebuild them.
+func (s *Store) installEvidenceIndex(ctx context.Context) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS evidence_index; DROP TABLE IF EXISTS evidence_object_refs; DROP TABLE IF EXISTS evidence_workspace_objects; DROP TABLE IF EXISTS evidence_workspace_usage;
-DROP TRIGGER IF EXISTS evidence_references_insert; DROP TRIGGER IF EXISTS evidence_references_update; DROP TRIGGER IF EXISTS evidence_references_delete;`+evidenceIndexSchema); err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,workspace,body FROM docs WHERE kind='evidence'")
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id, workspace string
-		var raw []byte
-		if err = rows.Scan(&id, &workspace, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		if err = writeEvidenceIndex(ctx, tx, id, workspace, raw); err != nil {
-			rows.Close()
-			return err
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+	if _, err = tx.ExecContext(ctx, evidenceIndexSchema); err != nil {
 		return err
 	}
 	return tx.Commit()

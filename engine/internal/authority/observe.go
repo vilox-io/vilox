@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
@@ -13,11 +14,13 @@ import (
 	"time"
 )
 
-func (a *Authority) Observe(ctx context.Context, workspace, hold string, projection contracts.ObservationProjection) (contracts.Observation, error) {
+func (a *Authority) Observe(ctx context.Context, workspace, hold string, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, error) {
 	h, e := a.Hold(ctx, hold, workspace)
 	if e != nil {
 		return contracts.Observation{}, e
 	}
+	ctx = executiontrace.Bind(ctx, "", h.DeviceID)
+	defer executiontrace.Stage(ctx, "capture.retained")()
 	releaseNative, e := a.nativeTurn(ctx, h.DeviceID)
 	if e != nil {
 		return contracts.Observation{}, e
@@ -48,7 +51,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 		start = store.Now()
 		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
 		return readConnected(ctx, a, workspace, d, func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
-			return p.Observe(ctx, device, projection)
+			return p.Observe(ctx, device, projection, options)
 		})
 	})
 	if e != nil {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-25T13:05:08.114129+00:00",
+  "updatedAt": "2026-10-26T10:56:05.728531+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -2271,6 +2271,16 @@
           "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
           "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
           "changed": false
+        },
+        {
+          "repository": "appium/appium-uiautomator2-server",
+          "checkedAt": "2026-10-25T18:49:29.907894+00:00",
+          "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "defaultRef": "refs/remotes/origin/master",
+          "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -2338,6 +2348,13 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/model/UiElementSnapshot.java",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/UiElementSnapshot.java",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "collectAttributes and includedAttributes source projection"
         }
       ],
       "historicalSourceEvidence": [
@@ -2478,7 +2495,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "native-failure-root-causes-20261026"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2513,6 +2531,25 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-25T18:49:22.706314+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "defaultRef": "refs/remotes/origin/master",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-26T10:54:38.198901+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -2633,6 +2670,26 @@
           "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBElementCommands.m",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "handleSetValue, handleTap and call edges; selected functions"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "fb_snapshotForAttributeName, wdValue and attribute-specific source selection"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Routing/FBElementCache.m",
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Routing/FBElementCache.m",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "elementForUUID(checkStaleness:), retained handle versus fresh standard snapshot"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIApplication+FBHelpers.m",
+          "record": "updates/2026-10-26-native-failure-root-causes.md",
+          "scope": "selected lifecycle or physical service transport; not a whole-repository audit"
         }
       ],
       "historicalSourceEvidence": [
@@ -3566,6 +3623,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-25T18:49:22.708746+00:00",
+          "head": "45125d717b207736dd47bc7969edbff7807a6e6d",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "7ee441f2f1a38955030e3b5319ad6bad3b88d286",
+          "changed": true,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -3863,6 +3930,27 @@
           "url": "https://github.com/callstack/agent-device/blob/7ee441f2f1a38955030e3b5319ad6bad3b88d286/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandDispatch.swift",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "retrieved-not-expanded"
+        },
+        {
+          "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "capture acquisition and abandoned main-thread/XCTest work ownership"
+        },
+        {
+          "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotBackendCapabilities.swift",
+          "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotBackendCapabilities.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "private AX capability restricted to simulator"
+        },
+        {
+          "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotCapturePlan.swift",
+          "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotCapturePlan.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "plan ordering, quality states, total deadline, sparse terminal policy"
         }
       ],
       "historicalSourceEvidence": [
@@ -4095,7 +4183,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "native-failure-root-causes-20261026"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4115,6 +4204,15 @@
           "error": null,
           "defaultRef": "refs/heads/main",
           "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "changed": false
+        },
+        {
+          "repository": "danielpaulus/go-ios",
+          "checkedAt": "2026-10-26T10:54:38.198901+00:00",
+          "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "exitCode": 0,
+          "error": null,
           "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
           "changed": false
         }
@@ -4149,6 +4247,12 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "path": "ios/webinspector/webinspector.go",
+          "record": "updates/2026-10-26-native-failure-root-causes.md",
+          "scope": "selected lifecycle or physical service transport; not a whole-repository audit"
         }
       ],
       "historicalSourceEvidence": [
@@ -4349,9 +4453,27 @@
           "head": "799b32a55714edc591c2dee0acb8890da13e520b",
           "previousHead": "a83e0f7db62537bc90ea9daa22501d05f3177b2e",
           "changed": true
+        },
+        {
+          "repository": "devicelab-dev/maestro-runner",
+          "checkedAt": "2026-10-25T18:49:26.309768+00:00",
+          "head": "799b32a55714edc591c2dee0acb8890da13e520b",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "799b32a55714edc591c2dee0acb8890da13e520b",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "799b32a55714edc591c2dee0acb8890da13e520b",
+          "path": "drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Interaction.swift",
+          "url": "https://github.com/devicelab-dev/maestro-runner/blob/799b32a55714edc591c2dee0acb8890da13e520b/drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Interaction.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "TextEntryTiming declarations and system-back/app-switcher coordinate paths only"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "161c73acef703ff8d56d57c67f631755528d8b1c",
@@ -5118,6 +5240,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "droidrun/mobilerun-portal",
+          "checkedAt": "2026-10-25T18:49:26.323407+00:00",
+          "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -5308,6 +5440,20 @@
           "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "tap/swipe/global action; implementation read"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "buildFullAccessibilityTreeJson filtering, missing children and traversal exceptions"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "inputText session generation, snapshot/selection, commit accepted versus unknown"
         }
       ],
       "historicalSourceEvidence": [
@@ -6367,6 +6513,16 @@
           "method": "git ls-remote HEAD",
           "previousHead": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
           "changed": false
+        },
+        {
+          "repository": "google-research/android_world",
+          "checkedAt": "2026-10-25T18:49:32.418976+00:00",
+          "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -6504,6 +6660,20 @@
           "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/task_evals/task_eval.py",
           "record": "updates/2026-10-24-decision-driven-testing.sources.json",
           "scope": "Selected task initialization, agent episode, environment success evaluation and teardown; task suite not executed."
+        },
+        {
+          "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "path": "android_world/env/interface.py",
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/interface.py",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "_get_state, _get_stable_state and optional get_state waiting behavior"
+        },
+        {
+          "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "path": "android_world/google/apps/java/com/google/androidenv/accessibilityforwarder/AccessibilityTreeCreator.kt",
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/google/apps/java/com/google/androidenv/accessibilityforwarder/AccessibilityTreeCreator.kt",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "processWindows/processWindow and processNodesInWindow traversal entry"
         }
       ],
       "historicalSourceEvidence": [
@@ -8982,6 +9152,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "checkedAt": "2026-10-25T18:49:22.706698+00:00",
+          "head": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -9342,6 +9522,13 @@
           "url": "https://github.com/mobile-dev-inc/Maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/XCTest/AXClientSwizzler.swift",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "snapshot parameter swizzle; implementation read"
+        },
+        {
+          "commit": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "keyboard wait timeout behavior, first-character split, 500ms delay, typing frequency"
         }
       ],
       "historicalSourceEvidence": [
@@ -9473,6 +9660,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-25T18:49:26.470606+00:00",
+          "head": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -9576,6 +9773,20 @@
           "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/webdriver-agent.ts",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "withinSession, tap/keys, create/delete session; selected functions"
+        },
+        {
+          "commit": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+          "path": "src/android.ts",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/android.ts",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "getUiAutomatorDump subprocess loop and getUiAutomatorXml"
+        },
+        {
+          "commit": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+          "path": "src/ios.ts",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/ios.ts",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "wda tunnel/forward/running prerequisites and go-ios subprocess adapter"
         }
       ],
       "historicalSourceEvidence": [
@@ -10489,6 +10700,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "openatx/uiautomator2",
+          "checkedAt": "2026-10-25T18:49:29.640547+00:00",
+          "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "defaultRef": "refs/remotes/origin/master",
+          "previousHead": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -10559,6 +10780,13 @@
           "path": "uiautomator2/core.py",
           "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py",
           "record": "updates/2026-10-25-device-execution-performance.sources.json"
+        },
+        {
+          "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "path": "uiautomator2/core.py",
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "AdbHTTPConnection and _http_request stream lifetime; server launch source family"
         }
       ],
       "historicalSourceEvidence": [
@@ -10911,6 +11139,16 @@
           "method": "GitHub commits/HEAD and pinned recursive tree; raw selected sources",
           "record": "updates/2026-10-25-device-execution-performance.sources.json",
           "scope": "selected implementation paths only; no upstream execution or performance reproduction"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-25T18:49:22.710101+00:00",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "defaultRef": "refs/remotes/origin/master",
+          "previousHead": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -11065,6 +11303,20 @@
           "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/widget_operator.cpp",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "InputText focus/delay and RetrieveWidget calls; selected functions"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "component getter refresh edges, RegisterUiDriverInputText fixed focus delays"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/ui_driver.cpp",
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "RetrieveWidget, FindWidgets, UpdateUIWindows call edges and UI-steady wait"
         }
       ],
       "historicalSourceEvidence": [
@@ -11216,6 +11468,16 @@
           "method": "git ls-remote HEAD",
           "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
           "changed": false
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-25T18:49:26.584297+00:00",
+          "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -11405,6 +11667,34 @@
           "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ScreenSettle.swift",
           "record": "updates/2026-10-24-decision-driven-testing.sources.json",
           "scope": "Selected OCR/source identity, coordinate mapping and reuse of captured frames; full native executor not audited."
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/ActionHandler.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ActionHandler.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "application frame/orientation reuse; freshness limits"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/FastActionHandler.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/FastActionHandler.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "event synthesis, text typing speed and gesture event paths"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/QuiescenceDisabler.m",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/QuiescenceDisabler.m",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "load-time swizzle versus post-bootstrap global application-state timeout"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/ScreenSettle.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ScreenSettle.swift",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "downsampled pixel change/quiet-state policy; visual versus semantic completion"
         }
       ],
       "historicalSourceEvidence": [
@@ -11655,6 +11945,16 @@
           "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
           "previousHead": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
           "changed": false
+        },
+        {
+          "repository": "RedwindA/ictrl",
+          "checkedAt": "2026-10-25T18:49:29.514199+00:00",
+          "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [],
@@ -12916,6 +13216,16 @@
           "method": "git ls-remote HEAD",
           "previousHead": "5ba6f2382c1c8020c8538850900a88cb831cad13",
           "changed": false
+        },
+        {
+          "repository": "web-infra-dev/midscene",
+          "checkedAt": "2026-10-25T18:49:32.512484+00:00",
+          "head": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -13121,6 +13431,13 @@
           "url": "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/harmony/src/agent.ts",
           "record": "updates/2026-10-24-decision-driven-testing.sources.json",
           "scope": "Selected Jev action choices/delegation, plan cache fallback, visual mapping; Harmony Agent assembly only, not HDC runtime validation."
+        },
+        {
+          "commit": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+          "path": "packages/android/src/ui-tree-capture.ts",
+          "url": "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/android/src/ui-tree-capture.ts",
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+          "reviewScope": "dumpAccessibilityXml and validateUITreeDisplay; repeated shell/process boundary"
         }
       ],
       "historicalSourceEvidence": [
@@ -13847,6 +14164,16 @@
           "head": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
           "previousHead": "80006885df81531ce7a874b3b0df65980e25e59b",
           "changed": true
+        },
+        {
+          "repository": "zhongerxin/iPhone-use",
+          "checkedAt": "2026-10-25T18:49:29.597179+00:00",
+          "head": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+          "defaultRef": "refs/remotes/origin/main",
+          "previousHead": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -14352,6 +14679,21 @@
       "deviceTestsExecuted": false,
       "performanceReproduced": false,
       "reviewOwner": "current Codex main thread"
+    },
+    {
+      "id": "execution-pipeline-comparison-20261025",
+      "report": "updates/2026-10-25-execution-pipeline-comparison.md",
+      "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+      "remoteRepositoriesChecked": 14,
+      "retrievedFiles": 49,
+      "selectedFunctionsFiles": 22,
+      "owner": "current Codex main thread",
+      "upstreamExecuted": false,
+      "upstreamPerformanceReproduced": false,
+      "viloxSimulatorComparisonExecuted": true,
+      "physicalDeviceAcceptanceRequired": false,
+      "status": "A/B hotspots passed; auxiliary metadata projection and full regression pending",
+      "checkedAt": "2026-10-25T19:58:25.562673+00:00"
     }
   ]
 }

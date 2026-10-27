@@ -26,8 +26,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS network_doc_update AFTER UPDATE OF body,workspace ON docs WHEN NEW.kind IN ('flow','manual_network_snapshot','network_stream_chunk') BEGIN
  UPDATE network_index SET workspace=NEW.workspace,session_id=COALESCE(json_extract(NEW.body,'$.sessionId'),''),binding_id=COALESCE(json_extract(NEW.body,'$.bindingId'),''),flow_id=COALESCE(json_extract(NEW.body,'$.flowId'),'') WHERE kind=NEW.kind AND id=NEW.id;
 END;
-INSERT OR IGNORE INTO network_index(kind,id,workspace,session_id,binding_id,flow_id)
- SELECT kind,id,workspace,COALESCE(json_extract(body,'$.sessionId'),''),COALESCE(json_extract(body,'$.bindingId'),''),COALESCE(json_extract(body,'$.flowId'),'') FROM docs WHERE kind IN ('flow','manual_network_snapshot','network_stream_chunk') ORDER BY created,id;`
+`
 
 func (s *Store) installNetworkIndex(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, networkIndexSchema)

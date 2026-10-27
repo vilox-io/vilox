@@ -74,6 +74,19 @@ class NativeRuntimeTest {
         assertEquals("dev.vilox.demo", runtime.request("/v2/app-context", request(id)).getString("appContext"))
     }
 
+    @Test fun candidateRequiresExplicitFieldsBeforeAnySdkRead() {
+        val id = session()
+        val before = Automation.reads
+        for (body in listOf(request(id), request(id).put("fields", "text"))) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.request("/v2/candidate", body) }
+        }
+        assertEquals(before, Automation.reads)
+        for (fields in listOf(listOf("id", "text"), listOf("id", "visible"))) {
+            validator.validate("NativeCandidateRequest", request(id).put("fields", JSONArray(fields)))
+        }
+        assertEquals("idle", runtime.request("/v2/session/status", request(id)).getString("state"))
+    }
+
     @Test fun oldProtocolAndExtraIdentityFieldsAreRejectedBeforeSdkAdmission() {
         val session = session()
         for (invalid in listOf(command("bad", session).put("protocolVersion", "1.0.0"),
@@ -260,6 +273,12 @@ class NativeRuntimeTest {
             return AccessibilityNodeInfo.obtain().apply {
                 packageName = "dev.vilox.demo"; shadowOf(this).setRefreshReturnValue(true)
             }
+        }
+        @Implementation protected fun executeShellCommand(command: String): android.os.ParcelFileDescriptor {
+            check(command == "dumpsys -t 1 window " + if (android.os.Build.VERSION.SDK_INT >= 29) "displays" else "windows")
+            if (failRoot) error("controlled metadata source failure")
+            reads++; entered?.countDown(); check(release?.await(5, TimeUnit.SECONDS) != false)
+            return focusDescriptor(focusDump())
         }
         @Implementation protected override fun takeScreenshot(): Bitmap = error("App context cannot capture pixels")
     }

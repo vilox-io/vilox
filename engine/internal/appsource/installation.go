@@ -26,7 +26,7 @@ func validInstallation(s Spec, c providers.AppInstallationCheckpoint) bool {
 	if s.Device.Platform != "harmony" || s.Request.Action != "install" || c.Kind != "harmony-install-source" || c.SourceID != source || c.OperationID != operation || c.RequestHash != requestHash || c.Deadline != deadline || len(c.Binding) == 0 || len(c.Binding) > 64<<10 || !json.Valid(c.Binding) {
 		return false
 	}
-	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "phase0.intent": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
+	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "producer.closed": true, "phase0.intent": true, "phase0.not-dispatched": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.not-dispatched": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
 	total := 0
 	for name, raw := range c.Evidence {
 		if !allowed[name] || len(raw) > 256<<10 {
@@ -56,15 +56,12 @@ func (r *recorder) CheckpointInstallation(c providers.AppInstallationCheckpoint)
 	return r.save()
 }
 func installationResult(c *providers.AppInstallationCheckpoint) (Result, bool) {
-	if c == nil || !c.ProducerClosed || !c.MaterialClosed || c.Proof == "" || len(c.Evidence["job"]) == 0 || len(c.Evidence["ready"]) == 0 || len(c.Evidence["done"]) == 0 {
+	if c == nil || !c.MaterialClosed || !c.HasTerminalEvidence() {
 		return Result{}, false
 	}
 	outcome := c.Outcome
 	if outcome == "retired_before_effect" {
 		outcome = "rejected_before_effect"
-	}
-	if outcome != "settled_ok" && outcome != "settled_error" && outcome != "rejected_before_effect" {
-		return Result{}, false
 	}
 	return Result{Outcome: outcome, Proof: c.Proof, ErrorCode: c.ErrorCode, At: now()}, true
 }

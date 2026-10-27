@@ -113,6 +113,8 @@ class NativeTextTest {
     class Automation : ShadowUiAutomation() {
         companion object { var root: AccessibilityNodeInfo? = null }
         @Implementation protected fun getRootInActiveWindow(): AccessibilityNodeInfo? = root
+        @Implementation protected fun executeShellCommand(command: String): android.os.ParcelFileDescriptor =
+            focusDescriptor(focusDump(root?.packageName?.toString() ?: "unknown.app"))
         @Implementation protected override fun takeScreenshot(): Bitmap = error("semantic text cannot require screenshot geometry")
         @Implementation protected override fun injectInputEvent(event: InputEvent, sync: Boolean): Boolean = error("semantic text cannot tap coordinates")
     }

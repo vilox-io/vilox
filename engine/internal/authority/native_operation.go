@@ -10,6 +10,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -75,6 +76,7 @@ func (a *Authority) beginNativeOperation(ctx context.Context, workspace, hold, a
 	return operation, empty, nil
 }
 func (n *nativeOperation) save(ctx context.Context) error {
+	defer executiontrace.Stage(ctx, "store.native_operation")()
 	// Only this first admission updates its journal. Concurrent repeats are
 	// immutable queries, not a second operation owner or a resumed producer.
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"reflect"
@@ -12,7 +13,7 @@ import (
 func TestObservationCannotCrossReleasedAndReacquiredHold(t *testing.T) {
 	a, provider, first := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", first.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", first.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestObservationCannotCrossReleasedAndReacquiredHold(t *testing.T) {
 		t.Fatal("unexpected native dispatch count", commands)
 
 	}
-	current, err := a.Observe(ctx, "w", second.HoldID, contracts.ObserveCombined)
+	current, err := a.Observe(ctx, "w", second.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestObservationSourceTracksEveryControlConnectionMember(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			a, _, hold := setup(t)
 			ctx := context.Background()
-			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +91,7 @@ func TestObservationSourceTracksEveryControlConnectionMember(t *testing.T) {
 func TestCarrierChangeInvalidatesInputWithoutChangingProviderOrEpoch(t *testing.T) {
 	a, _, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestConnectionChangeDuringObserveCannotProduceSettledCapture(t *testing.T) 
 	}
 	done := make(chan result, 1)
 	go func() {
-		observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+		observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 		done <- result{observation, err}
 	}()
 	<-slow.entered
@@ -146,7 +147,7 @@ func TestConnectionChangeDuringObserveCannotProduceSettledCapture(t *testing.T) 
 func TestObservationSourceExpiryDoesNotChangeOriginalInputReceipt(t *testing.T) {
 	a, provider, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}

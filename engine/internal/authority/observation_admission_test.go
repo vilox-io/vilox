@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"testing"
 )
 
@@ -13,7 +14,7 @@ func TestInputGenerationRejectsRestoredHistoryWithoutInvalidatingOtherDevices(t 
 	if err := a.Store.Put(ctx, "input", prior.InputID, "w", prior); err != nil {
 		t.Fatal(err)
 	}
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil || !observation.AfterSettled {
 		t.Fatal(observation, err)
 	}
@@ -43,7 +44,7 @@ func TestInputGenerationRejectsRestoredHistoryWithoutInvalidatingOtherDevices(t 
 func TestSettledInputInvalidatesAnEarlierCaptureButNotAnIdempotentQuery(t *testing.T) {
 	a, _, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestSettledInputInvalidatesAnEarlierCaptureButNotAnIdempotentQuery(t *testi
 	if repeated, err := a.Input(ctx, "w", hold.HoldID, "", "first", "tap", params, observation.ObsID); err != nil || repeated.InputID != first.InputID {
 		t.Fatal("original input query was re-admitted", repeated, err)
 	}
-	current, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	current, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}

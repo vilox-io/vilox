@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ func TestNativeInputProjectsCaptureReferenceIndependentOfHostTree(t *testing.T) 
 		provider := &selectorInputProvider{Provider: base}
 		a.providers[base.Platform()] = provider
 		ctx := context.Background()
-		observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+		observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 		if err != nil {
 			t.Fatal(err)
 		}

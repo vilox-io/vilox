@@ -35,7 +35,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 	// The expected frame comes from this definition's frozen baseline, never
 	// from the new observation. Preserve its role and identity in the assertion.
 	assertionParams := map[string]any{"obligationId": id, "baseline": p["baseline"], "evidenceId": baseline.EvidenceID, "hash": baseline.Hash}
-	observation, e := o.Authority.Observe(ctx, w.WorkspaceID, a.HoldID, contracts.ObservePixels)
+	observation, e := o.Authority.Observe(ctx, w.WorkspaceID, a.HoldID, contracts.ObservePixels, providers.CaptureOptions{Keyboard: true})
 	if e != nil || !observation.AfterSettled {
 		return o.recordCheck(ctx, w, a, id, "visual", "odiff", "unverified", []string{}, "settled screenshot unavailable", executedCheckRequest{"check.visual", assertionParams})
 	}

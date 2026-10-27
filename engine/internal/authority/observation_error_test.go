@@ -13,7 +13,7 @@ type failingObservation struct {
 	failure error
 }
 
-func (p failingObservation) Observe(context.Context, contracts.Device, contracts.ObservationProjection) (providers.RawObservation, error) {
+func (p failingObservation) Observe(context.Context, contracts.Device, contracts.ObservationProjection, providers.CaptureOptions) (providers.RawObservation, error) {
 	return providers.RawObservation{}, p.failure
 }
 
@@ -21,7 +21,7 @@ func TestObservationFailureRetainsStageWithoutPublishingNativeMessage(t *testing
 	a, provider, hold := setup(t)
 	private := errors.New("native failed reading private field")
 	a.providers[provider.Platform()] = failingObservation{provider, private}
-	_, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
+	_, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err == nil || err.Error() != "OBSERVATION_NATIVE_CAPTURE_FAILED" || !errors.Is(err, private) || ObservationFailureCode(err) != "OBSERVATION_NATIVE_CAPTURE_FAILED" {
 		t.Fatal("native failure lost its stage or exposed its content", err)
 	}

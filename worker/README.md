@@ -8,6 +8,11 @@ device ownership, native input, Network/Mock, evidence and verdict persistence.
 
 普通 Locator 的 count、textContent/inputValue、enabled/focused/checked、bounds 以及键盘状态通过 Engine 的 `native.read` 读取实际语义值，不截图，也不创建可用于输入的观察锚点。明确需要完整观察时使用 `ctx.ui.observe({projection: "tree" | "pixels" | "combined"})`，省略选项默认 combined。操作仍在派发前读取并验证当前原生目标；读值不能直接提供输入授权。
 
+`agent.waitFor(predicate, options)` 默认向谓词提供树观察。图像谓词明确指定
+`projection: "pixels"` 或 `"combined"`；自行查询 WebView、流量或其他状态的谓词使用
+`projection: "none"`，此时不额外读取设备，参数为 `undefined`。同一个总期限覆盖读取、
+谓词和间隔，观察请求收到该期限的取消信号；等待不执行输入，也不代表业务检查通过。
+
 The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
 `flow`, `Agent`, `plan`, `explore`, `replay`, `report` and the typed
 `EnginePort`. `Agent` can observe, wait and watch without bypassing the Engine;

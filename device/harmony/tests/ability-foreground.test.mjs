@@ -7,6 +7,17 @@ function clock() {
   return { now: () => now, wait: async duration => { now += duration; }, advance: duration => { now += duration; } };
 }
 
+test('foreground uses the compound window query without four more native window refreshes', async () => {
+  const h = harness(), time = clock();
+  h.fixture.after = async name => {
+    if (name.startsWith('window.')) time.advance(2000);
+  };
+  const result = await source.awaitAbilityForeground(h.driver, app, () => {}, time);
+  assert.equal(result, 'aa_start_completed_target_foreground');
+  assert.deepEqual(h.calls, [{ name: 'findWindow', args: [{ bundleName: app, focused: true }] }]);
+  assert.equal(h.mutations.length, 0);
+});
+
 test('foreground launch completes while the application keeps producing UI events', async () => {
   const h = harness();
   h.fixture.hook = async name => {
@@ -18,14 +29,24 @@ test('foreground launch completes while the application keeps producing UI event
   assert.equal(h.mutations.length, 0);
 });
 
-test('a foreground window that changes owner during confirmation is not accepted', async () => {
+test('another owner at the foreground query is not accepted', async () => {
   const h = harness(), time = clock();
-  let reads = 0;
-  h.fixture.after = async name => {
-    if (name === 'window.isFocused' && ++reads === 1) h.state.app = 'org.example.other';
+  h.fixture.hook = async name => {
+    if (name === 'findWindow') h.state.app = 'org.example.other';
   };
   const result = await source.awaitAbilityForeground(h.driver, app, () => {}, time);
   assert.equal(result, 'aa_start_completed_target_not_foreground');
+  assert.equal(time.now(), 5000);
+  assert.equal(h.mutations.length, 0);
+});
+
+test('an unavailable foreground query remains an unavailable read', async () => {
+  const h = harness(), time = clock();
+  h.fixture.hook = async name => {
+    if (name === 'findWindow') throw new Error('window inventory unavailable');
+  };
+  const result = await source.awaitAbilityForeground(h.driver, app, () => {}, time);
+  assert.equal(result, 'aa_start_completed_foreground_read_failed');
   assert.equal(time.now(), 5000);
   assert.equal(h.mutations.length, 0);
 });

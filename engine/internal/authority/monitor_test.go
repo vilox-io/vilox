@@ -360,7 +360,7 @@ func TestHealthRecoveryCannotEraseDispatchedUnknownOrReplayIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	obs, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	obs, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
 			if err := p.Devices[first.DeviceID].SetInputFault("monitor-unknown", "disconnect"); err != nil {
 				t.Fatal(err)
 			}
-			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -562,7 +562,7 @@ func TestLateFailedControlProbeCannotEraseValidatedNativeObservation(t *testing.
 	done := make(chan error, 1)
 	go func() { done <- a.probeControl(ctx, before, false) }()
 	<-entered
-	if _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined); err != nil {
+	if _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true}); err != nil {
 		t.Fatal(err)
 	}
 	confirmed, _ := a.Device(ctx, before.DeviceID)
@@ -589,7 +589,10 @@ func TestValidatedObservationRefreshesControlButCannotReviveReplacedConnection(t
 			slow := &slowObservation{Provider: p, entered: make(chan struct{}), resume: make(chan struct{})}
 			a.providers["android"] = slow
 			done := make(chan error, 1)
-			go func() { _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined); done <- err }()
+			go func() {
+				_, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+				done <- err
+			}()
 			<-slow.entered
 			if replaced {
 				before.SessionID = "replacement"

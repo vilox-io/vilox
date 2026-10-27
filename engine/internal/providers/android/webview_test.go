@@ -18,7 +18,7 @@ import (
 func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	unixFile, fdFile := filepath.Join(root, "unix"), filepath.Join(root, "fd")
+	unixFile, fdFile, reads := filepath.Join(root, "unix"), filepath.Join(root, "fd"), filepath.Join(root, "reads")
 	header := "Num RefCount Protocol Flags Type St Inode Path\n"
 	listener := "0000000000000000: 00000002 00000000 00010000 0001 01 900 @webview_devtools_remote_10\n"
 	accepted := "0000000000000000: 00000003 00000000 00000000 0001 03 901 @webview_devtools_remote_10\n"
@@ -33,11 +33,12 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 		" *\"'getprop' 'ro.kernel.qemu'\"*) printf '0\\n';;\n"+
 		" *\"'getprop' 'ro.serialno'\"*) printf '"+testSerial+"\\n';;\n"+
 		" *\"'cat' '/proc/sys/kernel/random/boot_id'\"*) printf '"+testBoot+"\\n';;\n"+
-		" *\"'ps' '-A' '-o' 'PID,UID,NAME'\"*) printf 'PID UID NAME\\n10 1001 dev.vilox.demo\\n';;\n"+
-		" *\"'cat' '/proc/10/stat'\"*) printf '10 (demo) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 9999 20\\n';;\n"+
-		" *\"'cat' '/proc/10/status'\"*) printf 'Uid: 1001 1001 1001 1001\\n';;\n"+
-		" *\"'cat' '/proc/net/unix'\"*) cat "+shellWord(unixFile)+";;\n"+
-		" *\"'run-as' 'dev.vilox.demo' 'ls' '-l' '/proc/10/fd'\"*) cat "+shellWord(fdFile)+";;\n"+
+		" *\"set -e\"*)\n"+
+		"  printf 'snapshot\\n' >> "+shellWord(reads)+"\n"+
+		"  printf 'PID UID NAME\\n10 1001 dev.vilox.demo\\n\\000'\n"+
+		"  printf '10 (demo) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 9999 20\\n\\000'\n"+
+		"  printf 'Uid: 1001 1001 1001 1001\\n\\000'\n"+
+		"  cat "+shellWord(unixFile)+"\n  printf '\\000'\n  cat "+shellWord(fdFile)+";;\n"+
 		" *) exit 13;;\nesac\n")
 	registry := providers.NewRegistry()
 	p := New(tool, registry)
@@ -74,6 +75,9 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 	if err != nil || after != before {
 		t.Fatal("accepted connection changed the listening process proof", after, err)
 	}
+	if raw, err := os.ReadFile(reads); err != nil || string(raw) != "snapshot\nsnapshot\n" {
+		t.Fatal("process verification did not use one transport read per snapshot", string(raw), err)
+	}
 	// Owning an accepted connection is insufficient: the pinned listening inode
 	// must still belong to the exact App process through run-as's FD inventory.
 	if err := os.WriteFile(fdFile, []byte("lrwx------ 1 app app 64 x 6 -> socket:[901]\n"), 0600); err != nil {
@@ -81,6 +85,12 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 	}
 	if _, err := adapter.process(ctx, d, transport, "dev.vilox.demo", socket); err == nil || err.Error() != "ANDROID_WEBVIEW_SOCKET_OWNER_UNCONFIRMED" {
 		t.Fatal("accepted socket ownership substituted for the listener", err)
+	}
+	if err := os.WriteFile(fdFile, []byte("\x00"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if owner, err := adapter.process(ctx, d, transport, "dev.vilox.demo", socket); owner != (webview.Owner{}) || err == nil || err.Error() != "ANDROID_WEBVIEW_PROCESS_SNAPSHOT_INVALID" {
+		t.Fatal("malformed process snapshot published ownership", owner, err)
 	}
 }
 

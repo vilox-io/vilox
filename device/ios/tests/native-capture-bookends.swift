@@ -95,3 +95,16 @@ let pixelOutput = try ObserveFixture((frame, png, nil)).observe(projection: "pix
 requireCapture(pixelOutput["screenshot"] != nil && pixelOutput["tree"] == nil && pixelOutput["treeComplete"] == nil && pixelOutput["keyboardVisible"] == nil, "pixels projection does not claim semantic facts")
 requireCapture((pixelOutput["capture"] as? [String: Any])?["method"] as? String == "pixels-only-v1", "pixel method is explicit")
 print("Swift capture bookends: production tree projection and observe wire checks passed; no XCTest/device execution")
+
+// Actual Objective-C producer -> actual Swift projection -> actual native schema.
+if CommandLine.arguments.count == 3 {
+    let raw = try jsonObject(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+    let projected = try NativeCaptureTree.project([raw], sequence: "projection", app: "fixture.app", width: 80, height: 60, scaleX: 1, scaleY: 1)
+    let validator = try SchemaValidator(url: URL(fileURLWithPath: CommandLine.arguments[2]))
+    try validator.validate("UINode", projected.tree[0])
+    var invalid = projected.tree[0]
+    invalid.removeValue(forKey: "enabled")
+    do { try validator.validate("UINode", invalid); preconditionFailure("required enabled omission accepted") }
+    catch is ViloxError {}
+    print("Scalar producer/projection/native schema: actual required fields preserved, omitted enabled rejected")
+}

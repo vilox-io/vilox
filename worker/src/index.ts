@@ -19,7 +19,7 @@ import { createWebViews, WebLocator, WebWaitError, WebOperationError, webAsserti
 export { WebPage, WebLocator } from "./webview.js";
 export type { WebViews, WebLocatorAssertion } from "./webview.js";
 export { Agent, VisualTarget, VisualTargetError } from "./agent.js";
-export type { AgentActOptions, AgentQueryOptions, AgentObservation, GoalSpec, GoalResult, VisualLocateOptions, VisualTargetResult } from "./agent.js";
+export type { AgentActOptions, AgentQueryOptions, AgentWaitOptions, AgentObservation, GoalSpec, GoalResult, VisualLocateOptions, VisualTargetResult } from "./agent.js";
 export type { TextReading, RecognizedTextLine, TextReaderIdentity } from "./generated/protocol.js";
 export type { NetworkRule } from "./generated/protocol.js";
 export * from "./engine-port.js";

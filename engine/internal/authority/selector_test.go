@@ -19,8 +19,8 @@ type selectorInputProvider struct {
 	complete *bool
 }
 
-func (p *selectorInputProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, device, projection)
+func (p *selectorInputProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, device, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -49,7 +49,7 @@ func TestInputResolvesOnlyFirstAdmissionAndNarrowsNativeTarget(t *testing.T) {
 			provider := &selectorInputProvider{Provider: base, complete: selectorBool(true)}
 			a.providers[base.Platform()] = provider
 			ctx := context.Background()
-			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,8 +116,8 @@ type selectorCompletenessProvider struct {
 	reads  int
 }
 
-func (p *selectorCompletenessProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, device, projection)
+func (p *selectorCompletenessProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, device, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -132,7 +132,7 @@ func TestObservationPreservesProducerCompletenessWithoutDefault(t *testing.T) {
 		provider := &selectorCompletenessProvider{Provider: base, values: values}
 		a.providers[base.Platform()] = provider
 		for index, want := range values {
-			observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil || (observation.TreeComplete == nil) != (want == nil) || want != nil && *observation.TreeComplete != *want {
 				t.Fatal("independent capture lost its own completeness", index, observation, err)
 			}
@@ -152,7 +152,7 @@ func TestInputUnavailableSelectorIsRejectedBeforeAdmission(t *testing.T) {
 	provider := &selectorInputProvider{Provider: base}
 	a.providers[base.Platform()] = provider
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
 		t.Fatal(err)
 	}

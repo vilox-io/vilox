@@ -181,7 +181,7 @@ func (m *Media) frames(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return
 		}
-		observation, e := provider.Observe(ctx, d, contracts.ObservePixels)
+		observation, e := provider.Observe(ctx, d, contracts.ObservePixels, providers.CaptureOptions{Keyboard: true})
 		releaseNative()
 		if e != nil {
 			return

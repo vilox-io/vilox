@@ -3,13 +3,13 @@ package harmony
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Source contracts:
@@ -18,10 +18,6 @@ import (
 // DumpSessionInfo emits ZOrd=-1 for sessions which are not visible/foreground.
 // WINDOW_TYPE_INPUT_METHOD_FLOAT is 2105. Names and packages are not evidence.
 const inputMethodFloatWindowType = uint64(2105)
-
-// Each side of the native capture has its own budget. These optional probes
-// must neither shorten the native capture deadline nor retry an uncertain read.
-const keyboardMetadataProbeBudget = 3 * time.Second
 
 var errKeyboardSourceChanged = errors.New("HARMONY_KEYBOARD_SOURCE_CHANGED")
 
@@ -166,7 +162,9 @@ func (p *Provider) verifyKeyboardIdentity(ctx context.Context, d contracts.Devic
 	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
 		return errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
 	}
+	identityStage := executiontrace.Stage(ctx, "harmony.keyboard.hardware")
 	observed, err := p.hardwareIdentity(ctx, d)
+	identityStage()
 	if err != nil {
 		return err
 	}
@@ -176,7 +174,10 @@ func (p *Provider) verifyKeyboardIdentity(ctx context.Context, d contracts.Devic
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := p.PlatformProvider.ProbeControl(ctx, d); err != nil {
+	controlStage := executiontrace.Stage(ctx, "harmony.keyboard.connection")
+	err = p.PlatformProvider.ProbeControl(ctx, d)
+	controlStage()
+	if err != nil {
 		if errors.Is(err, providers.ErrNativeControlIdentityChanged) {
 			return errors.Join(errKeyboardSourceChanged, err)
 		}
@@ -196,7 +197,9 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	windowStage := executiontrace.Stage(ctx, "harmony.keyboard.windows")
 	out, err := p.shell(ctx, d, []string{"hidumper", "-s", "WindowManagerService", "-a", "-a"})
+	windowStage()
 	if err != nil {
 		return nil, errors.New("HARMONY_KEYBOARD_WINDOW_INVENTORY_UNAVAILABLE")
 	}
@@ -216,23 +219,19 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 // atomic screenshot ownership. Missing metadata stays unknown, but positively
 // observed source changes invalidate the capture rather than becoming unknown.
 func (p *Provider) keyboardCaptureStart(ctx context.Context, d contracts.Device) (*keyboardInventory, error) {
-	probe, cancel := context.WithTimeout(ctx, keyboardMetadataProbeBudget)
-	defer cancel()
-	if err := p.verifyKeyboardIdentity(probe, d); err != nil {
+	if err := p.verifyKeyboardIdentity(ctx, d); err != nil {
 		return nil, err
 	}
-	return p.readKeyboardInventory(probe, d)
+	return p.readKeyboardInventory(ctx, d)
 }
 
 func (p *Provider) keyboardCaptureEnd(ctx context.Context, d contracts.Device, before *keyboardInventory, beforeErr error) (*bool, error) {
 	after, afterErr := func() (*keyboardInventory, error) {
-		probe, cancel := context.WithTimeout(ctx, keyboardMetadataProbeBudget)
-		defer cancel()
-		inventory, readErr := p.readKeyboardInventory(probe, d)
-		if err := probe.Err(); err != nil {
+		inventory, readErr := p.readKeyboardInventory(ctx, d)
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := p.verifyKeyboardIdentity(probe, d); err != nil {
+		if err := p.verifyKeyboardIdentity(ctx, d); err != nil {
 			return nil, err
 		}
 		return inventory, readErr
@@ -254,10 +253,14 @@ func (p *Provider) keyboardCaptureEnd(ctx context.Context, d contracts.Device, b
 	return nil, nil
 }
 
-func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	if projection == contracts.ObservePixels {
-		return p.PlatformProvider.Observe(ctx, d, projection)
+func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	if !options.Keyboard || !contracts.ObservationHasTree(projection) {
+		observation, err := p.PlatformProvider.Observe(ctx, d, projection, options)
+		observation.KeyboardVisible = nil
+		return observation, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
+	defer cancel()
 	before, beforeErr := p.keyboardCaptureStart(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return providers.RawObservation{}, err
@@ -265,7 +268,7 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	if errors.Is(beforeErr, errKeyboardSourceChanged) {
 		return providers.RawObservation{}, beforeErr
 	}
-	observation, err := p.PlatformProvider.Observe(ctx, d, projection)
+	observation, err := p.PlatformProvider.Observe(ctx, d, projection, options)
 	if err != nil {
 		return observation, err
 	}
@@ -287,9 +290,16 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	return observation, err
 }
 
-// Candidates need the same window facts as complete captures. They remain
-// pixel-free, retain no input frame, and never borrow another capture's state.
-func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+// Keyboard reads need their own window/identity bookends. Ordinary semantic
+// candidates need only the executor's tree and never claim a keyboard fact.
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
+	if !options.Keyboard {
+		candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d, options)
+		candidate.KeyboardVisible = nil
+		return candidate, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
+	defer cancel()
 	before, beforeErr := p.keyboardCaptureStart(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return contracts.NativeCandidate{}, err
@@ -297,7 +307,7 @@ func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (co
 	if errors.Is(beforeErr, errKeyboardSourceChanged) {
 		return contracts.NativeCandidate{}, beforeErr
 	}
-	candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d)
+	candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d, options)
 	candidate.KeyboardVisible = nil
 	if err != nil {
 		return candidate, err

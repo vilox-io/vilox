@@ -2743,7 +2743,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -2754,7 +2754,7 @@
         "captureId",
         "selector",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -2807,7 +2807,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -2819,7 +2819,7 @@
         "selector",
         "text",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -2908,7 +2908,7 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "observationId": {
+        "anchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -2919,7 +2919,7 @@
         "captureId",
         "selector",
         "inputId",
-        "observationId"
+        "anchorId"
       ],
       "additionalProperties": false
     },
@@ -5031,6 +5031,11 @@
         },
         "modelRequired": {
           "type": "boolean"
+        },
+        "nativeAnchorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
@@ -6138,6 +6143,53 @@
         "treeComplete",
         "sessionId"
       ]
+    },
+    "NativeCandidateRequest": {
+      "type": "object",
+      "description": "Read-only facts with explicit consumer field requirements. Platforms may return additional cheap facts; omitted fields remain unknown. No pixels or input authority.",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "id",
+              "text",
+              "class",
+              "bounds",
+              "enabled",
+              "visible",
+              "checked",
+              "focused",
+              "label",
+              "placeholder",
+              "hint",
+              "role",
+              "selected",
+              "editable",
+              "scrollable",
+              "inputProtection",
+              "keyboardVisible",
+              "package",
+              "nodeId",
+              "clickable"
+            ]
+          }
+        }
+      },
+      "required": [
+        "sessionId",
+        "fields"
+      ],
+      "additionalProperties": false
     },
     "NativeCaptureEvidence": {
       "type": "object",
@@ -11491,13 +11543,13 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "nativeObservationId": {
+        "sessionId": {
+          "type": "string"
+        },
+        "nativeAnchorId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
-        },
-        "sessionId": {
-          "type": "string"
         }
       },
       "required": [
@@ -11509,7 +11561,7 @@
         "documentId",
         "rootPath",
         "epoch",
-        "nativeObservationId"
+        "nativeAnchorId"
       ],
       "additionalProperties": false
     },
@@ -15945,7 +15997,7 @@
         "selector"
       ],
       "additionalProperties": false,
-      "x-requires-observation": true
+      "x-requires-observation": false
     },
     "web.fill": {
       "type": "object",
@@ -15987,7 +16039,7 @@
         "text"
       ],
       "additionalProperties": false,
-      "x-requires-observation": true
+      "x-requires-observation": false
     },
     "web.scroll": {
       "type": "object",
@@ -16023,7 +16075,7 @@
         "selector"
       ],
       "additionalProperties": false,
-      "x-requires-observation": true
+      "x-requires-observation": false
     }
   },
   "x-platform-input-defaults": {

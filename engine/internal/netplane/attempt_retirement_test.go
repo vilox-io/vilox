@@ -9,6 +9,40 @@ import (
 	"testing"
 )
 
+func TestRetirementClaimCanAdvanceOnlyAfterUnexecutedBusyRejection(t *testing.T) {
+	for _, settlement := range []string{"rejected_before_effect", "interrupted", "settled_error", "settled_ok"} {
+		t.Run(settlement, func(t *testing.T) {
+			n := setupNet(t)
+			s := openMock(t, n, "manual")
+			ctx := context.Background()
+			if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
+				t.Fatal(err)
+			}
+			startEndpoint(t, n, s, "run", "attempt", "body")
+			if _, err := n.ClaimRetirementInput(ctx, "w", "run", s.DeviceID, "original"); err != nil {
+				t.Fatal(err)
+			}
+			input := contracts.NativeInput{InputID: "original", OwnerID: "run", DeviceID: s.DeviceID, Operation: "terminate", CertaintyMode: "native_rpc", SessionID: "session", Settlement: settlement,
+				Execution: contracts.NativeExecutionReply{RequestID: "original", SessionID: "session", Status: "rejected", Code: "NATIVE_EXECUTOR_BUSY"}}
+			if err := n.DB.Put(ctx, "input", input.InputID, "w", input); err != nil {
+				t.Fatal(err)
+			}
+			id, err := n.ClaimRetirementInput(ctx, "w", "run", s.DeviceID, "new")
+			want := "original"
+			if settlement == "rejected_before_effect" {
+				want = "new"
+			}
+			if err != nil || id != want {
+				t.Fatal(id, err)
+			}
+			var original contracts.NativeInput
+			if _, err := n.DB.Get(ctx, "input", input.InputID, &original); err != nil || original.Settlement != settlement {
+				t.Fatal("original result changed", original, err)
+			}
+		})
+	}
+}
+
 func TestAttemptEndpointFailedClosureBlocksNextAttempt(t *testing.T) {
 	n, s, d, probe := routeNet(t)
 	prepareDirect(t, n, s, d)

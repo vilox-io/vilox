@@ -11,7 +11,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -37,15 +36,13 @@ class NativeAppContextTest {
         executor = NativeExecutor(ShadowInstrumentation.getInstrumentation().uiAutomation,
             session, listOf("dev.vilox.demo"), context, 0, "/data/local/tmp/vilox-app-command-prepare_test.sh")
         validator = SchemaValidator(context)
-        Automation.root = AccessibilityNodeInfo.obtain().apply { packageName = "dev.vilox.demo" }
-        shadowOf(Automation.root!!).setRefreshReturnValue(true)
         Automation.reads = 0
+        Automation.output = focusDump()
     }
 
     @After fun close() {
         executor.close()
         directory.deleteRecursively()
-        Automation.root = null
     }
 
     @Test fun foregroundReadReturnsCurrentSessionWithoutCapturingPixels() {
@@ -61,23 +58,26 @@ class NativeAppContextTest {
         assertEquals(0, Automation.reads)
     }
 
-    @Test fun failedRefreshCannotReturnTheCachedForeground() {
-        shadowOf(Automation.root!!).setRefreshReturnValue(false)
-        assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
-        Automation.root = AccessibilityNodeInfo.obtain().apply { packageName = "dev.vilox.demo" }
-        shadowOf(Automation.root!!).setRefreshReturnValue(true)
+    @Test fun missingWindowFactsCannotReturnTheCachedForeground() {
+        Automation.output = "mCurrentFocus=null\nmFocusedApp=null\n"
+        assertEquals("unknown", executor.appContext(session.id).getString("appContext"))
+        Automation.output = focusDump()
         assertEquals("dev.vilox.demo", executor.appContext(session.id).getString("appContext"))
     }
 
     @Test fun anotherForegroundAppCannotProvideTheRequestedContext() {
-        Automation.root!!.packageName = "other.app"
-        assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
+        Automation.output = focusDump("other.app")
+        assertEquals("unknown", executor.appContext(session.id).getString("appContext"))
     }
 
     @Implements(UiAutomation::class)
     class Automation : ShadowUiAutomation() {
-        companion object { var root: AccessibilityNodeInfo? = null; var reads = 0 }
-        @Implementation protected fun getRootInActiveWindow(): AccessibilityNodeInfo? { reads++; return root }
+        companion object { var reads = 0; var output = "" }
+        @Implementation protected fun getRootInActiveWindow(): AccessibilityNodeInfo? = error("App identity cannot depend on the accessibility root")
+        @Implementation protected fun executeShellCommand(command: String): android.os.ParcelFileDescriptor {
+            reads++
+            return focusDescriptor(output)
+        }
         @Implementation protected override fun takeScreenshot(): Bitmap? = error("App context must not capture pixels")
     }
 }

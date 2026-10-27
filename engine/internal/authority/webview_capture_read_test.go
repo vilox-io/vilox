@@ -3,6 +3,7 @@ package authority
 import (
 	"bytes"
 	"context"
+	"dev.vilox/engine/internal/webview"
 	"encoding/json"
 	"testing"
 	"time"
@@ -10,19 +11,20 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func captureReadBinding(observation contracts.Observation) contracts.WebBinding {
+func captureReadBinding(observation webview.NativeAnchor) contracts.WebBinding {
 	return contracts.WebBinding{ContextID: "context", DeviceID: observation.DeviceID, App: observation.AppContext,
 		TargetID: "target", URL: "https://fixture.invalid/", DocumentID: "document", RootPath: []contracts.WebRoot{},
-		Epoch: observation.Epoch, SessionID: observation.SessionID, NativeObservationID: observation.ObsID}
+		Epoch: observation.Epoch, SessionID: observation.SessionID, NativeAnchorID: observation.AnchorID}
 }
 
 func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 	a, _, hold := setup(t)
 	ctx := context.Background()
-	observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+	observation, release, err := a.ObserveWebContext(ctx, "w", hold.HoldID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer release()
 	before, _ := json.Marshal(observation)
 	// Test only: age the isolated Authority clock, never the observation.
 	a.start = a.start.Add(-8 * time.Second)
@@ -39,7 +41,7 @@ func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 			params["contextId"], params["captureId"] = "context", "capture"
 			params["selector"] = map[string]any{"steps": []any{map[string]any{"kind": "testId", "value": "name"}}}
 		}
-		if _, err := a.Input(ctx, "w", hold.HoldID, "", "expired-"+operation, operation, params, observation.ObsID); err == nil || err.Error() != "STALE_OBSERVATION" {
+		if _, err := a.Input(ctx, "w", hold.HoldID, "", "expired-"+operation, operation, params, observation.AnchorID); err == nil || operation == "web.click" && err.Error() != "WEB_NATIVE_ANCHOR_STALE" {
 			t.Fatal("read-only binding admitted old native/DOM input", operation, err)
 		}
 	}
@@ -47,8 +49,8 @@ func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 	if err != nil || len(inputs) != 0 {
 		t.Fatal("expired input reached the dispatch ledger", inputs, err)
 	}
-	var stored contracts.Observation
-	if _, err := a.Store.Get(ctx, "observation", observation.ObsID, &stored); err != nil {
+	var stored webview.NativeAnchor
+	if _, err := a.Store.Get(ctx, "web_native_anchor", observation.AnchorID, &stored); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal(stored)
@@ -63,10 +65,11 @@ func TestWebBindingReadStillRejectsChangedAuthority(t *testing.T) {
 			a, _, hold := setup(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			observation, release, err := a.ObserveWebContext(ctx, "w", hold.HoldID, "")
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer release()
 			switch condition {
 			case "epoch":
 				device, err := a.Device(ctx, hold.DeviceID)

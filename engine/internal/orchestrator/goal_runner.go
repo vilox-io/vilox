@@ -97,7 +97,7 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 			return result, err
 		}
 		if request.Web.URL != "" {
-			webComplete, refs, err := o.observeGoalWeb(ctx, workspace, a, request, observation, &webState)
+			webComplete, refs, err := o.observeGoalWeb(ctx, workspace, a, request, &webState)
 			result.EvidenceRefs = appendUnique(result.EvidenceRefs, refs...)
 			if err != nil {
 				return result, err

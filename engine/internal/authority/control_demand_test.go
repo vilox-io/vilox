@@ -216,13 +216,13 @@ func TestNativeActionConfirmsExpiredControlWithoutExtraCaptures(t *testing.T) {
 	expireControl(t, a, hold.DeviceID)
 	outcome, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("idle-action"))
 	requireNativeOutcome(t, outcome, err, "succeeded")
-	if p.probes.Load() != 1 || native.candidates.Load() != 2 || native.full.Load() != 1 || len(native.inputs()) != 1 {
+	if p.probes.Load() != 1 || native.candidates.Load() != 1 || native.full.Load() != 1 || len(native.inputs()) != 1 {
 		t.Fatal("demand capture/input cost changed", p.probes.Load(), native.candidates.Load(), native.full.Load(), native.inputs())
 	}
 	expireControl(t, a, hold.DeviceID)
 	again, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("idle-action"))
 	requireNativeOutcome(t, again, err, "succeeded")
-	if !reflect.DeepEqual(outcome, again) || p.probes.Load() != 1 || native.candidates.Load() != 2 || len(native.inputs()) != 1 {
+	if !reflect.DeepEqual(outcome, again) || p.probes.Load() != 1 || native.candidates.Load() != 1 || native.full.Load() != 1 || len(native.inputs()) != 1 {
 		t.Fatal("repeated compound operation contacted the native source", again, p.probes.Load())
 	}
 }

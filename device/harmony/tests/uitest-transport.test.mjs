@@ -14,6 +14,7 @@ const bundle = await build({ stdin: { contents: "export {NativeUiTest} from './N
     builder.onResolve({filter: /^@ohos\./}, args => ({path: args.path, namespace: 'sdk'}));
     builder.onLoad({filter: /.*/, namespace: 'sdk'}, args => ({loader: 'js', contents: args.path === '@ohos.net.http'
       ? 'export default {RequestMethod: {GET:"GET",POST:"POST"},HttpDataType:{STRING:0},createHttp:()=>globalThis.bridgeHTTP()};'
+      : args.path === '@ohos.systemDateTime' ? 'export default {TimeType:{STARTUP:0},getUptime:()=>performance.now()};'
       : 'export default {Base64Helper: class {decodeSync(value) {return Uint8Array.from(Buffer.from(value,"base64"));}}};'}));
   }}]});
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vilox-uitest-transport-'));

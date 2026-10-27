@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"errors"
 	"reflect"
 	"strconv"
@@ -15,7 +16,7 @@ func TestDerivedCaptureReadDoesNotGrantFreshInputAuthority(t *testing.T) {
 		t.Run(string(projection), func(t *testing.T) {
 			a, _, hold := setup(t)
 			ctx := context.Background()
-			observation, err := a.Observe(ctx, "w", hold.HoldID, projection)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, projection, providers.CaptureOptions{Keyboard: true})
 			if err != nil {
 				t.Fatal(err)
 			}

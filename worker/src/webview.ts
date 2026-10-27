@@ -12,7 +12,7 @@ type WebOperationCode =
   | "WEB_FRAME_URL_REQUIRED"
   | "WEB_INSPECTION_CONTEXT_CHANGED"
   | "WEB_INSPECTION_INCOMPLETE"
-  | "WEB_NATIVE_OBSERVATION_REQUIRED"
+  | "WEB_NATIVE_ANCHOR_REQUIRED"
   | "WEB_OBLIGATION_REQUIRED"
   | "WEB_ROOT_DEPTH"
   | "WEB_SELECTOR_INDEX_INVALID"
@@ -128,12 +128,12 @@ export class WebPage {
         const element = snapshot.elements[0];
         if (!element.enabled || operation === "web.fill" && !element.editable)
           throw new WebOperationError("WEB_TARGET_NOT_ACTIONABLE");
-        if (!snapshot.binding.nativeObservationId) throw new WebOperationError("WEB_NATIVE_OBSERVATION_REQUIRED");
+        if (!snapshot.binding.nativeAnchorId) throw new WebOperationError("WEB_NATIVE_ANCHOR_REQUIRED");
         return snapshot;
       };
       const paramsFor = (snapshot: WebInspection) => ({
         contextId: this.binding.contextId, captureId: snapshot.captureId, selector: value,
-        observationId: snapshot.binding.nativeObservationId!,
+        anchorId: snapshot.binding.nativeAnchorId!,
       });
       let snapshot = await inspect();
       if (!snapshot.elements[0].visible && operation !== "web.scroll") {

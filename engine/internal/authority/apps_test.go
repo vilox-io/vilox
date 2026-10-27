@@ -86,6 +86,12 @@ func TestAuthorityAppSourceProcess(t *testing.T) {
 			if e = recorder.CheckpointInstallation(cp); e != nil {
 				return "", e
 			}
+			if s.Retire != nil {
+				mode, _ := os.ReadFile(filepath.Join(root, "retirement-mode"))
+				if string(mode) == "no-command" {
+					return "", errors.New("RETIREMENT_STOPPED_BEFORE_MUTATING_COMMAND")
+				}
+			}
 			if _, e = c.Run(ctx, providers.Command{Tool: "/bin/sh", Args: []string{"-c", "printf 'source-command\\n'"}}); e != nil {
 				return "", e
 			}

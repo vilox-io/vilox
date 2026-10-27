@@ -8,6 +8,7 @@ final class NativeServer {
     let connectionBoundRead: Bool
     let keepAlive: Bool
     let remaining: Data
+    let traceId: String
   }
 
   // Only reads follow the response connection's lifetime. Admitted inputs
@@ -239,10 +240,14 @@ final class NativeServer {
       }
     }
     let pureRead = ["/v2/observe", "/v2/candidate", "/v2/app-context"].contains(path)
+    let traceHeaders = lines.dropFirst().filter { $0.lowercased().hasPrefix("x-vilox-trace-id:") }
+    guard traceHeaders.count <= 1 else { throw ViloxError.invalid("trace header") }
+    let traceId = traceHeaders.first.map { String($0.dropFirst("x-vilox-trace-id:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
+    guard traceId.utf8.count <= 240 else { throw ViloxError.invalid("trace header") }
     return Request(
       path: path, params: try jsonObject(bytes),
       connectionBoundRead: connectionBoundRead, keepAlive: !close && !pureRead,
-      remaining: Data(body.dropFirst(size)))
+      remaining: Data(body.dropFirst(size)), traceId: traceId)
   }
 
   private func object<T: Encodable>(_ value: T) throws -> [String: Any] {
@@ -286,7 +291,7 @@ final class NativeServer {
       case "/v2/execute":
         try execute(connection, request: request)
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
-        try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : "NativeSessionRequest", request.params)
+        try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : request.path == "/v2/candidate" ? "NativeCandidateRequest" : "NativeSessionRequest", request.params)
         let current = try currentRuntime(required(request.params, "sessionId"))
         let task = try current.session.beginRead(sessionId: required(request.params, "sessionId"))
         observe(connection, request: request, requestStreamComplete: requestStreamComplete,
@@ -366,15 +371,26 @@ final class NativeServer {
     runtimeLock.lock()
     let current = runtime
     runtimeLock.unlock()
-    switch current.session.begin(requestId: try required(request.params, "requestId"),
-        sessionId: try required(request.params, "sessionId"), sequence: try required(request.params, "sequence")) {
-    case .rejected(let reply):
-      respond(connection, value: try object(reply))
-    case .accepted(let task):
-      // This accepted task retains its slot until XCTest actually returns. A
-      // disconnect loses only the response, never this task's native lifetime.
-      DispatchQueue.main.async {
+    let requestId = try required(request.params, "requestId")
+    let sessionId = try required(request.params, "sessionId")
+    let sequence = try required(request.params, "sequence")
+    let queuedAt = DispatchTime.now().uptimeNanoseconds
+    if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.enqueued", request.traceId) }
+    // XCTest reads are synchronous on this queue. Transport abandonment does
+    // not finish their SDK work; admission must run behind that actual work,
+    // rather than rejecting every later case while the old read drains.
+    DispatchQueue.main.async {
+      let started = DispatchTime.now().uptimeNanoseconds
+      if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, started - queuedAt) }
+      switch current.session.begin(requestId: requestId, sessionId: sessionId, sequence: sequence) {
+      case .rejected(let reply):
+        do { self.respond(connection, value: try self.object(reply)) }
+        catch { connection.connection.cancel() }
+      case .accepted(let task):
+        // A disconnect loses only the response. A real outstanding mutation
+        // still owns its slot and rejects competing inputs before effects.
         current.executor.execute(request.params, task: task) { reply in
+          if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.execute duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - started) }
           do { self.respond(connection, value: try self.object(reply)) }
           catch { connection.connection.cancel() }
         }
@@ -386,7 +402,17 @@ final class NativeServer {
                        current: Runtime, task: ExecutionSession.Task) {
     let read = ReadRequest(connection.connection, requestStreamComplete: requestStreamComplete,
                            connectionBound: request.connectionBoundRead)
+    let queuedAt = DispatchTime.now().uptimeNanoseconds
     DispatchQueue.main.async {
+      let started = DispatchTime.now().uptimeNanoseconds
+      let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
+      Thread.current.threadDictionary["ViloxExecutionTrace"] = request.traceId
+      if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, started - queuedAt) }
+      defer {
+        if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
+        else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
+        if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.read duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - started) }
+      }
       defer { current.session.finishRead(task) }
       guard read.beginRead() else { return }
       do { try current.session.checkActive(task) }
@@ -410,7 +436,8 @@ final class NativeServer {
       let candidate = request.path == "/v2/candidate"
       let response = NativeObservationResponse.capture(method: candidate ? .candidate : .observe) {
         if candidate {
-          let value = try current.executor.candidate()
+          guard let fields = request.params["fields"] as? [String] else { throw ViloxError.invalid("fields required") }
+          let value = try current.executor.candidate(fields: fields)
           try self.validator.validate("NativeCandidate", value)
           return value
         }

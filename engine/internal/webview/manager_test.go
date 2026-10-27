@@ -18,6 +18,7 @@ type protocolDouble struct {
 	calls, mutations int
 	unknown          bool
 	phase            string
+	mutationHook     func()
 	closeCount       int
 	closeErr         error
 }
@@ -28,6 +29,9 @@ func (p *protocolDouble) Call(_ context.Context, method string, params map[strin
 	p.calls++
 	if mutation {
 		p.mutations++
+		if p.mutationHook != nil {
+			p.mutationHook()
+		}
 		if p.unknown {
 			return nil, &DispatchError{Sent: true, Code: "test reply lost"}
 		}
@@ -115,7 +119,7 @@ func (a adapterDouble) Open(_ context.Context, d contracts.Device, _ string, _ O
 	return a.browsers[d.DeviceID], nil
 }
 
-func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Device, contracts.Observation, *browserDouble) {
+func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Device, NativeAnchor, *browserDouble) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(t.TempDir())
@@ -129,7 +133,7 @@ func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Devi
 	}
 	scope := Scope{WorkspaceID: "w", HoldID: "h", OwnerID: "owner", OwnerScope: "manual", App: "dev.vilox.demo"}
 	d := contracts.Device{DeviceID: "device", Platform: "android", HoldID: "h", Epoch: "1", SessionID: "native"}
-	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, SessionID: d.SessionID, AfterSettled: true, InputStateHash: "initial", Projection: "combined"}
+	obs := NativeAnchor{AnchorID: "anchor", WorkspaceID: scope.WorkspaceID, HoldID: scope.HoldID, OwnerID: scope.OwnerID, DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, SessionID: d.SessionID, InputStateHash: "initial"}
 	for _, doc := range []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": scope.App}, Policy: map[string]any{"secretRefs": []string{}}, Evidence: map[string]any{}}}, {Kind: "hold", ID: "h", Workspace: "w", Value: contracts.Hold{HoldID: "h", DeviceID: d.DeviceID, OwnerID: "owner", State: "active"}}, {Kind: "device", ID: d.DeviceID, Value: d}} {
 		if err := db.Put(ctx, doc.Kind, doc.ID, doc.Workspace, doc.Value); err != nil {
 			t.Fatal(err)
@@ -140,7 +144,7 @@ func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Devi
 	t.Cleanup(func() { _, _ = manager.CloseOwner(context.Background(), scope.WorkspaceID, scope.OwnerID) })
 	return manager, db, scope, d, obs, browser
 }
-func bindAndInspect(t *testing.T, m *Manager, s Scope, d contracts.Device, obs contracts.Observation) (Binding, Inspection) {
+func bindAndInspect(t *testing.T, m *Manager, s Scope, d contracts.Device, obs NativeAnchor) (Binding, Inspection) {
 	t.Helper()
 	binding, err := m.Bind(context.Background(), s, d, obs, BindRequest{URL: "https://fixture.invalid/"})
 	if err != nil {
@@ -152,7 +156,7 @@ func bindAndInspect(t *testing.T, m *Manager, s Scope, d contracts.Device, obs c
 	}
 	return binding, inspection
 }
-func admittedWebCommand(t *testing.T, db *store.Store, s Scope, d contracts.Device, obs contracts.Observation, inspection Inspection) (contracts.Device, contracts.NativeCommand) {
+func admittedWebCommand(t *testing.T, db *store.Store, s Scope, d contracts.Device, obs NativeAnchor, inspection Inspection) (contracts.Device, contracts.NativeCommand) {
 	t.Helper()
 	ctx := context.Background()
 	id := store.ID("input")
@@ -171,7 +175,7 @@ func admittedWebCommand(t *testing.T, db *store.Store, s Scope, d contracts.Devi
 func TestManagerRequiresAuthorityAdmissionAndRecordsRealDOMEvidence(t *testing.T) {
 	m, db, scope, d, obs, browser := managerFixture(t)
 	_, inspection := bindAndInspect(t, m, scope, d, obs)
-	if inspection.EvidenceRef == "" || inspection.Binding.NativeObservationID != obs.ObsID {
+	if inspection.EvidenceRef == "" || inspection.Binding.NativeAnchorID != obs.AnchorID {
 		t.Fatal(inspection)
 	}
 	body, _, err := evidenceRead(t, m.evidence, context.Background(), inspection.EvidenceRef, scope.WorkspaceID, "test", false)
@@ -226,6 +230,29 @@ func TestUnknownDOMToolResultCannotBecomeDeviceJournalSettlement(t *testing.T) {
 		t.Fatal(receipt, err)
 	}
 }
+
+func TestCompletedDOMReplySurvivesCallerCancellationAndSubsequentAppChange(t *testing.T) {
+	m, db, scope, d, obs, browser := managerFixture(t)
+	_, inspection := bindAndInspect(t, m, scope, d, obs)
+	d, command := admittedWebCommand(t, db, scope, d, obs, inspection)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	browser.page.mutationHook = func() {
+		cancel()
+		browser.owner.App = "next.app"
+	}
+	receipt, err := m.Execute(ctx, d, command, obs)
+	if err != nil || receipt.Outcome != "native_settled_ok" || receipt.TerminalBasis == "" || browser.page.mutations != 1 {
+		t.Fatal("known synchronous completion was discarded", receipt, err)
+	}
+	if _, err := m.EvidenceForInput(context.Background(), scope.WorkspaceID, command.RequestID); err != nil {
+		t.Fatal("completion was not durable", err)
+	}
+	// This reply is not an authorization to use an App whose identity changed.
+	if _, err := m.Inspect(context.Background(), scope, d, obs, InspectRequest{ContextID: inspection.Binding.ContextID, Selector: Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}); err == nil {
+		t.Fatal("past completion authorized a changed App context")
+	}
+}
 func TestCloseFailureRemainsDurableAndCritical(t *testing.T) {
 	m, db, scope, d, obs, browser := managerFixture(t)
 	bindAndInspect(t, m, scope, d, obs)
@@ -249,8 +276,8 @@ func TestDeviceCancellationAndEngineCloseKeepIndependentOwnersHonest(t *testing.
 	secondDevice.DeviceID = "second-device"
 	secondDevice.HoldID = secondScope.HoldID
 	secondObservation := obs
-	secondObservation.DeviceID = secondDevice.DeviceID
-	secondObservation.ObsID = "second-observation"
+	secondObservation.DeviceID, secondObservation.HoldID = secondDevice.DeviceID, secondDevice.HoldID
+	secondObservation.AnchorID = "second-observation"
 	second := &browserDouble{page: &protocolDouble{}, owner: Owner{App: s.App, ProcessID: "20", ProcessStart: "200", Proof: "second-native-fixture"}}
 	adapter := m.adapters["android"].(adapterDouble)
 	adapter.browsers[secondDevice.DeviceID] = second
@@ -357,5 +384,33 @@ func TestExplicitDebuggerPortSelectsTransportWithoutChangingTheBoundOwner(t *tes
 	scope.DebugPort = 9333
 	if _, err := m.Bind(context.Background(), scope, device, observation, BindRequest{URL: binding.URL, DebugPort: 9222}); err == nil || err.Error() != "WEBVIEW_DEBUG_PORT_CONFLICT" {
 		t.Fatal("frozen App port was silently overridden", err)
+	}
+}
+
+func TestEmptyDebuggerDiscoveryIsNotCachedOrConfusedWithFailure(t *testing.T) {
+	m, _, scope, d, anchor, browser := managerFixture(t)
+	calls := 0
+	m.adapters[d.Platform] = browserOpenAdapter(func(context.Context, contracts.Device, string, Options, Resources) (Browser, error) {
+		calls++
+		if calls == 1 {
+			return nil, ErrNoTargets
+		}
+		return browser, nil
+	})
+	targets, err := m.Targets(context.Background(), scope, d, anchor)
+	if err != nil || len(targets) != 0 || len(m.allBrowsers) != 0 {
+		t.Fatal("empty platform discovery became a failed/cached browser", targets, err)
+	}
+	targets, err = m.Targets(context.Background(), scope, d, anchor)
+	if err != nil || len(targets) != 1 || calls != 2 {
+		t.Fatal("later actual debugger was not discoverable", targets, err, calls)
+	}
+	other, _, s2, d2, a2, _ := managerFixture(t)
+	failure := errors.New("platform inventory denied")
+	other.adapters[d2.Platform] = browserOpenAdapter(func(context.Context, contracts.Device, string, Options, Resources) (Browser, error) {
+		return nil, failure
+	})
+	if _, err := other.Targets(context.Background(), s2, d2, a2); !errors.Is(err, failure) {
+		t.Fatal("platform failure was converted to empty discovery", err)
 	}
 }

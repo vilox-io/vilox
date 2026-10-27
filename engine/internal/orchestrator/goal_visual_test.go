@@ -18,8 +18,8 @@ import (
 // platform rendering or device acceptance.
 type goalCanvasProvider struct{ providers.Provider }
 
-func (p goalCanvasProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
-	raw, err := p.Provider.Observe(ctx, device, projection)
+func (p goalCanvasProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	raw, err := p.Provider.Observe(ctx, device, projection, options)
 	if err != nil {
 		return raw, err
 	}

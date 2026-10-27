@@ -4,12 +4,75 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
+
+func TestNativeValueFieldPlanIncludesEverySelectorBranchAndOnlyRequestedProperties(t *testing.T) {
+	a, _, hold := compoundFixture(t)
+	scope, err := a.nativeScope(context.Background(), "w", hold.HoldID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := map[string]any{"kind": "filter", "locator": map[string]any{"id": "login"},
+		"hasNot": map[string]any{"visible": false}, "hasNotText": "old content"}
+	plan, err := scope.readiness([]any{query}, "focused")
+	want := []string{"bounds", "class", "enabled", "focused", "id", "text", "visible"}
+	if err != nil || !reflect.DeepEqual(plan.readFields, want) {
+		t.Fatal("negative selector dependencies were lost or unrelated fields requested", plan.readFields, err)
+	}
+	count, err := scope.readiness([]any{map[string]any{"id": "login"}}, "count")
+	if err != nil || !reflect.DeepEqual(count.readFields, []string{"bounds", "class", "enabled", "id"}) {
+		t.Fatal("count requested unrelated values or a nonexistent node attribute", count.readFields, err)
+	}
+}
+
+func TestNativeValueReadRequestsOnlyItsRequiredAuxiliaryMetadata(t *testing.T) {
+	for _, property := range []string{"text", "count", "enabled", "focused", "bounds", "keyboardVisible"} {
+		t.Run(property, func(t *testing.T) {
+			a, p, hold := compoundFixture(t)
+			useIOSReadiness(t, a, p, hold)
+			var plan providers.CaptureOptions
+			p.candidateOptions = func(options providers.CaptureOptions) { plan = options }
+			p.candidate = func(_ context.Context, _ int, state *contracts.NativeCandidate) error {
+				state.Tree[0].Focused = boolRef(true)
+				return nil
+			}
+			request := contracts.NativeReadRequest{Property: property, Selector: map[string]any{"id": "login"}}
+			if property == "keyboardVisible" {
+				request.Selector = nil
+			}
+			result, release, err := a.ReadNative(context.Background(), "w", hold.HoldID, "", request)
+			if release != nil {
+				defer release()
+			}
+			if err != nil || !result.Available || plan.Keyboard != (property == "keyboardVisible") || plan.NeedsVisibility() != (property == "keyboardVisible") || p.candidates.Load() != 1 || p.full.Load() != 0 || len(p.inputs()) != 0 {
+				t.Fatal(result, plan, p.candidates.Load(), p.full.Load(), err)
+			}
+		})
+	}
+}
+
+func TestValueReadRetainsVisibilityUsedByItsSelector(t *testing.T) {
+	a, p, hold := compoundFixture(t)
+	useIOSReadiness(t, a, p, hold)
+	var plan providers.CaptureOptions
+	p.candidateOptions = func(options providers.CaptureOptions) { plan = options }
+	result, release, err := a.ReadNative(context.Background(), "w", hold.HoldID, "", contracts.NativeReadRequest{
+		Property: "text", Selector: map[string]any{"id": "login", "visible": true},
+	})
+	if release != nil {
+		defer release()
+	}
+	if err != nil || !result.Available || !plan.NeedsVisibility() || plan.Keyboard {
+		t.Fatal("selector dependency omitted its required visibility", result, plan, err)
+	}
+}
 
 func TestNativeReadUsesOneSemanticReadAndPreservesExactValueEvidence(t *testing.T) {
 	for _, value := range []string{"", "9007199254740993", strings.Repeat("字🙂", 300)} {

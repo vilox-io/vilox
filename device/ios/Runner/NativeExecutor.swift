@@ -129,7 +129,7 @@ final class NativeExecutor {
                                           duration: 0.1, text: "", orientation: 1)) != nil
         }
         let touch = canPrepare("tap"), text = canPrepare("text"), swipe = canPrepare("swipe")
-        let selection = canPrepare("replaceSelection") && canPrepare("caretEnd")
+        let selection = canPrepare("clearText") && canPrepare("caretEnd")
         let pinch = (try? ViloxNativeEvents.pinchRecord(atCenter: CGPoint(x: 10, y: 10), radius: 2, scale: 2, duration: 0.1, orientation: 1)) != nil
         let exposed = ["observe": true, "tap": touch, "type": touch && text && selection, "key": text,
                        "swipe": swipe, "gesture": swipe, "drag": canPrepare("drag"), "pinch": pinch,
@@ -242,12 +242,13 @@ final class NativeExecutor {
         captures.removeAll()
     }
 
-    func candidate() throws -> [String: Any] {
+    func candidate(fields: [String]) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
         let sessionId = session.id
+        let includeVisibility = fields.contains("visible") || fields.contains("keyboardVisible")
         let value: [AnyHashable: Any]
-        do { value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: current)) }
+        do { value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: current), fields: Set(fields)) }
         catch let error as NSError where error.domain == ViloxNativeErrorDomain &&
             error.code == ViloxNativeErrorCode.captureChanged.rawValue { throw NativeObservationFailure.captureChanged }
         catch { throw NativeObservationFailure.captureFailed }
@@ -256,7 +257,6 @@ final class NativeExecutor {
               let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
               let width = value["width"] as? Int, let height = value["height"] as? Int,
               let nodes = value["nodes"] as? [[String: Any]],
-              let keyboard = value["keyboardVisible"] as? Bool,
               logicalWidth > 0, logicalHeight > 0, width > 0, height > 0, width <= 40_000_000 / height,
               sequence < UInt64.max else { throw NativeObservationFailure.captureShapeInvalid }
         let scaleX = Double(width) / logicalWidth, scaleY = Double(height) / logicalHeight
@@ -271,7 +271,10 @@ final class NativeExecutor {
             "tree": projected.tree, "viewport": ["physicalSize": [width, height],
                 "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
                 "orientation": width > height ? "landscape" : "portrait", "transform": [scaleX, 0, 0, scaleY, 0, 0]]]
-        if foreground { result["keyboardVisible"] = keyboard }
+        if includeVisibility {
+            guard let keyboard = value["keyboardVisible"] as? Bool else { throw NativeObservationFailure.captureShapeInvalid }
+            if foreground { result["keyboardVisible"] = keyboard }
+        } else if value["keyboardVisible"] != nil { throw NativeObservationFailure.captureShapeInvalid }
         return result
     }
 
@@ -405,38 +408,39 @@ final class NativeExecutor {
             }
             guard let target = source.targets[index] else { throw ViloxError.invalid("captured editable binding is ambiguous") }
             let app = XCUIApplication(bundleIdentifier: source.app)
-            let original = try ViloxNativeEvents.textState(for: target, application: app)
             let replace = params["replace"] as? Bool ?? false
-            let secure = original["secure"] as? Bool == true
-            let expected = replace ? text : (original["value"] as? String ?? "") + text
-            func focused() throws {
-                let state = try ViloxNativeEvents.textState(for: target, application: app)
-                guard state["focused"] as? Bool == true else { throw ViloxError.invalid("captured target lost native keyboard focus") }
+            let originalValue = replace ? "" : (try ViloxNativeEvents.textState(for: target, application: app, expectedValue: nil)["value"] as? String ?? "")
+            let expected = originalValue + text
+            let identity = source.nativeIdentities[index]
+            func hasFocus() throws -> Bool {
+                try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
             }
-            var select = try record(replace ? "replaceSelection" : "caretEnd")
-            select.before = focused
+            func focused() throws {
+                guard try hasFocus() else { throw ViloxError.invalid("captured target lost native keyboard focus") }
+            }
             var steps: [Step] = []
-            if original["focused"] as? Bool != true {
+            if try !hasFocus() {
                 var tap = try record("tap", point: point)
                 tap.after = focused
                 steps.append(tap)
             }
-            steps.append(select)
             if replace {
-                var clear = try record("text", text: XCUIKeyboardKey.delete.rawValue)
+                var clear = try record("clearText")
                 clear.before = focused
                 clear.after = {
-                    let state = try ViloxNativeEvents.textState(for: target, application: app)
-                    guard state["empty"] as? Bool == true else { throw ViloxError.invalid("native full-field clear was not confirmed") }
+                    _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: "")
                 }
                 steps.append(clear)
+            } else {
+                var caret = try record("caretEnd")
+                caret.before = focused
+                steps.append(caret)
             }
             if !text.isEmpty {
                 var type = try record("text", text: text)
                 type.before = focused
                 type.after = {
-                    let state = try ViloxNativeEvents.textState(for: target, application: app)
-                    guard secure || state["value"] as? String == expected else { throw ViloxError.invalid("native text readback differs from requested value") }
+                    _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expected)
                 }
                 steps.append(type)
             }

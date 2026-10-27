@@ -17,7 +17,7 @@ def section(source, start, end):
 
 declarations = section(native, '@interface NSObject (ViloxXCTestEvents)', '@interface XCUIElement (ViloxCapture)')
 getter = section(native, 'static BOOL ViloxHasTypedGetter', '// Preserve every field used by the current XCTest')
-point = section(native, 'static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static NSDictionary *ViloxSnapshotFacts')
+point = section(native, 'static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static BOOL ViloxWantsField')
 source = section(native, 'static id ViloxSnapshotAttributeDataSource', 'static id<XCUIElementSnapshot> ViloxVisibleSnapshot')
 guard = section(swift, 'private enum NativeHitPointGuard', '/// Captures and SDK calls belong to one replaceable execution session.')
 

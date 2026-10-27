@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/providers"
 	"errors"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestInputPreparationRefusalIsExplicitWithoutAdmissionOrNativeDispatch(t *te
 		t.Run(reason, func(t *testing.T) {
 			a, provider, hold := setup(t)
 			ctx := context.Background()
-			obs, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			obs, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil {
 				t.Fatal(err)
 			}

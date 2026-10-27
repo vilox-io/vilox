@@ -10,7 +10,8 @@ typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
 typedef NS_ENUM(NSUInteger, XCTWaiterResult) {
     XCTWaiterResultCompleted = 1, XCTWaiterResultTimedOut
 };
-typedef NS_ENUM(NSUInteger, XCUIDeviceButton) { XCUIDeviceButtonHome };
+static NSUInteger desktopCalls;
+static BOOL desktopThrows;
 
 @interface XCUIApplication : NSObject
 @property(nonatomic) XCUIApplicationState state;
@@ -18,32 +19,32 @@ typedef NS_ENUM(NSUInteger, XCUIDeviceButton) { XCUIDeviceButtonHome };
 @property(nonatomic) BOOL readThrows;
 @property(nonatomic) BOOL preserveStateAfterDispatch;
 @property(nonatomic) NSUInteger activations;
+@property(nonatomic,copy) NSString *bundleIdentifier;
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)launch;
 - (void)terminate;
 - (void)activate;
 @end
 @implementation XCUIApplication
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier {
+    NSCAssert([bundleIdentifier isEqualToString:@"com.apple.springboard"], @"Background destination must be the system desktop");
+    if ((self = [super init])) self.bundleIdentifier = bundleIdentifier;
+    return self;
+}
 - (XCUIApplicationState)state {
     if (_readThrows) @throw [NSException exceptionWithName:@"StateRead" reason:nil userInfo:nil];
     return _state;
 }
 - (void)launch { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
 - (void)terminate { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateNotRunning; }
-- (void)activate { self.activations++; if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
-@end
-
-static NSUInteger homeCalls;
-static BOOL homeThrows;
-@interface XCUIDevice : NSObject
-+ (instancetype)sharedDevice;
-- (void)pressButton:(XCUIDeviceButton)button;
-@end
-@implementation XCUIDevice
-+ (instancetype)sharedDevice { return [self new]; }
-- (void)pressButton:(XCUIDeviceButton)button {
-    NSCAssert(button == XCUIDeviceButtonHome, @"Unexpected device input");
-    homeCalls++;
-    if (homeThrows) @throw [NSException exceptionWithName:@"HomeDispatch" reason:nil userInfo:nil];
+- (void)activate {
+    if ([self.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
+        desktopCalls++;
+        if (desktopThrows) @throw [NSException exceptionWithName:@"DesktopDispatch" reason:nil userInfo:nil];
+        return;
+    }
+    self.activations++;
+    if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground;
 }
 @end
 
@@ -68,7 +69,7 @@ static BOOL transitionThrows;
     NSCAssert(timeout > 0 && timeout <= 2 && expectations.count == 1, @"Unbounded or malformed state wait");
     waits++;
     XCTNSPredicateExpectation *expectation = expectations.firstObject;
-    // Model the real XCTest boundary: Home has returned, but the application
+    // Model the real XCTest boundary: Desktop activation has returned, but the application
     // state's update is delivered only while awaiting the native transition.
     if (transitionThrows) expectation.object.readThrows = YES;
     if (expectation.object.nextState != XCUIApplicationStateUnknown) expectation.object.state = expectation.object.nextState;
@@ -121,23 +122,23 @@ int main(void) {
         require([ViloxNativeEvents foregroundForApplication:app error:&contextError] == nil && contextError != nil,
                 @"a failed state read must not turn into a foreground fact");
         app.readThrows = NO;
-        require(homeCalls == 0 && waits == 0 && app.activations == 0,
+        require(desktopCalls == 0 && waits == 0 && app.activations == 0,
                 @"context reads must not dispatch lifecycle input or wait for a transition");
         for (NSNumber *state in @[@(XCUIApplicationStateRunningBackground), @(XCUIApplicationStateRunningBackgroundSuspended)]) {
             app.state = XCUIApplicationStateRunningForeground;
             app.nextState = state.unsignedIntegerValue;
             NSDictionary *result = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
-            require([result[@"dispatched"] boolValue] && ![result[@"confirmed"] boolValue] && waits == homeCalls - 1,
-                    @"Home dispatch must return before its separate read-only confirmation");
+            require([result[@"dispatched"] boolValue] && ![result[@"confirmed"] boolValue] && waits == desktopCalls - 1,
+                    @"Desktop activation dispatch must return before its separate read-only confirmation");
             require([ViloxNativeEvents confirmBackgroundForApplication:app],
-                    @"Home must await an actual background or suspended state update");
+                    @"Desktop activation must await an actual background or suspended state update");
         }
-        require(homeCalls == 2 && waits == 2 && app.activations == 0,
-                @"state confirmation must not repeat Home or activate the app");
+        require(desktopCalls == 2 && waits == 2 && app.activations == 0,
+                @"state confirmation must not repeat Desktop activation or activate the app");
         app.state = XCUIApplicationStateRunningForeground; app.nextState = XCUIApplicationStateUnknown;
         NSDictionary *timeout = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
         require([timeout[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
-                @"a completed Home without confirmed transition remains a known partial error");
+                @"a completed Desktop activation without confirmed transition remains a known partial error");
         app.nextState = XCUIApplicationStateNotRunning;
         NSDictionary *stopped = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
         require([stopped[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
@@ -145,12 +146,12 @@ int main(void) {
         transitionThrows = YES;
         NSDictionary *readFailure = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
         require([readFailure[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
-                @"read failures after completed Home must preserve its known completion");
-        transitionThrows = NO; app.readThrows = NO; homeThrows = YES;
+                @"read failures after completed Desktop activation must preserve its known completion");
+        transitionThrows = NO; app.readThrows = NO; desktopThrows = YES;
         NSError *error = nil;
         require([ViloxNativeEvents lifecycle:@"background" application:app error:&error] == nil && error != nil,
-                @"an exception during Home still has unknown effects");
-        homeThrows = NO; app.state = XCUIApplicationStateNotRunning;
+                @"an exception during Desktop activation still has unknown effects");
+        desktopThrows = NO; app.state = XCUIApplicationStateNotRunning;
         NSDictionary *activation = [ViloxNativeEvents lifecycle:@"activate" application:app error:nil];
         require(![activation[@"dispatched"] boolValue] && app.activations == 0,
                 @"the stopped original process cannot be relaunched as background recovery");

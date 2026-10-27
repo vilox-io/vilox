@@ -1,8 +1,10 @@
 package android
 
 import (
+	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"
 	"errors"
@@ -24,6 +26,7 @@ func (e *androidWebViewContextError) Unwrap() error { return e.cause }
 func (p *Provider) WebViewAdapter() webview.Adapter { return &androidWebViewAdapter{provider: p} }
 
 func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device, t *lifecycleTransport, app string, socket webview.UnixSocket) (webview.Owner, error) {
+	defer executiontrace.Stage(ctx, "webview.owner")()
 	if err := t.verify(ctx); err != nil {
 		return webview.Owner{}, err
 	}
@@ -34,11 +37,42 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	if foreground != app {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED")
 	}
-	raw, err := t.shell(ctx, []string{"ps", "-A", "-o", "PID,UID,NAME"})
+	// These read-only process facts belong to one verification. Collect them
+	// on the pinned transport in one shell, instead of starting five ADB
+	// clients between a DOM snapshot and its input. A failed read aborts the
+	// command; NUL frames preserve newlines and cannot occur in these listings.
+	commands := [][]string{
+		{"ps", "-A", "-o", "PID,UID,NAME"},
+		{"cat", "/proc/" + socket.PID + "/stat"},
+		{"cat", "/proc/" + socket.PID + "/status"},
+		{"cat", "/proc/net/unix"},
+		{"run-as", app, "ls", "-l", "/proc/" + socket.PID + "/fd"},
+	}
+	var script strings.Builder
+	script.WriteString("set -e\n")
+	for index, command := range commands {
+		if index > 0 {
+			script.WriteString("printf '\\000'\n")
+		}
+		for index, word := range command {
+			if index > 0 {
+				script.WriteByte(' ')
+			}
+			script.WriteString(shellWord(word))
+		}
+		script.WriteByte('\n')
+	}
+	read := executiontrace.Stage(ctx, "webview.owner.process")
+	raw, err := t.run(ctx, []string{"shell", script.String()}, 30*time.Second)
+	read()
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	processes, err := webview.ProcessTable(raw, app)
+	facts := bytes.Split(raw, []byte{0})
+	if len(facts) != len(commands) {
+		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
+	}
+	processes, err := webview.ProcessTable(facts[0], app)
 	if err != nil {
 		return webview.Owner{}, err
 	}
@@ -51,27 +85,15 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	if !found {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_PROCESS_NOT_OWNED")
 	}
-	raw, err = t.shell(ctx, []string{"cat", "/proc/" + socket.PID + "/stat"})
+	start, err := webview.ProcessStart(facts[1], socket.PID)
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	start, err := webview.ProcessStart(raw, socket.PID)
+	uid, err := webview.ProcessUID(facts[2])
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	raw, err = t.shell(ctx, []string{"cat", "/proc/" + socket.PID + "/status"})
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	uid, err := webview.ProcessUID(raw)
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	raw, err = t.shell(ctx, []string{"cat", "/proc/net/unix"})
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	sockets, err := webview.AndroidSockets(raw, processes)
+	sockets, err := webview.AndroidSockets(facts[3], processes)
 	if err != nil {
 		return webview.Owner{}, err
 	}
@@ -86,8 +108,7 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	}
 	// A PID in the socket name is only a hint. The exact App UID must be able
 	// to prove that the inode is owned by the captured App process.
-	raw, err = t.shell(ctx, []string{"run-as", app, "ls", "-l", "/proc/" + socket.PID + "/fd"})
-	if err != nil || !webview.OwnsSocket(raw, socket.Inode) {
+	if !webview.OwnsSocket(facts[4], socket.Inode) {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_SOCKET_OWNER_UNCONFIRMED")
 	}
 	if err := t.verify(ctx); err != nil {
@@ -116,6 +137,51 @@ func androidForwardPresent(raw []byte, serial, local, remote string) (bool, erro
 	return found, nil
 }
 
+func (a *androidWebViewAdapter) forwardPresent(ctx context.Context, serial, local, remote string) (bool, error) {
+	// Forwarding listeners belong to the host ADB server. Its complete inventory
+	// remains authoritative after the device transport has been replaced.
+	raw, err := providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"forward", "--list"}, Timeout: 3 * time.Second})
+	if err != nil {
+		return false, err
+	}
+	return androidForwardPresent(raw, serial, local, remote)
+}
+
+func (a *androidWebViewAdapter) ConfirmForwardAbsent(ctx context.Context, metadata map[string]any) (string, error) {
+	serial, _ := metadata["debugTarget"].(string)
+	local, _ := metadata["local"].(string)
+	remote, _ := metadata["remote"].(string)
+	if serial == "" || local == "" || remote == "" {
+		return "", errors.New("ANDROID_WEBVIEW_FORWARD_BINDING_REQUIRED")
+	}
+	present, err := a.forwardPresent(ctx, serial, local, remote)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		return "", errors.New("ANDROID_WEBVIEW_FORWARD_CLOSURE_UNCONFIRMED")
+	}
+	return "owned-adb-forward-absent:" + serial + ":" + local + ":" + remote, nil
+}
+
+func (a *androidWebViewAdapter) closeForward(ctx context.Context, t *lifecycleTransport, metadata map[string]any) (string, error) {
+	local, _ := metadata["local"].(string)
+	remote, _ := metadata["remote"].(string)
+	present, err := a.forwardPresent(ctx, t.target, local, remote)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		if err := t.verify(ctx); err != nil {
+			return "", err
+		}
+		if _, err := t.run(ctx, []string{"forward", "--remove", local}, 3*time.Second); err != nil {
+			return "", err
+		}
+	}
+	return a.ConfirmForwardAbsent(ctx, metadata)
+}
+
 func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options, resources webview.Resources) (result webview.Browser, resultErr error) {
 	if !webview.ValidApp(app) || resources == nil {
 		return nil, errors.New("ANDROID_WEBVIEW_EXPLICIT_APP_REQUIRED")
@@ -140,7 +206,10 @@ func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 	if err != nil {
 		return nil, err
 	}
-	if len(sockets) == 0 || len(sockets) > 16 {
+	if len(sockets) == 0 {
+		return nil, webview.ErrNoTargets
+	}
+	if len(sockets) > 16 {
 		return nil, errors.New("ANDROID_APP_HAS_NO_OWNED_DEBUGGABLE_WEBVIEW")
 	}
 	members := []webview.BrowserMember{}
@@ -162,36 +231,17 @@ func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 			return nil, err
 		}
 		local, remote := "tcp:"+strconv.Itoa(port), "localabstract:"+socket.Name
-		resource, err := resources.Prepare(ctx, "forward", map[string]any{"platform": "android", "debugTarget": d.DebugTarget, "transportId": t.id, "local": local, "remote": remote, "processProof": before.Proof})
+		metadata := map[string]any{"platform": "android", "debugTarget": t.target, "transportId": t.id, "local": local, "remote": remote, "processProof": before.Proof}
+		resource, err := resources.Prepare(ctx, "forward", metadata)
 		if err != nil {
 			return nil, err
 		}
 		closeRoute := func(closeCtx context.Context) error {
-			if err := t.verify(closeCtx); err != nil {
-				return err
-			}
-			raw, err := t.run(closeCtx, []string{"forward", "--list"}, 3*time.Second)
+			proof, err := a.closeForward(closeCtx, t, metadata)
 			if err != nil {
 				return err
 			}
-			present, err := androidForwardPresent(raw, d.DebugTarget, local, remote)
-			if err != nil {
-				return err
-			}
-			if present {
-				if _, err := t.run(closeCtx, []string{"forward", "--remove", local}, 3*time.Second); err != nil {
-					return err
-				}
-			}
-			raw, err = t.run(closeCtx, []string{"forward", "--list"}, 3*time.Second)
-			if err != nil {
-				return err
-			}
-			present, err = androidForwardPresent(raw, d.DebugTarget, local, remote)
-			if err != nil || present {
-				return errors.New("ANDROID_WEBVIEW_FORWARD_CLOSURE_UNCONFIRMED")
-			}
-			return resources.Closed(closeCtx, resource, "owned-adb-forward-absent:"+d.DebugTarget+":"+local+":"+remote)
+			return resources.Closed(closeCtx, resource, proof)
 		}
 		if _, err := t.run(ctx, []string{"forward", "--no-rebind", local, remote}, 3*time.Second); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -200,7 +250,7 @@ func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 			return nil, errors.New("ANDROID_WEBVIEW_FORWARD_CREATION_UNCONFIRMED")
 		}
 		raw, err = t.run(ctx, []string{"forward", "--list"}, 3*time.Second)
-		present, verifyErr := androidForwardPresent(raw, d.DebugTarget, local, remote)
+		present, verifyErr := androidForwardPresent(raw, t.target, local, remote)
 		if err != nil || verifyErr != nil || !present {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = closeRoute(closeCtx)

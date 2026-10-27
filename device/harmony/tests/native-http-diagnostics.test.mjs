@@ -17,6 +17,7 @@ function transport(){
  }
  async function request(route,body,{fragment=false,header=''}={}){
   if(route==='/v2/observe')body={projection:'combined',...body};
+  if(route==='/v2/candidate')body={fields:['id','text','visible','keyboardVisible'],...body};
   const c=connection(),wire=frame(route,body,{header});
   if(fragment){for(const part of [wire.subarray(0,3),wire.subarray(3,17),wire.subarray(17,wire.length-1),wire.subarray(wire.length-1)])c.write(part);}else c.write(wire);
   await c.closed.promise;return{...c,body:c.sends.length?JSON.parse(c.sends[0].split('\r\n\r\n')[1]):null};
@@ -42,6 +43,13 @@ test('schema and operation shape rejection happens before admission or any SDK a
   const h=transport(),response=await h.request('/v2/execute',{...h.command(),...update});
   assert.match(response.sends[0],/^HTTP\/1.1 400/);assert.equal(h.calls.length,0);assert.equal(h.server.runtime.status(h.session()).state,'idle');
  }
+});
+test('candidate requires explicit field requirements before SDK access',async()=>{
+ const h=transport(),c=h.connection();
+ c.write(h.frame('/v2/candidate',{sessionId:h.session()}));await c.closed.promise;
+ assert.match(c.sends[0],/^HTTP\/1.1 400/);assert.equal(h.calls.length,0);
+ const wrong=await h.request('/v2/candidate',{sessionId:h.session(),fields:'text'});
+ assert.match(wrong.sends[0],/^HTTP\/1.1 400/);assert.equal(h.calls.length,0);
 });
 test('capture target plans and exclusive native alternatives are enforced at the real HTTP boundary', async () => {
  for (const update of [

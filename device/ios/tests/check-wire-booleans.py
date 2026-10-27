@@ -21,7 +21,7 @@ capture += section('static NSString *ViloxCanonicalValue', 'static NSString *Vil
 capture += section('static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts')
 capture += section('static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts', '// requestSnapshot sanitizes its transport attributes itself')
 geometry = section('+ (NSDictionary *)geometryForApplication:', '+ (NSDictionary *)screenshotForApplication:')
-text_state = section('+ (NSDictionary *)textStateForElement:', '+ (id)recordForOperation:')
+text_state = section('+ (NSNumber *)keyboardFocusForElement:', '+ (id)recordForOperation:')
 
 with tempfile.TemporaryDirectory(prefix='vilox-native-wire-booleans-') as directory:
     path = Path(directory)

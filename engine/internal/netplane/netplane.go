@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/net/http/httpguts"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -967,6 +968,10 @@ func (n *Netplane) CloseSession(ctx context.Context, workspace, id string) error
 }
 func (n *Netplane) Close() error {
 	n.mu.Lock()
+	if n.shuttingDown && n.shutdownErrorLocked() == nil {
+		n.mu.Unlock()
+		return nil
+	}
 	n.shuttingDown = true
 	sessions := []Session{}
 	for _, l := range n.listeners {
@@ -979,5 +984,49 @@ func (n *Netplane) Close() error {
 		result = errors.Join(result, n.closeSession(ctx, session.WorkspaceID, session.SessionID, true))
 		cancel()
 	}
-	return result
+	n.mu.Lock()
+	localErr := n.shutdownErrorLocked()
+	n.mu.Unlock()
+	if localErr != nil {
+		return errors.Join(result, localErr)
+	}
+	if result != nil {
+		slog.Warn("Network host producers closed; remote cleanup remains pending", "error", result)
+	}
+	return nil
+}
+
+// A host can stop with durable remote-route obligations. It cannot stop while
+// any listener, connection or accepted request can still produce local work.
+// Caller holds n.mu; stopped bindings have permanently closed admission.
+func (n *Netplane) shutdownErrorLocked() error {
+	if !n.shuttingDown {
+		return errors.New("NETWORK_ADMISSION_STILL_OPEN")
+	}
+	closed := func(done <-chan struct{}) bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
+	for _, l := range n.listeners {
+		if !l.retiring || l.closing || !closed(l.serveDone) || len(l.conns) != 0 {
+			return errors.New("NETWORK_PRODUCER_STILL_ACTIVE")
+		}
+		bindings := append([]*runtimeBinding{l.current}, l.pending...)
+		for _, e := range l.endpoints {
+			if e.closing || !closed(e.done) {
+				return errors.New("NETWORK_PRODUCER_STILL_ACTIVE")
+			}
+			bindings = append(bindings, e.current)
+		}
+		for _, b := range bindings {
+			if b != nil && (b.ctx.Err() == nil || b.Active.Load() != 0) {
+				return errors.New("NETWORK_PRODUCER_STILL_ACTIVE")
+			}
+		}
+	}
+	return nil
 }

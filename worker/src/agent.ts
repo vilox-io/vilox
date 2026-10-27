@@ -8,6 +8,12 @@ import type { Selector } from "./selector.js";
 export type { VisualTargetResult } from "./generated/protocol.js";
 export interface VisualLocateOptions { readonly precision?: "direct" | "refine" }
 export interface AgentQueryOptions { readonly projection?: ObservationProjection; readonly observationId?: string }
+export interface AgentWaitOptions {
+  readonly timeoutMs?: number;
+  readonly intervalMs?: number;
+  /** Structure by default; pixels are explicit, and autonomous predicates use none. */
+  readonly projection?: ObservationProjection | "none";
+}
 
 export class VisualTargetError extends Error {
   constructor(readonly code: string) { super(code); this.name = "VisualTargetError"; }
@@ -138,11 +144,12 @@ export class Agent {
     return this.run(() => op<TextReading>("agent.readText", options));
   }
 
-  async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: { timeoutMs?: number; intervalMs?: number } = {}): Promise<T> {
+  async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: AgentWaitOptions = {}): Promise<T> {
     return this.run(async () => {
-      const timeout = options.timeoutMs ?? 10000, interval = options.intervalMs ?? 150;
+      const timeout = options.timeoutMs ?? 10000, interval = options.intervalMs ?? 150, projection = options.projection ?? "tree";
       if (typeof predicate !== "function" || !Number.isInteger(timeout) || timeout < 1 || timeout > 120000 ||
-          !Number.isInteger(interval) || interval < 25 || interval > 5000) throw new AgentWaitError("AGENT_WAIT_INVALID");
+          !Number.isInteger(interval) || interval < 25 || interval > 5000 ||
+          !["tree", "pixels", "combined", "none"].includes(projection)) throw new AgentWaitError("AGENT_WAIT_INVALID");
       const deadline = performance.now() + timeout, budget = new AbortController();
       const signal = AbortSignal.any([this.context.signal, budget.signal]);
       const reason = () => new AgentWaitError(this.context.signal.aborted ? "AGENT_WAIT_ABORTED" : "AGENT_WAIT_TIMEOUT");
@@ -162,7 +169,7 @@ export class Agent {
       try {
         for (;;) {
           check();
-          const observation = await within(() => this.context.ui.observe());
+          const observation = projection === "none" ? undefined : await within(() => this.context.ui.observe({ projection, signal }));
           check();
           const value = await within(async () => predicate(observation));
           check();

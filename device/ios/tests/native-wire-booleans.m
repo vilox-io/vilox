@@ -103,6 +103,9 @@ static NSError *ViloxEventError(NSString *reason) {
 @property(nonatomic) BOOL selected;
 @property(nonatomic) BOOL hasKeyboardFocus;
 @property(nonatomic) BOOL isTruncatedValue;
+@property(nonatomic) NSUInteger valueReads;
+@property(nonatomic) BOOL forbidValue;
+@property(nonatomic) BOOL hideFocus;
 @property(nonatomic, strong) AXFixture *accessibilityElement;
 @property(nonatomic, copy) NSDictionary *additionalAttributes;
 @property(nonatomic, strong) HitFixture *hit;
@@ -111,13 +114,20 @@ static NSError *ViloxEventError(NSString *reason) {
 @property(nonatomic) BOOL hideHitPoint;
 @end
 @implementation SnapshotFixture
+@synthesize value = _value;
+- (id)value {
+    self.valueReads++;
+    if (self.forbidValue) [NSException raise:@"UnrequestedValue" format:@"scalar read requested an unrelated value"];
+    return _value;
+}
 - (id)hitPoint:(NSError **)error {
     (void)error; self.hitPointReads++;
     if (self.forbidHitPoint) [NSException raise:@"ForbiddenHitPoint" format:@"readiness read a hit point"];
     return self.hit;
 }
 - (BOOL)respondsToSelector:(SEL)selector {
-    return !(self.hideHitPoint && selector == @selector(hitPoint:)) && [super respondsToSelector:selector];
+    return !(self.hideHitPoint && selector == @selector(hitPoint:)) &&
+        !(self.hideFocus && selector == @selector(hasKeyboardFocus)) && [super respondsToSelector:selector];
 }
 @end
 
@@ -167,13 +177,46 @@ static void requireReads(XCUIElement *element, NSUInteger standard, NSUInteger c
 }
 
 static void checkTextState(XCUIApplication *app) {
+    for (NSNumber *focused in @[@NO, @YES]) {
+        SnapshotFixture *snapshot = textSnapshot(@"unrequested", YES, focused.boolValue);
+        XCUIElement *element = textElement(snapshot, snapshot, nil);
+        NSNumber *value = [NativeWireEvents keyboardFocusForElement:element application:app
+                                                  expectedIdentity:ViloxSnapshotIdentity(snapshot) error:nil];
+        require(value != nil && value.boolValue == focused.boolValue, @"keyboard focus is a current native BOOL");
+        requireReads(element, 1, 0);
+        require(snapshot.valueReads == 0, @"keyboard admission never requests the editor's value");
+        require([NativeWireEvents keyboardFocusForElement:element application:app expectedIdentity:@"foreign" error:nil] == nil,
+                @"a focus result cannot inherit another captured target identity");
+    }
+    SnapshotFixture *disabled = textSnapshot(@"value", NO, YES); disabled.enabled = NO;
+    XCUIElement *disabledElement = textElement(disabled, disabled, nil);
+    require([NativeWireEvents keyboardFocusForElement:disabledElement application:app
+                                     expectedIdentity:ViloxSnapshotIdentity(disabled) error:nil] == nil,
+            @"a disabled editor cannot authorize keyboard input");
+    SnapshotFixture *scalar = textSnapshot(@"unrelated long editor value", NO, YES);
+    scalar.forbidValue = YES;
+    NSDictionary *focusFacts = ViloxSnapshotFacts(scalar, nil, NO, [NSSet setWithObject:@"focused"], nil);
+    require(focusFacts != nil && scalar.valueReads == 0 && focusFacts[@"value"] == nil && focusFacts[@"truncated"] == nil,
+            @"focus-only capture never evaluates the editor value or its truncation");
+    requireBoolean(focusFacts, @"focused", YES);
+    requireBoolean(focusFacts, @"enabled", YES);
+    scalar.hideFocus = YES;
+    NSDictionary *enabledFacts = ViloxSnapshotFacts(scalar, nil, NO, [NSSet setWithObject:@"enabled"], nil);
+    require(enabledFacts != nil && scalar.valueReads == 0 && enabledFacts[@"focused"] == nil,
+            @"enabled-only capture does not require an unused focus primitive");
+    requireBoolean(enabledFacts, @"enabled", YES);
+    require(ViloxSnapshotFacts(scalar, nil, NO, [NSSet setWithObject:@"focused"], nil) == nil,
+            @"a requested unavailable focus getter still fails");
+    scalar.hideFocus = NO;
+    require(ViloxSnapshotFacts(scalar, nil, NO, [NSSet setWithObject:@"text"], nil) == nil && scalar.valueReads == 1,
+            @"text demand cannot bypass the actual value getter or swallow its failure");
     for (NSNumber *focus in @[@NO, @YES]) {
         SnapshotFixture *before = textSnapshot(@"value", NO, focus.boolValue);
         SnapshotFixture *after = textSnapshot(@"value", NO, focus.boolValue);
         XCUIElement *element = textElement(before, after, nil);
         NSError *error = nil;
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
-        NSDictionary *semantic = ViloxSnapshotFacts(before, nil, NO, &error);
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
+        NSDictionary *semantic = ViloxSnapshotFacts(before, nil, NO, nil, &error);
         require([ViloxCanonicalReadValue(semantic, semantic, semantic, semantic) isEqualToString:@"value"],
                 @"semantic value selection consumes the actual frozen native facts");
         require(state != nil && error == nil, @"stable focused and unfocused complete fields are readable");
@@ -183,7 +226,7 @@ static void checkTextState(XCUIApplication *app) {
 
         after.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, nil); error = nil;
-        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state == nil && error != nil, @"focus acquired or lost inside the read cannot publish stale focus");
         requireReads(element, 2, 0);
     }
@@ -194,7 +237,7 @@ static void checkTextState(XCUIApplication *app) {
         SnapshotFixture *fullAfter = textSnapshot(@"value", NO, focus.boolValue);
         XCUIElement *element = textElement(before, after, @[full, fullAfter]);
         NSError *error = nil;
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state != nil && error == nil, @"real complete snapshots resolve a stable truncated field");
         requireBoolean(state, @"focused", focus.boolValue);
         require([state[@"value"] isEqualToString:@"value"], @"truncated projection returns complete exact text");
@@ -202,14 +245,14 @@ static void checkTextState(XCUIApplication *app) {
 
         after.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, @[full, fullAfter]); error = nil;
-        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state == nil && error != nil, @"a truncated target cannot acquire or lose focus during the read");
         requireReads(element, 2, 2);
 
         after.hasKeyboardFocus = focus.boolValue;
         full.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, @[full, fullAfter]); error = nil;
-        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state == nil && error != nil, @"stable standard and complete focus must not contradict each other");
         requireReads(element, 2, 2);
     }
@@ -226,7 +269,7 @@ static void checkTextState(XCUIApplication *app) {
         if ([change isEqualToString:@"truncated"]) fullAfter.isTruncatedValue = YES;
         XCUIElement *element = textElement(before, after, @[full, [change isEqualToString:@"failure"] ? NSNull.null : fullAfter]);
         NSError *error = nil;
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state == nil && error != nil, @"changed or unavailable complete facts cannot settle a text read");
         requireReads(element, 2, 2);
     }
@@ -240,7 +283,7 @@ static void checkTextState(XCUIApplication *app) {
         if ([change isEqualToString:@"geometry"]) after.frame = CGRectMake(11, 20, 100, 30);
         XCUIElement *element = textElement(before, after, nil);
         NSError *error = nil;
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
         require(state == nil && error != nil, @"complete final-side changes retain identity, selected, enabled and value guards");
         requireReads(element, 2, 0);
     }
@@ -248,7 +291,7 @@ static void checkTextState(XCUIApplication *app) {
         SnapshotFixture *before = textSnapshot(value, NO, YES);
         SnapshotFixture *after = textSnapshot(value, NO, YES);
         XCUIElement *element = textElement(before, after, nil);
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:nil];
         requireBoolean(state, @"empty", value.length == 0);
         require([state[@"value"] isEqualToString:value], @"literal placeholder text is not silently cleared");
         requireReads(element, 2, 0);
@@ -258,13 +301,13 @@ static void checkTextState(XCUIApplication *app) {
         SnapshotFixture *after = textSnapshot(value, NO, YES);
         before.elementType = XCUIElementTypeSecureTextField; after.elementType = XCUIElementTypeSecureTextField;
         XCUIElement *element = textElement(before, after, nil);
-        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:nil];
         requireBoolean(state, @"secure", YES); requireBoolean(state, @"empty", value.length == 0);
         require(state[@"value"] == nil, @"secure native state never publishes the value");
         requireReads(element, 2, 0);
     }
     XCUIElement *nilValue = textElement(textSnapshot(nil, NO, YES), textSnapshot(nil, NO, YES), nil);
-    NSDictionary *emptyState = [NativeWireEvents textStateForElement:nilValue application:app error:nil];
+    NSDictionary *emptyState = [NativeWireEvents textStateForElement:nilValue application:app expectedValue:nil error:nil];
     requireBoolean(emptyState, @"empty", YES);
     require([emptyState[@"value"] isEqualToString:@""], @"known nil native value preserves canonical empty text");
     requireReads(nilValue, 2, 0);
@@ -274,16 +317,51 @@ static void checkTextState(XCUIApplication *app) {
     for (SnapshotFixture *snapshot in @[secureBefore, secureAfter, secureFull, secureFullAfter])
         snapshot.elementType = XCUIElementTypeSecureTextField;
     XCUIElement *secure = textElement(secureBefore, secureAfter, @[secureFull, secureFullAfter]);
-    NSDictionary *secureState = [NativeWireEvents textStateForElement:secure application:app error:nil];
+    NSDictionary *secureState = [NativeWireEvents textStateForElement:secure application:app expectedValue:nil error:nil];
     requireBoolean(secureState, @"secure", YES); requireBoolean(secureState, @"empty", NO);
     require(secureState[@"value"] == nil, @"resolved secure text still never publishes the value");
     requireReads(secure, 2, 2);
 
     XCUIElement *failed = textElement(textSnapshot(@"val", YES, YES), textSnapshot(@"val", YES, YES), @[NSNull.null]);
     NSError *error = nil;
-    require([NativeWireEvents textStateForElement:failed application:app error:&error] == nil && error != nil,
+    require([NativeWireEvents textStateForElement:failed application:app expectedValue:nil error:&error] == nil && error != nil,
             @"first complete failure stops before the second standard snapshot");
     requireReads(failed, 1, 1);
+
+    for (NSNumber *truncated in @[@NO, @YES]) {
+        NSString *early = @"abc-next-part", *latest = @"abc-next-part-finished";
+        SnapshotFixture *before = textSnapshot(truncated.boolValue ? @"abc" : early, truncated.boolValue, YES);
+        SnapshotFixture *after = textSnapshot(truncated.boolValue ? @"abc" : latest, truncated.boolValue, YES);
+        NSArray *complete = truncated.boolValue ? @[textSnapshot(early, NO, YES), textSnapshot(latest, NO, YES)] : nil;
+        XCUIElement *element = textElement(before, after, complete);
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:latest error:nil];
+        require([state[@"value"] isEqualToString:latest], @"input settlement accepts the latest complete requested value while characters arrive");
+        requireReads(element, 2, truncated.boolValue ? 2 : 0);
+
+        element = textElement(before, after, complete);
+        require([NativeWireEvents textStateForElement:element application:app expectedValue:early error:nil] == nil,
+                @"an earlier matching value cannot override a different final value");
+        requireReads(element, 2, truncated.boolValue ? 2 : 0);
+        element = textElement(before, after, complete);
+        require([NativeWireEvents textStateForElement:element application:app expectedValue:nil error:nil] == nil,
+                @"input preflight still rejects a value changing during its read");
+    }
+    for (NSString *change in @[@"identity", @"geometry", @"focus", @"enabled", @"selected"]) {
+        SnapshotFixture *before = textSnapshot(@"early", NO, YES), *after = textSnapshot(@"latest", NO, YES);
+        if ([change isEqualToString:@"identity"]) after.identifier = @"replacement";
+        if ([change isEqualToString:@"geometry"]) after.frame = CGRectMake(11, 20, 100, 30);
+        if ([change isEqualToString:@"focus"]) after.hasKeyboardFocus = NO;
+        if ([change isEqualToString:@"enabled"]) after.enabled = NO;
+        if ([change isEqualToString:@"selected"]) after.selected = YES;
+        XCUIElement *element = textElement(before, after, nil);
+        require([NativeWireEvents textStateForElement:element application:app expectedValue:@"latest" error:nil] == nil,
+                @"an expected final value never bypasses editor identity or state checks");
+    }
+    XCUIElement *cleared = textElement(textSnapshot(@"previous", NO, YES), textSnapshot(nil, NO, YES), nil);
+    requireBoolean([NativeWireEvents textStateForElement:cleared application:app expectedValue:@"" error:nil], @"empty", YES);
+    XCUIElement *notCleared = textElement(textSnapshot(@"previous", NO, YES), textSnapshot(@"remaining", NO, YES), nil);
+    require([NativeWireEvents textStateForElement:notCleared application:app expectedValue:@"" error:nil] == nil,
+            @"clear settlement must observe an actually empty final editor");
 }
 
 int main(void) {
@@ -299,13 +377,13 @@ int main(void) {
         for (NSNumber *hittable in @[@YES, @NO]) {
             hit.hittable = hittable.boolValue;
             NSError *error = nil;
-            NSDictionary *facts = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, &error);
+            NSDictionary *facts = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, nil, &error);
             require(facts != nil && error == nil, @"actual snapshot producer captures both native hit states");
             requireBoolean(facts, @"hittable", hittable.boolValue);
             require((facts[@"hitPoint"] != NSNull.null) == hittable.boolValue, @"clickability remains tied to captured native point");
         }
         snapshot.hit = nil;
-        NSDictionary *withoutHit = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, nil);
+        NSDictionary *withoutHit = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, YES, nil, nil);
         requireBoolean(withoutHit, @"hittable", NO);
         // Execute the production hierarchy and facts code over many visible
         // native nodes. Readiness must never even require the hitPoint ABI.
@@ -324,7 +402,7 @@ int main(void) {
         }
         readinessRoot.children = children;
         NSArray *readyFacts = ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyReadiness,
-            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil);
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, nil);
         require(readyFacts.count == 51 && readinessRoot.hitPointReads == 0, @"readiness materializes the complete hierarchy with no hit-point calls");
         for (NSUInteger index = 0; index < children.count; index++) {
             require(((SnapshotFixture *)children[index]).hitPointReads == 0, @"readiness never faults any child hit-point getter");
@@ -335,7 +413,7 @@ int main(void) {
         readinessRoot.hideHitPoint = NO;
         NSError *fullError = nil;
         require(ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyComplete,
-            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], &fullError) == nil && fullError,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], nil, &fullError) == nil && fullError,
             @"complete captures still require the actual hit-point read and reject its native failure");
         require(readinessRoot.hitPointReads == 1, @"the full path still invokes its exact hit-point getter");
         XCUIApplication *app = [XCUIApplication new]; app.frame = CGRectMake(0, 0, 390, 844);
@@ -349,7 +427,7 @@ int main(void) {
         XCUIElement *element = [XCUIElement new]; element.snapshot = snapshot;
         for (NSString *text in @[@"", @"value"]) {
             snapshot.value = text;
-            NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+            NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:nil];
             requireBoolean(state, @"empty", text.length == 0);
             require([state[@"value"] isEqualToString:text], @"text-state value is unchanged");
         }

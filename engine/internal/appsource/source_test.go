@@ -56,13 +56,16 @@ func TestAppSourceProcess(t *testing.T) {
 			recorder := c.(providers.AppInstallationRecorder)
 			owner := recorder.InstallationOwner()
 			checkpoint := providers.AppInstallationCheckpoint{Kind: "harmony-install-source", SourceID: owner.SourceID, OperationID: owner.OperationID, RequestHash: owner.RequestHash, Deadline: owner.Deadline, Binding: []byte(`{"original":"source"}`)}
-			if s.Request.Module == "installation-terminal" {
+			if s.Request.Module == "installation-terminal" || s.Request.Module == "installation-not-dispatched" {
 				checkpoint.Outcome = "settled_error"
 				checkpoint.Proof = "original-bms-refusal"
 				checkpoint.ErrorCode = "HARMONY_INSTALL_FAILED"
 				checkpoint.ProducerClosed = true
 				checkpoint.MaterialClosed = true
 				checkpoint.Evidence = map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "done": []byte("done")}
+				if s.Request.Module == "installation-not-dispatched" {
+					checkpoint.Evidence["phase0.not-dispatched"] = []byte("original platform no-dispatch receipt")
+				}
 			}
 			if err := recorder.CheckpointInstallation(checkpoint); err != nil {
 				return "", err

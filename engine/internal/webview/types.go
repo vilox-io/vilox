@@ -24,6 +24,29 @@ type Scope struct {
 
 type Target = contracts.WebTarget
 
+// NativeAnchor proves App/session/holder/input-generation facts for DOM work.
+// It contains no hierarchy, pixels or native target binding and cannot grant
+// coordinate or native element input. Authority is its only producer.
+type NativeAnchor struct {
+	AnchorID           string                      `json:"anchorId"`
+	WorkspaceID        string                      `json:"workspaceId"`
+	HoldID             string                      `json:"holdId"`
+	OwnerID            string                      `json:"ownerId"`
+	DeviceID           string                      `json:"deviceId"`
+	Epoch              string                      `json:"epoch"`
+	SessionID          string                      `json:"sessionId"`
+	AppContext         string                      `json:"appContext"`
+	Origin             contracts.ObservationOrigin `json:"origin"`
+	StudioInstanceID   string                      `json:"studioInstanceId"`
+	StudioMonotonicEnd int64                       `json:"studioMonotonicEnd"`
+	InputStateHash     string                      `json:"inputStateHash"`
+	EvidenceRef        string                      `json:"evidenceRef,omitempty"`
+}
+
+func IsInput(operation string) bool {
+	return operation == "web.click" || operation == "web.fill" || operation == "web.scroll"
+}
+
 // Owner is a fresh OS process/socket identity. Equality must not be based only
 // on an App name, a reusable PID, or a URL supplied by the debug endpoint.
 type Owner struct {
@@ -79,12 +102,18 @@ type Adapter interface {
 
 type Options struct{ DebugPort int }
 
+// A complete platform inventory found no App-owned debugger yet. This is an
+// empty discovery result, never a transport/permission/owner-validation error.
+var ErrNoTargets = errors.New("WEBVIEW_NO_TARGETS")
+
 type DispatchError struct {
-	Sent bool
-	Code string
+	Sent  bool
+	Code  string
+	Cause error
 }
 
 func (e *DispatchError) Error() string { return e.Code }
+func (e *DispatchError) Unwrap() error { return e.Cause }
 
 func WasSent(err error) bool {
 	var dispatched *DispatchError

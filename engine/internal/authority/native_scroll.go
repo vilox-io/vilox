@@ -54,6 +54,7 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}
+	policy.capture.Keyboard = true
 	maxSwipes := int64(12)
 	if request.MaxSwipes != nil {
 		maxSwipes = *request.MaxSwipes
@@ -62,12 +63,13 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	if direction == "" {
 		direction = "up"
 	}
-	for swipes := int64(0); ; swipes++ {
+	for swipes := int64(0); ; {
 		var surface uiselect.ScrollSurface
 		observation, err := operation.scope.waitCapture(bounded, true, policy, func(obs contracts.Observation) (string, bool, error) {
 			var err error
 			surface, err = uiselect.ScrollTarget(obs, request.Selector, request.Container)
-			return surface.Signature, surface.Signature != "", err
+			ready := surface.Signature != "" && (surface.TargetVisible || surface.AllowsScroll(direction))
+			return surface.Signature, ready, err
 		})
 		if err != nil {
 			return operation.finish(ctx, "failed", err)
@@ -86,7 +88,11 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 			return operation.finish(ctx, "partial", errors.New("LOCATOR_SCROLL_LIMIT"))
 		}
 		if err = operation.input(bounded, "swipe", swipePoints(surface.Bounds, direction), observation); err != nil {
+			if errors.Is(err, errNativeTargetChanged) {
+				continue
+			}
 			return operation.finish(ctx, "failed", err)
 		}
+		swipes++
 	}
 }

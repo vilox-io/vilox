@@ -230,12 +230,18 @@ func TestOriginalTextAndPublicIDRemainVerifiable(t *testing.T) {
 	if err = o.Authority.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	hold, err := o.Authority.Acquire(ctx, "w", "fake-device", "test-desktop", "manual")
+	hold, err := o.Authority.Acquire(ctx, "w", "fake-device", "r", "run")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer o.Authority.Release(ctx, "w", hold.HoldID)
-	a := contracts.Attempt{AttemptID: "a", RunID: "r", DeviceID: "fake-device", HoldID: hold.HoldID, Checks: []contracts.CheckResult{}}
+	if err := o.Store.Put(ctx, "run", "r", "w", contracts.Run{RunID: "r", WorkspaceID: "w", Kind: "exploration", DefinitionHash: "original"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Store.Put(ctx, "exploration_definition", "original", "w", ExplorationDefinition{Workspace: w}); err != nil {
+		t.Fatal(err)
+	}
+	a := contracts.Attempt{AttemptID: "a", RunID: "r", DefinitionHash: "original", DeviceID: "fake-device", HoldID: hold.HoldID, Lifecycle: "running", Checks: []contracts.CheckResult{}}
 	for _, id := range []string{"private-text", "private-selector", "public-id"} {
 		a.Checks = append(a.Checks, contracts.CheckResult{ObligationID: id, Source: "ui", SourceStrength: "platform-tree", Required: true, Status: "not_run"})
 	}

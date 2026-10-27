@@ -2,6 +2,7 @@ import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandl
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure } from './NativeReadError';
+import { executionStage } from './ExecutionTiming';
 
 interface BridgeReply {
   preparationId: string; pid: number;
@@ -37,6 +38,7 @@ export class NativeUiTest implements UiTestBackend {
     return new NativeUiTest(this.preparationId, this.objects, current);
   }
   private async request(route: string, caller: string, args?: Array<Object>): Promise<BridgeReply> {
+    const finished = executionStage(this.preparationId, 'bridge.' + route);
     if (this.readCurrent) { this.readCurrent(); }
     const request = http.createHttp();
     try {
@@ -52,7 +54,7 @@ export class NativeUiTest implements UiTestBackend {
       if (reply.preparationId !== this.preparationId ||
           !Number.isSafeInteger(reply.pid) || reply.pid < 1) { throw new Error('UiTest identity unconfirmed'); }
       return reply;
-    } finally { request.destroy(); }
+    } finally { request.destroy(); finished(); }
   }
   async call<T>(api: string, caller: string, args: Array<Object>): Promise<T> {
     try {

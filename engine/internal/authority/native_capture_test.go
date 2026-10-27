@@ -16,7 +16,7 @@ type nativeCaptureHTTPProvider struct {
 	agent *providers.Agent
 }
 
-func (p *nativeCaptureHTTPProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection) (providers.RawObservation, error) {
+func (p *nativeCaptureHTTPProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	var raw providers.RawObservation
 	err := p.agent.Call(ctx, "observe", contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}, &raw)
 	return raw, err
@@ -47,7 +47,7 @@ func TestObserveConsumesOneNativeCaptureAndRejectsInvalidBookends(t *testing.T) 
 					return
 				}
 				calls.Add(1)
-				raw, err := base.Observe(r.Context(), d, contracts.ObserveCombined)
+				raw, err := base.Observe(r.Context(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 				if err != nil {
 					t.Error(err)
 					w.WriteHeader(500)
@@ -80,7 +80,7 @@ func TestObserveConsumesOneNativeCaptureAndRejectsInvalidBookends(t *testing.T) 
 			}
 			defer agent.Close(ctx)
 			a.providers[d.Platform] = &nativeCaptureHTTPProvider{Provider: base, agent: agent}
-			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined)
+			observation, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if calls.Load() != 1 {
 				t.Fatal("Engine repeated the complete native capture", calls.Load())
 			}

@@ -8,16 +8,15 @@ import (
 )
 
 const (
-	workerLimit      = 3
 	compilationLimit = 1
 	workerQueueLimit = 64
 )
 
 var ErrWorkerQueueFull = errors.New("WORKER_QUEUE_FULL")
 
-// One pool covers every author process started by a Supervisor. The two
-// quotas are checked together, so a collection never holds an execution slot
-// while waiting for the collection slot.
+// Device scheduling owns attempt concurrency. This pool accounts for every
+// author process and serializes compilation without capping independent
+// attempts or holding an execution slot while compilation waits.
 type workerAdmission struct {
 	mu        sync.Mutex
 	active    int
@@ -92,7 +91,7 @@ func (p *workerAdmission) acquire(ctx context.Context, compile bool) (func(), er
 }
 
 func (p *workerAdmission) available(compile bool) bool {
-	return p.active < workerLimit && (!compile || p.compiling < compilationLimit)
+	return !compile || p.compiling < compilationLimit
 }
 
 func (p *workerAdmission) claim(compile bool) {

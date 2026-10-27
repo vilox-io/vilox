@@ -1,0 +1,655 @@
+{
+  "checkedAt": "2026-10-25T19:58:25.562673+00:00",
+  "scope": {
+    "id": "execution-pipeline-comparison-20261025",
+    "report": "updates/2026-10-25-execution-pipeline-comparison.md",
+    "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+    "remoteRepositoriesChecked": 14,
+    "retrievedFiles": 49,
+    "selectedFunctionsFiles": 22,
+    "owner": "current Codex main thread",
+    "upstreamExecuted": false,
+    "upstreamPerformanceReproduced": false,
+    "viloxSimulatorComparisonExecuted": true,
+    "physicalDeviceAcceptanceRequired": false,
+    "status": "A/B hotspots passed; C failed on omitted scroll keyboard dependency; explicit capture requirements implemented, verification pending"
+  },
+  "heads": [
+    {
+      "repository": "appium/WebDriverAgent",
+      "checkedAt": "2026-10-25T18:49:22.706314+00:00",
+      "url": "https://github.com/appium/WebDriverAgent",
+      "exitCode": 0,
+      "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "defaultRef": "refs/remotes/origin/master",
+      "commitDate": "2026-10-17T21:31:35+02:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/appium__WebDriverAgent"
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "checkedAt": "2026-10-25T18:49:22.706698+00:00",
+      "url": "https://github.com/mobile-dev-inc/maestro",
+      "exitCode": 0,
+      "head": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-24T13:26:16+05:30",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/mobile-dev-inc__maestro"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "checkedAt": "2026-10-25T18:49:22.708746+00:00",
+      "url": "https://github.com/callstack/agent-device",
+      "exitCode": 0,
+      "head": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-25T15:20:05+01:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/callstack__agent-device"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "checkedAt": "2026-10-25T18:49:22.710101+00:00",
+      "url": "https://github.com/openharmony/testfwk_arkxtest",
+      "exitCode": 0,
+      "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "defaultRef": "refs/remotes/origin/master",
+      "commitDate": "2026-10-23T16:39:58+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/openharmony__testfwk_arkxtest"
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "checkedAt": "2026-10-25T18:49:26.309768+00:00",
+      "url": "https://github.com/devicelab-dev/maestro-runner",
+      "exitCode": 0,
+      "head": "799b32a55714edc591c2dee0acb8890da13e520b",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-22T20:16:39+05:30",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/devicelab-dev__maestro-runner"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "checkedAt": "2026-10-25T18:49:26.323407+00:00",
+      "url": "https://github.com/droidrun/mobilerun-portal",
+      "exitCode": 0,
+      "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-20T23:36:46+04:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/droidrun__mobilerun-portal"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "checkedAt": "2026-10-25T18:49:26.470606+00:00",
+      "url": "https://github.com/mobile-next/mobile-mcp",
+      "exitCode": 0,
+      "head": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-25T11:26:36+02:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/mobile-next__mobile-mcp"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "checkedAt": "2026-10-25T18:49:26.584297+00:00",
+      "url": "https://github.com/OpenMinis/iCTRL",
+      "exitCode": 0,
+      "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-19T16:28:30+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/OpenMinis__iCTRL"
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "checkedAt": "2026-10-25T18:49:29.514199+00:00",
+      "url": "https://github.com/RedwindA/ictrl",
+      "exitCode": 0,
+      "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-11T23:40:22+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/RedwindA__ictrl"
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "checkedAt": "2026-10-25T18:49:29.597179+00:00",
+      "url": "https://github.com/zhongerxin/iPhone-use",
+      "exitCode": 0,
+      "head": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-22T21:43:00+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/zhongerxin__iPhone-use"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "checkedAt": "2026-10-25T18:49:29.640547+00:00",
+      "url": "https://github.com/openatx/uiautomator2",
+      "exitCode": 0,
+      "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "defaultRef": "refs/remotes/origin/master",
+      "commitDate": "2026-10-23T09:22:29+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/openatx__uiautomator2"
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "checkedAt": "2026-10-25T18:49:29.907894+00:00",
+      "url": "https://github.com/appium/appium-uiautomator2-server",
+      "exitCode": 0,
+      "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "defaultRef": "refs/remotes/origin/master",
+      "commitDate": "2026-10-06T18:52:44+02:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/appium__appium-uiautomator2-server"
+    },
+    {
+      "repository": "google-research/android_world",
+      "checkedAt": "2026-10-25T18:49:32.418976+00:00",
+      "url": "https://github.com/google-research/android_world",
+      "exitCode": 0,
+      "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-23T16:15:01-07:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/google-research__android_world"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "checkedAt": "2026-10-25T18:49:32.512484+00:00",
+      "url": "https://github.com/web-infra-dev/midscene",
+      "exitCode": 0,
+      "head": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+      "defaultRef": "refs/remotes/origin/main",
+      "commitDate": "2026-10-23T18:46:57+08:00",
+      "checkout": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/execution-pipeline-20261025/upstreams/web-infra-dev__midscene"
+    }
+  ],
+  "files": [
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "Scripts/ictrl_bench.py",
+      "bytes": 10348,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/Scripts/ictrl_bench.py",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/ActionHandler.swift",
+      "bytes": 445270,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ActionHandler.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "application frame/orientation reuse; freshness limits"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/FastActionHandler.swift",
+      "bytes": 6859,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/FastActionHandler.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "event synthesis, text typing speed and gesture event paths"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/ForegroundApp.m",
+      "bytes": 90185,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ForegroundApp.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/QuiescenceDisabler.m",
+      "bytes": 4351,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/QuiescenceDisabler.m",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "load-time swizzle versus post-bootstrap global application-state timeout"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/ScreenSettle.swift",
+      "bytes": 23195,
+      "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ScreenSettle.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "downsampled pixel change/quiet-state policy; visual versus semantic completion"
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "commit": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "path": "iCTRLUITests/ActionHandler.swift",
+      "bytes": 445133,
+      "url": "https://github.com/RedwindA/ictrl/blob/9fd0a7cc20819a1612f7d62ffbec5989d23f018e/iCTRLUITests/ActionHandler.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "commit": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "path": "iCTRLUITests/FastActionHandler.swift",
+      "bytes": 6859,
+      "url": "https://github.com/RedwindA/ictrl/blob/9fd0a7cc20819a1612f7d62ffbec5989d23f018e/iCTRLUITests/FastActionHandler.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "commit": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "path": "iCTRLUITests/QuiescenceDisabler.m",
+      "bytes": 4351,
+      "url": "https://github.com/RedwindA/ictrl/blob/9fd0a7cc20819a1612f7d62ffbec5989d23f018e/iCTRLUITests/QuiescenceDisabler.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "commit": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "path": "iCTRLUITests/ScreenSettle.swift",
+      "bytes": 23195,
+      "url": "https://github.com/RedwindA/ictrl/blob/9fd0a7cc20819a1612f7d62ffbec5989d23f018e/iCTRLUITests/ScreenSettle.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Categories/XCUIApplication+FBQuiescence.m",
+      "bytes": 689,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIApplication+FBQuiescence.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+      "bytes": 6080,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "bytes": 9001,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "fb_snapshotForAttributeName, wdValue and attribute-specific source selection"
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Routing/FBElementCache.m",
+      "bytes": 2783,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Routing/FBElementCache.m",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "elementForUUID(checkStaleness:), retained handle versus fresh standard snapshot"
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "bytes": 16456,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Utilities/FBXPath.m",
+      "bytes": 32491,
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXPath.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "path": "app/src/main/java/io/appium/uiautomator2/core/AccessibilityNodeInfoDumper.java",
+      "bytes": 19643,
+      "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/core/AccessibilityNodeInfoDumper.java",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "path": "app/src/main/java/io/appium/uiautomator2/model/UiElementSnapshot.java",
+      "bytes": 19380,
+      "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/UiElementSnapshot.java",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "collectAttributes and includedAttributes source projection"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+      "bytes": 38567,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+AXSnapshotFallback.swift",
+      "bytes": 14084,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+AXSnapshotFallback.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+      "bytes": 26638,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "capture acquisition and abandoned main-thread/XCTest work ownership"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotBackendCapabilities.swift",
+      "bytes": 2540,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotBackendCapabilities.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "private AX capability restricted to simulator"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotCapturePlan.swift",
+      "bytes": 27157,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotCapturePlan.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "plan ordering, quality states, total deadline, sparse terminal policy"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotChannelPolicy.swift",
+      "bytes": 11759,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotChannelPolicy.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotExecution.swift",
+      "bytes": 5865,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotExecution.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "45125d717b207736dd47bc7969edbff7807a6e6d",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotTiming.swift",
+      "bytes": 3929,
+      "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotTiming.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "commit": "799b32a55714edc591c2dee0acb8890da13e520b",
+      "path": "drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Interaction.swift",
+      "bytes": 74196,
+      "url": "https://github.com/devicelab-dev/maestro-runner/blob/799b32a55714edc591c2dee0acb8890da13e520b/drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Interaction.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "TextEntryTiming declarations and system-back/app-switcher coordinate paths only"
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "commit": "799b32a55714edc591c2dee0acb8890da13e520b",
+      "path": "drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Snapshot.swift",
+      "bytes": 33013,
+      "url": "https://github.com/devicelab-dev/maestro-runner/blob/799b32a55714edc591c2dee0acb8890da13e520b/drivers/ios/DevicelabIOSRunner/DevicelabIOSRunnerUITests/RunnerTests+Snapshot.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "path": "app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+      "bytes": 16002,
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "buildFullAccessibilityTreeJson filtering, missing children and traversal exceptions"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "path": "app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+      "bytes": 11074,
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "inputText session generation, snapshot/selection, commit accepted versus unknown"
+    },
+    {
+      "repository": "google-research/android_world",
+      "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "path": "android_world/env/interface.py",
+      "bytes": 11943,
+      "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/interface.py",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "_get_state, _get_stable_state and optional get_state waiting behavior"
+    },
+    {
+      "repository": "google-research/android_world",
+      "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "path": "android_world/google/apps/java/com/google/androidenv/accessibilityforwarder/AccessibilityTreeCreator.kt",
+      "bytes": 9000,
+      "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/google/apps/java/com/google/androidenv/accessibilityforwarder/AccessibilityTreeCreator.kt",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "processWindows/processWindow and processNodesInWindow traversal entry"
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "commit": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+      "path": "maestro-client/src/main/java/maestro/drivers/IOSDriver.kt",
+      "bytes": 28939,
+      "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-client/src/main/java/maestro/drivers/IOSDriver.kt",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "commit": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+      "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+      "bytes": 20382,
+      "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "commit": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+      "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+      "bytes": 2321,
+      "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "keyboard wait timeout behavior, first-character split, 500ms delay, typing frequency"
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "commit": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+      "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m",
+      "bytes": 622,
+      "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Utilities/AXClientProxy.m",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+      "path": "src/android.ts",
+      "bytes": 19365,
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/android.ts",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "getUiAutomatorDump subprocess loop and getUiAutomatorXml"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+      "path": "src/ios.ts",
+      "bytes": 8568,
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/ios.ts",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "wda tunnel/forward/running prerequisites and go-ios subprocess adapter"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "path": "uiautomator2/core.py",
+      "bytes": 13051,
+      "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "AdbHTTPConnection and _http_request stream lifetime; server launch source family"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "path": "uiautomator2/settings.py",
+      "bytes": 3351,
+      "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/settings.py",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/frontend_api_handler.cpp",
+      "bytes": 120564,
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "component getter refresh edges, RegisterUiDriverInputText fixed focus delays; Driver.findWindow matches bundleName and focused together; RegisterUiWindowAttrGetters refreshes through RetrieveWindow per getter"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/ui_action.cpp",
+      "bytes": 30328,
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_action.cpp",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/ui_driver.cpp",
+      "bytes": 43448,
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "RetrieveWidget, FindWidgets, UpdateUIWindows call edges and UI-steady wait; FindWindow compound matcher over freshly updated windows and copied result; RetrieveWindow refresh on attribute access"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/ui_model.cpp",
+      "bytes": 7628,
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_model.cpp",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+      "path": "packages/android/src/ui-tree-capture.ts",
+      "bytes": 7702,
+      "url": "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/android/src/ui-tree-capture.ts",
+      "status": "selected-functions-reviewed",
+      "reviewScope": "dumpAccessibilityXml and validateUITreeDisplay; repeated shell/process boundary"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+      "path": "packages/ios/src/device.ts",
+      "bytes": 43017,
+      "url": "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/ios/src/device.ts",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "commit": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+      "path": "server/wda_client.py",
+      "bytes": 15277,
+      "url": "https://github.com/zhongerxin/iPhone-use/blob/3ce9c080534e89fab91a237bf1c53a4a7e9d80a7/server/wda_client.py",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "commit": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+      "path": "server/wda_controller.py",
+      "bytes": 65464,
+      "url": "https://github.com/zhongerxin/iPhone-use/blob/3ce9c080534e89fab91a237bf1c53a4a7e9d80a7/server/wda_controller.py",
+      "status": "retrieved-only",
+      "reviewScope": null
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "commit": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+      "path": "server/wda_text.py",
+      "bytes": 2764,
+      "url": "https://github.com/zhongerxin/iPhone-use/blob/3ce9c080534e89fab91a237bf1c53a4a7e9d80a7/server/wda_text.py",
+      "status": "retrieved-only",
+      "reviewScope": null
+    }
+  ],
+  "evidenceRoot": ".checks/execution-pipeline-20261025",
+  "baselineRuns": [
+    "run_d34836e545ae4ad93fad28038ff19d49",
+    "run_a2ea1460754114a127c32f1ea190b607"
+  ],
+  "directRetainedRuns": [
+    "run_44736eeb65d48ef18cfae954c773ed4a",
+    "run_4bc0dbaa7490cb7687cd266b43194640"
+  ],
+  "failedCandidateRuns": [
+    "run_710c576b8bbea9d05852553776f11bde"
+  ],
+  "followupOfficialSources": [
+    {
+      "url": "https://issuetracker.google.com/issues/562546399",
+      "checkedAt": "2026-10-26T04:52:10.242554+00:00",
+      "scope": "Official emulator macOS background-performance regression report and maintainer discussion; local37.2.12 priority4 matched symptom; isolated37.3.5 measured priority46 after>2min and original9-case matrix passed. Not proof that all emulator issues are fixed."
+    },
+    {
+      "url": "https://developer.android.com/studio/releases/fixed-bugs/emulator/37",
+      "scope": "Official37.3.5 Canary availability and37.3.4 snapshot fix; no new AVD or system image installed."
+    },
+    {
+      "url": "https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/AppNap.html",
+      "scope": "OS background priority/timer/IO policy; hypothesis checked against real per-process priority, not assumed from Engine CPU."
+    }
+  ],
+  "followupHeads": [
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "head": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "checkedAt": "2026-10-26T04:55:16.753063+00:00",
+      "scope": "Two selected source files fetched at actual current remote HEAD; earlier baseline remains pinned separately."
+    }
+  ],
+  "followupFiles": [
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/ui_driver.cpp",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_driver.cpp",
+      "bytes": 43448,
+      "reviewScope": "FindWindow compound filter/snapshot copy; RetrieveWindow per-getter refresh"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/frontend_api_handler.cpp",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/frontend_api_handler.cpp",
+      "bytes": 120564,
+      "reviewScope": "FindWindow compound filter/snapshot copy; RetrieveWindow per-getter refresh"
+    }
+  ]
+}

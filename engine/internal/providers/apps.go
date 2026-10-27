@@ -100,6 +100,23 @@ type AppInstallationCheckpoint struct {
 	ProducerClosed bool              `json:"producerClosed"`
 	MaterialClosed bool              `json:"materialClosed"`
 }
+
+// Terminal evidence ends the platform producer. Local artifact cleanup is a
+// separate fact; a retired-before-effect source need not invent an old done.
+func (c AppInstallationCheckpoint) HasTerminalEvidence() bool {
+	if !c.ProducerClosed || c.Proof == "" || len(c.Evidence["job"]) == 0 || len(c.Evidence["ready"]) == 0 {
+		return false
+	}
+	switch c.Outcome {
+	case "settled_ok", "settled_error":
+		return len(c.Evidence["done"]) > 0
+	case "retired_before_effect":
+		return len(c.Evidence["done"]) > 0 || len(c.Evidence["producer.closed"]) > 0
+	default:
+		return false
+	}
+}
+
 type AppInstallationOwner struct{ SourceID, OperationID, WorkspaceID, RequestHash, Deadline string }
 type AppInstallationRecorder interface {
 	InstallationOwner() AppInstallationOwner

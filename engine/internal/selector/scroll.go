@@ -17,8 +17,23 @@ var ErrScrollSurfaceUnavailable = errors.New("COLLECT_CONTAINER_UNAVAILABLE")
 
 type ScrollSurface struct {
 	Bounds        []int64
+	TargetBounds  []int64
 	Signature     string
 	TargetVisible bool
+}
+
+// A scroll cannot reveal a known target clipped only along the other axis.
+// A moving window must provide usable cross-axis geometry before admission.
+// Missing or entirely empty target geometry does not establish an axis.
+func (s ScrollSurface) AllowsScroll(direction string) bool {
+	if len(s.TargetBounds) == 0 || s.TargetBounds[0] == s.TargetBounds[2] && s.TargetBounds[1] == s.TargetBounds[3] {
+		return true
+	}
+	axis := 0
+	if direction == "left" || direction == "right" {
+		axis = 1
+	}
+	return min(s.Bounds[axis+2], s.TargetBounds[axis+2]) > max(s.Bounds[axis], s.TargetBounds[axis])
 }
 
 func Layout(observation contracts.Observation) (CaptureLayout, error) {
@@ -276,6 +291,7 @@ func ScrollTarget(observation contracts.Observation, query, container any) (Scro
 		if len(targets) == 1 {
 			box, visible := layout.Clip(targets[0])
 			surface.TargetVisible = visible && ValidBounds(Intersect(box, surface.Bounds))
+			surface.TargetBounds = targets[0].Bounds
 		}
 		return surface, nil
 	}
@@ -400,6 +416,9 @@ func ScrollTarget(observation contracts.Observation, query, container any) (Scro
 		return ScrollSurface{}, errors.New("LOCATOR_SCROLL_CONTAINER_AMBIGUOUS")
 	}
 	if len(outer) == 1 {
+		if len(targets) == 1 {
+			outer[0].TargetBounds = targets[0].Bounds
+		}
 		return outer[0], nil
 	}
 	return ScrollSurface{}, nil

@@ -127,6 +127,53 @@
         "sessionId"
       ]
     },
+    "NativeCandidateRequest": {
+      "type": "object",
+      "description": "Read-only facts with explicit consumer field requirements. Platforms may return additional cheap facts; omitted fields remain unknown. No pixels or input authority.",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "id",
+              "text",
+              "class",
+              "bounds",
+              "enabled",
+              "visible",
+              "checked",
+              "focused",
+              "label",
+              "placeholder",
+              "hint",
+              "role",
+              "selected",
+              "editable",
+              "scrollable",
+              "inputProtection",
+              "keyboardVisible",
+              "package",
+              "nodeId",
+              "clickable"
+            ]
+          }
+        }
+      },
+      "required": [
+        "sessionId",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
     "NativeCaptureEvidence": {
       "type": "object",
       "description": "A retained native capture with explicit requested content. Combined captures keep both tree bookends around the PNG; tree-only and pixels-only captures contain only the requested projection.",
@@ -995,92 +1042,6 @@
         "text"
       ],
       "additionalProperties": false
-    },
-    "WebSelector": {
-      "type": "object",
-      "properties": {
-        "steps": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WebSelectorStep"
-          },
-          "maxItems": 16,
-          "minItems": 1
-        }
-      },
-      "required": [
-        "steps"
-      ],
-      "additionalProperties": false
-    },
-    "WebSelectorStep": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "enum": [
-            "css",
-            "testId",
-            "text",
-            "role",
-            "label",
-            "nth"
-          ]
-        },
-        "value": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "exact": {
-          "type": "boolean"
-        },
-        "includeHidden": {
-          "type": "boolean"
-        },
-        "index": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 999,
-          "x-preserve-presence": true
-        }
-      },
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "nth"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "index"
-            ]
-          },
-          "else": {
-            "required": [
-              "value"
-            ],
-            "properties": {
-              "value": {
-                "minLength": 1
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "x-input-operations": {
@@ -1597,120 +1558,6 @@
           ]
         }
       ]
-    },
-    "web.click": {
-      "type": "object",
-      "properties": {
-        "app": {
-          "type": "string",
-          "maxLength": 300,
-          "minLength": 1
-        },
-        "contextId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "captureId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "selector": {
-          "$ref": "#/$defs/WebSelector"
-        },
-        "inputId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        }
-      },
-      "required": [
-        "app",
-        "contextId",
-        "captureId",
-        "selector"
-      ],
-      "additionalProperties": false,
-      "x-requires-observation": true
-    },
-    "web.fill": {
-      "type": "object",
-      "properties": {
-        "app": {
-          "type": "string",
-          "maxLength": 300,
-          "minLength": 1
-        },
-        "contextId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "captureId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "selector": {
-          "$ref": "#/$defs/WebSelector"
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 16384,
-          "x-preserve-presence": true
-        },
-        "inputId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        }
-      },
-      "required": [
-        "app",
-        "contextId",
-        "captureId",
-        "selector",
-        "text"
-      ],
-      "additionalProperties": false,
-      "x-requires-observation": true
-    },
-    "web.scroll": {
-      "type": "object",
-      "properties": {
-        "app": {
-          "type": "string",
-          "maxLength": 300,
-          "minLength": 1
-        },
-        "contextId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "captureId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "selector": {
-          "$ref": "#/$defs/WebSelector"
-        },
-        "inputId": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        }
-      },
-      "required": [
-        "app",
-        "contextId",
-        "captureId",
-        "selector"
-      ],
-      "additionalProperties": false,
-      "x-requires-observation": true
     }
   },
   "x-platform-input-defaults": {

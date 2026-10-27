@@ -16,7 +16,7 @@ function fixture() {
     if (readHook) await readHook(operation);
     if (operation === "web.targets") return [{ targetId: "page", app: "dev.vilox.demo", url: "https://fixture.invalid/", title: "fixture" }];
     if (operation === "web.bind") {
-      const binding = { contextId: `context-${++next}`, deviceId: "device", app: "dev.vilox.demo", targetId: "page", url: params.url, documentId: "document", rootPath: params.rootPath ?? [], epoch: "1", providerInstance: "native", nativeObservationId: "obs" };
+      const binding = { contextId: `context-${++next}`, deviceId: "device", app: "dev.vilox.demo", targetId: "page", url: params.url, documentId: "document", rootPath: params.rootPath ?? [], epoch: "1", providerInstance: "native", nativeAnchorId: "obs" };
       bindings.set(binding.contextId, binding); return binding;
     }
     if (operation === "web.inspect") return {
@@ -35,7 +35,7 @@ function fixture() {
 test("DOM writes use one Engine admission with capture and native observation identity", async () => {
   const f = fixture(), page = await f.web.page({ url: "https://fixture.invalid/" });
   await page.getByTestId("web-name").fill("Vilox");
-  assert.deepEqual(f.inputs, [{ operation: "web.fill", params: { contextId: "context-1", captureId: "capture", selector: { steps: [{ kind: "testId", value: "web-name" }] }, observationId: "obs", text: "Vilox" } }]);
+  assert.deepEqual(f.inputs, [{ operation: "web.fill", params: { contextId: "context-1", captureId: "capture", selector: { steps: [{ kind: "testId", value: "web-name" }] }, anchorId: "obs", text: "Vilox" } }]);
   assert.deepEqual(f.calls.map(call => call.operation), ["web.bind", "web.inspect"]);
   f.fail(new Error("NATIVE_EXECUTION_INTERRUPTED"));
   await assert.rejects(page.getByTestId("web-submit").click(), /NATIVE_EXECUTION_INTERRUPTED/);
@@ -58,10 +58,10 @@ test("offscreen DOM input scrolls through Engine and uses a fresh capture before
   const f = fixture(), page = await f.web.page({ url: "https://fixture.invalid/" });
   f.set({ element: { visible: false } });
   f.onInput(operation => {
-    if (operation === "web.scroll") f.set({ inspection: { captureId: "after-scroll" }, binding: { nativeObservationId: "after-scroll-obs" } });
+    if (operation === "web.scroll") f.set({ inspection: { captureId: "after-scroll" }, binding: { nativeAnchorId: "after-scroll-obs" } });
   });
   await page.getByTestId("below-fold").click();
-  assert.deepEqual(f.inputs.map(call => [call.operation, call.params.captureId, call.params.observationId]), [
+  assert.deepEqual(f.inputs.map(call => [call.operation, call.params.captureId, call.params.anchorId]), [
     ["web.scroll", "capture", "obs"], ["web.click", "after-scroll", "after-scroll-obs"],
   ]);
   assert.equal(f.calls.filter(call => call.operation === "web.inspect").length, 2);

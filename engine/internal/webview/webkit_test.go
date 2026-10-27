@@ -1,6 +1,7 @@
 package webview
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -68,7 +69,7 @@ func readPlist(reader io.Reader) (map[string]any, error) {
 	return message, err
 }
 
-func inspectorDouble(bundle string, loseMutation bool, calls *atomic.Int64) func(context.Context) (io.ReadWriteCloser, error) {
+func inspectorDouble(bundle string, loseMutation bool, calls *atomic.Int64, commandHook ...func()) func(context.Context) (io.ReadWriteCloser, error) {
 	return func(context.Context) (io.ReadWriteCloser, error) {
 		client, server := net.Pipe()
 		go func() {
@@ -119,6 +120,9 @@ func inspectorDouble(bundle string, loseMutation bool, calls *atomic.Int64) func
 					}
 					if json.Unmarshal([]byte(outer.Params.Message), &inner) != nil {
 						return
+					}
+					for _, hook := range commandHook {
+						hook()
 					}
 					if loseMutation {
 						return
@@ -188,6 +192,35 @@ func TestWebKitUsesSelectedAppPageAndSingleSendProtocol(t *testing.T) {
 	}
 }
 
+func TestWebKitPinnedNativeOwnerDetectsAReconnectedSamePID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resources := &resourcesDouble{closed: map[string]bool{}}
+	var calls atomic.Int64
+	pinned := WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "original-process", Proof: "installed-executable"}, ApplicationIdentifier: "dev.vilox.demo"}
+	browser, err := NewWebKitBrowser(ctx, pinned.Native.App, inspectorDouble(pinned.Native.App, false, &calls), func(context.Context) (WebKitOwner, error) { return pinned, nil }, resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	before, err := browser.Verify(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []map[string]any{
+		{"__selector": "_rpc_applicationDisconnected:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:10"}},
+		{"__selector": "_rpc_applicationConnected:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:10", "WIRApplicationBundleIdentifierKey": pinned.ApplicationIdentifier, "WIRIsApplicationActiveKey": uint64(2)}},
+	} {
+		if err := browser.wire.receive(message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := browser.Verify(ctx)
+	if err != nil || after.ProcessID != before.ProcessID || after.Proof == before.Proof {
+		t.Fatal("same numeric PID reused the previous inspector owner", before, after, err)
+	}
+}
+
 func TestInspectorClosureProofFailureCannotBeErasedByRepeatedClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -241,5 +274,65 @@ func TestWebKitCannotReadCrossAppTargetsOrData(t *testing.T) {
 	err := wire.receive(map[string]any{"__selector": "_rpc_applicationSentData:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:999", "WIRMessageDataKey": raw}})
 	if err == nil || len(wire.messages) != 0 {
 		t.Fatal("cross-App protocol data was published", err)
+	}
+}
+
+func TestWebKitAdmittedMutationDrainsMatchingReplyAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resources := &resourcesDouble{closed: map[string]bool{}}
+	var calls atomic.Int64
+	dial := inspectorDouble("dev.vilox.demo", false, &calls, func() { cancel() })
+	browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", dial, func(context.Context) (WebKitOwner, error) {
+		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-app-executable"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+	}, resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	targets, err := browser.Targets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := browser.Attach(ctx, targets.Targets[0].TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := page.Call(ctx, "Runtime.callFunctionOn", nil, true)
+	var value string
+	if err != nil || remoteValue(raw, &value) != nil || value != "verified-value" || calls.Load() != 1 {
+		t.Fatal("actual WebKit completion lost", string(raw), err, calls.Load())
+	}
+	if _, err := page.Call(ctx, "Runtime.callFunctionOn", nil, true); err == nil || WasSent(err) || calls.Load() != 1 {
+		t.Fatal("cancelled caller admitted another WebKit mutation", err, calls.Load())
+	}
+}
+
+type inspectorFlushDouble struct {
+	bytes.Buffer
+	flushes int
+	failure error
+}
+
+func (*inspectorFlushDouble) Close() error { return nil }
+func (c *inspectorFlushDouble) FlushMessage() error {
+	c.flushes++
+	return c.failure
+}
+
+func TestInspectorSendCompletesThePlatformMessageBoundary(t *testing.T) {
+	failure := errors.New("controlled service flush failure")
+	for _, flushErr := range []error{nil, failure} {
+		connection := &inspectorFlushDouble{failure: flushErr}
+		wire := &inspectorWire{conn: connection, identifier: "connection"}
+		err := wire.send("_rpc_forwardSocketData:", map[string]any{"WIRSocketDataKey": []byte(`{"id":1,"method":"Runtime.evaluate"}`)})
+		if !errors.Is(err, flushErr) || connection.flushes != 1 {
+			t.Fatal("message completion was skipped or its failure swallowed", err, connection.flushes)
+		}
+		stream := bytes.NewReader(connection.Bytes())
+		message, err := readPlist(stream)
+		if err != nil || message["__selector"] != "_rpc_forwardSocketData:" || stream.Len() != 0 {
+			t.Fatal("one send dispatched more than the original inspector command", err, stream.Len())
+		}
 	}
 }

@@ -144,7 +144,7 @@ func TestEvidenceReferenceGuardRejectsViewInsertedAfterProtectionRead(t *testing
 	}
 }
 
-func TestEvidenceIndexRebuildReconcilesDerivedStateWithoutRewritingDocs(t *testing.T) {
+func TestEvidenceIndexPersistsAcrossReopenWithoutRewritingDocs(t *testing.T) {
 	root := t.TempDir()
 	s, err := Open(root)
 	if err != nil {
@@ -160,9 +160,6 @@ func TestEvidenceIndexRebuildReconcilesDerivedStateWithoutRewritingDocs(t *testi
 		t.Fatal(err)
 	}
 	seq, _ := s.Seq(ctx)
-	if _, err = s.DB.ExecContext(ctx, "UPDATE evidence_workspace_usage SET bytes=0; UPDATE evidence_object_refs SET refs=99"); err != nil {
-		t.Fatal(err)
-	}
 	s.Close()
 	s, err = Open(root)
 	if err != nil {
@@ -172,14 +169,49 @@ func TestEvidenceIndexRebuildReconcilesDerivedStateWithoutRewritingDocs(t *testi
 	requireUsage(t, s, "w", 17)
 	after, err := s.Get(ctx, "evidence", item.EvidenceID, &item)
 	if err != nil || after != revision {
-		t.Fatal("rebuild changed authoritative document", after, err)
+		t.Fatal("reopen changed authoritative document", after, err)
 	}
 	afterSeq, _ := s.Seq(ctx)
 	if afterSeq != seq {
-		t.Fatal("rebuild emitted synthetic source events", seq, afterSeq)
+		t.Fatal("reopen emitted synthetic source events", seq, afterSeq)
 	}
 	var count int
 	if err = s.DB.QueryRowContext(ctx, "SELECT refs FROM evidence_object_refs WHERE hash=?", item.Hash).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
+	}
+	item.Availability = "expired"
+	if err = s.Put(ctx, "evidence", item.EvidenceID, item.WorkspaceID, item); err != nil {
+		t.Fatal(err)
+	}
+	requireUsage(t, s, "w", 0)
+	if referenced, err := s.EvidenceObjectReferenced(ctx, item.Hash); err != nil || referenced {
+		t.Fatal("reopened projection did not track the next document write", referenced, err)
+	}
+}
+
+func TestPopulatedStoreWithoutEvidenceProjectionDoesNotOpenWithEmptyUsage(t *testing.T) {
+	root := t.TempDir()
+	s, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	item := indexedItem("kept", "workspace", seedIndexedObject(t, s, "x", 11), 11)
+	if err = s.Put(ctx, "evidence", item.EvidenceID, item.WorkspaceID, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.ExecContext(ctx, "DROP TABLE evidence_workspace_usage"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(root)
+	if reopened != nil {
+		reopened.Close()
+		t.Fatal("populated store opened with a missing projection")
+	}
+	if !errors.Is(err, ErrProjectionSchemaMissing) {
+		t.Fatal("missing usage projection was not reported", err)
 	}
 }

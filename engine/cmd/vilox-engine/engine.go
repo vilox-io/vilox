@@ -157,10 +157,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		// Retire each independent owner even if another needs attention. The
-		// returned errors still prevent publishing a confirmed clean shutdown.
-		return errors.Join(orch.Close(ctx), a.CloseIdlePreparations(ctx), n.Close(),
-			a.CheckShutdown(), registry.Processes.CheckShutdown(), checkRunShutdown(ctx, db))
+		return shutdownEngine(ctx, orch, a, n, registry.Processes, db)
 	}, cancel)
 	var background sync.WaitGroup
 	for _, task := range []func(){
@@ -196,6 +193,16 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		resourceErr = lifecycle.RecordPendingResources(resources)
 	}
 	return errors.Join(e, resourceErr, a.CheckShutdown(), registry.Processes.CheckShutdown(), checkRunShutdown(context.Background(), db))
+}
+
+func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *authority.Authority, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
+	runErr := orch.Close(ctx)
+	if err := a.CloseIdlePreparations(ctx); err != nil {
+		// Pending device resources stay in the store and the stopped instance
+		// receipt. Actual host producers and unsealed runs still prevent exit.
+		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
+	}
+	return errors.Join(runErr, n.Close(), a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 }
 
 func checkRunShutdown(ctx context.Context, db *store.Store) error {

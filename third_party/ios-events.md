@@ -13,6 +13,24 @@ and consumes the actual daemon completion. It does not embed a WDA server or use
 public synchronous tap as evidence that an event settled. Errors and missing callbacks
 remain unresolved. Device/OS qualification is separately required before managed input.
 
+## Focused editor clearing
+
+The keyboard-clear device event was checked against the same pinned upstream's
+`WebDriverAgentLib/Routing/FBXCDeviceEvent.{h,m}`,
+`WebDriverAgentLib/Categories/XCUIDevice+FBHelpers.m`, and
+`WebDriverAgentLib/Categories/XCUIElement+FBTyping.m`. Keyboard/Keypad page
+`0x07`, usage `0x9c` is its fast clear primitive. Vilox constructs the event
+before input, dispatches it once through XCTest, and still verifies that the
+same focused editor reports an empty complete value. No upstream retry or
+triple-tap fallback is included.
+
+The prior Command-A/delete sequence acknowledged key delivery without proving
+a selected range. In a repeated iOS 27 run, clearing `Vilox` left `Vilo`.
+Keyboard Clear replaces that sequence; an SDK error or missing primitive does
+not silently switch back to selection shortcuts. Constructor/dispatch fixture
+tests do not qualify actual editor behavior; the original simulator cases must
+still prove ordinary, secure, long, placeholder-equal and append semantics.
+
 ## Native capture identity
 
 Capture preserves the complete tuple used by the current XCTest

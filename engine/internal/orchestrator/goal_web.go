@@ -21,10 +21,18 @@ type goalWebState struct {
 	view    contracts.WebInspection
 }
 
-func (o *Orchestrator) observeGoalWeb(ctx context.Context, workspace string, a contracts.Attempt, request contracts.GoalRequest, native contracts.Observation, state *goalWebState) (bool, []string, error) {
+func (o *Orchestrator) observeGoalWeb(ctx context.Context, workspace string, a contracts.Attempt, request contracts.GoalRequest, state *goalWebState) (bool, []string, error) {
 	manager := o.Authority.WebViews
 	if manager == nil {
 		return false, nil, errors.New("WEBVIEW_UNAVAILABLE")
+	}
+	anchor, release, err := o.Authority.ObserveWebContext(ctx, workspace, a.HoldID, a.AttemptID)
+	if err != nil {
+		return false, nil, err
+	}
+	defer release()
+	if err := o.addAttemptEvidence(ctx, workspace, a.AttemptID, []string{anchor.EvidenceRef}); err != nil {
+		return false, nil, err
 	}
 	if state.binding.ContextID == "" {
 		w, err := o.Workspace(ctx, workspace)
@@ -39,17 +47,17 @@ func (o *Orchestrator) observeGoalWeb(ctx context.Context, workspace string, a c
 		if err != nil {
 			return false, nil, err
 		}
-		state.binding, err = manager.Bind(ctx, state.scope, state.device, native, contracts.WebBindRequest{URL: request.Web.URL, RootPath: request.Web.RootPath, DebugPort: request.Web.DebugPort})
+		state.binding, err = manager.Bind(ctx, state.scope, state.device, anchor, contracts.WebBindRequest{URL: request.Web.URL, RootPath: request.Web.RootPath, DebugPort: request.Web.DebugPort})
 		if err != nil {
 			return false, nil, err
 		}
-		if err := o.Authority.EnableWebBinding(ctx, workspace, a.HoldID, native, state.binding); err != nil {
+		if err := o.Authority.EnableWebBinding(ctx, workspace, a.HoldID, anchor, state.binding); err != nil {
 			return false, nil, err
 		}
 	}
 	// Standard HTML controls are inspected together. Custom canvas controls
 	// remain explicit visual actions rather than invented DOM targets.
-	view, err := manager.Inspect(ctx, state.scope, state.device, native, contracts.WebInspectRequest{ContextID: state.binding.ContextID,
+	view, err := manager.Inspect(ctx, state.scope, state.device, anchor, contracts.WebInspectRequest{ContextID: state.binding.ContextID,
 		Selector: contracts.WebSelector{Steps: []contracts.WebSelectorStep{{Kind: "css", Value: "button,input,textarea,select,a,summary,[role=button],[role=link],[role=textbox]"}}}})
 	if err != nil {
 		return false, nil, err
@@ -64,7 +72,7 @@ func (o *Orchestrator) observeGoalWeb(ctx context.Context, workspace string, a c
 	}
 	complete := len(request.Web.Until) > 0
 	for _, condition := range request.Web.Until {
-		check, err := manager.Inspect(ctx, state.scope, state.device, native, contracts.WebInspectRequest{ContextID: state.binding.ContextID, Selector: condition.Selector})
+		check, err := manager.Inspect(ctx, state.scope, state.device, anchor, contracts.WebInspectRequest{ContextID: state.binding.ContextID, Selector: condition.Selector})
 		if err != nil {
 			return false, refs, err
 		}
@@ -156,10 +164,11 @@ func (p *goalProgress) advanceWeb(view contracts.WebInspection, step contracts.G
 }
 
 func (o *Orchestrator) executeGoalWeb(ctx context.Context, workspace string, a contracts.Attempt, step *contracts.GoalTraceStep) ([]contracts.NativeInput, []string, error) {
-	current, err := o.agentObservation(ctx, workspace, a, contracts.ObserveTree)
+	current, release, err := o.Authority.ObserveWebContext(ctx, workspace, a.HoldID, a.AttemptID)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer release()
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, nil, err
@@ -174,7 +183,7 @@ func (o *Orchestrator) executeGoalWeb(ctx context.Context, workspace string, a c
 	}
 	selector := step.Params["selector"].(contracts.WebSelector)
 	view, err := o.Authority.WebViews.Inspect(ctx, scope, device, current, contracts.WebInspectRequest{ContextID: getString(step.Params, "contextId"), Selector: selector})
-	refs := nonEmptyRefs(current.TreeRef, view.EvidenceRef)
+	refs := nonEmptyRefs(current.EvidenceRef, view.EvidenceRef)
 	if err != nil {
 		return nil, refs, err
 	}
@@ -185,8 +194,9 @@ func (o *Orchestrator) executeGoalWeb(ctx context.Context, workspace string, a c
 	if step.Operation == "web.fill" {
 		params["text"] = step.Params["text"]
 	}
-	step.ObservationID = current.ObsID
-	input, err := o.Authority.Input(ctx, workspace, a.HoldID, a.AttemptID, store.ID("input"), step.Operation, params, current.ObsID)
+	step.ObservationID = ""
+	step.NativeAnchorID = current.AnchorID
+	input, err := o.Authority.Input(ctx, workspace, a.HoldID, a.AttemptID, store.ID("input"), step.Operation, params, current.AnchorID)
 	if input.InputID == "" {
 		return nil, refs, err
 	}

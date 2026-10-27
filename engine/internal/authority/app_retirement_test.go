@@ -5,6 +5,8 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/store"
+	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -37,6 +39,10 @@ func cancelledNetworkFixture(t *testing.T) (*Authority, *appScopeProvider, contr
 			t.Fatal(err)
 		}
 	}
+	plan := lifecycle.AppRetirement{WorkspaceID: "w", RunID: r.RunID, DeviceID: h.DeviceID, HoldID: h.HoldID, DefinitionHash: r.DefinitionHash, AppID: inputScopePrimary, InputID: "retire"}
+	if err := a.Store.Put(ctx, "app_retirement", h.HoldID, "w", plan); err != nil {
+		t.Fatal(err)
+	}
 	return a, p, h, e
 }
 
@@ -54,7 +60,7 @@ func TestCancelledNetworkRetirementUsesOriginalInputLedgerOnce(t *testing.T) {
 				}
 			}
 			for i := 0; i < 2; i++ {
-				input, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+				input, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
 				if err != nil || input.Settlement != "settled_ok" || input.OwnerID != h.OwnerID || input.Epoch != h.Epoch {
 					t.Fatal(input, err)
 				}
@@ -153,14 +159,14 @@ func TestStoppedNetworkRetirementRequiresFreshSessionAndKeepsOwner(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary); err == nil || err.Error() != "NETWORK_CLIENT_SESSION_NOT_READY" || len(p.commands) != 0 {
+	if _, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary); err == nil || err.Error() != "APP_RETIREMENT_SESSION_NOT_READY" || len(p.commands) != 0 {
 		t.Fatal("stopped session admitted network cleanup input", err, p.commands)
 	}
 	d, err = a.ResumeExecution(ctx, "w", d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+	input, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
 	if err != nil || input.Settlement != "settled_ok" || input.Epoch != d.Epoch || len(p.commands) != 1 {
 		t.Fatal(input, err, p.commands)
 	}
@@ -168,7 +174,132 @@ func TestStoppedNetworkRetirementRequiresFreshSessionAndKeepsOwner(t *testing.T)
 	if err != nil || after.Fenced || after.HoldID != h.HoldID {
 		t.Fatal(after, err)
 	}
-	if _, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary); err != nil || len(p.commands) != 1 {
+	if _, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary); err != nil || len(p.commands) != 1 {
 		t.Fatal("termination repeated", err)
+	}
+}
+
+func TestInterruptedWebReleaseRequiresActualFrozenAppTermination(t *testing.T) {
+	for _, bad := range []string{"", "app", "hold", "operation", "running", "worker", "proof", "termination"} {
+		t.Run(bad, func(t *testing.T) {
+			a, p, h, _ := cancelledNetworkFixture(t)
+			ctx := context.Background()
+			var plan lifecycle.AppRetirement
+			if _, err := a.Store.Get(ctx, "app_retirement", h.HoldID, &plan); err != nil {
+				t.Fatal(err)
+			}
+			plan.WebInputs = []string{"web-original"}
+			original := contracts.NativeInput{InputID: "web-original", HoldID: h.HoldID, OwnerID: h.OwnerID, DeviceID: h.DeviceID, AttemptID: "attempt", Operation: "web.fill", CertaintyMode: "verified_tool_receipt", Settlement: "interrupted", Payload: map[string]any{"app": inputScopePrimary}, SessionID: "old-session", ErrorCode: "NATIVE_EXECUTION_INTERRUPTED"}
+			switch bad {
+			case "app":
+				original.Payload = map[string]any{"app": inputScopeSecondary}
+			case "hold":
+				original.HoldID = "other"
+			case "operation":
+				original.Operation = "launch"
+			case "running":
+				original.Settlement = "running"
+			case "worker":
+				var c contracts.ResourceClosure
+				a.Store.Get(ctx, "closure", "attempt:worker", &c)
+				c.Status = "pending"
+				a.Store.Put(ctx, "closure", c.ResourceID, "w", c)
+			}
+			if err := a.Store.Put(ctx, "input", original.InputID, "w", original); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Store.Put(ctx, "app_retirement", h.HoldID, "w", plan); err != nil {
+				t.Fatal(err)
+			}
+			if a.releaseResolved(ctx, original) {
+				t.Fatal("planned termination resolved past effects")
+			}
+			result, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+			if bad != "" && bad != "proof" && bad != "termination" {
+				if err == nil || len(p.commands) != 0 {
+					t.Fatal("unproven web source admitted cleanup", result, err, p.commands)
+				}
+				return
+			}
+			if err != nil || result.Settlement != "settled_ok" {
+				t.Fatal(result, err)
+			}
+			closure := contracts.ResourceClosure{ResourceID: lifecycle.AppRetirementResourceID(h.HoldID), Kind: "managed_app_execution", OwnerScope: "run", OwnerID: h.OwnerID, DeviceID: h.DeviceID, Critical: true, Status: "closed", ProofRef: result.InputID}
+			if bad == "proof" {
+				closure.ProofRef = "other"
+			}
+			if bad == "termination" {
+				result.Settlement = "interrupted"
+				a.Store.Put(ctx, "input", result.InputID, "w", result)
+			}
+			if err := a.Store.Put(ctx, "closure", closure.ResourceID, "w", closure); err != nil {
+				t.Fatal(err)
+			}
+			if a.releaseResolved(ctx, original) != (bad == "") {
+				t.Fatal("release did not match actual source termination", bad)
+			}
+			var historical contracts.NativeInput
+			a.Store.Get(ctx, "input", original.InputID, &historical)
+			if !reflect.DeepEqual(original, historical) {
+				t.Fatal("historical web outcome rewritten", historical)
+			}
+		})
+	}
+}
+
+// Failed owner release keeps needs_attention even after a fresh native session
+// opens. Only the pinned finalizer may terminate; ordinary input stays closed.
+func TestAppRetirementKeepsNeedsAttentionOwnerUntilSourceClosure(t *testing.T) {
+	a, p, h, _ := cancelledNetworkFixture(t)
+	ctx := context.Background()
+	h.State = "needs_attention"
+	if err := a.Store.Put(ctx, "hold", h.HoldID, "w", h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Input(ctx, "w", h.HoldID, "", "ordinary", "terminate", map[string]any{"app": inputScopePrimary}, ""); err == nil {
+		t.Fatal("historical owner reopened ordinary input")
+	}
+	input, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+	if err != nil || input.Settlement != "settled_ok" || len(p.commands) != 1 {
+		t.Fatal(input, err, p.commands)
+	}
+	after, err := a.Hold(ctx, h.HoldID, "w")
+	if err != nil || after.State != "needs_attention" {
+		t.Fatal("cleanup silently reopened owner", after, err)
+	}
+}
+
+func TestExplorationRetiresItsOwnFrozenAppThroughTheSameLedger(t *testing.T) {
+	for _, wrong := range []bool{false, true} {
+		t.Run(fmt.Sprint(wrong), func(t *testing.T) {
+			a, p, h, _ := cancelledNetworkFixture(t)
+			ctx := context.Background()
+			var run contracts.Run
+			if _, err := a.Store.Get(ctx, "run", h.OwnerID, &run); err != nil {
+				t.Fatal(err)
+			}
+			run.Kind = "exploration"
+			if err := a.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
+				t.Fatal(err)
+			}
+			app := inputScopePrimary
+			if wrong {
+				app = inputScopeSecondary
+			}
+			frozen := map[string]any{"workspaceSnapshot": contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": app}}}
+			if err := a.Store.Put(ctx, "exploration_definition", run.DefinitionHash, "w", frozen); err != nil {
+				t.Fatal(err)
+			}
+			input, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+			if wrong {
+				if err == nil || len(p.commands) != 0 {
+					t.Fatal("exploration escaped frozenApp", input, err, p.commands)
+				}
+				return
+			}
+			if err != nil || input.Settlement != "settled_ok" || len(p.commands) != 1 {
+				t.Fatal("exploration required a different retirement owner", input, err, p.commands)
+			}
+		})
 	}
 }

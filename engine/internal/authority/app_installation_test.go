@@ -118,6 +118,40 @@ func TestAppInstallationExplicitCleanupRetryHasNewSourceWithoutNewInstaller(t *t
 	}
 }
 
+func TestAppInstallationRetirementStoppedWithoutCommandCanBePlannedAgain(t *testing.T) {
+	a, p, op := unknownHarmonyInstallationForRetry(t)
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(p.sourceRoot, "retirement-mode"), []byte("no-command"), 0600)
+	first, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ExecuteAppRecovery(ctx, "", first.PlanID); err == nil {
+		t.Fatal("stopped retirement was reported successful")
+	}
+	var action appRecoveryAction
+	if _, err = a.Store.Get(ctx, "app_recovery_action", first.PlanID, &action); err != nil {
+		t.Fatal(err)
+	}
+	old, err := a.AppSources.Inspect(ctx, action.Source.Binding)
+	if err != nil || !old.Closed || old.Alive || len(old.Journal.Commands) != 0 || old.Journal.Result.Outcome != "unknown" {
+		t.Fatal("fixture did not stop before a retirement command", old, err)
+	}
+	next, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+	if err != nil || next.Status != "retirable_transaction" || next.PlanID == first.PlanID || p.calls() != 2 {
+		t.Fatal("read-only planning did not preserve a new explicit retirement boundary", next, err, p.calls())
+	}
+	os.WriteFile(filepath.Join(p.sourceRoot, "retirement-mode"), []byte(""), 0600)
+	final, err := a.ExecuteAppRecovery(ctx, "", next.PlanID)
+	if err != nil || final.State != "unknown" || final.Resolution != "terminal_error" || p.calls() != 3 {
+		t.Fatal("new retirement did not resolve only the original source", final, err, p.calls())
+	}
+	retained, err := a.AppSources.Inspect(ctx, action.Source.Binding)
+	if err != nil || retained.Journal.Result.Outcome != "unknown" || len(retained.Journal.Commands) != 0 {
+		t.Fatal("old retirement result was rewritten or replayed", retained, err)
+	}
+}
+
 type installationAliveSnapshot struct{ AppSourceManager }
 
 func (m *installationAliveSnapshot) Inspect(ctx context.Context, b appsource.Binding) (appsource.Snapshot, error) {

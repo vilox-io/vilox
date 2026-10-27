@@ -24,6 +24,10 @@ export interface NativeCandidate {
   keyboardVisible?: boolean;
   sessionId: string;
 }
+export interface NativeCandidateRequest {
+  sessionId: string;
+  fields: Array<string>;
+}
 export interface NativeCaptureEvidence {
   method: string;
   source: NativeCaptureSource;
@@ -169,15 +173,4 @@ export interface UINode {
   selected?: boolean;
   editable?: boolean;
   unavailableFields?: Array<string>;
-}
-export interface WebSelector {
-  steps: Array<WebSelectorStep>;
-}
-export interface WebSelectorStep {
-  kind: string;
-  value?: string;
-  name?: string;
-  exact?: boolean;
-  includeHidden?: boolean;
-  index?: number;
 }

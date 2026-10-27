@@ -40,23 +40,11 @@ export async function awaitAbilityForeground(driver: UiTestBackend, app: string,
       if (remaining() === 0) { return basis; }
       basis = 'aa_start_completed_target_not_foreground';
       if (window) {
-        const actual = await window.getBundleName();
-        current();
-        if (remaining() === 0) { return basis; }
-        const focused = await window.isFocused();
-        current();
-        if (actual === app && focused) {
-          // Foreground is a lifecycle fact. Animations and background events
-          // do not prevent a running Ability from having the focused window.
-          // Actions independently wait for their own target's readiness.
-          const finalApp = await window.getBundleName();
-          current();
-          if (remaining() === 0) { return basis; }
-          const finalFocus = await window.isFocused();
-          current();
-          if (remaining() === 0) { return basis; }
-          if (finalApp === app && finalFocus) { return success; }
-        }
+        // UiDriver.FindWindow matches both fields in one freshly updated
+        // Window snapshot. Each UiWindow getter would refresh it again.
+        // This confirms lifecycle state at the query, not future input:
+        // actions still obtain and validate their own current capture.
+        return success;
       }
     } catch (error) {
       try { current(); } catch (stopped) { return changed; }
