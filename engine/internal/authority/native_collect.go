@@ -257,7 +257,9 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 	if operation == nil || err != nil {
 		return prior, err
 	}
-	attributes := make([]string, 0, len(request.Fields))
+	// Page identity consumes the container's role and label in addition to
+	// the requested row fields. A projected probe must read those facts too.
+	attributes := []string{"role", "label", "scrollable"}
 	for _, field := range request.Fields {
 		attributes = append(attributes, field.Attribute)
 	}

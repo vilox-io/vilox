@@ -343,7 +343,7 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 		if retained {
 			frame, err = s.read(ctx, policy.capture)
 		} else {
-			frame, err = s.readFacts(ctx, false, policy.capture)
+			frame, err = s.readFacts(ctx, false, policy.candidateCapture())
 		}
 		if err != nil {
 			if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" {
@@ -443,7 +443,11 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if err != nil {
 		return result, err
 	}
-	policy, err := scope.readiness([]any{request.Selector})
+	condition := request.Condition
+	if condition == "" {
+		condition = "visible"
+	}
+	policy, err := scope.readiness([]any{request.Selector}, condition)
 	if err != nil {
 		return result, err
 	}

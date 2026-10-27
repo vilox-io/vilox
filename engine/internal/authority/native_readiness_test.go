@@ -135,6 +135,9 @@ func TestNativeCaptureRequirementsFollowTheConsumer(t *testing.T) {
 func TestIOSReadinessUsesOnlyTheFinalRetainedInputFrame(t *testing.T) {
 	a, p, h := compoundFixture(t)
 	useIOSReadiness(t, a, p, h)
+	var candidate, retained providers.CaptureOptions
+	p.candidateOptions = func(options providers.CaptureOptions) { candidate = options }
+	p.captureOptions = func(options providers.CaptureOptions) { retained = options }
 	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
 		unavailableHitPoints(value.Tree)
 		return nil
@@ -144,12 +147,39 @@ func TestIOSReadinessUsesOnlyTheFinalRetainedInputFrame(t *testing.T) {
 	if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 1 {
 		t.Fatal(p.candidates.Load(), p.full.Load(), p.inputs())
 	}
+	if len(candidate.Fields) == 0 || containsString(candidate.Fields, "text") || containsString(candidate.Fields, "focused") || len(retained.Fields) != 0 {
+		t.Fatal("probe collected unrelated values or projected the retained input capture", candidate, retained)
+	}
 	var full contracts.Observation
 	if _, err = a.Store.Get(context.Background(), "observation", result.ObservationID, &full); err != nil {
 		t.Fatal(err)
 	}
 	if !full.Tree[0].Clickable || containsString(full.Tree[0].UnavailableFields, "clickable") || p.inputs()[0].Observation.CaptureSeq != full.CaptureSeq {
 		t.Fatal("input or evidence used another capture", full, p.inputs())
+	}
+}
+
+func TestReadinessProbePreservesSnapshotAndKeyboardRequirements(t *testing.T) {
+	a, _, hold := compoundFixture(t)
+	scope, err := a.nativeScope(context.Background(), "w", hold.HoldID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []any{map[string]any{"id": "login", "text": "Login"}, map[string]any{"nodeId": "captured:4"}, map[string]any{
+		"kind": "descendant", "ancestor": map[string]any{"id": "pane"}, "locator": map[string]any{"text": "row"},
+	}} {
+		policy, err := scope.readiness([]any{query}, "checked")
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.capture.Keyboard = true
+		options := policy.candidateCapture()
+		if !options.Keyboard || !containsString(options.CandidateFields(), "text") || !containsString(options.CandidateFields(), "checked") || !containsString(options.CandidateFields(), "keyboardVisible") {
+			t.Fatal("probe lost selector, postcondition, or keyboard dependencies", query, options)
+		}
+		if policy.snapshot && len(options.Fields) != 0 || len(policy.capture.Fields) != 0 || containsString(policy.fields, "keyboardVisible") {
+			t.Fatal("snapshot was projected or a probe mutated its capture plan", query, policy, options)
+		}
 	}
 }
 func TestIOSClickableSelectorsChooseCompleteReadsBeforeDispatch(t *testing.T) {

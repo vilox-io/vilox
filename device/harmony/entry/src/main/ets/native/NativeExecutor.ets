@@ -81,18 +81,16 @@ export class NativeExecutor {
       const layout = await this.layout(app, sequence, size.x, size.y, driver);
       if (current) { current(); }
       stage = CaptureStage.FinalRead;
-      const after = await driver.findWindow({ focused: true });
-      if (current) { current(); }
-      if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
       const finalSize = await driver.getDisplaySize();
-      if (current) { current(); }
-      const finalApp = await after.getBundleName();
       if (current) { current(); }
       const finalRotation = await driver.getDisplayRotation();
       if (current) { current(); }
+      const after = await driver.findWindow({ bundleName: app, focused: true });
+      if (current) { current(); }
+      if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
       if (!Number.isSafeInteger(finalSize.x) || !Number.isSafeInteger(finalSize.y) || finalSize.x < 1 || finalSize.y < 1 ||
-          typeof finalApp !== 'string' || finalApp.length === 0 || !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { throw new Error('display context unavailable'); }
-      if (finalApp !== app || sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) {
+          !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { throw new Error('display context unavailable'); }
+      if (sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) {
         throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead);
       }
       const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
@@ -147,12 +145,14 @@ export class NativeExecutor {
     stage = CaptureStage.Screenshot;
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
     stage = CaptureStage.FinalRead;
-    const after = await driver.findWindow({ focused: true });
-    if (current) { current(); }
-    if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
     const finalSize = await driver.getDisplaySize();
     if (current) { current(); }
-    if (await after.getBundleName() !== app || sessionId !== this.session.id || rotation !== await driver.getDisplayRotation() || finalSize.x !== size.x || finalSize.y !== size.y) { throw new Error('capture application, geometry or sessionId changed'); }
+    const finalRotation = await driver.getDisplayRotation();
+    if (current) { current(); }
+    const after = await driver.findWindow({ bundleName: app, focused: true });
+    if (current) { current(); }
+    if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
+    if (sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) { throw new Error('capture application, geometry or sessionId changed'); }
     if (current) { current(); }
     // Serialize the tree once. Serializing both its flat index and recursive
     // children would expand every descendant again for each ancestor.
@@ -306,11 +306,14 @@ export class NativeExecutor {
   }
   private async dispatchCurrent(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, action: () => Promise<void>): Promise<void> {
     await this.validateVisualGuard(command, frame);
-    const window = await this.driver.findWindow({ focused: true });
-    if (!window) { throw new Error('focused native window unavailable before dispatch'); }
     const size = await this.driver.getDisplaySize();
     const rotation = await this.driver.getDisplayRotation();
-    if (await window.getBundleName() !== frame.app || frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new Error('native context changed before dispatch'); }
+    // Match focus and bundle in one current SDK window inventory, after
+    // geometry reads and immediately before dispatch. A getter on an older
+    // window handle would refresh the same inventory again.
+    const window = await this.driver.findWindow({ bundleName: frame.app, focused: true });
+    if (!window) { throw new Error('focused native window unavailable before dispatch'); }
+    if (frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new Error('native context changed before dispatch'); }
     await this.session.step(task, action);
   }
   private async textInputRead<T>(read: Promise<T>, sessionId: string, guard: TextInputGuard): Promise<T> {
@@ -476,8 +479,11 @@ export class NativeExecutor {
     if (text.length > 0 || !params.replace) {
       failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert, true, true, params.replace ? '' : undefined,
         (state: TextInputState) => {
+          // Replace already proved an empty editor. Asking UiTest to append
+          // would move to its end and add another SDK focus delay; only an
+          // actual append needs that cursor movement.
           return this.driver.inputText({ x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
-            y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: true });
+            y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: !params.replace });
         });
       if (failure) { return failure; }
     }
@@ -544,8 +550,8 @@ export class NativeExecutor {
     }
     const frame = this.frames.find((source: NodeFrame) => source.sequence === command.observation?.captureSeq && source.app === p.app && source.sessionId === command.sessionId);
     if (!frame || command.observation?.appContext !== frame.app) { return this.completion( 'rejected', 'capture identity unavailable'); }
-    const window = await this.driver.findWindow({ focused: true });
-    if (!window || await window.getBundleName() !== p.app || command.observation?.sessionId !== this.session.id) { return this.completion( 'rejected', 'stale App context'); }
+    const window = await this.driver.findWindow({ bundleName: p.app, focused: true });
+    if (!window || command.observation?.sessionId !== this.session.id) { return this.completion( 'rejected', 'stale App context'); }
     const currentSize = await this.driver.getDisplaySize();
     const viewport = command.observation?.viewport as Viewport;
     if (!viewport || currentSize.x !== viewport.physicalSize[0] || currentSize.y !== viewport.physicalSize[1]) { return this.completion( 'rejected', 'geometry changed'); }

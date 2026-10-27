@@ -21,6 +21,20 @@ type nativeReadiness struct {
 	capture       providers.CaptureOptions
 }
 
+// A readiness probe compares the original selector and physical target facts.
+// Only the later retained capture supplies input authority. Snapshot-bound
+// selectors compare every field and therefore keep the complete field set.
+func (p nativeReadiness) candidateCapture() providers.CaptureOptions {
+	options := p.capture
+	if !p.snapshot {
+		options.Fields = append([]string(nil), p.fields...)
+		if options.Keyboard {
+			options.Fields = append(options.Fields, "keyboardVisible")
+		}
+	}
+	return options
+}
+
 func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeReadiness, error) {
 	snapshot := false
 	fields := map[string]bool{"id": true, "class": true, "package": true, "bounds": true,

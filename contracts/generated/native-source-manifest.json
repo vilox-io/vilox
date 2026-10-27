@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "2e743450551bdc8eaa1059e892ff10fad7797145636fb72b277598aea5356ac5",
+    "sourceHash": "f2097a1a44c322d97353ce6e19bb3d7fd31c391375739c91da7a32d089d41b3a",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -286,7 +286,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "33a6f10c1013a6a5a4cd18ddf5f9ab34102555cda90583a2735cd3b52e22b957"
+        "sha256": "6a8e98164a1f71f2e2339db325ffd35eef364a6aa2bfe67d8642f93378aca05f"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
