@@ -73,6 +73,10 @@ func TestAttemptCreatesProxyEndpointOnlyForDeclaredNetworkWork(t *testing.T) {
 func (*managedRouteProbe) PlanProxyRoute(context.Context, contracts.Device, string, int64) (map[string]string, error) {
 	return map[string]string{"fixture": "reverse"}, nil
 }
+
+func (*managedRouteProbe) ProxyPorts(context.Context, contracts.Device) (map[int]bool, error) {
+	return nil, nil
+}
 func (*managedRouteProbe) OpenProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
 	return proxyroute.Proof("fixture-ready", r), nil
 }

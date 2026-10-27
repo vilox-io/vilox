@@ -138,6 +138,34 @@ func TestAppProcessAndSocketRequireExactOwnership(t *testing.T) {
 		t.Fatal("two main App processes were arbitrarily selected")
 	}
 }
+
+func TestProcessTableReadsNamesWithSpacesWithoutChangingAppOwnership(t *testing.T) {
+	// These kernel thread names appeared in ANA_AN00's actual ps output.
+	table := []byte("  PID   UID NAME                       \n" +
+		"  258     0 [virtual_voice p]\n" +
+		"  315     0 [voice proxy wri]\n" +
+		"  328     0 [RDR ISP]\n" +
+		"30382     0 [vdec tvp task]\n" +
+		"  100  1001 dev.vilox.demo\n" +
+		"  101  1001 dev.vilox.demo:renderer\n" +
+		"  102  1002 dev.vilox.demo:other-uid\n" +
+		"  103  1001 dev.vilox.demo unrelated\n")
+	got, err := ProcessTable(table, "dev.vilox.demo")
+	want := []LinuxProcess{{"100", "1001", "dev.vilox.demo"}, {"101", "1001", "dev.vilox.demo:renderer"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("valid system names broke the exact App selection", got, err)
+	}
+	got, err = ProcessTable([]byte("PID UID NAME\n1 1001 dev.vilox.demo\n2 1001 dev.vilox.demo:two  spaces\n"), "dev.vilox.demo")
+	if err != nil || len(got) != 2 || got[1].Name != "dev.vilox.demo:two  spaces" {
+		t.Fatal("final column text changed", got, err)
+	}
+	for _, row := range []string{"bad 0 [RDR ISP]", "1 0", "1 0 duplicate"} {
+		if _, err := ProcessTable([]byte("PID UID NAME\n1 1001 dev.vilox.demo\n"+row+"\n"), "dev.vilox.demo"); err == nil {
+			t.Fatal("malformed or duplicate row accepted", row)
+		}
+	}
+}
+
 func TestLinuxProcessStartHandlesSpacesAndParentheses(t *testing.T) {
 	stat := []byte("10 (name with (parentheses)) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 9999 20\n")
 	if start, err := ProcessStart(stat, "10"); err != nil || start != "9999" {

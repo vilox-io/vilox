@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+func (p *Provider) ProxyPorts(ctx context.Context, device contracts.Device) (map[int]bool, error) {
+	transport, err := p.pinLifecycleTransport(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := transport.shell(ctx, []string{"cat", "/proc/net/tcp", "/proc/net/tcp6"})
+	if err != nil {
+		return nil, err
+	}
+	if err := transport.verify(ctx); err != nil {
+		return nil, err
+	}
+	return proxyroute.TCPPorts(raw)
+}
+
 func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, hostAddress string, devicePort int64) (map[string]string, error) {
 	if devicePort == 0 {
 		return proxyroute.DirectPlan(), nil

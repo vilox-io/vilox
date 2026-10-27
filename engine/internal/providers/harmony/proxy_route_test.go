@@ -30,12 +30,37 @@ func proxyHDC(t *testing.T, deletion string) (*Provider, string, string, string)
 	}
 	body := "set -eu\nprintf '%s\\n' \"$*\" >> " + word(log) + "\n" +
 		"[ \"$1\" = -t ] && [ \"$2\" = selected ] || exit 30\n" +
-		"case \"$3\" in\n shell) case \"$4\" in *\"'bm' 'get' '--udid'\"*) cat " + word(udid) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + word(boot) + ";; *) exit 31;; esac;;\n" +
+		"case \"$3\" in\n shell) case \"$4\" in *\"'/proc/net/tcp'\"*) cat " + word(root+"/tcp") + "; if [ -f " + word(root+"/after-port-udid") + " ]; then cp " + word(root+"/after-port-udid") + " " + word(udid) + "; fi;; *\"'bm' 'get' '--udid'\"*) cat " + word(udid) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + word(boot) + ";; *) exit 31;; esac;;\n" +
 		"fport) case \"$4\" in ls) if [ -f " + word(state) + " ]; then cat " + word(state) + "; else printf '[Empty]\\n'; fi; " +
 		"for identity in boot udid; do [ ! -f " + word(root) + "/after-$identity ] || cp " + word(root) + "/after-$identity " + word(root) + "/$identity; done;;\n" +
 		"rm) [ \"$5\" = tcp:18899 ] && [ \"$6\" = tcp:28999 ] || exit 32; " + deletion + ";; *) exit 33;; esac;;\n" +
 		"rport) [ \"$4\" = tcp:18899 ] && [ \"$5\" = tcp:28999 ] || exit 34; printf 'selected tcp:18899 tcp:28999 [Reverse]\\nneighbor tcp:18899 tcp:28999 [Reverse]\\n' > " + word(state) + ";;\n *) exit 35;; esac\n"
 	return New(fakeTool(t, body), nil), state, log, boot
+}
+
+func TestProxyPortsReadsPhoneNamespaceWithoutChangingMappings(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		p, _, log, boot := proxyHDC(t, "")
+		root := filepath.Dir(boot)
+		raw := "sl local_address rem_address st\n0: 0100007F:C000 00000000:0000 0A\nsl local_address remote_address st\n1: 408408245CE630B424B6FD59BA60A19B:C004 00000000000000000000000000000000:0000 09\n"
+		if err := os.WriteFile(filepath.Join(root, "tcp"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if changed {
+			if err := os.WriteFile(filepath.Join(root, "after-port-udid"), []byte(strings.Repeat("b", 64)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d := contracts.Device{DeviceID: "selected", Platform: "harmony", Kind: "unknown", PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "selected"}
+		ports, err := p.ProxyPorts(context.Background(), d)
+		if changed && err == nil || !changed && (err != nil || !ports[49152] || !ports[49156] || len(ports) != 2) {
+			t.Fatal(ports, err)
+		}
+		commands, err := os.ReadFile(log)
+		if err != nil || strings.Contains(string(commands), "rport ") || strings.Contains(string(commands), "fport ") || !strings.Contains(string(commands), "'/proc/net/tcp' '/proc/net/tcp6'") {
+			t.Fatal("port inventory mutated the carrier", string(commands), err)
+		}
+	}
 }
 func hdcRoute(t *testing.T, p *Provider) proxyroute.Route {
 	t.Helper()

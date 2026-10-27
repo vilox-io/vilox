@@ -89,6 +89,10 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	if err != nil {
 		return nil, err
 	}
+	occupied, err := n.Routes.OccupiedPorts(ctx, route)
+	if err != nil {
+		return nil, err
+	}
 	n.mu.Lock()
 	if n.shuttingDown || !listenerLive(l) || n.listeners[sessionID] != l || !sameSession(l.session, session) || len(l.endpoints) != 0 || l.current != nil {
 		n.mu.Unlock()
@@ -124,7 +128,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	for port := 49152; port <= 65535; port++ {
 		p := strconv.Itoa(port)
 		candidate := net.JoinHostPort(advertised, p)
-		if reserved["host:"+p] || route.Kind == "reverse" && reserved[route.PlatformIdentityRef+":"+candidate] || candidate == route.ProxyAddress {
+		if occupied[port] || reserved["host:"+p] || route.Kind == "reverse" && reserved[route.PlatformIdentityRef+":"+candidate] || candidate == route.ProxyAddress {
 			continue
 		}
 		ln, err = net.Listen("tcp", net.JoinHostPort(host, p))

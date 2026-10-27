@@ -15,6 +15,7 @@ type LinuxProcess struct{ PID, UID, Name string }
 
 var appIdentifier = regexp.MustCompile(`^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$`)
 var processNumber = regexp.MustCompile(`^[0-9]+$`)
+var processRow = regexp.MustCompile(`^([0-9]+)\s+(\S+)\s+(.+)$`)
 
 func ValidApp(app string) bool { return appIdentifier.MatchString(app) }
 func ProcessTable(raw []byte, app string) ([]LinuxProcess, error) {
@@ -29,12 +30,14 @@ func ProcessTable(raw []byte, app string) ([]LinuxProcess, error) {
 	main := []LinuxProcess{}
 	seen := map[string]bool{}
 	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) != 3 || !processNumber.MatchString(fields[0]) || seen[fields[0]] {
+		// NAME is the final text column: Linux kernel thread names can contain
+		// spaces. Splitting the whole row into words rejects valid inventories.
+		fields := processRow.FindStringSubmatch(strings.TrimSpace(line))
+		if fields == nil || seen[fields[1]] {
 			return nil, errors.New("WEBVIEW_PROCESS_INVENTORY_INVALID")
 		}
-		seen[fields[0]] = true
-		p := LinuxProcess{fields[0], fields[1], fields[2]}
+		seen[fields[1]] = true
+		p := LinuxProcess{fields[1], fields[2], fields[3]}
 		all = append(all, p)
 		if p.Name == app {
 			main = append(main, p)
