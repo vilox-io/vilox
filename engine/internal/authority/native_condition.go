@@ -46,10 +46,15 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	}
 	bounded = executiontrace.Bind(bounded, attempt, scope.device.DeviceID)
 	defer executiontrace.Stage(bounded, "native.condition.total")()
-	policy, err := scope.readiness([]any{request.Selector})
+	condition := request.Condition
+	if condition == "" {
+		condition = "visible"
+	}
+	policy, err := scope.readiness([]any{request.Selector}, "visible", condition)
 	if err != nil {
 		return result, nil, err
 	}
+	policy.capture.Fields = policy.readFields
 	for {
 		state, readErr := scope.readFacts(bounded, policy.complete, policy.capture)
 		if readErr != nil {

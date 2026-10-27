@@ -2230,4 +2230,4 @@ var Methods = map[string]MethodInfo{
 	"goal.decide":                      {"run", true, false, "required", "goal decide", "vilox_goal_decide", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "5ce3112d9572768ca343158209405f1cb77007a7cf17fed5c700ace8681c24fc", "ios": "be423ea45b77dd5d8395fd9d80235bf3b3ff1f6ba58efbe5ea2d0b081ddb7280", "harmony": "2e743450551bdc8eaa1059e892ff10fad7797145636fb72b277598aea5356ac5"}
+var NativeSourceHashes = map[string]string{"android": "5ce3112d9572768ca343158209405f1cb77007a7cf17fed5c700ace8681c24fc", "ios": "be423ea45b77dd5d8395fd9d80235bf3b3ff1f6ba58efbe5ea2d0b081ddb7280", "harmony": "f2097a1a44c322d97353ce6e19bb3d7fd31c391375739c91da7a32d089d41b3a"}

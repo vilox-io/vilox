@@ -4,11 +4,63 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 )
+
+func TestNativeConditionFieldsIncludeVisibilityPredicateAndAllSelectorBranches(t *testing.T) {
+	for _, condition := range []string{"", "visible", "text", "checked"} {
+		t.Run(condition, func(t *testing.T) {
+			a, p, hold := compoundFixture(t)
+			useIOSReadiness(t, a, p, hold)
+			var options providers.CaptureOptions
+			p.candidateOptions = func(value providers.CaptureOptions) { options = value }
+			p.candidate = func(_ context.Context, _ int, state *contracts.NativeCandidate) error {
+				state.Tree[0].Text = "Ready"
+				state.Tree[0].Checked = boolRef(false)
+				return nil
+			}
+			expected := any(nil)
+			want := []string{"bounds", "class", "enabled", "id", "visible"}
+			if condition == "text" {
+				expected = "Ready"
+				want = []string{"bounds", "class", "enabled", "id", "text", "visible"}
+			} else if condition == "checked" {
+				expected = false
+				want = []string{"bounds", "checked", "class", "enabled", "id", "visible"}
+			}
+			result, release, err := a.CheckNativeCondition(context.Background(), "w", hold.HoldID, "", contracts.NativeWaitRequest{
+				Selector: map[string]any{"id": "login"}, Condition: condition, Expected: expected,
+			})
+			if release != nil {
+				defer release()
+			}
+			if err != nil || result.ConditionErr != nil || !result.Matched || !reflect.DeepEqual(options.Fields, want) || options.Keyboard {
+				t.Fatal("predicate field plan changed its meaning or read unrelated fields", result, options, want, err)
+			}
+		})
+	}
+	// A text assertion can also depend on a negative descendant's focus and
+	// check state. Projection cannot discard those selector dependencies.
+	a, p, hold := compoundFixture(t)
+	useIOSReadiness(t, a, p, hold)
+	var fields []string
+	p.candidateOptions = func(options providers.CaptureOptions) { fields = options.Fields }
+	result, release, err := a.CheckNativeCondition(context.Background(), "w", hold.HoldID, "", contracts.NativeWaitRequest{
+		Selector: map[string]any{"kind": "filter", "locator": map[string]any{"id": "login"},
+			"hasNot": map[string]any{"focused": true, "checked": true}}, Condition: "text", Expected: "",
+	})
+	if release != nil {
+		defer release()
+	}
+	if err != nil || result.ConditionErr != nil || !reflect.DeepEqual(fields, []string{"bounds", "checked", "class", "enabled", "focused", "id", "text", "visible"}) {
+		t.Fatal(result, fields, err)
+	}
+}
 
 func TestNativeConditionUsesReadEvidenceWithoutCreatingInputObservations(t *testing.T) {
 	a, p, hold := compoundFixture(t)

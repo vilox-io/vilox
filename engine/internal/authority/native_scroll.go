@@ -50,7 +50,7 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	if request.Container != nil {
 		queries = append(queries, request.Container)
 	}
-	policy, err := operation.scope.readiness(queries)
+	policy, err := operation.scope.readiness(queries, "scrollable")
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}

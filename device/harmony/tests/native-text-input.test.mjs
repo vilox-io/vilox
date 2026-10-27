@@ -6,8 +6,10 @@ test('long Unicode replacement, clear and append use bounded actions and real re
  const h=harness();h.state.text='旧内容🙂'.repeat(300);
  const text='替换后👩🏽‍💻\n第二行 e\u0301';assert.equal((await h.type(text)).status,'completed');assert.equal(h.state.text,text);
  assert.deepEqual(h.mutations,['component.click','triggerCombineKeys','triggerKey','inputText']);
+ assert.deepEqual(h.calls.find(call=>call.name==='inputText').args[2],{addition:false});
  assert.equal((await h.type('')).status,'completed');assert.equal(h.state.text,'');
  assert.equal((await h.type('追加',false)).status,'completed');assert.equal(h.state.text,'追加');
+ assert.deepEqual(h.calls.filter(call=>call.name==='inputText').at(-1).args[2],{addition:true});
  assert.equal(h.calls.some(call=>/clearText|Component.inputText/.test(call.name)),false);
 });
 test('system-masked text uses the same explicit type operation without claiming plaintext equality',async()=>{
@@ -58,5 +60,20 @@ test('logical ID targets tolerate caption changes while snapshot and text target
   const result = await h.runtime.execute(command);
   assert.equal(result.status, kind === 'id' ? 'completed' : 'rejected');
   assert.equal(h.mutations.includes('component.click'), kind === 'id');
+ }
+});
+
+test('dispatch checks current foreground after geometry and never uses a stale window getter', async () => {
+ for (const operation of ['tap', 'swipe']) {
+  const h = harness(), observed = await h.observe();
+  const before = h.calls.length;
+  h.fixture.after = async name => { if (name === 'getDisplayRotation') h.state.app = 'org.example.other'; };
+  const params = operation === 'tap' ? {x: 50, y: 120} : {from: [50, 120], to: [50, 200]};
+  const result = await h.runtime.execute(h.command(operation, params, observed));
+  assert.equal(result.status, 'rejected');
+  assert.equal(h.mutations.length, 0);
+  const reads = h.calls.slice(before).filter(call => call.name !== 'cleanup');
+  assert.deepEqual(reads.at(-1), {name: 'findWindow', args: [{bundleName: 'dev.vilox.demo', focused: true}]});
+  assert.equal(reads.some(call => call.name === 'window.getBundleName'), false);
  }
 });
