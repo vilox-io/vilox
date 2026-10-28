@@ -212,6 +212,14 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
 		return d, errors.New("EXISTING_NATIVE_INSTANCE_NOT_VERIFIED")
 	}
+	// Android's HTTP server can outlive the shell-owned UiAutomation channel.
+	// Verify an idle session through that SDK before publishing reconnection;
+	// active sessions must remain attachable for status/stop without UI reads.
+	if p.Name == "android" && hello.Session.State == "idle" {
+		if _, e = readAppContext(ctx, agent, d); e != nil {
+			return d, e
+		}
+	}
 	if e = p.Registry.Replace(ctx, d, agent); e != nil {
 		return d, e
 	}

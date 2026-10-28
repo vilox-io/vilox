@@ -2,9 +2,42 @@ package store
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
 	"errors"
 )
+
+type WorkerRecoverySource struct {
+	Workspace string
+	Closure   contracts.ResourceClosure
+	Revision  int64
+}
+
+// Return the original scope and revision with each unsettled local process.
+// Startup must not load sealed worker history or borrow a UI inventory limit.
+func (s *Store) WorkerSourcesForRecovery(ctx context.Context) ([]WorkerRecoverySource, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT workspace,body,revision FROM docs
+ WHERE kind='closure' AND json_extract(body,'$.kind')='worker_process'
+ AND NOT (coalesce(json_extract(body,'$.status'),'') IN ('closed','superseded')
+ AND coalesce(json_extract(body,'$.proofRef'),'')!='') ORDER BY created,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkerRecoverySource{}
+	for rows.Next() {
+		var source WorkerRecoverySource
+		var raw []byte
+		if err := rows.Scan(&source.Workspace, &raw, &source.Revision); err != nil {
+			return nil, err
+		}
+		if err := contracts.DecodeJSON(raw, &source.Closure); err != nil {
+			return nil, err
+		}
+		out = append(out, source)
+	}
+	return out, rows.Err()
+}
 
 const recoveryClosurePredicate = `kind='closure' AND coalesce(json_extract(body,'$.status'),'')!='closed' AND
  NOT (coalesce(json_extract(body,'$.status'),'')='superseded' AND coalesce(json_extract(body,'$.proofRef'),'')!='')`

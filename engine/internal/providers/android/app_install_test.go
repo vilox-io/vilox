@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"dev.vilox/engine/internal/providers"
 )
@@ -79,7 +80,9 @@ esac
 
 func TestGenericAppInstallRecordsExactSessionBeforeStreamingAndCommitsOnce(t *testing.T) {
 	p, artifact, recorder := appInstallFixture(t, "success")
-	proof, err := p.ExecuteApp(context.Background(), lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	proof, err := p.ExecuteApp(ctx, lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
 	if err != nil || !strings.HasPrefix(proof, "package-session-commit:73:") {
 		t.Fatal(proof, err)
 	}
@@ -101,7 +104,9 @@ func TestGenericAppInstallNeverWritesAfterAmbiguousSessionOrFailedJournal(t *tes
 			if mode == "journal-failure" {
 				recorder.err = errors.New("JOURNAL_WRITE_FAILED")
 			}
-			proof, err := p.ExecuteApp(context.Background(), lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			proof, err := p.ExecuteApp(ctx, lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
 			if err == nil || proof != "" {
 				t.Fatal(proof, err)
 			}
@@ -223,7 +228,9 @@ func TestGenericAppCommitRefusalIsTerminalOnlyWithExactFinalHistory(t *testing.T
 	for _, mode := range []string{"refused-pending", "refused-final"} {
 		t.Run(mode, func(t *testing.T) {
 			p, artifact, recorder := appInstallFixture(t, mode)
-			_, err := p.ExecuteApp(context.Background(), lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			_, err := p.ExecuteApp(ctx, lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture", Artifact: artifact}, recorder)
 			var terminal *providers.AppTerminalError
 			if errors.As(err, &terminal) != (mode == "refused-final") {
 				t.Fatal(err)

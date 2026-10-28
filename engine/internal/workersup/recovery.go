@@ -3,13 +3,51 @@ package workersup
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"sync"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
 )
 
 var ErrWorkerRecoveryRequired = errors.New("WORKER_RECOVERY_REQUIRED")
+
+// Recover runs under the Engine singleton before clients can start authors.
+// A retired process group closes only its local producer, never its test result
+// or a previously dispatched native operation. Surviving or unproven groups
+// remain admission blockers; recovery never terminates an inherited process.
+func (s *Supervisor) Recover(ctx context.Context) error {
+	if s.Store == nil {
+		return nil
+	}
+	sources, err := s.Store.WorkerSourcesForRecovery(ctx)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		worker := source.Closure
+		group, valid := contracts.JSONInteger(worker.Metadata["processGroupId"])
+		if !valid || group <= 0 || group > math.MaxInt32 {
+			continue
+		}
+		gone, err := processgroup.Gone(int(group))
+		if err != nil || !gone {
+			continue
+		}
+		worker.Status = "closed"
+		worker.ProofRef = "worker-group-absent:" + worker.OwnerID + ":" + strconv.FormatInt(group, 10)
+		worker.Reason = "prior local worker process group no longer exists; remote results unchanged"
+		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: source.Workspace, Value: worker, Expected: &source.Revision}}, "worker.recovered", worker.OwnerID, map[string]any{"processGroupId": group}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // This gate observes the existing closure journal, not a second budget ledger.
 // The initial scan precedes every new source publication. Later checks only
@@ -46,19 +84,13 @@ func (g *workerRecovery) check(ctx context.Context, db *store.Store) error {
 		return err
 	}
 	if !g.initialized {
-		rows, err := db.List(ctx, "closure", "")
+		sources, err := db.WorkerSourcesForRecovery(ctx)
 		if err != nil {
 			return err
 		}
 		var blockers []string
-		for _, raw := range rows {
-			var closure contracts.ResourceClosure
-			if err := contracts.DecodeJSON(raw, &closure); err != nil {
-				return err
-			}
-			if closure.Kind == "worker_process" && !workerClosureRetired(closure) {
-				blockers = append(blockers, closure.ResourceID)
-			}
+		for _, source := range sources {
+			blockers = append(blockers, source.Closure.ResourceID)
 		}
 		g.blockers, g.initialized = blockers, true
 	}

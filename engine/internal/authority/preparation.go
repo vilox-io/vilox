@@ -516,7 +516,13 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 // an input or recovery owner; only an idle, fully closed current publication
 // may become an unprepared device available to independent App management.
 func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, recovering bool) (*contracts.Device, error) {
-	if recovering || r.KeepFenced || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
+	if recovering || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
+		return nil, nil
+	}
+	// KeepFenced describes preparation before the replacement session is
+	// published. publishSession records its admitted state in CandidateDevice;
+	// a recovered, subsequently released session can retire like any other.
+	if r.KeepFenced && r.CandidateDevice.Fenced {
 		return nil, nil
 	}
 	for _, resource := range r.Resources {

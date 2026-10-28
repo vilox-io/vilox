@@ -16,7 +16,7 @@ func (a *Authority) appRetirementPolicy(ctx context.Context, workspace, attempt,
 	if err != nil {
 		return inputScope{}, err
 	}
-	guards, err := a.appRetirementGuards(ctx, workspace, attempt, inputID, operation, obsID, params, hold, device)
+	scope, err := a.appRetirementGrant(ctx, workspace, attempt, inputID, operation, obsID, params, hold, device)
 	if err != nil {
 		return inputScope{}, err
 	}
@@ -33,19 +33,20 @@ func (a *Authority) appRetirementPolicy(ctx context.Context, workspace, attempt,
 		return inputScope{}, errors.New("APP_RETIREMENT_SESSION_NOT_READY")
 	}
 	current, err = a.restrictInputPolicy(ctx, workspace, "", hold, current, true)
-	return inputScope{workspace: current, revision: revision, guards: guards, retirement: true}, err
+	scope.workspace, scope.revision = current, revision
+	return scope, err
 }
 
-func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt, inputID, operation, obsID string, params map[string]any, hold contracts.Hold, device contracts.Device) ([]store.Doc, error) {
+func (a *Authority) appRetirementGrant(ctx context.Context, workspace, attempt, inputID, operation, obsID string, params map[string]any, hold contracts.Hold, device contracts.Device) (inputScope, error) {
 	deny := errors.New("APP_RETIREMENT_SCOPE_INVALID")
 	app, ok := params["app"].(string)
 	if attempt != "" || operation != "terminate" || obsID != "" || !ok || app == "" || len(params) != 1 || inputID == "" || hold.OwnerKind != "run" || (hold.State != "active" && hold.State != "offline_hold" && hold.State != "needs_attention") || !device.Fenced && hold.Epoch != device.Epoch || hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
-		return nil, deny
+		return inputScope{}, deny
 	}
 	var run contracts.Run
 	rr, err := a.Store.GetInWorkspace(ctx, "run", hold.OwnerID, workspace, &run)
 	if err != nil || run.RunID != hold.OwnerID || run.WorkspaceID != workspace || run.DefinitionHash == "" {
-		return nil, deny
+		return inputScope{}, deny
 	}
 	var frozenApp string
 	var definitionGuard store.Doc
@@ -55,7 +56,7 @@ func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt,
 		}
 		dr, err := a.Store.GetInWorkspace(ctx, "exploration_definition", run.DefinitionHash, workspace, &definition)
 		if err != nil || definition.Workspace.WorkspaceID != workspace {
-			return nil, deny
+			return inputScope{}, deny
 		}
 		frozenApp = definition.Workspace.Apps[device.Platform]
 		definitionGuard = store.Doc{Kind: "exploration_definition", ID: run.DefinitionHash, Workspace: workspace, Expected: &dr, ReadOnly: true}
@@ -70,37 +71,37 @@ func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt,
 		}
 		raw, _ := json.Marshal(definition.Config["workspaceSnapshot"])
 		if err != nil || definition.WorkspaceID != workspace || json.Unmarshal(raw, &frozen) != nil {
-			return nil, deny
+			return inputScope{}, deny
 		}
 		frozenApp = frozen.Apps[device.Platform]
 		definitionGuard = store.Doc{Kind: "definition", ID: run.DefinitionHash, Workspace: workspace, Expected: &dr, ReadOnly: true}
 	}
 	if frozenApp != app {
-		return nil, deny
+		return inputScope{}, deny
 	}
 	guards := []store.Doc{{Kind: "run", ID: run.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true}, definitionGuard}
 	var plan lifecycle.AppRetirement
 	pr, err := a.Store.GetInWorkspace(ctx, "app_retirement", hold.HoldID, workspace, &plan)
 	if err != nil || plan.WorkspaceID != workspace || plan.RunID != run.RunID || plan.HoldID != hold.HoldID || plan.DeviceID != device.DeviceID || plan.DefinitionHash != run.DefinitionHash || plan.AppID != app || plan.InputID != inputID {
-		return nil, deny
+		return inputScope{}, deny
 	}
 	guards = append(guards, store.Doc{Kind: "app_retirement", ID: hold.HoldID, Workspace: workspace, Expected: &pr, ReadOnly: true})
 	var execution contracts.ResourceClosure
 	xr, err := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID+":execution", workspace, &execution)
 	if err != nil || execution.Kind != "device_execution" || execution.OwnerScope != "run" || execution.OwnerID != run.RunID || execution.DeviceID != device.DeviceID || !execution.Critical || execution.Status != "closed" || execution.ProofRef == "" {
-		return nil, deny
+		return inputScope{}, deny
 	}
 	guards = append(guards, store.Doc{Kind: "closure", ID: execution.ResourceID, Workspace: workspace, Expected: &xr, ReadOnly: true})
 	rows, err := a.Store.RunNetworkEndpoints(ctx, workspace, run.RunID, device.DeviceID)
 	if err != nil {
-		return nil, err
+		return inputScope{}, err
 	}
 	matched := false
 	for _, id := range plan.WebInputs {
 		var input contracts.NativeInput
 		ir, err := a.Store.GetInWorkspace(ctx, "input", id, workspace, &input)
 		if err != nil || !webRetirementInput(input, plan) {
-			return nil, deny
+			return inputScope{}, deny
 		}
 		guards = append(guards, store.Doc{Kind: "input", ID: id, Workspace: workspace, Expected: &ir, ReadOnly: true})
 		for _, producer := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
@@ -108,7 +109,7 @@ func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt,
 			id := input.AttemptID + ":" + producer.suffix
 			cr, err := a.Store.GetInWorkspace(ctx, "closure", id, workspace, &closure)
 			if err != nil || closure.OwnerScope != "attempt" || closure.OwnerID != input.AttemptID || closure.DeviceID != device.DeviceID || closure.Kind != producer.kind || !closure.Critical || closure.Status != "closed" || closure.ProofRef == "" {
-				return nil, deny
+				return inputScope{}, deny
 			}
 			guards = append(guards, store.Doc{Kind: "closure", ID: id, Workspace: workspace, Expected: &cr, ReadOnly: true})
 		}
@@ -117,7 +118,7 @@ func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt,
 	for _, raw := range rows {
 		var endpoint contracts.NetworkAttemptEndpoint
 		if contracts.DecodeJSON(raw, &endpoint) != nil {
-			return nil, deny
+			return inputScope{}, deny
 		}
 		if endpoint.RunID != run.RunID || endpoint.DeviceID != device.DeviceID || !endpoint.Delivered || endpoint.RetirementStatus == "reclaimable" {
 			continue
@@ -125,23 +126,23 @@ func (a *Authority) appRetirementGuards(ctx context.Context, workspace, attempt,
 		var current contracts.NetworkAttemptEndpoint
 		er, err := a.Store.GetInWorkspace(ctx, "network_endpoint", endpoint.EndpointID, workspace, &current)
 		if err != nil || current.WorkspaceID != workspace || current.RunID != run.RunID || current.DeviceID != device.DeviceID || current.DefinitionHash != run.DefinitionHash || current.AppID != app || current.ClientGeneration != hold.HoldID || current.State != "closed" || current.RetirementInputID != inputID || current.AttemptID == "" || !current.Delivered || (current.RetirementStatus != "reserved" && current.RetirementStatus != "unresolved") {
-			return nil, deny
+			return inputScope{}, deny
 		}
 		guards = append(guards, store.Doc{Kind: "network_endpoint", ID: current.EndpointID, Workspace: workspace, Expected: &er, ReadOnly: true})
 		for _, proof := range []struct{ id, kind string }{{current.EndpointID, "network_endpoint"}, {current.AttemptID + ":worker", "worker_process"}, {current.AttemptID + ":operations", "attempt_operations"}} {
 			var closure contracts.ResourceClosure
 			cr, err := a.Store.GetInWorkspace(ctx, "closure", proof.id, workspace, &closure)
 			if err != nil || closure.ResourceID != proof.id || closure.OwnerScope != "attempt" || closure.OwnerID != current.AttemptID || closure.DeviceID != device.DeviceID || closure.Kind != proof.kind || !closure.Critical || closure.Status != "closed" || closure.ProofRef == "" {
-				return nil, deny
+				return inputScope{}, deny
 			}
 			guards = append(guards, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true})
 		}
 		matched = true
 	}
 	if !matched {
-		return nil, deny
+		return inputScope{}, deny
 	}
-	return guards, nil
+	return inputScope{guards: guards, run: &run}, nil
 }
 
 func webRetirementInput(input contracts.NativeInput, plan lifecycle.AppRetirement) bool {

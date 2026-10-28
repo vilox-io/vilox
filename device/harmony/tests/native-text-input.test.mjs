@@ -45,6 +45,17 @@ test('failed clear or concurrent edit suppresses insertion after actual empty re
  const h=harness();h.state.text='before';h.fixture.after=async name=>{if(name==='triggerKey')h.state.text='concurrent';};
  const result=await h.type('after');assert.equal(result.status,'failed');assert.equal(h.state.text,'concurrent');assert.equal(h.mutations.includes('inputText'),false);
 });
+test('clear-only input requires actual empty final readback and keeps confirmed deletion on read failure',async()=>{
+ for(const fault of ['concurrent-edit','read-unavailable']){
+  const h=harness();h.state.text='before';
+  h.fixture.after=async name=>{if(name==='triggerKey'){
+   if(fault==='concurrent-edit')h.state.text='concurrent';
+   else h.fixture.hook=async next=>{if(next==='findComponents')throw new Error('read unavailable');};
+  }};
+  const result=await h.type('');assert.equal(result.status,'failed');assert.equal(result.partial,true);assert.equal(h.status().state,'idle');
+  assert.deepEqual(h.mutations,['component.click','triggerCombineKeys','triggerKey']);
+ }
+});
 test('fractional coordinates are converted to the containing pixel and invalid gestures dispatch nothing',async()=>{
  const h=harness(),observed=await h.observe();
  assert.equal((await h.runtime.execute(h.command('tap',{x:3.9,y:4.9},observed))).status,'completed');

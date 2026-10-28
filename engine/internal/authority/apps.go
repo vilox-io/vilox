@@ -19,12 +19,18 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+// Installing a package includes bulk transfer and platform installation. It is
+// not a UI lifecycle action: an observed 399 MB USB transfer alone took 349s.
+// Admit one finite deadline for the complete job, including artifact preparation.
+const appInstallTimeout = 15 * time.Minute
+
 type AppSourceManager interface {
 	Prepare(context.Context, appsource.Spec) (appsource.Binding, error)
 	Dispatch(context.Context, appsource.Binding) error
 	Inspect(context.Context, appsource.Binding) (appsource.Snapshot, error)
 	Close(context.Context, appsource.Binding, *appsource.Retirement) (appsource.Snapshot, error)
 	ResolveFailure(context.Context, appsource.Binding, appsource.CommandResult, appsource.Result) (appsource.Snapshot, error)
+	CloseForManualRelease(context.Context, appsource.Binding) (appsource.Snapshot, error)
 }
 
 // Closure has its own bounded settlement budget, independent of a detached RPC
@@ -134,7 +140,11 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 		lock.Unlock()
 		return zero, errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}
-	op := contracts.AppOperation{OperationID: id, DeviceID: device, WorkspaceID: workspace, PrincipalID: principal, Action: request.Action, AppID: request.AppID, RequestHash: requestHash, State: "preparing", HoldID: store.ID("hold"), SourceID: store.ID("app_source"), EngineInstance: a.studioInstance, CreatedAt: store.Now(), UpdatedAt: store.Now(), Deadline: time.Now().Add(a.lifecycleSettle).UTC().Format(time.RFC3339Nano)}
+	lifetime := a.lifecycleSettle
+	if request.Action == "install" {
+		lifetime = appInstallTimeout
+	}
+	op := contracts.AppOperation{OperationID: id, DeviceID: device, WorkspaceID: workspace, PrincipalID: principal, Action: request.Action, AppID: request.AppID, RequestHash: requestHash, State: "preparing", HoldID: store.ID("hold"), SourceID: store.ID("app_source"), EngineInstance: a.studioInstance, CreatedAt: store.Now(), UpdatedAt: store.Now(), Deadline: time.Now().Add(lifetime).UTC().Format(time.RFC3339Nano)}
 	h := contracts.Hold{HoldID: op.HoldID, DeviceID: device, WorkspaceID: workspace, OwnerID: id, OwnerKind: "management", Epoch: d.Epoch, State: "active", RenewedAt: store.Now()}
 	spec := appsource.Spec{SourceID: op.SourceID, OperationID: id, WorkspaceID: workspace, PrincipalID: principal, HoldID: op.HoldID, RequestHash: requestHash, Deadline: op.Deadline, Device: d, Request: request}
 	source := appSourceRecord{Binding: appsource.Binding{Spec: spec}}

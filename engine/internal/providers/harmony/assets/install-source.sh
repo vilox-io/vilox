@@ -165,7 +165,7 @@ start)
   tb mkdir -m 700 "$root/launch-owner" || fail SOURCE_LAUNCH_ALREADY_CLAIMED
   tb fsync "$root"
   remaining=$((deadline-$(tb date +%s)))
-  [ "$remaining" -gt 0 ] && [ "$remaining" -le 600 ] || fail SOURCE_DEADLINE_INVALID
+  [ "$remaining" -gt 0 ] || fail SOURCE_DEADLINE_INVALID
   /bin/toybox nohup /bin/setsid /bin/toybox timeout -k 2 -s TERM "$((remaining+3))" /bin/sh "$root/source.sh" worker "$root" "$nonce" "$script_hash" "$job_hash" </dev/null > "$root/launcher.stdout" 2> "$root/launcher.stderr" &
   ;;
 worker)

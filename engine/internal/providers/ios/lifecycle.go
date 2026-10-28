@@ -91,23 +91,54 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		}
 		return "simctl-install-and-executable-readback:" + app + ":" + actualHash, nil
 	}
-	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "install", "app", "--device", identity, bundle, "--json-output", "/dev/stdout"}, Timeout: 2 * time.Minute})
+	// The admitted operation owns the deadline, including package preparation.
+	// Do not kill devicectl earlier with a second, adapter-local install timer.
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return "", providers.RejectApp(errors.New("IOS_INSTALL_DEADLINE_REQUIRED"))
+	}
+	core, err := p.physicalCoreDevice(ctx, identity)
 	if err != nil {
-		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+		return "", providers.RejectApp(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", providers.RejectApp(err)
+	}
+	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "install", "app", "--device", identity, bundle, "--json-output", "/dev/stdout"}, Timeout: time.Until(deadline)})
+	if err != nil {
+		return "", err
 	}
 	var receipt struct {
 		Info struct {
-			Outcome string `json:"outcome"`
+			Outcome     string `json:"outcome"`
+			CommandType string `json:"commandType"`
 		} `json:"info"`
+		Result struct {
+			Device string `json:"deviceIdentifier"`
+			Apps   []struct {
+				ID string `json:"bundleID"`
+			} `json:"installedApplications"`
+		} `json:"result"`
 	}
-	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
+	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" || receipt.Info.CommandType != "devicectl.device.install.app" || receipt.Result.Device != core {
 		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
 	}
-	found, err := p.installed(ctx, d, app)
-	if err != nil || !found {
-		return "", errors.New("IOS_INSTALLED_APP_READBACK_UNCONFIRMED")
+	found := false
+	seen := map[string]bool{}
+	for _, installed := range receipt.Result.Apps {
+		if !providers.ValidAppID(installed.ID) || seen[installed.ID] {
+			return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+		}
+		seen[installed.ID] = true
+		found = found || installed.ID == app
 	}
-	return "devicectl-install-and-app-inventory:" + app, nil
+	if !found {
+		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+	}
+	// This command's native completion names the device and installed bundle.
+	// A later inventory read cannot strengthen it and must not erase success
+	// if that unrelated query disconnects or reaches the operation deadline.
+	return "devicectl-install:" + core + ":" + app, nil
 }
 
 func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bundle string) (string, error) {

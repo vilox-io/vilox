@@ -327,10 +327,11 @@ func TestExplorationProvenanceReportFailureKeepsCommittedSourceAndAttempt(t *tes
 	if _, err := o.Store.DB.Exec(`CREATE TRIGGER fail_report BEFORE INSERT ON docs WHEN NEW.kind='report' BEGIN SELECT RAISE(ABORT,'report unavailable'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.sealReport(ctx, r); err == nil || !strings.Contains(err.Error(), "report unavailable") {
-		t.Fatal("report publication did not reach the injected commit failure", err)
+	sealErr := o.sealReport(ctx, r)
+	if sealErr == nil || !strings.Contains(sealErr.Error(), "report unavailable") {
+		t.Fatal("report publication did not reach the injected commit failure", sealErr)
 	}
-	o.reportSealFailed(r)
+	o.reportSealFailed(r, sealErr)
 	var after contracts.Attempt
 	if _, err := o.Store.Get(ctx, "attempt", a.AttemptID, &after); err != nil || !reflect.DeepEqual(a, after) {
 		t.Fatal("report failure changed an already committed origin Attempt", after, err)

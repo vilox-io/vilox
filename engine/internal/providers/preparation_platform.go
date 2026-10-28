@@ -18,6 +18,24 @@ import (
 	"time"
 )
 
+// Single-file packages are identified by their bytes. Platforms with dependent
+// products also compare those products before reusing a prepared executor.
+func (p *PlatformProvider) PreparationArtifactsMatch(_ context.Context, record contracts.PreparationRecord, requested Preparation) (bool, error) {
+	for _, artifact := range []struct{ path, key string }{{requested.Artifact, "artifactHash"}, {requested.TestArtifact, "testArtifactHash"}} {
+		if artifact.path == "" {
+			continue
+		}
+		hash, err := ArtifactHash(artifact.path)
+		if err != nil {
+			return false, err
+		}
+		if hash != Parameter(record, artifact.key) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (p *PlatformProvider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
 		return p.planWireless(ctx, r)

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,7 +41,11 @@ func object(p map[string]any, key string) map[string]any {
 	return m
 }
 func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any) (any, error) {
-	return o.op(ctx, principal, workspace, attemptID, operation, params, nil)
+	result, err := o.op(ctx, principal, workspace, attemptID, operation, params, nil)
+	if err != nil {
+		slog.Error("Attempt operation failed", "attemptId", attemptID, "workspaceId", workspace, "operation", operation, "cause", err)
+	}
+	return result, err
 }
 
 func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any, authoredRequest map[string]any) (any, error) {

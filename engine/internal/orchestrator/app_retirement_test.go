@@ -10,8 +10,8 @@ import (
 )
 
 func TestInterruptedWebFinalizerRetiresFrozenAppWithoutRewritingOrReplayingInput(t *testing.T) {
-	for _, priorBusy := range []bool{false, true} {
-		t.Run(map[bool]string{false: "first-retirement", true: "known-busy-rejection"}[priorBusy], func(t *testing.T) {
+	for _, priorState := range []string{"first-retirement", "known-busy-rejection", "planned-unsubmitted"} {
+		t.Run(priorState, func(t *testing.T) {
 			o, r, h, _, _ := managedNetworkFixture(t, nil)
 			ctx := context.Background()
 			r.DefinitionHash = "definition"
@@ -45,8 +45,12 @@ func TestInterruptedWebFinalizerRetiresFrozenAppWithoutRewritingOrReplayingInput
 				t.Fatal(err)
 			}
 
-			if priorBusy {
-				rejected := contracts.NativeInput{InputID: "busy-retirement", OwnerID: r.RunID, DeviceID: h.DeviceID, HoldID: h.HoldID, Operation: "terminate", Payload: map[string]any{"app": "dev.vilox.fixture"}, CertaintyMode: "native_rpc", SessionID: h.SessionID, Settlement: "rejected_before_effect", Execution: contracts.NativeExecutionReply{RequestID: "busy-retirement", SessionID: h.SessionID, Status: "rejected", Code: "NATIVE_EXECUTOR_BUSY"}}
+			var rejected contracts.NativeInput
+			if priorState != "first-retirement" {
+				rejected = contracts.NativeInput{InputID: "original-retirement", OwnerID: r.RunID, DeviceID: h.DeviceID, HoldID: h.HoldID, Operation: "terminate", Payload: map[string]any{"app": "dev.vilox.fixture"}, CertaintyMode: "native_rpc", SessionID: h.SessionID, Settlement: "rejected_before_effect", Execution: contracts.NativeExecutionReply{RequestID: "original-retirement", SessionID: h.SessionID, Status: "rejected", Code: "NATIVE_EXECUTOR_BUSY"}}
+				if priorState == "planned-unsubmitted" {
+					rejected.StudioState, rejected.Settlement, rejected.Execution = "planned", "not_sent", contracts.NativeExecutionReply{}
+				}
 				plan := lifecycle.AppRetirement{WorkspaceID: "w", RunID: r.RunID, DeviceID: h.DeviceID, HoldID: h.HoldID, DefinitionHash: r.DefinitionHash, AppID: "dev.vilox.fixture", InputID: rejected.InputID, WebInputs: []string{original.InputID}}
 				if err := o.Store.Batch(ctx, []store.Doc{{Kind: "input", ID: rejected.InputID, Workspace: "w", Value: rejected}, {Kind: "app_retirement", ID: h.HoldID, Workspace: "w", Value: plan}}, "fixture", r.RunID, nil); err != nil {
 					t.Fatal(err)
@@ -59,17 +63,17 @@ func TestInterruptedWebFinalizerRetiresFrozenAppWithoutRewritingOrReplayingInput
 			}
 			inputs, err := o.Authority.Inputs(ctx, r.RunID)
 			wantInputs := 3
-			if priorBusy {
+			if priorState != "first-retirement" {
 				wantInputs++
 			}
 			if err != nil || len(inputs) != wantInputs {
 				t.Fatal("termination replayed", inputs, err)
 			}
 
-			if priorBusy {
-				var rejected contracts.NativeInput
-				if _, err := o.Store.Get(ctx, "input", "busy-retirement", &rejected); err != nil || !contracts.NativeBusyRejection(rejected) {
-					t.Fatal("original busy rejection was overwritten", rejected, err)
+			if priorState != "first-retirement" {
+				var historical contracts.NativeInput
+				if _, err := o.Store.Get(ctx, "input", rejected.InputID, &historical); err != nil || !reflect.DeepEqual(historical, rejected) {
+					t.Fatal("original unexecuted retirement was overwritten", historical, err)
 				}
 			}
 			var historical contracts.NativeInput

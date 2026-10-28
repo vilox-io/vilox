@@ -10,6 +10,8 @@ import (
 // PreparationAdapter never owns host persistence. Plans have stable resource identities;
 // ExecutePreparation performs exactly the recorded step, not an entire hidden workflow.
 type PreparationAdapter interface {
+	// Read only: identify supplied artifacts before reusing or closing a source.
+	PreparationArtifactsMatch(context.Context, contracts.PreparationRecord, Preparation) (bool, error)
 	PlanPreparation(context.Context, contracts.PreparationRecord, Preparation) (contracts.PreparationRecord, error)
 	ExecutePreparation(context.Context, contracts.PreparationRecord, int) (PreparationResult, error)
 	ClosePreparationResource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error)

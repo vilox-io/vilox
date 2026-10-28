@@ -45,9 +45,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 // sequence ordinal become visible atomically before any response is delivered.
 func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocation) (decision contracts.NetworkMockDecision, result error) {
 	defer func() {
-		if result != nil && !errors.Is(result, ErrConflict) {
-			s.recordMockStateError(result)
-		}
+		result = s.mockStateResult(ctx, result)
 	}()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
@@ -246,7 +247,7 @@ func (s *Store) BatchEvents(ctx context.Context, docs []Doc, event, subject stri
 	return s.batchEvents(ctx, docs, event, subject, data, workspaces, nil)
 }
 func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string, evidenceGuard *EvidenceGuard) (result error) {
-	defer func() { s.recordWriteError(result) }()
+	defer func() { result = s.writeResult(ctx, result) }()
 	if evidenceGuard == nil && changesEvidence(docs) {
 		s.evidence.Gate.Lock()
 		defer s.evidence.Gate.Unlock()
@@ -491,10 +492,19 @@ func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
 	return e
 }
 
-func (s *Store) recordWriteError(err error) {
-	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		s.QuarantineWrites()
+func (s *Store) writeResult(ctx context.Context, err error) error {
+	// database/sql rolls back a transaction when its BeginTx context ends.
+	// If that rollback wins the race with Commit, Commit returns ErrTxDone
+	// rather than the context error. This is a canceled write, not evidence
+	// that durable storage failed. Keep successful commits and independent
+	// SQL errors intact even if the caller was canceled before this returns.
+	if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+		err = ctx.Err()
 	}
+	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		s.QuarantineWrites(err)
+	}
+	return err
 }
 
 // Once a durable write failed, no new external operation is admitted in this host
@@ -510,8 +520,9 @@ func (s *Store) DispatchError() error {
 // Waiting producers use the notification rather than polling DispatchError.
 func (s *Store) DurabilityDone() <-chan struct{} { return s.durabilityDone }
 
-func (s *Store) QuarantineWrites() {
+func (s *Store) QuarantineWrites(cause error) {
 	if s.failed.CompareAndSwap(false, true) {
+		slog.Error("state writes quarantined", "error", cause)
 		close(s.durabilityDone)
 	}
 }

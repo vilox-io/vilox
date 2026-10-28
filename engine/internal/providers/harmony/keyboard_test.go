@@ -145,10 +145,9 @@ func keyboardReadTool(t *testing.T, dump string) keyboardToolFixture {
 			t.Fatal(err)
 		}
 	}
-	body := "set -eu\nprintf '%s\\n' \"$*\" >> " + word(f.log) + "\n[ \"$1\" = '-t' ] && [ \"$2\" = 'usb-key' ] && [ \"$3\" = shell ] && [ \"$#\" = 4 ] || exit 12\ncase \"$4\" in\n" +
-		" \"'bm' 'get' '--udid'\") cat " + word(f.hardware) + ";;\n" +
-		" \"'cat' '/proc/sys/kernel/random/boot_id'\") cat " + word(f.boot) + ";;\n" +
-		" \"'hidumper' '-s' 'WindowManagerService' '-a' '-a'\") cat " + word(f.inventory) + ";;\n *) exit 13;;\nesac\n"
+	command := word("sh") + " " + word("-c") + " " + word(keyboardInventoryCommand)
+	body := "set -eu\nprintf '%s\\n' \"$*\" >> " + word(f.log) + "\n[ \"$1\" = '-t' ] && [ \"$2\" = 'usb-key' ] && [ \"$3\" = shell ] && [ \"$#\" = 4 ] || exit 12\n" +
+		"[ \"$4\" = " + word(command) + " ] || exit 13\ncat " + word(f.hardware) + "; printf " + word(keyboardInventorySeparator) + "; cat " + word(f.inventory) + "\n"
 	f.tool = fakeTool(t, body)
 	return f
 }
@@ -307,7 +306,7 @@ func TestKeyboardCandidateUsesItsOwnCompleteWindowBracket(t *testing.T) {
 			}
 			if scenario == "shown" || scenario == "absent" {
 				position := 0
-				for _, step := range []string{"'bm'", "/v2/hello", "'hidumper'", "/v2/candidate", "'hidumper'", "'bm'", "/v2/hello"} {
+				for _, step := range []string{"bm get --udid", "hidumper -s", "/v2/hello", "/v2/candidate", "bm get --udid", "hidumper -s", "/v2/hello"} {
 					next := strings.Index(commands[position:], step)
 					if next < 0 {
 						t.Fatal("candidate omitted its ordered window/identity boundary", step, commands)
@@ -401,13 +400,13 @@ func TestKeyboardObservePinsExactHardwareSessionAndCarrier(t *testing.T) {
 				t.Fatal("complete bracket lost actual state", got.KeyboardVisible)
 			}
 			commands := keyboardCommands(t, f.log)
-			for needle, count := range map[string]int{"'bm'": 2, "'cat'": 0, "'hidumper'": 2, "/v2/hello": 2, "/v2/journal": 0, "/v2/observe": 1} {
+			for needle, count := range map[string]int{"bm get --udid": 2, "'cat'": 0, "hidumper -s": 2, "/v2/hello": 2, "/v2/journal": 0, "/v2/observe": 1} {
 				if strings.Count(commands, needle) != count {
 					t.Fatalf("read retried or proof omitted: %s\n%s", needle, commands)
 				}
 			}
 			position := 0
-			for _, step := range []string{"'bm'", "/v2/hello", "'hidumper'", "/v2/observe", "'hidumper'", "'bm'", "/v2/hello"} {
+			for _, step := range []string{"bm get --udid", "hidumper -s", "/v2/hello", "/v2/observe", "bm get --udid", "hidumper -s", "/v2/hello"} {
 				next := strings.Index(commands[position:], step)
 				if next < 0 {
 					t.Fatalf("missing ordered boundary %s\n%s", step, commands)
@@ -505,8 +504,8 @@ func TestKeyboardObserveRequiresBothNativeIdentityProofs(t *testing.T) {
 				if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil {
 					t.Fatal("mismatching native identity became optional metadata", err)
 				}
-				if boundary == 1 && strings.Contains(keyboardCommands(t, f.log), "'hidumper'") {
-					t.Fatal("read windows after failed initial native proof")
+				if boundary == 1 && strings.Contains(keyboardCommands(t, f.log), "/v2/observe") {
+					t.Fatal("captured after failed initial native proof")
 				}
 			})
 		}
@@ -554,7 +553,7 @@ func TestKeyboardObserveWithoutKernelBootRequiresHardwareAndNativeBookends(t *te
 				if got.KeyboardVisible == nil || *got.KeyboardVisible != (scenario == "shown") {
 					t.Fatal("complete live identity bracket lost actual keyboard state", got.KeyboardVisible)
 				}
-				for needle, count := range map[string]int{"'bm'": 2, "'hidumper'": 2, "/v2/hello": 2, "/v2/journal": 0, "/v2/observe": 1} {
+				for needle, count := range map[string]int{"bm get --udid": 2, "hidumper -s": 2, "/v2/hello": 2, "/v2/journal": 0, "/v2/observe": 1} {
 					if strings.Count(commands, needle) != count {
 						t.Fatalf("missing boundary or read retried: %s\n%s", needle, commands)
 					}
@@ -562,8 +561,8 @@ func TestKeyboardObserveWithoutKernelBootRequiresHardwareAndNativeBookends(t *te
 			} else if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil {
 				t.Fatal("confirmed change became optional metadata", err)
 			}
-			if strings.HasPrefix(scenario, "before ") && strings.Contains(commands, "'hidumper'") {
-				t.Fatal("read windows after initial identity failed")
+			if strings.HasPrefix(scenario, "before ") && strings.Contains(commands, "/v2/observe") {
+				t.Fatal("captured after initial identity failed")
 			}
 		})
 	}
@@ -624,7 +623,7 @@ func TestKeyboardReadCancellationDrainsAtEachIdentityBoundary(t *testing.T) {
 				t.Fatal("cancelled native read did not drain")
 			}
 			commands := keyboardCommands(t, f.log)
-			if strings.Count(commands, "/v2/hello") != boundary || strings.Count(commands, "/v2/observe") != boundary-1 || strings.Count(commands, "'hidumper'") != 2*(boundary-1) {
+			if strings.Count(commands, "/v2/hello") != boundary || strings.Count(commands, "/v2/observe") != boundary-1 || strings.Count(commands, "hidumper -s") != boundary {
 				t.Fatal("cancelled read continued querying or retried its metadata", commands)
 			}
 		})
@@ -650,7 +649,7 @@ func TestKeyboardWindowReadSharesTheNativeReadDeadline(t *testing.T) {
 		t.Fatal("complete in-budget window evidence became unknown", got.KeyboardVisible)
 	}
 	commands := keyboardCommands(t, f.log)
-	if strings.Count(commands, "'hidumper'") != 2 || strings.Count(commands, "/v2/observe") != 1 {
+	if strings.Count(commands, "hidumper -s") != 2 || strings.Count(commands, "/v2/observe") != 1 {
 		t.Fatal("read retried instead of completing its one capture", commands)
 	}
 }
@@ -675,7 +674,7 @@ func TestKeyboardObserveCannotAttachMetadataToChangedNativeCapture(t *testing.T)
 				}
 			}
 			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
-			if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil || strings.Count(keyboardCommands(t, f.log), "'hidumper'") != 1 {
+			if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil || strings.Count(keyboardCommands(t, f.log), "hidumper -s") != 1 {
 				t.Fatal("changed native identity accepted keyboard metadata")
 			}
 		})
@@ -720,7 +719,7 @@ func TestKeyboardObserveRequiresIdenticalCompleteWindowBookends(t *testing.T) {
 				t.Fatal("different supported inventories collapsed into the same known bool")
 			}
 			commands := keyboardCommands(t, f.log)
-			if strings.Count(commands, "'hidumper'") != 2 || strings.Count(commands, "/v2/observe") != 1 || strings.Count(commands, "/v2/hello") != 2 {
+			if strings.Count(commands, "hidumper -s") != 2 || strings.Count(commands, "/v2/observe") != 1 || strings.Count(commands, "/v2/hello") != 2 {
 				t.Fatal("inventory read was skipped or retried", commands)
 			}
 		})
@@ -740,6 +739,50 @@ func TestKeyboardObserveRetainsConfirmedSourceChangeWhenMetadataIsUnavailable(t 
 	_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if !errors.Is(err, errKeyboardSourceChanged) {
 		t.Fatal("failed metadata swallowed positively observed source change", err)
+	}
+}
+
+func TestKeyboardCombinedInventoryRequiresCompleteFramingAndSuccessfulCommands(t *testing.T) {
+	for _, scenario := range []string{"failed WM", "wrong hardware and failed WM", "missing separator", "duplicate separator", "duplicate identity"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			body, err := os.ReadFile(f.tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "failed WM", "wrong hardware and failed WM":
+				body = append(body, []byte("exit 9\n")...)
+				if scenario == "wrong hardware and failed WM" {
+					if err := os.WriteFile(f.hardware, []byte(strings.Repeat("A", 64)), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "missing separator":
+				body = []byte(strings.Replace(string(body), "printf "+word(keyboardInventorySeparator), "printf '\\n'", 1))
+			case "duplicate separator":
+				body = append(body, []byte("printf "+word(keyboardInventorySeparator)+"\n")...)
+			case "duplicate identity":
+				if err := os.WriteFile(f.hardware, []byte(testUDID+"\n"+testUDID), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(f.tool, body, 0700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+			if scenario == "wrong hardware and failed WM" {
+				if !errors.Is(err, errKeyboardSourceChanged) || strings.Contains(keyboardCommands(t, f.log), "/v2/observe") {
+					t.Fatal("failed WM hid a positive source change", err)
+				}
+			} else {
+				requireKeyboardCapture(t, got, err)
+			}
+			if got.KeyboardVisible != nil {
+				t.Fatal("failed or unframed command established keyboard state")
+			}
+		})
 	}
 }
 
@@ -767,10 +810,13 @@ func TestKeyboardObserveCancellationStartsNoLaterRead(t *testing.T) {
 				commands = string(raw)
 			}
 			wantNative, wantWM := 0, 0
-			if phase == "native" {
-				wantNative, wantWM = 1, 1
+			if phase != "before" {
+				wantWM = 1
 			}
-			if strings.Count(commands, "/v2/observe") != wantNative || strings.Count(commands, "'hidumper'") != wantWM || strings.Count(commands, "/v2/hello") > 1 {
+			if phase == "native" {
+				wantNative = 1
+			}
+			if strings.Count(commands, "/v2/observe") != wantNative || strings.Count(commands, "hidumper -s") != wantWM || strings.Count(commands, "/v2/hello") > 1 {
 				t.Fatal("cancellation started a subsequent capture or WM/identity probe", commands)
 			}
 		})

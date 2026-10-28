@@ -149,7 +149,7 @@ func TestPublicationWaitingAdmissionCancellationAndFencesReleaseReservation(t *t
 			case "fatal":
 				ev.publisher.fail(errors.New("injected fatal preparation"))
 			case "quarantine":
-				ev.DB.QuarantineWrites()
+				ev.DB.QuarantineWrites(errors.New("injected store quarantine"))
 			case "independent-write-failure":
 				if _, err := ev.DB.DB.Exec(`CREATE TRIGGER fail_admission_signal BEFORE INSERT ON events WHEN NEW.kind='admission.failure' BEGIN SELECT RAISE(ABORT,'injected write failure'); END;`); err != nil {
 					t.Fatal(err)

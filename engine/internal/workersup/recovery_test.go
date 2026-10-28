@@ -3,14 +3,123 @@ package workersup
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestStartupRecoveryClosesOnlyActuallyRetiredWorkerGroups(t *testing.T) {
+	f := newAuthorProcessFixture(t)
+	ctx := context.Background()
+	cmd := exec.Command(f.s.Node, "-e", "setInterval(()=>{},1000)")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	worker := contracts.ResourceClosure{ResourceID: "old-attempt:worker", OwnerScope: "attempt", OwnerID: "old-attempt", Kind: "worker_process", DeviceID: "original-device", Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"processGroupId": cmd.Process.Pid}}
+	history := []store.Doc{
+		{Kind: "run", ID: "old-run", Workspace: "w", Value: contracts.Run{RunID: "old-run", WorkspaceID: "w", SealedAt: "original-seal", Verdict: contracts.Verdict{Headline: "undetermined", ExitCode: 2}}},
+		{Kind: "attempt", ID: "old-attempt", Workspace: "w", Value: contracts.Attempt{AttemptID: "old-attempt", RunID: "old-run", SealedAt: "original-seal", Verdict: contracts.Verdict{Headline: "undetermined", ExitCode: 2}}},
+		{Kind: "input", ID: "unknown-native", Workspace: "w", Value: contracts.NativeInput{InputID: "unknown-native", OwnerID: "old-run", AttemptID: "old-attempt", DeviceID: "original-device", Settlement: "interrupted"}},
+		{Kind: "closure", ID: "remote-effect", Workspace: "w", Value: contracts.ResourceClosure{ResourceID: "remote-effect", OwnerScope: "attempt", OwnerID: "old-attempt", Kind: "backend_effect", Critical: true, Status: "unresolved"}},
+	}
+	docs := append(append([]store.Doc{}, history...), store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: "w", Value: worker})
+	if err := f.s.Store.Batch(ctx, docs, "fixture", "old-run", nil); err != nil {
+		t.Fatal(err)
+	}
+	before := make([]json.RawMessage, len(history))
+	for index, doc := range history {
+		if _, err := f.s.Store.Get(ctx, doc.Kind, doc.ID, &before[index]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var retained contracts.ResourceClosure
+	revision, err := f.s.Store.Get(ctx, "closure", worker.ResourceID, &retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := f.s.Store.Get(ctx, "closure", worker.ResourceID, &retained); err != nil || next != revision || retained.Status != "pending" || retained.ProofRef != "" {
+		t.Fatal("live inherited group was retired", retained, err)
+	}
+	if err := f.s.recovery.check(ctx, f.s.Store); !errors.Is(err, ErrWorkerRecoveryRequired) {
+		t.Fatal("live inherited group allowed new authors", err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	waited = true
+	if gone, err := processgroup.Gone(cmd.Process.Pid); err != nil || !gone {
+		t.Fatal("actual owned group did not exit", gone, err)
+	}
+	if err := f.s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Store.GetInWorkspace(ctx, "closure", worker.ResourceID, "w", &retained); err != nil || retained.Status != "closed" || retained.ProofRef == "" || retained.OwnerID != worker.OwnerID || retained.DeviceID != worker.DeviceID {
+		t.Fatal("actual retirement did not preserve the closure scope", retained, err)
+	}
+	for index, doc := range history {
+		var after json.RawMessage
+		if _, err := f.s.Store.Get(ctx, doc.Kind, doc.ID, &after); err != nil || !reflect.DeepEqual(after, before[index]) {
+			t.Fatal("local recovery changed historical or remote results", doc.Kind, doc.ID, err)
+		}
+	}
+	sequence, err := f.s.Store.Seq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := f.s.Store.Seq(ctx); err != nil || next != sequence {
+		t.Fatal("repeated startup republished a retired source", err)
+	}
+	done := f.run(ctx, "collect", "after-restart", 10*time.Second)
+	f.started("after-restart")
+	f.release("after-restart")
+	authorResult(t, done, nil)
+}
+
+func TestStartupRecoveryDoesNotInferMissingOrInvalidGroupIdentity(t *testing.T) {
+	f := newAuthorProcessFixture(t)
+	ctx := context.Background()
+	for _, value := range []any{nil, 0, -1, 1.5, "123", int64(1) << 32} {
+		worker := contracts.ResourceClosure{ResourceID: store.ID("unproven-worker"), Kind: "worker_process", OwnerScope: "studio", OwnerID: "earlier-engine", Critical: true, Status: "pending", Metadata: map[string]any{"processGroupId": value}}
+		putWorkerRecoveryClosure(t, f.s.Store, worker)
+	}
+	before, err := f.s.Store.Seq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := f.s.Store.Seq(ctx); err != nil || before != after {
+		t.Fatal("missing group identity was replaced by an assumed receipt", err)
+	}
+	if err := f.s.recovery.check(ctx, f.s.Store); !errors.Is(err, ErrWorkerRecoveryRequired) {
+		t.Fatal("unproven inherited process allowed new authors", err)
+	}
+}
 
 func putWorkerRecoveryClosure(t *testing.T, db *store.Store, closure contracts.ResourceClosure) {
 	t.Helper()

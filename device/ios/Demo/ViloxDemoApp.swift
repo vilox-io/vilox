@@ -10,6 +10,12 @@ struct ViloxDemoApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup {
+            if let scenario = ProcessInfo.processInfo.environment["VILOX_DEMO_SCENARIO"] {
+                ExecutionProbeView(scenario: scenario)
+            } else {
+                ContentView()
+            }
+        }
     }
 }

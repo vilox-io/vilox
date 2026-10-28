@@ -70,7 +70,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	testRun, e := readTestRun(ctx, artifact)
+	testRun, e := p.readTestRun(ctx, artifact)
 	if e != nil {
 		return r, e
 	}
@@ -118,8 +118,8 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	providers.AddStep(&r, "native_connect", "native_transport")
 	return r, nil
 }
-func readTestRun(ctx context.Context, artifact string) (map[string]any, error) {
-	document, e := providers.Run(ctx, providers.Command{Tool: "plutil", Args: []string{"-convert", "json", "-o", "-", artifact}})
+func (p *Provider) readTestRun(ctx context.Context, artifact string) (map[string]any, error) {
+	document, e := providers.Run(ctx, providers.Command{Tool: p.plistTool, Args: []string{"-convert", "json", "-o", "-", artifact}})
 	if e != nil {
 		return nil, e
 	}
@@ -215,7 +215,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, e
 		}
 		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, endpoint.Hostname(), port, providers.AllowedApps(r))
-		testRun, e := readTestRun(ctx, snapshot)
+		testRun, e := p.readTestRun(ctx, snapshot)
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
@@ -236,7 +236,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.WriteFile(jsonFile, raw, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		if _, e = providers.Run(ctx, providers.Command{Tool: "plutil", Args: []string{"-convert", "xml1", "-o", xmlFile, jsonFile}}); e != nil {
+		if _, e = providers.Run(ctx, providers.Command{Tool: p.plistTool, Args: []string{"-convert", "xml1", "-o", xmlFile, jsonFile}}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		if e = os.Chmod(xmlFile, 0600); e != nil {

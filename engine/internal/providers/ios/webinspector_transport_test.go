@@ -3,6 +3,7 @@ package ios
 import (
 	"bytes"
 	"context"
+	"dev.vilox/engine/internal/providers"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -112,7 +113,7 @@ func TestInspectorHandshakeCancellationClosesBlockedSocket(t *testing.T) {
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	mux, raw, stop, err := openInspectorMux(ctx)
+	mux, raw, stop, err := providers.OpenIOSMux(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

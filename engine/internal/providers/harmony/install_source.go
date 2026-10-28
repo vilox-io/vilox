@@ -35,7 +35,7 @@ func sourceNonce(binding installSourceBinding) string {
 }
 func sourceJob(binding installSourceBinding) []byte {
 	deadline, _ := time.Parse(time.RFC3339Nano, binding.Plan.Deadline)
-	return []byte(fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%d\n%s\n", sourceNonce(binding), sourceBaseHash(binding.Plan), binding.Plan.ArtifactHash, binding.Plan.ArtifactSize, binding.Plan.Operation, binding.Plan.AppID, deadline.Unix(), sourceHash([]byte(installationScript))))
+	return []byte(fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%d\n%s\n", sourceNonce(binding), sourceBaseHash(binding.Plan), binding.Plan.ArtifactHash, binding.Plan.ArtifactSize, binding.Plan.Operation, binding.Plan.AppID, deadline.Unix(), binding.ScriptHash))
 }
 
 // HDC may return host exit zero after remote shell failure. Every installation
@@ -70,7 +70,10 @@ func (p *Provider) sourceCommand(ctx context.Context, b installSourceBinding, mo
 	return p.sourceCommandVia(ctx, b, mode, providers.Run, args...)
 }
 func (p *Provider) sourceCommandVia(ctx context.Context, b installSourceBinding, mode string, run installationMutator, args ...string) ([]byte, error) {
-	words := []string{"/bin/sh", b.Root + "/source.sh", mode, b.Root, sourceNonce(b), sourceHash([]byte(installationScript)), b.JobHash}
+	if !sourceHex(b.ScriptHash) {
+		return nil, errors.New("HARMONY_INSTALL_SOURCE_SCRIPT_UNCONFIRMED")
+	}
+	words := []string{"/bin/sh", b.Root + "/source.sh", mode, b.Root, sourceNonce(b), b.ScriptHash, b.JobHash}
 	words = append(words, args...)
 	for i := range words {
 		words[i] = word(words[i])
@@ -91,7 +94,7 @@ func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePl
 		return b, err
 	}
 	deadline, _ := time.Parse(time.RFC3339Nano, plan.Deadline)
-	if remaining := time.Until(deadline); remaining <= 0 || remaining > 600*time.Second {
+	if time.Until(deadline) <= 0 {
 		return b, errors.New("HARMONY_INSTALL_SOURCE_DEADLINE_INVALID")
 	}
 	if hash, err := providers.ArtifactHash(plan.Artifact); err != nil || hash != plan.ArtifactHash {
@@ -165,7 +168,7 @@ func validInstallationNotDispatchedReason(reason string) bool {
 func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte) (installSourceSnapshot, error) {
 	s := installSourceSnapshot{Binding: b, Outcome: "unknown", Decision: "unclaimed"}
 	job, ok := linesRecord(records["job"], 9)
-	if !ok || job[0] != "vilox-install-v1" || job[1] != sourceNonce(b) || job[2] != sourceBaseHash(b.Plan) || !sourceHex(job[3]) || !sourceDecimal(job[4], true) || job[5] != b.Plan.Operation || job[6] != b.Plan.AppID || job[8] != sourceHash([]byte(installationScript)) {
+	if !ok || job[0] != "vilox-install-v1" || job[1] != sourceNonce(b) || job[2] != sourceBaseHash(b.Plan) || !sourceHex(job[3]) || !sourceDecimal(job[4], true) || job[5] != b.Plan.Operation || job[6] != b.Plan.AppID || !sourceHex(job[8]) || b.ScriptHash != "" && b.ScriptHash != job[8] {
 		return s, sourceRecordMismatch("job")
 	}
 	deadline, err := time.Parse(time.RFC3339Nano, b.Plan.Deadline)
@@ -178,6 +181,7 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		return s, sourceRecordMismatch("job")
 	}
 	b.JobHash = actualJob
+	b.ScriptHash = job[8]
 	if records["prepared"] == nil {
 		if !sourceDirectoryIdentity(b.RootIdentity) {
 			return s, sourceRecordMismatch("root")
@@ -192,21 +196,21 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 	}
 	b.RootIdentity = prepared[3]
 	b.Stage = "prepared"
-	if records["ready"] == nil {
-		s.Binding = b
-		return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_NOT_READY"}
-	}
-	ready, ok := linesRecord(records["ready"], 8)
-	if !ok || ready[0] != "ready-v1" || ready[1] != sourceNonce(b) || ready[2] != b.JobHash || !sourceDecimal(ready[3], true) || ready[3] == "1" || !sourceDecimal(ready[4], true) || !sourceDecimal(ready[5], false) || ready[6] != b.RootIdentity || !sourceDirectoryIdentity(ready[7]) {
+	if records["ready"] != nil {
+		ready, ok := linesRecord(records["ready"], 8)
+		if !ok || ready[0] != "ready-v1" || ready[1] != sourceNonce(b) || ready[2] != b.JobHash || !sourceDecimal(ready[3], true) || ready[3] == "1" || !sourceDecimal(ready[4], true) || !sourceDecimal(ready[5], false) || ready[6] != b.RootIdentity || !sourceDirectoryIdentity(ready[7]) {
+			return s, sourceRecordMismatch("ready")
+		}
+		readyHash := sourceHash(records["ready"])
+		if b.ReadyHash != "" && b.ReadyHash != readyHash {
+			return s, sourceRecordMismatch("ready")
+		}
+		b.PID, b.Birth, b.UID, b.WorkerIdentity, b.ReadyHash, b.Stage = ready[3], ready[4], ready[5], ready[7], readyHash, "ready"
+		if err = validateInstallSourceBinding(b); err != nil {
+			return s, err
+		}
+	} else if b.ReadyHash != "" || b.PID != "" || b.WorkerIdentity != "" {
 		return s, sourceRecordMismatch("ready")
-	}
-	readyHash := sourceHash(records["ready"])
-	if b.ReadyHash != "" && b.ReadyHash != readyHash {
-		return s, sourceRecordMismatch("ready")
-	}
-	b.PID, b.Birth, b.UID, b.WorkerIdentity, b.ReadyHash, b.Stage = ready[3], ready[4], ready[5], ready[7], readyHash, "ready"
-	if err = validateInstallSourceBinding(b); err != nil {
-		return s, err
 	}
 	s.Binding = b
 	owner, decision := records["claim/owner"], records["claim/decision"]
@@ -221,7 +225,7 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 			token := b.ReadyHash
 			if o[2] == "retire" {
 				token = b.JobHash
-			} else if o[2] != "dispatch" {
+			} else if o[2] != "dispatch" || b.ReadyHash == "" {
 				return s, sourceRecordMismatch("claim")
 			}
 			if o[3] != token || !sourceLinesMatch(decision, "decision-v1", sourceNonce(b), o[2], token, sourceHash(owner), o[7]) || d[2] != o[2] {
@@ -295,7 +299,13 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		s.Phases = append(s.Phases, installSourcePhase{Kind: kind, IntentHash: sourceHash(intent), Stdout: stdout, Stderr: stderr, ExitCode: code, ReceiptHash: sourceHash(result), Outcome: outcome, OutputComplete: true})
 	}
 	if records["done"] == nil {
+		if b.Stage != "ready" && s.Decision != "retire" {
+			return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_NOT_READY"}
+		}
 		return s, nil
+	}
+	if b.Stage != "ready" {
+		return s, sourceRecordMismatch("done_without_worker")
 	}
 	done, ok := linesRecord(records["done"], 7)
 	if ok && done[3] == "unknown_claim" && s.Decision == "unclaimed" {
@@ -397,14 +407,31 @@ func (p *Provider) inspectInstallation(ctx context.Context, b installSourceBindi
 	}
 	// Read absence explicitly only under the original deterministic root. An
 	// existing root must have exact recorded identity and shell ownership.
-	if b.JobHash == "" || b.RootIdentity == "" || b.Stage == "planned" || b.Stage == "directory_created" {
+	if b.ScriptHash == "" || b.JobHash == "" || b.RootIdentity == "" || b.Stage == "planned" || b.Stage == "directory_created" || b.Stage == "material_uploaded" {
 		body := `set -eu
 root=` + word(b.Root) + `
 if [ ! -e "$root" ] && [ ! -L "$root" ]; then printf 'root-not-created\n'; exit 0; fi
 [ -d "$root" ] && [ ! -L "$root" ]
 uid=$(/bin/toybox id -u)
 [ "$(/bin/toybox stat -c '%u:%a' "$root")" = "$uid:700" ]
-printf 'directory %s\n' "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")"
+metadata=$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")
+printf 'directory %s\n' "$metadata"
+if [ ! -e "$root/prepared" ] && [ ! -L "$root/prepared" ] && [ -f "$root/claim/retired" ]; then
+  [ -d "$root/claim" ] && [ ! -L "$root/claim" ]
+  [ "$(/bin/toybox stat -c '%u:%a' "$root/claim")" = "$uid:700" ]
+  claim=$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/claim")
+  for name in claim/owner claim/decision ready worker done phase0.intent phase1.intent; do
+    if [ -e "$root/$name" ] || [ -L "$root/$name" ]; then exit 1; fi
+  done
+  [ ! -L "$root/claim/retired" ]
+  [ "$(/bin/toybox wc -c < "$root/claim/retired")" -le 4096 ]
+  printf 'retired %s\n' "$claim"
+  /bin/toybox cat "$root/claim/retired"
+  if [ -e "$root/prepared" ] || [ -L "$root/prepared" ]; then exit 1; fi
+  [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")" = "$metadata" ]
+  [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/claim")" = "$claim" ]
+  exit 0
+fi
 if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; exit 0; fi
 [ -f "$root/job" ] && [ ! -L "$root/job" ]
 [ "$(/bin/toybox wc -c < "$root/job")" -le 4096 ]
@@ -426,6 +453,9 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		}
 		b.RootIdentity = identity
 		s.Binding = b
+		if claim, retired, ok := strings.Cut(job, "\n"); ok && strings.HasPrefix(claim, "retired ") {
+			return partialInstallationSnapshot(b, strings.TrimPrefix(claim, "retired "), []byte(retired))
+		}
 		if job == "missing-job\n" {
 			return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_JOB_NOT_PUBLISHED"}
 		}
@@ -434,6 +464,13 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 			return s, sourceRecordMismatch("job")
 		}
 		b.JobHash = hash
+		fields, valid := linesRecord([]byte(job), 9)
+		if !valid || !sourceHex(fields[8]) || b.ScriptHash != "" && b.ScriptHash != fields[8] {
+			return s, sourceRecordMismatch("job")
+		}
+		// Recovery follows this source's immutable job, even when the Engine's
+		// embedded launcher has since changed. It never substitutes a new script.
+		b.ScriptHash = fields[8]
 		s.Binding = b
 	}
 	raw, err := p.sourceCommand(ctx, b, "inspect")
@@ -450,6 +487,9 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	}
 	if s.DoneHash == "" && s.Decision != "retire" {
 		return s, nil
+	}
+	if s.Binding.Stage != "ready" {
+		return p.inspectRetiredBeforeReady(ctx, s, records)
 	}
 	// A closed retirement gate admits no package command. Its original worker
 	// may have exited before writing done; actual process closure can finish
@@ -551,8 +591,10 @@ func (p *Provider) retireInstallation(ctx context.Context, b installSourceBindin
 		if identityErr := p.verifyDeviceIdentity(ctx, b.Plan.Device); identityErr != nil {
 			return s, identityErr
 		}
-		sealErr := p.sealPartialInstallation(ctx, s.Binding, run)
-		return s, errors.Join(err, sealErr)
+		if sealErr := p.sealPartialInstallation(ctx, s.Binding, run); sealErr != nil {
+			return s, errors.Join(err, sealErr)
+		}
+		return p.inspectInstallation(ctx, s.Binding)
 	}
 	b = s.Binding
 	if s.Decision == "unclaimed" {

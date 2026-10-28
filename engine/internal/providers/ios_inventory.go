@@ -62,17 +62,28 @@ func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
 		devices []contracts.Device
 		err     error
 	}
+	type usbResult struct {
+		devices map[string]bool
+		err     error
+	}
 	coreChannel := make(chan coreResult, 1)
 	simChannel := make(chan simResult, 1)
+	usbChannel := make(chan usbResult, 1)
 	go func() { devices, err := coreIOSInventory(ctx, tool); coreChannel <- coreResult{devices, err} }()
 	go func() { devices, err := DiscoverIOSSimulators(ctx, tool); simChannel <- simResult{devices, err} }()
-	core, sim := <-coreChannel, <-simChannel
+	go func() { devices, err := iosUSBPresence(ctx); usbChannel <- usbResult{devices, err} }()
+	core, sim, usb := <-coreChannel, <-simChannel, <-usbChannel
 	result := Discovery{Devices: []contracts.Device{}, CompletedKinds: []string{}, Failures: []DiscoveryFailure{}}
 	if core.err != nil {
 		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Code: "IOS_PLATFORM_INVENTORY_UNCONFIRMED"})
 	} else {
-		result.CompletedKinds = append(result.CompletedKinds, "physical")
-		result.Devices = append(result.Devices, physicalIOSDevices(core.devices)...)
+		result.Devices = append(result.Devices, physicalIOSDevices(core.devices, usb.devices)...)
+		if usb.err == nil {
+			result.CompletedKinds = append(result.CompletedKinds, "physical")
+		}
+	}
+	if usb.err != nil {
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Code: "IOS_USB_INVENTORY_UNCONFIRMED"})
 	}
 	if sim.err != nil {
 		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "simulator", Code: "IOS_SIMULATOR_INVENTORY_UNCONFIRMED"})
@@ -85,6 +96,31 @@ func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
 				}
 			}
 			result.Devices = append(result.Devices, device)
+		}
+	}
+	return result, nil
+}
+
+// CoreDevice keeps paired devices after unplugging and may leave a genuinely
+// attached phone's execution tunnel disconnected. USB presence is an independent
+// fact; discovery does not wake every paired device just to make it enumerable.
+func iosUSBPresence(ctx context.Context) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	mux, raw, stop, err := OpenIOSMux(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+	defer raw.Close()
+	devices, err := ReadIOSMuxDevices(mux)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]bool{}
+	for _, device := range devices {
+		if device.Properties.ConnectionType == "USB" {
+			result[device.Properties.SerialNumber] = true
 		}
 	}
 	return result, nil
@@ -231,11 +267,11 @@ func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 	return response.Result.Devices, nil
 }
 
-func physicalIOSDevices(devices []coreDevice) []contracts.Device {
+func physicalIOSDevices(devices []coreDevice, usb map[string]bool) []contracts.Device {
 	result := []contracts.Device{}
 	for _, device := range devices {
 		value := device.Properties
-		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" || value.Connection.State != "connected" {
+		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" || value.Connection.State != "connected" && !usb[value.Hardware.UDID] {
 			continue
 		}
 		id := value.Hardware.UDID
@@ -253,11 +289,16 @@ func physicalIOSDevices(devices []coreDevice) []contracts.Device {
 		case "wireless":
 			kind = "wifi"
 		}
+		basis := "current CoreDevice physical connection observed; execution requires native preparation"
+		if usb[id] {
+			kind = "usb"
+			basis = "current USB carrier observed; CoreDevice execution connection and native preparation are separate"
+		}
 		carrierState := "available"
 		if state == "needs_setup" {
 			carrierState = "needs_setup"
 		}
-		result = append(result, contracts.Device{Platform: "ios", Kind: "physical", Architectures: coreArchitectures(device), PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: "current CoreDevice physical connection observed; execution requires native preparation"}}, Capabilities: map[string]contracts.Capability{}})
+		result = append(result, contracts.Device{Platform: "ios", Kind: "physical", Architectures: coreArchitectures(device), PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: basis}}, Capabilities: map[string]contracts.Capability{}})
 	}
 	return result
 }

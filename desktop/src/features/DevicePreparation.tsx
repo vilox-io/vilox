@@ -77,13 +77,13 @@ export function DevicePreparation({
       </ol>
       {preparation.state !== "resources_closed" && (
         <button
-          disabled={!online || !!device.holdId}
+          disabled={!online || !!device.holdId || !!device.activeInputId}
           onClick={() => void perform(
             () => call("device.closePreparationResources", workspace, { preparationId: preparation.preparationId }),
-            "本次接入资源已关闭，设备保留隔离；可重新准备连接。",
+            "执行连接已关闭，历史操作记录已保留。",
           )}
         >
-          结束接入并清理连接
+          断开执行连接
         </button>
       )}
       {preparation.state !== "completed" && preparation.state !== "resources_closed" && (

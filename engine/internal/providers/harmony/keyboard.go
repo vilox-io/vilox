@@ -151,40 +151,11 @@ func keyboardStateFromWindowDump(output []byte) (bool, error) {
 	return visible, nil
 }
 
-// Keyboard metadata belongs to the live hardware and native connection. A
-// exact hardware and current execution session are checked without reading
-// historical per-action results or requiring a kernel boot nonce.
-func (p *Provider) verifyKeyboardIdentity(ctx context.Context, d contracts.Device) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
-	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
-		return errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
-	}
-	identityStage := executiontrace.Stage(ctx, "harmony.keyboard.hardware")
-	observed, err := p.hardwareIdentity(ctx, d)
-	identityStage()
-	if err != nil {
-		return err
-	}
-	if observed != expected {
-		return errKeyboardSourceChanged
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	controlStage := executiontrace.Stage(ctx, "harmony.keyboard.connection")
-	err = p.PlatformProvider.ProbeControl(ctx, d)
-	controlStage()
-	if err != nil {
-		if errors.Is(err, providers.ErrNativeControlIdentityChanged) {
-			return errors.Join(errKeyboardSourceChanged, err)
-		}
-		return errors.New("HARMONY_KEYBOARD_NATIVE_IDENTITY_UNCONFIRMED")
-	}
-	return nil
-}
+// One remote shell keeps the hardware and WM reads on the same selected HDC
+// stream. The separator frames the two official command outputs; it is not
+// evidence that either command succeeded.
+const keyboardInventorySeparator = "\nVILOX_WINDOW_INVENTORY\n"
+const keyboardInventoryCommand = "bm get --udid && printf '\\nVILOX_WINDOW_INVENTORY\\n' && hidumper -s WindowManagerService -a -a"
 
 type keyboardInventory struct {
 	visible bool
@@ -197,17 +168,54 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	windowStage := executiontrace.Stage(ctx, "harmony.keyboard.windows")
-	out, err := p.shell(ctx, d, []string{"hidumper", "-s", "WindowManagerService", "-a", "-a"})
-	windowStage()
+	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
+	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
+		return nil, errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
+	}
+	stage := executiontrace.Stage(ctx, "harmony.keyboard.inventory")
+	out, commandErr := p.shell(ctx, d, []string{"sh", "-c", keyboardInventoryCommand})
+	stage()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if commandErr != nil {
+		var failure *providers.CommandError
+		if errors.As(commandErr, &failure) && failure.OutputComplete {
+			out = failure.Stdout
+		}
+	}
+	identity, windows, framed := strings.Cut(strings.ReplaceAll(string(out), "\r\n", "\n"), keyboardInventorySeparator)
+	matches := hardwareUDID.FindAllStringSubmatch(identity, -1)
+	if len(matches) != 1 {
+		return nil, errors.New("HARMONY_UDID_UNCONFIRMED")
+	}
+	// A failed WM command must not hide a positively observed hardware change.
+	if strings.ToUpper(matches[0][1]) != expected {
+		return nil, errKeyboardSourceChanged
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	controlStage := executiontrace.Stage(ctx, "harmony.keyboard.connection")
+	err := p.PlatformProvider.ProbeControl(ctx, d)
+	controlStage()
 	if err != nil {
+		if errors.Is(err, providers.ErrNativeControlIdentityChanged) {
+			return nil, errors.Join(errKeyboardSourceChanged, err)
+		}
+		return nil, errors.New("HARMONY_KEYBOARD_NATIVE_IDENTITY_UNCONFIRMED")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if commandErr != nil || !framed || strings.Contains(windows, keyboardInventorySeparator) {
 		return nil, errors.New("HARMONY_KEYBOARD_WINDOW_INVENTORY_UNAVAILABLE")
 	}
-	visible, err := keyboardStateFromWindowDump(out)
+	visible, err := keyboardStateFromWindowDump([]byte(windows))
 	if err != nil {
 		return nil, err
 	}
-	lines := strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n")
+	lines := strings.Split(windows, "\n")
 	for index, line := range lines {
 		lines[index] = strings.TrimSpace(line)
 	}
@@ -218,24 +226,8 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 // existing supported WM scope; equality does not establish cross-display or
 // atomic screenshot ownership. Missing metadata stays unknown, but positively
 // observed source changes invalidate the capture rather than becoming unknown.
-func (p *Provider) keyboardCaptureStart(ctx context.Context, d contracts.Device) (*keyboardInventory, error) {
-	if err := p.verifyKeyboardIdentity(ctx, d); err != nil {
-		return nil, err
-	}
-	return p.readKeyboardInventory(ctx, d)
-}
-
 func (p *Provider) keyboardCaptureEnd(ctx context.Context, d contracts.Device, before *keyboardInventory, beforeErr error) (*bool, error) {
-	after, afterErr := func() (*keyboardInventory, error) {
-		inventory, readErr := p.readKeyboardInventory(ctx, d)
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := p.verifyKeyboardIdentity(ctx, d); err != nil {
-			return nil, err
-		}
-		return inventory, readErr
-	}()
+	after, afterErr := p.readKeyboardInventory(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -261,7 +253,7 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	}
 	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
 	defer cancel()
-	before, beforeErr := p.keyboardCaptureStart(ctx, d)
+	before, beforeErr := p.readKeyboardInventory(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return providers.RawObservation{}, err
 	}
@@ -300,7 +292,7 @@ func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, opt
 	}
 	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
 	defer cancel()
-	before, beforeErr := p.keyboardCaptureStart(ctx, d)
+	before, beforeErr := p.readKeyboardInventory(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return contracts.NativeCandidate{}, err
 	}

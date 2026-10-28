@@ -694,7 +694,8 @@ func TestAppInstallationUsesRecorderAndCheckpointsOriginalBeforeCleanup(t *testi
 			artifact := preparationHAP(t, "entry", "entry", 23)
 			d := ownedPreparation().BaseDevice
 			d.DeviceID = "device-app"
-			owner := providers.AppInstallationOwner{SourceID: "app_source_original", OperationID: "management-owner", RequestHash: strings.Repeat("a", 64), Deadline: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}
+			// Exercise the management API's actual installation lifetime.
+			owner := providers.AppInstallationOwner{SourceID: "app_source_original", OperationID: "management-owner", RequestHash: strings.Repeat("a", 64), Deadline: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano)}
 			hash, size, err := frozenInstallationArtifact(artifact)
 			if err != nil {
 				t.Fatal(err)

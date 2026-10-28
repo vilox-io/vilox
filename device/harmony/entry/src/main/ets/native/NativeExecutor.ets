@@ -8,7 +8,7 @@ import image from '@ohos.multimedia.image';
 import { Capability, NativeCandidate, NativeCaptureEvidence, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
-import { awaitAbilityForeground } from './AbilityForeground';
+import { awaitAbilityForeground, awaitAbilityBackground } from './AbilityFocus';
 import { VisualGuardValue, visualGuardBounds } from './VisualGuard';
 import { LayoutCapture, LayoutIdentity, parseNativeLayout, sameLayoutIdentity } from './NativeLayout';
 import { CaptureStage, NativeAPIFailure, NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
@@ -465,7 +465,7 @@ export class NativeExecutor {
     if (params.replace) {
       // UiTest Component.clearText/inputText delete once per old UTF-8 byte.
       // Use a constant number of official key actions, with verified focus and
-      // an actual empty-value read before any insertion. Unsupported selection
+      // an actual empty-value read at insertion admission. Unsupported selection
       // fails this input; it never falls back to a destructive deletion loop.
       failure = await this.textInputStep(command, task, frame, progress, TextInputStep.SelectAll, true, false, undefined,
         () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A));
@@ -473,13 +473,11 @@ export class NativeExecutor {
       failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Delete, true, false, undefined,
         () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
       if (failure) { return failure; }
-      failure = await this.textInputReadback(command, task, frame, progress, TextInputStep.VerifyEmpty, '');
-      if (failure) { return failure; }
     }
     if (text.length > 0 || !params.replace) {
       failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert, true, true, params.replace ? '' : undefined,
         (state: TextInputState) => {
-          // Replace already proved an empty editor. Asking UiTest to append
+          // This admission just proved an empty editor. Asking UiTest to append
           // would move to its end and add another SDK focus delay; only an
           // actual append needs that cursor movement.
           return this.driver.inputText({ x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
@@ -491,7 +489,10 @@ export class NativeExecutor {
     // a system password mask. A completed input therefore proves native API
     // completion and the unchanged target, not plaintext equality. Actual
     // values and business effects belong to the author's explicit assertions.
-    failure = await this.textInputReadback(command, task, frame, progress, TextInputStep.VerifyFinal, undefined);
+    // Insertion admission already reads the empty value after deletion. A
+    // clear-only operation consumes no insertion, so its final read proves it.
+    failure = await this.textInputReadback(command, task, frame, progress, TextInputStep.VerifyFinal,
+      params.replace && text.length === 0 ? '' : undefined);
     if (failure) { return failure; }
     return this.completion('completed', 'text_input_completed_target_verified');
   }
@@ -517,6 +518,10 @@ export class NativeExecutor {
       throw new Error('aa_start_completion_unconfirmed');
     }
     const completion = abilityCommandCompletion(result, 'launch');
+    if (completion !== 'completed') {
+      console.error('VILOX_ABILITY_COMMAND_FAILURE ' + JSON.stringify({ requestId: command.requestId,
+        operation: 'launch', exitCode: result?.exitCode, stdResult: result?.stdResult }));
+    }
     if (completion === 'unconfirmed') { task.inFlight = true; throw new Error('aa_start_completion_unconfirmed'); }
     // Only a confirmed tool completion permits errors from subsequent pure
     // reads to report an SDK failure. Unconfirmed shell completion requires
@@ -540,6 +545,10 @@ export class NativeExecutor {
         result = await delegator.executeShellCommand('aa force-stop ' + p.app, 10);
       });
       const completion = abilityCommandCompletion(result, 'terminate');
+      if (completion !== 'completed') {
+        console.error('VILOX_ABILITY_COMMAND_FAILURE ' + JSON.stringify({ requestId: command.requestId,
+          operation: 'terminate', exitCode: result?.exitCode, stdResult: result?.stdResult }));
+      }
       if (completion === 'unconfirmed') { task.inFlight = true; throw new Error('aa_force_stop_completion_unconfirmed'); }
       return this.completion( completion === 'completed' ? 'completed' : 'failed', 'aa_force_stop_completed');
     }
@@ -609,14 +618,12 @@ export class NativeExecutor {
           if (p.durationMs !== undefined && (!Number.isInteger(p.durationMs) || p.durationMs < 0 || p.durationMs > 10000 || p.launchType !== 'singleton' || !p.abilityName || !/^[A-Za-z0-9_.$]+$/.test(p.abilityName))) { return this.completion( 'rejected', 'declared singleton foreground ability and bounded duration required'); }
           const shell = p.durationMs === undefined ? '' : abilityLaunchCommand(p.app, p.abilityName!, p.arguments);
           await this.dispatchCurrent(command, task, frame, () => this.driver.pressHome());
-                let background = '';
-          try {
-            if (!(await this.driver.waitForIdle(100, 3000))) { throw new Error('background idle unconfirmed'); }
-            const home = await this.driver.findWindow({ focused: true });
-            if (!home) { throw new Error('background native window unavailable'); }
-            background = await home.getBundleName();
-            if (background === p.app) { throw new Error('App did not enter background'); }
-          } catch (error) { return this.completion( 'failed', 'home_completed_background_unconfirmed'); }
+          const focus = await awaitAbilityBackground(this.driver, p.app, () => this.session.check(task));
+          if (focus.status !== 'confirmed') {
+            console.error('VILOX_BACKGROUND_FAILURE ' + JSON.stringify({ requestId: command.requestId, status: focus.status }));
+            return this.completion('failed', 'home_completed_background_' + focus.status);
+          }
+          const background = focus.bundleName!;
           if (p.durationMs !== undefined) {
             const now = (): number => systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
             const deadline = now() + p.durationMs;

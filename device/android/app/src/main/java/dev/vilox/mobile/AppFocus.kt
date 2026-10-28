@@ -55,6 +55,9 @@ internal class AppFocus(private val ui: UiAutomation, private val userId: Int, p
             }
         }
         check()
+        // UiAutomation logs a dead shell Binder and returns an EOF pipe. An
+        // empty dump is a failed read, not WindowManager reporting no focus.
+        check(bytes.size() != 0) { "WINDOW_FOCUS_READ_EMPTY" }
         return WindowFocus.app(bytes.toString(Charsets.UTF_8.name()), userId, displayId, sdk >= 29)
     }
 }

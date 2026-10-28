@@ -77,3 +77,17 @@ test('shell completion classification requires the actual process wait status an
  assert.equal(source.abilityCommandCompletion({exitCode:256,stdResult:'error: failed to start ability.\n'},'launch'),'failed');
  for(const result of [undefined,{exitCode:-1,stdResult:''},{exitCode:9,stdResult:''},{exitCode:0,stdResult:'not start ability successfully.'}])assert.equal(source.abilityCommandCompletion(result,'launch'),'unconfirmed');
 });
+
+test('failed ability commands retain their own raw diagnostic without replaying or changing settlement',async t=>{
+ const logs=[];t.mock.method(console,'error',line=>logs.push(line));
+ for(const operation of ['launch','terminate']){
+  const h=harness(),raw={exitCode:256,stdResult:'error: failed to start ability.\nerror: 10104001\n'};
+  let calls=0;h.fixture.delegator.executeShellCommand=async()=>{calls++;return raw;};
+  const command=h.command(operation,operation==='launch'?{abilityName:'EntryAbility'}:{});
+  const reply=await h.runtime.execute(command);
+  assert.equal(reply.status,'failed');assert.equal(calls,1);assert.equal(h.status().state,'idle');
+  const diagnostic=JSON.parse(logs.at(-1).replace('VILOX_ABILITY_COMMAND_FAILURE ',''));
+  assert.deepEqual(diagnostic,{requestId:command.requestId,operation,...raw});
+ }
+ assert.equal(logs.length,2);
+});

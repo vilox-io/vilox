@@ -27,6 +27,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.reconcile` | `vilox device app reconcile` | `vilox_device_app_reconcile` | device | optional | `device.manage` |
 | `device.app.recovery.execute` | `vilox device app recovery execute` | — | — | optional | `device.manage` |
 | `device.app.recovery.plan` | `vilox device app recovery plan` | `vilox_device_app_recovery_plan` | view | optional | `view` |
+| `device.app.releaseUnknown` | `vilox device app release-unknown` | — | — | optional | `device.manage` |
 | `device.app.terminate` | `vilox device app terminate` | `vilox_device_app_terminate` | device | optional | `device.manage` |
 | `device.app.uninstall` | `vilox device app uninstall` | `vilox_device_app_uninstall` | device | optional | `device.manage` |
 | `device.candidates` | `vilox device candidates` | `vilox_device_candidates` | view | optional | `view` |

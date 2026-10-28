@@ -15,6 +15,47 @@ import (
 	"modernc.org/sqlite"
 )
 
+func TestWorkerRecoveryQueryRetainsExactScopeRevisionAndUnprovenClosures(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	want := map[string]string{}
+	for _, row := range []struct{ id, scope, status, proof, kind string }{
+		{"attempt-worker", "w", "pending", "", "worker_process"},
+		{"author-worker", "", "unresolved", "", "worker_process"},
+		{"closed-without-proof", "other", "closed", "", "worker_process"},
+		{"superseded-without-proof", "w", "superseded", "", "worker_process"},
+		{"closed", "w", "closed", "actual-exit", "worker_process"},
+		{"superseded", "w", "superseded", "actual-exit", "worker_process"},
+		{"remote", "w", "pending", "", "backend_effect"},
+	} {
+		closure := contracts.ResourceClosure{ResourceID: row.id, OwnerID: row.id, Kind: row.kind, Status: row.status, ProofRef: row.proof}
+		if err := s.Put(ctx, "closure", row.id, row.scope, closure); err != nil {
+			t.Fatal(err)
+		}
+		if row.kind == "worker_process" && row.proof == "" {
+			want[row.id] = row.scope
+		}
+	}
+	sources, err := s.WorkerSourcesForRecovery(ctx)
+	if err != nil || len(sources) != len(want) {
+		t.Fatal("worker recovery omitted an unproven source or included sealed/remote history", sources, err)
+	}
+	for _, source := range sources {
+		expected, ok := want[source.Closure.ResourceID]
+		if !ok || source.Workspace != expected || source.Revision != 1 {
+			t.Fatal("worker recovery changed original scope or revision", source)
+		}
+		var closure contracts.ResourceClosure
+		if revision, err := s.GetInWorkspace(ctx, "closure", source.Closure.ResourceID, expected, &closure); err != nil || revision != source.Revision || !reflect.DeepEqual(closure, source.Closure) {
+			t.Fatal("worker recovery projected a different resource", source, err)
+		}
+	}
+}
+
 func TestRecoveryQueriesRetainSealedOwnersAndMissingReports(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(t.TempDir())

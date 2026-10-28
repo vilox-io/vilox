@@ -1,0 +1,60 @@
+{
+  "repository": "appium/WebDriverAgent",
+  "remoteHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+  "checkedAt": "2026-10-28T01:46:13.224462+00:00",
+  "originalCheckoutUnchanged": "478b4ef00be2b9dcc12805418fa6e9911c9db51b",
+  "readScope": [
+    "snapshotForElement:attributes:inDepth:error:",
+    "fb_takeSnapshot:",
+    "fb_cachedSnapshot",
+    "fb_uniqueSnapshotWithError:",
+    "isWDVisible / isWDHittable",
+    "fb_isVisible"
+  ],
+  "files": [
+    {
+      "path": "WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/FBXCAXClientProxy.m",
+      "sha256": "cdf8234f10c216679e2a0fcc8b4c57a71610676e3a79db99000413f2fad1c2cb"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/XCUIElement+FBUtilities.m",
+      "sha256": "15c5a6593d656b8e16d34d853b21e5447fea551686fb3d34a7f98f8dc9f48f36"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElementQuery+FBHelpers.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/XCUIElementQuery+FBHelpers.m",
+      "sha256": "64cc4a9127ec47aba48af541ea655c224b959a269c52b2807ccc7616b13b5cc5"
+    },
+    {
+      "path": "WebDriverAgentLib/Routing/FBXCElementSnapshotWrapper.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/FBXCElementSnapshotWrapper.m",
+      "sha256": "874931388b2d3164fa3d6438ce809a857eda2708d24001e3828bfd6e6524e306"
+    },
+    {
+      "path": "WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/FBXCodeCompatibility.m",
+      "sha256": "14b649a7445484ee67222e7db704aa00610454d9ec57373474bfa2dea6c6c622"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/XCUIElement+FBWebDriverAttributes.m",
+      "sha256": "be194328adf25f69d9f785b789f443b43b371eaba3f577628cbf7bc86ae79036"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+      "evidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/upstream/XCUIElement+FBIsVisible.m",
+      "sha256": "48534e25486feef066b01b76a9ee71e731146cbdfc13e93cda27a2756b7df7bb"
+    }
+  ],
+  "upstreamRuntimeExecuted": false,
+  "runtimeCostEvidence": ".checks/execution-reliability-20261027/r6-sdk-cost-audit/ios-correlated-phases.json",
+  "runId": "run_64ad19436510fed246217b5be0125abf",
+  "sourceTreeSha256": "1749816ccd09934f183e116210cbcf364a3923c0c3bcac2ec6c8fbdd32c8ee3f",
+  "comparisonLimits": [
+    "Upstream runtime/performance not executed",
+    "Original mixed Run remains undetermined for vivo interruption; iOS device slices separately passed",
+    "Same trace ID can have several captures; nested stages are not summed as exclusive costs"
+  ]
+}

@@ -12,10 +12,11 @@ import (
 
 var ErrMockState = errors.New("NETWORK_MOCK_STATE_UNCONFIRMED")
 
-func (s *Store) recordMockStateError(err error) {
+func (s *Store) mockStateResult(ctx context.Context, err error) error {
 	if !errors.Is(err, ErrMockState) && !errors.Is(err, ErrNotFound) {
-		s.recordWriteError(err)
+		return s.writeResult(ctx, err)
 	}
+	return err
 }
 
 func mockGenerationID(ref, generation string) string { return ref + "/" + generation }
@@ -58,7 +59,7 @@ func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, workspace, even
 // Initialization is part of binding admission, never a missing-row fallback
 // during allocation or restart. A shared identity has one immutable program.
 func (s *Store) EnsureMockState(ctx context.Context, desired contracts.NetworkMockState) (state contracts.NetworkMockState, result error) {
-	defer func() { s.recordMockStateError(result) }()
+	defer func() { result = s.mockStateResult(ctx, result) }()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return state, err
@@ -107,7 +108,7 @@ func (s *Store) MockState(ctx context.Context, workspace, ref, generation string
 }
 
 func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected string) (view contracts.NetworkMockStateView, result error) {
-	defer func() { s.recordMockStateError(result) }()
+	defer func() { result = s.mockStateResult(ctx, result) }()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return view, err

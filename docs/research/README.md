@@ -4,6 +4,9 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| Xcode 27／Device Hub 键盘对照、Harmony 安装期限冲突与真实回归边界 | [原模拟器复核](updates/2026-10-28-simulator-keyboard-and-install-lifetime.md) |
+| Engine 启动后遗留 Worker 的原进程组核验与正式收尾 | [启动恢复复核](updates/2026-10-28-worker-startup-recovery.md) |
+| iOS 遮挡复核、单目标投影／全树预取否定结果与原生采集阶段成本 | [本次同模拟器实验](updates/2026-10-28-ios-actionability-followup.md) · [固定来源及选读范围](updates/2026-10-28-ios-actionability-followup.sources.json) |
 | 当前执行链计时、三端同模拟器 A/B、最新源码深读与尚未完成项 | [方案对照](updates/2026-10-25-execution-pipeline-comparison.md) · [固定来源](updates/2026-10-25-execution-pipeline-comparison.sources.json) |
 | 再次复核等待/输入完整调用链与跨App通用性；明确待整改的生命周期缺口 | [深度复核](updates/2026-10-25-device-waiting-review.md) · [固定来源与选读范围](updates/2026-10-25-device-waiting-review.sources.json) |
 | 设备底座性能：三端实测、iOS采集拆分、7仓最新源码选读与整体优化（待实施） | [整体优化方案](../DEVICE-EXECUTION-PERFORMANCE.md) · [专项研究](updates/2026-10-25-device-execution-performance.md) · [固定来源](updates/2026-10-25-device-execution-performance.sources.json) |

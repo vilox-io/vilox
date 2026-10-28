@@ -17,6 +17,8 @@ type AppManager interface {
 	// Parse identity only. ExecuteApp validates the frozen package's complete
 	// platform/install prerequisites once, before invoking a mutating tool.
 	AppArtifactIdentity(context.Context, contracts.Device, string) (string, error)
+	// ExecuteApp receives the admitted source's immutable absolute deadline.
+	// Platform transfers must not renew it or impose an earlier receipt cutoff.
 	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
 }
 
@@ -104,7 +106,17 @@ type AppInstallationCheckpoint struct {
 // Terminal evidence ends the platform producer. Local artifact cleanup is a
 // separate fact; a retired-before-effect source need not invent an old done.
 func (c AppInstallationCheckpoint) HasTerminalEvidence() bool {
-	if !c.ProducerClosed || c.Proof == "" || len(c.Evidence["job"]) == 0 || len(c.Evidence["ready"]) == 0 {
+	if !c.ProducerClosed || c.Proof == "" {
+		return false
+	}
+	if c.Outcome == "retired_before_effect" && len(c.Evidence["claim/retired"]) > 0 && len(c.Evidence["producer.closed"]) > 0 {
+		return true
+	}
+	if c.Outcome == "retired_before_effect" && len(c.Evidence["job"]) > 0 && len(c.Evidence["prepared"]) > 0 &&
+		len(c.Evidence["claim/owner"]) > 0 && len(c.Evidence["claim/decision"]) > 0 && len(c.Evidence["producer.closed"]) > 0 {
+		return true
+	}
+	if len(c.Evidence["job"]) == 0 || len(c.Evidence["ready"]) == 0 {
 		return false
 	}
 	switch c.Outcome {

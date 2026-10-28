@@ -156,6 +156,10 @@ func appOperationExit(method string, result []byte) int {
 	if json.NewDecoder(bytes.NewReader(result)).Decode(&op) != nil || op.OperationID == "" {
 		return 70
 	}
+	// This command reports release of ownership, not the original App effect.
+	if method == "device.app.releaseUnknown" && op.State == "unknown" && op.Resolution == "manually_released" && op.ReceiptID != "" {
+		return 0
+	}
 	if appOperationSucceeded(op) {
 		return 0
 	}

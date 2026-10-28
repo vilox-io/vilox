@@ -136,7 +136,6 @@ export class NativeUiTest implements UiTestBackend {
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.call<Object>('Driver.triggerCombineKeys', await this.driverRef(), [first, second]); }
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.swipe', await this.driverRef(), [x1, y1, x2, y2, speed]); }
   async drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.drag', await this.driverRef(), [x1, y1, x2, y2, speed]); }
-  async waitForIdle(idle: number, timeout: number): Promise<boolean> { return this.call<boolean>('Driver.waitForIdle', await this.driverRef(), [idle, timeout]); }
   async createPointers(points: Array<Array<Point>>): Promise<NativePointers> {
     const ref = this.handle(await this.call<string>('PointerMatrix.create', '', [points.length, points[0].length]), 'PointerMatrix');
     for (let finger = 0; finger < points.length; finger++) {

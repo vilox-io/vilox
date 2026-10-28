@@ -24,7 +24,7 @@ func actionRequestValue(request contracts.NativeActionRequest) (map[string]any, 
 	}
 	return value, nil
 }
-func actionTargets(observation contracts.Observation, queries []any, policy nativeReadiness) ([]contracts.UINode, string, bool, error) {
+func (s *nativeScope) actionTargets(observation contracts.Observation, queries []any, policy nativeReadiness, request contracts.NativeActionRequest) ([]contracts.UINode, string, bool, error) {
 	layout, err := uiselect.Layout(observation)
 	if err != nil {
 		return nil, "", false, err
@@ -54,6 +54,20 @@ func actionTargets(observation contracts.Observation, queries []any, policy nati
 		_, visible := layout.Clip(node)
 		if !visible || !node.Enabled {
 			ready = false
+		}
+		// XCTest clickability records a native hit point. Android's similarly
+		// named field is a click-listener property and cannot gate input. The
+		// cheap iOS probe omits hit points; only a retained input frame must
+		// supply one. A satisfied checked state needs no physical interaction.
+		needsHitPoint := request.Action == "tap" || request.Action == "type" || request.Action == "pinch" ||
+			request.Action == "setChecked" && node.Checked != nil && *node.Checked != *request.Checked
+		if s.device.Platform == "ios" && needsHitPoint && observation.ObsID != "" {
+			if containsString(node.UnavailableFields, "clickable") {
+				return nil, "", false, errors.New("CLICKABLE_STATE_UNAVAILABLE")
+			}
+			if !node.Clickable {
+				ready = false
+			}
 		}
 		nodes = append(nodes, node)
 		states = append(states, policy.signatureNode(node))
@@ -107,7 +121,7 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 		observation, err := operation.scope.waitCapture(bounded, true, policy, func(obs contracts.Observation) (string, bool, error) {
 			var signature string
 			var ready bool
-			targets, signature, ready, err = actionTargets(obs, queries, policy)
+			targets, signature, ready, err = operation.scope.actionTargets(obs, queries, policy, request)
 			return signature, ready, err
 		})
 		if err != nil {

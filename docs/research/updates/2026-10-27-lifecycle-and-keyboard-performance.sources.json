@@ -1,0 +1,61 @@
+{
+  "repo": "appium/WebDriverAgent",
+  "sha": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+  "fetchedAt": "2026-10-27T12:05:10.172237+00:00",
+  "files": [
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIApplicationProcess+FBQuiescence.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIApplicationProcess+FBQuiescence.m",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplicationProcess+FBQuiescence.m"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIApplication+FBHelpers.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIApplication+FBHelpers.m",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplication+FBHelpers.m"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIApplication+FBQuiescence.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIApplication+FBQuiescence.m",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplication+FBQuiescence.m"
+    },
+    {
+      "path": "WebDriverAgentLib/Routing/FBSession.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Routing/FBSession.m",
+      "local": ".checks/lifecycle-perf-20261027/upstream/FBSession.m"
+    },
+    {
+      "path": "WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "local": ".checks/lifecycle-perf-20261027/upstream/FBConfiguration.m"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCUIApplication.h",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCUIApplication.h",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplication.h"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCUIApplicationImpl.h",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCUIApplicationImpl.h",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplicationImpl.h"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCUIApplicationProcess.h",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCUIApplicationProcess.h",
+      "local": ".checks/lifecycle-perf-20261027/upstream/XCUIApplicationProcess.h"
+    }
+  ],
+  "scope": "Read selected application lifecycle, quiescence and declaration paths; this is not a full repository audit.",
+  "apple": [
+    "https://developer.apple.com/documentation/xcuiautomation/xcuiapplication/launch()",
+    "https://developer.apple.com/documentation/xcuiautomation/xcuiapplication/state-swift.property"
+  ],
+  "installationReview": {
+    "repo": "flutter/flutter",
+    "sha": "7ebd8154adffd9a6f238dd19354849e7b20d67cb",
+    "path": "packages/flutter_tools/lib/src/ios/core_devices.dart",
+    "url": "https://github.com/flutter/flutter/blob/7ebd8154adffd9a6f238dd19354849e7b20d67cb/packages/flutter_tools/lib/src/ios/core_devices.dart",
+    "scope": "installApp and IOSCoreDeviceInstallResult only; not a complete Flutter audit",
+    "localToolHelp": "devicectl 642.16 help device install app",
+    "localNativeReceipt": "Actual official-tool install completion from a separately authorized operation; not used to rewrite the older unknown operation"
+  }
+}

@@ -32,6 +32,53 @@ func TestRetiredProducerClosureDoesNotFabricateOriginalCompletion(t *testing.T) 
 	}
 }
 
+func TestRetiredPartialInstallationNeedsGateEvidenceWithoutInventingWorkerRecords(t *testing.T) {
+	cp := providers.AppInstallationCheckpoint{Outcome: "retired_before_effect", Proof: "exact-partial-retirement-gate", ProducerClosed: true, MaterialClosed: true,
+		Evidence: map[string][]byte{"claim/retired": []byte("retired gate"), "producer.closed": []byte("gate closed before prepared")}}
+	result, ok := installationResult(&cp)
+	if !ok || result.Outcome != "rejected_before_effect" || cp.Evidence["job"] != nil || cp.Evidence["ready"] != nil || cp.Evidence["done"] != nil {
+		t.Fatal("partial retirement required fabricated worker records", result, ok)
+	}
+	for _, name := range []string{"claim/retired", "producer.closed"} {
+		raw := cp.Evidence[name]
+		delete(cp.Evidence, name)
+		if _, ok := installationResult(&cp); ok {
+			t.Fatal("incomplete gate evidence accepted", name)
+		}
+		cp.Evidence[name] = raw
+	}
+	for _, outcome := range []string{"settled_ok", "settled_error", "unknown"} {
+		cp.Outcome = outcome
+		if _, ok := installationResult(&cp); ok {
+			t.Fatal("partial gate became an installation verdict", outcome)
+		}
+	}
+}
+
+func TestPreparedRetirementNeedsClosedGateWithoutInventingReady(t *testing.T) {
+	cp := providers.AppInstallationCheckpoint{Outcome: "retired_before_effect", Proof: "gate-closed-before-ready", ProducerClosed: true,
+		Evidence: map[string][]byte{"job": []byte("job"), "prepared": []byte("prepared"), "claim/owner": []byte("owner"), "claim/decision": []byte("retire"), "producer.closed": []byte("worker never appeared")}}
+	if _, ok := installationResult(&cp); ok {
+		t.Fatal("installation resolved before material cleanup")
+	}
+	cp.MaterialClosed = true
+	result, ok := installationResult(&cp)
+	if !ok || result.Outcome != "rejected_before_effect" || cp.Evidence["ready"] != nil || cp.Evidence["done"] != nil {
+		t.Fatal(result, ok)
+	}
+	for name, raw := range cp.Evidence {
+		delete(cp.Evidence, name)
+		if _, ok := installationResult(&cp); ok {
+			t.Fatal("incomplete before-ready closure accepted", name)
+		}
+		cp.Evidence[name] = raw
+	}
+	cp.Outcome = "settled_ok"
+	if _, ok := installationResult(&cp); ok {
+		t.Fatal("retirement became a successful installation")
+	}
+}
+
 func TestInstallationCheckpointPreventsFalseBeforeEffectClosure(t *testing.T) {
 	m, spec, _ := sourceFixture(t, "installation-partial")
 	spec.Device.Platform = "harmony"

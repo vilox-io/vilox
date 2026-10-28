@@ -125,7 +125,7 @@ func (s *Store) collectEvidenceObjects(ctx context.Context, tx *sql.Tx, hashes [
 // pending producer settles. Referenced or still-pending objects cannot be
 // deleted by a failed neighbor's cleanup.
 func (s *Store) DeleteUnreferencedEvidenceObject(ctx context.Context, hash string) (result error) {
-	defer func() { s.recordWriteError(result) }()
+	defer func() { result = s.writeResult(ctx, result) }()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

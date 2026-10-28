@@ -50,17 +50,13 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 			return nil, nil
 		}
 	}
-	for _, artifact := range []struct{ path, key string }{{requested.Artifact, "artifactHash"}, {requested.TestArtifact, "testArtifactHash"}} {
-		if artifact.path == "" {
-			continue
-		}
-		hash, err := providers.ArtifactHash(artifact.path)
-		if err != nil {
-			return nil, err
-		}
-		if hash != providers.Parameter(record, artifact.key) {
-			return nil, nil
-		}
+	adapter := a.providers[device.Platform]
+	if adapter == nil {
+		return nil, errors.New("PROVIDER_UNAVAILABLE")
+	}
+	match, err := adapter.PreparationArtifactsMatch(ctx, record, requested)
+	if err != nil || !match {
+		return nil, err
 	}
 	if requested.TeamID != "" && requested.TeamID != providers.Parameter(record, "teamId") {
 		return nil, nil

@@ -80,7 +80,8 @@ private enum NativeTargetValidation {
         guard unknown.isDisjoint(with: keys) else { throw Failure.changed }
         let before = source.filter { keys.contains($0.key) }, after = live.filter { keys.contains($0.key) }
         guard NSDictionary(dictionary: before).isEqual(to: after), let bounds = source["bounds"] as? [Int] else { throw Failure.changed }
-        return try NativeHitPointGuard.point(source: sourcePoint, live: livePoint, bounds: bounds, viewport: viewport)
+        do { return try NativeHitPointGuard.point(source: sourcePoint, live: livePoint, bounds: bounds, viewport: viewport) }
+        catch NativeHitPointGuard.Failure.changed { throw Failure.changed }
     }
 }
 
@@ -547,6 +548,8 @@ final class NativeExecutor {
                 return
             }
             steps = try prepare(operation, params, source, requestId: requestId, targetGuard: command["targetGuard"] as? [String: Any])
+        } catch NativeTargetValidation.Failure.changed {
+            terminal("rejected", "NATIVE_TARGET_CHANGED"); return
         } catch { terminal("rejected", "NATIVE_PREFLIGHT_REJECTED"); return }
         var completed = 0
         var finished = false

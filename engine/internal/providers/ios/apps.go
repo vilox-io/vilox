@@ -111,6 +111,17 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if r.Action == "open-url" {
 		return "", providers.RejectApp(errors.New("IOS_APP_SCOPED_URL_UNSUPPORTED"))
 	}
+	if r.Action == "install" {
+		bundle, cleanup, err := unpackIPA(r.Artifact)
+		if err != nil {
+			return "", providers.RejectApp(err)
+		}
+		defer cleanup()
+		if err := p.validateBundle(ctx, d, bundle, r.AppID); err != nil {
+			return "", providers.RejectApp(err)
+		}
+		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)
+	}
 	core := ""
 	if simulator {
 		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
@@ -124,17 +135,6 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	}
 	if r.Action == "terminate" && !simulator {
 		return p.terminatePhysicalApp(ctx, d, r.AppID, commands)
-	}
-	if r.Action == "install" {
-		bundle, cleanup, err := unpackIPA(r.Artifact)
-		if err != nil {
-			return "", providers.RejectApp(err)
-		}
-		defer cleanup()
-		if err := p.validateBundle(ctx, d, bundle, r.AppID); err != nil {
-			return "", providers.RejectApp(err)
-		}
-		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)
 	}
 	if simulator {
 		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", r.Action, id, r.AppID}})

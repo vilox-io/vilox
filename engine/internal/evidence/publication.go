@@ -129,7 +129,7 @@ func (p *publisher) failed() error {
 	return p.db.DispatchError()
 }
 func (p *publisher) fail(err error) {
-	p.db.QuarantineWrites()
+	p.db.QuarantineWrites(err)
 	p.mu.Lock()
 	if p.fatal == nil {
 		p.fatal = err

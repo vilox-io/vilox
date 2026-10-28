@@ -2,15 +2,12 @@ package ios
 
 import (
 	"context"
+	"dev.vilox/engine/internal/providers"
 	"encoding/binary"
 	"errors"
-	"io"
-	"net"
-	"strings"
-	"time"
-
-	goios "github.com/danielpaulus/go-ios/ios"
 	"howett.net/plist"
+	"io"
+	"time"
 )
 
 // A completed command can remain buffered in the paired WebInspector service
@@ -40,49 +37,19 @@ func (c *pairedInspectorConnection) FlushMessage() error {
 	return nil
 }
 
-// Keep the SDK's pairing/TLS protocol, but give every handshake socket the
-// caller's deadline and cancellation. No pairing or trust settings are changed.
-func openInspectorMux(ctx context.Context) (*goios.UsbMuxConnection, net.Conn, func(), error) {
-	network, address, ok := strings.Cut(goios.GetUsbmuxdSocket(), "://")
-	if !ok {
-		return nil, nil, nil, errors.New("IOS_USBMUX_ADDRESS_INVALID")
-	}
-	connection, err := (&net.Dialer{}).DialContext(ctx, network, address)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	deadline := time.Now().Add(8 * time.Second)
-	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
-		deadline = value
-	}
-	if err = connection.SetDeadline(deadline); err != nil {
-		connection.Close()
-		return nil, nil, nil, err
-	}
-	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
-	return goios.NewUsbMuxConnection(goios.NewDeviceConnectionWithConn(connection)), connection, func() { stop() }, nil
-}
-
 func openPairedInspector(ctx context.Context, udid string) (io.ReadWriteCloser, error) {
-	mux, raw, stop, err := openInspectorMux(ctx)
+	mux, raw, stop, err := providers.OpenIOSMux(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer stop()
 	defer raw.Close()
-	if err = mux.Send(map[string]any{"MessageType": "ListDevices", "ClientVersionString": "vilox", "ProgName": "Vilox"}); err != nil {
-		return nil, err
-	}
-	message, err := mux.ReadMessage()
+	devices, err := providers.ReadIOSMuxDevices(mux)
 	if err != nil {
 		return nil, err
 	}
-	var devices goios.DeviceList
-	if _, err = plist.Unmarshal(message.Payload, &devices); err != nil {
-		return nil, err
-	}
 	deviceID := 0
-	for _, device := range devices.DeviceList {
+	for _, device := range devices {
 		if device.Properties.SerialNumber == udid {
 			deviceID = device.DeviceID
 			break
@@ -110,7 +77,7 @@ func openPairedInspector(ctx context.Context, udid string) (io.ReadWriteCloser, 
 	if service.Port == 0 {
 		return nil, errors.New("IOS_WEBINSPECTOR_SERVICE_PORT_INVALID")
 	}
-	serviceMux, serviceRaw, stopService, err := openInspectorMux(ctx)
+	serviceMux, serviceRaw, stopService, err := providers.OpenIOSMux(ctx)
 	if err != nil {
 		return nil, err
 	}
