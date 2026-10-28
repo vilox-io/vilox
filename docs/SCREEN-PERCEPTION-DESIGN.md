@@ -69,8 +69,10 @@ flowchart TB
 
 - 已有生成用途负责需求、Mock和用例整理；决定下一动作使用决策用途；图像推导使用视觉用途。
 - 通用视觉模型可以承担文字提取，但必须明确标记为视觉模型提取，不能包装成专用OCR的确定性原文或置信度。
-- 文字提取用途 `readText` 可绑定实际RapidOCR API服务，或具备图像能力的Chat Completions／Anthropic连接；必须显式分配用途，不从vision绑定猜测或失败切换。
+- 文字提取用途 `readText` 可绑定实际RapidOCR API服务，或具备图像能力的OpenAI Responses／Chat Completions／Anthropic连接；必须显式分配用途，不从vision绑定猜测或失败切换。
 - 后端不拥有设备、case、Mock或输入权限，只消费Engine提供的图像与任务，返回只读结果。
+
+OpenAI Responses 连接使用 `openai-responses` 协议和供应商完整的 `/v1/responses` 请求端点，可显式绑定 `generate`、`vision`、`readText`。请求使用 developer／user 输入消息、`input_text`／`input_image` 和 `text.format`，不发送应用层 token、费用或调用次数预算；一次请求只接受完整结束的 assistant 文本，拒绝未完成、拒答或工具调用结果，再按具体任务合同校验 JSON。不会把端点路径当作协议自动探测、转发到另一接口或自动重试。该连接不提供原生概率决策；`decide` 独立绑定 OpenAI Decisions 或 TypeSafe System One。[OpenAI Responses 迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)、[TypeSafe System One 协议](https://docs.typesafe.ai/api/system-one)
 
 **选型建议：**先比较轻量文字检测/识别路线与现有视觉模型，不把大型文档解析模型设为移动UI默认依赖。优先试验RapidOCR的CPU/ONNX路线和PaddleOCR通用文字识别路线；这是试验顺序，不是已证明的性能排名。RapidOCR明确支持不同推理引擎；PaddleOCR也把通用文字识别与文档解析划为不同管线。[RapidOCR](https://github.com/RapidAI/RapidOCR)、[通用OCR](https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/OCR.en.md)、[文档视觉解析](https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/PaddleOCR-VL.en.md)
 

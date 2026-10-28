@@ -54,7 +54,7 @@ func ReviewEvidenceKind(kind string) bool {
 }
 
 func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Config, s *Session, definition string, refs []string, goal string) (map[string]any, error) {
-	if c.Protocol != "chat-completions" && c.Protocol != "anthropic-messages" {
+	if !supports(c.Protocol, GenerateCapability) {
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
 	if err := g.Store.DispatchError(); err != nil {
@@ -181,7 +181,9 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 	}
 
 	body := map[string]any{"model": c.Model}
-	if c.Protocol == "anthropic-messages" {
+	if c.Protocol == "openai-responses" {
+		body = openAIResponsesBody(c.Model, system, prompt, images)
+	} else if c.Protocol == "anthropic-messages" {
 		maxTokens, err := g.anthropicMaxTokens(ctx, c)
 		if err != nil {
 			return nil, err
@@ -219,6 +221,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		openAIResponse
 	}
 	if e = json.Unmarshal(data, &result); e != nil {
 		return nil, errors.New("MODEL_RESPONSE_INVALID")
@@ -229,7 +232,12 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 		return nil, err
 	}
 	text := ""
-	if c.Protocol == "anthropic-messages" {
+	if c.Protocol == "openai-responses" {
+		text, e = result.openAIResponse.text()
+		if e != nil {
+			return nil, e
+		}
+	} else if c.Protocol == "anthropic-messages" {
 		for _, b := range result.Content {
 			if b.Type == "text" {
 				text += b.Text

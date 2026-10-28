@@ -35,7 +35,10 @@ elif c=='wc': print(len(sys.stdin.buffer.read()))
 elif c=='mkdir': os.mkdir(a[-1],0o700)
 elif c=='fsync': pass
 elif c=='date': print(1800000000)
-elif c=='nohup': open(os.environ['LAUNCH_RECORD'],'w').write('\n'.join(a))
+elif c=='nohup':
+ p=os.environ['LAUNCH_RECORD'];temporary=p+'.tmp'
+ with open(temporary,'w') as f: f.write('\n'.join(a))
+ os.replace(temporary,p)
 else: sys.exit('unsupported '+c)
 `
 			if err = os.WriteFile(tool, []byte(shim), 0700); err != nil {

@@ -28,7 +28,7 @@ func textImage(t *testing.T) []byte {
 }
 
 func TestTextReaderPreservesOriginalImageTextAndProviderConfidence(t *testing.T) {
-	for _, protocol := range []string{"rapidocr-api", "chat-completions", "anthropic-messages"} {
+	for _, protocol := range []string{"rapidocr-api", "openai-responses", "chat-completions", "anthropic-messages"} {
 		t.Run(protocol, func(t *testing.T) {
 			g, workspace := setupModel(t)
 			image := textImage(t)
@@ -63,7 +63,9 @@ func TestTextReaderPreservesOriginalImageTextAndProviderConfidence(t *testing.T)
 					t.Error("text reading used decision protocol or lost image")
 				}
 				answer := `{"status":"recognized","lines":[{"text":" 账户 9007199254740993 ","polygon":[[0.1,0.2],[0.8,0.2],[0.8,0.8],[0.1,0.8]]}]}`
-				if protocol == "chat-completions" {
+				if protocol == "openai-responses" {
+					json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{responseMessage(answer)}})
+				} else if protocol == "chat-completions" {
 					json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
 				} else {
 					json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": answer}}})

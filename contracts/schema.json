@@ -9805,6 +9805,7 @@
         "protocol": {
           "type": "string",
           "enum": [
+            "openai-responses",
             "chat-completions",
             "anthropic-messages",
             "openai-decisions",

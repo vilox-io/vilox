@@ -65,7 +65,7 @@ func (g *Gateway) ReadText(ctx context.Context, workspace, owner string, config 
 		if err != nil {
 			return result, err
 		}
-	} else if config.Protocol == "chat-completions" || config.Protocol == "anthropic-messages" {
+	} else if supports(config.Protocol, ReadTextCapability) {
 		if len(image) > 2<<20 {
 			return result, errors.New("MODEL_IMAGE_TOO_LARGE")
 		}

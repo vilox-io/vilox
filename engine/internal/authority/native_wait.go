@@ -381,8 +381,8 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 	}
 }
 
-// NativeCondition evaluates one actual capture. Missing native facts cannot
-// establish a negative assertion or a successful readiness condition.
+// NativeCondition evaluates one actual capture. Only complete selector
+// resolution can prove absence; unavailable native facts remain unknown.
 func NativeCondition(observation contracts.Observation, request contracts.NativeWaitRequest) (bool, error) {
 	matches, err := uiselect.CompleteResolve(observation, request.Selector)
 	if err != nil {
@@ -392,18 +392,19 @@ func NativeCondition(observation contracts.Observation, request contracts.Native
 		return false, errors.New("LOCATOR_AMBIGUOUS")
 	}
 	if len(matches) == 0 {
-		return false, nil
+		return (request.Condition == "" || request.Condition == "visible") && request.Expected == false, nil
 	}
 	node := matches[0]
 	if node.Visible == nil || containsString(node.UnavailableFields, "visible") {
 		return false, errors.New("VISIBLE_STATE_UNAVAILABLE")
 	}
+	if request.Condition == "" || request.Condition == "visible" {
+		return Visible(node) == (request.Expected != false), nil
+	}
 	if !Visible(node) {
 		return false, nil
 	}
 	switch request.Condition {
-	case "", "visible":
-		return true, nil
 	case "text":
 		if containsString(node.UnavailableFields, "text") {
 			return false, errors.New("TEXT_STATE_UNAVAILABLE")

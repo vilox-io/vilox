@@ -203,11 +203,11 @@ func TestQualificationContextForbidsGenerationAndDecisionNetworkCalls(t *testing
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(500) }))
 	defer server.Close()
 	ctx := WithoutInference(context.Background())
-	for _, protocol := range []string{"chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone"} {
+	for _, protocol := range []string{"openai-responses", "chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone"} {
 		c := boundaryConfig(workspace, server.URL+"/v1/messages")
 		c.Protocol = protocol
 		var err error
-		if protocol == "chat-completions" || protocol == "anthropic-messages" {
+		if supports(protocol, GenerateCapability) {
 			_, err = g.Generate(ctx, workspace, "qualification", c, &Session{}, "AgentQuery", nil, "read current state")
 		} else {
 			_, err = g.Decide(ctx, workspace, "qualification", c, &Session{}, decisionFixture())

@@ -12,6 +12,49 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
+func TestNativeConditionNegativeVisibilityRequiresCompleteKnownFacts(t *testing.T) {
+	visible := contracts.UINode{NodeID: "target", ID: "target", Bounds: []int64{0, 0, 40, 40}, Visible: boolRef(true)}
+	hidden := visible
+	hidden.Visible = boolRef(false)
+	unknown := visible
+	unknown.Visible = nil
+	unavailable := visible
+	unavailable.UnavailableFields = []string{"visible"}
+	ambiguous := visible
+	ambiguous.NodeID = "another"
+	for _, tc := range []struct {
+		name     string
+		nodes    []contracts.UINode
+		complete bool
+		expected any
+		matched  bool
+		err      string
+	}{
+		{"visible defaults positive", []contracts.UINode{visible}, true, nil, true, ""},
+		{"visible is not hidden", []contracts.UINode{visible}, true, false, false, ""},
+		{"hidden matches negative", []contracts.UINode{hidden}, true, false, true, ""},
+		{"hidden does not match positive", []contracts.UINode{hidden}, true, true, false, ""},
+		{"absence matches negative", nil, true, false, true, ""},
+		{"absence does not match positive", nil, true, true, false, ""},
+		{"incomplete absence is unknown", nil, false, false, false, "SELECTOR_FACTS_UNAVAILABLE"},
+		{"unknown visibility is not hidden", []contracts.UINode{unknown}, true, false, false, "VISIBLE_STATE_UNAVAILABLE"},
+		{"unavailable visibility is not hidden", []contracts.UINode{unavailable}, true, false, false, "VISIBLE_STATE_UNAVAILABLE"},
+		{"ambiguous target is not hidden", []contracts.UINode{visible, ambiguous}, true, false, false, "LOCATOR_AMBIGUOUS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observation := contracts.Observation{Tree: tc.nodes, TreeStructure: "flat", TreeComplete: boolRef(tc.complete)}
+			matched, err := NativeCondition(observation, contracts.NativeWaitRequest{Selector: map[string]any{"id": "target"}, Condition: "visible", Expected: tc.expected})
+			code := ""
+			if err != nil {
+				code = err.Error()
+			}
+			if matched != tc.matched || code != tc.err {
+				t.Fatalf("matched=%v err=%v, want matched=%v err=%s", matched, err, tc.matched, tc.err)
+			}
+		})
+	}
+}
+
 func TestNativeConditionFieldsIncludeVisibilityPredicateAndAllSelectorBranches(t *testing.T) {
 	for _, condition := range []string{"", "visible", "text", "checked"} {
 		t.Run(condition, func(t *testing.T) {
