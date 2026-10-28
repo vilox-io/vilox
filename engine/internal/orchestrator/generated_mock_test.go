@@ -88,6 +88,53 @@ func assertSameJSON(t *testing.T, got, want any) {
 		t.Fatalf("JSON mismatch\ngot %s\nwant %s", a, b)
 	}
 }
+
+func TestPlannerReceivesFlowSyntaxAcceptedByTheWorker(t *testing.T) {
+	ctx := context.Background()
+	o, _ := verificationFixture(t)
+	definition, err := o.Collect(ctx, "w", nil, nil, flowPlanningExample, map[string]string{"value": "sample", "expected": "Submitted: sample"})
+	if err != nil || len(definition.Manifest) != 1 {
+		t.Fatalf("planner syntax example did not compile: %v", err)
+	}
+	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
+	if _, err = o.PlanDraft(ctx, "w", "Verify the supplied input requirement", gateway); err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err = json.Unmarshal([]byte(requestBody()), &request); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range request.Messages {
+		if message.Role != "user" {
+			continue
+		}
+		var parts []struct {
+			Text string `json:"text"`
+		}
+		if err = json.Unmarshal(message.Content, &parts); err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range parts {
+			var content []struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal([]byte(part.Text), &content) == nil {
+				for _, item := range content {
+					if strings.Contains(item.Text, flowPlanningExample) {
+						return
+					}
+				}
+			}
+		}
+	}
+	t.Fatal("planner request omitted the executable Flow syntax reference")
+}
+
 func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)

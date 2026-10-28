@@ -74,6 +74,21 @@ test("shared connection can serve generation and vision, and unsupported decisio
   assert.deepEqual(modelBindingUpdate(value, configured()).bindings, { generate: "primary", vision: "primary" });
   value.set("decide", "primary"); assert.throws(() => modelBindingUpdate(value, configured()), /不支持/);
 });
+
+test("Responses connection can be read, edited and assigned to generation, vision and text extraction", async () => {
+  const settings = configured("one", { protocol: "openai-responses", provider: "openai", endpoint: "https://example.invalid/v1/responses" });
+  const ui = harness(async () => settings);
+  await ui.controller.load();
+  assert.deepEqual(ui.view().result, settings);
+  assert.equal(update(settings).connections[0].protocol, "openai-responses");
+  const bindings = new FormData();
+  for (const name of ["generate", "vision", "readText"]) bindings.set(name, "primary");
+  assert.deepEqual(modelBindingUpdate(bindings, settings).bindings, { generate: "primary", vision: "primary", readText: "primary" });
+  bindings.set("decide", "primary");
+  assert.throws(() => modelBindingUpdate(bindings, settings), /不支持/);
+  const html = renderToStaticMarkup(createElement(ModelConnectionFields, { connection: settings.connections[0] }));
+  assert.match(html, /value="openai-responses" selected=""/);
+});
 test("decision protocols, image purposes and OCR keep distinct binding contracts", () => {
   for (const protocol of ["openai-decisions", "typesafe-systemone"]) {
     assert.equal(supportsCapability(protocol, "decide"), true);

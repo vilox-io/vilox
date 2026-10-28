@@ -135,6 +135,27 @@ func (o *Orchestrator) PlanDraft(ctx context.Context, workspace, goal string, ga
 	return o.PlanDraftWithContext(ctx, workspace, goal, nil, nil, "", nil, nil, gateway)
 }
 
+// The planner authors the same language compiled by the Worker. Keep the
+// example executable in the cross-language planning test, rather than asking
+// each caller to supply syntax alongside its business requirements.
+const flowPlanningExample = `case: Input submission
+requires: {result: ui}
+inputs: {value: string, expected: string}
+platforms: [android, ios, harmony]
+runtimeKinds: [physical, simulator]
+recovery: {max: 0, baseline: beforeEach}
+setup:
+  - terminate
+  - launch
+steps:
+  - type: {id: input, valueFrom: value, replace: true}
+  - key: Enter
+  - tap: {id: submit}
+  - check: {id: result, ui: {id: output, text: {equalsFrom: expected}}}
+cleanup:
+  - terminate
+`
+
 // PlanDraftWithContext is the only model planning path. It receives the
 // supplied Mock, user path and explicit requirement document snapshot instead of
 // asking the model to guess project context from cwd or hidden files.
@@ -204,7 +225,7 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if e != nil {
 		return nil, errors.New("CASE_PLAN_CONTEXT_INVALID")
 	}
-	prompt := "根据目标和显式上下文生成可审阅 Flow 草稿；Mock 规则和步骤都是待验证提案，不执行、不冻结、不产生通过结论。Flow 使用 case/requires/inputs/network/steps，步骤仅 launch/terminate/tap/type/wait/check。网络检查使用 check: {id: <network obligation>, network: {rule: <mock rule id>, within: \"10s\"}}，network.scope 必须引用 mockScopes 中存在的 scope，rule 必须属于该 scope，并在 requires 中声明 network 检查。本次 suppliedMock 是明确给定的规则，必须原样保留。新建时已有 Mock 不得替换、增删。续写时 baseDraft 是指定历史 revision 的完整底稿（其中需求上下文是当时事实，不是本次重新读取的文件）；默认保留其 inputs 声明、requires 义务及全部检查条件和触发位置，按新需求生成同一用例的完整 Flow，不只输出新增片段。明确的新需求可以提议修改或删除既有判据，系统会保存可审阅差异并停止自动执行；自由文本 expected 只是需求上下文，不证明新判据正确，也不授权静默改变旧检查。续写可提议修改或增加原 Mock 规则，未提及的旧 scope/规则由系统保留，不能静默删除；suppliedMock 同名规则不得改写。本次 documents 是显式提供的需求与测试说明。Test 不读取被测 App 源码或研发知识库。没有已有 Mock 时，可以基于目标、expected、userPath 和显式 documentRefs 需求/协议说明中的接口依据，在同一次输出的可选 mockScopes 中提议规范 NetworkRule；缺乏接口依据则生成 UI-only 草稿，不能捏造接口已真实存在或流量已捕获。不要把当前观察值自动当成业务预期。实际 Mock 命中和业务结果必须后续运行验证，不能直接应用到手工网络会话。\n目标：" + goal + "\n上下文：" + string(contextPayload)
+	prompt := "根据目标和显式上下文生成可审阅 Flow 草稿；Mock 规则和步骤都是待验证提案，不执行、不冻结、不产生通过结论。Flow 的 case 必须是标题字符串，不能嵌套 name/app/device。App 由工作区配置提供；launch 和 terminate 是字符串步骤，不带 App ID。platforms、runtimeKinds、requires、inputs、network、steps、setup、cleanup、reset、recovery 都是根字段；只写需求需要的字段。runtimeKinds 只能是 physical/simulator 数组。inputs 是参数名到 string 类型声明的映射，valueFrom/equalsFrom 引用它；固定文本用 value/equals 并给 YAML 字符串加引号。recovery 如需声明，必须同时提供 max 和 baseline（beforeEach 或 reset），max: 0 禁用用例恢复。操作使用 launch/terminate/tap/type/key/wait/until/scroll/swipe/gesture/check/act/web，不要编造其他步骤或把示例操作添加到需求之外。下面是可编译的语法示例，仅说明格式，不代表业务要求或实际元素：\n" + flowPlanningExample + "\n网络检查使用 check: {id: <network obligation>, network: {rule: <mock rule id>, within: \"10s\"}}，network.scope 必须引用 mockScopes 中存在的 scope，rule 必须属于该 scope，并在 requires 中声明 network 检查。本次 suppliedMock 是明确给定的规则，必须原样保留。新建时已有 Mock 不得替换、增删。续写时 baseDraft 是指定历史 revision 的完整底稿（其中需求上下文是当时事实，不是本次重新读取的文件）；默认保留其 inputs 声明、requires 义务及全部检查条件和触发位置，按新需求生成同一用例的完整 Flow，不只输出新增片段。明确的新需求可以提议修改或删除既有判据，系统会保存可审阅差异并停止自动执行；自由文本 expected 只是需求上下文，不证明新判据正确，也不授权静默改变旧检查。续写可提议修改或增加原 Mock 规则，未提及的旧 scope/规则由系统保留，不能静默删除；suppliedMock 同名规则不得改写。本次 documents 是显式提供的需求与测试说明。Test 不读取被测 App 源码或研发知识库。没有已有 Mock 时，可以基于目标、expected、userPath 和显式 documentRefs 需求/协议说明中的接口依据，在同一次输出的可选 mockScopes 中提议规范 NetworkRule；缺乏接口依据则生成 UI-only 草稿，不能捏造接口已真实存在或流量已捕获。不要把当前观察值自动当成业务预期。实际 Mock 命中和业务结果必须后续运行验证，不能直接应用到手工网络会话。\n目标：" + goal + "\n上下文：" + string(contextPayload)
 	value, e := gateway.Generate(ctx, workspace, workspace, config, session, "PlannedCase", nil, prompt)
 	if e != nil {
 		return nil, e

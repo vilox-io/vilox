@@ -9,11 +9,11 @@ type Context = { workspace: string; online: boolean };
 type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
 export type SettingsUpdate = { expectedRevision: number; connections: ModelConnection[]; bindings: ModelBindings };
 export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string };
-const protocols = ["chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
+const protocols = ["openai-responses", "chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
 const capabilityLabels: Record<Capability, string> = { generate: "生成：需求、Mock、用例", decide: "决策：候选选择与条件问题", vision: "视觉：截图定位与判断", readText: "文字提取：OCR或视觉模型" };
 
 export function supportsCapability(protocol: string, capability: Capability) {
-  return protocol === "chat-completions" || protocol === "anthropic-messages"
+  return protocol === "openai-responses" || protocol === "chat-completions" || protocol === "anthropic-messages"
     ? capability === "generate" || capability === "vision" || capability === "readText"
     : protocol === "rapidocr-api" ? capability === "readText"
     : (protocol === "openai-decisions" || protocol === "typesafe-systemone") && capability === "decide";
@@ -112,6 +112,7 @@ export function ModelConnectionFields({ connection }: { connection?: ModelConnec
   return <>
     <label>连接名称<input name="connectionId" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}" defaultValue={connection?.connectionId ?? ""} readOnly={!!connection} placeholder="primary" /></label>
     <label>接口协议<select name="protocol" value={protocol} onChange={(event) => setProtocol(event.target.value as ModelConnection["protocol"])}>
+      <option value="openai-responses">OpenAI Responses：生成 / 视觉 / 文字提取</option>
       <option value="chat-completions">Chat Completions：生成 / 视觉</option><option value="anthropic-messages">Anthropic Messages：生成 / 视觉</option>
       <option value="openai-decisions">OpenAI Decisions：决策</option><option value="typesafe-systemone">TypeSafe Jev System One：决策</option>
       <option value="rapidocr-api">RapidOCR API：文字提取</option>

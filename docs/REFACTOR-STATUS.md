@@ -1,6 +1,18 @@
 # Vilox 执行底座收尾状态
 
-## 当前 R14 已完成本轮收尾（2026-10-28 UTC）
+## 当前：真实模型闭环验收通过（2026-10-28 UTC）
+
+当前源码 `0d87dcc4…` 已同源换装 CLI／插件运行时／Engine／Studio，沿用原 Store 和工作区。生成、视觉与文字读取绑定 RainingDog `gpt-6.1-sol` 的 OpenAI Responses 接口；动作决策独立绑定 TypeSafe `jev-1.14.0`。凭据仅配置到本机工作区，不写入源码和验收报告。
+
+本轮只操作原三台模拟器。完整模型生成 Mock 矩阵9/9、TypeSafe实际决策3/3、模型生成输入提交3/3、已记录流程无模型复跑3/3，以及Android真实截图文字读取／视觉定位1/1，共19次执行、66项必需检查、141次原生输入通过。Mock覆盖正常、空结果、HTTP503，逐条核对实际交付响应体、规则命中和后端未改动；没有修改模型原始Flow或放宽预期。原6个失败项先修复后复测通过，另行保留，不混入完整轮次计数。
+
+本轮修复三个通用问题：Responses原生协议接入、规划器缺少可编译Flow语法上下文，以及可见性判定忽略`expected: false`。不完整采集或未知可见性仍不能证明“不可见”。旧失败、未知记录和误并发提交产生的未开始轮次全部保留。iOS旧关闭请求已按用户授权正式人工释放，不重放。
+
+当前源码全仓16项本地检查通过，检查前后源码相同，收据`.checks/verification/run-k5lg5cvg/results.json`。Studio已打开并实际显示上述通过记录；独立新MCP连接读取同一Mock报告，现有工作区MCP写权限仍关闭，未擅自修改策略，也没有宣称Codex旧连接已热刷新。模拟器原生执行器未改动；本轮不借此声称真机、长期压测、系统弹窗和动态遮挡已经验收。
+
+验收用三个父代理入口已正式关闭，测试后端与资源采样已结束；共享Engine和Studio保留运行。完整结果、逐端耗时、CPU／RSS和限制见[本轮模型验收报告](../.checks/intelligent-acceptance-20261028/REPORT.md)。本轮改动提交到本地main，未推送；提交标识以Git记录为准。
+
+## R14 底座收尾记录（2026-10-28 UTC，历史候选）
 
 最终源码 `ff3d5a99…` 已同源换装 CLI／MCP／Engine／Studio，沿用原 Store 与工作区，Engine PID2456、Studio PID3284。独立新 MCP 连接实际读取共享服务，网页与已安装前端字节一致，稳定 Engine 可执行文件与所选 payload 字节一致；Studio 原生工作台已看到原运行记录。交付收据：`.checks/execution-reliability-20261027/r14-deployment/shared-delivery-acceptance.json`。没有新提交或推送；没有操作用户保留的 iPhone／Android 真机。
 

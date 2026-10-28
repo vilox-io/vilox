@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "1a031bb8ae490ed25f61add8cf1dbde7c7af01148a752806f9151babd7cff06a"
+const SchemaHash = "fae1509c271c8dde6366f97b16119697492b37c5dbf108fabfe2c7bcf3db7186"
 const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
