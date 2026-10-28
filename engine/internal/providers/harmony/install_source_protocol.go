@@ -42,6 +42,7 @@ type installSourceBinding struct {
 	Root           string            `json:"root"`
 	Stage          string            `json:"stage"`
 	JobHash        string            `json:"jobHash,omitempty"`
+	ScriptHash     string            `json:"scriptHash,omitempty"`
 	RootIdentity   string            `json:"rootIdentity,omitempty"`
 	WorkerIdentity string            `json:"workerIdentity,omitempty"`
 	ReadyHash      string            `json:"readyHash,omitempty"`
@@ -145,7 +146,7 @@ func plannedInstallSource(plan installSourcePlan) (installSourceBinding, error) 
 	if err != nil {
 		return installSourceBinding{}, err
 	}
-	return installSourceBinding{Plan: plan, Root: "/data/local/tmp/vilox-install-source-" + identity, Stage: "planned"}, nil
+	return installSourceBinding{Plan: plan, Root: "/data/local/tmp/vilox-install-source-" + identity, Stage: "planned", ScriptHash: sourceHash([]byte(installationScript))}, nil
 }
 
 func validateInstallSourceBinding(binding installSourceBinding) error {
@@ -163,6 +164,9 @@ func validateInstallSourceBinding(binding installSourceBinding) error {
 	}
 	if binding.JobHash != "" && !sourceHex(binding.JobHash) {
 		return errors.New("HARMONY_INSTALL_SOURCE_JOB_INVALID")
+	}
+	if binding.ScriptHash != "" && !sourceHex(binding.ScriptHash) {
+		return errors.New("HARMONY_INSTALL_SOURCE_SCRIPT_INVALID")
 	}
 	if binding.Stage == "ready" {
 		if !sourceDirectoryIdentity(binding.RootIdentity) || !sourceDirectoryIdentity(binding.WorkerIdentity) ||

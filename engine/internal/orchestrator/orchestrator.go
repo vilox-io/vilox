@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -489,7 +490,7 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 	// plan and seal the unstarted matrix, rather than dropping its queued owner.
 	plan, err := o.runPlan(context.Background(), r)
 	if err != nil {
-		o.reportSealFailed(r)
+		o.reportSealFailed(r, fmt.Errorf("read execution plan: %w", err))
 		return
 	}
 	holds := map[string]contracts.Hold{}
@@ -551,7 +552,7 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		err = o.sealReport(context.Background(), r)
 		o.mu.Unlock()
 		if err != nil {
-			o.reportSealFailed(r)
+			o.reportSealFailed(r, fmt.Errorf("seal execution report: %w", err))
 		}
 	}
 	// Stable ordered multi-resource admission; roll back only proven-releasable reservations.
@@ -563,6 +564,7 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		}
 		h, err := o.Authority.Acquire(ctx, workspace, device, r.RunID, "run")
 		if err != nil {
+			slog.WarnContext(ctx, "run device admission failed", "runId", r.RunID, "deviceId", device, "error", err)
 			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"device_admission_failed"}, Flags: []string{}})
 			finish()
 			return
@@ -893,12 +895,13 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	return o.Store.Batch(ctx, []store.Doc{guard, {Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, Value: r}, {Kind: "report", ID: r.RunID, Workspace: r.WorkspaceID, Value: report}}, "run.sealed", r.RunID, nil)
 }
 
-func (o *Orchestrator) reportSealFailed(r contracts.Run) {
+func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {
+	slog.Error("run finalization failed", "runId", r.RunID, "workspaceId", r.WorkspaceID, "error", cause)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	latest, err := o.Status(context.Background(), r.WorkspaceID, r.RunID)
 	if err != nil {
-		o.Store.QuarantineWrites()
+		o.Store.QuarantineWrites(err)
 		return
 	}
 	if latest.SealedAt != "" {
@@ -907,7 +910,7 @@ func (o *Orchestrator) reportSealFailed(r contracts.Run) {
 	latest.Lifecycle = "host_interrupted"
 	latest.Verdict = contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"report_seal_failed"}, Flags: []string{}}
 	if err = o.Store.Put(context.Background(), "run", latest.RunID, latest.WorkspaceID, latest); err != nil {
-		o.Store.QuarantineWrites()
+		o.Store.QuarantineWrites(err)
 	}
 }
 func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID string) (string, error) {

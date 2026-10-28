@@ -55,6 +55,44 @@ func TestBrowserForwardingKeepsRPCBudgetAndCallerDeadline(t *testing.T) {
 	}
 }
 
+func TestBrowserAppReceiptRetainsCallerLifetime(t *testing.T) {
+	const origin = "http://127.0.0.1:5123"
+	for _, method := range []string{"device.app.install", "device.app.recovery.execute"} {
+		for _, budget := range []time.Duration{0, 5 * time.Minute, 50 * time.Millisecond} {
+			t.Run(method+"/"+budget.String(), func(t *testing.T) {
+				ctx := context.Background()
+				if budget != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, budget)
+					defer cancel()
+				}
+				deadline, bounded := ctx.Deadline()
+				calls := 0
+				c := client.New("unused", "isolated-token")
+				c.HTTP.Transport = budgetTransport(func(r *http.Request) (*http.Response, error) {
+					calls++
+					actual, ok := r.Context().Deadline()
+					if ok != bounded || ok && actual != deadline {
+						t.Fatal("browser discarded the admitted operation lifetime", actual, deadline)
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"result":{"state":"settled_ok"}}`)), Header: make(http.Header)}, nil
+				})
+				handler, err := Handler(c, origin, "/__vilox", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request := httptest.NewRequest("POST", origin+"/__vilox/rpc", strings.NewReader(`{"method":"`+method+`","params":{}}`)).WithContext(ctx)
+				request.Header.Set("Origin", origin)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != 200 || response.Body.String() != `{"result":{"state":"settled_ok"}}` || calls != 1 {
+					t.Fatal("browser lost completion or replayed the mutation", response.Code, response.Body.String(), calls)
+				}
+			})
+		}
+	}
+}
+
 func TestBrowserRPCNeverFollowsMutationRedirect(t *testing.T) {
 	var calls atomic.Int32
 	c := unixEngine(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -229,11 +229,11 @@ func (n *Netplane) ClaimRetirementInput(ctx context.Context, workspace, run, dev
 	if id == "" {
 		id = candidate
 	} else if id != candidate && candidate != "" {
-		var rejected contracts.NativeInput
-		if _, err := n.DB.GetInWorkspace(ctx, "input", id, workspace, &rejected); err != nil && !errors.Is(err, store.ErrNotFound) {
+		var priorInput contracts.NativeInput
+		if _, err := n.DB.GetInWorkspace(ctx, "input", id, workspace, &priorInput); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return "", err
 		}
-		if contracts.NativeBusyRejection(rejected) && rejected.OwnerID == run && rejected.DeviceID == device && rejected.Operation == "terminate" {
+		if contracts.NativeInputUnexecuted(priorInput) && priorInput.OwnerID == run && priorInput.DeviceID == device && priorInput.Operation == "terminate" {
 			id = candidate
 		}
 	}

@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -156,6 +157,101 @@ func TestIOSReadinessUsesOnlyTheFinalRetainedInputFrame(t *testing.T) {
 	}
 	if !full.Tree[0].Clickable || containsString(full.Tree[0].UnavailableFields, "clickable") || p.inputs()[0].Observation.CaptureSeq != full.CaptureSeq {
 		t.Fatal("input or evidence used another capture", full, p.inputs())
+	}
+}
+
+func TestIOSActionWaitsForTheRetainedNativeHitPointBeforeAdmission(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	useIOSReadiness(t, a, p, h)
+	var blockedSequence string
+	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
+		unavailableHitPoints(value.Tree)
+		return nil
+	}
+	p.capture = func(call int, value *providers.RawObservation) {
+		value.Tree[0].Clickable = call > 1
+		if call == 1 {
+			blockedSequence = value.CaptureSeq
+		}
+	}
+	p.input = func(command contracts.NativeCommand) error {
+		if command.Observation.CaptureSeq == blockedSequence {
+			return errors.New("INPUT_ADMITTED_WITH_KNOWN_UNHITTABLE_TARGET")
+		}
+		return nil
+	}
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("ios-hit-point-readiness"))
+	requireNativeOutcome(t, result, err, "succeeded")
+	if len(p.inputs()) != 1 || len(result.InputRefs) != 1 || p.full.Load() != 2 {
+		t.Fatal("known unhittable samples must wait without admitting native input", result, p.inputs(), p.full.Load())
+	}
+}
+
+func TestIOSActionDoesNotTurnUnavailableHitPointsIntoWaiting(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	useIOSReadiness(t, a, p, h)
+	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
+		unavailableHitPoints(value.Tree)
+		return nil
+	}
+	p.capture = func(_ int, value *providers.RawObservation) { unavailableHitPoints(value.Tree) }
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("ios-hit-point-unavailable"))
+	requireNativeOutcome(t, result, err, "failed")
+	if result.Code != "CLICKABLE_STATE_UNAVAILABLE" || len(p.inputs()) != 0 || p.full.Load() != 1 {
+		t.Fatal("unavailable native facts must fail before admission, without polling", result, err, p.inputs(), p.full.Load())
+	}
+}
+
+func TestAndroidActionDoesNotRequireAClickListenerOnTheTarget(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
+		value.Tree[0].Clickable = false
+		return nil
+	}
+	p.capture = func(_ int, value *providers.RawObservation) { value.Tree[0].Clickable = false }
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("android-without-click-listener"))
+	requireNativeOutcome(t, result, err, "succeeded")
+	if len(p.inputs()) != 1 {
+		t.Fatal("Android clickability is a listener property, not native hit-point availability", result, p.inputs())
+	}
+}
+
+func TestIOSSatisfiedCheckedStateDoesNotRequireAHitPoint(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	useIOSReadiness(t, a, p, h)
+	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
+		unavailableHitPoints(value.Tree)
+		value.Tree[0].Checked = boolRef(true)
+		return nil
+	}
+	p.capture = func(_ int, value *providers.RawObservation) {
+		value.Tree[0].Clickable = false
+		value.Tree[0].Checked = boolRef(true)
+	}
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{
+		OperationID: "ios-checked-without-hit-point", Action: "setChecked", Selector: map[string]any{"id": "login"},
+		Checked: boolRef(true), TimeoutMs: 2000,
+	})
+	requireNativeOutcome(t, result, err, "noop")
+	if len(p.inputs()) != 0 || p.full.Load() != 1 {
+		t.Fatal("a satisfied checked state admitted input or waited for an unused hit point", result, p.inputs(), p.full.Load())
+	}
+}
+
+func TestIOSUnhittableTargetEndsAtTheOriginalActionDeadlineWithoutInput(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	useIOSReadiness(t, a, p, h)
+	p.candidate = func(_ context.Context, _ int, value *contracts.NativeCandidate) error {
+		unavailableHitPoints(value.Tree)
+		return nil
+	}
+	p.capture = func(_ int, value *providers.RawObservation) { value.Tree[0].Clickable = false }
+	request := tapRequest("ios-hit-point-deadline")
+	request.TimeoutMs = 500
+	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
+	requireNativeOutcome(t, result, err, "failed")
+	if result.Code != "NATIVE_OPERATION_TIMEOUT" || len(p.inputs()) != 0 || len(result.InputRefs) != 0 {
+		t.Fatal("unhittable target bypassed its original action deadline or admitted input", result, p.inputs())
 	}
 }
 

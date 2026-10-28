@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"
 	"encoding/json"
@@ -80,6 +81,7 @@ func harmonyBundleUID(raw []byte, app string) (string, error) {
 }
 
 func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, app string, port int) (webview.Owner, error) {
+	defer executiontrace.Stage(ctx, "webview.owner")()
 	if err := a.provider.verifyDeviceIdentity(ctx, d); err != nil {
 		return webview.Owner{}, err
 	}
@@ -101,40 +103,67 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 			main = process
 		}
 	}
-	raw, err = a.provider.shell(ctx, d, []string{"cat", "/proc/" + main.PID + "/status"})
+	// The PID comes from the selected App's process inventory. Read the related
+	// kernel and BundleManager facts in one HDC stream; each command must finish
+	// successfully before the next text record. HDC shell drops NUL bytes, so
+	// use the ASCII record separator instead. The hardware checks still enclose
+	// the entire read, and no owner fact is cached between DOM operations.
+	commands := [][]string{
+		{"cat", "/proc/" + main.PID + "/status"},
+		{"bm", "dump", "-n", app},
+		{"cat", "/proc/" + main.PID + "/stat"},
+		{"cat", "/proc/net/tcp", "/proc/net/tcp6"},
+		{"bm", "get", "--udid"},
+	}
+	var script strings.Builder
+	script.WriteString("set -e\n")
+	for index, command := range commands {
+		if index > 0 {
+			script.WriteString("printf '\\036'\n")
+		}
+		for index, argument := range command {
+			if index > 0 {
+				script.WriteByte(' ')
+			}
+			script.WriteString(word(argument))
+		}
+		script.WriteByte('\n')
+	}
+	read := executiontrace.Stage(ctx, "webview.owner.process")
+	raw, err = a.provider.shell(ctx, d, []string{"sh", "-c", script.String()})
+	read()
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	uid, err := webview.ProcessUID(raw)
+	facts := bytes.Split(raw, []byte{0x1e})
+	if len(facts) != len(commands) {
+		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
+	}
+	uid, err := webview.ProcessUID(facts[0])
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	raw, err = a.provider.shell(ctx, d, []string{"bm", "dump", "-n", app})
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	bundleUID, err := harmonyBundleUID(raw, app)
+	bundleUID, err := harmonyBundleUID(facts[1], app)
 	if err != nil || bundleUID != uid {
 		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_PROCESS_BUNDLE_UID_DIFFERS")
 	}
-	raw, err = a.provider.shell(ctx, d, []string{"cat", "/proc/" + main.PID + "/stat"})
+	start, err := webview.ProcessStart(facts[2], main.PID)
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	start, err := webview.ProcessStart(raw, main.PID)
+	inode, err := webview.TCPListener(facts[3], port, uid)
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	raw, err = a.provider.shell(ctx, d, []string{"cat", "/proc/net/tcp", "/proc/net/tcp6"})
+	// This is the final command in the same selected HDC stream, after every
+	// process/socket fact. Keep the enclosing hardware read without a separate
+	// client process and round trip; no hardware or owner fact is cached.
+	observed, err := hardwareIdentityFromOutput(facts[4])
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	inode, err := webview.TCPListener(raw, port, uid)
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	if err := a.provider.verifyDeviceIdentity(ctx, d); err != nil {
-		return webview.Owner{}, err
+	if "harmony:"+observed != d.PlatformIdentityRef {
+		return webview.Owner{}, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return webview.Owner{App: app, ProcessID: main.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"hardware": d.PlatformIdentityRef, "mainPID": main.PID, "mainStart": start, "bundleUID": bundleUID, "kernelUID": uid, "inode": inode, "port": port})}, nil
 }

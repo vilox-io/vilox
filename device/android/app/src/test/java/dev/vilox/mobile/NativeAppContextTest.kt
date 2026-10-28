@@ -70,6 +70,13 @@ class NativeAppContextTest {
         assertEquals("unknown", executor.appContext(session.id).getString("appContext"))
     }
 
+    @Test fun deadShellEofCannotMasqueradeAsNoFocusedApp() {
+        Automation.output = ""
+        val error = assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
+        assertEquals("WINDOW_FOCUS_READ_EMPTY", error.message)
+        assertEquals(1, Automation.reads)
+    }
+
     @Implements(UiAutomation::class)
     class Automation : ShadowUiAutomation() {
         companion object { var reads = 0; var output = "" }

@@ -165,6 +165,7 @@ func TestPreparationRetirementNeverWithdrawsAnotherOwner(t *testing.T) {
 		},
 		"keep-fenced": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
 			r.KeepFenced = true
+			r.CandidateDevice.Fenced = true
 		},
 		"unresolved-resource": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
 			r.Resources[0].Status = "unresolved"

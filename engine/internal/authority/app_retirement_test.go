@@ -72,6 +72,46 @@ func TestCancelledNetworkRetirementUsesOriginalInputLedgerOnce(t *testing.T) {
 	}
 }
 
+func TestNetworkRetirementAdmissionDistinguishesOtherDeviceProgressFromGrantChanges(t *testing.T) {
+	for _, mutation := range []string{"other-device-attempt", "definition", "producer", "plan", "workspace"} {
+		t.Run(mutation, func(t *testing.T) {
+			a, p, h, _ := cancelledNetworkFixture(t)
+			ctx := context.Background()
+			var change string
+			switch mutation {
+			case "other-device-attempt":
+				change = fmt.Sprintf(`INSERT INTO docs(kind,id,workspace,body,revision,created) VALUES('attempt','other-device-attempt','w','{"attemptId":"other-device-attempt","runId":%q,"deviceId":"another-device"}',1,'fixture'); UPDATE docs SET body=json_set(body,'$.attemptIds',json('["other-device-attempt"]')),revision=revision+1 WHERE kind='run' AND id='%s';`, h.OwnerID, h.OwnerID)
+			case "definition":
+				change = fmt.Sprintf(`UPDATE docs SET body=json_set(body,'$.definitionHash','different-definition'),revision=revision+1 WHERE kind='run' AND id='%s';`, h.OwnerID)
+			case "producer":
+				change = `UPDATE docs SET body=json_set(body,'$.status','pending'),revision=revision+1 WHERE kind='closure' AND id='attempt:worker';`
+			case "plan":
+				change = fmt.Sprintf(`UPDATE docs SET body=json_set(body,'$.inputId','different-input'),revision=revision+1 WHERE kind='app_retirement' AND id='%s';`, h.HoldID)
+			case "workspace":
+				change = `UPDATE docs SET body=json_set(body,'$.apps.android','different-app'),revision=revision+1 WHERE kind='workspace' AND id='w';`
+			}
+			// Reproduce the real ordering: persist the unsubmitted termination,
+			// then another device registers its next case before dispatch admission.
+			if _, err := a.Store.DB.Exec(`CREATE TRIGGER retirement_admission_race AFTER INSERT ON docs WHEN NEW.kind='input' AND NEW.id='retire' BEGIN ` + change + ` END;`); err != nil {
+				t.Fatal(err)
+			}
+			input, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+			if mutation == "other-device-attempt" {
+				if err != nil || !contracts.CompletedInput(input) || len(p.commands) != 1 {
+					t.Fatal("unrelated device progress blocked App retirement", input, err, len(p.commands))
+				}
+				if _, err := a.RetireRunApp(ctx, "w", h.HoldID, "retire", inputScopePrimary); err != nil || len(p.commands) != 1 {
+					t.Fatal("queried retirement replayed its effect", err, p.commands)
+				}
+			} else {
+				if err == nil || input.Settlement != "not_sent" || len(p.commands) != 0 {
+					t.Fatal("changed retirement grant reached native input", input, err, p.commands)
+				}
+			}
+		})
+	}
+}
+
 func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T) {
 	for _, bad := range []string{"id", "operation", "app", "attempt", "epoch", "hold-epoch", "definition", "endpoint-state", "not-delivered", "execution-pending", "worker-pending", "gate-owner", "gate-kind", "gate-device"} {
 		t.Run(bad, func(t *testing.T) {

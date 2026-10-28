@@ -141,6 +141,10 @@ func TestDeviceOnlyMCPManagesAppWithoutTestWorkspaceAndCannotEscapeScope(t *test
 	if status != 403 || result.Error.Code != "HUMAN_REQUIRED" || p.calls() != 1 {
 		t.Fatal("retirement escaped human boundary", status, result)
 	}
+	status, result = request(t, s, delegated.Token, "device.app.releaseUnknown", "", client.RequestID(), map[string]any{"operationId": operation.OperationID})
+	if status != 403 || result.Error.Code != "HUMAN_REQUIRED" || p.calls() != 1 {
+		t.Fatal("manual release escaped human boundary", status, result)
+	}
 	if s.Orchestrator != nil {
 		t.Fatal("test runtime unexpectedly created")
 	}

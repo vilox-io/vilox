@@ -1,0 +1,67 @@
+{
+  "repository": "appium/WebDriverAgent",
+  "remoteHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+  "checkedAt": "2026-10-28T05:03:50.467327+00:00",
+  "headVerification": "git ls-remote HEAD returned the same fixed commit; original checkout unchanged",
+  "readScope": [
+    "isWDHittable calls snapshot hitPoint and consumes its hittable flag",
+    "XCUIHitPointResult exposes hitPoint and hittable",
+    "XCAXClient_iOS has a separate accessibilityElementForElementAtPoint:error: entry point",
+    "Local Xcode 27 executable implementation distinguishes the asserting accessibilityElementForElementAtPoint:error: stub from hitTestElement:withPoint:error: forwarding requestElementAtPoint:reply:"
+  ],
+  "files": [
+    {
+      "path": "PrivateHeaders/XCTest/XCAXClient_iOS.h",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCAXClient_iOS.h",
+      "localEvidence": ".checks/execution-reliability-20261027/native-readiness-probes/upstream/XCAXClient_iOS.h",
+      "sha256": "1997dee928f681e06279b4202b56bd0b40f6ac69cd0f877469d2a65073be103b"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCUIHitPointResult.h",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCUIHitPointResult.h",
+      "localEvidence": ".checks/execution-reliability-20261027/native-readiness-probes/upstream/XCUIHitPointResult.h",
+      "sha256": "f9efa5720e8e15165e6698c5bc807868e1e1ef005f4af2164db4b88f5eefdbe4"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "localEvidence": ".checks/execution-reliability-20261027/native-readiness-probes/upstream/XCUIElement+FBWebDriverAttributes.m",
+      "sha256": "be194328adf25f69d9f785b789f443b43b371eaba3f577628cbf7bc86ae79036"
+    }
+  ],
+  "localAbiEvidence": [
+    ".checks/execution-reliability-20261027/native-readiness-probes/XCUIAutomation-hit-test-abi.txt",
+    ".checks/execution-reliability-20261027/native-readiness-probes/XCUIAutomation-asserting-stub.txt",
+    ".checks/execution-reliability-20261027/native-readiness-probes/XCUIAutomation-hit-test-implementation.txt"
+  ],
+  "upstreamRuntimeExecuted": false,
+  "ownCounterexampleRunId": "run_0508ddad54990cb66515c2579c49d450",
+  "limits": [
+    "No claim that upstream itself passes or fails this scenario",
+    "Standard XCUIElement.tap was executed on the same simulator and reproduced the misclick. WDA and Appium were not executed.",
+    "Extra AX query removed from product after the actual counterexample. Occlusion scenario remains failed; no claim of a fix or performance superiority."
+  ],
+  "candidateFailureRunId": "run_38c9c4543e36dda6040f879976c8b33d",
+  "secondCandidateRunId": "run_1289c19e066af287f5b99d6a2346c583",
+  "decision": "reject extra AX query after actual misclick",
+  "standardXCTestRuntimeExecuted": true,
+  "standardXCTestResult": ".checks/execution-reliability-20261027/native-readiness-probes/public-tap-comparison-observation.json",
+  "ownValidation": {
+    "checkedAt": "2026-10-28T05:44:05.459820+00:00",
+    "nativeSource": "d130d2ff7ff2e95e5dd961fba898f7c5ebb8b2480e6e73f1394cfa73fdbe1955",
+    "nativeBinary": "188b7bfce3ef5b12564aa9dfb557325f8320caa7fe97811948ce174633cbcb5d",
+    "engineSource": "1749816ccd09934f183e116210cbcf364a3923c0c3bcac2ec6c8fbdd32c8ee3f",
+    "scope": "Selected three readiness scenarios passed three rounds; original native/Hybrid passed once. Occlusion remains failed. Not full-product same-source delivery.",
+    "readinessRuns": [
+      "run_6472522f606a2108f58c26b884e36275",
+      "run_dbf8a4cbe8af61897681130d877a20ca",
+      "run_38548ef22f215a03610fa1c58f9d068a"
+    ],
+    "originalRun": "run_7f1ff35795d90924b1a109b16de59726",
+    "originalAcceptance": ".checks/execution-reliability-20261027/native-readiness-probes/canonical-original-native-hybrid-r1/acceptance.json",
+    "interruptedRun": "run_8f95be235ea7975eb9ea539d3c1c5321",
+    "interruptionEvidence": ".checks/execution-reliability-20261027/native-readiness-probes/canonical-original-native-hybrid-r2/host-interruption-observation.json",
+    "physicalDevicesExecuted": false,
+    "sharedEngineReplaced": false
+  }
+}

@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/appsource"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +13,18 @@ import (
 
 type harmonyInstallationRecoveryFixture struct{ *appManagerTest }
 
+type observedInstallationRecovery struct {
+	*harmonyInstallationRecoveryFixture
+	read func(providers.AppInstallationCheckpoint) providers.AppInstallationCheckpoint
+}
+
+func (p *observedInstallationRecovery) InspectAppInstallation(_ context.Context, _ contracts.Device, _ providers.AppRequest, c providers.AppInstallationCheckpoint) (providers.AppInstallationCheckpoint, error) {
+	return p.read(c), nil
+}
+
 func (*harmonyInstallationRecoveryFixture) Platform() string { return "harmony" }
 func (*harmonyInstallationRecoveryFixture) InspectAppInstallation(context.Context, contracts.Device, providers.AppRequest, providers.AppInstallationCheckpoint) (providers.AppInstallationCheckpoint, error) {
-	panic("fixture must read original source journal")
+	return providers.AppInstallationCheckpoint{}, errors.New("FIXTURE_INSTALLATION_REMAINS_UNKNOWN")
 }
 func (*harmonyInstallationRecoveryFixture) RetireAppInstallation(context.Context, contracts.Device, providers.AppRequest, providers.AppInstallationCheckpoint, providers.AppCommands) (providers.AppInstallationCheckpoint, error) {
 	panic("Authority must never mutate on the main process")
@@ -200,6 +210,61 @@ func TestAppInstallationCleanupRetryRejectsUnclosedUnknownOrWrongTask(t *testing
 			actions, _ := a.Store.List(ctx, "app_recovery_action", "")
 			if len(actions) != 1 || p.calls() != 2 {
 				t.Fatal("another source admitted", len(actions), p.calls())
+			}
+		})
+	}
+}
+
+func TestAppInstallationLostRetirementAcknowledgementNeedsObservedOriginalClosure(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "exact source", true: "different source"}[changed], func(t *testing.T) {
+			a, p, op := unknownHarmonyInstallationForRetry(t)
+			ctx := context.Background()
+			os.WriteFile(filepath.Join(p.sourceRoot, "retirement-mode"), []byte("without-terminal"), 0600)
+			first, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = a.ExecuteAppRecovery(ctx, "", first.PlanID); err == nil {
+				t.Fatal("unconfirmed retirement was successful")
+			}
+			var action appRecoveryAction
+			if _, err = a.Store.Get(ctx, "app_recovery_action", first.PlanID, &action); err != nil {
+				t.Fatal(err)
+			}
+			old, err := a.AppSources.Inspect(ctx, action.Source.Binding)
+			if err != nil || !old.Closed || old.Journal.Result.Outcome != "unknown" {
+				t.Fatal(old, err)
+			}
+			a.providers["harmony"] = &observedInstallationRecovery{harmonyInstallationRecoveryFixture: &harmonyInstallationRecoveryFixture{p}, read: func(c providers.AppInstallationCheckpoint) providers.AppInstallationCheckpoint {
+				c.Outcome, c.Proof, c.ProducerClosed = "retired_before_effect", "observed-exact-partial-retirement-gate", true
+				c.Evidence = map[string][]byte{"claim/retired": []byte("bound retired record"), "producer.closed": []byte("gate closed before prepared")}
+				if changed {
+					c.SourceID = "different-source"
+				}
+				return c
+			}}
+			next, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+			if err != nil || p.calls() != 2 {
+				t.Fatal("planning mutated the source", next, err, p.calls())
+			}
+			if changed {
+				if next.Status != "unresolved" {
+					t.Fatal("different source admitted another cleanup", next)
+				}
+				return
+			}
+			if next.Status != "retirable_transaction" || next.PlanID == first.PlanID {
+				t.Fatal("observed closure did not admit a new explicit cleanup", next)
+			}
+			os.WriteFile(filepath.Join(p.sourceRoot, "retirement-mode"), nil, 0600)
+			final, err := a.ExecuteAppRecovery(ctx, "", next.PlanID)
+			if err != nil || final.State != "unknown" || final.Resolution != "terminal_error" || p.calls() != 3 {
+				t.Fatal(final, err, p.calls())
+			}
+			retained, err := a.AppSources.Inspect(ctx, action.Source.Binding)
+			if err != nil || retained.Journal.Result.Outcome != "unknown" || retained.Journal.Installation.HasTerminalEvidence() {
+				t.Fatal("old retirement result was rewritten", retained, err)
 			}
 		})
 	}

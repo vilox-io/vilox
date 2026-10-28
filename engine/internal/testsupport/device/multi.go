@@ -67,6 +67,13 @@ func (m *Multi) Discover(ctx context.Context) (providers.Discovery, error) {
 	}
 	return providers.Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
+func (m *Multi) PreparationArtifactsMatch(ctx context.Context, r contracts.PreparationRecord, args providers.Preparation) (bool, error) {
+	p, err := m.p(r.BaseDevice)
+	if err != nil {
+		return false, err
+	}
+	return p.PreparationArtifactsMatch(ctx, r, args)
+}
 func (m *Multi) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, args providers.Preparation) (contracts.PreparationRecord, error) {
 	p, e := m.p(r.BaseDevice)
 	if e != nil {

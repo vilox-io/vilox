@@ -7730,7 +7730,8 @@
             "terminal_error",
             "not_dispatched",
             "unresolved",
-            "retired_effects_unknown"
+            "retired_effects_unknown",
+            "manually_released"
           ]
         }
       },
@@ -13398,7 +13399,8 @@
       "cli": "device app install",
       "mcp": "vilox_device_app_install",
       "description": "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.",
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "lifetime": "caller"
     },
     "device.app.uninstall": {
       "scope": "device.manage",
@@ -13429,7 +13431,8 @@
       "cli": "device app uninstall",
       "mcp": "vilox_device_app_uninstall",
       "description": "Uninstall an exact app, deleting its local data. Requires device management permission.",
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "lifetime": "caller"
     },
     "device.app.launch": {
       "scope": "device.manage",
@@ -13470,7 +13473,8 @@
       "cli": "device app launch",
       "mcp": "vilox_device_app_launch",
       "description": "Launch an exact app without a test session. Harmony requires an explicit ability and module.",
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "lifetime": "caller"
     },
     "device.app.terminate": {
       "scope": "device.manage",
@@ -13501,7 +13505,8 @@
       "cli": "device app terminate",
       "mcp": "vilox_device_app_terminate",
       "description": "Terminate the exact app using the selected platform management tool.",
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "lifetime": "caller"
     },
     "device.app.open-url": {
       "scope": "device.manage",
@@ -13538,7 +13543,8 @@
       "cli": "device app open-url",
       "mcp": "vilox_device_app_open_url",
       "description": "Open a URL in an explicitly selected app, subject to platform support.",
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "lifetime": "caller"
     },
     "auth.delegateDevice": {
       "scope": "bootstrap.mcp",
@@ -13794,7 +13800,8 @@
       "cli": "device app recovery execute",
       "mcp": "",
       "description": "Retire only the original execution source or its exact platform transaction under the measured recovery plan.",
-      "mcpPolicy": ""
+      "mcpPolicy": "",
+      "lifetime": "caller"
     },
     "network.rules.save": {
       "scope": "network.manual",
@@ -14250,6 +14257,30 @@
       "mcp": "vilox_goal_decide",
       "description": "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.",
       "mcpPolicy": "run"
+    },
+    "device.app.releaseUnknown": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app release-unknown",
+      "mcp": "",
+      "description": "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.",
+      "mcpPolicy": ""
     }
   },
   "x-state-transitions": {

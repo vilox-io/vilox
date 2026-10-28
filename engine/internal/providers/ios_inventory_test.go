@@ -22,6 +22,7 @@ func coreDeviceFixture(id, reality, connection, pairing, transport, ip string) m
 
 func coreDeviceTool(t *testing.T, result any) (string, string) {
 	t.Helper()
+	iosMuxInventoryFixture(t, map[string]any{"DeviceList": []any{}})
 	dir := t.TempDir()
 	data, err := json.Marshal(map[string]any{"result": result})
 	if err != nil {

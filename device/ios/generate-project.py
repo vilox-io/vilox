@@ -11,10 +11,11 @@ objects={}
 def add(key,body):objects[ID(key)]=body;return ID(key)
 shared=['Shared/JSONValue.swift','Shared/Generated.swift']
 mobile=['Mobile/ViloxMobile.swift'];runner=['Runner/ExecutionSession.swift','Runner/NativeEvents.m','Runner/NativeReadError.swift','Runner/NativeExecutor.swift','Runner/NativeServer.swift','Runner/ViloxAutomationTests.swift']
-files=list(dict.fromkeys(shared+mobile+runner))+['Runner/NativeEvents.h','Runner/Bridging.h','Demo/ContentView.swift','Demo/ViloxDemoApp.swift','Demo/ProxyAuthentication.swift','Demo/BusinessView.swift','Demo/NetworkClient.swift','Demo/hybrid.html','Shared/schema.json','Assets.xcassets']
+demo=['Demo/ContentView.swift','Demo/ViloxDemoApp.swift','Demo/ExecutionProbeView.swift','Demo/ProxyAuthentication.swift','Demo/BusinessView.swift','Demo/NetworkClient.swift']
+files=list(dict.fromkeys(shared+mobile+runner))+['Runner/NativeEvents.h','Runner/Bridging.h',*demo,'Demo/hybrid.html','Shared/schema.json','Assets.xcassets']
 for f in files:add('ref:'+f,f'isa = PBXFileReference; lastKnownFileType = {"folder.assetcatalog" if f.endswith(".xcassets") else "text.json" if f.endswith("json") else "sourcecode.c.objc" if f.endswith(".m") else "sourcecode.c.h" if f.endswith(".h") else "text.html" if f.endswith(".html") else "sourcecode.swift"}; path = {q(f)}; sourceTree = "<group>";')
 products=[];targets=[];configs=[]
-for target,typ,bundle,sources in [('ViloxMobile','application','dev.vilox.mobile',mobile),('ViloxAutomation','bundle.ui-testing','dev.vilox.automation',shared+runner),('ViloxDemo','application','dev.vilox.demo',['Demo/ContentView.swift','Demo/ViloxDemoApp.swift','Demo/ProxyAuthentication.swift','Demo/BusinessView.swift','Demo/NetworkClient.swift'])]:
+for target,typ,bundle,sources in [('ViloxMobile','application','dev.vilox.mobile',mobile),('ViloxAutomation','bundle.ui-testing','dev.vilox.automation',shared+runner),('ViloxDemo','application','dev.vilox.demo',demo)]:
  ext='app' if typ=='application' else 'xctest';prod=add('product:'+target,f'isa = PBXFileReference; explicitFileType = {"wrapper.application" if ext=="app" else "wrapper.cfbundle"}; path = {target}.{ext}; sourceTree = BUILT_PRODUCTS_DIR;');products.append(prod)
  build=[]
  for f in sources:build.append(add('build:'+target+f,f'isa = PBXBuildFile; fileRef = {ID("ref:"+f)};'))

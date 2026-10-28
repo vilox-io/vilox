@@ -98,7 +98,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         executeOwned(command, task)
     } catch (_: ExecutionSession.Stopped) {
         session.finish(task, "rejected", "EXECUTION_SESSION_STOPPING")
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        android.util.Log.e("ViloxNative", "native execution interrupted: requestId=" +
+            command.getString("requestId") + " sessionId=" + session.id +
+            " operation=" + command.getString("operation"), error)
         session.finish(task, "interrupted", "SDK_COMPLETION_UNAVAILABLE", partial = true)
     }
 

@@ -124,7 +124,6 @@ export class DirectUiTest implements UiTestBackend {
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.invoke('Driver.triggerCombineKeys', () => this.session.driver.triggerCombineKeys(first, second)); }
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.invoke('Driver.swipe', () => this.session.driver.swipe(x1, y1, x2, y2, speed)); }
   async drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.invoke('Driver.drag', () => this.session.driver.drag(x1, y1, x2, y2, speed)); }
-  async waitForIdle(idle: number, timeout: number): Promise<boolean> { return this.invoke('Driver.waitForIdle', () => this.session.driver.waitForIdle(idle, timeout)); }
   async createPointers(points: Array<Array<NativePoint>>): Promise<NativePointers> {
     if (this.current) { this.current(); }
     const matrix = PointerMatrix.create(points.length, points[0].length);

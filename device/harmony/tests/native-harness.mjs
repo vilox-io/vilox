@@ -14,7 +14,7 @@ const built=await build({stdin:{contents:`export {ExecutionSession,ExecutionStop
 export {NativeRuntime} from './NativeRuntime'; export {NativeServer} from './NativeServer';
 export {NativeExecutor} from './NativeExecutor'; export {parseNativeLayout} from './NativeLayout';
 export {abilityLaunchCommand,abilityCommandCompletion} from './AbilityLaunch';
-export {awaitAbilityForeground} from './AbilityForeground';
+export {awaitAbilityForeground,awaitAbilityBackground} from './AbilityFocus';
 export {nativeEditable} from './NativeSemantics'; export {visualGuardBounds} from './VisualGuard';
 export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCode} from './NativeReadError';`,resolveDir:path.resolve(here,'../entry/src/main/ets/native'),loader:'ts'},
  bundle:true,platform:'node',format:'esm',write:false,loader:{'.ets':'ts'},resolveExtensions:['.ets'],

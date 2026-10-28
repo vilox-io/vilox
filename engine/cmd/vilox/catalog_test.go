@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,10 +68,26 @@ func TestAppCLIExitDoesNotTreatUnknownAsSuccess(t *testing.T) {
 	for _, test := range []struct {
 		resolution, receipt string
 		want                int
-	}{{"terminal_ok", "original", 0}, {"terminal_ok", "", 2}, {"terminal_error", "original", 1}, {"not_dispatched", "gate", 1}, {"retired_effects_unknown", "retired", 2}, {"unresolved", "", 2}} {
+	}{{"terminal_ok", "original", 0}, {"terminal_ok", "", 2}, {"terminal_error", "original", 1}, {"not_dispatched", "gate", 1}, {"retired_effects_unknown", "retired", 2}, {"manually_released", "human-decision", 2}, {"unresolved", "", 2}} {
 		raw := []byte(`{"operationId":"operation","state":"unknown","resolution":"` + test.resolution + `","receiptId":"` + test.receipt + `"}`)
 		if exit := appOperationExit("device.app.reconcile", raw); exit != test.want {
 			t.Fatal(test, exit)
+		}
+	}
+}
+
+func TestManualAppReleaseExitReportsReleaseWithoutClaimingAppSuccess(t *testing.T) {
+	for _, test := range []struct {
+		resolution, receipt string
+		want                int
+	}{{"manually_released", "human-decision", 0}, {"manually_released", "", 2}, {"unresolved", "", 2}} {
+		raw := []byte(`{"operationId":"operation","state":"unknown","resolution":"` + test.resolution + `","receiptId":"` + test.receipt + `"}`)
+		if exit := appOperationExit("device.app.releaseUnknown", raw); exit != test.want {
+			t.Fatal(test, exit)
+		}
+		var op contracts.AppOperation
+		if err := json.Unmarshal(raw, &op); err != nil || appOperationSucceeded(op) {
+			t.Fatal("manual release became App success", op, err)
 		}
 	}
 }
@@ -79,7 +96,7 @@ func TestAppRecoveryUsesCanonicalCLIAndMCPNames(t *testing.T) {
 	for _, entry := range []struct {
 		words       []string
 		method, mcp string
-	}{{[]string{"device", "app", "recovery", "plan", "--operation-id", "op"}, "device.app.recovery.plan", "vilox_device_app_recovery_plan"}, {[]string{"device", "app", "reconcile", "--operation-id", "op"}, "device.app.reconcile", "vilox_device_app_reconcile"}, {[]string{"device", "app", "recovery", "execute", "--plan-id", "plan"}, "device.app.recovery.execute", ""}} {
+	}{{[]string{"device", "app", "recovery", "plan", "--operation-id", "op"}, "device.app.recovery.plan", "vilox_device_app_recovery_plan"}, {[]string{"device", "app", "reconcile", "--operation-id", "op"}, "device.app.reconcile", "vilox_device_app_reconcile"}, {[]string{"device", "app", "recovery", "execute", "--plan-id", "plan"}, "device.app.recovery.execute", ""}, {[]string{"device", "app", "release-unknown", "--operation-id", "op"}, "device.app.releaseUnknown", ""}} {
 		method, _, err := catalogInvocation(entry.words)
 		if err != nil || method != entry.method {
 			t.Fatal(entry, method, err)

@@ -202,15 +202,12 @@ func (r *recorder) run(ctx context.Context, c providers.Command, input io.Reader
 		// exit alone is insufficient when a tool left a child behind.
 		command.ChildrenClosed = errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH)
 	}
-	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed || c.RequireEmptyStderr && len(command.Stderr) != 0 {
-		command.ErrorCode = "APP_COMMAND_RESULT_UNCONFIRMED"
-	}
-	r.journal.Commands[index] = command
-	if err := r.save(); err != nil {
-		return nil, err
-	}
-	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed || c.RequireEmptyStderr && len(command.Stderr) != 0 {
-		failure := &providers.CommandError{ExitCode: command.ExitCode, ContextErr: ctx.Err(), Stdout: command.Stdout, Stderr: command.Stderr, OutputComplete: command.OutputComplete}
+	// Capture completion once, before persisting it. A later caller deadline
+	// must not make the returned error disagree with the original journal.
+	contextErr := ctx.Err()
+	var failure *providers.CommandError
+	if waitErr != nil || contextErr != nil || !command.OutputComplete || !command.ChildrenClosed || c.RequireEmptyStderr && len(command.Stderr) != 0 {
+		failure = &providers.CommandError{ExitCode: command.ExitCode, ContextErr: contextErr, Stdout: command.Stdout, Stderr: command.Stderr, OutputComplete: command.OutputComplete}
 		if status, ok := func() (syscall.WaitStatus, bool) {
 			if cmd.ProcessState == nil {
 				return 0, false
@@ -220,6 +217,16 @@ func (r *recorder) run(ctx context.Context, c providers.Command, input io.Reader
 		}(); ok && status.Signaled() {
 			failure.Signal = status.Signal()
 		}
+		command.ErrorCode = "APP_COMMAND_RESULT_UNCONFIRMED"
+		if contextErr != nil {
+			command.ErrorCode = failure.Error()
+		}
+	}
+	r.journal.Commands[index] = command
+	if err := r.save(); err != nil {
+		return nil, err
+	}
+	if failure != nil {
 		return nil, failure
 	}
 	return command.Stdout, nil

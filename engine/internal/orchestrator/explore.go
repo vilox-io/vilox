@@ -98,7 +98,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 	verdicts := []contracts.Verdict{}
 	latest, startErr := o.transitionRun(context.Background(), r.WorkspaceID, r.RunID, lifecycle.RunEvent{Kind: "start"})
 	if startErr != nil {
-		o.reportSealFailed(r)
+		o.reportSealFailed(r, startErr)
 		return
 	}
 	r = latest
@@ -149,7 +149,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 	}
 	o.mu.Unlock()
 	if e != nil {
-		o.reportSealFailed(r)
+		o.reportSealFailed(r, e)
 	}
 }
 func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, device string, definition ExplorationDefinition, config model.Config) contracts.Attempt {

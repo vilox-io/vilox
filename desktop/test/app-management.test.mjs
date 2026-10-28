@@ -29,6 +29,43 @@ function receipt(method, params, patch = {}) {
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { resolve, promise }; }
 
+test("manual release preserves unknown, requires the exact confirmed operation and permits a new request", async () => {
+  const original = receipt("device.app.install", { deviceId: "device-a" }, { state: "unknown", resolution: "unresolved" });
+  const released = { ...original, resolution: "manually_released", receiptId: "app_release_original" };
+  const ui = harness(async (method, workspace, params) => {
+    if (method === "device.app.releaseUnknown") {
+      assert.equal(workspace, ""); assert.deepEqual(params, { operationId: original.operationId }); return released;
+    }
+    return method === "device.app.install" ? original : receipt(method, params);
+  });
+  await ui.controller.execute("install", { file: "/Users/test/App.ipa" });
+  await assert.rejects(ui.controller.releaseUnknown("another-operation"), /原操作已变化/);
+  assert.equal(ui.calls.length, 1);
+  await ui.controller.releaseUnknown(original.operationId);
+  assert.equal(ui.view().operation.state, "unknown");
+  assert.equal(terminalLocator(ui.view().locator, ui.view().operation), true);
+  await ui.controller.execute("launch", { appId: "dev.demo" });
+  assert.deepEqual(ui.calls.map(call => call[0]), ["device.app.install", "device.app.releaseUnknown", "device.app.launch"]);
+});
+
+test("a lost release response requires querying the original and never replays the install", async () => {
+  const original = receipt("device.app.install", { deviceId: "device-a" }, { state: "unknown", resolution: "unresolved" });
+  const ui = harness(async method => {
+    if (method === "device.app.install") return original;
+    if (method === "device.app.releaseUnknown") throw new Error("connection lost");
+    assert.equal(method, "device.operation.get");
+    return { result: { ...original, resolution: "manually_released", receiptId: "app_release_original" } };
+  });
+  await ui.controller.execute("install", { file: "/Users/test/App.ipa" });
+  await ui.controller.releaseUnknown(original.operationId);
+  assert.equal(terminalLocator(ui.view().locator, ui.view().operation), false);
+  await assert.rejects(ui.controller.execute("install", { file: "/Users/test/App.ipa" }), /原 App 操作/);
+  await ui.controller.readOriginal();
+  assert.equal(ui.view().operation.state, "unknown");
+  assert.equal(terminalLocator(ui.view().locator, ui.view().operation), true);
+  assert.deepEqual(ui.calls.map(call => call[0]), ["device.app.install", "device.app.releaseUnknown", "device.operation.get"]);
+});
+
 test("App operations are independent of a workspace and uninstall requires a distinct confirmation", async () => {
   const ui = harness(async (method, workspace, params) => receipt(method, params));
   for (const [action, params] of [["install", { file: "/Users/test/App.apk" }], ["launch", { appId: "dev.demo" }], ["terminate", { appId: "dev.demo" }]]) {

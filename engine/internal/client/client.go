@@ -103,9 +103,11 @@ func RequestID() string {
 }
 
 // WithRPCBudget bounds an RPC through its complete response body, including
-// byte-preserving browser forwarding. Model and attempt operations retain their
-// caller lifetime; no RPC timer may become a hidden model-execution limit.
-// Event streams have their own lifetime.
+// byte-preserving browser forwarding. Methods with caller lifetime add no
+// transport cutoff: model/attempt calls retain their caller's lifetime, and
+// admitted App operations retain their Engine-owned absolute deadline. A local
+// RPC timer must not discard an operation's still-pending completion receipt.
+// Caller cancellation and event-stream lifetimes remain independent.
 func WithRPCBudget(ctx context.Context, method string) (context.Context, context.CancelFunc) {
 	if contracts.Methods[method].Lifetime == "caller" {
 		return context.WithCancel(ctx)

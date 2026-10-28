@@ -2,10 +2,57 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"dev.vilox/engine/internal/providers"
 )
+
+type productIdentityProvider struct {
+	*bindingLifecycleProvider
+	match bool
+	err   error
+	calls int
+}
+
+func (p *productIdentityProvider) PreparationArtifactsMatch(context.Context, contracts.PreparationRecord, providers.Preparation) (bool, error) {
+	p.calls++
+	return p.match, p.err
+}
+
+func TestPreparationReuseDelegatesCompleteProductIdentityToItsPlatform(t *testing.T) {
+	a, p, id := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	record := completedBindingFixture(t, a, id, "w")
+	artifact := filepath.Join(t.TempDir(), "same-descriptor.xctestrun")
+	if err := os.WriteFile(artifact, []byte("unchanged descriptor"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := providers.ArtifactHash(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Parameters = map[string]any{"app": "dev.vilox.fixture", "allowedApps": []string{"dev.vilox.fixture"}, "artifactHash": hash}
+	if err = a.Store.Put(ctx, "preparation", record.PreparationID, "w", record); err != nil {
+		t.Fatal(err)
+	}
+	owner := &productIdentityProvider{bindingLifecycleProvider: p}
+	a.providers["android"] = owner
+	prepared, err := a.currentPreparation(ctx, id, providers.Preparation{WorkspaceID: "w", Artifact: artifact})
+	if err != nil || prepared != nil || owner.calls != 1 {
+		t.Fatal("descriptor equality bypassed the platform product identity", prepared, owner.calls, err)
+	}
+	owner.err = errors.New("fixture product graph unreadable")
+	if _, err = a.Prepare(ctx, id, providers.Preparation{WorkspaceID: "w", Artifact: artifact}); !errors.Is(err, owner.err) {
+		t.Fatal("product preflight error was not retained", err)
+	}
+	if p.plans.Load() != 0 || p.effects.Load() != 0 || len(p.closed) != 0 {
+		t.Fatal("product preflight error changed the healthy source")
+	}
+}
 
 func TestPrepareReusesTheHealthySourceWithoutAnotherSetupOrInstall(t *testing.T) {
 	a, p, id := bindingLifecycleFixture(t)

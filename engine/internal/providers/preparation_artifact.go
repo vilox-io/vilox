@@ -194,16 +194,24 @@ func TestProductPlan(descriptor string, document map[string]any) ([]ProductEntry
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
 	return ordered, nil
 }
-func FreezeTestProducts(r *AgentRegistry, record contracts.PreparationRecord) (string, string, error) {
-	source := filepath.Dir(Parameter(record, "artifact"))
-	target := filepath.Join(PreparationDir(r, record), "products")
+func PreparedTestProducts(record contracts.PreparationRecord) ([]ProductEntry, error) {
 	raw, err := json.Marshal(record.Parameters["productEntries"])
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	var entries []ProductEntry
 	if err = json.Unmarshal(raw, &entries); err != nil || len(entries) == 0 {
-		return "", "", errors.New("IOS_FROZEN_PRODUCT_PLAN_REQUIRED")
+		return nil, errors.New("IOS_FROZEN_PRODUCT_PLAN_REQUIRED")
+	}
+	return entries, nil
+}
+
+func FreezeTestProducts(r *AgentRegistry, record contracts.PreparationRecord) (string, string, error) {
+	source := filepath.Dir(Parameter(record, "artifact"))
+	target := filepath.Join(PreparationDir(r, record), "products")
+	entries, err := PreparedTestProducts(record)
+	if err != nil {
+		return "", "", err
 	}
 	if err = os.MkdirAll(target, 0700); err != nil {
 		return "", "", err

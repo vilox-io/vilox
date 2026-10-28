@@ -120,6 +120,9 @@ func (p *Provider) Discover(context.Context) (providers.Discovery, error) {
 	defer p.mu.Unlock()
 	return providers.Discovery{Devices: []contracts.Device{p.device()}, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
+func (p *Provider) PreparationArtifactsMatch(ctx context.Context, r contracts.PreparationRecord, requested providers.Preparation) (bool, error) {
+	return (&providers.PlatformProvider{}).PreparationArtifactsMatch(ctx, r, requested)
+}
 func (p *Provider) PlanPreparation(_ context.Context, r contracts.PreparationRecord, _ providers.Preparation) (contracts.PreparationRecord, error) {
 	providers.AddStep(&r, "test_bind")
 	return r, nil

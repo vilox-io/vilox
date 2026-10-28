@@ -18,6 +18,10 @@ func (p *Provider) hardwareIdentity(ctx context.Context, d contracts.Device) (st
 	if err != nil {
 		return "", err
 	}
+	return hardwareIdentityFromOutput(out)
+}
+
+func hardwareIdentityFromOutput(out []byte) (string, error) {
 	matches := hardwareUDID.FindAllStringSubmatch(string(out), -1)
 	if len(matches) != 1 {
 		return "", errors.New("HARMONY_UDID_UNCONFIRMED")

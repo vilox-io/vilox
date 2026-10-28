@@ -17,7 +17,6 @@ type inputScope struct {
 	run              *contracts.Run
 	attempt          *contracts.Attempt
 	ownerRefreshUsed bool
-	retirement       bool
 }
 
 func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (contracts.Workspace, int64, error) {
@@ -73,7 +72,7 @@ func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope,
 		return a.Store.Batch(ctx, all, event, id, nil)
 	}
 	err := commit()
-	if !errors.Is(err, store.ErrConflict) || scope.run == nil || scope.ownerRefreshUsed || scope.retirement {
+	if !errors.Is(err, store.ErrConflict) || scope.run == nil || scope.ownerRefreshUsed {
 		return err
 	}
 	refreshed := append([]store.Doc{}, scope.guards...)

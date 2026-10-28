@@ -114,6 +114,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
+	if e = supervisor.Recover(ctx); e != nil {
+		return e
+	}
 	orch := orchestrator.New(db, a, auth, ev, n, supervisor)
 	if e = orch.Recover(ctx); e != nil {
 		return e

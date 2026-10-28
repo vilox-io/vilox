@@ -24,6 +24,10 @@ func appShellCommand(t *lifecycleTransport, args []string, timeout time.Duration
 // hiding it inside adb install. The preparation path shares the same session
 // receipt parsers; neither path invents finality from an abandon acknowledgement.
 func (p *Provider) installApp(ctx context.Context, d contracts.Device, r providers.AppRequest, t *lifecycleTransport, commands providers.AppCommands, user string) (string, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return "", providers.RejectApp(errors.New("ANDROID_INSTALL_DEADLINE_REQUIRED"))
+	}
 	if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
 		return "", providers.RejectApp(err)
 	}
@@ -46,12 +50,15 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 	if err = commands.Transaction("android-package-installer", map[string]string{"sessionId": session, "userId": user, "transportId": t.id, "hardware": t.identity, "boot": t.boot}); err != nil {
 		return "", err
 	}
-	write := appShellCommand(t, []string{"pm", "install-write", "-S", strconv.FormatInt(info.Size(), 10), session, "base.apk", "-"}, time.Minute)
+	// APK transfer and the platform's commit receipt share the admitted
+	// absolute deadline. A separate upload timer can terminate the stream
+	// before that deadline, leaving the already-created session unresolved.
+	write := appShellCommand(t, []string{"pm", "install-write", "-S", strconv.FormatInt(info.Size(), 10), session, "base.apk", "-"}, time.Until(deadline))
 	out, err = commands.RunFile(ctx, write, r.Artifact)
 	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(out)), "Success") {
 		return "", errors.New("ANDROID_INSTALL_SESSION_WRITE_UNCONFIRMED")
 	}
-	out, err = commands.Run(ctx, appShellCommand(t, []string{"pm", "install-commit", session}, 2*time.Minute))
+	out, err = commands.Run(ctx, appShellCommand(t, []string{"pm", "install-commit", session}, time.Until(deadline)))
 	if err != nil || strings.TrimSpace(string(out)) != "Success" {
 		raw := strings.TrimSpace(string(out))
 		stdout, stderr := out, []byte(nil)

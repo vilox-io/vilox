@@ -119,7 +119,7 @@ func TestOperatorLifecycleAndRestrictedSocketCannotAcquireOperator(t *testing.T)
 	}
 }
 func TestClosingAdmissionUsesActualContractMethods(t *testing.T) {
-	for _, method := range []string{"manual.close", "device.closePreparationResources", "network.close"} {
+	for _, method := range []string{"manual.close", "device.closePreparationResources", "network.close", "device.app.releaseUnknown"} {
 		if _, ok := contracts.Methods[method]; !ok || !closureMethod(method) {
 			t.Fatal(method)
 		}

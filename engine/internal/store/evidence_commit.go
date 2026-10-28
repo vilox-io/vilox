@@ -151,11 +151,11 @@ func writeEvents(ctx context.Context, tx *sql.Tx, events []EventData) error {
 // owns the whole transaction; only shared transactions need inner savepoints.
 // No job is acknowledged before the FULL WAL commit. A storage failure aborts
 // the whole group and fences future effects; there is no optimistic success path.
-func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommit) ([]EvidenceCommitResult, error) {
-	results := make([]EvidenceCommitResult, len(groups))
+func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommit) (results []EvidenceCommitResult, result error) {
+	defer func() { result = s.writeResult(ctx, result) }()
+	results = make([]EvidenceCommitResult, len(groups))
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		s.recordWriteError(err)
 		return nil, err
 	}
 	defer tx.Rollback()
@@ -164,7 +164,6 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 		name := fmt.Sprintf("evidence_job_%d", index)
 		if isolate {
 			if _, err = tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
-				s.recordWriteError(err)
 				return nil, err
 			}
 		}
@@ -208,12 +207,10 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 		jobErr := apply()
 		if jobErr != nil {
 			if !errors.Is(jobErr, ErrConflict) && !errors.Is(jobErr, ErrEvidenceQuota) {
-				s.recordWriteError(jobErr)
 				return nil, jobErr
 			}
 			if !isolate {
 				if err = tx.Rollback(); err != nil {
-					s.recordWriteError(err)
 					return nil, err
 				}
 				results[index] = EvidenceCommitResult{Err: jobErr}
@@ -221,25 +218,21 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 				return results, nil
 			}
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO "+name); err != nil {
-				s.recordWriteError(err)
 				return nil, err
 			}
 			results[index] = EvidenceCommitResult{Err: jobErr}
 		}
 		if isolate {
 			if _, err = tx.ExecContext(ctx, "RELEASE "+name); err != nil {
-				s.recordWriteError(err)
 				return nil, err
 			}
 		}
 	}
 	reconcile, err := s.pendingReservationUpdate(ctx, tx)
 	if err != nil {
-		s.recordWriteError(err)
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
-		s.recordWriteError(err)
 		return nil, err
 	}
 	reconcile()

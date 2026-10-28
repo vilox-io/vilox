@@ -29,6 +29,13 @@ and validates the package identity and platform before dispatch. Uninstall
 removes that App's data and requires the user's scoped authorization. Existing
 manual/test ownership is never preempted. An unknown result retains its
 operation ID and ownership; do not repeat the command to guess success.
+For ordinary App management only, a human may explicitly choose
+`vilox device app release-unknown --operation-id ID` after the local source and
+all its children have closed and no independent platform transaction remains.
+This human-only command is not an MCP tool. It records a separate release
+decision and preserves `state=unknown`; `resolution=manually_released` is not
+proof of remote completion or cancellation. Never choose it automatically or
+apply it to native input/test-session quarantine.
 
 For testing and other project work, read the projects, match the user's intended
 App/project, and explicitly call `vilox_workspace_select` with that workspace ID.
@@ -101,7 +108,8 @@ endpoint, absent process or absent package alone is not terminal evidence.
 not prove an in-flight native call terminated. Unknown work retains the fence
 and original owner. Preserve failed and interrupted attempts; never delete
 state, replay an unknown operation, fabricate terminal receipts or use manual
-attestation to release quarantine.
+attestation to release native-input quarantine. The explicit human App-management
+release described above is a different decision, not terminal-effect evidence.
 
 ## Evidence and handoff
 

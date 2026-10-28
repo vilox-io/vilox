@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-func TestRetirementClaimCanAdvanceOnlyAfterUnexecutedBusyRejection(t *testing.T) {
-	for _, settlement := range []string{"rejected_before_effect", "interrupted", "settled_error", "settled_ok"} {
+func TestRetirementClaimCanAdvanceOnlyAfterUnexecutedInput(t *testing.T) {
+	for _, settlement := range []string{"not_sent", "dispatching-not-sent", "rejected_before_effect", "interrupted", "settled_error", "settled_ok"} {
 		t.Run(settlement, func(t *testing.T) {
 			n := setupNet(t)
 			s := openMock(t, n, "manual")
@@ -24,19 +24,25 @@ func TestRetirementClaimCanAdvanceOnlyAfterUnexecutedBusyRejection(t *testing.T)
 			}
 			input := contracts.NativeInput{InputID: "original", OwnerID: "run", DeviceID: s.DeviceID, Operation: "terminate", CertaintyMode: "native_rpc", SessionID: "session", Settlement: settlement,
 				Execution: contracts.NativeExecutionReply{RequestID: "original", SessionID: "session", Status: "rejected", Code: "NATIVE_EXECUTOR_BUSY"}}
+			if settlement == "not_sent" || settlement == "dispatching-not-sent" {
+				input.Settlement, input.StudioState, input.Execution = "not_sent", "planned", contracts.NativeExecutionReply{}
+				if settlement == "dispatching-not-sent" {
+					input.StudioState = "dispatching"
+				}
+			}
 			if err := n.DB.Put(ctx, "input", input.InputID, "w", input); err != nil {
 				t.Fatal(err)
 			}
 			id, err := n.ClaimRetirementInput(ctx, "w", "run", s.DeviceID, "new")
 			want := "original"
-			if settlement == "rejected_before_effect" {
+			if settlement == "rejected_before_effect" || settlement == "not_sent" {
 				want = "new"
 			}
 			if err != nil || id != want {
 				t.Fatal(id, err)
 			}
 			var original contracts.NativeInput
-			if _, err := n.DB.Get(ctx, "input", input.InputID, &original); err != nil || original.Settlement != settlement {
+			if _, err := n.DB.Get(ctx, "input", input.InputID, &original); err != nil || original.Settlement != input.Settlement || original.StudioState != input.StudioState {
 				t.Fatal("original result changed", original, err)
 			}
 		})

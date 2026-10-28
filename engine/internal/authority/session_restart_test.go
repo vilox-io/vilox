@@ -59,6 +59,28 @@ func TestExecutorReplacementRetainsBindingUntilFreshSessionIsPublished(t *testin
 				if err != nil || owner.SessionID != fresh.SessionID {
 					t.Fatal("owner retained the old session", owner, err)
 				}
+				if err = a.Release(ctx, "w", owner.HoldID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			closed, err := a.ClosePreparationResources(ctx, "w", fresh.PreparationID)
+			if err != nil || closed.State != "resources_closed" || !closed.KeepFenced || closed.CandidateDevice.Fenced {
+				t.Fatal("published replacement failed to close", closed, err)
+			}
+			requireRetiredPreparation(t, capturedDevice(t, a, ctx, device))
+			// Startup must reach the same conclusion from the closed producer
+			// and published session, without repeating any platform cleanup.
+			stale := fresh
+			stale.HoldID, stale.Fenced = "", true
+			if err = a.Store.Put(ctx, "device", device, "", stale); err != nil {
+				t.Fatal(err)
+			}
+			if err = a.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			requireRetiredPreparation(t, capturedDevice(t, a, ctx, device))
+			if len(p.closed) != 2 || len(p.Commands()) != 0 {
+				t.Fatal("closed replacement was executed again", p.closed, p.Commands())
 			}
 		})
 	}

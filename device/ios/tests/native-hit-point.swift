@@ -55,4 +55,9 @@ for (key, replacement) in [("text", "changed" as Any), ("bounds", [60, 2376, 114
     rejects { _ = try NativeTargetValidation.point(source: captured, live: changed, sourceIdentity: "native-A", liveIdentity: "native-A",
                                              sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport, fields: nil) }
 }
+do {
+    _ = try NativeTargetValidation.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-A",
+        sourcePoint: nativePoint, livePoint: [361, 806], viewport: viewport, fields: ["id"])
+    preconditionFailure("changed point lost its target-changed classification")
+} catch NativeTargetValidation.Failure.changed { checks += 1 }
 print("Swift captured hit-point dispatch guard: \(checks) production-function checks passed; no XCTest/device execution")

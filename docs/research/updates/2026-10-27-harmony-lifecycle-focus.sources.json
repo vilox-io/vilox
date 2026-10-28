@@ -1,0 +1,64 @@
+{
+  "repository": "openharmony/testfwk_arkxtest",
+  "remoteHead": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+  "localCheckoutUnchanged": "a9a8b4700b0b79ee0057f36de6e351d7e647a656",
+  "path": "uitest/server/system_ui_controller.cpp",
+  "sha256": "8b22e82dea561b8666578dee41f62427484094b6341b233fcce2a808858be537",
+  "readFunctions": [
+    "UiEventMonitor::WaitEventIdle",
+    "SysUiController::WaitForUiSteady"
+  ],
+  "capturedAt": "2026-10-28T01:00:26.013465+00:00",
+  "checkedAt": "2026-10-28T01:00:26.013465+00:00",
+  "method": "git ls-remote origin HEAD; fetch exact SHA; git show selected functions; original checkout unchanged",
+  "primarySource": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/server/system_ui_controller.cpp",
+  "negativeControl": {
+    "baseline": "harmony-focus-r6/negative-control-baseline.log",
+    "candidate": "harmony-focus-r6/negative-control-candidate.log",
+    "scope": "isolated source-level test, not device acceptance"
+  },
+  "runtime": {
+    "sourceTreeSha256": "1749816ccd09934f183e116210cbcf364a3923c0c3bcac2ec6c8fbdd32c8ee3f",
+    "phoneRepeatDirectories": [
+      "harmony-background-r6-repeat-1",
+      "harmony-background-r6-repeat-2",
+      "harmony-background-r6-repeat-3",
+      "harmony-background-r6-repeat-4",
+      "harmony-background-r6-repeat-5",
+      "harmony-background-r6-repeat-6",
+      "harmony-background-r6-repeat-7",
+      "harmony-background-r6-repeat-8",
+      "harmony-background-r6-repeat-9",
+      "harmony-background-r6-repeat-10"
+    ],
+    "simulator": "harmony-sim-background-r6-r1",
+    "fullRun": "six-device-full-r6-r1",
+    "fullRunState": "finished_undetermined_vivo_usb_interruption",
+    "perDeviceAssessment": "six-device-full-r6-r1/per-device-acceptance.json",
+    "completeDeviceSlices": 5,
+    "separateVivoFullRun": {
+      "directory": "vivo-full-r6-r2",
+      "runId": "run_582475b6c0dc2b590650c956a68fe11c",
+      "passed": 22,
+      "applicable": 22,
+      "allAttemptsFirst": true,
+      "assessment": "vivo-full-r6-r2/acceptance.json"
+    },
+    "subsequentSameSourceFullRun": {
+      "directory": "six-device-full-r6-r2",
+      "runId": "run_fb8a25e96cbd894eb06967f661e926b7",
+      "applicablePassed": 132,
+      "checksPassed": 420,
+      "requiredClosureWithProof": 954,
+      "allAttemptsFirst": true,
+      "assessment": "six-device-full-r6-r2/acceptance.json"
+    }
+  },
+  "verification": "../verification/run-s5wvgz8_/results.json",
+  "limitations": [
+    "Historical SDK catch erased exact read branch; not reconstructed",
+    "Upstream runtime/performance not executed",
+    "Repetition window overlaps host verification/native preparations; no isolated performance attribution",
+    "Original six-device Run remains undetermined; subsequent same-source full Run separately establishes132first-pass results without rewriting history"
+  ]
+}

@@ -33,7 +33,6 @@ export interface UiTestBackend {
   triggerCombineKeys(first: number, second: number): Promise<void>;
   swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;
   drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;
-  waitForIdle(idle: number, timeout: number): Promise<boolean>;
   createPointers(points: Array<Array<NativePoint>>): Promise<NativePointers>;
 }
 export interface NativeInputMode { addition: boolean; }

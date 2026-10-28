@@ -37,6 +37,9 @@ if args.project == 'device/harmony':
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 with log.open('wb') as out:
  result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
+if result.returncode:
+ # Keep the actual failure in the caller's immutable verification log too.
+ print(log.read_text(errors='replace'),end='')
 if result.returncode == 0 and args.project == 'device/harmony':
  artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-unsigned.hap')
  with zipfile.ZipFile(artifact) as archive:

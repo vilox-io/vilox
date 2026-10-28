@@ -92,16 +92,16 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 			return errors.New("APP_RETIREMENT_OWNER_UNCONFIRMED")
 		}
 		plan = previous
-		var rejected contracts.NativeInput
-		inputRevision, inputErr := o.Store.GetInWorkspace(ctx, "input", plan.InputID, r.WorkspaceID, &rejected)
-		if inputErr == nil && contracts.NativeBusyRejection(rejected) && rejected.OwnerID == r.RunID && rejected.DeviceID == device && rejected.HoldID == hold.HoldID && rejected.Operation == "terminate" {
+		var priorInput contracts.NativeInput
+		inputRevision, inputErr := o.Store.GetInWorkspace(ctx, "input", plan.InputID, r.WorkspaceID, &priorInput)
+		if inputErr == nil && contracts.NativeInputUnexecuted(priorInput) && priorInput.OwnerID == r.RunID && priorInput.DeviceID == device && priorInput.HoldID == hold.HoldID && priorInput.Operation == "terminate" {
 			plan.InputID = store.ID("app_retire")
 			// Persist the new admission identity before updating endpoint claims.
 			// A crash between these steps resumes this same unsubmitted plan.
 			if err := o.Store.Batch(ctx, []store.Doc{
 				{Kind: "app_retirement", ID: hold.HoldID, Workspace: r.WorkspaceID, Value: plan, Expected: &planRevision},
-				{Kind: "input", ID: rejected.InputID, Workspace: r.WorkspaceID, Expected: &inputRevision, ReadOnly: true},
-			}, "app.retirement_readmission_planned", r.RunID, map[string]any{"previousInputId": rejected.InputID, "inputId": plan.InputID}); err != nil {
+				{Kind: "input", ID: priorInput.InputID, Workspace: r.WorkspaceID, Expected: &inputRevision, ReadOnly: true},
+			}, "app.retirement_readmission_planned", r.RunID, map[string]any{"previousInputId": priorInput.InputID, "inputId": plan.InputID}); err != nil {
 				return err
 			}
 		} else if inputErr != nil && !errors.Is(inputErr, store.ErrNotFound) {

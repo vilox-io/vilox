@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-26T10:56:05.728531+00:00",
+  "updatedAt": "2026-10-28T08:18:24.074446+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -28,8 +28,8 @@
     ]
   },
   "counts": {
-    "repositoryReferences": 142,
-    "canonicalPublicProjects": 140,
+    "repositoryReferences": 143,
+    "canonicalPublicProjects": 141,
     "userExactRepositoryReferences": 49,
     "internalOrBusinessReferences": 5
   },
@@ -1750,6 +1750,17 @@
           "head": "d2e17e0891a6f7258fcb7ebaacdfecc7f410eacc",
           "previousHead": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
           "changed": true
+        },
+        {
+          "repository": "appium/appium-ios",
+          "checkedAt": "2026-10-28T08:18:24.074446+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c",
+          "previousHead": "d2e17e0891a6f7258fcb7ebaacdfecc7f410eacc",
+          "changed": true,
+          "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -2006,6 +2017,32 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c",
+          "path": "packages/simulator/README.md",
+          "sha256": "1fd480fa157f84ad3b8d6174e77624dc6e0b43f5908ef2959eddeb60013a8f77",
+          "url": "https://github.com/appium/appium-ios/blob/a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c/packages/simulator/README.md",
+          "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json",
+          "readRanges": [
+            [
+              65,
+              88
+            ]
+          ]
+        },
+        {
+          "commit": "a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c",
+          "path": "packages/simulator/lib/extensions/settings.ts",
+          "sha256": "4b5561955b67cbb1195685a672df6e8077e81d4656fbe23e4db0a4653f10bf3c",
+          "url": "https://github.com/appium/appium-ios/blob/a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c/packages/simulator/lib/extensions/settings.ts",
+          "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json",
+          "readRanges": [
+            [
+              393,
+              454
+            ]
+          ]
         }
       ],
       "historicalSourceEvidence": [],
@@ -2044,6 +2081,25 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "id": "simulator-keyboard-20261028",
+          "checkedAt": "2026-10-28T08:18:24.074446+00:00",
+          "commit": "a41e1a5c4b0b4419a75b7cfb45f20b2f2f81293c",
+          "report": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.md",
+          "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json",
+          "readSourceCount": 2,
+          "runtimeExecuted": false,
+          "viloxRuntimeExecuted": true,
+          "mechanisms": [
+            {
+              "name": "Xcode 27 DeviceHub global hardware keyboard preference",
+              "decision": "environment-preparation",
+              "reason": "Positive and negative controls isolate software keyboard visibility from successful input. No assertion or native input implementation changed.",
+              "viloxImplementationStatus": "Original simulator preference restored through DeviceHub UI; full rerun pending."
+            }
+          ],
+          "performanceReproduced": false
         }
       ]
     },
@@ -2158,16 +2214,103 @@
           "head": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
           "previousHead": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
           "changed": false
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "checkedAt": "2026-10-27T17:59:22.668403+00:00",
+          "head": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "exitCode": 0,
+          "previousHead": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "changed": false
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "repository": "appium/appium-remote-debugger",
+          "commit": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "path": "lib/rpc/rpc-client.ts",
+          "url": "https://github.com/appium/appium-remote-debugger/blob/cb98aa8766f71a9baed712ee21e6779d8a812b4e/lib/rpc/rpc-client.ts",
+          "fetchedAt": "2026-10-27T18:00:19.295101+00:00",
+          "readRanges": [
+            [
+              840,
+              934
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "commit": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "path": "lib/rpc/rpc-message-handler.ts",
+          "url": "https://github.com/appium/appium-remote-debugger/blob/cb98aa8766f71a9baed712ee21e6779d8a812b4e/lib/rpc/rpc-message-handler.ts",
+          "fetchedAt": "2026-10-27T18:00:19.083011+00:00",
+          "readRanges": [
+            [
+              1,
+              150
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "commit": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "path": "lib/rpc/rpc-client-simulator.ts",
+          "url": "https://github.com/appium/appium-remote-debugger/blob/cb98aa8766f71a9baed712ee21e6779d8a812b4e/lib/rpc/rpc-client-simulator.ts",
+          "fetchedAt": "2026-10-27T18:00:19.103122+00:00",
+          "readRanges": [
+            [
+              1,
+              130
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "commit": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "path": "lib/mixins/connect.ts",
+          "url": "https://github.com/appium/appium-remote-debugger/blob/cb98aa8766f71a9baed712ee21e6779d8a812b4e/lib/mixins/connect.ts",
+          "fetchedAt": "2026-10-27T18:01:49.793758+00:00",
+          "readRanges": [
+            [
+              1,
+              185
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "commit": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "path": "lib/mixins/events.ts",
+          "url": "https://github.com/appium/appium-remote-debugger/blob/cb98aa8766f71a9baed712ee21e6779d8a812b4e/lib/mixins/events.ts",
+          "fetchedAt": "2026-10-27T18:01:50.999600+00:00",
+          "readRanges": [
+            [
+              1,
+              76
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        }
+      ],
       "historicalSourceEvidence": [],
       "absorption": {
         "status": "needs-reconciliation",
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md"
+      ]
     },
     {
       "id": "appium/appium-uiautomator2-driver",
@@ -2281,6 +2424,14 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "appium/appium-uiautomator2-server",
+          "checkedAt": "2026-10-27T23:39:09.168238+00:00",
+          "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "exitCode": 0,
+          "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
+          "scope": "SDK connection failure and native server lifecycle selected ranges only"
         }
       ],
       "sourceEvidence": [
@@ -2355,6 +2506,20 @@
           "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/UiElementSnapshot.java",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "collectAttributes and includedAttributes source projection"
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/server/ServerInstrumentation.java",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/server/ServerInstrumentation.java",
+          "sha256": "40cc0322ad98112e54930366a1e338e5b34d1c66a40d2dc7351cb139bac0b6a5",
+          "readRanges": [
+            [
+              1,
+              265
+            ]
+          ],
+          "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
+          "reviewStatus": "selected-ranges-deep-read"
         }
       ],
       "historicalSourceEvidence": [
@@ -2404,6 +2569,9 @@
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
         }
+      ],
+      "researchUpdates": [
+        "updates/2026-10-27-android-sdk-readiness.md"
       ]
     },
     {
@@ -2550,6 +2718,57 @@
           "error": null,
           "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
           "changed": false
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-27T17:59:22.793637+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "exitCode": 0,
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-28T00:39:52.336258+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-27-ios-system-overlay.sources.json",
+          "scope": "selected system alert, active-app and point-owner paths; no upstream runtime benchmark"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-28T01:46:13.224462+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected snapshot, visibility, hitpoint, query-cache implementations; no upstream runtime benchmark"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-28T05:03:50.467327+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "record": "updates/2026-10-27-ios-native-hit-testing.sources.json",
+          "scope": "Selected native hittable, hit-point and separate AX hit-test entrypoints; local ABI and implementations also inspected. Upstream runtime not executed."
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-28T06:08:13.723348+00:00",
+          "exitCode": 0,
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
         }
       ],
       "sourceEvidence": [
@@ -2690,6 +2909,82 @@
           "path": "WebDriverAgentLib/Categories/XCUIApplication+FBHelpers.m",
           "record": "updates/2026-10-26-native-failure-root-causes.md",
           "scope": "selected lifecycle or physical service transport; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElementQuery+FBHelpers.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Routing/FBXCElementSnapshotWrapper.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+          "record": "updates/2026-10-27-native-sdk-costs.sources.json",
+          "scope": "selected native SDK cost and current/cached snapshot behavior; not a whole-repository audit"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "PrivateHeaders/XCTest/XCAXClient_iOS.h",
+          "record": "updates/2026-10-27-ios-native-hit-testing.sources.json",
+          "scope": "Selected iOS native hit-test contracts; header presence alone failed runtime counterexample. Not a full audit or upstream benchmark."
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "PrivateHeaders/XCTest/XCUIHitPointResult.h",
+          "record": "updates/2026-10-27-ios-native-hit-testing.sources.json",
+          "scope": "Selected iOS native hit-test contracts; header presence alone failed runtime counterexample. Not a full audit or upstream benchmark."
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+          "record": "updates/2026-10-27-ios-native-hit-testing.sources.json",
+          "scope": "Selected iOS native hit-test contracts; header presence alone failed runtime counterexample. Not a full audit or upstream benchmark."
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+          "url": "https://raw.githubusercontent.com/appium/WebDriverAgent/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+          "sha256": "48534e25486feef066b01b76a9ee71e731146cbdfc13e93cda27a2756b7df7bb",
+          "readRanges": [
+            [
+              1,
+              78
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -2709,7 +3004,12 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-27-ios-native-hit-testing.md",
+        "updates/2026-10-28-ios-actionability-followup.md"
+      ]
     },
     {
       "id": "autodevice/autodevice-js",
@@ -3633,6 +3933,27 @@
           "changed": true,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-27T17:59:25.448846+00:00",
+          "head": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "exitCode": 0,
+          "previousHead": "45125d717b207736dd47bc7969edbff7807a6e6d",
+          "changed": true
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-28T06:08:13.723619+00:00",
+          "exitCode": 0,
+          "head": "b396bd009735c582d33056e98d6b295f37b711bc",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "changed": true,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
         }
       ],
       "sourceEvidence": [
@@ -3951,6 +4272,118 @@
           "url": "https://github.com/callstack/agent-device/blob/45125d717b207736dd47bc7969edbff7807a6e6d/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotCapturePlan.swift",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "plan ordering, quality states, total deadline, sparse terminal policy"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "url": "https://github.com/callstack/agent-device/blob/eedc0df3d2168275dcd89ed21613c3362d595731/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "fetchedAt": "2026-10-27T18:09:04.804219+00:00",
+          "readRanges": [
+            [
+              1,
+              215
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextInputProbe.swift",
+          "url": "https://github.com/callstack/agent-device/blob/eedc0df3d2168275dcd89ed21613c3362d595731/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextInputProbe.swift",
+          "fetchedAt": "2026-10-27T18:09:04.747733+00:00",
+          "readRanges": [
+            [
+              1,
+              155
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityNodeReads.java",
+          "url": "https://github.com/callstack/agent-device/blob/eedc0df3d2168275dcd89ed21613c3362d595731/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityNodeReads.java",
+          "fetchedAt": "2026-10-27T18:09:04.729220+00:00",
+          "readRanges": [
+            [
+              1,
+              61
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "eedc0df3d2168275dcd89ed21613c3362d595731",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityReadBatch.java",
+          "url": "https://github.com/callstack/agent-device/blob/eedc0df3d2168275dcd89ed21613c3362d595731/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityReadBatch.java",
+          "fetchedAt": "2026-10-27T18:09:04.746656+00:00",
+          "readRanges": [
+            [
+              1,
+              99
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "b396bd009735c582d33056e98d6b295f37b711bc",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift",
+          "url": "https://raw.githubusercontent.com/callstack/agent-device/b396bd009735c582d33056e98d6b295f37b711bc/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift",
+          "sha256": "902d0809a41a8420291effb668aa46af3415e0727eb6328c04de1deff1f32222",
+          "readRanges": [
+            [
+              275,
+              355
+            ],
+            [
+              408,
+              433
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "b396bd009735c582d33056e98d6b295f37b711bc",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTapPointPolicy.swift",
+          "url": "https://raw.githubusercontent.com/callstack/agent-device/b396bd009735c582d33056e98d6b295f37b711bc/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTapPointPolicy.swift",
+          "sha256": "aff879cd208126cfa0d29d96c4c1cf2bbc4f6fc60b007ee84081b00bdab0ceb1",
+          "readRanges": [
+            [
+              1,
+              27
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
+        },
+        {
+          "repository": "callstack/agent-device",
+          "commit": "b396bd009735c582d33056e98d6b295f37b711bc",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "url": "https://raw.githubusercontent.com/callstack/agent-device/b396bd009735c582d33056e98d6b295f37b711bc/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SnapshotAcquisition.swift",
+          "sha256": "f3c0e904bf974149bd6b3534cfe821657b38b8625f566a1827d4b19ab3f0d02a",
+          "readRanges": [
+            [
+              80,
+              150
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -4016,6 +4449,10 @@
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
         }
+      ],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-28-ios-actionability-followup.md"
       ]
     },
     {
@@ -8812,6 +9249,27 @@
           "error": null,
           "method": "GitHub commits/HEAD and pinned tree; selected raw files",
           "record": "updates/2026-10-25-device-waiting-review.sources.json"
+        },
+        {
+          "repository": "microsoft/playwright",
+          "checkedAt": "2026-10-27T17:59:24.219413+00:00",
+          "head": "a169686c61af856cd1434b4994ef9c3222ee1041",
+          "exitCode": 0,
+          "previousHead": "8c1b148f3d73120aa90f10119920358062fda177",
+          "changed": true
+        },
+        {
+          "repository": "microsoft/playwright",
+          "checkedAt": "2026-10-28T06:22:48.081075+00:00",
+          "exitCode": 0,
+          "head": "f9a841f968dd9a4e315df2ec2930da1952971667",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "a169686c61af856cd1434b4994ef9c3222ee1041",
+          "changed": true,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
         }
       ],
       "sourceEvidence": [
@@ -8877,6 +9335,68 @@
           "url": "https://github.com/microsoft/playwright/blob/8c1b148f3d73120aa90f10119920358062fda177/packages/playwright-core/src/server/dom.ts",
           "record": "updates/2026-10-25-device-waiting-review.sources.json",
           "reviewScope": "pointer action readiness, fill checks and hit-target interception; selected functions"
+        },
+        {
+          "repository": "microsoft/playwright",
+          "commit": "a169686c61af856cd1434b4994ef9c3222ee1041",
+          "path": "packages/playwright-core/src/server/webkit/wkConnection.ts",
+          "url": "https://github.com/microsoft/playwright/blob/a169686c61af856cd1434b4994ef9c3222ee1041/packages/playwright-core/src/server/webkit/wkConnection.ts",
+          "fetchedAt": "2026-10-27T18:00:20.278781+00:00",
+          "readRanges": [
+            [
+              1,
+              173
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "microsoft/playwright",
+          "commit": "a169686c61af856cd1434b4994ef9c3222ee1041",
+          "path": "packages/playwright-core/src/server/webkit/wkPage.ts",
+          "url": "https://github.com/microsoft/playwright/blob/a169686c61af856cd1434b4994ef9c3222ee1041/packages/playwright-core/src/server/webkit/wkPage.ts",
+          "fetchedAt": "2026-10-27T18:00:20.506455+00:00",
+          "readRanges": [
+            [
+              241,
+              375
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "microsoft/playwright",
+          "commit": "f9a841f968dd9a4e315df2ec2930da1952971667",
+          "path": "packages/playwright-core/src/server/dom.ts",
+          "url": "https://raw.githubusercontent.com/microsoft/playwright/f9a841f968dd9a4e315df2ec2930da1952971667/packages/playwright-core/src/server/dom.ts",
+          "sha256": "44b4075fd1f44aa2d0e6f0b5106a220872f6ab23669ff27730972824c12f6551",
+          "readRanges": [
+            [
+              402,
+              477
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
+        },
+        {
+          "repository": "microsoft/playwright",
+          "commit": "f9a841f968dd9a4e315df2ec2930da1952971667",
+          "path": "packages/injected/src/injectedScript.ts",
+          "url": "https://raw.githubusercontent.com/microsoft/playwright/f9a841f968dd9a4e315df2ec2930da1952971667/packages/injected/src/injectedScript.ts",
+          "sha256": "d4090bbd3b3b5df69892ac8a5c28e3cc9ed439318c2a4640d2f84a149ea593ce",
+          "readRanges": [
+            [
+              1154,
+              1218
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -8895,7 +9415,11 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-28-ios-actionability-followup.md"
+      ]
     },
     {
       "id": "microsoft/playwright-mcp",
@@ -9162,6 +9686,27 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "checkedAt": "2026-10-27T17:59:22.890917+00:00",
+          "head": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+          "exitCode": 0,
+          "previousHead": "da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4",
+          "changed": true
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "checkedAt": "2026-10-28T06:08:13.725559+00:00",
+          "exitCode": 0,
+          "head": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+          "changed": true,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
         }
       ],
       "sourceEvidence": [
@@ -9529,6 +10074,67 @@
           "url": "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "keyboard wait timeout behavior, first-character split, 500ms delay, typing frequency"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "commit": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/0df4cf3c8cad946e0494f462c6ce4987145cd36f/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+          "fetchedAt": "2026-10-27T18:09:05.902657+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "commit": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/InputTextRouteHandler.swift",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/0df4cf3c8cad946e0494f462c6ce4987145cd36f/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/InputTextRouteHandler.swift",
+          "fetchedAt": "2026-10-27T18:09:05.962290+00:00",
+          "readRanges": [
+            [
+              1,
+              32
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "commit": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+          "path": "maestro-client/src/main/java/maestro/android/chromedevtools/AndroidWebViewHierarchyClient.kt",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/0df4cf3c8cad946e0494f462c6ce4987145cd36f/maestro-client/src/main/java/maestro/android/chromedevtools/AndroidWebViewHierarchyClient.kt",
+          "fetchedAt": "2026-10-27T18:09:05.899081+00:00",
+          "readRanges": [
+            [
+              1,
+              147
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "commit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/TouchRouteHandler.swift",
+          "url": "https://raw.githubusercontent.com/mobile-dev-inc/maestro/3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/TouchRouteHandler.swift",
+          "sha256": "a0b652c5b9a559595107790d42e29563e2d9c2b5f997f823b1d3d58bb587941a",
+          "readRanges": [
+            [
+              1,
+              50
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -9584,6 +10190,10 @@
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
         }
+      ],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-28-ios-actionability-followup.md"
       ]
     },
     {
@@ -9670,6 +10280,27 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-27T17:59:25.423243+00:00",
+          "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "exitCode": 0,
+          "previousHead": "294f403f2fe94ae86fc086181ebc1c1ec5b5c990",
+          "changed": true
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-28T06:08:13.727485+00:00",
+          "exitCode": 0,
+          "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "changed": false,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Remote HEAD check only; no new source deep read."
         }
       ],
       "sourceEvidence": [
@@ -9787,6 +10418,21 @@
           "url": "https://github.com/mobile-next/mobile-mcp/blob/294f403f2fe94ae86fc086181ebc1c1ec5b5c990/src/ios.ts",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "wda tunnel/forward/running prerequisites and go-ios subprocess adapter"
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "path": "src/ios.ts",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/ios.ts",
+          "fetchedAt": "2026-10-27T18:09:04.842705+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
         }
       ],
       "historicalSourceEvidence": [
@@ -9836,6 +10482,9 @@
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
         }
+      ],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md"
       ]
     },
     {
@@ -10710,6 +11359,22 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "openatx/uiautomator2",
+          "checkedAt": "2026-10-27T17:59:22.375530+00:00",
+          "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "exitCode": 0,
+          "previousHead": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "changed": false
+        },
+        {
+          "repository": "openatx/uiautomator2",
+          "checkedAt": "2026-10-27T23:39:06.618821+00:00",
+          "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "exitCode": 0,
+          "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
+          "scope": "SDK connection failure and native server lifecycle selected ranges only"
         }
       ],
       "sourceEvidence": [
@@ -10787,6 +11452,20 @@
           "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "AdbHTTPConnection and _http_request stream lifetime; server launch source family"
+        },
+        {
+          "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "path": "uiautomator2/core.py",
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py",
+          "sha256": "9be432219b652cc44b4c32750aa0525976b3fd212dcd0237447fbe087b1508cc",
+          "readRanges": [
+            [
+              169,
+              339
+            ]
+          ],
+          "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
+          "reviewStatus": "selected-ranges-deep-read"
         }
       ],
       "historicalSourceEvidence": [
@@ -10806,7 +11485,11 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-27-android-sdk-readiness.md"
+      ]
     },
     {
       "id": "openharmony/accessibility",
@@ -11149,6 +11832,26 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-27T20:14:44.796901+00:00",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "exitCode": 0,
+          "method": "git ls-remote HEAD",
+          "selectedCandidates": [
+            "uitest/core/ui_driver.cpp",
+            "uitest/core/frontend_api_handler.cpp"
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-28T01:00:26.013465+00:00",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "exitCode": 0,
+          "method": "git ls-remote HEAD; exact SHA fetch and selected git show",
+          "record": "updates/2026-10-27-harmony-lifecycle-focus.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -11317,6 +12020,46 @@
           "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "RetrieveWidget, FindWidgets, UpdateUIWindows call edges and UI-steady wait"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 351,
+          "endLine": 365,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp#L351-L365",
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "scope": "selected-text-input-and-discovery-source",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 648,
+          "endLine": 683,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp#L648-L683",
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "scope": "selected-text-input-and-discovery-source",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1144,
+          "endLine": 1176,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp#L1144-L1176",
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "scope": "selected-text-input-and-discovery-source",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/server/system_ui_controller.cpp",
+          "sha256": "8b22e82dea561b8666578dee41f62427484094b6341b233fcce2a808858be537",
+          "readFunctions": [
+            "UiEventMonitor::WaitEventIdle",
+            "SysUiController::WaitForUiSteady"
+          ],
+          "record": "updates/2026-10-27-harmony-lifecycle-focus.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -11335,7 +12078,10 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-harmony-lifecycle-focus.md"
+      ]
     },
     {
       "id": "openharmony/window_window_manager",
@@ -11478,6 +12224,27 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-27T17:59:25.348375+00:00",
+          "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "exitCode": 0,
+          "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "changed": true
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-28T06:08:13.727862+00:00",
+          "exitCode": 0,
+          "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "error": null,
+          "method": "git ls-remote HEAD",
+          "runtimeExecuted": false,
+          "previousHead": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "changed": false,
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
         }
       ],
       "sourceEvidence": [
@@ -11695,6 +12462,139 @@
           "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ScreenSettle.swift",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "downsampled pixel change/quiet-state policy; visual versus semantic completion"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLApp/Models/RunnerClient.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLApp/Models/RunnerClient.swift",
+          "fetchedAt": "2026-10-27T18:33:08.276733+00:00",
+          "readRanges": [
+            [
+              1,
+              160
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "project.yml",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/project.yml",
+          "fetchedAt": "2026-10-27T18:34:43.160457+00:00",
+          "readRanges": [
+            [
+              94,
+              95
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/FastActionHandler.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/FastActionHandler.swift",
+          "fetchedAt": "2026-10-27T18:43:38.364248+00:00",
+          "readRanges": [
+            [
+              1,
+              166
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/ActionHandler.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ActionHandler.swift",
+          "fetchedAt": "2026-10-27T18:43:38.874126+00:00",
+          "readRanges": [
+            [
+              421,
+              578
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/ScreenSettle.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ScreenSettle.swift",
+          "fetchedAt": "2026-10-27T18:43:38.347269+00:00",
+          "readRanges": [
+            [
+              18,
+              104
+            ],
+            [
+              319,
+              433
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/QuiescenceDisabler.m",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/QuiescenceDisabler.m",
+          "fetchedAt": "2026-10-27T18:43:38.271240+00:00",
+          "readRanges": [
+            [
+              1,
+              89
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/SoftKeyboardTyper.swift",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/SoftKeyboardTyper.swift",
+          "fetchedAt": "2026-10-27T18:43:38.381752+00:00",
+          "readRanges": [
+            [
+              1,
+              84
+            ],
+            [
+              180,
+              260
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/ActionHandler.swift",
+          "url": "https://raw.githubusercontent.com/OpenMinis/iCTRL/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ActionHandler.swift",
+          "sha256": "0ce0a035a8ec863d76dacc18cebb310990840f532bf6ce44352152fc4b1dabc8",
+          "readRanges": [
+            [
+              1600,
+              1768
+            ],
+            [
+              4844,
+              4900
+            ]
+          ],
+          "reviewStatus": "selected-lines-read-not-whole-repository",
+          "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -11756,6 +12656,10 @@
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
         }
+      ],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md",
+        "updates/2026-10-28-ios-actionability-followup.md"
       ]
     },
     {
@@ -14064,6 +14968,14 @@
           "head": "025ddf92f040d40d300dd73a0febade5a833df68",
           "previousHead": "025ddf92f040d40d300dd73a0febade5a833df68",
           "changed": false
+        },
+        {
+          "repository": "zhihu/appium-harmonyos-driver",
+          "checkedAt": "2026-10-27T17:59:26.376831+00:00",
+          "head": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "exitCode": 0,
+          "previousHead": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -14096,6 +15008,36 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "repository": "zhihu/appium-harmonyos-driver",
+          "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "path": "lib/driver.ts",
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/driver.ts",
+          "fetchedAt": "2026-10-27T18:09:06.081592+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "repository": "zhihu/appium-harmonyos-driver",
+          "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "path": "lib/commands/context/context.js",
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/commands/context/context.js",
+          "fetchedAt": "2026-10-27T18:33:09.430729+00:00",
+          "readRanges": [
+            [
+              1,
+              170
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
         }
       ],
       "historicalSourceEvidence": [
@@ -14115,7 +15057,10 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md"
+      ]
     },
     {
       "id": "zhongerxin/iphone-use",
@@ -14571,6 +15516,57 @@
       },
       "implementationEvidence": [],
       "validationEvidence": []
+    },
+    {
+      "id": "appium/appium-ios-device",
+      "repository": "appium/appium-ios-device",
+      "url": "https://github.com/appium/appium-ios-device",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "appium/appium-ios-device"
+      ],
+      "provenance": [
+        "research-supplement",
+        "remote-head-check"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "appium/appium-ios-device",
+          "checkedAt": "2026-10-27T17:59:22.606382+00:00",
+          "head": "c0024af01a91d9cd4a085e91039593b66fd98069",
+          "exitCode": 0,
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "repository": "appium/appium-ios-device",
+          "commit": "c0024af01a91d9cd4a085e91039593b66fd98069",
+          "path": "lib/webinspector/index.js",
+          "url": "https://github.com/appium/appium-ios-device/blob/c0024af01a91d9cd4a085e91039593b66fd98069/lib/webinspector/index.js",
+          "fetchedAt": "2026-10-27T18:00:19.117675+00:00",
+          "readRanges": [
+            [
+              1,
+              160
+            ]
+          ],
+          "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+          "reviewStatus": "selected-lines-read-not-whole-repository"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "selected-source-reviewed",
+        "note": "Only linked line ranges reviewed; no upstream runtime or performance reproduction."
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "researchUpdates": [
+        "updates/2026-10-27-execution-reliability-and-webview.md"
+      ]
     }
   ],
   "researchUpdates": [
@@ -14694,6 +15690,57 @@
       "physicalDeviceAcceptanceRequired": false,
       "status": "A/B hotspots passed; auxiliary metadata projection and full regression pending",
       "checkedAt": "2026-10-25T19:58:25.562673+00:00"
+    },
+    {
+      "id": "execution-reliability-and-webview-20261027",
+      "checkedAt": "2026-10-27T18:47:10.321724+00:00",
+      "remoteRepositoriesChecked": 11,
+      "retrievedFiles": 38,
+      "selectedFiles": 27,
+      "upstreamExecuted": false,
+      "upstreamPerformanceReproduced": false,
+      "report": "updates/2026-10-27-execution-reliability-and-webview.md",
+      "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+      "status": "Selected source reviewed; new implementation passed affected checks; candidate device comparison pending",
+      "owner": "current Codex main thread"
+    },
+    {
+      "id": "android-sdk-readiness-20261027",
+      "checkedAt": "2026-10-27T23:54:27.376842+00:00",
+      "report": "updates/2026-10-27-android-sdk-readiness.md",
+      "scope": "2 existing repositories; 2 pinned files; R5 source checks, not installed or runtime-accepted",
+      "record": "updates/2026-10-27-android-sdk-readiness.sources.json"
+    },
+    {
+      "date": "2026-10-27",
+      "topic": "iOS system overlays and native hit ownership",
+      "record": "updates/2026-10-27-ios-system-overlay.sources.json"
+    },
+    {
+      "date": "2026-10-27",
+      "topic": "Harmony lifecycle actual focus postconditions",
+      "record": "updates/2026-10-27-harmony-lifecycle-focus.sources.json"
+    },
+    {
+      "date": "2026-10-27",
+      "topic": "Native SDK cost attribution and snapshot tradeoffs",
+      "record": "updates/2026-10-27-native-sdk-costs.sources.json"
+    },
+    {
+      "date": "2026-10-27",
+      "topic": "iOS occlusion counterexample and native AX hit-test implementation",
+      "record": "updates/2026-10-27-ios-native-hit-testing.sources.json"
+    },
+    {
+      "date": "2026-10-28",
+      "topic": "iOS actionability and capture costs; target projection and bulk hit-point prefetch rejected after paired experiments; known non-hittable action admission corrected in source, runtime pending",
+      "record": "updates/2026-10-28-ios-actionability-followup.sources.json"
+    },
+    {
+      "date": "2026-10-28",
+      "topic": "Original simulator keyboard positive/negative control and Harmony installation lifetime/partial retirement repair",
+      "report": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.md",
+      "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json"
     }
   ]
 }

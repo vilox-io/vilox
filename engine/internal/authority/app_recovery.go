@@ -860,8 +860,20 @@ func (a *Authority) harmonyInstallationRetirementHistory(ctx context.Context, op
 			continue
 		}
 		cp := snapshot.Journal.Installation
-		if cp == nil || cp.SourceID != expected.SourceID || cp.OperationID != expected.OperationID || cp.RequestHash != expected.RequestHash || cp.Deadline != expected.Deadline || !bytes.Equal(cp.Binding, expected.Binding) || !cp.HasTerminalEvidence() {
+		if cp == nil || cp.SourceID != expected.SourceID || cp.OperationID != expected.OperationID || cp.RequestHash != expected.RequestHash || cp.Deadline != expected.Deadline || !bytes.Equal(cp.Binding, expected.Binding) {
 			return history, "unresolved", "APP_INSTALLATION_RETIREMENT_TERMINAL_UNCONFIRMED", nil
+		}
+		if !cp.HasTerminalEvidence() {
+			// A retirement can close the remote gate but lose its result before
+			// checkpointing. Read that exact source before admitting a fresh
+			// cleanup owner; neither replay nor rewrite the previous attempt.
+			manager := a.providers[source.Binding.Spec.Device.Platform].(providers.AppInstallationRecovery)
+			inspection, inspectErr := manager.InspectAppInstallation(ctx, source.Binding.Spec.Device, source.Binding.Spec.Request, *expected)
+			if inspectErr != nil || !inspection.HasTerminalEvidence() || inspection.SourceID != expected.SourceID || inspection.OperationID != expected.OperationID || inspection.RequestHash != expected.RequestHash || inspection.Deadline != expected.Deadline || !bytes.Equal(inspection.Binding, expected.Binding) {
+				return history, "unresolved", "APP_INSTALLATION_RETIREMENT_TERMINAL_UNCONFIRMED", nil
+			}
+			history = append(history, action.Plan.PlanID+":"+action.Source.Binding.Spec.SourceID+":observed:"+inspection.Proof)
+			continue
 		}
 		if cp.MaterialClosed && snapshot.Journal.Result != nil && snapshot.Journal.Result.Outcome == "settled_ok" {
 			return history, "reconcilable", "", nil

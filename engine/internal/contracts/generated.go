@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9afb5794b32a94b5ef774e64481a105d697eab9df2ecf17a392b1df2d548097f"
+const SchemaHash = "1a031bb8ae490ed25f61add8cf1dbde7c7af01148a752806f9151babd7cff06a"
 const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
@@ -2198,11 +2198,11 @@ var Methods = map[string]MethodInfo{
 	"engine.stop":                      {"engine.manage", true, false, "optional", "", "", "", "engine.stop through the authoritative Vilox Engine.", "rpc"},
 	"engine.shutdownStatus":            {"view", false, false, "optional", "", "vilox_engine_shutdown_status", "view", "engine.shutdownStatus through the authoritative Vilox Engine.", "rpc"},
 	"device.app.list":                  {"view", false, false, "optional", "device app list", "vilox_device_app_list", "view", "List apps from the selected platform tool without preparing a UI executor.", "rpc"},
-	"device.app.install":               {"device.manage", true, false, "optional", "device app install", "vilox_device_app_install", "device", "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.", "rpc"},
-	"device.app.uninstall":             {"device.manage", true, false, "optional", "device app uninstall", "vilox_device_app_uninstall", "device", "Uninstall an exact app, deleting its local data. Requires device management permission.", "rpc"},
-	"device.app.launch":                {"device.manage", true, false, "optional", "device app launch", "vilox_device_app_launch", "device", "Launch an exact app without a test session. Harmony requires an explicit ability and module.", "rpc"},
-	"device.app.terminate":             {"device.manage", true, false, "optional", "device app terminate", "vilox_device_app_terminate", "device", "Terminate the exact app using the selected platform management tool.", "rpc"},
-	"device.app.open-url":              {"device.manage", true, false, "optional", "device app open-url", "vilox_device_app_open_url", "device", "Open a URL in an explicitly selected app, subject to platform support.", "rpc"},
+	"device.app.install":               {"device.manage", true, false, "optional", "device app install", "vilox_device_app_install", "device", "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.", "caller"},
+	"device.app.uninstall":             {"device.manage", true, false, "optional", "device app uninstall", "vilox_device_app_uninstall", "device", "Uninstall an exact app, deleting its local data. Requires device management permission.", "caller"},
+	"device.app.launch":                {"device.manage", true, false, "optional", "device app launch", "vilox_device_app_launch", "device", "Launch an exact app without a test session. Harmony requires an explicit ability and module.", "caller"},
+	"device.app.terminate":             {"device.manage", true, false, "optional", "device app terminate", "vilox_device_app_terminate", "device", "Terminate the exact app using the selected platform management tool.", "caller"},
+	"device.app.open-url":              {"device.manage", true, false, "optional", "device app open-url", "vilox_device_app_open_url", "device", "Open a URL in an explicitly selected app, subject to platform support.", "caller"},
 	"auth.delegateDevice":              {"bootstrap.mcp", true, false, "optional", "", "", "", "auth.delegateDevice through the authoritative Vilox Engine.", "rpc"},
 	"studio.page":                      {"view", false, false, "required", "studio page", "vilox_studio_page", "view", "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation.", "rpc"},
 	"case.get":                         {"view", false, false, "required", "case get", "vilox_case_get", "view", "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.", "rpc"},
@@ -2212,7 +2212,7 @@ var Methods = map[string]MethodInfo{
 	"manual.collect":                   {"control.manual", true, false, "required", "manual collect", "vilox_manual_collect", "device", "Native collect through the shared Vilox Device execution path.", "rpc"},
 	"device.app.recovery.plan":         {"view", false, false, "optional", "device app recovery plan", "vilox_device_app_recovery_plan", "view", "Inspect recovery of the exact original App operation without dispatching a new action.", "rpc"},
 	"device.app.reconcile":             {"device.manage", true, false, "optional", "device app reconcile", "vilox_device_app_reconcile", "device", "Import an original App operation result without repeating its action.", "rpc"},
-	"device.app.recovery.execute":      {"device.manage", true, true, "optional", "device app recovery execute", "", "", "Retire only the original execution source or its exact platform transaction under the measured recovery plan.", "rpc"},
+	"device.app.recovery.execute":      {"device.manage", true, true, "optional", "device app recovery execute", "", "", "Retire only the original execution source or its exact platform transaction under the measured recovery plan.", "caller"},
 	"network.rules.save":               {"network.manual", true, false, "required", "network rules save", "vilox_network_rules_save", "network", "Save an immutable workspace rule revision without requiring a traffic preview.", "rpc"},
 	"network.mockState.get":            {"view", false, false, "required", "network state get", "vilox_network_state_get", "view", "Read a pinned Mock state generation.", "rpc"},
 	"network.mockState.reset":          {"network.manual", true, false, "required", "network state reset", "vilox_network_state_reset", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc"},
@@ -2228,6 +2228,7 @@ var Methods = map[string]MethodInfo{
 	"goal.get":                         {"view", false, false, "required", "goal get", "vilox_goal_get", "view", "Read one attempt goal, recorded actions and its actual terminal result.", "rpc"},
 	"case.qualify":                     {"run", true, false, "required", "case qualify", "vilox_case_qualify", "run", "Validate a controlled Flow in fresh attempts with model access forbidden; qualification never accepts a baseline.", "rpc"},
 	"goal.decide":                      {"run", true, false, "required", "goal decide", "vilox_goal_decide", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc"},
+	"device.app.releaseUnknown":        {"device.manage", true, true, "optional", "device app release-unknown", "", "", "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "5ce3112d9572768ca343158209405f1cb77007a7cf17fed5c700ace8681c24fc", "ios": "be423ea45b77dd5d8395fd9d80235bf3b3ff1f6ba58efbe5ea2d0b081ddb7280", "harmony": "f2097a1a44c322d97353ce6e19bb3d7fd31c391375739c91da7a32d089d41b3a"}
+var NativeSourceHashes = map[string]string{"android": "934df68e59aa0b3bc0f1857994d9b97e423f603549a80163c66a453c632877cd", "ios": "ac945032e227516d306df9ae7dbd52f1bc5d978608a3191398386adbed0ee01d", "harmony": "6f0bab00c894343c4425e59ee53d73799aada1463f3788e13175c1f2fed3c741"}
