@@ -1,5 +1,7 @@
 # 上游项目跟踪总表
 
+最新追加：[原生输入与定向读取成本](../updates/2026-10-29-native-input-and-read-costs.md) · [精确来源](../updates/2026-10-29-native-input-and-read-costs.sources.json)：相同原模拟器完成 A／H1／返回 A／I1 小基准；iOS 长文本记录约减半，Harmony 标点改写已复现并用字面文本候选复测通过。Android 后续完整运行暴露坐标变换滞后，已追至 AOSP 服务缓存，最终资格检查仍进行中。没有将取回源码记成运行过上游产品。
+
 最新追加：[Android 输入面同步与坐标失效](../updates/2026-10-29-android-input-surface.md)：保留 F 第二轮失败，最终 G3 在指针准入同步输入面，原搜索与三端三轮完整回归通过；198 次执行、630 项检查，无测试重试，阶段成本及性能限制单列。
 
 本轮登记更新至 `2026-10-29` UTC。登记 **144 条公开仓库引用、142 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。精确更新时间和字段事实以 [JSON 登记](../UPSTREAM-TRACKING.json) 为准；[返回固定入口](../README.md)。
@@ -153,7 +155,7 @@
 | [honeynet/droidbot](https://github.com/honeynet/droidbot) | 调研补充 | [`cc4cc93cc539`](https://github.com/honeynet/droidbot/commit/cc4cc93cc53941ccc188c59ef45ab173e2347113) | 来源记录；实施／验收待逐项核对 |
 | [hypothesisworks/hypothesis](https://github.com/hypothesisworks/hypothesis) | 调研补充 | [`5057a16cd98b`](https://github.com/hypothesisworks/hypothesis/commit/5057a16cd98bf2882848a031d3d50f1d25ba8b73) | 历史来源；实施／验收待逐项核对 |
 | [leancodepl/patrol](https://github.com/leancodepl/patrol) | 调研补充 | [`c5defac580a6`](https://github.com/leancodepl/patrol/commit/c5defac580a619822a502836234c800697b153ff) | 来源记录；实施／验收待逐项核对 |
-| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`3fc4ef3fc408`](https://github.com/mobile-dev-inc/maestro/commit/3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c) | [本次 iOS 执行选读](../updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。；本轮执行机制选读 |
+| [mobile-dev-inc/maestro](https://github.com/mobile-dev-inc/maestro) | 精确链接 | [`3fc4ef3fc408`](https://github.com/mobile-dev-inc/Maestro/commit/3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c) | [本次 iOS 执行选读](../updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。；本轮执行机制选读 |
 | [schemathesis/schemathesis](https://github.com/schemathesis/schemathesis) | 调研补充 | [`24fb8ea613b2`](https://github.com/schemathesis/schemathesis/commit/24fb8ea613b28344c5ea80962292e252b334d525) | 历史来源；实施／验收待逐项核对 |
 | [Tencent/GAutomator](https://github.com/Tencent/GAutomator) | 调研补充 | [`2d61ec1487e1`](https://github.com/Tencent/GAutomator/commit/2d61ec1487e1790ea11634e2fd69de6631b16e2b) | 历史来源；实施／验收待逐项核对 |
 | [wix/Detox](https://github.com/wix/Detox) | 调研补充 | [`d80a57405142`](https://github.com/wix/Detox/commit/d80a57405142839dfe47ae95de6a191c42c3a7be) | 来源记录；实施／验收待逐项核对 |
@@ -173,7 +175,7 @@
 | [appium/appium-mcp](https://github.com/appium/appium-mcp) | 调研补充 | [`16c788058379`](https://github.com/appium/appium-mcp/commit/16c78805837943eb0daaddc2164a9d7cf1c57127) | 接口方案；实施／验收待逐项核对 |
 | [autodevice/autodevice-js](https://github.com/autodevice/autodevice-js) | 调研补充 | [`e7dc45dc5fe9`](https://github.com/autodevice/autodevice-js/commit/e7dc45dc5fe998e6e8191262beb9003d40720beb) | 历史来源；实施／验收待逐项核对 |
 | [browserbase/stagehand](https://github.com/browserbase/stagehand) | 调研补充 | [`8023f34161d6`](https://github.com/browserbase/stagehand/commit/8023f34161d650c196dc343d2c232fb5e129a826) | 来源记录；实施／验收待逐项核对 |
-| [callstack/agent-device](https://github.com/callstack/agent-device)<br>别名：callstackincubator/agent-device | 名称 | [`e560224bd9fb`](https://github.com/callstack/agent-device/commit/e560224bd9fbb1ed5888c085bcebc749b320d134) | [本次 iOS 执行选读](../updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。；本轮执行机制选读 |
+| [callstack/agent-device](https://github.com/callstack/agent-device)<br>别名：callstackincubator/agent-device | 名称 | [`f7dfbd37941f`](https://github.com/callstackincubator/agent-device/commit/f7dfbd37941f1806be6dd4f12ceb1baadc09028c) | [本次 iOS 执行选读](../updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。；本轮执行机制选读 |
 | [itsmostafa/typesafe-mcp](https://github.com/itsmostafa/typesafe-mcp) | 精确链接 | [`fa9e4d0c88a2`](https://github.com/itsmostafa/typesafe-mcp/commit/fa9e4d0c88a288eae6a501918b1c3ce2dd236624) | 版本登记；实施／验收待逐项核对 |
 | [jkudish/jev-mcp](https://github.com/jkudish/jev-mcp) | 精确链接 | [`6faa53961ade`](https://github.com/jkudish/jev-mcp/commit/6faa53961ade29edd0a9a2381ce74f84d64540b0) | 版本登记；实施／验收待逐项核对 |
 | [microsoft/playwright](https://github.com/microsoft/playwright) | 调研补充 | [`f9a841f968dd`](https://github.com/microsoft/playwright/commit/f9a841f968dd9a4e315df2ec2930da1952971667) | [本次 iOS 执行选读](../updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。 |

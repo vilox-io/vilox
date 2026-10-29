@@ -26,7 +26,7 @@ export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCo
    args.path==='@ohos.util'?'export default globalThis.harmonyUtil;':
    args.path==='@ohos.net.socket'?'export default {constructTCPSocketServerInstance:()=>globalThis.harmonyFixture.socketServer};':
    args.path==='@kit.TestKit'?'export const abilityDelegatorRegistry={getAbilityDelegator:()=>globalThis.harmonyFixture.delegator};':
-   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070}};':
+   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_HOME:1,KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070}};':
    args.path==='@ohos.systemDateTime'?'export default {TimeType:{STARTUP:0},getUptime:()=>globalThis.harmonyFixture.now()};':
    'export default {};'}));
  }}]});
@@ -72,8 +72,7 @@ export function harness(){
    click:(...args)=>call('click',args,()=>{},true,current),
    inputText:(point,text,mode)=>call('inputText',[point,text,mode],()=>{state.text+=text;},true,current),
    triggerCombineKeys:(...args)=>call('triggerCombineKeys',args,()=>{state.selected=true;},true,current),
-   triggerKey:code=>call('triggerKey',[code],()=>{if(code===2055&&state.selected){state.text='';state.selected=false;}},true,current),
-   pressHome:()=>call('pressHome',[],()=>{state.app='com.ohos.sceneboard';},true,current),
+   triggerKey:code=>call('triggerKey',[code],()=>{if(code===1)state.app='com.ohos.sceneboard';if(code===2055&&state.selected){state.text='';state.selected=false;}},true,current),
    pressBack:()=>call('pressBack',[],()=>{},true,current),
    swipe:(...args)=>call('swipe',args,()=>{},true,current),drag:(...args)=>call('drag',args,()=>{},true,current),
    waitForIdle:(...args)=>call('waitForIdle',args,()=>true,false,current),

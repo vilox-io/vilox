@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-29T08:50:52.834346+00:00",
+  "updatedAt": "2026-10-29T12:35:33.582116+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -2961,6 +2961,19 @@
           "method": "git ls-remote HEAD; fresh sparse clone and pinned selected implementations",
           "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
           "runtimeExecuted": false
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-29T10:40:37.184157+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "defaultRef": "refs/heads/master",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -3371,6 +3384,62 @@
           "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
           "scope": "selected functions only; upstream product not run",
           "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "15c5a6593d656b8e16d34d853b21e5447fea551686fb3d34a7f98f8dc9f48f36",
+          "reviewedRanges": [
+            [
+              44,
+              142
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "1515e05ef05d7a0eaee2c7380ec4aa20d979ae55f4c5d13775c8650eebc8dc5f",
+          "reviewedRanges": [
+            [
+              20,
+              45
+            ],
+            [
+              65,
+              150
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Utilities/FBConfiguration.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "3461548fb13357211147c87a4299d308e89b35d8b90eaa2f5156a0c3ed3f9bf6",
+          "reviewedRanges": [
+            [
+              73,
+              78
+            ],
+            [
+              181,
+              195
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
           "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
@@ -4368,6 +4437,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "callstackincubator/agent-device",
+          "checkedAt": "2026-10-29T10:40:38.406200+00:00",
+          "head": "f7dfbd37941f1806be6dd4f12ceb1baadc09028c",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "e560224bd9fbb1ed5888c085bcebc749b320d134",
+          "changed": true,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -4814,6 +4896,22 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
           "runtimeExecuted": false
+        },
+        {
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+          "commit": "f7dfbd37941f1806be6dd4f12ceb1baadc09028c",
+          "sha256": "68958f5e597746b450b840d76b6fc3785fdf81d3dd1e49c12a22ed9242d23a4e",
+          "reviewedRanges": [
+            [
+              340,
+              390
+            ]
+          ],
+          "url": "https://github.com/callstackincubator/agent-device/blob/f7dfbd37941f1806be6dd4f12ceb1baadc09028c/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -4987,6 +5085,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "codematrixer/hmdriver2",
+          "checkedAt": "2026-10-29T10:40:38.127031+00:00",
+          "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "defaultRef": "refs/heads/master",
+          "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -5044,6 +5155,42 @@
           "reviewOwner": "current Codex main thread",
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "hmdriver2/_uiobject.py",
+          "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "sha256": "4e99f651edbcf201c43047ddffc2a9116cb890a4556117e61b581b4c8c3c2c9c",
+          "reviewedRanges": [
+            [
+              189,
+              250
+            ]
+          ],
+          "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/_uiobject.py",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "hmdriver2/driver.py",
+          "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "sha256": "08bd6c260b9d304cce9fa7fc147a7c5dd7d9da0b38d76c994fce6ac676b3ae79",
+          "reviewedRanges": [
+            [
+              310,
+              390
+            ],
+            [
+              438,
+              463
+            ]
+          ],
+          "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/driver.py",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
       ],
@@ -5845,6 +5992,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "droidrun/mobilerun",
+          "checkedAt": "2026-10-29T10:40:37.777049+00:00",
+          "head": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -6278,6 +6438,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "droidrun/mobilerun-portal",
+          "checkedAt": "2026-10-29T10:40:38.131778+00:00",
+          "head": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -6545,6 +6718,22 @@
           "reviewOwner": "current Codex main thread",
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+          "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "sha256": "08823887dd6ae8d00e071c1ed612fc95858adcc90d38fd58b64cb44e8605229d",
+          "reviewedRanges": [
+            [
+              1,
+              195
+            ]
+          ],
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
       ],
@@ -10625,6 +10814,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "mobile-dev-inc/Maestro",
+          "checkedAt": "2026-10-29T10:40:37.409929+00:00",
+          "head": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -11257,6 +11459,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-29T10:40:37.182273+00:00",
+          "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -11404,6 +11619,26 @@
           "reviewOwner": "current Codex main thread",
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "src/ios.ts",
+          "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "sha256": "a34a8ebe0bdcce23ab539a874a7777e6bb002389cb363a3c4ce20853015cc187",
+          "reviewedRanges": [
+            [
+              78,
+              111
+            ],
+            [
+              175,
+              215
+            ]
+          ],
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/ios.ts",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
       ],
@@ -13036,6 +13271,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-29T10:40:38.235539+00:00",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "defaultRef": "refs/heads/master",
+          "previousHead": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -13328,6 +13576,38 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
           "runtimeExecuted": false
+        },
+        {
+          "path": "uitest/core/ui_driver.cpp",
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "sha256": "26ba54c6eb31748628fa43d2d05ac010b458fb8bcdc9466291a92ed4c9e2a5db",
+          "reviewedRanges": [
+            [
+              613,
+              670
+            ]
+          ],
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "sha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3",
+          "reviewedRanges": [
+            [
+              1146,
+              1171
+            ]
+          ],
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -13538,6 +13818,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-29T10:40:37.307470+00:00",
+          "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -13947,6 +14240,22 @@
           "reviewOwner": "current Codex main thread",
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "iCTRLUITests/SoftKeyboardTyper.swift",
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "sha256": "71a1ca612a27bae04bf11a63f95f293043b7ecc22ca029a906b92936aeffdaec",
+          "reviewedRanges": [
+            [
+              1,
+              210
+            ]
+          ],
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/SoftKeyboardTyper.swift",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
       ],
@@ -16955,6 +17264,19 @@
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "runtimeExecuted": false,
           "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "mobile-next/devicekit-ios",
+          "checkedAt": "2026-10-29T10:43:35.570372+00:00",
+          "head": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "defaultRef": "refs/heads/main",
+          "previousHead": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "scope": "HEAD check only unless a reviewed function range is separately listed"
         }
       ],
       "sourceEvidence": [
@@ -17028,6 +17350,22 @@
           "reviewOwner": "current Codex main thread",
           "record": "updates/2026-10-28-execution-source-breadth.sources.json",
           "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+          "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "sha256": "289c644b66ac6a99802ce2dc34865d02d2f9af1154bbafe09d5861279560db64",
+          "reviewedRanges": [
+            [
+              1,
+              90
+            ]
+          ],
+          "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+          "reviewOwner": "current Codex main thread",
           "runtimeExecuted": false
         }
       ],
@@ -17251,6 +17589,17 @@
       "topic": "Android final pointer input-surface synchronization replaces outer-frame approximation; original launch 20/20, search and full three-simulator rounds passed; exact costs and limits recorded",
       "report": "updates/2026-10-29-android-input-surface.md",
       "record": "updates/2026-10-29-android-input-surface.sources.json"
+    },
+    {
+      "date": "2026-10-29",
+      "topic": "Native SDK phase comparisons on original simulators; iOS 120 cps and Harmony literal-text candidates; API35 accessibility matrix lag confirmed from AOSP source, qualification in progress",
+      "report": "updates/2026-10-29-native-input-and-read-costs.md",
+      "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+      "supportingPrimarySources": {
+        "androidxCommit": "35464b6f7fc9eb78259562ed60dd1a1c491b5f9e",
+        "reviewedFiles": 2,
+        "role": "click/refresh/idle call-chain review; not new project coverage or upstream runtime benchmark"
+      }
     }
   ]
 }

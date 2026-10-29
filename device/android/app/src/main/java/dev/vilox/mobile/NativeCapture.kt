@@ -1,5 +1,6 @@
 package dev.vilox.mobile
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.graphics.BitmapFactory
 import android.graphics.Point
@@ -165,6 +166,21 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             current()
             try { syncInputTransactions?.invoke(ui) }
             catch (error: InvocationTargetException) { throw error.targetException }
+            // WMS synchronization does not refresh AccessibilityManager's
+            // debounced window matrix. Recreate this UiAutomation service's
+            // window observer before resolving any touch coordinates. Unlike
+            // client cache clearing, this also discards the server-side matrix.
+            // The UI lane is serialized; always restore the full service flags.
+            val info = ui.serviceInfo
+            val previousFlags = info.flags
+            require(previousFlags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS != 0)
+            try {
+                info.flags = previousFlags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS.inv()
+                ui.serviceInfo = info
+            } finally {
+                info.flags = previousFlags
+                ui.serviceInfo = info
+            }
             current()
             if (SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
         } finally {
