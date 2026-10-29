@@ -275,18 +275,24 @@ func (a *Authority) PlanAppRecovery(ctx context.Context, workspace, id string) (
 		if sourceErr != nil {
 			return plan, sourceErr
 		}
-		if source.Binding.Spec.Device.Platform == "harmony" {
-			history, status, reason, historyErr := a.harmonyInstallationRetirementHistory(ctx, op, source)
-			if historyErr != nil {
-				return plan, historyErr
-			}
-			if status != "" {
-				plan.Status, plan.Reason = status, reason
-				fingerprint = []any{workspace, id, revision, plan.SourceID, plan.Status, plan.Reason}
-			}
-			if len(history) > 0 {
-				fingerprint = append(fingerprint, history)
-			}
+		var history []string
+		var status, reason string
+		var historyErr error
+		switch source.Binding.Spec.Device.Platform {
+		case "android":
+			history, status, reason, historyErr = a.androidAppRetirementHistory(ctx, op, source)
+		case "harmony":
+			history, status, reason, historyErr = a.harmonyInstallationRetirementHistory(ctx, op, source)
+		}
+		if historyErr != nil {
+			return plan, historyErr
+		}
+		if status != "" {
+			plan.Status, plan.Reason = status, reason
+			fingerprint = []any{workspace, id, revision, plan.SourceID, plan.Status, plan.Reason}
+		}
+		if len(history) > 0 {
+			fingerprint = append(fingerprint, history)
 		}
 	}
 	raw, _ := json.Marshal(fingerprint)
@@ -819,9 +825,54 @@ func (a *Authority) retireAppInstallationWaiters(ctx context.Context, op contrac
 	return owner.RetireInstallationChildren(ctx, source.Binding)
 }
 
+// Only a closed Android retirement rejected before any mutating command may
+// admit a new explicit plan. The previous plan stays immutable and idempotent;
+// an uncertain or already dispatched retirement still requires reconciliation.
+func (a *Authority) androidAppRetirementHistory(ctx context.Context, op contracts.AppOperation, source appSourceRecord) ([]string, string, string, error) {
+	rows, err := a.Store.List(ctx, "app_recovery_action", op.WorkspaceID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	original, err := a.AppSources.Inspect(ctx, source.Binding)
+	if err != nil {
+		return nil, "", "", err
+	}
+	expected := original.Journal.Transactions["android-package-installer"]
+	if expected == nil {
+		return nil, "", "", errors.New("APP_INSTALL_TRANSACTION_NOT_RECORDED")
+	}
+	history := []string{}
+	for _, raw := range rows {
+		var action appRecoveryAction
+		if err = json.Unmarshal(raw, &action); err != nil {
+			return nil, "", "", err
+		}
+		if action.Plan.OperationID != op.OperationID {
+			continue
+		}
+		target := action.Source.Binding.Spec.Retire
+		if target == nil || target.Kind != "android-package-installer" || target.SourceID != op.SourceID || !reflect.DeepEqual(target.Transaction, expected) {
+			return history, "unresolved", "APP_RETIREMENT_SOURCE_BINDING_INVALID", nil
+		}
+		snapshot, readErr := a.AppSources.Inspect(ctx, action.Source.Binding)
+		if readErr != nil || !snapshot.Closed || snapshot.Alive || !appInstallationCommandsClosed(snapshot) {
+			return history, "unresolved", "APP_RETIREMENT_SOURCE_CLOSURE_UNCONFIRMED", nil
+		}
+		if snapshot.Journal.Result != nil && snapshot.Journal.Result.Outcome == "settled_ok" {
+			return history, "reconcilable", "", nil
+		}
+		if len(snapshot.Journal.Commands) != 0 || snapshot.Journal.Result == nil || snapshot.Journal.Result.Outcome != "rejected_before_effect" {
+			return history, "unresolved", "APP_RETIREMENT_SOURCE_EFFECTS_UNCONFIRMED", nil
+		}
+		history = append(history, action.Plan.PlanID+":"+action.Source.Binding.Spec.SourceID)
+	}
+	sort.Strings(history)
+	return history, "", "", nil
+}
+
 // A new explicit Harmony cleanup plan may follow a closed failed cleanup
 // source. It never prepares or dispatches another installer and cannot race an
-// older retirement producer. Android plan identity remains unchanged.
+// older retirement producer.
 func (a *Authority) harmonyInstallationRetirementHistory(ctx context.Context, op contracts.AppOperation, source appSourceRecord) ([]string, string, string, error) {
 	rows, err := a.Store.List(ctx, "app_recovery_action", op.WorkspaceID)
 	if err != nil {

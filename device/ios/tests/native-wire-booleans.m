@@ -4,7 +4,7 @@
 #import <string.h>
 
 typedef NS_ENUM(NSUInteger, XCUIElementType) {
-    XCUIElementTypeOther, XCUIElementTypeTextField, XCUIElementTypeTextView,
+    XCUIElementTypeAny, XCUIElementTypeOther, XCUIElementTypeTextField, XCUIElementTypeTextView,
     XCUIElementTypeSearchField, XCUIElementTypeSecureTextField
 };
 typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
@@ -112,13 +112,41 @@ static NSError *ViloxEventError(NSString *reason) {
 @property(nonatomic) NSUInteger hitPointReads;
 @property(nonatomic) BOOL forbidHitPoint;
 @property(nonatomic) BOOL hideHitPoint;
+@property(nonatomic) BOOL forbidPresentation;
+@property(nonatomic, strong) NSMutableString *valueCache;
+@property(nonatomic, strong) NSMutableString *identifierCache;
 @end
 @implementation SnapshotFixture
+- (NSString *)identifier {
+    if (self.valueCache) [self.valueCache appendString:@"-later"];
+    return self.identifierCache ?: _identifier;
+}
+- (NSString *)placeholderValue {
+    if (self.identifierCache) [self.identifierCache appendString:@"-later"];
+    return _placeholderValue;
+}
 @synthesize value = _value;
+@synthesize frame = _frame, label = _label, enabled = _enabled, selected = _selected;
+- (CGRect)frame {
+    if (self.forbidPresentation) [NSException raise:@"UnrequestedFrame" format:@"value read requested geometry"];
+    return _frame;
+}
+- (NSString *)label {
+    if (self.forbidPresentation) [NSException raise:@"UnrequestedLabel" format:@"value read requested a label"];
+    return _label;
+}
+- (BOOL)enabled {
+    if (self.forbidPresentation) [NSException raise:@"UnrequestedEnabled" format:@"value read requested enabled state"];
+    return _enabled;
+}
+- (BOOL)selected {
+    if (self.forbidPresentation) [NSException raise:@"UnrequestedSelection" format:@"value read requested selection"];
+    return _selected;
+}
 - (id)value {
     self.valueReads++;
     if (self.forbidValue) [NSException raise:@"UnrequestedValue" format:@"scalar read requested an unrelated value"];
-    return _value;
+    return self.valueCache ?: _value;
 }
 - (id)hitPoint:(NSError **)error {
     (void)error; self.hitPointReads++;
@@ -402,6 +430,34 @@ static void checkTextState(XCUIApplication *app) {
     NSDictionary *movingState = [NativeWireEvents textStateForElement:movingEditor application:app expectedValue:longValue error:nil];
     require([movingState[@"value"] isEqualToString:longValue],
             @"a truncated editor may move during completion without authorizing a tap at its old position");
+    for (NSNumber *truncated in @[@NO, @YES]) {
+        SnapshotFixture *first = textSnapshot(truncated.boolValue ? [longValue substringToIndex:40] : longValue, truncated.boolValue, YES);
+        SnapshotFixture *last = textSnapshot(first.value, truncated.boolValue, YES);
+        SnapshotFixture *completeFirst = textSnapshot(longValue, NO, YES), *completeLast = textSnapshot(longValue, NO, YES);
+        for (SnapshotFixture *facts in @[first, last, completeFirst, completeLast]) facts.forbidPresentation = YES;
+        XCUIElement *valueOnly = textElement(first, last, truncated.boolValue ? @[completeFirst, completeLast] : nil);
+        NSDictionary *value = [NativeWireEvents textStateForElement:valueOnly application:app expectedValue:longValue error:nil];
+        require([value[@"value"] isEqualToString:longValue],
+                @"bound complete value reads do not request geometry, labels, enabled or selection attributes");
+    }
+    SnapshotFixture *mutableFacts = textSnapshot(@"frozen", NO, YES);
+    mutableFacts.valueCache = [NSMutableString stringWithString:@"frozen"];
+    mutableFacts.identifierCache = [NSMutableString stringWithString:@"editor"];
+    NSDictionary *frozenFacts = ViloxEditableValueFacts(mutableFacts, nil);
+    require([frozenFacts[@"value"] isEqualToString:@"frozen"] && [mutableFacts.valueCache isEqualToString:@"frozen-later"],
+            @"value facts freeze the content before another AX getter mutates its cache");
+    require([frozenFacts[@"id"] isEqualToString:@"editor"] && [mutableFacts.identifierCache isEqualToString:@"editor-later"],
+            @"value facts freeze the identifier before another AX getter mutates its cache");
+    SnapshotFixture *mutableSnapshot = textSnapshot(@"captured", NO, YES);
+    mutableSnapshot.valueCache = [NSMutableString stringWithString:@"captured"];
+    mutableSnapshot.identifierCache = [NSMutableString stringWithString:@"snapshot-editor"];
+    NSDictionary *frozenSnapshot = ViloxSnapshotFacts(mutableSnapshot, nil, NO, nil, nil);
+    require([frozenSnapshot[@"value"] isEqualToString:@"captured"] &&
+            [mutableSnapshot.valueCache isEqualToString:@"captured-later"],
+            @"structural facts freeze the value before another AX getter mutates its cache");
+    require([frozenSnapshot[@"id"] isEqualToString:@"snapshot-editor"] &&
+            [mutableSnapshot.identifierCache isEqualToString:@"snapshot-editor-later"],
+            @"structural facts freeze the identifier before another AX getter mutates its cache");
     SnapshotFixture *secureEmpty = textSnapshot(@"", NO, NO);
     secureEmpty.elementType = XCUIElementTypeSecureTextField;
     XCUIElement *missingPassword = textElement(secureEmpty, secureEmpty, nil);

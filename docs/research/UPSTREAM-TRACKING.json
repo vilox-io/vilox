@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-29T02:00:25.055927+00:00",
+  "updatedAt": "2026-10-29T08:50:52.834346+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -28,8 +28,8 @@
     ]
   },
   "counts": {
-    "repositoryReferences": 143,
-    "canonicalPublicProjects": 141,
+    "repositoryReferences": 144,
+    "canonicalPublicProjects": 142,
     "userExactRepositoryReferences": 49,
     "internalOrBusinessReferences": 5
   },
@@ -1260,7 +1260,8 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -1282,6 +1283,20 @@
           "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
           "previousHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
           "changed": false
+        },
+        {
+          "repository": "AirtestProject/Airtest",
+          "checkedAt": "2026-10-29T05:11:31.329235+00:00",
+          "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -1318,6 +1333,22 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "path": "airtest/core/android/android.py",
+          "sha256": "01115f5dd0c41366450e84b638e0f273cdca885854a527ce9cfb8ec62eff243a",
+          "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/android/android.py",
+          "reviewedRanges": [
+            [
+              548,
+              613
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -1336,7 +1367,16 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "airtestproject/poco",
@@ -1349,7 +1389,8 @@
       "provenance": [
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -1369,6 +1410,20 @@
           "head": "2481259f64c9f9fd4c78a611bd57880558144113",
           "previousHead": "2481259f64c9f9fd4c78a611bd57880558144113",
           "changed": false
+        },
+        {
+          "repository": "AirtestProject/Poco",
+          "checkedAt": "2026-10-29T05:11:31.296892+00:00",
+          "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -1428,6 +1483,26 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/pocofw.py",
+          "sha256": "4188ca24c6814f142f536e13573496ec39d95d64879a36992f170c395a399c39",
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/pocofw.py",
+          "reviewedRanges": [
+            [
+              162,
+              209
+            ],
+            [
+              240,
+              263
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [],
@@ -1436,7 +1511,16 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "alibaba/tidevice",
@@ -2379,7 +2463,8 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2432,6 +2517,20 @@
           "exitCode": 0,
           "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
           "scope": "SDK connection failure and native server lifecycle selected ranges only"
+        },
+        {
+          "repository": "appium/appium-uiautomator2-server",
+          "checkedAt": "2026-10-29T05:11:30.204441+00:00",
+          "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -2520,6 +2619,58 @@
           ],
           "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
           "reviewStatus": "selected-ranges-deep-read"
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+          "sha256": "59a0078f6a6dd82e81995406c9b7ef0c3538e55e3f72eb9f5b07b866e40f7389",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+          "reviewedRanges": [
+            [
+              68,
+              130
+            ],
+            [
+              138,
+              157
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/utils/AXWindowHelpers.java",
+          "sha256": "39d00a7126a8eb73fd41cf0a1fe3aac668f39f55c771da502bf0fdbb6fd471eb",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/utils/AXWindowHelpers.java",
+          "reviewedRanges": [
+            [
+              45,
+              78
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+          "sha256": "d40309b62d5c8d71ceb240a273a36d8f1ed33f764e2606eef07a790c7b0c9fc3",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+          "reviewedRanges": [
+            [
+              1,
+              120
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -2568,6 +2719,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ],
       "researchUpdates": [
@@ -2664,7 +2822,8 @@
         "connection-research-20261023",
         "device-performance-20261025",
         "device-waiting-review-20261025",
-        "native-failure-root-causes-20261026"
+        "native-failure-root-causes-20261026",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2777,6 +2936,31 @@
           "exitCode": 0,
           "method": "git ls-remote HEAD; exact pinned source read through web tool",
           "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-29T05:11:29.399782+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-29T06:56:18.733471+00:00",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false,
+          "exitCode": 0,
+          "method": "git ls-remote HEAD; fresh sparse clone and pinned selected implementations",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "runtimeExecuted": false
         }
       ],
       "sourceEvidence": [
@@ -3013,6 +3197,182 @@
           "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json",
           "scope": "keyboard admission and text event synthesis",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "sha256": "1515e05ef05d7a0eaee2c7380ec4aa20d979ae55f4c5d13775c8650eebc8dc5f",
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "reviewedRanges": [
+            [
+              81,
+              140
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "48534e25486feef066b01b76a9ee71e731146cbdfc13e93cda27a2756b7df7bb",
+          "reviewedRanges": [
+            [
+              1,
+              78
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBIsVisible.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/FBXCElementSnapshotWrapper+Helpers.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "cb45a77c3d27d72b8efc55761c9cf6ed2c4cb7c8a37365bae8d5c1f98962d08e",
+          "reviewedRanges": [
+            [
+              60,
+              88
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/FBXCElementSnapshotWrapper%2BHelpers.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "cdf8234f10c216679e2a0fcc8b4c57a71610676e3a79db99000413f2fad1c2cb",
+          "reviewedRanges": [
+            [
+              130,
+              216
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "15c5a6593d656b8e16d34d853b21e5447fea551686fb3d34a7f98f8dc9f48f36",
+          "reviewedRanges": [
+            [
+              28,
+              130
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBUtilities.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "be194328adf25f69d9f785b789f443b43b371eaba3f577628cbf7bc86ae79036",
+          "reviewedRanges": [
+            [
+              1,
+              95
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBWebDriverAttributes.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "14b649a7445484ee67222e7db704aa00610454d9ec57373474bfa2dea6c6c622",
+          "reviewedRanges": [
+            [
+              1,
+              110
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "PrivateHeaders/XCTest/XCAXClient_iOS.h",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "1997dee928f681e06279b4202b56bd0b40f6ac69cd0f877469d2a65073be103b",
+          "reviewedRanges": [
+            [
+              55,
+              91
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCAXClient_iOS.h",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "PrivateHeaders/XCTest/XCTElementSnapshotAttributeDataSource-Protocol.h",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "3fb45396a59060af88f421ac079d793865008a52077d6d7c5a5b09a85c4226bb",
+          "reviewedRanges": [
+            [
+              1,
+              33
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCTElementSnapshotAttributeDataSource-Protocol.h",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "PrivateHeaders/XCTest/XCTElementSnapshotProvider-Protocol.h",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "387df03a0dd1d3dc702cc875213f6040ad916898b6ff727afc07b564f98225a8",
+          "reviewedRanges": [
+            [
+              1,
+              23
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCTElementSnapshotProvider-Protocol.h",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
+        },
+        {
+          "path": "WebDriverAgentLib/Utilities/FBConfiguration.m",
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "sha256": "3461548fb13357211147c87a4299d308e89b35d8b90eaa2f5156a0c3ed3f9bf6",
+          "reviewedRanges": [
+            [
+              175,
+              200
+            ]
+          ],
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
+          "scope": "selected functions only; upstream product not run",
+          "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json",
+          "reviewOwner": "current Codex main thread",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -3037,7 +3397,17 @@
         "updates/2026-10-27-execution-reliability-and-webview.md",
         "updates/2026-10-27-ios-native-hit-testing.md",
         "updates/2026-10-28-ios-actionability-followup.md",
-        "updates/2026-10-29-ios-text-value-postconditions.md"
+        "updates/2026-10-29-ios-text-value-postconditions.md",
+        "updates/2026-10-29-ios-visibility-and-polling.md"
+      ],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
       ]
     },
     {
@@ -3895,7 +4265,8 @@
         "remote-source-revalidation",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -3983,6 +4354,20 @@
           "changed": true,
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-29T05:11:32.107020+00:00",
+          "head": "e560224bd9fbb1ed5888c085bcebc749b320d134",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "b396bd009735c582d33056e98d6b295f37b711bc",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -4413,6 +4798,22 @@
           "reviewStatus": "selected-lines-read-not-whole-repository",
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "runtimeExecuted": false
+        },
+        {
+          "commit": "e560224bd9fbb1ed5888c085bcebc749b320d134",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+          "sha256": "68958f5e597746b450b840d76b6fc3785fdf81d3dd1e49c12a22ed9242d23a4e",
+          "url": "https://github.com/callstack/agent-device/blob/e560224bd9fbb1ed5888c085bcebc749b320d134/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+          "reviewedRanges": [
+            [
+              340,
+              390
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -4477,6 +4878,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ],
       "researchUpdates": [
@@ -4542,7 +4950,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4564,9 +4973,80 @@
           "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
           "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
           "changed": false
+        },
+        {
+          "repository": "codematrixer/hmdriver2",
+          "checkedAt": "2026-10-29T05:14:14.586913+00:00",
+          "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "path": "hmdriver2/driver.py",
+          "sha256": "08bd6c260b9d304cce9fa7fc147a7c5dd7d9da0b38d76c994fce6ac676b3ae79",
+          "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/driver.py",
+          "reviewedRanges": [
+            [
+              439,
+              466
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "path": "hmdriver2/_client.py",
+          "sha256": "bb7d9438467ad183bfcb9cc83b4fe0a0531495fc7e4941d981d4bd66738b7960",
+          "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/_client.py",
+          "reviewedRanges": [
+            [
+              65,
+              147
+            ],
+            [
+              169,
+              194
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "path": "hmdriver2/_uiobject.py",
+          "sha256": "4e99f651edbcf201c43047ddffc2a9116cb890a4556117e61b581b4c8c3c2c9c",
+          "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/_uiobject.py",
+          "reviewedRanges": [
+            [
+              55,
+              132
+            ],
+            [
+              189,
+              250
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
@@ -4583,7 +5063,16 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "danielealbano/android-remote-control-mcp",
@@ -5290,7 +5779,8 @@
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
         "remote-source-revalidation",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -5341,6 +5831,20 @@
           "head": "3b62bd767131db32bce2632d55f3372b62fff015",
           "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
           "changed": true
+        },
+        {
+          "repository": "droidrun/mobilerun",
+          "checkedAt": "2026-10-29T05:11:29.346155+00:00",
+          "head": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3b62bd767131db32bce2632d55f3372b62fff015",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -5576,6 +6080,42 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+          "path": "mobilerun/tools/ui/provider.py",
+          "sha256": "4be71184ad0f3dd6d52f5658e2e62281939f11a73e6d90f079f8c0f72c2cfa33",
+          "url": "https://github.com/droidrun/mobilerun/blob/11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8/mobilerun/tools/ui/provider.py",
+          "reviewedRanges": [
+            [
+              28,
+              68
+            ],
+            [
+              86,
+              194
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+          "path": "mobilerun/tools/ui/ios_provider.py",
+          "sha256": "803e24a4145639bcadae795f89434959e0fd5a55e5cc254e1cc1b9e934777644",
+          "url": "https://github.com/droidrun/mobilerun/blob/11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8/mobilerun/tools/ui/ios_provider.py",
+          "reviewedRanges": [
+            [
+              66,
+              175
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -5639,6 +6179,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ]
     },
@@ -5658,7 +6205,8 @@
         "remote-source-revalidation",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -5716,6 +6264,20 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "droidrun/mobilerun-portal",
+          "checkedAt": "2026-10-29T05:11:29.362281+00:00",
+          "head": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -5920,6 +6482,70 @@
           "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "inputText session generation, snapshot/selection, commit accepted versus unknown"
+        },
+        {
+          "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "path": "app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt",
+          "sha256": "98fdd6af0a2cfd26f73ba1a07617b7882fd661e6319d563c86fe550482e9b74d",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt",
+          "reviewedRanges": [
+            [
+              61,
+              105
+            ],
+            [
+              317,
+              451
+            ],
+            [
+              655,
+              704
+            ],
+            [
+              972,
+              1048
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "path": "app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
+          "sha256": "761f1047261b5e009eec8da9835dc27a522d95f0b2af6f3b7ea6d7f17ed75018",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
+          "reviewedRanges": [
+            [
+              1,
+              87
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+          "path": "app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "sha256": "8864ac5aa31e8e3219b7e764acadb1a98ac07e64d410cdf0548289a5e3a88e2a",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "reviewedRanges": [
+            [
+              18,
+              240
+            ],
+            [
+              249,
+              291
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -5968,6 +6594,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ]
     },
@@ -6934,7 +7567,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "EXECUTION-MECHANISMS-20261022.sources.json",
         "remote-source-revalidation",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -6989,6 +7623,20 @@
           "changed": false,
           "exitCode": 0,
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json"
+        },
+        {
+          "repository": "google-research/android_world",
+          "checkedAt": "2026-10-29T05:11:31.203249+00:00",
+          "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -7140,6 +7788,22 @@
           "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/google/apps/java/com/google/androidenv/accessibilityforwarder/AccessibilityTreeCreator.kt",
           "record": "updates/2026-10-25-execution-pipeline-comparison.sources.json",
           "reviewScope": "processWindows/processWindow and processNodesInWindow traversal entry"
+        },
+        {
+          "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "path": "android_world/env/interface.py",
+          "sha256": "2fcc432bcba742ac5d9d360de7b418eb9d23078cea2b856fc4ce1eff03bd79a2",
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/interface.py",
+          "reviewedRanges": [
+            [
+              243,
+              310
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -7183,6 +7847,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ]
     },
@@ -7255,7 +7926,8 @@
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
         "remote-source-revalidation",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -7313,6 +7985,20 @@
           "method": "git ls-remote HEAD",
           "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
           "changed": false
+        },
+        {
+          "repository": "google/artemis",
+          "checkedAt": "2026-10-29T05:11:31.115741+00:00",
+          "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -7604,6 +8290,74 @@
           "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/mcp/action_session.py",
           "record": "updates/2026-10-24-decision-driven-testing.sources.json",
           "scope": "Selected Flash/perception entry, single-action vs burst execution, single-device session ownership; benchmark not reproduced."
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/mcp/action_executor.py",
+          "sha256": "217537923f6b026388a18537a6333db61b82f7089a3a943d617391764127310a",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/mcp/action_executor.py",
+          "reviewedRanges": [
+            [
+              159,
+              229
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+          "sha256": "7b767da811a45d721334690f90542461b3b830dda583c3bd6218fc2c19e7aca3",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+          "reviewedRanges": [
+            [
+              33,
+              84
+            ],
+            [
+              109,
+              155
+            ],
+            [
+              445,
+              461
+            ],
+            [
+              618,
+              661
+            ],
+            [
+              733,
+              764
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+          "sha256": "bac64080d683677e446e52330f320575bc4f19239f9c0238167032785a73c3e9",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+          "reviewedRanges": [
+            [
+              73,
+              111
+            ],
+            [
+              153,
+              195
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -7660,6 +8414,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ]
     },
@@ -8249,7 +9010,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "user-message-reference"
+        "user-message-reference",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -8278,9 +9040,56 @@
           "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
           "previousHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
           "changed": false
+        },
+        {
+          "repository": "IPADS-SAI/MobiAgent",
+          "checkedAt": "2026-10-29T05:11:30.420942+00:00",
+          "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "path": "utils/tools_unified.py",
+          "sha256": "87a7d2dda853384c0512e41cbccbeb9250999b14a6c5d5e384d52710b91ba26b",
+          "url": "https://github.com/IPADS-SAI/MobiAgent/blob/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff/utils/tools_unified.py",
+          "reviewedRanges": [
+            [
+              1,
+              55
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "path": "collect/manual/device.py",
+          "sha256": "7b975a7bbf41e78fe1d68002b6b3da551b51105705d87145d67529b3c84cca49",
+          "url": "https://github.com/IPADS-SAI/MobiAgent/blob/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff/collect/manual/device.py",
+          "reviewedRanges": [
+            [
+              310,
+              407
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
@@ -8297,7 +9106,16 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "itsmostafa/typesafe-mcp",
@@ -8566,7 +9384,8 @@
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
         "user-name-reference",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -8595,6 +9414,20 @@
           "head": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
           "previousHead": "642f5255959e6050e288167ee15791efb87ace68",
           "changed": true
+        },
+        {
+          "repository": "leeguooooo/iphone-use",
+          "checkedAt": "2026-10-29T05:11:32.187771+00:00",
+          "head": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -8830,6 +9663,38 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+          "path": "runner/IPhoneUseRunner/IPhoneUseRunnerUITests/IPURBridge.m",
+          "sha256": "ce317aadf2159236cc4dd31b137f8e08815bb7a62d06bc3721ffdae6ae62927b",
+          "url": "https://github.com/leeguooooo/iphone-use/blob/18b3e199958754b0c89c1b226cfcb2111e5b6e1a/runner/IPhoneUseRunner/IPhoneUseRunnerUITests/IPURBridge.m",
+          "reviewedRanges": [
+            [
+              422,
+              477
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+          "path": "runner/IPhoneUseRunner/IPhoneUseRunnerUITests/RunnerElements.swift",
+          "sha256": "41f820a503f8f5897e08ba507911c29337c2dd17ad3aeb31274b2b69247758b1",
+          "url": "https://github.com/leeguooooo/iphone-use/blob/18b3e199958754b0c89c1b226cfcb2111e5b6e1a/runner/IPhoneUseRunner/IPhoneUseRunnerUITests/RunnerElements.swift",
+          "reviewedRanges": [
+            [
+              45,
+              88
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [],
@@ -8838,7 +9703,16 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "libimobiledevice/libusbmuxd",
@@ -9640,7 +10514,8 @@
         "remote-source-revalidation",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -9736,6 +10611,20 @@
           "changed": true,
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
+        },
+        {
+          "repository": "mobile-dev-inc/Maestro",
+          "checkedAt": "2026-10-29T05:11:31.972625+00:00",
+          "head": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -10164,6 +11053,22 @@
           "reviewStatus": "selected-lines-read-not-whole-repository",
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "runtimeExecuted": false
+        },
+        {
+          "commit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+          "sha256": "cc55cb4523b9208a6852f85851fef57355b105114bf202932d3d0a2f87ac76a8",
+          "url": "https://github.com/mobile-dev-inc/Maestro/blob/3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+          "reviewedRanges": [
+            [
+              303,
+              357
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -10218,6 +11123,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ],
       "researchUpdates": [
@@ -10244,7 +11156,8 @@
         "remote-source-revalidation",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -10330,6 +11243,20 @@
           "changed": false,
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "scope": "Remote HEAD check only; no new source deep read."
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-29T05:11:28.333563+00:00",
+          "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -10462,6 +11389,22 @@
           ],
           "record": "updates/2026-10-27-execution-reliability-and-webview.sources.json",
           "reviewStatus": "selected-lines-read-not-whole-repository"
+        },
+        {
+          "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+          "path": "src/mobilecli.ts",
+          "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/mobilecli.ts",
+          "reviewedRanges": [
+            [
+              76,
+              107
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -10510,6 +11453,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ],
       "researchUpdates": [
@@ -10532,7 +11482,8 @@
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
         "remote-source-revalidation",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -10574,6 +11525,20 @@
           "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
           "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
           "changed": false
+        },
+        {
+          "repository": "mobile-next/mobilecli",
+          "checkedAt": "2026-10-29T05:11:28.333844+00:00",
+          "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -10680,6 +11645,90 @@
           "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "commands/fill.go",
+          "sha256": "56e623671d649e212d7f791031d29e561cbb4037a577a242e4b673a8bf154e95",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/commands/fill.go",
+          "reviewedRanges": [
+            [
+              1,
+              24
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/android_rpc.go",
+          "sha256": "fb3b3552dea8db0f4ed3548c48fbf496d1b238d081932e51406fef3dd8ba4791",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_rpc.go",
+          "reviewedRanges": [
+            [
+              16,
+              109
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/devicekit/source.go",
+          "sha256": "6eb12f203156cc1c27a1b37b407f457c423ac352e7b75da49dee3dd673fe0705",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/devicekit/source.go",
+          "reviewedRanges": [
+            [
+              1,
+              166
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "agents/android/java/UiTreeSerializer.java",
+          "sha256": "ba685074c2022dd6a8866199f62a50a046c10abb0b6b2ee48bb7075e04ff8c15",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/agents/android/java/UiTreeSerializer.java",
+          "reviewedRanges": [
+            [
+              22,
+              86
+            ],
+            [
+              121,
+              187
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "agents/android/java/Input.java",
+          "sha256": "ac27a4db33275b5ec61fe61c57bf181f7880c2e5e54f9da821373941709a748a",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/agents/android/java/Input.java",
+          "reviewedRanges": [
+            [
+              52,
+              115
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -10735,6 +11784,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ]
     },
@@ -10752,7 +11808,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -10791,6 +11848,20 @@
           "method": "git ls-remote HEAD",
           "previousHead": "c346c608b71c188beacd1f80e800a7288a74b53d",
           "changed": true
+        },
+        {
+          "repository": "mobile-next/mobilewright",
+          "checkedAt": "2026-10-29T05:11:28.340691+00:00",
+          "head": "4c30df2922b22e6ef57d733458359ab94721b2bc",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "ae41e9e97ab8faa855501814593ab711bcdf2c29",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -10878,6 +11949,30 @@
           "url": "https://github.com/mobile-next/mobilewright/blob/ae41e9e97ab8faa855501814593ab711bcdf2c29/packages/mobilewright-core/src/locator.ts",
           "record": "updates/2026-10-24-decision-driven-testing.sources.json",
           "scope": "Selected Locator actionability, first-match and deadline behavior."
+        },
+        {
+          "commit": "4c30df2922b22e6ef57d733458359ab94721b2bc",
+          "path": "packages/mobilewright-core/src/locator.ts",
+          "sha256": "2cd44bec1a5181be3db0d8113c2f41daad807917abcac67879b3c1ae573bf1f2",
+          "url": "https://github.com/mobile-next/mobilewright/blob/4c30df2922b22e6ef57d733458359ab94721b2bc/packages/mobilewright-core/src/locator.ts",
+          "reviewedRanges": [
+            [
+              248,
+              268
+            ],
+            [
+              428,
+              475
+            ],
+            [
+              526,
+              581
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -10896,7 +11991,16 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     },
     {
       "id": "modstart-lib/linkandroid",
@@ -11343,7 +12447,8 @@
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -11404,6 +12509,20 @@
           "exitCode": 0,
           "record": "updates/2026-10-27-android-sdk-readiness.sources.json",
           "scope": "SDK connection failure and native server lifecycle selected ranges only"
+        },
+        {
+          "repository": "openatx/uiautomator2",
+          "checkedAt": "2026-10-29T05:11:30.245142+00:00",
+          "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "remote-head-only"
         }
       ],
       "sourceEvidence": [
@@ -11518,6 +12637,15 @@
       "researchUpdates": [
         "updates/2026-10-27-execution-reliability-and-webview.md",
         "updates/2026-10-27-android-sdk-readiness.md"
+      ],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "remote-head-only",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
       ]
     },
     {
@@ -11816,7 +12944,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "connection-research-20261023",
         "device-performance-20261025",
-        "device-waiting-review-20261025"
+        "device-waiting-review-20261025",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -11893,6 +13022,20 @@
           "runtimeExecuted": false,
           "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
           "scope": "selected text input and target retrieval source only"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-29T05:11:30.270183+00:00",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "defaultRef": "refs/heads/master",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "changed": true,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -12141,6 +13284,50 @@
           "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
           "scope": "selected-source-call-chains",
           "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/ui_driver.cpp",
+          "sha256": "26ba54c6eb31748628fa43d2d05ac010b458fb8bcdc9466291a92ed4c9e2a5db",
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
+          "reviewedRanges": [
+            [
+              251,
+              303
+            ],
+            [
+              347,
+              383
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "sha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3",
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp",
+          "reviewedRanges": [
+            [
+              844,
+              877
+            ],
+            [
+              2030,
+              2075
+            ],
+            [
+              2076,
+              2111
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -12163,6 +13350,15 @@
       "researchUpdates": [
         "updates/2026-10-27-harmony-lifecycle-focus.md",
         "updates/2026-10-29-harmony-physical-input-costs.md"
+      ],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
       ]
     },
     {
@@ -12238,7 +13434,8 @@
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
         "remote-source-revalidation",
-        "connection-research-20261023"
+        "connection-research-20261023",
+        "executor-source-breadth-20261028"
       ],
       "userMessageReferences": [
         {
@@ -12327,6 +13524,20 @@
           "changed": false,
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-29T05:11:29.365762+00:00",
+          "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "changed": false,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
         }
       ],
       "sourceEvidence": [
@@ -12677,6 +13888,66 @@
           "reviewStatus": "selected-lines-read-not-whole-repository",
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "runtimeExecuted": false
+        },
+        {
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/FastActionHandler.swift",
+          "sha256": "b6c4057a34a50a505c46ece00d41d3b6931acf6fd942988041b42764344f1281",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/FastActionHandler.swift",
+          "reviewedRanges": [
+            [
+              1,
+              166
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/ActionHandler.swift",
+          "sha256": "0ce0a035a8ec863d76dacc18cebb310990840f532bf6ce44352152fc4b1dabc8",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ActionHandler.swift",
+          "reviewedRanges": [
+            [
+              84,
+              148
+            ],
+            [
+              1651,
+              1685
+            ],
+            [
+              2163,
+              2255
+            ],
+            [
+              2331,
+              2379
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+          "path": "iCTRLUITests/ScreenSettle.swift",
+          "sha256": "019c47a9b21e6908bbe4c589f794aa1ebddf2f82008caa3aa83ec52120312918",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ScreenSettle.swift",
+          "reviewedRanges": [
+            [
+              325,
+              433
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
         }
       ],
       "historicalSourceEvidence": [
@@ -12737,6 +14008,13 @@
           "runtimeExecuted": false,
           "performanceReproduced": false,
           "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        },
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
         }
       ],
       "researchUpdates": [
@@ -15649,6 +16927,126 @@
       "researchUpdates": [
         "updates/2026-10-27-execution-reliability-and-webview.md"
       ]
+    },
+    {
+      "id": "mobile-next/devicekit-ios",
+      "repository": "mobile-next/devicekit-ios",
+      "url": "https://github.com/mobile-next/devicekit-ios",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "mobile-next/devicekit-ios"
+      ],
+      "provenance": [
+        "upstream-dependency-followup",
+        "executor-source-breadth-20261028"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "mobile-next/devicekit-ios",
+          "checkedAt": "2026-10-29T05:11:28.342543+00:00",
+          "head": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "defaultRef": "refs/heads/main",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": null,
+          "changed": null,
+          "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "runtimeExecuted": false,
+          "scope": "selected-source-call-chains"
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "path": "DeviceKitTests/JSONRPC/Handlers/DumpUI.swift",
+          "sha256": "3dd18d53759ed17d763c9a199fe9ebb0c88ab23709bb1d9826675b804c29fdd6",
+          "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/JSONRPC/Handlers/DumpUI.swift",
+          "reviewedRanges": [
+            [
+              35,
+              145
+            ],
+            [
+              179,
+              226
+            ],
+            [
+              294,
+              300
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "path": "DeviceKitTests/XCTest/AXElement.swift",
+          "sha256": "3fc76b583ca0a2d0bd894d342473d6bca75cc92bb18fa50f8ad041310945126a",
+          "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/XCTest/AXElement.swift",
+          "reviewedRanges": [
+            [
+              1,
+              160
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "path": "DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+          "sha256": "289c644b66ac6a99802ce2dc34865d02d2f9af1154bbafe09d5861279560db64",
+          "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+          "reviewedRanges": [
+            [
+              1,
+              90
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        },
+        {
+          "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+          "path": "DeviceKitTests/XCTest/XCTestPatches.swift",
+          "sha256": "a2346a2440ab47f454940ff8c0b474c4371f4ca1f2a4d69b15f76f6c8ead9bf2",
+          "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/XCTest/XCTestPatches.swift",
+          "reviewedRanges": [
+            [
+              1,
+              54
+            ]
+          ],
+          "reviewOwner": "current Codex main thread",
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "scope": "selected-lines-not-whole-repository",
+          "runtimeExecuted": false
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "selected-source-reviewed",
+        "note": "MobileNext 当前 iOS 设备执行层依赖；选读不等于采用或实测。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+          "report": "updates/2026-10-28-execution-source-breadth.md",
+          "checkedAt": "2026-10-29T05:21:04.216645+00:00",
+          "scope": "selected-source-call-chains",
+          "adoptionStatus": "own-layer comparison; no upstream runtime or blanket adoption"
+        }
+      ]
     }
   ],
   "researchUpdates": [
@@ -15835,6 +17233,24 @@
       "topic": "iOS text value postcondition separated from keyboard admission; exact readback retained; source and unit checks only, no installed fix acceptance",
       "report": "updates/2026-10-29-ios-text-value-postconditions.md",
       "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json"
+    },
+    {
+      "date": "2026-10-28",
+      "topic": "Execution-source breadth: MobileNext native dependencies, Mobilerun Portal, iCTRL, Google, Appium, Airtest/Poco and Harmony; explicit selected ranges and adopt/reject boundaries",
+      "report": "updates/2026-10-28-execution-source-breadth.md",
+      "record": "updates/2026-10-28-execution-source-breadth.sources.json"
+    },
+    {
+      "date": "2026-10-29",
+      "topic": "iOS per-node visibility rejected after native error; single batch path retained; read-aware polling and final G3 passed 198 attempts / 630 original checks; no significant overall speedup proven",
+      "report": "updates/2026-10-29-ios-visibility-and-polling.md",
+      "record": "updates/2026-10-29-ios-visibility-and-polling.sources.json"
+    },
+    {
+      "date": "2026-10-29",
+      "topic": "Android final pointer input-surface synchronization replaces outer-frame approximation; original launch 20/20, search and full three-simulator rounds passed; exact costs and limits recorded",
+      "report": "updates/2026-10-29-android-input-surface.md",
+      "record": "updates/2026-10-29-android-input-surface.sources.json"
     }
   ]
 }

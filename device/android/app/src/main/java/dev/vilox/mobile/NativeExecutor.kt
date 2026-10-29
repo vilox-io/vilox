@@ -66,8 +66,6 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         return result
     }
-    fun validateGeometry(command: JSONObject) = capture.validate(command, allowed)
-
     private val sink = object : InputSink {
         override fun inject(event: NativeEvent): Boolean {
             if (event.kind == "key") {
@@ -143,7 +141,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         // Resolve selectors and encodings before any event. A rejection here has no native effect.
         val body: (InputSequence) -> Boolean
         try {
-            NativePreflight.stage(NativePreflight.Code.GEOMETRY) { validateGeometry(command) }
+            NativePreflight.stage(NativePreflight.Code.GEOMETRY) {
+                capture.validate(command, allowed) { session.checkCurrent(admitted) }
+            }
             body = when (operation) {
                 "tap" -> {
                     val point = NativePreflight.stage(NativePreflight.Code.TARGET_POINT) { capture.point(params, command) }

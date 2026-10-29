@@ -6,21 +6,16 @@ export enum TextInputStep {
 }
 export enum TextInputCheck {
   CaptureTarget = 'capture_target', Session = 'session', Layout = 'layout', Identity = 'identity',
-  AccessibilityUnique = 'accessibility_unique', ComponentLookup = 'component_lookup', ComponentUnique = 'component_unique',
-  BindingLayout = 'binding_layout', BindingIdentity = 'binding_identity', BindingAccessibilityUnique = 'binding_accessibility_unique',
-  BindingValue = 'binding_value', BindingFocus = 'binding_focus', BindingBounds = 'binding_bounds',
+  AccessibilityUnique = 'accessibility_unique', NativeBinding = 'native_binding',
   TreeID = 'tree_id', TreeType = 'tree_type', Editable = 'editable', TreeEnabled = 'tree_enabled', Visible = 'visible',
-  ComponentID = 'component_id',
-  ValueType = 'value_type', TreeValue = 'tree_value', BoundsWidth = 'bounds_width', BoundsHeight = 'bounds_height',
+  ValueType = 'value_type', BoundsWidth = 'bounds_width', BoundsHeight = 'bounds_height',
   Window = 'window', DisplaySize = 'display_size', Rotation = 'rotation', Foreground = 'foreground',
-  Width = 'width', Height = 'height', TreeFocus = 'tree_focus', ComponentFocus = 'component_focus',
+  Width = 'width', Height = 'height', TreeFocus = 'tree_focus',
   RequiredValue = 'required_value', ReadbackValue = 'readback_value', DispatchCurrent = 'dispatch_current'
 }
 export enum TextInputReadAPI {
-  None = 'none', Session = 'execution_session', Layout = 'layout', ComponentID = 'component_get_accessibility_id',
-  ComponentLookup = 'native_find_components',
-  ComponentText = 'component_get_text', Window = 'driver_find_window', DisplaySize = 'driver_get_display_size',
-  Rotation = 'driver_get_display_rotation', Foreground = 'window_get_bundle_name', ComponentFocus = 'component_is_focused',
+  None = 'none', Session = 'execution_session', Layout = 'layout', NativeBinding = 'captured_native_binding',
+  Window = 'driver_find_window', DisplaySize = 'driver_get_display_size', Rotation = 'driver_get_display_rotation',
   DispatchCurrent = 'session_dispatch'
 }
 export enum TextInputFailureBasis {
@@ -61,13 +56,11 @@ export class TextInputGuard {
     if (code !== undefined) { result += ' sdkCode=' + String(code); }
     if (cause instanceof NativeAPIFailure && cause.lookupAPI !== undefined) { result += ' lookupAPI=' + cause.lookupAPI; }
     const checks: Array<TextInputCheck> = [TextInputCheck.CaptureTarget, TextInputCheck.Session, TextInputCheck.Identity,
-      TextInputCheck.AccessibilityUnique, TextInputCheck.ComponentUnique, TextInputCheck.BindingIdentity,
-      TextInputCheck.BindingAccessibilityUnique, TextInputCheck.BindingValue, TextInputCheck.BindingFocus, TextInputCheck.BindingBounds,
+      TextInputCheck.AccessibilityUnique, TextInputCheck.NativeBinding,
       TextInputCheck.TreeID, TextInputCheck.TreeType, TextInputCheck.Editable, TextInputCheck.TreeEnabled, TextInputCheck.Visible,
-      TextInputCheck.ComponentID,
-      TextInputCheck.ValueType, TextInputCheck.TreeValue, TextInputCheck.BoundsWidth, TextInputCheck.BoundsHeight,
+      TextInputCheck.ValueType, TextInputCheck.BoundsWidth, TextInputCheck.BoundsHeight,
       TextInputCheck.Foreground, TextInputCheck.Width, TextInputCheck.Height, TextInputCheck.Rotation,
-      TextInputCheck.TreeFocus, TextInputCheck.ComponentFocus, TextInputCheck.RequiredValue, TextInputCheck.ReadbackValue];
+      TextInputCheck.TreeFocus, TextInputCheck.RequiredValue, TextInputCheck.ReadbackValue];
     for (const check of checks) {
       const value = this.facts.get(check);
       result += ' ' + check + '=' + (value === undefined ? 'unknown' : value ? 'true' : 'false');

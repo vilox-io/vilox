@@ -1,0 +1,1353 @@
+{
+  "checkedAtUTC": "2026-10-29T05:21:04.216645+00:00",
+  "dateBasis": "America/Los_Angeles, 2026-10-28; remote checks on 2026-10-29 UTC",
+  "scope": "Current-GPT parent review of selected native interaction, source acquisition, observation and result semantics. No whole-repository or upstream runtime acceptance.",
+  "coverage": {
+    "remoteHeadChecks": 20,
+    "additionalSourceFetchAttempts": 46,
+    "additionalFilesRetrieved": 45,
+    "additionalFilesWithSelectedRangesReviewed": 35,
+    "additionalProjectsWithSelectedRangesReviewed": 15,
+    "earlierGoalFilesWithRangesRecheckedHere": 5,
+    "projectsWithSelectedSourceEvidence": 19,
+    "headOnlyProjects": [
+      "openatx/uiautomator2"
+    ],
+    "upstreamRuntimeExecuted": false
+  },
+  "remoteChecks": [
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "checkedAt": "2026-10-29T05:11:28.333563+00:00",
+      "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "checkedAt": "2026-10-29T05:11:28.333844+00:00",
+      "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "checkedAt": "2026-10-29T05:11:28.340691+00:00",
+      "head": "4c30df2922b22e6ef57d733458359ab94721b2bc",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "ae41e9e97ab8faa855501814593ab711bcdf2c29",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "checkedAt": "2026-10-29T05:11:28.342543+00:00",
+      "head": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": null,
+      "changedSinceRecordedCheck": null,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "checkedAt": "2026-10-29T05:11:29.346155+00:00",
+      "head": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "3b62bd767131db32bce2632d55f3372b62fff015",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "checkedAt": "2026-10-29T05:11:29.362281+00:00",
+      "head": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "checkedAt": "2026-10-29T05:11:29.365762+00:00",
+      "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "checkedAt": "2026-10-29T05:11:29.399782+00:00",
+      "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "checkedAt": "2026-10-29T05:11:30.204441+00:00",
+      "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "checkedAt": "2026-10-29T05:11:30.245142+00:00",
+      "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": false,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "checkedAt": "2026-10-29T05:11:30.270183+00:00",
+      "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "checkedAt": "2026-10-29T05:11:30.420942+00:00",
+      "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "google/artemis",
+      "checkedAt": "2026-10-29T05:11:31.115741+00:00",
+      "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "google-research/android_world",
+      "checkedAt": "2026-10-29T05:11:31.203249+00:00",
+      "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "checkedAt": "2026-10-29T05:11:31.296892+00:00",
+      "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "checkedAt": "2026-10-29T05:11:31.329235+00:00",
+      "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "checkedAt": "2026-10-29T05:11:31.972625+00:00",
+      "head": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "callstack/agent-device",
+      "checkedAt": "2026-10-29T05:11:32.107020+00:00",
+      "head": "e560224bd9fbb1ed5888c085bcebc749b320d134",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "b396bd009735c582d33056e98d6b295f37b711bc",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "checkedAt": "2026-10-29T05:11:32.187771+00:00",
+      "head": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+      "defaultRef": "refs/heads/main",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+      "changedSinceRecordedCheck": true,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "checkedAt": "2026-10-29T05:14:14.586913+00:00",
+      "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "defaultRef": "refs/heads/master",
+      "exitCode": 0,
+      "error": null,
+      "previousRecordedHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "changedSinceRecordedCheck": false,
+      "sourceReadInThisPass": true,
+      "runtimeExecuted": false
+    }
+  ],
+  "files": [
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+      "path": "src/mobilecli.ts",
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/mobilecli.ts",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobile-mcp/src/mobilecli.ts",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          76,
+          107
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 7566,
+      "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+      "lines": 272,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+      "path": "src/android.ts",
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/android.ts",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobile-mcp/src/android.ts",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 19365,
+      "sha256": "65f409b7acafcb887ed7cac06d15e169398c2c2cdbf4584f01b8a6e67d76ea91",
+      "lines": 618,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+      "path": "src/ios.ts",
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/6c945971b6b16832f7fa2a69ae23d33e8b9beb71/src/ios.ts",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobile-mcp/src/ios.ts",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 8568,
+      "sha256": "a34a8ebe0bdcce23ab539a874a7777e6bb002389cb363a3c4ce20853015cc187",
+      "lines": 304,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "commands/fill.go",
+      "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/commands/fill.go",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilecli/commands/fill.go",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          24
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 677,
+      "sha256": "56e623671d649e212d7f791031d29e561cbb4037a577a242e4b673a8bf154e95",
+      "lines": 24,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "devices/android_rpc.go",
+      "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_rpc.go",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilecli/devices/android_rpc.go",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          16,
+          109
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 3598,
+      "sha256": "fb3b3552dea8db0f4ed3548c48fbf496d1b238d081932e51406fef3dd8ba4791",
+      "lines": 109,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "devices/devicekit/source.go",
+      "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/devicekit/source.go",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilecli/devices/devicekit/source.go",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          166
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 5834,
+      "sha256": "6eb12f203156cc1c27a1b37b407f457c423ac352e7b75da49dee3dd673fe0705",
+      "lines": 166,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "agents/android/java/UiTreeSerializer.java",
+      "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/agents/android/java/UiTreeSerializer.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilecli/agents/android/java/UiTreeSerializer.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          22,
+          86
+        ],
+        [
+          121,
+          187
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 7076,
+      "sha256": "ba685074c2022dd6a8866199f62a50a046c10abb0b6b2ee48bb7075e04ff8c15",
+      "lines": 187,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "agents/android/java/Input.java",
+      "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/agents/android/java/Input.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilecli/agents/android/java/Input.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          52,
+          115
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 8740,
+      "sha256": "ac27a4db33275b5ec61fe61c57bf181f7880c2e5e54f9da821373941709a748a",
+      "lines": 200,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+      "path": "DeviceKitTests/JSONRPC/Handlers/DumpUI.swift",
+      "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/JSONRPC/Handlers/DumpUI.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/devicekit-ios/DeviceKitTests/JSONRPC/Handlers/DumpUI.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          35,
+          145
+        ],
+        [
+          179,
+          226
+        ],
+        [
+          294,
+          300
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 12393,
+      "sha256": "3dd18d53759ed17d763c9a199fe9ebb0c88ab23709bb1d9826675b804c29fdd6",
+      "lines": 300,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+      "path": "DeviceKitTests/XCTest/AXElement.swift",
+      "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/XCTest/AXElement.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/devicekit-ios/DeviceKitTests/XCTest/AXElement.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          160
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 11837,
+      "sha256": "3fc76b583ca0a2d0bd894d342473d6bca75cc92bb18fa50f8ad041310945126a",
+      "lines": 302,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+      "path": "DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/devicekit-ios/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          90
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 3271,
+      "sha256": "289c644b66ac6a99802ce2dc34865d02d2f9af1154bbafe09d5861279560db64",
+      "lines": 90,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "commit": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+      "path": "DeviceKitTests/XCTest/XCTestPatches.swift",
+      "url": "https://github.com/mobile-next/devicekit-ios/blob/9f0dd67710bf3a1847d990eb23adbbbdcbb46258/DeviceKitTests/XCTest/XCTestPatches.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/devicekit-ios/DeviceKitTests/XCTest/XCTestPatches.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          54
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 2718,
+      "sha256": "a2346a2440ab47f454940ff8c0b474c4371f4ca1f2a4d69b15f76f6c8ead9bf2",
+      "lines": 54,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "commit": "4c30df2922b22e6ef57d733458359ab94721b2bc",
+      "path": "packages/mobilewright-core/src/locator.ts",
+      "url": "https://github.com/mobile-next/mobilewright/blob/4c30df2922b22e6ef57d733458359ab94721b2bc/packages/mobilewright-core/src/locator.ts",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilewright/packages/mobilewright-core/src/locator.ts",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          248,
+          268
+        ],
+        [
+          428,
+          475
+        ],
+        [
+          526,
+          581
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 20613,
+      "sha256": "2cd44bec1a5181be3db0d8113c2f41daad807917abcac67879b3c1ae573bf1f2",
+      "lines": 581,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "commit": "4c30df2922b22e6ef57d733458359ab94721b2bc",
+      "path": "packages/driver-mobilecli/src/driver.ts",
+      "url": "https://github.com/mobile-next/mobilewright/blob/4c30df2922b22e6ef57d733458359ab94721b2bc/packages/driver-mobilecli/src/driver.ts",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/mobile-next/mobilewright/packages/driver-mobilecli/src/driver.ts",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 28619,
+      "sha256": "3406aeba271c97251204d562211f523b45fb214c8e0533143a351273cffc29ab",
+      "lines": 789,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "commit": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+      "path": "mobilerun/tools/ui/provider.py",
+      "url": "https://github.com/droidrun/mobilerun/blob/11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8/mobilerun/tools/ui/provider.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun/mobilerun/tools/ui/provider.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          28,
+          68
+        ],
+        [
+          86,
+          194
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 22072,
+      "sha256": "4be71184ad0f3dd6d52f5658e2e62281939f11a73e6d90f079f8c0f72c2cfa33",
+      "lines": 507,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "commit": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+      "path": "mobilerun/tools/ui/ios_provider.py",
+      "url": "https://github.com/droidrun/mobilerun/blob/11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8/mobilerun/tools/ui/ios_provider.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun/mobilerun/tools/ui/ios_provider.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          66,
+          175
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 16451,
+      "sha256": "803e24a4145639bcadae795f89434959e0fd5a55e5cc254e1cc1b9e934777644",
+      "lines": 425,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+      "path": "app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun-portal/app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 16002,
+      "sha256": "08823887dd6ae8d00e071c1ed612fc95858adcc90d38fd58b64cb44e8605229d",
+      "lines": 399,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+      "path": "app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun-portal/app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          61,
+          105
+        ],
+        [
+          317,
+          451
+        ],
+        [
+          655,
+          704
+        ],
+        [
+          972,
+          1048
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 60571,
+      "sha256": "98fdd6af0a2cfd26f73ba1a07617b7882fd661e6319d563c86fe550482e9b74d",
+      "lines": 1621,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+      "path": "app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun-portal/app/src/main/java/com/mobilerun/portal/service/GestureController.kt",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          87
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 2980,
+      "sha256": "761f1047261b5e009eec8da9835dc27a522d95f0b2af6f3b7ea6d7f17ed75018",
+      "lines": 87,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+      "path": "app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/droidrun/mobilerun-portal/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          18,
+          240
+        ],
+        [
+          249,
+          291
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 11074,
+      "sha256": "8864ac5aa31e8e3219b7e764acadb1a98ac07e64d410cdf0548289a5e3a88e2a",
+      "lines": 296,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLUITests/FastActionHandler.swift",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/FastActionHandler.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/OpenMinis/iCTRL/iCTRLUITests/FastActionHandler.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          166
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 7881,
+      "sha256": "b6c4057a34a50a505c46ece00d41d3b6931acf6fd942988041b42764344f1281",
+      "lines": 166,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLUITests/ActionHandler.swift",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ActionHandler.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/OpenMinis/iCTRL/iCTRLUITests/ActionHandler.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          84,
+          148
+        ],
+        [
+          1651,
+          1685
+        ],
+        [
+          2163,
+          2255
+        ],
+        [
+          2331,
+          2379
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 454800,
+      "sha256": "0ce0a035a8ec863d76dacc18cebb310990840f532bf6ce44352152fc4b1dabc8",
+      "lines": 7927,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLUITests/ScreenSettle.swift",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/ScreenSettle.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/OpenMinis/iCTRL/iCTRLUITests/ScreenSettle.swift",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          325,
+          433
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 23195,
+      "sha256": "019c47a9b21e6908bbe4c589f794aa1ebddf2f82008caa3aa83ec52120312918",
+      "lines": 433,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLUITests/SoftKeyboardTyper.swift",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLUITests/SoftKeyboardTyper.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/OpenMinis/iCTRL/iCTRLUITests/SoftKeyboardTyper.swift",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 21452,
+      "sha256": "71a1ca612a27bae04bf11a63f95f293043b7ecc22ca029a906b92936aeffdaec",
+      "lines": 442,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "path": "utils/tools_unified.py",
+      "url": "https://github.com/IPADS-SAI/MobiAgent/blob/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff/utils/tools_unified.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/IPADS-SAI/MobiAgent/utils/tools_unified.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          55
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 1085,
+      "sha256": "87a7d2dda853384c0512e41cbccbeb9250999b14a6c5d5e384d52710b91ba26b",
+      "lines": 55,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "path": "collect/manual/device.py",
+      "url": "https://github.com/IPADS-SAI/MobiAgent/blob/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff/collect/manual/device.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/IPADS-SAI/MobiAgent/collect/manual/device.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          310,
+          407
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 15223,
+      "sha256": "7b975a7bbf41e78fe1d68002b6b3da551b51105705d87145d67529b3c84cca49",
+      "lines": 433,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "commit": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "path": "runner/mobiagent/mobiagent.py",
+      "url": "https://github.com/IPADS-SAI/MobiAgent/blob/4ee794021bb34a8de4d00c52ca8fa6f0065a45ff/runner/mobiagent/mobiagent.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/IPADS-SAI/MobiAgent/runner/mobiagent/mobiagent.py",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 74850,
+      "sha256": "f05e9cff7ff150333916aebd9f36873a35658b7ac9ac9e9916b1673d948a48ae",
+      "lines": 1940,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/ui_driver.cpp",
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/openharmony/testfwk_arkxtest/uitest/core/ui_driver.cpp",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          251,
+          303
+        ],
+        [
+          347,
+          383
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 43448,
+      "sha256": "26ba54c6eb31748628fa43d2d05ac010b458fb8bcdc9466291a92ed4c9e2a5db",
+      "lines": 1068,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/frontend_api_handler.cpp",
+      "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/openharmony/testfwk_arkxtest/uitest/core/frontend_api_handler.cpp",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          844,
+          877
+        ],
+        [
+          2030,
+          2075
+        ],
+        [
+          2076,
+          2111
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 120564,
+      "sha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3",
+      "lines": 2528,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "path": "hmdriver2/driver.py",
+      "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/driver.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/codematrixer/hmdriver2/hmdriver2/driver.py",
+      "exitCode": 0,
+      "bytes": 16581,
+      "sha256": "08bd6c260b9d304cce9fa7fc147a7c5dd7d9da0b38d76c994fce6ac676b3ae79",
+      "lines": 490,
+      "reviewedRanges": [
+        [
+          439,
+          466
+        ]
+      ],
+      "runtimeExecuted": false,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "path": "hmdriver2/_client.py",
+      "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/_client.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/codematrixer/hmdriver2/hmdriver2/_client.py",
+      "exitCode": 0,
+      "bytes": 8577,
+      "sha256": "bb7d9438467ad183bfcb9cc83b4fe0a0531495fc7e4941d981d4bd66738b7960",
+      "lines": 253,
+      "reviewedRanges": [
+        [
+          65,
+          147
+        ],
+        [
+          169,
+          194
+        ]
+      ],
+      "runtimeExecuted": false,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "path": "hmdriver2/_uiobject.py",
+      "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/hmdriver2/_uiobject.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/codematrixer/hmdriver2/hmdriver2/_uiobject.py",
+      "exitCode": 0,
+      "bytes": 7362,
+      "sha256": "4e99f651edbcf201c43047ddffc2a9116cb890a4556117e61b581b4c8c3c2c9c",
+      "lines": 250,
+      "reviewedRanges": [
+        [
+          55,
+          132
+        ],
+        [
+          189,
+          250
+        ]
+      ],
+      "runtimeExecuted": false,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "commit": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "path": "docs/DEVELOP.md",
+      "url": "https://github.com/codematrixer/hmdriver2/blob/3a7d6c43016274c607975bcc9f92a31d0c3248f8/docs/DEVELOP.md",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/codematrixer/hmdriver2/docs/DEVELOP.md",
+      "exitCode": 0,
+      "bytes": 10691,
+      "sha256": "c2f33197ae90486d54eeb50a710da2e44c19c5e062e6ded0d36298d52fd72215",
+      "lines": 342,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "google/artemis",
+      "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "path": "artemis/mcp/action_executor.py",
+      "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/mcp/action_executor.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google/artemis/artemis/mcp/action_executor.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          159,
+          229
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 31280,
+      "sha256": "217537923f6b026388a18537a6333db61b82f7089a3a943d617391764127310a",
+      "lines": 760,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "google/artemis",
+      "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "path": "artemis/clients/accessibility_client.py",
+      "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/clients/accessibility_client.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google/artemis/artemis/clients/accessibility_client.py",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 17113,
+      "sha256": "b9829b315f5f7b9ab37327cc17f817fa725cfebb13164b8ae1d41748c604799a",
+      "lines": 438,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "google/artemis",
+      "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+      "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google/artemis/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          33,
+          84
+        ],
+        [
+          109,
+          155
+        ],
+        [
+          445,
+          461
+        ],
+        [
+          618,
+          661
+        ],
+        [
+          733,
+          764
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 35006,
+      "sha256": "7b767da811a45d721334690f90542461b3b830dda583c3bd6218fc2c19e7aca3",
+      "lines": 832,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "google/artemis",
+      "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+      "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google/artemis/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          73,
+          111
+        ],
+        [
+          153,
+          195
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 9474,
+      "sha256": "bac64080d683677e446e52330f320575bc4f19239f9c0238167032785a73c3e9",
+      "lines": 232,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "google-research/android_world",
+      "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "path": "android_world/env/interface.py",
+      "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/interface.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google-research/android_world/android_world/env/interface.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          243,
+          310
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 11943,
+      "sha256": "2fcc432bcba742ac5d9d360de7b418eb9d23078cea2b856fc4ce1eff03bd79a2",
+      "lines": 361,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "google-research/android_world",
+      "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "path": "android_world/env/actuation.py",
+      "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/actuation.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google-research/android_world/android_world/env/actuation.py",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 10943,
+      "sha256": "b979caca453f4b0885f94fd2a2a27073bfe7ba4522086bc61338fd3dc3f81360",
+      "lines": 314,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "google-research/android_world",
+      "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "path": "android_world/task_evals/single/notes.py",
+      "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/task_evals/single/notes.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/google-research/android_world/android_world/task_evals/single/notes.py",
+      "exitCode": 1,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "error": "HTTP Error 404: Not Found",
+      "reviewStatus": "retrieval-failed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "path": "poco/pocofw.py",
+      "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/pocofw.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/AirtestProject/Poco/poco/pocofw.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          162,
+          209
+        ],
+        [
+          240,
+          263
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 21398,
+      "sha256": "4188ca24c6814f142f536e13573496ec39d95d64879a36992f170c395a399c39",
+      "lines": 519,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "path": "poco/freezeui/hierarchy.py",
+      "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/freezeui/hierarchy.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/AirtestProject/Poco/poco/freezeui/hierarchy.py",
+      "exitCode": 0,
+      "reviewedRanges": [],
+      "runtimeExecuted": false,
+      "bytes": 3949,
+      "sha256": "ead21ad7c033ec75a141ad028983a0572e443b21dbdcd23f15886435837f7767",
+      "lines": 116,
+      "reviewStatus": "retrieved-not-reviewed",
+      "reviewOwner": null
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "commit": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "path": "airtest/core/android/android.py",
+      "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/android/android.py",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/AirtestProject/Airtest/airtest/core/android/android.py",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          548,
+          613
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 36501,
+      "sha256": "01115f5dd0c41366450e84b638e0f273cdca885854a527ce9cfb8ec62eff243a",
+      "lines": 1141,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "path": "app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+      "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/appium/appium-uiautomator2-server/app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          68,
+          130
+        ],
+        [
+          138,
+          157
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 8568,
+      "sha256": "59a0078f6a6dd82e81995406c9b7ef0c3538e55e3f72eb9f5b07b866e40f7389",
+      "lines": 181,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "path": "app/src/main/java/io/appium/uiautomator2/utils/AXWindowHelpers.java",
+      "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/utils/AXWindowHelpers.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/appium/appium-uiautomator2-server/app/src/main/java/io/appium/uiautomator2/utils/AXWindowHelpers.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          45,
+          78
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 9999,
+      "sha256": "39d00a7126a8eb73fd41cf0a1fe3aac668f39f55c771da502bf0fdbb6fd471eb",
+      "lines": 227,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "path": "app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+      "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+      "local": ".checks/executor-read-costs-80f3540/upstream/breadth-files/appium/appium-uiautomator2-server/app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          1,
+          120
+        ]
+      ],
+      "runtimeExecuted": false,
+      "bytes": 4562,
+      "sha256": "d40309b62d5c8d71ceb240a273a36d8f1ed33f764e2606eef07a790c7b0c9fc3",
+      "lines": 120,
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread"
+    }
+  ],
+  "earlierGoalSourceRechecks": [
+    {
+      "repository": "appium/WebDriverAgent",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+      "local": ".checks/executor-read-costs-80f3540/upstream/WebDriverAgent-XCUIElement+FBTyping.m",
+      "bytes": 8315,
+      "sha256": "1515e05ef05d7a0eaee2c7380ec4aa20d979ae55f4c5d13775c8650eebc8dc5f",
+      "lines": 233,
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          81,
+          140
+        ]
+      ],
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread",
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "commit": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+      "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+      "url": "https://github.com/mobile-dev-inc/Maestro/blob/3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/ViewHierarchyHandler.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/Maestro-ViewHierarchyHandler.swift",
+      "bytes": 20382,
+      "sha256": "cc55cb4523b9208a6852f85851fef57355b105114bf202932d3d0a2f87ac76a8",
+      "lines": 464,
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          303,
+          357
+        ]
+      ],
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread",
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "e560224bd9fbb1ed5888c085bcebc749b320d134",
+      "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+      "url": "https://github.com/callstack/agent-device/blob/e560224bd9fbb1ed5888c085bcebc749b320d134/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m",
+      "local": ".checks/executor-read-costs-80f3540/upstream/agent-device-RunnerAXSnapshotBridge.m",
+      "bytes": 36411,
+      "sha256": "68958f5e597746b450b840d76b6fc3785fdf81d3dd1e49c12a22ed9242d23a4e",
+      "lines": 846,
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          340,
+          390
+        ]
+      ],
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread",
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+      "path": "runner/IPhoneUseRunner/IPhoneUseRunnerUITests/IPURBridge.m",
+      "url": "https://github.com/leeguooooo/iphone-use/blob/18b3e199958754b0c89c1b226cfcb2111e5b6e1a/runner/IPhoneUseRunner/IPhoneUseRunnerUITests/IPURBridge.m",
+      "local": ".checks/executor-read-costs-80f3540/upstream/iphone-use-IPURBridge.m",
+      "bytes": 71615,
+      "sha256": "ce317aadf2159236cc4dd31b137f8e08815bb7a62d06bc3721ffdae6ae62927b",
+      "lines": 1689,
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          422,
+          477
+        ]
+      ],
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread",
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "18b3e199958754b0c89c1b226cfcb2111e5b6e1a",
+      "path": "runner/IPhoneUseRunner/IPhoneUseRunnerUITests/RunnerElements.swift",
+      "url": "https://github.com/leeguooooo/iphone-use/blob/18b3e199958754b0c89c1b226cfcb2111e5b6e1a/runner/IPhoneUseRunner/IPhoneUseRunnerUITests/RunnerElements.swift",
+      "local": ".checks/executor-read-costs-80f3540/upstream/iphone-use-RunnerElements.swift",
+      "bytes": 23024,
+      "sha256": "41f820a503f8f5897e08ba507911c29337c2dd17ad3aeb31274b2b69247758b1",
+      "lines": 512,
+      "exitCode": 0,
+      "reviewedRanges": [
+        [
+          45,
+          88
+        ]
+      ],
+      "reviewStatus": "selected-source-reviewed",
+      "reviewOwner": "current Codex main thread",
+      "runtimeExecuted": false
+    }
+  ],
+  "sourceEquivalence": [
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "previousCommit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "currentCommit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/ui_driver.cpp",
+      "sameBytes": true,
+      "sha256": "26ba54c6eb31748628fa43d2d05ac010b458fb8bcdc9466291a92ed4c9e2a5db"
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "previousCommit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "currentCommit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "path": "uitest/core/frontend_api_handler.cpp",
+      "sameBytes": true,
+      "sha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3"
+    }
+  ],
+  "runtimeBoundary": {
+    "physicalDeviceTested": false,
+    "newEmulatorsOrImagesCreated": false,
+    "viloxA2Run": "run_3cd657b2fbb4ea376eadaaec395cd12e",
+    "viloxC1Run": "run_0889cd14eefad2ee58f4ce81de7a5556",
+    "comparator": "Vilox A/B/A candidates only, not upstream products",
+    "finalAcceptance": "C2 and complex/stress follow-up pending"
+  }
+}

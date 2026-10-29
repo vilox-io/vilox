@@ -1,0 +1,255 @@
+{
+  "checkedAt": "2026-10-29T08:50:52.830584+00:00",
+  "baseHead": "80f354054d621f8e184c8f8d819c68a0140f68ff",
+  "files": [
+    {
+      "source": "Android SDK 35 sources",
+      "path": "/Users/aeatho/Android/sdk/sources/android-35/android/app/UiAutomation.java",
+      "sha256": "e407ac1fe4d3e5a21e3dbb7fd9fb36b9c17b77ff58a6261a69537570e2f06836",
+      "readLineRanges": [
+        [
+          1040,
+          1076
+        ]
+      ]
+    },
+    {
+      "source": "Android SDK 35 sources",
+      "path": "/Users/aeatho/Android/sdk/sources/android-35/android/app/UiAutomationConnection.java",
+      "sha256": "c29c1b8c91fb5b364d6e948dc62a28e84a8f78ce68a0af6df6d57cac1caea908",
+      "readLineRanges": [
+        [
+          139,
+          204
+        ]
+      ]
+    }
+  ],
+  "upstreamRuntimeExecuted": false,
+  "localExperiments": {
+    "failedFRun": "run_5e69c29f0b903ccb3aa7d6f33762f978",
+    "launchReadinessPasses": {
+      "F": 20,
+      "G2": 20
+    },
+    "searchRounds": [
+      {
+        "runId": "run_f90e7cf571f6907a074847d030ac1fcd",
+        "label": "G2-search-1",
+        "attempts": 6,
+        "checks": 18
+      },
+      {
+        "runId": "run_65d77e4081d15ffccab2b11cdec6a865",
+        "label": "G2-search-2",
+        "attempts": 6,
+        "checks": 18
+      },
+      {
+        "runId": "run_97fdc7b5a819911fec35b474cc40b440",
+        "label": "G2-search-3",
+        "attempts": 6,
+        "checks": 18
+      }
+    ],
+    "fullRegression": {
+      "G2": {
+        "atUTC": "2026-10-29T09:05:40.741658+00:00",
+        "rounds": [
+          {
+            "runId": "run_c55c277370fee6b854b4252318522e8c",
+            "label": "G2-full-1",
+            "attempts": 66,
+            "checks": 210
+          },
+          {
+            "runId": "run_dca30f3a27695b813abc3503d8cb1342",
+            "label": "G2-full-2",
+            "attempts": 66,
+            "checks": 210
+          },
+          {
+            "runId": "run_c8afb388f8fdffe54880284c8c7a2264",
+            "label": "G2-full-3",
+            "attempts": 66,
+            "checks": 210
+          }
+        ],
+        "networks": [
+          {
+            "sessionId": "net_1854b414dea67250c49c356ebb1644ad",
+            "closed": true
+          },
+          {
+            "sessionId": "net_aa67e3626bc1c479226bc41d38cc3b0d",
+            "closed": true
+          },
+          {
+            "sessionId": "net_17d7e7d354315dc261e1da458ab0b092",
+            "closed": true
+          }
+        ],
+        "previousBackendOrigins": [
+          "http://10.19.90.146:64822"
+        ],
+        "fixtureStopped": true
+      },
+      "G3": {
+        "atUTC": "2026-10-29T09:28:15.663978+00:00",
+        "rounds": [
+          {
+            "runId": "run_abc6ed8a0d7fd25dd6e6ae704c6d1bd9",
+            "label": "G3-full-1",
+            "attempts": 66,
+            "checks": 210
+          },
+          {
+            "runId": "run_ee802bbd7662400d31c173f659fb9be6",
+            "label": "G3-full-2",
+            "attempts": 66,
+            "checks": 210
+          },
+          {
+            "runId": "run_28e229ea271e6fc7e90b6183eb5139a1",
+            "label": "G3-full-3",
+            "attempts": 66,
+            "checks": 210
+          }
+        ],
+        "networks": [
+          {
+            "sessionId": "net_de79de70f5ffd5aef922d79edb815df4",
+            "closed": true
+          },
+          {
+            "sessionId": "net_708a9e15a55f04d650182bdae28fdb51",
+            "closed": true
+          },
+          {
+            "sessionId": "net_e5ccc3e29b8bcacaf1c7920abf9f437a",
+            "closed": true
+          }
+        ],
+        "previousBackendOrigins": [
+          "http://10.19.90.146:64822"
+        ],
+        "fixtureStopped": true
+      }
+    },
+    "candidateSource": "927be011590524a2e7ee71c709d9df61c2ef581ef260e1c36f950642cfd5bae4",
+    "G3": {
+      "sourceTreeSha256": "1b58485b41a02648b62b88c9dfdac83ea7351d073379bbf79e6d92fe3063fbb6",
+      "qualification": {
+        "startedUTC": "2026-10-29T09:09:17.673179+00:00",
+        "stages": [
+          {
+            "name": "G3-launch-probe",
+            "exitCode": 0
+          },
+          {
+            "name": "G3-launch-probe-analysis",
+            "exitCode": 0
+          },
+          {
+            "name": "G3-search",
+            "exitCode": 0
+          },
+          {
+            "name": "G3-full",
+            "exitCode": 0
+          }
+        ],
+        "passed": true,
+        "finishedUTC": "2026-10-29T09:28:15.683920+00:00"
+      },
+      "search": {
+        "atUTC": "2026-10-29T09:12:07.374784+00:00",
+        "rounds": [
+          {
+            "runId": "run_d6481a4088ebbb0a9081ad2c7b09d05e",
+            "label": "G3-search-1",
+            "attempts": 6,
+            "checks": 18
+          },
+          {
+            "runId": "run_30b53edac4243dc6be67a4ce03406b20",
+            "label": "G3-search-2",
+            "attempts": 6,
+            "checks": 18
+          },
+          {
+            "runId": "run_5741ce7bd924ba838e8932f8269aa9c1",
+            "label": "G3-search-3",
+            "attempts": 6,
+            "checks": 18
+          }
+        ],
+        "networks": [
+          {
+            "sessionId": "net_4d4d35411471ceccad248bdf1bd9a284",
+            "closed": true
+          },
+          {
+            "sessionId": "net_b48fb3860cc6c09dee608699a3327c58",
+            "closed": true
+          },
+          {
+            "sessionId": "net_b338d14625f66102d560daa3bca77ad9",
+            "closed": true
+          }
+        ],
+        "previousBackendOrigins": [
+          "http://10.19.90.146:64822"
+        ],
+        "fixtureStopped": true
+      },
+      "parentReview": {
+        "atUTC": "2026-10-29T09:30:13.262814+00:00",
+        "variant": "G3",
+        "attempts": 198,
+        "checks": 630,
+        "inputs": {
+          "settled_ok": 1202,
+          "rejected_before_effect": 10
+        },
+        "checkSources": {
+          "ui": 369,
+          "value": 144,
+          "network": 63,
+          "backend": 54
+        },
+        "requiredClosures": 1431,
+        "rounds": [
+          {
+            "runId": "run_abc6ed8a0d7fd25dd6e6ae704c6d1bd9",
+            "label": "G3-full-1"
+          },
+          {
+            "runId": "run_ee802bbd7662400d31c173f659fb9be6",
+            "label": "G3-full-2"
+          },
+          {
+            "runId": "run_28e229ea271e6fc7e90b6183eb5139a1",
+            "label": "G3-full-3"
+          }
+        ],
+        "fixtureStopped": true,
+        "parentNetworksClosed": true,
+        "workspaceOriginsRestoredTo": [
+          "http://10.19.90.146:64822"
+        ]
+      },
+      "comparison": ".checks/ios-snapshot-next-80f3540/D-G3-comparison.json",
+      "intervalResources": ".checks/ios-snapshot-next-80f3540/resource-intervals.json",
+      "finalDelivery": ".checks/ios-snapshot-next-80f3540/final-local-delivery"
+    }
+  },
+  "adopt": "Single system input-surface synchronization at final pointer admission, then AX cache invalidation and existing live target/window checks; ordinary reads are not synchronized. Deletes the prior outer-frame stability approximation.",
+  "limits": [
+    "Android @TestApi access is instrumentation-specific; SDK logs and swallows Binder RemoteException, so return alone is not correctness proof",
+    "Runtime coverage is the original API35 Android, iOS27 and Harmony API23 simulators; no physical phones",
+    "No significant overall speedup proven; iOS about 2.9% lower wall, Harmony about 4.7% higher than one D-return control; host load not strictly controlled",
+    "Final checks and aligned artifact delivery have independent receipts under final-local-delivery"
+  ],
+  "localEvidenceUpdatedAt": "2026-10-29T09:40:06.653899+00:00"
+}

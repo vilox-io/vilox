@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +37,13 @@ internal object CaptureBounds {
 
 internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession, private val displaySize: () -> android.graphics.Point) {
     private val seq = AtomicLong()
-    private val displayFrame = DisplayFrame()
+    // The input sink waits for WindowManager transactions before a touch down.
+    // Resolve its @TestApi barrier once, then revalidate the retained target
+    // after that barrier at pointer admission. Accessibility frames alone can
+    // retain a transition's transform while the outer rectangle is stationary.
+    // Older systems do not expose the API 30 touch-region proof for pointers.
+    private val syncInputTransactions = if (Build.VERSION.SDK_INT >= 30)
+        UiAutomation::class.java.getMethod("syncInputTransactions") else null
     private val eventGeneration = CaptureGeneration()
     @Volatile private var lastEventType = 0
     @Volatile private var lastEventWindow = -1
@@ -152,22 +159,16 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { nativeWindows.forEach { it.recycle() } }
     }
 
-    private fun awaitWindowPlacement(capture: String, remaining: Long, current: () -> Unit) {
+    private fun syncInputSurface(capture: String, deadline: Long, current: () -> Unit) {
         val started = SystemClock.elapsedRealtimeNanos()
         try {
-            WindowPlacementRead(SystemClock::uptimeMillis, { displayFrame.await(it, current) }).read(remaining) {
-                current()
-                if (Build.VERSION.SDK_INT >= 34) ui.clearCache()
-                ui.withActiveAccessibilityRoot { root ->
-                    if (root == null || Build.VERSION.SDK_INT < 34 && !root.refresh()) throw StableCapture.Changed()
-                    val box = bounds(root)
-                    CaptureWindowPlacement(root.packageName?.toString() ?: "unknown", root.windowId,
-                        listOf(box.left, box.top, box.right, box.bottom),
-                        windows().map { it.copy(title = null, accessibilityFocused = false) })
-                }.also { current() }
-            }
+            current()
+            try { syncInputTransactions?.invoke(ui) }
+            catch (error: InvocationTargetException) { throw error.targetException }
+            current()
+            if (SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
         } finally {
-            android.util.Log.i("ViloxTiming", "stage=capture.window-placement sessionId=${session.id} captureSeq=$capture duration_ns=${SystemClock.elapsedRealtimeNanos() - started}")
+            android.util.Log.i("ViloxTiming", "stage=input.surface-sync sessionId=${session.id} captureSeq=$capture duration_ns=${SystemClock.elapsedRealtimeNanos() - started}")
         }
     }
 
@@ -175,12 +176,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     private fun snapshot(capture: String, remaining: Long, current: () -> Unit): Snapshot {
         current()
         val deadline = SystemClock.uptimeMillis() + remaining
-        // injectInputEvent waits for WindowManager animations before sending.
-        // Sampling an entering window first would retain coordinates that move
-        // during that wait. Settle only its placement, not its changing content,
-        // within this capture's existing budget and without sending any input.
-        awaitWindowPlacement(capture, remaining, current)
-        if (SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
         val generation = eventGeneration.get()
         val sessionId = session.id
         // Framework caches may still contain a dismissed dialog or pre-IME
@@ -307,7 +302,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             } finally { if (!retained) releaseTargets(source.targets) }
         }
         if (projection == "pixels") {
-            awaitWindowPlacement(capture, 3000, current)
             val sessionId = session.id
             val identity = ui.withActiveAccessibilityRoot { root ->
                 requireNotNull(root) { "active App unavailable" }
@@ -368,7 +362,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         source
     }
 
-    fun validate(command: JSONObject, allowed: List<String>) {
+    fun validate(command: JSONObject, allowed: List<String>, current: () -> Unit) {
         val params = command.getJSONObject("params")
         val app = params.getString("app")
         require(app in allowed) { "App outside explicit native scope" }
@@ -376,6 +370,15 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         if (params.has("visualGuard")) visualGuard(params, operation, null)
         if (operation in listOf("launch", "terminate")) return
         val source = frame(command)
+        val pointer = operation in listOf("tap", "swipe", "gesture", "drag", "pinch")
+        if (pointer) {
+            // Reads may describe a moving surface. Before any pointer event,
+            // synchronize the same surface as the SDK input sink, then discard
+            // AX's cached transform. Subsequent live target checks reject stale
+            // coordinates before effects; only the Engine may resolve again.
+            syncInputSurface(command.getJSONObject("observation").getString("captureSeq"), SystemClock.uptimeMillis() + 3000, current)
+            if (Build.VERSION.SDK_INT >= 34) ui.clearCache()
+        }
         ui.withActiveAccessibilityRoot { current ->
             NativePreflight.require(current?.packageName?.toString() == app && source.app == app, NativePreflight.Code.APP_CONTEXT_CHANGED)
         }
@@ -385,7 +388,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         if (operation == "type" || operation == "key") return
         val size = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { displaySize() }
         NativePreflight.require(source.width == size.x && source.height == size.y, NativePreflight.Code.VIEWPORT_CHANGED)
-        val touch = if (operation in listOf("tap", "swipe", "gesture", "drag", "pinch")) touchGeometry(source) else null
+        val touch = if (pointer) touchGeometry(source) else null
         fun validPoint(x: Double, y: Double) = x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < source.width && y < source.height &&
             touch?.contains(x, y) == true && touch.contains(x.toFloat().toDouble(), y.toFloat().toDouble())
         if (params.has("x") || params.has("y")) require(validPoint(params.getDouble("x"), params.getDouble("y"))) { "coordinates outside capture" }

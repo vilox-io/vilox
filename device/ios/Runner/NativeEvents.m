@@ -346,6 +346,7 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
         if (value && value != NSNull.null && ![value isKindOfClass:NSString.class] && ![value isKindOfClass:NSNumber.class]) {
             ViloxCaptureReject(error, @"XCTest snapshot value type unavailable"); return nil;
         }
+        value = [value copy];
         NSString *identifier = ViloxRawString(snapshot.identifier);
         if (!identifier) { ViloxCaptureReject(error, @"XCTest snapshot identifier invalid"); return nil; }
         NSMutableDictionary *facts = [@{@"identity": identity, @"type": @(type), @"id": [identifier copy],
@@ -358,7 +359,7 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
         if (needsValue) {
             NSString *placeholder = ViloxRawString(snapshot.placeholderValue);
             if (!placeholder) { ViloxCaptureReject(error, @"XCTest snapshot placeholder invalid"); return nil; }
-            facts[@"value"] = [value copy] ?: NSNull.null;
+            facts[@"value"] = value ?: NSNull.null;
             facts[@"placeholder"] = [placeholder copy];
             facts[@"truncated"] = @([(id)snapshot isTruncatedValue]);
         }
@@ -397,6 +398,36 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
     }
 }
 
+// A value read consumes the bound editor's content and identity. Geometry,
+// labels, selection and enabled state belong to interaction admission, and
+// reading them here can fault unrelated attributes through AX.
+static NSDictionary *ViloxEditableValueFacts(id<XCUIElementSnapshot> snapshot, NSError **error) {
+    @try {
+        NSString *identity = snapshot ? ViloxSnapshotIdentity(snapshot) : nil;
+        XCUIElementType type = snapshot ? snapshot.elementType : XCUIElementTypeAny;
+        if (!identity || !ViloxEditableType(type) ||
+            !ViloxRequires(snapshot, @[@"isTruncatedValue", @"hasKeyboardFocus"])) {
+            ViloxCaptureReject(error, @"XCTest editable value primitive unavailable"); return nil;
+        }
+        // Reading value may complete the snapshot's placeholder cache.
+        id rawValue = snapshot.value;
+        if (rawValue && rawValue != NSNull.null && ![rawValue isKindOfClass:NSString.class]) {
+            ViloxCaptureReject(error, @"XCTest editable value facts invalid"); return nil;
+        }
+        id value = [rawValue copy] ?: NSNull.null;
+        NSString *identifier = [ViloxRawString(snapshot.identifier) copy];
+        NSString *placeholder = [ViloxRawString(snapshot.placeholderValue) copy];
+        if (!identifier || !placeholder) {
+            ViloxCaptureReject(error, @"XCTest editable value facts invalid"); return nil;
+        }
+        return @{@"identity": identity, @"type": @(type), @"id": identifier,
+                 @"value": value, @"placeholder": placeholder,
+                 @"truncated": @([(id)snapshot isTruncatedValue]), @"focused": @([(id)snapshot hasKeyboardFocus])};
+    } @catch (NSException *exception) {
+        ViloxCaptureReject(error, @"XCTest editable value facts exception"); return nil;
+    }
+}
+
 // Preserve the complete value already frozen in this capture. Only a truncated
 // value needs another read from the captured editable's AX-identity query;
 // querying an offscreen element cannot replace its valid captured facts.
@@ -414,7 +445,8 @@ static NSDictionary *ViloxCompleteEditableFacts(XCUIElement *target, NSDictionar
     }
     NSError *nativeError = nil;
     id<XCUIElementSnapshot> snapshot = [query uniqueMatchingSnapshotWithError:&nativeError];
-    NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, nil, YES, nil, error) : nil;
+    NSDictionary *facts = !snapshot ? nil : positionBound ? ViloxSnapshotFacts(snapshot, nil, YES, nil, error) :
+        ViloxEditableValueFacts(snapshot, error);
     BOOL sameTarget = positionBound ? ViloxSameCapturedElement(facts, expected) : ViloxSameEditableValueTarget(facts, expected);
     if (!facts || !sameTarget || [facts[@"truncated"] boolValue]) {
         if (error && !*error) *error = ViloxEventError(@"XCTest complete editable identity or value unavailable");
@@ -1152,10 +1184,10 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             return nil;
         }
         id<XCUIElementSnapshot> beforeSnapshot = [element snapshotWithError:error];
-        NSDictionary *before = beforeSnapshot ? ViloxSnapshotFacts(beforeSnapshot, nil, YES, nil, error) : nil;
+        NSDictionary *before = beforeSnapshot ? ViloxEditableValueFacts(beforeSnapshot, error) : nil;
         NSDictionary *full = before ? ViloxCompleteEditableFacts(element, before, NO, error) : nil;
         id<XCUIElementSnapshot> afterSnapshot = full ? [element snapshotWithError:error] : nil;
-        NSDictionary *after = afterSnapshot ? ViloxSnapshotFacts(afterSnapshot, nil, YES, nil, error) : nil;
+        NSDictionary *after = afterSnapshot ? ViloxEditableValueFacts(afterSnapshot, error) : nil;
         NSDictionary *fullAfter = after ? ViloxCompleteEditableFacts(element, after, NO, error) : nil;
         // Focus admits the next input event in NativeExecutor. A completed
         // edit may itself blur, disable or move this editor; those changes do
@@ -1164,21 +1196,9 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         if (!ViloxSameEditableValueTarget(before, full) || !ViloxSameEditableValueTarget(full, fullAfter) ||
             !ViloxSameEditableValueTarget(fullAfter, after) ||
             app.state != XCUIApplicationStateRunningForeground) {
-            NSLog(@"Vilox native diagnostic: event=text_state_rejected target=%d,%d complete=%d frame=%d,%d focus=%@,%@,%@,%@ enabled=%@,%@,%@ foreground=%d",
-                  ViloxSameEditableValueTarget(before, full), ViloxSameEditableValueTarget(fullAfter, after),
-                  ViloxSameCompleteEditable(full, fullAfter),
-                  [before[@"frame"] isEqual:full[@"frame"]], [fullAfter[@"frame"] isEqual:after[@"frame"]],
-                  before[@"focused"], full[@"focused"], fullAfter[@"focused"], after[@"focused"],
-                  before[@"enabled"], full[@"enabled"], after[@"enabled"],
-                  app.state == XCUIApplicationStateRunningForeground);
-            NSLog(@"Vilox native diagnostic: event=text_state_middle target=%d frame=%d placeholder=%d value=%d length=%lu,%lu selected=%@,%@ enabled=%@,%@ truncated=%@,%@",
-                  ViloxSameEditableValueTarget(full, fullAfter),
-                  [full[@"frame"] isEqual:fullAfter[@"frame"]],
-                  [full[@"placeholder"] isEqual:fullAfter[@"placeholder"]],
-                  [ViloxRawString(full[@"value"]) isEqual:ViloxRawString(fullAfter[@"value"])],
-                  (unsigned long)ViloxRawString(full[@"value"]).length, (unsigned long)ViloxRawString(fullAfter[@"value"]).length,
-                  full[@"selected"], fullAfter[@"selected"], full[@"enabled"], fullAfter[@"enabled"],
-                  full[@"truncated"], fullAfter[@"truncated"]);
+            NSLog(@"Vilox native diagnostic: event=text_state_rejected target=%d,%d,%d foreground=%d",
+                  ViloxSameEditableValueTarget(before, full), ViloxSameEditableValueTarget(full, fullAfter),
+                  ViloxSameEditableValueTarget(fullAfter, after), app.state == XCUIApplicationStateRunningForeground);
             if (error) *error = ViloxEventError(@"Captured editable target changed during value read");
             return nil;
         }

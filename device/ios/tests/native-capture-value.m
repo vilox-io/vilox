@@ -37,6 +37,12 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
     (void)visibility; (void)captureHitPoints; (void)fields; (void)error;
     return ((ValueSnapshot *)snapshot).facts;
 }
+// This fixture supplies snapshot facts at the XCTest boundary. The actual
+// value-only projection is exercised by native-wire-booleans.m.
+static NSDictionary *ViloxEditableValueFacts(id<XCUIElementSnapshot> snapshot, NSError **error) {
+    (void)error;
+    return ((ValueSnapshot *)snapshot).facts;
+}
 #include "NativeCaptureValue.inc"
 
 #ifdef VILOX_SNAPSHOT_SOURCE_TEST

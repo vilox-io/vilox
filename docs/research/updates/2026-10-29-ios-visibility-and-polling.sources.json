@@ -1,0 +1,224 @@
+{
+  "checkedAt": "2026-10-29T06:56:18.733471+00:00",
+  "repository": "appium/WebDriverAgent",
+  "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+  "files": [
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBIsVisible.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "48534e25486feef066b01b76a9ee71e731146cbdfc13e93cda27a2756b7df7bb",
+      "reviewedRanges": [
+        [
+          1,
+          78
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBIsVisible.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/FBXCElementSnapshotWrapper+Helpers.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "cb45a77c3d27d72b8efc55761c9cf6ed2c4cb7c8a37365bae8d5c1f98962d08e",
+      "reviewedRanges": [
+        [
+          60,
+          88
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/FBXCElementSnapshotWrapper%2BHelpers.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "cdf8234f10c216679e2a0fcc8b4c57a71610676e3a79db99000413f2fad1c2cb",
+      "reviewedRanges": [
+        [
+          130,
+          216
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBUtilities.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "15c5a6593d656b8e16d34d853b21e5447fea551686fb3d34a7f98f8dc9f48f36",
+      "reviewedRanges": [
+        [
+          28,
+          130
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBUtilities.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Categories/XCUIElement+FBWebDriverAttributes.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "be194328adf25f69d9f785b789f443b43b371eaba3f577628cbf7bc86ae79036",
+      "reviewedRanges": [
+        [
+          1,
+          95
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBWebDriverAttributes.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "14b649a7445484ee67222e7db704aa00610454d9ec57373474bfa2dea6c6c622",
+      "reviewedRanges": [
+        [
+          1,
+          110
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCodeCompatibility.m",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCAXClient_iOS.h",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "1997dee928f681e06279b4202b56bd0b40f6ac69cd0f877469d2a65073be103b",
+      "reviewedRanges": [
+        [
+          55,
+          91
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCAXClient_iOS.h",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCTElementSnapshotAttributeDataSource-Protocol.h",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "3fb45396a59060af88f421ac079d793865008a52077d6d7c5a5b09a85c4226bb",
+      "reviewedRanges": [
+        [
+          1,
+          33
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCTElementSnapshotAttributeDataSource-Protocol.h",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "PrivateHeaders/XCTest/XCTElementSnapshotProvider-Protocol.h",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "387df03a0dd1d3dc702cc875213f6040ad916898b6ff727afc07b564f98225a8",
+      "reviewedRanges": [
+        [
+          1,
+          23
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/PrivateHeaders/XCTest/XCTElementSnapshotProvider-Protocol.h",
+      "scope": "selected functions only; upstream product not run"
+    },
+    {
+      "path": "WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "sha256": "3461548fb13357211147c87a4299d308e89b35d8b90eaa2f5156a0c3ed3f9bf6",
+      "reviewedRanges": [
+        [
+          175,
+          200
+        ]
+      ],
+      "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBConfiguration.m",
+      "scope": "selected functions only; upstream product not run"
+    }
+  ],
+  "upstreamRuntimeExecuted": false,
+  "remoteCheckMethod": "git ls-remote HEAD; current shallow sparse checkout personally read at pinned HEAD",
+  "decisions": {
+    "adopt": "Single bounded batch-visibility implementation and read-aware Go polling; Android final pointer input-surface admission G3 passed three original full simulator rounds without test retries",
+    "reject": "Per-node IsVisible candidate E: real long-text full run returned a native visibility read error; default hierarchy substitution, visibility inference, error-to-false normalization and global quiescence suppression also remain rejected"
+  },
+  "localExperiments": {
+    "root": ".checks/ios-snapshot-next-80f3540",
+    "scalarStandardSeed": {
+      "pairs": 132,
+      "factsEqual": true,
+      "productionAdopted": false,
+      "reason": "Default hierarchy request lacks existing explicit collection limits"
+    },
+    "bounded": {
+      "pairs": 144,
+      "nonWarmupPairs": 108,
+      "factsEqual": true,
+      "states": 6,
+      "modes": [
+        "candidate",
+        "tree",
+        "combined"
+      ],
+      "upstreamRuntimeExecuted": false,
+      "productionAdopted": false
+    },
+    "EFullRun": {
+      "runId": "run_fe0a74e3df94a1ccff8a1fabb50556d3",
+      "registeredDefinitions": 24,
+      "applicableAttemptsPerPlatform": 22,
+      "retry": 0,
+      "androidPassed": 22,
+      "harmonyPassed": 22,
+      "iosPassed": 21,
+      "failure": "OBSERVATION_NATIVE_CAPTURE_FAILED; native visibility request returned NSError",
+      "productionAdopted": false
+    },
+    "FNormalFullRuns": {
+      "pass": "run_a58c4b19e8ab42127d5065c6e623783a",
+      "failedAndroidLaunchCoordinates": "run_5e69c29f0b903ccb3aa7d6f33762f978",
+      "nextReport": "2026-10-29-android-input-surface.md"
+    },
+    "G3FullRegression": {
+      "parentReview": {
+        "atUTC": "2026-10-29T09:30:13.262814+00:00",
+        "variant": "G3",
+        "attempts": 198,
+        "checks": 630,
+        "inputs": {
+          "settled_ok": 1202,
+          "rejected_before_effect": 10
+        },
+        "checkSources": {
+          "ui": 369,
+          "value": 144,
+          "network": 63,
+          "backend": 54
+        },
+        "requiredClosures": 1431,
+        "rounds": [
+          {
+            "runId": "run_abc6ed8a0d7fd25dd6e6ae704c6d1bd9",
+            "label": "G3-full-1"
+          },
+          {
+            "runId": "run_ee802bbd7662400d31c173f659fb9be6",
+            "label": "G3-full-2"
+          },
+          {
+            "runId": "run_28e229ea271e6fc7e90b6183eb5139a1",
+            "label": "G3-full-3"
+          }
+        ],
+        "fixtureStopped": true,
+        "parentNetworksClosed": true,
+        "workspaceOriginsRestoredTo": [
+          "http://10.19.90.146:64822"
+        ]
+      },
+      "nativePhases": ".checks/ios-snapshot-next-80f3540/G3-normal-ios-native-phases.json",
+      "comparison": ".checks/ios-snapshot-next-80f3540/D-G3-comparison.json",
+      "finalDelivery": ".checks/ios-snapshot-next-80f3540/final-local-delivery",
+      "attributionLimit": "Exact original simulator UUID and attempt time windows; normal mode lacks complete trace-ID correlation"
+    }
+  },
+  "localEvidenceUpdatedAt": "2026-10-29T09:40:06.654453+00:00"
+}

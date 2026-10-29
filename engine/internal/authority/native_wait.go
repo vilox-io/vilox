@@ -312,8 +312,16 @@ func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Co
 	bounded, cancel := context.WithTimeout(ctx, time.Duration(milliseconds)*time.Millisecond)
 	return bounded, cancel, nil
 }
-func nativePause(ctx context.Context) error {
-	timer := time.NewTimer(100 * time.Millisecond)
+
+// Native reads count toward the poll interval. Slow reads already separate
+// samples; only a fast read needs pacing before the next independent sample.
+func waitNativePoll(ctx context.Context, started time.Time) error {
+	remaining := 100*time.Millisecond - time.Since(started)
+	if remaining <= 0 {
+		return ctx.Err()
+	}
+	defer executiontrace.Stage(ctx, "target.poll_wait")()
+	timer := time.NewTimer(remaining)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -342,6 +350,7 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 		if err := ctx.Err(); err != nil {
 			return lastFull, err
 		}
+		started := time.Now()
 		retained := policy.complete || !stable && first || previousSignature != ""
 		first = false
 		var frame contracts.Observation
@@ -381,7 +390,7 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 			}
 			lastSequence = sequence
 		}
-		if err := nativePause(ctx); err != nil {
+		if err := waitNativePoll(ctx, started); err != nil {
 			return lastFull, err
 		}
 	}
