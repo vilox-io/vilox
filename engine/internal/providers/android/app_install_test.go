@@ -147,7 +147,7 @@ func TestGenericAppRetirementNeedsExactFinalHistoryAfterAcknowledgement(t *testi
 }
 
 func TestGenericAppRetirementRefusesChangedBindingBeforeMutation(t *testing.T) {
-	for key, value := range map[string]string{"hardware": "android:OTHER", "boot": nextBoot, "transportId": "43", "userId": "10", "sessionId": "0"} {
+	for key, value := range map[string]string{"hardware": "android:OTHER", "boot": nextBoot, "transportId": "0", "userId": "10", "sessionId": "0"} {
 		t.Run(key, func(t *testing.T) {
 			p, _, recorder := appInstallFixture(t, "final")
 			transaction := appTransactionFixture()
@@ -157,6 +157,47 @@ func TestGenericAppRetirementRefusesChangedBindingBeforeMutation(t *testing.T) {
 			}
 			if raw, _ := os.ReadFile(filepath.Join(recorder.root, "effects")); len(raw) != 0 {
 				t.Fatal("changed identity mutated", string(raw))
+			}
+		})
+	}
+}
+
+func TestGenericAppRetirementPinsReconnectedCarrierWithoutRebindingOriginal(t *testing.T) {
+	p, _, recorder := appInstallFixture(t, "after-abandon")
+	transaction := appTransactionFixture()
+	transaction["transportId"] = "41"
+	original := appTransactionFixture()
+	original["transportId"] = "41"
+	proof, err := p.RetireAppTransaction(context.Background(), lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture"}, transaction, recorder)
+	if err != nil || proof != "package-installer-final:73:-115" {
+		t.Fatal(proof, err)
+	}
+	if !reflect.DeepEqual(original, transaction) || !reflect.DeepEqual(original, recorder.transaction) {
+		t.Fatal("retirement rewrote original transaction", transaction, recorder.transaction)
+	}
+	effects, _ := os.ReadFile(filepath.Join(recorder.root, "effects"))
+	calls, _ := os.ReadFile(filepath.Join(recorder.root, "calls"))
+	if string(effects) != "abandon\n" || !strings.Contains(string(calls), "-t 42 shell 'pm' 'install-abandon' '73'") {
+		t.Fatal("retirement resumed installation or used old carrier", string(effects), string(calls))
+	}
+}
+
+func TestGenericAppRetirementRefusesIdentityChangeDuringInspection(t *testing.T) {
+	for field, value := range map[string]string{"serial": "OTHER", "boot": nextBoot, "user": "10"} {
+		t.Run(field, func(t *testing.T) {
+			p, _, recorder := appInstallFixture(t, "after-abandon")
+			if err := os.WriteFile(filepath.Join(recorder.root, "history"), []byte("Active install sessions:\n  Session 73:\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(recorder.root, "after-read-"+field), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+			proof, err := p.RetireAppTransaction(context.Background(), lifecycleDevice(), providers.AppRequest{Action: "install", AppID: "dev.vilox.fixture"}, appTransactionFixture(), recorder)
+			if err == nil || proof != "" {
+				t.Fatal("changed identity admitted retirement", proof, err)
+			}
+			if effects, _ := os.ReadFile(filepath.Join(recorder.root, "effects")); len(effects) != 0 {
+				t.Fatal("changed identity dispatched abandon", string(effects))
 			}
 		})
 	}
@@ -208,11 +249,6 @@ func TestGenericAppInspectionReadsFinalHistoryWithoutAdoptingChangedTransport(t 
 			if mode == "final" {
 				if err != nil || proof != "package-installer-final:73:1" {
 					t.Fatal(proof, err)
-				}
-				// A successful read cannot promote the replacement into a
-				// transaction owner, even for an already terminal session.
-				if proof, err = p.RetireAppTransaction(context.Background(), lifecycleDevice(), request, transaction, recorder); err == nil || proof != "" {
-					t.Fatal("replacement acquired mutation authority", proof, err)
 				}
 			} else if err == nil || proof != "" {
 				t.Fatal("unconfirmed history was accepted", proof, err)

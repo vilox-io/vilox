@@ -184,6 +184,16 @@ func TestAppFailedRetirementClosesOnlyItsOwnTerminalSource(t *testing.T) {
 			if _, err = a.ExecuteAppRecovery(ctx, "", plan.PlanID); err == nil || p.calls() != 2 {
 				t.Fatal("same failed retirement replayed", err, p.calls())
 			}
+			next, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+			if err != nil || next.PlanID == plan.PlanID {
+				t.Fatal("failed retirement history was not reflected in plan", next, err)
+			}
+			if mode == "reject" && next.Status != "retirable_transaction" || mode == "terminal-error" && next.Status != "unresolved" {
+				t.Fatal("new plan ignored whether retirement was dispatched", next)
+			}
+			if p.calls() != 2 {
+				t.Fatal("planning dispatched a retirement", p.calls())
+			}
 			// The platform can finish the original transaction after the
 			// recovery source has already rejected or failed terminally.
 			if err = os.WriteFile(filepath.Join(p.sourceRoot, "remote-final"), []byte("package-installer-final:73:-115"), 0600); err != nil {
@@ -214,6 +224,57 @@ func TestAppFailedRetirementClosesOnlyItsOwnTerminalSource(t *testing.T) {
 				t.Fatal("proven finality retained original hold", d)
 			}
 		})
+	}
+}
+
+func TestAppRecoveryNewPlanAfterPreflightRejectionDoesNotReplayOldPlan(t *testing.T) {
+	a, p := appManagement(t)
+	p.identity = func(context.Context, string) (string, error) { return "example.app", nil }
+	artifact := filepath.Join(t.TempDir(), "original.apk")
+	if err := os.WriteFile(artifact, []byte("original package"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	op, err := a.ManageApp(ctx, "", "principal", "operation", "device", providers.AppRequest{Action: "install", AppID: "example.app", Artifact: artifact, Module: "installer-unknown"})
+	if err != nil || op.State != "unknown" {
+		t.Fatal(op, err)
+	}
+	mode := filepath.Join(p.sourceRoot, "retirement-mode")
+	if err = os.WriteFile(mode, []byte("reject"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ExecuteAppRecovery(ctx, "", first.PlanID); err == nil {
+		t.Fatal("preflight rejection resolved original transaction")
+	}
+	next, err := a.PlanAppRecovery(ctx, "", op.OperationID)
+	if err != nil || next.Status != "retirable_transaction" || next.PlanID == first.PlanID {
+		t.Fatal("preflight rejection permanently blocked recovery", next, err)
+	}
+	if again, err := a.PlanAppRecovery(ctx, "", op.OperationID); err != nil || again.PlanID != next.PlanID {
+		t.Fatal("unchanged history created another plan", again, err)
+	}
+	if err = os.Remove(mode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ExecuteAppRecovery(ctx, "", first.PlanID); err == nil || p.calls() != 2 {
+		t.Fatal("old plan replayed after preflight conditions changed", err, p.calls())
+	}
+	final, err := a.ExecuteAppRecovery(ctx, "", next.PlanID)
+	if err != nil || final.State != "unknown" || final.Resolution != "retired_effects_unknown" {
+		t.Fatal(final, err)
+	}
+	var originalAction appRecoveryAction
+	if _, err = a.Store.Get(ctx, "app_recovery_action", first.PlanID, &originalAction); err != nil || originalAction.State != "rejected_before_effect" {
+		t.Fatal("new plan rewrote old attempt", originalAction, err)
+	}
+	d, _ := a.Device(ctx, "device")
+	effects, _ := os.ReadFile(filepath.Join(p.sourceRoot, "effects"))
+	if d.HoldID != "" || string(effects) != "effect\nretirement\n" || p.calls() != 3 {
+		t.Fatal("new plan repeated installation or retained resolved hold", d, string(effects), p.calls())
 	}
 }
 

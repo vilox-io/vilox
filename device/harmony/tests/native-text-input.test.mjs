@@ -37,7 +37,7 @@ test('capture identity replacement before the first effect rejects without resel
  assert.equal(result.status,'rejected');assert.equal(h.mutations.length,0);
 });
 test('a failed pure read after completed focus is a failed operation rather than unconfirmed mutation',async()=>{
- const h=harness();h.fixture.after=async name=>{if(name==='component.click')h.fixture.hook=async later=>{if(later==='findComponents')throw new Error('read unavailable');};};
+ const h=harness();h.fixture.after=async name=>{if(name==='component.click')h.fixture.hook=async later=>{if(later==='layout')throw new Error('read unavailable');};};
  const result=await h.type('x');assert.equal(result.status,'failed');assert.equal(result.partial,true);assert.equal(h.status().state,'idle');
  assert.deepEqual(h.mutations,['component.click']);
 });
@@ -50,11 +50,83 @@ test('clear-only input requires actual empty final readback and keeps confirmed 
   const h=harness();h.state.text='before';
   h.fixture.after=async name=>{if(name==='triggerKey'){
    if(fault==='concurrent-edit')h.state.text='concurrent';
-   else h.fixture.hook=async next=>{if(next==='findComponents')throw new Error('read unavailable');};
+   else h.fixture.hook=async next=>{if(next==='layout')throw new Error('read unavailable');};
   }};
   const result=await h.type('');assert.equal(result.status,'failed');assert.equal(result.partial,true);assert.equal(h.status().state,'idle');
   assert.deepEqual(h.mutations,['component.click','triggerCombineKeys','triggerKey']);
  }
+});
+test('replacement has one native binding and one layout per subsequent edit or result read', async () => {
+ const h = harness(), observed = await h.observe();
+ const start = h.calls.length;
+ const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
+ assert.equal(result.status, 'completed');
+ const reads = h.calls.slice(start);
+ assert.equal(reads.filter(call => call.name === 'findComponents').length, 1);
+ assert.equal(reads.filter(call => call.name === 'layout').length, 6);
+ assert.equal(reads.some(call => ['component.getText', 'component.isFocused', 'window.getBundleName'].includes(call.name)), false);
+});
+for (const change of ['identity', 'focus', 'enabled', 'visible', 'rotation', 'foreground']) {
+ test('completed focus does not authorize another edit after ' + change + ' changes', async () => {
+  const h = harness();
+  h.fixture.after = async name => {
+   if (name !== 'component.click') return;
+   if (change === 'identity') h.state.hash = '7:replacement';
+   if (change === 'focus') h.state.focused = false;
+   if (change === 'enabled') h.state.enabled = false;
+   if (change === 'visible') h.state.visible = false;
+   if (change === 'rotation') h.state.rotation = 1;
+   if (change === 'foreground') h.state.app = 'org.example.other';
+  };
+  const result = await h.type('new');
+  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
+  assert.deepEqual(h.mutations, ['component.click']);
+  assert.equal(h.status().state, 'idle');
+ });
+}
+test('a new accessibility alias after binding rejects the next edit without selecting it', async () => {
+ const h = harness(), original = h.driver.layout;
+ let alias = false;
+ h.fixture.after = async name => { if (name === 'component.click') alias = true; };
+ h.driver.layout = async () => {
+  const layout = JSON.parse(await original());
+  if (alias) {
+   const other = structuredClone(layout.children[0]);
+   other.attributes.bundleName = 'org.example.other'; other.attributes.hashcode = 'other:42';
+   layout.children.push(other);
+  }
+  return JSON.stringify(layout);
+ };
+ const result = await h.type('new');
+ assert.equal(result.status, 'failed'); assert.deepEqual(h.mutations, ['component.click']);
+ assert.match(result.code, /accessibility_unique/);
+});
+test('insertion uses the current editor bounds after the keyboard moves the same target', async () => {
+ const h = harness();
+ h.fixture.after = async name => { if (name === 'component.click') h.state.bounds = '[30,200][390,260]'; };
+ assert.equal((await h.type('new')).status, 'completed');
+ assert.deepEqual(h.calls.find(call => call.name === 'inputText').args[0], {x: 210, y: 230});
+});
+for (const change of ['focus', 'enabled', 'visible', 'bounds']) {
+ test('final value read permits a completed edit to change ' + change, async () => {
+  const h = harness();
+  h.fixture.after = async name => {
+   if (name !== 'inputText') return;
+   if (change === 'focus') h.state.focused = false;
+   if (change === 'enabled') h.state.enabled = false;
+   if (change === 'visible') h.state.visible = false;
+   if (change === 'bounds') h.state.bounds = '[0,0][0,0]';
+  };
+  assert.equal((await h.type('new')).status, 'completed'); assert.equal(h.state.text, 'new');
+ });
+}
+test('final read rejects a replaced native target without replaying its completed edit', async () => {
+ const h = harness();
+ h.fixture.after = async name => { if (name === 'inputText') h.state.hash = '7:replacement'; };
+ const result = await h.type('new');
+ assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
+ assert.equal(h.calls.filter(call => call.name === 'inputText').length, 1);
+ assert.equal(h.state.text, 'new'); assert.equal(h.status().state, 'idle');
 });
 test('fractional coordinates are converted to the containing pixel and invalid gestures dispatch nothing',async()=>{
  const h=harness(),observed=await h.observe();

@@ -4,6 +4,10 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| Android 启动过渡坐标失效、输入面同步与本轮验收 | [修正与实际边界](updates/2026-10-29-android-input-surface.md) · [来源及运行记录](updates/2026-10-29-android-input-surface.sources.json) |
+| 最新 iOS 原生可见性对照、读取周期实现与当前验收边界 | [本轮研究与实测](updates/2026-10-29-ios-visibility-and-polling.md) · [精确源码范围](updates/2026-10-29-ios-visibility-and-polling.sources.json) |
+| 最新执行源码扩围：MobileNext／Mobilerun／iCTRL／Google／Appium／Poco／鸿蒙，以及明确采用与否 | [主线程研究与取舍](updates/2026-10-28-execution-source-breadth.md) · [远端提交和实际选读范围](updates/2026-10-28-execution-source-breadth.sources.json) |
+| 当前读取优化、A/B/A 及最终候选重复验证 | [读取成本与实测](updates/2026-10-28-executor-read-costs.md) |
 | 模型 Back 原始失败、已采集非可见事实丢失、任务约束分层、通用动作域及请求开销 | [导航上下文](updates/2026-10-29-goal-decision-context.md) |
 | iPhone 长文本修正首次通过，复杂业务暴露 secure nullable 回读问题；最新修正待换包 | [文本后置条件](updates/2026-10-29-ios-text-value-postconditions.md) · [固定来源](updates/2026-10-29-ios-text-value-postconditions.sources.json) |
 | 鸿蒙 API 26 真机的完整输入序列、53 次 SDK 调用成本、最新 arkxtest 核对与尚未实施的取舍 | [真机输入成本](updates/2026-10-29-harmony-physical-input-costs.md) · [固定来源](updates/2026-10-29-harmony-physical-input-costs.sources.json) |

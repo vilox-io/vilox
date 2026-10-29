@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"errors"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
@@ -56,6 +57,7 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	}
 	policy.capture.Fields = policy.readFields
 	for {
+		started := time.Now()
 		state, readErr := scope.readFacts(bounded, policy.complete, policy.capture)
 		if readErr != nil {
 			if request.TimeoutMs == 0 || ObservationFailureCode(readErr) != "OBSERVATION_CAPTURE_CHANGED" {
@@ -73,7 +75,7 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 				break
 			}
 		}
-		if err := nativePause(bounded); err != nil {
+		if err := waitNativePoll(bounded, started); err != nil {
 			// A completed nonmatching sample can prove a failed condition. A
 			// cancelled caller or a discarded capture cannot provide that proof.
 			if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || result.State.CaptureSeq == "" {

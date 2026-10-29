@@ -35,28 +35,6 @@ internal class CaptureRead(private val now: () -> Long, private val wait: (Long)
     }
 }
 
-/** Window placement must agree across actual display frames before coordinates are read. */
-internal class WindowPlacementRead(private val now: () -> Long, private val nextFrame: (Long) -> Unit) {
-    fun read(timeoutMillis: Long, sample: () -> CaptureWindowPlacement): CaptureWindowPlacement {
-        require(timeoutMillis in 1..5000)
-        val deadline = now() + timeoutMillis
-        fun remaining(): Long = (deadline - now()).also {
-            if (it <= 0) throw StableCapture.Unavailable(StableCapture.Changed("window placement is changing"))
-        }
-        var before = sample()
-        while (true) {
-            nextFrame(remaining())
-            remaining()
-            val after = sample()
-            remaining()
-            if (before == after) return after
-            before = after
-        }
-    }
-}
-
-internal data class CaptureWindowPlacement(val app: String, val windowId: Int, val bounds: List<Int>, val windows: List<CaptureWindow>)
-
 /** Only reads are repeated. A changing capture never admits or repeats an input. */
 internal class StableCapture<State : Any, Image : Any>(
     private val now: () -> Long,

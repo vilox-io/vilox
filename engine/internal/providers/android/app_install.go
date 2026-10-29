@@ -111,15 +111,11 @@ func (p *Provider) appInstallTransaction(ctx context.Context, d contracts.Device
 	if err := validateAppInstallTransaction(d, r, transaction); err != nil {
 		return nil, err
 	}
-	t, err := p.pinLifecycleTransport(ctx, d)
+	// Retirement is a separately admitted operation. A USB reconnect may change
+	// the carrier, but never the recorded hardware, boot, user or session. Keep
+	// the original transaction intact; commands journal this operation's carrier.
+	t, err := p.pinTransport(ctx, d, transaction["boot"])
 	if err != nil {
-		return nil, err
-	}
-	if t.id != transaction["transportId"] {
-		return nil, errors.New("APP_INSTALL_TRANSACTION_TRANSPORT_CHANGED")
-	}
-	t.boot = transaction["boot"]
-	if err = t.verify(ctx); err != nil {
 		return nil, err
 	}
 	user, err := p.currentUser(ctx, t)
@@ -148,6 +144,12 @@ func (p *Provider) RetireAppTransaction(ctx context.Context, d contracts.Device,
 	if err != nil {
 		return "", providers.RejectApp(err)
 	}
+	if err = t.verify(ctx); err != nil {
+		return "", providers.RejectApp(err)
+	}
+	if user, err := p.currentUser(ctx, t); err != nil || user != transaction["userId"] {
+		return "", providers.RejectApp(errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED"))
+	}
 	if proof, err := finalizedInstallSession(string(dump), transaction["sessionId"]); err == nil {
 		return proof, nil
 	}
@@ -157,9 +159,5 @@ func (p *Provider) RetireAppTransaction(ctx context.Context, d contracts.Device,
 	}
 	// Acknowledgement is not finality. Do not retry abandon or poll away an
 	// uncertain result; a later reconcile may read this exact final history.
-	dump, err = t.shell(ctx, []string{"dumpsys", "package", "installs"})
-	if err != nil {
-		return "", err
-	}
-	return finalizedInstallSession(string(dump), transaction["sessionId"])
+	return p.readFinalInstallSession(ctx, d, transaction["boot"], transaction["userId"], transaction["sessionId"])
 }

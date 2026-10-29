@@ -1,6 +1,34 @@
 # Vilox 执行底座收尾状态
 
-## 当前：真实模型闭环验收通过（2026-10-28 UTC）
+交付状态补记（2026-10-29 UTC）：本轮实施与本地交付完成。全仓最终 25 项检查通过，冻结源码前后一致；CLI、插件、唯一 Studio 和共享 Engine 已同源更新。新 MCP 连接实际读回原工作区完整通过结果；安装后的原三端冒烟为 6/6 次执行、18 项检查、60 次输入完成，零测试重试，123 项必需关闭有证明。Studio 已实际显示并打开新报告。当前 Codex 旧 MCP 连接没有冒称已热刷新；三台真机保持释放，无新模拟器、无提交或推送。最终收据与性能限制见 [.checks 本轮交付报告](../.checks/ios-snapshot-next-80f3540/final-local-delivery/REPORT.md)。本状态文件为冻结源码之外的进度记录。
+
+当前追加状态（2026-10-29 UTC）：最终 G3 已完成原三台模拟器三轮完整回归，共 198/198 次执行、630 项必需检查，所有 attempt index=0；20 次启动定位和三轮原搜索也通过。Android 在最终指针准入同步输入面、清缓存并复核目标，删除外层窗口稳定近似，普通读取不额外同步。1202 次输入确认完成、10 次生效前拒绝、零未知；1431 项必需关闭有证明，父网络、临时后端及来源均已收尾。主线程逐项复核原始记录。整套 Android 基本持平、iOS 约快 2.9%、Harmony 比单轮返回对照慢约 4.7%，不宣称显著整体加速。见[根因、阶段成本和实际限制](research/updates/2026-10-29-android-input-surface.md)。
+
+## 已完成 Goal：iOS 可见性与读取周期（2026-10-29 UTC）
+
+当前 GPT 在 `perf/executor-read-paths` 实施，只使用原三台模拟器，真机保持释放。E 逐节点可见性在原生配对实验较快，但正式三端运行的 iOS 长文本流程出现原生读取错误，已删除候选及专属测试，保留一套批量快照。最终 G3 保留 Go 读取耗时计入轮询周期，两份独立采样及原期限不变；G2 每次读取同步不再作为产品路径。旧 D、E、F 失败与原始证据均保留，后续通过不反写历史。原上游扩围及准确性边界不变。全仓最终检查、同源打包、CLI／插件／Studio 及新 MCP 连接的实际交付结果以 `.checks/ios-snapshot-next-80f3540/final-local-delivery/` 回执为准，避免把旧构建或仅构建成功当成换装完成。详见[本轮记录](research/updates/2026-10-29-ios-visibility-and-polling.md)。没有新的提交或推送授权。
+
+## 上轮完成：执行读取成本优化本轮结果（2026-10-28 America/Los_Angeles）
+
+分支 `perf/executor-read-paths`，基线 `main 80f354054d621f8e184c8f8d819c68a0140f68ff`。本轮主线程 GPT 独立研究和实施，没有启动子代理。只操作原 Android 5584、原 iOS 27 模拟器和原 Harmony 13582；三台真机归用户使用，没有发起新的真机测试或换包，没有新建模拟器。
+
+上游扩围已核 20 个远端 HEAD、19 仓的明确函数范围，MobileNext 追到 mobilecli／DeviceKit，Mobilerun 追到 Portal，另含 iCTRL、Appium、Google ARTEMIS／AndroidWorld、Airtest/Poco、Harmony arkxtest／hmdriver2 等。总表为 142 个公开项目，不代表 142 仓已深审或运行。采用及拒绝判断、提交和行范围已写入[源码扩围报告](research/updates/2026-10-28-execution-source-breadth.md)。
+
+A1/B1/B2/A2/C1/C2 同定义三端原断言全部通过；C 相对切回 A2 的 Harmony 输入累计约下降 21%，全套墙钟约下降 5%–6%，iOS 未见显著收益。C 复杂 Hybrid 另连续三轮各端 38 项原断言通过。真实 Harmony SDK 日志显示 findComponents 64→25，独立文本／焦点 getter 去掉，原输入／点击／滑动次数未减少。iOS 属性请求精简探针做了 24 对交替采集，事实一致，中位耗时基本未改善，已拒绝采用。详细[实测和限制](research/updates/2026-10-28-executor-read-costs.md)。
+
+C 的全仓本地检查回执 `.checks/verification/run-rbhfcqxr/results.json` 通过且源码前后一致。随后父审以可变 AX 缓存夹具复现结构采集延后复制文本的问题；D 把原有一次 copy 提前，508 项 iOS wire 检查、其他生产函数检查、原生读取生命周期、协议／布局／需求链接、Go contracts／iOS provider race 检查均通过。D 运行时和 iOS Runner 已构建，Studio／DMG 已构建签名并核对，源码均绑定 `70ab22d23d930d3e42efc14ec9425bdc8714152089bc05dde90474097b3aa27e`，构建前后未变。
+
+D 已正式替换共享 Engine，原三台模拟器同定义回归共48次执行／150项检查通过；复杂场景另连续两轮共6次执行／228项检查通过。所有尝试index=0，原生输入均`settled_ok`，没有authorFailure。阶段日志已按实际请求和attempt关联，iOS连接中位不足0.2ms、候选读取约339ms、可见性与节点事实读取仍占主要成本；不存在“换传输就能解决”的实测依据。
+
+CLI、插件和用户Applications中的唯一Studio已同源更新，1140个包内运行时文件和开发签名已核对，工作台实际看到D1执行。独立新MCP连接经工作区选择实际读取同一Engine的D1通过结果；本Codex旧MCP连接未热刷新。收据在`.checks/executor-read-costs-80f3540/D-local-delivery/`。没有新提交或推送。
+
+详细计时和本轮自建日志读取进程已关闭，同一D安装物已通过正式drain／start重新启动，沿用原三台模拟器和数据。原24条注册定义（每端22条适用）的完整业务／网络回归已连续三轮通过：198次执行、630项必需检查，重试max=0，所有attempt index=0。1200条输入确认完成，另2条为反例测试中生效前明确拒绝，没有未知输入或authorFailure；1431项必需资源关闭都有证明，三条父网络会话已关闭，临时后端结束、工作区来源配置恢复。主线程已亲自核对原始回执、输入和资源证明，见`D-full-parent-review.json`。三轮Engine平均单核CPU为19.80%／19.40%／20.27%，采样最大RSS为213.25／211.09／215.27MiB；不含执行器／模拟器，也不是瞬时峰值。构建后研究文档的实测补记单列，不冒称已包含在`70ab22d2…`构建源码中。
+
+真实已安装MCP另外完成1／8连接的90秒饱和只读压力，353987次查询零错误；8连接约4803次/s、RTT p95 3.051ms、Engine平均单核CPU 283.87%。这是约2.84个逻辑核的饱和读取，不与三端正常执行占用混算；没有发设备命令，9个测试MCP进程均退出，同一共享Engine仍运行。回执为`D-mcp-read-load/results.json`。Studio实际显示上述三轮完整回归通过；本Codex旧MCP连接仍未冒称已热刷新。
+
+其他会话在 vivo 上的旧安装 `app_1f5d65810f5b06ae420b4f048763ffbf` 已按用户授权尝试正式清理，但原传输变化导致恢复被拒绝；原 unknown 和 hold 均保留，Engine drain 没有伪造释放，也没有直接改状态库。
+
+## 上一轮：真实模型闭环验收通过（2026-10-28 UTC）
 
 当前源码 `0d87dcc4…` 已同源换装 CLI／插件运行时／Engine／Studio，沿用原 Store 和工作区。生成、视觉与文字读取绑定 RainingDog `gpt-6.1-sol` 的 OpenAI Responses 接口；动作决策独立绑定 TypeSafe `jev-1.14.0`。凭据仅配置到本机工作区，不写入源码和验收报告。
 
