@@ -3,11 +3,11 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/authz"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -37,8 +37,31 @@ func TestAgentActCarriesOnlyCompletedPublicResults(t *testing.T) {
 			}
 		}
 	}
-	if len(prompts) != 3 || strings.Contains(prompts[0], "Recent public results") || !strings.Contains(prompts[1], "operation=tap; result=settled_ok") || !strings.Contains(prompts[2], "operation=tap; result=settled_ok") {
-		t.Fatal(prompts)
+	if len(prompts) != 3 {
+		t.Fatal("unexpected model call count", len(prompts))
+	}
+	for index, prompt := range prompts {
+		var messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(prompt), &messages); err != nil || len(messages) != 1 || len(messages[0].Content) != 1 {
+			t.Fatal("decision input changed", err)
+		}
+		var state struct {
+			RecentPublicResults []publicActionRecord `json:"recentPublicResults"`
+		}
+		if err := json.Unmarshal([]byte(messages[0].Content[0].Text), &state); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			if len(state.RecentPublicResults) != 0 {
+				t.Fatal("history was invented before an action", state)
+			}
+		} else if len(state.RecentPublicResults) != 1 || state.RecentPublicResults[0].Operation != "tap" || state.RecentPublicResults[0].Result != "settled_ok" || len(state.RecentPublicResults[0].EvidenceRefs) == 0 {
+			t.Fatal("completed public history was lost between agent calls", index, state)
+		}
 	}
 	o.clearAgentModel(attempt.AttemptID)
 	if _, exists := o.agentActions.Load(attempt.AttemptID); exists {

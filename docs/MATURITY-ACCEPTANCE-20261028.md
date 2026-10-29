@@ -1,10 +1,97 @@
 # Vilox 底座成熟度验收
 
-更新时间：2026-10-28。本轮约定的模拟器成熟度验收已通过；真机与客户端限制单独列出。
+更新时间：2026-10-29。r21 已完成三台模拟器的连续验收；Codex 重启后的续验结果、间歇性失败和真机进展单独记录如下。各轮结果只对应各自 Run，不合并成一次全部通过。
 
-## 当前交付
+## 2026-10-29 当前候选：模型上下文与 iOS 空值回读
 
-当前本地候选为 Vilox 1.1.1，已安装 Engine、CLI、MCP 与 Vilox Studio。受验收源码快照为 `8b6975683362ebb949df18e8004c73f2b1bc12c93c2028b70634f6484e6fb0ec`，基于提交 `e8392159ecf0741a4a90f55c7bacf0a1bba397b9` 及本轮源码修改构建。本报告、调研结论与源码一并纳入本轮本地 main 提交，未推送远程；具体提交号以 Git 记录为准。
+已实际替换 Engine、CLI、插件载荷和 Vilox Studio：`runtime_f9fe82873a4fa9ae9c3ae0e67d589afb`、`install_80b8ac8ee8c97e6ff0bc5d308d654830`、PID `19894`，冻结源码快照 `c9778ca1…`。主线程已审查产品差异，核对 1,391 个源码文件、运行时/Studio 同源，以及 iOS 真机和模拟器六份 IPA 的签名和逐文件字节；NativeSourceHash `5919bcd8…`。其后修改了一个探索流程测试的历史格式断言和本文档，未修改安装包中的产品逻辑。
+
+当前 Codex 已建立的 MCP 连接仍缓存更新前的载荷，实际调用 `vilox_studio_status` 返回 `RUNTIME_UPDATE_REQUIRES_STOP`；需要客户端重新连接后才能验证这条入口。当前设备验收通过已安装的新 CLI 复用上述 Engine，Studio 同源运行；没有为旧连接停止或替换正在验收的 Engine。实测回执为 `navigation-final-parent-current-codex-mcp.json`。
+
+完整 orchestrator/model 竞态检查通过；iOS 502 项生产函数检查、捕获/身份/清空/回读检查、21 文件合同生成核对通过。这些分别是源码和构建证据，不替代下表设备结果。
+
+| 设备 | 本轮已确认 | 仍在处理 |
+| --- | --- | --- |
+| 鸿蒙 API 26 真机 ALN-AL80 | Hybrid 38、基础 52、复杂业务 190、home/search 20，共 300/300；全部 index=0、retry=0，278 次用例输入及额外 1 次 App 生命周期关闭均结清，864 份证据完整；本轮资源全部关闭，手机已释放 | 原先 USB bulk 中断历史保留。正式 resetExecution 关闭原来源后开新来源完成后续组，未重启手机；不把新组通过写回原中断 Run |
+| 原 Android API 35 模拟器 | 基础 49/49、复杂 Hybrid 38/38，分别 62.131s、28.143s；retry=0，123 次正常输入与 1 次注入前目标变化拒绝均有终结证明；14 份 DOM 凭证核验通过 | 本轮只复核这两组共享 Engine/模型改动，未宣称重跑 Android 复杂业务；执行器资源已关闭，原 AVD 仍运行 |
+| 原 iOS 27 模拟器 | 复杂业务 190、独立长值 5、基础 49、复杂 Hybrid 38、点击探针 15、home/search 20，共 317/317；全部 index=0、retry=0，证据完整、cleanup closed | 六个独立 Run，包含长值重复检查，不能称作 317 条不同用例或一次完整矩阵。此前换网导致的 home/search 17 通过、3 未执行及原后端清理未知仍保留 |
+| iPhone 12 | 复杂业务 190、home/search 20、独立长值 5、基础 49、Hybrid 38、点击探针 15，共 317/317；30 次适用用例执行均 index=0、retry=0，287 次输入结清，915 份证据完整；主线程已独立重新读取报告、原生完整文本和原始抓包；执行器资源全部关闭，手机已释放 | 六组独立 Run，包含长值重复覆盖。新包首轮曾被 Apple Security 拒绝启动 Demo，原 interrupted 记录保留；用户确认 Demo 为 Verified 后，正式独立启动成功，原来源关闭后重新接入 |
+| vivo X80 | 既有 574/574、526 次正常输入和 5 次注入前目标变化拒绝记录保留 | 已按用户取用安排释放；本轮未再操作 |
+
+本轮测试后端监听 `0.0.0.0:64822`，显式使用验收时的本机地址 `http://10.19.90.146:64822`，工作区已正式更新。此前两次后端不可达发生在 Mac 从 `192.168.1.5` 切到 `192.168.43.122`、再切到本轮网络后；不同后端实例和失败记录分别保留，不拼接为一次通过。iPhone 代理使用对应 Apple 配对地址，不沿用旧网络的地址。验收完成后，03:59 UTC 已仅关闭本轮自有的 64822 后端监听，Engine/Studio 和其他后端未动，原始报告仍可离线读取；见 `navigation-final-parent-owned-backend-closure.json`。
+
+主线程已重新读取 Engine 的封存报告和明细，逐项核对上述鸿蒙四组、Android 两组与 iOS 模拟器六组的输入终结、index=0、无失败重试、证据可用及资源关闭，未仅采用子线程汇总。iOS 模拟器普通文本实际回读分别为 15、661、673、0 字符，逐字与原断言相等；独立业务抓包审计读取了 45 条不同实际流量及 143 份原始证据，核对令牌轮换、Bearer、原始/交付会员响应、完整 Unicode/1000 字符正文、Mock 状态分配和原后端响应。逐断言关联的 45 个流量引用只涉及其中 27 条，不能把关联引用当成完整流量清单。
+
+当前证据根目录为 `.checks/continuation-2236c40-20261028/`：`navigation-nullable-parent-package-review.json`、`navigation-nullable-promotion-receipt.json`、`navigation-final-parent-harmony-android-reports-audit.json`、`navigation-final-sim-parent-completed-groups-audit.json`、`navigation-final-sim-business-parent-raw-network-audit.json`。鸿蒙原始 65 条业务流量另经主线程核对正文摘要与报告，10 个临时账户在原后端重新 GET 确认均已不存在，见 `navigation-final-parent-harmony-network-bytes-audit.json`；Android 交接为 `android-simulator-navigation-final-summary.json`。
+
+本轮 iPhone 最终 Demo、Mobile、执行器逐包验证为同一张有效开发证书和同一份包含该手机的描述文件，没有发现串团队。此前实际 XCTest 日志明确为 Apple Security 拒绝 App 启动；用户完成信任后，正式 App 启动在约 0.78s 内成功。随后实际检查 `/v2/hello` 发现旧 XCTest 已退出，关闭自有旧资源后新接入成功，用独立 Run 继续，未重启、重装或重放原未知操作。不能仅凭签名静态有效或一次独立启动成功宣称 XCTest 全链通过。
+
+iPhone 后续六组已由主线程重新读取 Engine 报告复核，273 次原生输入均匹配当前会话的 completed 回执，另 14 次 DOM 输入有 verified tool receipt；15/661/673/0 字符完整原生值逐字等于原断言。业务 45 条不同实际流量另经主线程完整语义审计，令牌轮换、原始/交付响应、状态序列、完整正文、Mock binding 状态及原后端响应全部匹配。证据为 `navigation-final-iphone-parent-completed-groups-audit.json`、`navigation-final-iphone-business-parent-raw-network-audit.json`。没有将新通过结果覆盖先前失败。
+
+03:56 UTC 已正式关闭 iPhone 本轮接入 `prepare_f07e400689570182ef6d5a1e6fcf8460`；主线程随后重新读取正式准备记录和 readiness，确认 4/4 资源均有关闭证明，当前没有 preparation/session/activeInput/hold 且未 fenced，见 `navigation-final-iphone-parent-closure.json`。原 iOS 模拟器本轮接入也已关闭，4/4 资源有证明、无占用，见 `navigation-final-sim-parent-closure.json`；未关闭模拟器或抹除数据。三台真机均不再接收本轮测试输入。
+
+iPhone 长值、基础、Hybrid 与探针的独立执行窗口为 534.386s。共享 Engine PID 19894 在该窗口的 CPU 时间增量为 28.97s，平均单核占比 5.421%，RSS 每秒采样峰值 132.344MiB；ps 衰减 CPU 样本最大 98.5%。这是共享 Engine 的指标，不是手机 CPU 或整机占用，也不证明瞬时峰值从未超过该数值。没有启用原生分阶段诊断，不能从这个均值推导慢步骤均为设备 SDK；原有输入性能优化空间仍见下文和输入成本调研。
+
+模型信息与动作说明的设计及真实效果见[上下文修正](research/updates/2026-10-29-goal-decision-context.md)。后续段落按各自候选保留历史事实。
+
+## 2026-10-29 前一轮输入候选与源码复核（937d258d）
+
+该轮安装载荷为 `install_3f95d38e1e097dd2d81fa3995e685b10`，运行时 `runtime_10b60a1ca95383fbb09ff50083b24072`、Engine PID `80212`，源码快照 `937d258d…`。iPhone 当前新包首次验收的长值 5、基础 49、复杂 Hybrid 38、三条原点击探针 15 项通过；实际读取的 15/661/673/0 字符值与原断言逐字一致。原 iOS 模拟器同包长值 5、基础 49、复杂 Hybrid 38 项通过。未新建模拟器。
+
+iPhone 复杂业务 190 项只完成 12 项，178 项未执行；原 home/search 20 项未执行。9 次密码框操作均在原生清空 callback 完成后，`clear.after` 回读以 `NATIVE_READBACK_FAILED` 结束，没有发送后续密码文本。没有 unknown，全部输入/路由/hold 收尾有真实关闭证明；不能将这些业务算通过。后续源码统一了成功 nullable AX getter 的空值语义，502 项生产函数检查通过，原安装源码在同一新反例中失败；该时点尚未换包，最新换包结果见上表。原日志没有保存失败时的 getter 原值类型，不把推断冒充直接观测。
+
+鸿蒙 R2 的原模型 Back 失败仍保留。当前源码修复了已采集非可见入口被删掉、任务约束混入 observation state、Back 目的地说明不清三处问题；没有禁用 Back 或更改用例。[设计、开销和限制](research/updates/2026-10-29-goal-decision-context.md)。独立审查没有未解决阻断项，真实模型在新包上的效果仍待验收。
+
+证据在 `.checks/continuation-2236c40-20261028/`：`phone-window-iphone-newaccept-r1-review-summary.json`、`ios-readback-simulator-parent-long-audit.json`、`ios-readback-simulator-full-r1-*-final.json`、`ios-nullable-secure-test-comparison.json`。此段之后为前一候选的历史续验记录。
+
+## 2026-10-29 前一候选续验
+
+使用同一已安装载荷 `install_29c48ddca3f3931fdbcc3ab535e2e5ec`，当前 Engine PID 为 `61857`，运行时为 `runtime_ea4495467576169560270559db6de150`。Studio 只有一个应用进程，已在同一工作区实际打开报告并核对设备列。已通过受支持的插件安装命令刷新 Codex 的 MCP 缓存；此前已启动的旧 MCP 连接仍须客户端重新连接，未用旧运行时替换 Engine。
+
+| 设备 | 本次实际结果 | 仍需区分的失败或限制 |
+| --- | --- | --- |
+| vivo X80，末尾 14Q | 基础 49/49、复杂 Hybrid 38/38、复杂业务 190/190；另一次完整基础与 Hybrid 回归 87/87 | 业务中有两次 `NATIVE_TARGET_CHANGED` 在注入前明确拒绝，随后 Locator 重新读取目标；用例失败重试为 0，不宣称没有任何重新定位 |
+| ALN-AL80，鸿蒙 API 26，末尾 0121 | 基础 52/52、复杂业务 190/190，另一次复杂 Hybrid 38/38 | 先前一次 Hybrid 只完成 8/38：模型选择 Back 离开 App，结果为 `AGENT_APP_CONTEXT_OUT_OF_SCOPE`；后一次通过不覆盖这次失败，导航稳定性仍须改进 |
+| 原鸿蒙 API 23 模拟器，13582 | 基础 52/52、复杂 Hybrid 38/38 | 继续复用原实例，未新建或下载镜像 |
+| 原 iOS 27 模拟器，56F741E8… | 首轮基础 48/49、复杂 Hybrid 38/38；键盘单项诊断 9/9，随后完整基础 49/49、复杂 Hybrid 38/38 | 首轮键盘确实未显示：原始截图与原生读取均为隐藏。系统日志同时记录硬件键盘可用；尚未证明具体触发条件，不能把单次复测通过称为修复 |
+| iPhone 12，末尾 001E | 重启后首次完整 Hybrid 38/38、基础 49/49；后续第一轮基础 46 项通过、3 项未执行，Hybrid 38/38 | 长文本编辑步骤已完成，执行器因读取期间焦点变化返回 `NATIVE_READBACK_FAILED`，尚未比较最终值与预期；原失败保留。新增三条动画／移动／启用探针因当前真机 Demo 包缺场景而未执行，不计底座行为验收 |
+
+两份复杂业务 Flow 原来只有 `runtimeKinds: [simulator]`。本次删除该不必要的适用范围限制；动作、断言与 Mock 文件保持不变。所有新运行均为独立草稿，未静默冻结新版本。
+
+vivo 业务 Run 为 `run_d1668e7d5f87637411c2f742566ef286`，鸿蒙业务 Run 为 `run_edd44e267698bb5f008cabdb0efe8cc8`。独立审计各自重新读取了 45 条实际 HTTP 流量及原始请求、原始响应和交付响应，验证三次登录的令牌轮换、Bearer、状态转换、Unicode、1000 字符完整正文、三个独立网络绑定和后端真实计数；各自四个临时账户均已删除。网络会话已通过正式接口关闭。vivo 的两次注入前拒绝单独保留，未计为已成功注入。
+
+本次业务用例的时间与资源观测如下，记录位于 `.checks/continuation-2236c40-20261028/physical-performance-summary.json`。Engine 为共享进程，采样窗口内还运行其他设备；不能将其 CPU 或 RSS 归因给某一台手机。CPU 平均值使用同一 PID 的进程 CPU 时间增量，100% 为一个逻辑核，非瞬时峰值。
+
+| 业务运行窗口 | 190 项检查用时 | Engine 平均单核占比 | RSS 采样峰值 | 原生输入请求中位耗时 |
+| --- | --- | --- | --- | --- |
+| vivo | 103.314s | 31.059% | 146.016 MiB | 0.153s |
+| 鸿蒙 API 26 真机 | 540.611s | 12.593% | 198.469 MiB | 6.454s |
+
+鸿蒙这 29 次文本输入请求合计 188.983s，明显需要继续优化。这里的请求跨度包含执行器的焦点、全选、删除、插入、目标验证和回读，不是 `Driver.inputText` 的 SDK 独占耗时。已保留连续 SDK 分阶段日志；不能把整个差距归因于 Go、模型或硬件，也没有通过删断言、改文本或增大超时掩盖它。
+
+本节原始记录、独立审计和资源日志位于 `.checks/continuation-2236c40-20261028/`。初次续验只修改两份 Flow 的适用条件；随后根据 iPhone 的真实焦点回读失败，修改了执行器的值确认职责，状态如下。
+
+### 三台真机独占验证窗口
+
+用户授权三个当前 GPT 子线程各自独占一台手机，主线程检查源码、失败和原始结果。窗口从 `2026-10-29T01:36:12Z` 开始；用户随后取消原 50 分钟限制，要求完成真机验收后再取用。首轮窗口没有重启 Engine、替换执行器或重复安装 App；iOS 回读修正另行构建、换装并验收。
+
+- vivo 已完成两轮基础／复杂 Hybrid／复杂业务及原始六条业务，共 7 个 Run、574/574 检查；526 次输入正常结算、5 次目标变化在注入前明确拒绝、0 未知。原始六条业务另有 20 条实际流量与 6 个临时账户删除审计。全部本轮网络和路由已关闭，设备已释放；主线程重新读取 Engine 结果确认通过。
+- 鸿蒙第一轮复杂业务 190/190、基础 52/52、复杂 Hybrid 38/38，第二轮业务 190/190、基础 52/52。第二轮 Hybrid Run `run_56c07d477edb8743fc2eaeb95a172402` 中模型 Back 离开 App，8 项通过、30 项未执行，21 次原生输入均正常结算；保留失败并继续原始六条业务，不能宣称两轮完整通过。
+- iPhone 第一轮基础 Run `run_14473f3f7b03efec137810b746e32cb6` 未通过：占位文本两项通过，661 字符输入后焦点读取为 `1,0,0,0`，三项后续检查未执行。随后同轮 Hybrid Run `run_045cbe908edb32662c5eb2f3e0e66528` 38/38，第二轮基础 49/49、Hybrid 38/38；后者证明同一旧包间歇通过，不能替代新修正的验收。
+
+三条独立 iOS 探针 Run `run_c4d3451b112d1ed12cd23c9a7dd8974d` 的 15 项检查全部未执行：失败发生在找到 `probe-arm` 之前，而非动画交互操作。既有成功安装回执的 artifactHash 与本地真机 build 4 IPA 一致；该包缺少 `ExecutionProbeView`／场景入口，当前保存的 DOM 路径又与该安装目录一致。这支持测试包未包含场景的判断，不将这次超时归为三种底座操作失败，也没有重新安装掩盖它。原始绑定材料为 `phone-window-iphone-demo-probe-package-binding.json`。
+
+### iOS 文本回读源码修正，设备验收待完成
+
+输入前仍检查原生目标身份、启用和焦点。输入后复用语义值读取，保留同一 AX 编辑框、完整非截断原文和普通字段的逐字预期比较，不再因焦点、选中、启用或几何变化本身否定最终值。密码框只证明可观察的空／非空状态，不能宣称密码原文相等；隐藏值也不能证明清空成功。
+
+491 项生产函数检查及身份／捕获／清空构造相关检查通过。新检查在原提交源码上确实失败于焦点变化反例，当前源码通过；等长错字、缺尾、替换 AX、最新值错误、不可读密码值等负向检查保留。主线程检查完整调用链，并由只读子线程复核当前三文件差异，未发现实质缺陷。
+
+**尚未构建、换装或验证本次修正的真机包。** 手机仍在验证已安装 r21，不能把这些结果算成本次源码修复的设备通过。具体原因、当前合同和最新 WDA 对照见[文本后置条件](research/updates/2026-10-29-ios-text-value-postconditions.md)。鸿蒙输入的 53 次 SDK 调用成本和仍未实施的优化边界见[真机输入成本](research/updates/2026-10-29-harmony-physical-input-costs.md)。
+
+## r21 冻结交付（历史快照）
+
+r21 候选为 Vilox 1.1.1，包含 Engine、CLI、MCP 与 Vilox Studio。受验收源码快照为 `8b6975683362ebb949df18e8004c73f2b1bc12c93c2028b70634f6484e6fb0ec`，相关成果已在本地 main 提交 `2236c405…`，未推送远程。最新安装已由本文顶部的 `c9778ca1…` 候选替换；以下各项仅保留 r21 冻结验收时的事实和限制。
 
 同一候选在三台原模拟器连续三轮完整通过复杂场景，失败重试为 0；前后基础回归各 150/150。另有 Android 后台切回 10 次独立通过。关闭诊断计时后，同一安装载荷再次基础回归 150/150，Run 为 `run_a0d174633706a4e3ebbbed0fa03bd64c`。没有把不同候选或失败后的子集结果拼成一轮通过。
 
@@ -76,7 +163,7 @@ Android 新窗口位置阶段在本轮完整验收程序中有 2092 份执行器
 
 仍有明确优化空间：iOS 基础回归约 660 个 ASCII 字符的原生输入实际约 11.664 秒，当前真实文本事件频率参数为 60；鸿蒙复杂轮中 41 字符的完整输入路径约 4.6–4.9 秒。后者包含焦点、选择、删除、插入和回读，尚未隔离 SDK 独占耗时，不能把全部时间归因于 SDK。没有为了缩短数字改成剪贴板、修改 App 值或省略验证。更高输入频率、其他输入机制和跨框架同设备性能优劣尚未验收，本轮不声称已优化到极限。
 
-## 真机结果单独统计
+## r21 原验收时的真机记录（历史快照）
 
 | 手机 | 本轮实际结果 | 范围或阻塞 |
 | --- | --- | --- |

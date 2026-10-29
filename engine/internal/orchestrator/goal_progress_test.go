@@ -9,7 +9,7 @@ import (
 
 func availableProgressActions(t *testing.T, progress *goalProgress, observation contracts.Observation, actions []goalCandidate) []goalCandidate {
 	t.Helper()
-	state, err := goalDecisionState(observation, contracts.GoalRequest{}, publicActionHistory{})
+	state, err := goalDecisionState(observation, publicActionHistory{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,29 @@ func TestGoalProductiveRoutesRemainAvailableForBacktracking(t *testing.T) {
 			len(step.After.VisibleText) != 1 || step.After.VisibleText[0] != screens[index+1] {
 			t.Fatal("model history lost actual before/after content", index, step)
 		}
+	}
+}
+
+func TestGoalTransitionsRetainUnshownSourceFactsWithoutInventingDirection(t *testing.T) {
+	yes, no := true, false
+	observation := contracts.Observation{Projection: contracts.ObserveTree, TreeStructure: "hierarchical", TreeComplete: &yes, AppContext: "app",
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}},
+		Tree: []contracts.UINode{{ID: "list", NodeID: "list-now", Text: "First page", Visible: &yes, Enabled: true, Scrollable: &yes, Bounds: []int64{0, 0, 400, 800},
+			Children: []contracts.UINode{{ID: "destination", NodeID: "hidden-now", Text: "Destination", Visible: &no, Clickable: true, Enabled: true, Bounds: []int64{0, 0, 0, 0}}}}}}
+	actions := goalActions([]goalCandidate{{Operation: "scroll", Description: "Scroll list", Selector: map[string]any{"id": "list"}}}, contracts.GoalRequest{})
+	progress := goalProgress{}
+	first := availableProgressActions(t, &progress, observation, actions)
+	if err := progress.advance(first[0].edge, first[0].Description); err != nil {
+		t.Fatal(err)
+	}
+	observation.Tree[0].Text = "Second page"
+	if next := availableProgressActions(t, &progress, observation, actions); len(next) != 4 {
+		t.Fatal("unshown facts incorrectly restricted productive scroll directions", next)
+	}
+	transition := progress.observed[0]
+	if len(transition.Before.UnshownElements) != 1 || len(transition.After.UnshownElements) != 1 || transition.SemanticChange != "changed" ||
+		transition.Before.UnshownElements[0].Node.ID != "destination" || transition.After.UnshownElements[0].Node.NodeID != "" {
+		t.Fatal("actual navigation history discarded its source facts", transition)
 	}
 }
 

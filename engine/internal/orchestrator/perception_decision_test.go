@@ -72,7 +72,7 @@ func TestGoalDecisionProtocolsRemainIndependentOfPerceptionPurpose(t *testing.T)
 					expectedImage = base64.StdEncoding.EncodeToString(raw)
 					release()
 				}
-				state, err := goalDecisionState(observation, contracts.GoalRequest{Goal: "inspect"}, publicActionHistory{})
+				state, err := goalDecisionState(observation, publicActionHistory{})
 				if err != nil {
 					t.Fatal(err)
 				}

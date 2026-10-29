@@ -1,6 +1,5 @@
 case: "双账户三次认证、会话撤销与令牌轮换"
 platforms: [android, ios, harmony]
-runtimeKinds: [simulator]
 inputs:
   usernameA: string
   usernameB: string

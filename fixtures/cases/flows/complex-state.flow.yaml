@@ -1,6 +1,5 @@
 case: "全 Mock 登录拒绝与五阶段搜索状态机"
 platforms: [android, ios, harmony]
-runtimeKinds: [simulator]
 inputs:
   username: string
   password: string

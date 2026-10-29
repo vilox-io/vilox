@@ -13,12 +13,13 @@ import (
 type goalEdge struct{ state, action string }
 
 type goalScene struct {
-	App             string             `json:"app,omitempty"`
-	URL             string             `json:"url,omitempty"`
-	VisibleText     []string           `json:"visibleText"`
-	KeyboardVisible *bool              `json:"keyboardVisible"`
-	VisibleTree     []contracts.UINode `json:"visibleTree,omitempty"`
-	Viewport        map[string]any     `json:"viewport,omitempty"`
+	App             string               `json:"app,omitempty"`
+	URL             string               `json:"url,omitempty"`
+	VisibleText     []string             `json:"visibleText"`
+	KeyboardVisible *bool                `json:"keyboardVisible"`
+	VisibleTree     []contracts.UINode   `json:"visibleTree,omitempty"`
+	UnshownElements []goalUnshownElement `json:"unshownElements,omitempty"`
+	Viewport        map[string]any       `json:"viewport,omitempty"`
 }
 
 type goalObservedAction struct {
@@ -113,9 +114,11 @@ func (p *goalProgress) available(observation contracts.Observation, view contrac
 	texts, _ := decisionState["visibleText"].([]string)
 	p.current = goalScene{App: observation.AppContext, VisibleText: append([]string{}, texts...), KeyboardVisible: observation.KeyboardVisible}
 	p.current.VisibleTree, _ = decisionState["visibleTree"].([]contracts.UINode)
+	p.current.UnshownElements, _ = decisionState["unshownElements"].([]goalUnshownElement)
 	p.current.Viewport = observation.Viewport
 	if request.Web.URL != "" {
 		p.current.VisibleTree, p.current.Viewport = nil, nil
+		p.current.UnshownElements = nil
 		p.current.URL, p.current.VisibleText = view.Binding.URL, []string{}
 		for _, element := range view.Elements {
 			if element.Visible && element.Text != "" {

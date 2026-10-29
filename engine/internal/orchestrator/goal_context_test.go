@@ -24,7 +24,7 @@ func TestGoalContextPreservesVisibleHierarchyGeometryAndUnknownFields(t *testing
 				}},
 			}},
 		}}
-	state, err := goalDecisionState(observation, contracts.GoalRequest{Goal: "Find another section"}, publicActionHistory{})
+	state, err := goalDecisionState(observation, publicActionHistory{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,19 @@ func TestGoalContextPreservesVisibleHierarchyGeometryAndUnknownFields(t *testing
 		t.Fatal("unknown editability or the actual disabled/checked state was changed", list.Children)
 	}
 	raw, err := json.Marshal(state)
-	if err != nil || strings.Contains(string(raw), "hidden-route") || strings.Contains(string(raw), "unexplored-route") || strings.Contains(string(raw), "capture-") {
-		t.Fatal("current context exposed hidden content or capture-local handles", string(raw), err)
+	if err != nil || strings.Contains(string(raw), "capture-") {
+		t.Fatal("current context exposed capture-local handles", string(raw), err)
+	}
+	unshown := state["unshownElements"].([]goalUnshownElement)
+	if len(unshown) != 2 {
+		t.Fatal("captured nonvisible routes were dropped", unshown)
+	}
+	for index, nodeIndex := range []int{2, 3} {
+		original := observation.Tree[0].Children[0].Children[nodeIndex]
+		original.NodeID = ""
+		if !reflect.DeepEqual(unshown[index].Node, original) || !reflect.DeepEqual(unshown[index].AncestorIDs, []string{"page", "items"}) {
+			t.Fatal("read-only facts invented geometry, visibility or scroll ancestry", unshown[index], original)
+		}
 	}
 	if observation.Tree[0].NodeID != "capture-root" || !reflect.DeepEqual(observation.Tree[0].Children[0].Children[0].Bounds, []int64{0, 80, 400, 140}) {
 		t.Fatal("model presentation changed the native observation")
@@ -62,18 +73,12 @@ func TestGoalKeepsVisibleTextSeparateFromAccessibilityLabelsAndActions(t *testin
 			},
 		}},
 	}
-	state, err := goalDecisionState(observation, contracts.GoalRequest{Goal: "Return, then change the account"}, publicActionHistory{})
+	state, err := goalDecisionState(observation, publicActionHistory{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(state["visibleText"], []string{"BACK", label, "Account settings", "Saving unavailable"}) {
 		t.Fatal("decision context lost read-only text or claimed hidden content was visible", state)
-	}
-	withFutureOracle, err := goalDecisionState(observation, contracts.GoalRequest{Goal: "Return, then change the account", Until: []contracts.GoalCondition{
-		{Selector: map[string]any{"id": "next-page-save-button"}, Condition: "visible", Expected: true},
-	}}, publicActionHistory{})
-	if err != nil || !reflect.DeepEqual(state, withFutureOracle) {
-		t.Fatal("future completion selectors changed the current-page action judgment", withFutureOracle, err)
 	}
 	candidates, err := goalCandidates(observation, contracts.GoalRequest{}, nil)
 	if err != nil {
@@ -91,5 +96,45 @@ func TestGoalKeepsVisibleTextSeparateFromAccessibilityLabelsAndActions(t *testin
 	}
 	if taps != 1 {
 		t.Fatal("unexpected actionable domain", candidates)
+	}
+}
+
+func TestUnshownElementsRetainKnownZeroBoundsWithoutAuthorizingTargets(t *testing.T) {
+	yes, no := true, false
+	label := "Hidden destination"
+	observation := contracts.Observation{Projection: contracts.ObserveTree, TreeStructure: "hierarchical", TreeComplete: &yes,
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}},
+		Tree: []contracts.UINode{{ID: "scroll", NodeID: "current-list", Visible: &yes, Enabled: true, Scrollable: &yes, Bounds: []int64{0, 0, 400, 800}, Children: []contracts.UINode{
+			{NodeID: "unshown-wrapper", Visible: &no, Bounds: []int64{0, 0, 0, 0}, Children: []contracts.UINode{
+				{ID: "destination", NodeID: "unusable-target", Text: "Destination", Label: &label, Visible: &no, Enabled: true, Clickable: true, Bounds: []int64{0, 0, 0, 0}},
+			}},
+		}}}}
+	state, err := goalDecisionState(observation, publicActionHistory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unshown := state["unshownElements"].([]goalUnshownElement)
+	if len(unshown) != 1 || unshown[0].Node.ID != "destination" || unshown[0].Node.Visible == nil || *unshown[0].Node.Visible ||
+		unshown[0].Node.NodeID != "" || !reflect.DeepEqual(unshown[0].Node.Bounds, []int64{0, 0, 0, 0}) || !reflect.DeepEqual(unshown[0].AncestorIDs, []string{"scroll"}) {
+		t.Fatal("unshown source facts lost or promoted into a claimed position", unshown)
+	}
+	candidates, err := goalCandidates(observation, contracts.GoalRequest{}, []string{"Back"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := false
+	for _, candidate := range candidates {
+		if candidate.Operation == "tap" {
+			t.Fatal("unshown source fact became an actionable target", candidate)
+		}
+		if candidate.Operation == "key" && candidate.Key == "Back" {
+			back = true
+			if !strings.Contains(candidate.Description, "leave the App") || !strings.Contains(candidate.Description, "destination is not known") {
+				t.Fatal("Back semantics claim a known return route", candidate)
+			}
+		}
+	}
+	if !back {
+		t.Fatal("system Back was globally removed instead of described")
 	}
 }

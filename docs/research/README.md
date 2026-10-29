@@ -4,6 +4,9 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| 模型 Back 原始失败、已采集非可见事实丢失、任务约束分层、通用动作域及请求开销 | [导航上下文](updates/2026-10-29-goal-decision-context.md) |
+| iPhone 长文本修正首次通过，复杂业务暴露 secure nullable 回读问题；最新修正待换包 | [文本后置条件](updates/2026-10-29-ios-text-value-postconditions.md) · [固定来源](updates/2026-10-29-ios-text-value-postconditions.sources.json) |
+| 鸿蒙 API 26 真机的完整输入序列、53 次 SDK 调用成本、最新 arkxtest 核对与尚未实施的取舍 | [真机输入成本](updates/2026-10-29-harmony-physical-input-costs.md) · [固定来源](updates/2026-10-29-harmony-physical-input-costs.sources.json) |
 | GPT 完整动作选择、实际界面反馈与无进展循环的根因及采用边界 | [模型动作与进展](updates/2026-10-28-model-action-progress.md) |
 | Xcode 27／Device Hub 键盘对照、Harmony 安装期限冲突与真实回归边界 | [原模拟器复核](updates/2026-10-28-simulator-keyboard-and-install-lifetime.md) |
 | Engine 启动后遗留 Worker 的原进程组核验与正式收尾 | [启动恢复复核](updates/2026-10-28-worker-startup-recovery.md) |

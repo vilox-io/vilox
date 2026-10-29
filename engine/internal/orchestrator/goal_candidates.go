@@ -163,7 +163,11 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 	for _, key := range keys {
 		switch key {
 		case "Back", "Backspace", "Enter", "Escape":
-			appendCandidate("key", "Press the declared "+key+" key", nil, true)
+			description := "Press the declared " + key + " key"
+			if key == "Back" {
+				description = "Press the system Back key. It can dismiss a keyboard/dialog or return to a previous screen; on an App root it can leave the App. Its destination is not known from key support. This is not a scrolling command and key support alone does not establish that it restores a previous scroll position. Respect the task's navigation constraints; prefer an observed in-App back/close control when appropriate."
+			}
+			appendCandidate("key", description, nil, true)
 			result[len(result)-1].Key = key
 		}
 	}

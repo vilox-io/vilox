@@ -152,9 +152,15 @@ int main(void) {
         NSMutableDictionary *missingValue = [empty mutableCopy]; [missingValue removeObjectForKey:@"value"];
         require(ViloxCanonicalReadValue(missingValue, missingValue, missingValue, missingValue) == nil,
                 @"missing native values are unavailable rather than known empty");
-        NSMutableDictionary *hiddenValue = [nullableEmpty mutableCopy]; hiddenValue[@"type"] = @(XCUIElementTypeSecureTextField);
-        require(ViloxCanonicalReadValue(hiddenValue, hiddenValue, hiddenValue, hiddenValue) == nil,
-                @"an absent secure-field value cannot prove an empty password");
+        NSMutableDictionary *secureEmpty = [nullableEmpty mutableCopy]; secureEmpty[@"type"] = @(XCUIElementTypeSecureTextField);
+        require([ViloxCanonicalReadValue(secureEmpty, secureEmpty, secureEmpty, secureEmpty) isEqualToString:@""],
+                @"a successful nullable secure AX getter preserves canonical empty content");
+        [secureEmpty removeObjectForKey:@"value"];
+        require(ViloxCanonicalReadValue(secureEmpty, secureEmpty, secureEmpty, secureEmpty) == nil,
+                @"missing secure facts remain unavailable rather than canonical empty");
+        secureEmpty[@"value"] = @42;
+        require(ViloxCanonicalReadValue(secureEmpty, secureEmpty, secureEmpty, secureEmpty) == nil,
+                @"non-string secure AX values cannot become empty content");
         require([ViloxCanonicalReadValue(placeholder, placeholder, placeholder, placeholder) isEqualToString:@"Enter text"],
                 @"semantic reads preserve actual text equal to the placeholder");
         for (NSNumber *type in @[@(XCUIElementTypeButton), @(XCUIElementTypeStaticText)]) {
