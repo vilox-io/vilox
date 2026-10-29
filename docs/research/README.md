@@ -4,6 +4,7 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| iOS／Harmony 输入与定向读取小基准、SDK 成本和本轮方案取舍 | [本轮实测](updates/2026-10-29-native-input-and-read-costs.md) · [精确来源](updates/2026-10-29-native-input-and-read-costs.sources.json) |
 | Android 启动过渡坐标失效、输入面同步与本轮验收 | [修正与实际边界](updates/2026-10-29-android-input-surface.md) · [来源及运行记录](updates/2026-10-29-android-input-surface.sources.json) |
 | 最新 iOS 原生可见性对照、读取周期实现与当前验收边界 | [本轮研究与实测](updates/2026-10-29-ios-visibility-and-polling.md) · [精确源码范围](updates/2026-10-29-ios-visibility-and-polling.sources.json) |
 | 最新执行源码扩围：MobileNext／Mobilerun／iCTRL／Google／Appium／Poco／鸿蒙，以及明确采用与否 | [主线程研究与取舍](updates/2026-10-28-execution-source-breadth.md) · [远端提交和实际选读范围](updates/2026-10-28-execution-source-breadth.sources.json) |

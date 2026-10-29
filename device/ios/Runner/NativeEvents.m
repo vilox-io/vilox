@@ -1257,7 +1257,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
                 return nil;
             }
             path = [allocated initForTextInput];
-            if ([operation isEqualToString:@"text"]) [path typeText:text atOffset:0 typingSpeed:60 shouldRedact:NO];
+            if ([operation isEqualToString:@"text"]) [path typeText:text atOffset:0 typingSpeed:120 shouldRedact:NO];
             else {
                 if (!ViloxRequires(path, @[@"typeKey:modifiers:atOffset:", @"setModifiers:mergeWithCurrentModifierFlags:atOffset:"])) {
                     if (error) *error = ViloxEventError(@"XCTest text selection primitive unavailable");

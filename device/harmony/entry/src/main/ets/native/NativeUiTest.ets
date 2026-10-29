@@ -1,4 +1,4 @@
-import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
+import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, NativeInputMode, AccessibilityScope } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure } from './NativeReadError';
@@ -10,7 +10,6 @@ interface BridgeReply {
 }
 interface ApiReply { result?: Object; exception?: Object; }
 interface Point { x: number; y: number; }
-interface InputMode { addition: boolean; }
 interface WindowFilter { focused: boolean; bundleName?: string; }
 interface UiTestObjects { driver: string; temporary: Array<string>; }
 
@@ -129,9 +128,8 @@ export class NativeUiTest implements UiTestBackend {
   async getDisplaySize(): Promise<Point> { return this.call<Point>('Driver.getDisplaySize', await this.driverRef(), []); }
   async getDisplayRotation(): Promise<number> { return this.call<number>('Driver.getDisplayRotation', await this.driverRef(), []); }
   async click(x: number, y: number): Promise<void> { await this.call<Object>('Driver.click', await this.driverRef(), [x, y]); }
-  async inputText(point: Point, text: string, mode: InputMode): Promise<void> { await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]); }
+  async inputText(point: Point, text: string, mode: NativeInputMode): Promise<void> { await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]); }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
-  async pressHome(): Promise<void> { await this.call<Object>('Driver.pressHome', await this.driverRef(), []); }
   async triggerKey(code: number): Promise<void> { await this.call<Object>('Driver.triggerKey', await this.driverRef(), [code]); }
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.call<Object>('Driver.triggerCombineKeys', await this.driverRef(), [first, second]); }
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.swipe', await this.driverRef(), [x1, y1, x2, y2, speed]); }

@@ -420,6 +420,24 @@ export class NativeExecutor {
     } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
     return this.textInputEffect(task, progress, step, guard, () => action(state));
   }
+  private async clearTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
+    progress: TextInputProgress): Promise<OperationCompletion | undefined> {
+    const guard = new TextInputGuard(TextInputStep.SelectAll, progress.lastCompletedStep);
+    let state: TextInputState;
+    try { state = await this.textInputState(command, frame, true, guard); }
+    catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
+    // This fresh bound-target read proves there is nothing to delete. An
+    // insertion still admits itself with another current empty-value read;
+    // skipped key actions never become completed native effects.
+    if (state.text.length === 0) { return undefined; }
+    // Component.clearText deletes once per old UTF-8 byte. Use a constant
+    // number of official key actions; never fall back to that deletion loop.
+    const failure = await this.textInputEffect(task, progress, TextInputStep.SelectAll, guard,
+      () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A));
+    if (failure) { return failure; }
+    return this.textInputStep(command, task, frame, progress, TextInputStep.Delete, undefined,
+      () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
+  }
   private async textInputReadback(command: NativeCommand, frame: NodeFrame,
     progress: TextInputProgress, expected: string | undefined): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(TextInputStep.VerifyFinal, progress.lastCompletedStep);
@@ -438,15 +456,7 @@ export class NativeExecutor {
     let failure = await this.focusTextInput(command, task, frame, progress);
     if (failure) { return failure; }
     if (params.replace) {
-      // UiTest Component.clearText/inputText delete once per old UTF-8 byte.
-      // Use a constant number of official key actions, with verified focus and
-      // an actual empty-value read at insertion admission. Unsupported selection
-      // fails this input; it never falls back to a destructive deletion loop.
-      failure = await this.textInputStep(command, task, frame, progress, TextInputStep.SelectAll, undefined,
-        () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A));
-      if (failure) { return failure; }
-      failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Delete, undefined,
-        () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
+      failure = await this.clearTextInput(command, task, frame, progress);
       if (failure) { return failure; }
     }
     if (text.length > 0 || !params.replace) {
@@ -455,8 +465,13 @@ export class NativeExecutor {
           // This admission just proved an empty editor. Asking UiTest to append
           // would move to its end and add another SDK focus delay; only an
           // actual append needs that cursor movement.
+          // Use UiTest's literal-text mode for every string. Its default ASCII
+          // key events pass through the IME, which can substitute punctuation
+          // and insert paired characters. The same official paste path already
+          // handles Unicode and long strings; a failed paste is never retried
+          // as keystrokes. Key operations remain separate from text insertion.
           return this.driver.inputText({ x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
-            y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: !params.replace });
+            y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: !params.replace, paste: true });
         });
       if (failure) { return failure; }
     }
@@ -589,7 +604,9 @@ export class NativeExecutor {
         case 'background': {
           if (p.durationMs !== undefined && (!Number.isInteger(p.durationMs) || p.durationMs < 0 || p.durationMs > 10000 || p.launchType !== 'singleton' || !p.abilityName || !/^[A-Za-z0-9_.$]+$/.test(p.abilityName))) { return this.completion( 'rejected', 'declared singleton foreground ability and bounded duration required'); }
           const shell = p.durationMs === undefined ? '' : abilityLaunchCommand(p.app, p.abilityName!, p.arguments);
-          await this.dispatchCurrent(command, task, frame, () => this.driver.pressHome());
+          // UiTest.pressHome also emits Win+D on phone builds. Send exactly
+          // the requested Home key so two desktop transitions cannot compete.
+          await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_HOME));
           const focus = await awaitAbilityBackground(this.driver, p.app, () => this.session.check(task));
           if (focus.status !== 'confirmed') {
             console.error('VILOX_BACKGROUND_FAILURE ' + JSON.stringify({ requestId: command.requestId, status: focus.status }));

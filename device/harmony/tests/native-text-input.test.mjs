@@ -6,16 +6,50 @@ test('long Unicode replacement, clear and append use bounded actions and real re
  const h=harness();h.state.text='旧内容🙂'.repeat(300);
  const text='替换后👩🏽‍💻\n第二行 e\u0301';assert.equal((await h.type(text)).status,'completed');assert.equal(h.state.text,text);
  assert.deepEqual(h.mutations,['component.click','triggerCombineKeys','triggerKey','inputText']);
- assert.deepEqual(h.calls.find(call=>call.name==='inputText').args[2],{addition:false});
+ assert.deepEqual(h.calls.find(call=>call.name==='inputText').args[2],{addition:false,paste:true});
  assert.equal((await h.type('')).status,'completed');assert.equal(h.state.text,'');
  assert.equal((await h.type('追加',false)).status,'completed');assert.equal(h.state.text,'追加');
- assert.deepEqual(h.calls.filter(call=>call.name==='inputText').at(-1).args[2],{addition:true});
+ assert.deepEqual(h.calls.filter(call=>call.name==='inputText').at(-1).args[2],{addition:true,paste:true});
  assert.equal(h.calls.some(call=>/clearText|Component.inputText/.test(call.name)),false);
 });
 test('system-masked text uses the same explicit type operation without claiming plaintext equality',async()=>{
  const h=harness();h.state.masked=true;
  const result=await h.type('secret value 🙂');assert.equal(result.status,'completed');assert.equal(h.state.text,'secret value 🙂');
  assert.equal(h.mutations.filter(name=>name==='inputText').length,1);assert.equal(Object.hasOwn(result,'text'),false);
+});
+test('a freshly empty editor needs no select-all or deletion and retains actual readback', async () => {
+ for (const text of ['', 'new content']) {
+  const h = harness();
+  const result = await h.type(text);
+  assert.equal(result.status, 'completed'); assert.equal(h.state.text, text);
+  assert.deepEqual(h.mutations, text ? ['component.click', 'inputText'] : ['component.click']);
+  assert.equal(h.calls.some(call => ['triggerCombineKeys', 'triggerKey'].includes(call.name)), false);
+ }
+});
+test('an edit after the empty clear read suppresses insertion without deleting the concurrent value', async () => {
+ const h = harness();
+ let changed = false;
+ h.fixture.after = async name => {
+  if (name === 'layout' && h.mutations.includes('component.click') && !changed) {
+   changed = true; h.state.text = 'concurrent value';
+  }
+ };
+ const result = await h.type('new');
+ assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
+ assert.equal(h.state.text, 'concurrent value');
+ assert.deepEqual(h.mutations, ['component.click']);
+ assert.match(result.code, /required_value/); assert.equal(h.status().state, 'idle');
+});
+test('empty clear still requires a final read of the original native editor', async () => {
+ const h = harness();
+ h.fixture.after = async name => {
+  if (name === 'layout' && h.mutations.includes('component.click')) {
+   h.fixture.hook = async next => { if (next === 'layout') h.state.hash = '7:replacement'; };
+  }
+ };
+ const result = await h.type('');
+ assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
+ assert.deepEqual(h.mutations, ['component.click']); assert.equal(h.status().state, 'idle');
 });
 for(const at of ['component.click','triggerCombineKeys','triggerKey','inputText']){
  test('stop during '+at+' awaits its actual completion and suppresses every subsequent effect',async()=>{
@@ -57,7 +91,8 @@ test('clear-only input requires actual empty final readback and keeps confirmed 
  }
 });
 test('replacement has one native binding and one layout per subsequent edit or result read', async () => {
- const h = harness(), observed = await h.observe();
+ const h = harness(); h.state.text = 'before';
+ const observed = await h.observe();
  const start = h.calls.length;
  const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
  assert.equal(result.status, 'completed');

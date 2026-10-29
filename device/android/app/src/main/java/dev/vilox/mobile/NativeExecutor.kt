@@ -7,11 +7,13 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.Bundle
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import java.lang.reflect.InvocationTargetException
 import org.json.JSONObject
 import dev.vilox.mobile.protocol.NativeExecutionReply
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
@@ -66,6 +68,13 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         return result
     }
+    // Pointer admission has already synchronized and validated the target.
+    // Do not wait for a second animation after those coordinates are resolved.
+    // The framework still synchronizes input transactions and waits for dispatch.
+    // Android 12 added the animation option; API 30 only exposes two arguments.
+    private val injectPointer = if (Build.VERSION.SDK_INT >= 31)
+        UiAutomation::class.java.getMethod("injectInputEvent", InputEvent::class.java,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) else null
     private val sink = object : InputSink {
         override fun inject(event: NativeEvent): Boolean {
             if (event.kind == "key") {
@@ -88,7 +97,13 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             val coordinates = points.map { point -> MotionEvent.PointerCoords().apply { x = point.x; y = point.y; pressure = 1f; size = 1f } }.toTypedArray()
             val motion = MotionEvent.obtain(event.down, SystemClock.uptimeMillis(), action, points.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             motion.source = InputDevice.SOURCE_TOUCHSCREEN
-            return try { ui.injectInputEvent(motion, true) } finally { motion.recycle() }
+            return try {
+                try {
+                    if (injectPointer != null) injectPointer.invoke(ui, motion, true, false) as Boolean
+                    else ui.injectInputEvent(motion, true)
+                }
+                catch (error: InvocationTargetException) { throw error.targetException }
+            } finally { motion.recycle() }
         }
     }
 

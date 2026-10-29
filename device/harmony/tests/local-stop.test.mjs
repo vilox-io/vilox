@@ -66,11 +66,14 @@ test('unrepresentable aa arguments reject before invoking the SDK',async()=>{
   assert.equal(result.status,'rejected');assert.equal(h.calls.some(call=>call.name==='shell'),false);
  }
 });
-test('launch and background foreground return use exactly one shell launch and actual foreground reads',async()=>{
+test('background sends one Home key, then confirms the new owner before one foreground return',async()=>{
  const h=harness();const launched=await h.runtime.execute(h.command('launch',{abilityName:'EntryAbility',arguments:{source:'literal'}}));
  assert.equal(launched.status,'completed');assert.equal(h.calls.filter(call=>call.name==='shell').length,1);
  const observed=await h.observe();const result=await h.runtime.execute(h.command('background',{abilityName:'EntryAbility',launchType:'singleton',durationMs:0},observed));
- assert.equal(result.status,'completed');assert.equal(h.calls.filter(call=>call.name==='pressHome').length,1);assert.equal(h.calls.filter(call=>call.name==='shell').length,2);
+ assert.equal(result.status,'completed');
+ assert.deepEqual(h.calls.filter(call=>call.name==='triggerKey'),[{name:'triggerKey',args:[1]}]);
+ assert.equal(h.calls.some(call=>call.name==='pressHome'),false);
+ assert.equal(h.calls.filter(call=>call.name==='shell').length,2);
 });
 test('shell completion classification requires the actual process wait status and official whole line',()=>{
  assert.equal(source.abilityCommandCompletion({exitCode:0,stdResult:'start ability successfully.\n'},'launch'),'completed');

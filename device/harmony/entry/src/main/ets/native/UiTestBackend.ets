@@ -28,11 +28,10 @@ export interface UiTestBackend {
   click(x: number, y: number): Promise<void>;
   inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void>;
   pressBack(): Promise<void>;
-  pressHome(): Promise<void>;
   triggerKey(code: number): Promise<void>;
   triggerCombineKeys(first: number, second: number): Promise<void>;
   swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;
   drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;
   createPointers(points: Array<Array<NativePoint>>): Promise<NativePointers>;
 }
-export interface NativeInputMode { addition: boolean; }
+export interface NativeInputMode { addition: boolean; paste: boolean; }
