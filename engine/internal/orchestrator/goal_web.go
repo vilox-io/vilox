@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -133,34 +132,6 @@ func goalWebCandidates(view contracts.WebInspection, request contracts.GoalReque
 		}
 	}
 	return result
-}
-
-func (p *goalProgress) advanceWeb(view contracts.WebInspection, step contracts.GoalTraceStep) error {
-	if !view.Complete {
-		return nil
-	}
-	elements := append([]contracts.WebElement(nil), view.Elements...)
-	for index := range elements {
-		elements[index].NodeID = ""
-	}
-	params := make(map[string]any, len(step.Params))
-	for key, value := range step.Params {
-		if key != "contextId" {
-			params[key] = value
-		}
-	}
-	encoded, err := json.Marshal(map[string]any{"url": view.Binding.URL, "rootPath": view.Binding.RootPath, "elements": elements, "operation": step.Operation, "params": params})
-	if err != nil {
-		return err
-	}
-	if _, exists := p.visited[string(encoded)]; exists {
-		return errors.New("GOAL_NO_PROGRESS")
-	}
-	if p.visited == nil {
-		p.visited = map[string]struct{}{}
-	}
-	p.visited[string(encoded)] = struct{}{}
-	return nil
 }
 
 func (o *Orchestrator) executeGoalWeb(ctx context.Context, workspace string, a contracts.Attempt, step *contracts.GoalTraceStep) ([]contracts.NativeInput, []string, error) {

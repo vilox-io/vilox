@@ -167,12 +167,18 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             target.refresh() && target.isEditable && target.isEnabled &&
                                 target.isVisibleToUser && appFocus.current { session.checkCurrent(admitted) } == params.getString("app") &&
                                 (target.isPassword || TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == original)
+                        } && (target.isFocused || sequence.perform {
+                            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        }) && sequence.verify {
+                            // SET_TEXT alone leaves keyboard input on the previous control.
+                            // Focus the same native handle so a following Enter addresses this editor.
+                            target.refresh() && target.isFocused
                         } && sequence.perform {
                             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                                 Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
                         } && sequence.verify {
-                            // Native ACTION_SET_TEXT supports Unicode and empty strings independently
-                            // of keyboard focus/caret. Password values remain entirely on the wire.
+                            // Native ACTION_SET_TEXT supports Unicode and empty strings without
+                            // IME encoding or caret guessing. Password values remain on the wire.
                             target.isPassword || target.refresh() && TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == text
                         }
                     }

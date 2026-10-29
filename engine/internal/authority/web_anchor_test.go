@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"testing"
-	"time"
 )
 
 // Only platform AppContext/capture endpoints are doubles. Authority ownership,
@@ -72,7 +71,7 @@ func TestWebContextReadRejectsInputGenerationChangingDuringPlatformRead(t *testi
 	}
 }
 func TestWebAnchorAdmissionRejectsStaleOrDifferentContextWithoutDispatch(t *testing.T) {
-	for _, bad := range []string{"device", "hold", "owner", "epoch", "session", "connection", "generation", "age", "app", "missing"} {
+	for _, bad := range []string{"device", "hold", "owner", "epoch", "session", "connection", "generation", "engine", "app", "missing"} {
 		t.Run(bad, func(t *testing.T) {
 			a, _, h := setup(t)
 			ctx := context.Background()
@@ -100,8 +99,8 @@ func TestWebAnchorAdmissionRejectsStaleOrDifferentContextWithoutDispatch(t *test
 				anchor.Origin.ConnectionHash = "other"
 			case "generation":
 				anchor.InputStateHash = "other"
-			case "age":
-				a.start = a.start.Add(-8 * time.Second)
+			case "engine":
+				anchor.StudioInstanceID = "other"
 			case "app":
 				anchor.AppContext = "other.app"
 			}

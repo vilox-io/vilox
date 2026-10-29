@@ -28,6 +28,10 @@ func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device
 // A boot guard is used only by explicit installer/route transactions. Ordinary
 // execution and reconnection bind stable hardware, never the phone boot cycle.
 func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, expectedBoot string) (*lifecycleTransport, error) {
+	return p.selectHardwareTransport(ctx, d, expectedBoot, (*lifecycleTransport).verify)
+}
+
+func (p *Provider) selectHardwareTransport(ctx context.Context, d contracts.Device, expectedBoot string, verify func(*lifecycleTransport, context.Context) error) (*lifecycleTransport, error) {
 	kind, err := identityKind(d.PlatformIdentityRef)
 	if err != nil || d.Platform != "android" || d.Kind != kind || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
 		return nil, errors.New("ANDROID_LIFECYCLE_HARDWARE_BINDING_REQUIRED")
@@ -39,13 +43,13 @@ func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, expecte
 	if err != nil {
 		return nil, errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
 	}
-	return p.resolveHardwareTransport(ctx, d, expectedBoot, raw)
+	return p.resolveHardwareTransport(ctx, d, expectedBoot, raw, verify)
 }
 
 // A serial/address is a preference, not the hardware identity. Select a live
 // alias from this inventory, then prove the exact physical phone/AVD on it.
 // This runs on attachment or management, never on a healthy native input.
-func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Device, boot string, raw []byte) (*lifecycleTransport, error) {
+func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Device, boot string, raw []byte, verify func(*lifecycleTransport, context.Context) error) (*lifecycleTransport, error) {
 	rows, err := adbInventory(raw)
 	if err != nil {
 		return nil, err
@@ -75,7 +79,7 @@ func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Dev
 			continue
 		}
 		transport := &lifecycleTransport{provider: p, id: id, target: target, identity: d.PlatformIdentityRef, boot: boot}
-		if err = transport.verify(ctx); err == nil {
+		if err = verify(transport, ctx); err == nil {
 			return transport, nil
 		}
 		if first == nil {

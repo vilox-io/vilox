@@ -7,9 +7,62 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+
+	"dev.vilox/engine/internal/authority"
+	uiselect "dev.vilox/engine/internal/selector"
 )
 
-func (o *Orchestrator) goalDecisions(ctx context.Context, workspace string, a contracts.Attempt, observation contracts.Observation, request contracts.GoalRequest, history publicActionHistory, questions []model.Question) ([]model.Answer, error) {
+func goalDecisionState(observation contracts.Observation, request contracts.GoalRequest, history publicActionHistory) (map[string]any, error) {
+	// The runner owns completion checks. Future selectors are not current-page
+	// action targets and can contradict the next-step judgment (e.g. the return
+	// button exists only after opening the requested page).
+	state := map[string]any{"goal": history.Goal(request.Goal), "app": observation.AppContext}
+	if !contracts.ObservationHasTree(observation.Projection) {
+		return state, nil
+	}
+	layout, err := uiselect.Layout(observation)
+	if err != nil {
+		return nil, err
+	}
+	// Read-only text supplies page context that the finite action list cannot:
+	// headings, status, and other non-clickable content. It grants no targets.
+	texts, seen := []string{}, map[string]bool{}
+	var visit func([]contracts.UINode, []int64) []contracts.UINode
+	visit = func(nodes []contracts.UINode, parentBounds []int64) []contracts.UINode {
+		visible := []contracts.UINode{}
+		for _, node := range nodes {
+			bounds := uiselect.Intersect(parentBounds, node.Bounds)
+			shown := authority.Visible(node) && uiselect.ValidBounds(bounds)
+			if shown {
+				values := []string{node.Text}
+				if node.Label != nil {
+					values = append(values, *node.Label)
+				}
+				for _, value := range values {
+					if value != "" && !seen[value] {
+						texts, seen[value] = append(texts, value), true
+					}
+				}
+			}
+			children := visit(node.Children, bounds)
+			if shown {
+				// Keep actual hierarchy, clipped positions and exposed states.
+				// Capture-local handles are not model action addresses.
+				node.NodeID, node.Bounds, node.Children = "", bounds, children
+				visible = append(visible, node)
+			} else {
+				visible = append(visible, children...)
+			}
+		}
+		return visible
+	}
+	state["visibleTree"] = visit(observation.Tree, layout.Viewport)
+	state["viewport"], state["treeStructure"], state["treeComplete"] = observation.Viewport, observation.TreeStructure, observation.TreeComplete
+	state["visibleText"], state["keyboardVisible"] = texts, observation.KeyboardVisible
+	return state, nil
+}
+
+func (o *Orchestrator) goalDecisions(ctx context.Context, workspace string, a contracts.Attempt, observation contracts.Observation, request contracts.GoalRequest, state map[string]any, questions []model.Question) ([]model.Answer, error) {
 	if request.DecisionSource == "host" {
 		return o.waitHostDecision(ctx, workspace, a, observation, request, questions)
 	}
@@ -27,7 +80,7 @@ func (o *Orchestrator) goalDecisions(ctx context.Context, workspace string, a co
 		images = append(images, model.DecisionImage{Reference: observation.ScreenshotRef, PNGBase64: base64.StdEncoding.EncodeToString(data)})
 	}
 	response, err := o.Model.Decide(ctx, workspace, a.AttemptID, config, session, model.DecisionRequest{ObservationID: observation.ObsID,
-		State: map[string]any{"goal": history.Goal(request.Goal), "app": observation.AppContext, "completionConditions": request.Until}, Images: images, Questions: questions})
+		State: state, Images: images, Questions: questions})
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +92,8 @@ func (o *Orchestrator) goalDecisions(ctx context.Context, workspace string, a co
 	return response.Answers, nil
 }
 
-func (o *Orchestrator) goalChoice(ctx context.Context, workspace string, a contracts.Attempt, observation contracts.Observation, request contracts.GoalRequest, history publicActionHistory, name string, choices []model.Choice) (string, error) {
+func (o *Orchestrator) goalChoice(ctx context.Context, workspace string, a contracts.Attempt, observation contracts.Observation, request contracts.GoalRequest, state map[string]any, question model.Question) (string, error) {
+	choices := question.Choices
 	if len(choices) == 0 {
 		return "", errors.New("GOAL_NO_APPLICABLE_ACTION")
 	}
@@ -47,7 +101,7 @@ func (o *Orchestrator) goalChoice(ctx context.Context, workspace string, a contr
 		return choices[0].Value, nil
 	}
 	if len(choices) <= 255 {
-		answers, err := o.goalDecisions(ctx, workspace, a, observation, request, history, []model.Question{{Name: name, Type: "choice", Instructions: "Choose the next applicable option for this goal using only current candidates and completed history. Select none when unsupported. Finish never certifies business success.", Choices: choices}})
+		answers, err := o.goalDecisions(ctx, workspace, a, observation, request, state, []model.Question{question})
 		if err != nil {
 			return "", err
 		}
@@ -74,10 +128,10 @@ func (o *Orchestrator) goalChoice(ctx context.Context, workspace string, a contr
 			}
 			page := append([]model.Choice{}, choices[start:end]...)
 			page = append(page, model.Choice{Value: absent, Description: "No applicable candidate on this page"})
-			questions = append(questions, model.Question{Name: fmt.Sprintf("%s_page_%d", name, start/254), Type: "choice", Instructions: "Choose the most applicable candidate on this page to advance the goal, or the explicit absence option. Other pages are separate questions. A finish option cannot certify tests passed.", Choices: page})
+			questions = append(questions, model.Question{Name: fmt.Sprintf("%s_page_%d", question.Name, start/254), Type: "choice", Instructions: question.Instructions + " Choose only from this page; select its absence option when no candidate here fits. Other pages are separate questions.", Choices: page})
 			start = end
 		}
-		answers, err := o.goalDecisions(ctx, workspace, a, observation, request, history, questions)
+		answers, err := o.goalDecisions(ctx, workspace, a, observation, request, state, questions)
 		if err != nil {
 			return "", err
 		}
@@ -91,5 +145,6 @@ func (o *Orchestrator) goalChoice(ctx context.Context, workspace string, a contr
 			}
 		}
 	}
-	return o.goalChoice(ctx, workspace, a, observation, request, history, name, shortlist)
+	question.Choices = shortlist
+	return o.goalChoice(ctx, workspace, a, observation, request, state, question)
 }

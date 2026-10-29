@@ -1165,6 +1165,11 @@ export function parseFlow(source: string): FlowDoc {
         if (Object.keys(v).some(key => !["selector", "direction"].includes(key)) || !["up", "down", "left", "right"].includes(String(v.direction))) throw new Error("Invalid Flow container scroll");
         acceptSelector(v.selector);
         break;
+      case "scrollIntoView":
+        if (Object.keys(v).some(key => !["selector", "direction"].includes(key)) ||
+            (v.direction !== undefined && !["up", "down", "left", "right"].includes(String(v.direction)))) throw new Error("Invalid Flow target scroll");
+        acceptSelector(v.selector);
+        break;
       case "type": {
         const permitted = [
           "id",
@@ -1330,6 +1335,10 @@ async function executeFlowSteps(steps: FlowDoc["steps"], ctx: TestContext, param
         break;
       case "scroll": {
         await ctx.ui.locator(v.selector as Selector).scroll(v.direction as "up" | "down" | "left" | "right");
+        break;
+      }
+      case "scrollIntoView": {
+        await ctx.ui.locator(v.selector as Selector).scrollIntoViewIfNeeded(v.direction === undefined ? {} : { direction: v.direction as "up" | "down" | "left" | "right" });
         break;
       }
       case "type": {

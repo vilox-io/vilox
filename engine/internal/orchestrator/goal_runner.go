@@ -8,7 +8,6 @@ import (
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"errors"
-	"sort"
 )
 
 func goalConditions(observation contracts.Observation, conditions []contracts.GoalCondition) (bool, error) {
@@ -146,12 +145,27 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 				return result, err
 			}
 		}
+		state, err := goalDecisionState(observation, request, public.history)
+		if err != nil {
+			return result, err
+		}
+		candidates = goalActions(candidates, request)
+		candidates, feedback, err := progress.available(observation, webState.view, request, candidates, state)
+		if err != nil {
+			return result, err
+		}
+		if len(progress.observed) > 0 {
+			state["observedTransitions"] = progress.observed
+		}
 		choices := make([]model.Choice, len(candidates))
 		for index, candidate := range candidates {
 			choices[index] = model.Choice{Value: candidate.ID, Description: candidate.Description}
 		}
 		result.Stage = "decision"
-		selected, err := o.goalChoice(ctx, workspace, a, observation, request, public.history, "next", choices)
+		selected, err := o.goalChoice(ctx, workspace, a, observation, request, state, model.Question{
+			Name: "next", Type: "choice", Choices: choices,
+			Instructions: "Which complete action advances the user's goal in `goal`? Each option includes its target and any direction or supplied input. Use observedTransitions to track which content was explored and avoid oscillating between visited screens. Productive routes remain available for backtracking to unexplored content; only actions already observed to leave the same complete UI unchanged are excluded. " + feedback,
+		})
 		if err != nil {
 			return result, err
 		}
@@ -167,66 +181,15 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 		}
 		switch candidate.Operation {
 		case "finish":
-			if len(request.Until) > 0 || len(request.Web.Until) > 0 {
-				result.Status = "condition_not_met"
-				result.Stage = "completion"
-				return result, errors.New("GOAL_CONDITION_NOT_MET")
-			}
 			result.Status = "explored"
 			result.Stage = "finished"
 			return result, nil
 		case "none":
 			return result, errors.New("GOAL_NO_APPLICABLE_ACTION")
 		}
-		step := contracts.GoalTraceStep{OperationID: store.ID("goal_step"), Operation: candidate.Operation, Params: map[string]any{}, ObservationID: observation.ObsID,
+		step := contracts.GoalTraceStep{OperationID: store.ID("goal_step"), Operation: candidate.Operation, Params: candidate.Params, ObservationID: observation.ObsID,
 			InputRefs: []string{}, EvidenceRefs: nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), Portable: candidate.Portable, ModelRequired: !candidate.Portable}
-		if candidate.Operation == "key" {
-			step.Params["key"] = candidate.Key
-		}
-		if candidate.Selector != nil {
-			step.Params["selector"] = candidate.Selector
-		}
-		if candidate.WebContext != "" {
-			step.Params["selector"], step.Params["contextId"] = candidate.WebSelector, candidate.WebContext
-			step.Params["web"] = contracts.GoalWebScope{URL: request.Web.URL, RootPath: request.Web.RootPath, DebugPort: request.Web.DebugPort}
-		}
-		if candidate.Operation == "type" || candidate.Operation == "web.fill" {
-			refs := make([]string, 0, len(request.Inputs))
-			for ref := range request.Inputs {
-				if candidate.Operation == "web.fill" && !request.Inputs[ref].Replace {
-					continue
-				}
-				refs = append(refs, ref)
-			}
-			sort.Strings(refs)
-			options := make([]model.Choice, len(refs))
-			for index, ref := range refs {
-				options[index] = model.Choice{Value: ref, Description: "Exact supplied input " + ref}
-			}
-			ref, err := o.goalChoice(ctx, workspace, a, observation, request, public.history, "input", options)
-			if err != nil {
-				return result, err
-			}
-			value, exists := request.Inputs[ref]
-			if !exists {
-				return result, errors.New("GOAL_INPUT_REFERENCE_INVALID")
-			}
-			step.Params["inputRef"], step.Params["text"], step.Params["replace"] = ref, value.Text, value.Replace
-		}
-		if candidate.Operation == "scroll" {
-			direction, err := o.goalChoice(ctx, workspace, a, observation, request, public.history, "direction", []model.Choice{{Value: "up", Description: "Reveal content below"}, {Value: "down", Description: "Reveal content above"}, {Value: "left", Description: "Reveal content to the right"}, {Value: "right", Description: "Reveal content to the left"}})
-			if err != nil {
-				return result, err
-			}
-			step.Params["direction"] = direction
-		}
-		var progressErr error
-		if request.Web.URL != "" && step.Operation != "vision" {
-			progressErr = progress.advanceWeb(webState.view, step)
-		} else {
-			progressErr = progress.advance(observation, step.Operation, step.Params)
-		}
-		if err := progressErr; err != nil {
+		if err := progress.advance(candidate.edge, candidate.Description); err != nil {
 			if err.Error() == "GOAL_NO_PROGRESS" {
 				result.Status = "no_progress"
 			}
@@ -245,7 +208,7 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 		step.EvidenceRefs = appendUnique(step.EvidenceRefs, refs...)
 		for _, input := range inputs {
 			step.InputRefs = append(step.InputRefs, input.InputID)
-			public.history.Native(input, "goal action", step.EvidenceRefs...)
+			public.history.Native(input, candidate.Description, step.EvidenceRefs...)
 		}
 		if candidate.Operation == "wait" && err == nil {
 			public.history.Wait("explicit completion condition", step.EvidenceRefs...)

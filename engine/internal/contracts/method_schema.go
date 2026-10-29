@@ -26,7 +26,7 @@ func MethodSchema(name string) map[string]any {
 		for name, value := range methods {
 			params := value.(map[string]any)["params"]
 			defs := map[string]any{}
-			collectMethodDefinitions(params, definitions, defs)
+			collectDefinitions(params, definitions, defs)
 			schema := map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]any{"type": "string"}, "params": params}, "required": []string{"params"}, "additionalProperties": false}
 			if len(defs) != 0 {
 				schema["$defs"] = defs
@@ -49,7 +49,7 @@ func MethodSchema(name string) map[string]any {
 	return schema
 }
 
-func collectMethodDefinitions(value any, all, selected map[string]any) {
+func collectDefinitions(value any, all, selected map[string]any) {
 	switch value := value.(type) {
 	case map[string]any:
 		if ref, ok := value["$ref"].(string); ok && strings.HasPrefix(ref, "#/$defs/") {
@@ -57,18 +57,18 @@ func collectMethodDefinitions(value any, all, selected map[string]any) {
 			if _, exists := selected[name]; !exists {
 				definition, exists := all[name]
 				if !exists {
-					panic("Unknown method schema reference: " + ref)
+					panic("Unknown schema reference: " + ref)
 				}
 				selected[name] = definition
-				collectMethodDefinitions(definition, all, selected)
+				collectDefinitions(definition, all, selected)
 			}
 		}
 		for _, child := range value {
-			collectMethodDefinitions(child, all, selected)
+			collectDefinitions(child, all, selected)
 		}
 	case []any:
 		for _, child := range value {
-			collectMethodDefinitions(child, all, selected)
+			collectDefinitions(child, all, selected)
 		}
 	}
 }

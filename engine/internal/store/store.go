@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	_ "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -495,11 +496,15 @@ func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
 func (s *Store) writeResult(ctx context.Context, err error) error {
 	// database/sql rolls back a transaction when its BeginTx context ends.
 	// If that rollback wins the race with Commit, Commit returns ErrTxDone
-	// rather than the context error. This is a canceled write, not evidence
-	// that durable storage failed. Keep successful commits and independent
-	// SQL errors intact even if the caller was canceled before this returns.
-	if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
-		err = ctx.Err()
+	// rather than the context error. SQLite can also return SQLITE_INTERRUPT
+	// when the driver's cancellation interrupts a statement or transaction.
+	// Neither means durable storage failed. Preserve successful commits and
+	// independent SQL errors even if the caller was canceled before return.
+	if canceled := ctx.Err(); canceled != nil {
+		var resultCode interface{ Code() int }
+		if errors.Is(err, sql.ErrTxDone) || errors.As(err, &resultCode) && resultCode.Code()&0xff == sqlite3.SQLITE_INTERRUPT {
+			err = canceled
+		}
 	}
 	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		s.QuarantineWrites(err)

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"dev.vilox/engine/internal/executiontrace"
 
 	"github.com/gorilla/websocket"
 )
@@ -195,6 +198,9 @@ func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) 
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if err != nil || len(body) > 1<<20 {
 		return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_BUDGET")
+	}
+	if trace := executiontrace.TraceID(ctx); trace != "" {
+		slog.InfoContext(ctx, "webview_inventory_received", "traceId", trace, "body", string(body))
 	}
 	var entries []struct {
 		ID, Type, Title, URL string

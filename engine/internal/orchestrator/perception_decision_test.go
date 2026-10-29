@@ -72,7 +72,11 @@ func TestGoalDecisionProtocolsRemainIndependentOfPerceptionPurpose(t *testing.T)
 					expectedImage = base64.StdEncoding.EncodeToString(raw)
 					release()
 				}
-				answers, err := o.goalDecisions(context.Background(), "w", attempt, observation, contracts.GoalRequest{Goal: "inspect"}, publicActionHistory{}, []model.Question{{Name: "next", Type: "choice", Instructions: "Choose or decline", Choices: []model.Choice{{Value: "finish", Description: "Finish exploration"}, {Value: "none", Description: "No applicable action"}}}})
+				state, err := goalDecisionState(observation, contracts.GoalRequest{Goal: "inspect"}, publicActionHistory{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				answers, err := o.goalDecisions(context.Background(), "w", attempt, observation, contracts.GoalRequest{Goal: "inspect"}, state, []model.Question{{Name: "next", Type: "choice", Instructions: "Choose or decline", Choices: []model.Choice{{Value: "finish", Description: "Finish exploration"}, {Value: "none", Description: "No applicable action"}}}})
 				if projection == contracts.ObservePixels && scenario.protocol == "typesafe-systemone" && !scenario.images {
 					if err == nil || err.Error() != "MODEL_EXPERIMENTAL_IMAGES_DISABLED" || calls.Load() != 1 {
 						t.Fatal("unsupported Jev image input was hidden", err, calls.Load())

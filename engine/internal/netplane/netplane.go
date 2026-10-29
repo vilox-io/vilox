@@ -192,6 +192,7 @@ func validateRuleShapes(rules []Rule) error {
 	}
 	return nil
 }
+
 func (n *Netplane) Open(ctx context.Context, s Session) (Session, error) {
 	return n.open(ctx, s, nil)
 }

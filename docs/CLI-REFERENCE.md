@@ -194,6 +194,10 @@ App 管理读取不强制开 UI 执行器。安装等变更仍有 Device owner �
 
 设置、实例生命周期和本机凭据不是必须全部镜像给 MCP 的“手机工具”。操作目录逐项规定曝光与权限，不能借通用 RPC 或 shell 工具绕过。
 
+模型连接可选 `reasoningEffort`，在 Studio「设置 → 模型」按连接编辑，CLI 的 `model configure` 使用同一字段。省略表示采用服务端默认值，不等于关闭推理。OpenAI Responses 使用 `reasoning.effort`，Chat Completions 使用 `reasoning_effort`；Anthropic Messages 指定程度时使用 `thinking.type=adaptive` 与 `output_config.effort`。OpenAI 格式可选择 `none/minimal/low/medium/high/xhigh/max`，Anthropic 可选择 `low/medium/high/xhigh/max`；具体可用程度取决于模型和兼容服务，拒绝请求时不自动重试或降档。原生 Decisions/Jev 和 RapidOCR 不接受该字段。相同连接分配的生成、视觉、文字提取及 Responses 动作决策用途复用该配置；需要不同程度时建立独立连接。原生 Decisions/Jev 的决定用途支持概率问题；显式分配到 Responses 时仅使用结构化候选动作选择，不生成概率统计，也不自动替代失败的其他供应商。调用记录中的 `requestedReasoningEffort` 仅证明请求配置，不声称兼容供应商实际使用了相应推理量。
+
+参数依据：[OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)、[Anthropic effort](https://platform.claude.com/docs/en/build-with-claude/effort)、[Anthropic thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)。推理程度不增加 Vilox 的 token 预算、调用次数限制或费用配置；模型输出仍按实际契约验证，业务结果仍由运行证据判断。
+
 ## 3. 参数、输出与长任务合同
 
 目标命令统一支持全局 `--workspace`（项目资产必须显式指定；基础设备管理可使用受限无项目上下文）、`--format json|text` 和逐级 `--help`；开发用 `--state`/精确 UDS 仅连接唯一登记实例，路径冲突和根切换遵守最终架构，不能隐式另起实例。输出文件属于对应导出/采集命令的参数。当前 flag 位置规则与上述目标不能混用。

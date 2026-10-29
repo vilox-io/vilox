@@ -36,6 +36,7 @@ internal object CaptureBounds {
 
 internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession, private val displaySize: () -> android.graphics.Point) {
     private val seq = AtomicLong()
+    private val displayFrame = DisplayFrame()
     private val eventGeneration = CaptureGeneration()
     @Volatile private var lastEventType = 0
     @Volatile private var lastEventWindow = -1
@@ -66,7 +67,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         budget.nodes++
         targets["$capture:$path"] = node
         require(budget.nodes <= 10000 && path.count { it == '/' } < 64) { "capture tree exceeds budget" }
-        if (fresh && SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
+        if (fresh && SystemClock.uptimeMillis() >= deadline)
+            throw StableCapture.Unavailable(StableCapture.Changed("tree read exhausted: nodes=${budget.nodes} depth=${path.count { it == '/' }}"))
         if (fresh && Build.VERSION.SDK_INT < 34 && !node.refresh()) throw StableCapture.Changed()
         val semantics = AccessibilityNodeInfoCompat.wrap(node)
         val showingHint = semantics.isShowingHintText
@@ -150,10 +152,35 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { nativeWindows.forEach { it.recycle() } }
     }
 
+    private fun awaitWindowPlacement(capture: String, remaining: Long, current: () -> Unit) {
+        val started = SystemClock.elapsedRealtimeNanos()
+        try {
+            WindowPlacementRead(SystemClock::uptimeMillis, { displayFrame.await(it, current) }).read(remaining) {
+                current()
+                if (Build.VERSION.SDK_INT >= 34) ui.clearCache()
+                ui.withActiveAccessibilityRoot { root ->
+                    if (root == null || Build.VERSION.SDK_INT < 34 && !root.refresh()) throw StableCapture.Changed()
+                    val box = bounds(root)
+                    CaptureWindowPlacement(root.packageName?.toString() ?: "unknown", root.windowId,
+                        listOf(box.left, box.top, box.right, box.bottom),
+                        windows().map { it.copy(title = null, accessibilityFocused = false) })
+                }.also { current() }
+            }
+        } finally {
+            android.util.Log.i("ViloxTiming", "stage=capture.window-placement sessionId=${session.id} captureSeq=$capture duration_ns=${SystemClock.elapsedRealtimeNanos() - started}")
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun snapshot(capture: String, remaining: Long, current: () -> Unit): Snapshot {
         current()
         val deadline = SystemClock.uptimeMillis() + remaining
+        // injectInputEvent waits for WindowManager animations before sending.
+        // Sampling an entering window first would retain coordinates that move
+        // during that wait. Settle only its placement, not its changing content,
+        // within this capture's existing budget and without sending any input.
+        awaitWindowPlacement(capture, remaining, current)
+        if (SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
         val generation = eventGeneration.get()
         val sessionId = session.id
         // Framework caches may still contain a dismissed dialog or pre-IME
@@ -280,6 +307,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             } finally { if (!retained) releaseTargets(source.targets) }
         }
         if (projection == "pixels") {
+            awaitWindowPlacement(capture, 3000, current)
             val sessionId = session.id
             val identity = ui.withActiveAccessibilityRoot { root ->
                 requireNotNull(root) { "active App unavailable" }

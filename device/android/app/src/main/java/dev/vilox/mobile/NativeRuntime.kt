@@ -101,7 +101,10 @@ internal class NativeRuntime(
                     android.util.Log.w("ViloxNative", "native capture changed: $path ${error.message}")
                     throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED")
                 }
-                catch (_: StableCapture.Unavailable) { throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED") }
+                catch (error: StableCapture.Unavailable) {
+                    android.util.Log.w("ViloxNative", "native capture unavailable: $path ${error.cause?.message ?: error.message}")
+                    throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED")
+                }
                 catch (error: Exception) {
                     android.util.Log.e("ViloxNative", "native read failed: $path", error)
                     throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_FAILED")

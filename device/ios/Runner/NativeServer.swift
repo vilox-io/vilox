@@ -127,7 +127,7 @@ final class NativeServer {
           IPv4Address(listenHost) != nil || IPv6Address(listenHost) != nil else {
       throw ViloxError.invalid("explicit debug carrier address required")
     }
-    guard let rawPort = config["port"] as? Int, rawPort > 0, rawPort <= 65535,
+    guard let rawPort = config["port"] as? Int, rawPort >= 0, rawPort <= 65535,
       let port = NWEndpoint.Port(rawValue: UInt16(rawPort))
     else { throw ViloxError.invalid("port") }
     params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(listenHost), port: port)
@@ -135,7 +135,33 @@ final class NativeServer {
     listener.newConnectionHandler = { [weak self] in self?.accept($0) }
   }
 
-  func start() { listener.start(queue: controls) }
+  // Zero requests an OS-assigned port. Report the actual bound port only once
+  // Network.framework has completed startup; selecting a free port and later
+  // binding it leaves a race with other listeners and outgoing connections.
+  func start() throws -> UInt16 {
+    let completed = DispatchSemaphore(value: 0)
+    let startupLock = NSLock()
+    var result: Result<UInt16, Error>?
+    listener.stateUpdateHandler = { [listener] state in
+      let outcome: Result<UInt16, Error>
+      switch state {
+      case .ready: outcome = .success(listener.port!.rawValue)
+      case .failed(let error): outcome = .failure(error)
+      case .cancelled: outcome = .failure(POSIXError(.ECANCELED))
+      default: return
+      }
+      startupLock.lock()
+      if result == nil {
+        result = outcome
+        completed.signal()
+      }
+      startupLock.unlock()
+    }
+    listener.start(queue: controls)
+    completed.wait()
+    listener.stateUpdateHandler = nil
+    return try result!.get()
+  }
   func stop() {
     listener.cancel()
     runtimeLock.lock()
@@ -413,28 +439,24 @@ final class NativeServer {
         else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
         if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.read duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - started) }
       }
-      defer { current.session.finishRead(task) }
-      guard read.beginRead() else { return }
+      guard read.beginRead() else { current.session.finishRead(task); return }
       do { try current.session.checkActive(task) }
       catch {
+        current.session.finishRead(task)
         guard read.beginResponse() else { return }
         self.respond(connection, value: ["code": "NATIVE_OBSERVATION_SESSION_STOPPING",
             "method": String(request.path.split(separator: "/").last ?? "")],
                      status: 409, completion: read.finish)
         return
       }
-      if request.path == "/v2/app-context" {
-        let response = NativeObservationResponse.capture(method: .appContext) {
+      let candidate = request.path == "/v2/candidate"
+      let method: NativeReadMethod = request.path == "/v2/app-context" ? .appContext : candidate ? .candidate : .observe
+      let response = NativeObservationResponse.capture(method: method) {
+        if method == .appContext {
           let value = try current.executor.appContext()
           try self.validator.validate("NativeAppContext", value)
           return value
         }
-        guard read.beginResponse() else { return }
-        self.sendObservation(connection, response: response, completion: read.finish)
-        return
-      }
-      let candidate = request.path == "/v2/candidate"
-      let response = NativeObservationResponse.capture(method: candidate ? .candidate : .observe) {
         if candidate {
           guard let fields = request.params["fields"] as? [String] else { throw ViloxError.invalid("fields required") }
           let value = try current.executor.candidate(fields: fields)
@@ -443,6 +465,9 @@ final class NativeServer {
         }
         return try current.executor.observe(projection: required(request.params, "projection"))
       }
+      // The SDK and serialization have returned. Release XCTest before any
+      // response bytes can admit the caller's next read on the control queue.
+      current.session.finishRead(task)
       guard read.beginResponse() else { return }
       self.sendObservation(connection, response: response, completion: read.finish)
     }

@@ -19,19 +19,43 @@ internal class CaptureRead(private val now: () -> Long, private val wait: (Long)
     fun <Value> read(timeoutMillis: Long, sample: (() -> Long) -> Value): Value {
         require(timeoutMillis in 1..5000)
         val deadline = now() + timeoutMillis
-        fun remaining(): Long = (deadline - now()).also { if (it <= 0) throw StableCapture.Unavailable() }
+        var lastChange: StableCapture.Changed? = null
+        fun remaining(): Long = (deadline - now()).also { if (it <= 0) throw StableCapture.Unavailable(lastChange) }
         while (now() < deadline) {
             try {
                 return sample(::remaining)
-            } catch (_: StableCapture.Changed) {
+            } catch (change: StableCapture.Changed) {
+                lastChange = change
                 // Invalidated reads have no native effect. Transport, cancellation
                 // and SDK errors propagate; only the next sample is attempted.
             }
             wait(minOf(25, remaining()))
         }
-        throw StableCapture.Unavailable()
+        throw StableCapture.Unavailable(lastChange)
     }
 }
+
+/** Window placement must agree across actual display frames before coordinates are read. */
+internal class WindowPlacementRead(private val now: () -> Long, private val nextFrame: (Long) -> Unit) {
+    fun read(timeoutMillis: Long, sample: () -> CaptureWindowPlacement): CaptureWindowPlacement {
+        require(timeoutMillis in 1..5000)
+        val deadline = now() + timeoutMillis
+        fun remaining(): Long = (deadline - now()).also {
+            if (it <= 0) throw StableCapture.Unavailable(StableCapture.Changed("window placement is changing"))
+        }
+        var before = sample()
+        while (true) {
+            nextFrame(remaining())
+            remaining()
+            val after = sample()
+            remaining()
+            if (before == after) return after
+            before = after
+        }
+    }
+}
+
+internal data class CaptureWindowPlacement(val app: String, val windowId: Int, val bounds: List<Int>, val windows: List<CaptureWindow>)
 
 /** Only reads are repeated. A changing capture never admits or repeats an input. */
 internal class StableCapture<State : Any, Image : Any>(
@@ -44,7 +68,7 @@ internal class StableCapture<State : Any, Image : Any>(
     private val releaseImage: (Image) -> Unit,
 ) {
     class Changed(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
-    class Unavailable : IllegalStateException("NATIVE_CAPTURE_NOT_STABLE")
+    class Unavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_NOT_STABLE", cause)
     data class Result<State, Image, Peer>(val state: State, val image: Image, val peer: Peer)
 
     fun <Peer : Any> read(timeoutMillis: Long, projectBefore: (State) -> Peer): Result<State, Image, Peer> {

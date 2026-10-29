@@ -10,10 +10,15 @@ type Invoke = <T>(method: string, workspace: string, params: Record<string, unkn
 export type SettingsUpdate = { expectedRevision: number; connections: ModelConnection[]; bindings: ModelBindings };
 export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string };
 const protocols = ["openai-responses", "chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
+const reasoningEfforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+function reasoningOptions(protocol: string): readonly string[] {
+  return protocol === "openai-responses" || protocol === "chat-completions" ? reasoningEfforts
+    : protocol === "anthropic-messages" ? reasoningEfforts.slice(2) : [];
+}
 const capabilityLabels: Record<Capability, string> = { generate: "生成：需求、Mock、用例", decide: "决策：候选选择与条件问题", vision: "视觉：截图定位与判断", readText: "文字提取：OCR或视觉模型" };
 
 export function supportsCapability(protocol: string, capability: Capability) {
-  return protocol === "openai-responses" || protocol === "chat-completions" || protocol === "anthropic-messages"
+  return protocol === "openai-responses" ? true : protocol === "chat-completions" || protocol === "anthropic-messages"
     ? capability === "generate" || capability === "vision" || capability === "readText"
     : protocol === "rapidocr-api" ? capability === "readText"
     : (protocol === "openai-decisions" || protocol === "typesafe-systemone") && capability === "decide";
@@ -28,6 +33,8 @@ function configurationResult(value: Settings, workspace: string): Settings {
         !protocols.includes(connection.protocol) || !["openai", "anthropic", "typesafe", "rapidocr", "local"].includes(connection.provider) ||
         typeof connection.endpoint !== "string" || typeof connection.model !== "string" || typeof connection.apiKey !== "string")
       throw new Error("模型连接无法完整读取和编辑。");
+    if (connection.reasoningEffort !== undefined && !reasoningOptions(connection.protocol).includes(connection.reasoningEffort))
+      throw new Error("模型连接的推理程度与接口协议不匹配。");
     ids.add(connection.connectionId);
   }
   for (const [name, id] of Object.entries(value.bindings)) {
@@ -49,6 +56,11 @@ export function modelConnectionUpdate(form: FormData, settings: Settings, editin
     endpoint: String(form.get("endpoint") ?? "").trim(), model: String(form.get("model") ?? "").trim(),
     apiKey: String(form.get("apiKey") ?? ""),
     experimentalImages: protocol === "typesafe-systemone" && form.get("experimentalImages") === "on" };
+  const effort = String(form.get("reasoningEffort") ?? "");
+  if (effort) {
+    if (!reasoningOptions(protocol).includes(effort)) throw new Error("此接口协议不支持所选推理程度。");
+    connection.reasoningEffort = effort as NonNullable<ModelConnection["reasoningEffort"]>;
+  }
   const connections = settings.connections.filter((item) => item.connectionId !== editingId).concat(connection);
   const bindings = { ...settings.bindings };
   for (const capability of MODEL_CAPABILITIES) {
@@ -109,17 +121,29 @@ export function createModelSettings(context: () => Context, notify: (view: Model
 
 export function ModelConnectionFields({ connection }: { connection?: ModelConnection }) {
   const [protocol, setProtocol] = useState<ModelConnection["protocol"]>(connection?.protocol ?? "chat-completions");
+  const [effort, setEffort] = useState(connection?.reasoningEffort ?? "");
   return <>
     <label>连接名称<input name="connectionId" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}" defaultValue={connection?.connectionId ?? ""} readOnly={!!connection} placeholder="primary" /></label>
-    <label>接口协议<select name="protocol" value={protocol} onChange={(event) => setProtocol(event.target.value as ModelConnection["protocol"])}>
-      <option value="openai-responses">OpenAI Responses：生成 / 视觉 / 文字提取</option>
+    <label>接口协议<select name="protocol" value={protocol} onChange={(event) => {
+      const next = event.target.value as ModelConnection["protocol"];
+      setProtocol(next); setEffort(current => reasoningOptions(next).includes(current) ? current : "");
+    }}>
+      <option value="openai-responses">OpenAI Responses：生成 / 动作决策 / 视觉 / 文字提取</option>
       <option value="chat-completions">Chat Completions：生成 / 视觉</option><option value="anthropic-messages">Anthropic Messages：生成 / 视觉</option>
       <option value="openai-decisions">OpenAI Decisions：决策</option><option value="typesafe-systemone">TypeSafe Jev System One：决策</option>
       <option value="rapidocr-api">RapidOCR API：文字提取</option>
     </select></label>
+    {protocol === "openai-responses" && <p className="muted">动作决策使用结构化候选选择，不提供原生 Decisions 的概率统计。</p>}
     {connection && <p className="muted">更换接口协议时，不支持的用途会解除分配；可在用途列表中重新选择。</p>}
     <label>完整请求端点<input type="url" name="endpoint" required defaultValue={connection?.endpoint ?? ""} placeholder="https://…" /></label>
     <label>{protocol === "rapidocr-api" ? "已部署的 OCR 名称（配置标识）" : "模型标识"}<input name="model" required defaultValue={connection?.model ?? ""} /></label>
+    {reasoningOptions(protocol).length > 0 && <>
+      <label>推理程度<select name="reasoningEffort" value={effort} onChange={event => setEffort(event.target.value as typeof effort)}>
+        <option value="">服务端默认（不发送参数）</option>
+        {reasoningOptions(protocol).map(value => <option key={value} value={value}>{value}</option>)}
+      </select></label>
+      <p className="muted">按连接保存，适用于分配给此连接的模型用途。模型或兼容服务需支持所选程度；不支持时显示错误，不自动降档。{protocol === "anthropic-messages" && "指定程度时启用自适应思考。"}</p>
+    </>}
     <label>API Key<input type="password" name="apiKey" defaultValue={connection?.apiKey ?? ""} autoComplete="off" /></label>
     <label><input type="checkbox" name="localOnly" defaultChecked={connection?.provider === "local"} />仅连接本机服务</label>
     {protocol === "typesafe-systemone" && <label><input type="checkbox" name="experimentalImages" defaultChecked={connection?.experimentalImages ?? false} />启用 Jev 实验图像输入</label>}

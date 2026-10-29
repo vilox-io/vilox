@@ -327,7 +327,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		}
 		inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
 		if err == nil {
-			err = a.webAnchorCurrent(anchor, h, d, inputs, 5*time.Second)
+			err = a.webAnchorCurrent(anchor, h, d, inputs)
 		}
 		if err == nil {
 			app, err = authorizeInputAppScope(policy, d.Platform, op, app, anchor.AppContext)
@@ -335,6 +335,10 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		if err != nil {
 			m.Unlock()
 			return old, err
+		}
+		if a.WebViews == nil {
+			m.Unlock()
+			return old, errors.New("WEBVIEW_UNAVAILABLE")
 		}
 		wireParams["app"], auditPayload["app"] = app, app
 		scope.guards = append(scope.guards, store.Doc{Kind: "web_native_anchor", ID: sourceID, Workspace: workspace, Expected: &revision, ReadOnly: true})
@@ -471,11 +475,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	var receipt contracts.Receipt
 	var reply contracts.NativeExecutionReply
 	if op == "web.click" || op == "web.fill" || op == "web.scroll" {
-		if a.WebViews == nil {
-			e = errors.New("WEBVIEW_UNAVAILABLE")
-		} else {
-			receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
-		}
+		receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
 	} else if cap.CertaintyMode == "native_rpc" {
 		reply, e = provider.Execute(nativeCtx, d, command)
 	} else {

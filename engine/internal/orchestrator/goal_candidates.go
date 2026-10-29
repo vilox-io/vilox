@@ -18,6 +18,8 @@ type goalCandidate struct {
 	Key         string
 	WebContext  string
 	WebSelector contracts.WebSelector
+	Params      map[string]any
+	edge        goalEdge
 }
 
 func goalHasNativeTargets(candidates []goalCandidate) bool {
@@ -127,11 +129,11 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 					}
 					if len(operations) > 0 {
 						query, portable := goalSelector(observation, node, ancestors, ids, completeIDs)
-						label := node.Text
-						if node.Label != nil && *node.Label != "" {
+						label := ""
+						if node.Label != nil {
 							label = *node.Label
 						}
-						if label == "" {
+						if label == "" && node.Text == "" {
 							for _, child := range node.Children {
 								if child.Text != "" {
 									label += child.Text + " "
@@ -139,14 +141,17 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 							}
 						}
 						label = strings.TrimSpace(label)
-						if len([]rune(label)) > 240 {
-							label = string([]rune(label)[:240]) + " [label excerpt]"
+						excerpt := func(value string) string {
+							if len([]rune(value)) > 240 {
+								return string([]rune(value)[:240]) + " [text excerpt]"
+							}
+							return value
 						}
 						for _, operation := range operations {
 							if operation == "scroll" && !portable {
 								continue
 							}
-							appendCandidate(operation, fmt.Sprintf("%s id=%q label=%q", operation, node.ID, label), query, portable)
+							appendCandidate(operation, fmt.Sprintf("%s id=%q text=%q label=%q", operation, node.ID, excerpt(node.Text), excerpt(label)), query, portable)
 						}
 					}
 				}
@@ -163,12 +168,16 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 		}
 	}
 	if len(request.Until) > 0 {
-		appendCandidate("wait", "Wait for the explicit completion condition; perform no input", nil, true)
+		appendCandidate("wait", "Wait without input for an already started change to satisfy the completion condition. This cannot open a page or perform an action that has not started.", nil, true)
 	}
 	if request.AllowVision {
 		appendCandidate("vision", "Locate the goal's visible target in an actual screenshot", nil, false)
 	}
-	appendCandidate("finish", "Finish goal exploration; this cannot certify a test passed", nil, true)
+	// Explicit conditions are evaluated by the runner before choosing an action.
+	// Only open-ended exploration delegates its stopping point to the model.
+	if len(request.Until) == 0 && len(request.Web.Until) == 0 {
+		appendCandidate("finish", "Finish goal exploration; this cannot certify a test passed", nil, true)
+	}
 	appendCandidate("none", "No applicable target or action; stop without guessing", nil, true)
 	return result, nil
 }

@@ -38,6 +38,9 @@ class NativeTextTest {
 
     @Before fun open() {
         Node.mutations.set(0)
+        Node.focuses.set(0)
+        Node.acceptFocus = true
+        Node.reportFocus = true
         session = ExecutionSession("device")
         executor = NativeExecutor(ShadowInstrumentation.getInstrumentation().uiAutomation, session,
             listOf("dev.vilox.demo"), RuntimeEnvironment.getApplication(), 0,
@@ -98,11 +101,42 @@ class NativeTextTest {
         assertEquals(1, Node.mutations.get())
     }
 
+    @Test fun textMovesKeyboardFocusToItsCapturedEditorWithoutPointerInput() {
+        assertFalse(target.isFocused)
+        assertEquals("completed", type("first"))
+        assertTrue(target.isFocused)
+        assertEquals(1, Node.focuses.get())
+        assertEquals("completed", type("second"))
+        assertEquals(1, Node.focuses.get())
+        assertEquals("second", target.text.toString())
+    }
+
+    @Test fun refusedOrUnconfirmedFocusNeverWritesText() {
+        Node.acceptFocus = false
+        assertEquals("failed", type("must-not-write"))
+        assertEquals(0, Node.mutations.get())
+        Node.acceptFocus = true
+        Node.reportFocus = false
+        assertEquals("failed", type("must-not-write"))
+        assertEquals(0, Node.mutations.get())
+        assertEquals("", target.text.toString())
+    }
+
     @Implements(AccessibilityNodeInfo::class)
     class Node : ShadowAccessibilityNodeInfo() {
         @RealObject private lateinit var actual: AccessibilityNodeInfo
-        companion object { val mutations = AtomicInteger() }
+        companion object {
+            val mutations = AtomicInteger()
+            val focuses = AtomicInteger()
+            var acceptFocus = true
+            var reportFocus = true
+        }
         @Implementation override fun performAction(action: Int, arguments: Bundle?): Boolean {
+            if (action == AccessibilityNodeInfo.ACTION_FOCUS) {
+                focuses.incrementAndGet()
+                if (acceptFocus && reportFocus) actual.isFocused = true
+                return acceptFocus
+            }
             assertEquals(AccessibilityNodeInfo.ACTION_SET_TEXT, action)
             mutations.incrementAndGet()
             actual.text = arguments!!.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)

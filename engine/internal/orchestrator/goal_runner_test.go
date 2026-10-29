@@ -24,11 +24,33 @@ func TestGoalUsesExactSuppliedInputAndIndependentConditionWithTreeOnlyEvidence(t
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		writeGoalDecision(t, w, readGoalDecision(t, r), "type id=\"username\"")
+		request := readGoalDecision(t, r)
+		if !strings.Contains(string(request.Input), "visibleText") || !strings.Contains(string(request.Input), "previous") {
+			t.Error("the actual decision request omitted the current field value")
+		}
+		if strings.Contains(string(request.Input), "completionConditions") {
+			t.Error("the internal completion oracle leaked into current-action selection")
+		}
+		q := request.Questions[0]
+		if q.Name != "next" || !strings.Contains(q.Instructions, "complete action") {
+			t.Error("target and input must be selected together", q)
+		}
+		var inputs []string
+		for _, choice := range q.Choices {
+			if strings.HasPrefix(choice.Description, `type id="username"`) {
+				inputs = append(inputs, choice.Description)
+			}
+		}
+		if len(inputs) != 2 || !strings.Contains(inputs[0], `supplied input "account": text="9007199254740993" replace=true`) || !strings.Contains(inputs[1], `supplied input "other": text="wrong field" replace=true`) {
+			t.Error("complete input actions omitted the field or exact supplied values", inputs)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeGoalDecision(t, w, request, inputs[0])
 	}))
 	defer server.Close()
 	configureAgentModel(t, o, "decide", server.URL)
-	request := contracts.GoalRequest{OperationID: "exact-input", Goal: "Set supplied account name", Inputs: map[string]contracts.GoalInput{"account": {Text: "9007199254740993", Replace: true}}, Until: []contracts.GoalCondition{{Selector: map[string]any{"id": "username"}, Condition: "text", Expected: "9007199254740993"}}}
+	request := contracts.GoalRequest{OperationID: "exact-input", Goal: "Set supplied account name", Inputs: map[string]contracts.GoalInput{"account": {Text: "9007199254740993", Replace: true}, "other": {Text: "wrong field", Replace: true}}, Until: []contracts.GoalCondition{{Selector: map[string]any{"id": "username"}, Condition: "text", Expected: "9007199254740993"}}}
 	result, err := o.runGoal(ctx, "w", attempt, request)
 	if err != nil || result.Status != "completed" || result.Stage != "finished" || len(result.Inputs) != 1 || len(result.Steps) != 1 || calls.Load() != 1 {
 		t.Fatal(result, err, calls.Load())
@@ -74,29 +96,142 @@ func TestGoalUsesExactSuppliedInputAndIndependentConditionWithTreeOnlyEvidence(t
 		t.Fatal(view, err)
 	}
 }
-func TestGoalFinishCannotOverrideAnUnmetCondition(t *testing.T) {
+func TestGoalDecisionReceivesActualBeforeAndAfterContent(t *testing.T) {
+	o, _, attempt, _ := liveAgentFixture(t)
+	ctx := context.Background()
+	if _, err := o.Authority.ActionNative(ctx, "w", attempt.HoldID, attempt.AttemptID, contracts.NativeActionRequest{OperationID: "seed-history", Action: "type", Selector: map[string]any{"id": "username"}, Text: "previous"}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := readGoalDecision(t, r)
+		var messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal(body.Input, &messages); err != nil || len(messages) != 1 || len(messages[0].Content) != 1 {
+			t.Error("unexpected decision input", string(body.Input), err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var state struct {
+			ObservedTransitions []goalObservedAction `json:"observedTransitions"`
+		}
+		if err := json.Unmarshal([]byte(messages[0].Content[0].Text), &state); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		ref := "intermediate"
+		if calls.Add(1) == 2 {
+			ref = "final"
+			if len(state.ObservedTransitions) != 1 {
+				t.Error("actual transition absent from the next decision", state)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			transition := state.ObservedTransitions[0]
+			if transition.SemanticChange != "changed" || !contains(transition.Before.VisibleText, "previous") || !contains(transition.After.VisibleText, "first") {
+				t.Error("transition does not describe the actual observed UI", transition)
+			}
+			before, _ := json.Marshal(transition.Before.VisibleTree)
+			after, _ := json.Marshal(transition.After.VisibleTree)
+			if !strings.Contains(string(before), "previous") || !strings.Contains(string(after), "first") || len(transition.After.Viewport) == 0 {
+				t.Error("actual model wire lost before/after element geometry and values", transition)
+			}
+		}
+		for _, choice := range body.Questions[0].Choices {
+			if strings.Contains(choice.Description, "supplied input \""+ref+"\"") {
+				writeGoalDecision(t, w, body, choice.Description)
+				return
+			}
+		}
+		t.Error("authored input absent", ref)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	configureAgentModel(t, o, "decide", server.URL)
+	request := contracts.GoalRequest{OperationID: "observed-history", Goal: "Set the intermediate value, then the final value", Inputs: map[string]contracts.GoalInput{
+		"intermediate": {Text: "first", Replace: true}, "final": {Text: "final", Replace: true},
+	}, Until: []contracts.GoalCondition{{Selector: map[string]any{"id": "username"}, Condition: "text", Expected: "final"}}}
+	result, err := o.runGoal(ctx, "w", attempt, request)
+	if err != nil || result.Status != "completed" || calls.Load() != 2 || len(result.Inputs) != 2 {
+		t.Fatal(result, err, calls.Load())
+	}
+}
+
+func TestGoalUnmetConditionDoesNotOfferModelCompletion(t *testing.T) {
 	o, _, attempt := liveAgentAttempt(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeGoalDecision(t, w, readGoalDecision(t, r), "Finish goal")
+		request := readGoalDecision(t, r)
+		for _, question := range request.Questions {
+			for _, choice := range question.Choices {
+				if strings.HasPrefix(choice.Description, "Finish goal") {
+					t.Error("an unmet completion condition was delegated to the model")
+				}
+			}
+		}
+		writeGoalDecision(t, w, request, "No applicable target")
 	}))
 	defer server.Close()
 	configureAgentModel(t, o, "decide", server.URL)
 	result, err := o.runGoal(context.Background(), "w", attempt, contracts.GoalRequest{OperationID: "not-done", Goal: "Set name", Until: []contracts.GoalCondition{{Selector: map[string]any{"id": "username"}, Condition: "text", Expected: "required name"}}})
-	if err == nil || err.Error() != "GOAL_CONDITION_NOT_MET" || result.Status != "condition_not_met" || result.Stage != "completion" || len(result.Inputs) != 0 {
+	if err == nil || err.Error() != "GOAL_NO_APPLICABLE_ACTION" || len(result.Inputs) != 0 || result.Status == "completed" || result.Status == "explored" {
 		t.Fatal(result, err)
+	}
+}
+
+func TestGoalCompletionCandidateDistinguishesExplorationFromNativeAndWebConditions(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		request contracts.GoalRequest
+		finish  bool
+	}{
+		{name: "exploration", finish: true},
+		{name: "native", request: contracts.GoalRequest{Until: []contracts.GoalCondition{{Condition: "visible", Expected: true}}}},
+		{name: "web", request: contracts.GoalRequest{Web: contracts.GoalWebScope{Until: []contracts.GoalWebCondition{{Matcher: "visible", Expected: true}}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidates, err := goalCandidates(contracts.Observation{}, test.request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish, none := false, false
+			for _, candidate := range candidates {
+				finish = finish || candidate.Operation == "finish"
+				none = none || candidate.Operation == "none"
+			}
+			if finish != test.finish || !none {
+				t.Fatal("completion ownership or explicit refusal was lost", candidates)
+			}
+		})
 	}
 }
 func TestGoalDoesNotRepeatAnActionAgainstUnchangedSemanticState(t *testing.T) {
 	o, _, attempt := liveAgentAttempt(t)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		writeGoalDecision(t, w, readGoalDecision(t, r), "tap id=\"login\"")
+		call := calls.Add(1)
+		request := readGoalDecision(t, r)
+		if call == 1 {
+			writeGoalDecision(t, w, request, `tap id="login"`)
+			return
+		}
+		for _, choice := range request.Questions[0].Choices {
+			if strings.HasPrefix(choice.Description, `tap id="login"`) {
+				t.Error("an unchanged state offered an already executed action", choice)
+			}
+		}
+		if !strings.Contains(request.Questions[0].Instructions, "UI is unchanged") {
+			t.Error("SDK settlement was not distinguished from observed progress")
+		}
+		writeGoalDecision(t, w, request, "No applicable target")
 	}))
 	defer server.Close()
 	configureAgentModel(t, o, "decide", server.URL)
 	result, err := o.runGoal(context.Background(), "w", attempt, contracts.GoalRequest{OperationID: "no-progress", Goal: "Open login"})
-	if err == nil || err.Error() != "GOAL_NO_PROGRESS" || result.Status != "no_progress" || len(result.Inputs) != 1 || calls.Load() != 2 {
+	if err == nil || err.Error() != "GOAL_NO_APPLICABLE_ACTION" || len(result.Inputs) != 1 || calls.Load() != 2 {
 		t.Fatal(result, err, calls.Load())
 	}
 }
@@ -116,6 +251,9 @@ func TestLargeGoalDomainSuppliesAllCandidatesInOneBatchWithoutBlindSummaries(t *
 		}
 		answers := []any{}
 		for _, q := range body.Questions {
+			if !strings.Contains(q.Instructions, "Select the actual target named by the goal") {
+				t.Error("page question discarded the requested judgment", q.Instructions)
+			}
 			selected := ""
 			for _, choice := range q.Choices {
 				if strings.HasPrefix(choice.Value, "c") {
@@ -145,7 +283,9 @@ func TestLargeGoalDomainSuppliesAllCandidatesInOneBatchWithoutBlindSummaries(t *
 	for index := range 600 {
 		choices = append(choices, model.Choice{Value: fmt.Sprintf("c%d", index), Description: fmt.Sprintf("actual target %d", index)})
 	}
-	selected, err := o.goalChoice(context.Background(), "w", attempt, contracts.Observation{}, contracts.GoalRequest{Goal: "Select actual target 598"}, publicActionHistory{}, "next", choices)
+	selected, err := o.goalChoice(context.Background(), "w", attempt, contracts.Observation{}, contracts.GoalRequest{Goal: "Select actual target 598"}, map[string]any{"goal": "Select actual target 598"}, model.Question{
+		Name: "next", Type: "choice", Instructions: "Select the actual target named by the goal", Choices: choices,
+	})
 	seenMu.Lock()
 	defer seenMu.Unlock()
 	if err != nil || selected != "c598" || calls.Load() != 1 || len(seen) != 600 {

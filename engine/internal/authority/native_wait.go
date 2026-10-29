@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strconv"
 	"time"
@@ -263,6 +264,11 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 		return errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
 	if observation.AppContext == "" || observation.AppContext != policy.workspace.Apps[s.device.Platform] && !containsString(policy.workspace.AllowedApps[s.device.Platform], observation.AppContext) {
+		if trace := executiontrace.TraceID(ctx); trace != "" {
+			slog.WarnContext(ctx, "native_app_scope_rejected", "traceId", trace, "attemptId", s.attempt,
+				"deviceId", s.device.DeviceID, "captureSeq", observation.CaptureSeq,
+				"observedApp", observation.AppContext, "expectedApp", policy.workspace.Apps[s.device.Platform])
+		}
 		return errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 	}
 	view, err := json.Marshal(observation.Viewport)

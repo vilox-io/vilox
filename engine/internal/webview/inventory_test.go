@@ -58,10 +58,14 @@ func TestManagerCDPInventoryUsesTwoFreshOwnerReads(t *testing.T) {
 	m, _, scope, device, observation, _ := managerFixture(t)
 	var reads, lists atomic.Int64
 	server := inventoryHTTP(t, func() { lists.Add(1) }, nil)
-	browser, err := NewCDPBrowser(server.URL, scope.App, func(context.Context) (Owner, error) {
+	member, err := NewCDPBrowser(server.URL, scope.App, func(context.Context) (Owner, error) {
 		reads.Add(1)
 		return inventoryOwner(scope.App, "10", 1), nil
 	}, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser, err := NewBrowserSet([]BrowserMember{{Key: "socket", Browser: member}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +95,29 @@ func TestManagerCDPInventoryUsesTwoFreshOwnerReads(t *testing.T) {
 	_, err = m.Bind(context.Background(), scope, device, observation, BindRequest{URL: parent.URL, ParentContextID: parent.ContextID, RootPath: []Root{{Kind: "shadow", Selector: "#host"}}})
 	if err != nil || reads.Load() != 2 || lists.Load() != 0 {
 		t.Fatal("parent bind lost its before/after boundary or reopened inventory", reads.Load(), lists.Load(), err)
+	}
+}
+
+func TestSingleBrowserInventoryRejectsOwnerChangeDuringRead(t *testing.T) {
+	const app = "example.app"
+	var generation, reads atomic.Int64
+	generation.Store(1)
+	server := inventoryHTTP(t, func() { generation.Store(2) }, nil)
+	member, err := NewCDPBrowser(server.URL, app, func(context.Context) (Owner, error) {
+		reads.Add(1)
+		return inventoryOwner(app, "10", generation.Load()), nil
+	}, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser, err := NewBrowserSet([]BrowserMember{{Key: "socket", Browser: member}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	inventory, err := browser.Targets(context.Background())
+	if err == nil || inventory.Owner != (Owner{}) || len(inventory.Targets) != 0 || reads.Load() != 2 {
+		t.Fatal("single-member inventory published across a process change", inventory, reads.Load(), err)
 	}
 }
 

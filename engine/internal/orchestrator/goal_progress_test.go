@@ -7,51 +7,120 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func TestGoalProgressIgnoresCaptureLocalIdentityAndDetectsRepeatedEdges(t *testing.T) {
-	complete := true
-	observation := contracts.Observation{TreeComplete: &complete, ObsID: "first", CaptureSeq: "1", Projection: contracts.ObserveTree, TreeStructure: "hierarchical", AppContext: "app",
-		Tree: []contracts.UINode{{NodeID: "first-node", ID: "add", Text: "Add", Enabled: true, Bounds: []int64{0, 0, 100, 100}}}}
+func availableProgressActions(t *testing.T, progress *goalProgress, observation contracts.Observation, actions []goalCandidate) []goalCandidate {
+	t.Helper()
+	state, err := goalDecisionState(observation, contracts.GoalRequest{}, publicActionHistory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := progress.available(observation, contracts.WebInspection{}, contracts.GoalRequest{}, actions, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestGoalProgressIgnoresCaptureIdentityAndExcludesOnlyObservedNoOp(t *testing.T) {
+	yes := true
+	observation := contracts.Observation{TreeComplete: &yes, ObsID: "first", CaptureSeq: "1", Projection: contracts.ObserveTree, TreeStructure: "hierarchical", AppContext: "app",
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}},
+		Tree:     []contracts.UINode{{NodeID: "first-node", ID: "add", Text: "Add", Enabled: true, Visible: &yes, Bounds: []int64{0, 0, 100, 100}}}}
+	actions := goalActions([]goalCandidate{{Operation: "tap", Description: "Tap Add", Selector: map[string]any{"id": "add"}}}, contracts.GoalRequest{})
 	progress := goalProgress{}
-	if err := progress.advance(observation, "tap", map[string]any{"selector": map[string]any{"nodeId": "first-node"}}); err != nil {
+	first := availableProgressActions(t, &progress, observation, actions)
+	if err := progress.advance(first[0].edge, first[0].Description); err != nil {
 		t.Fatal(err)
 	}
 	observation.ObsID, observation.CaptureSeq, observation.Tree[0].NodeID = "later", "2", "new-node"
-	if err := progress.advance(observation, "tap", map[string]any{"selector": map[string]any{"nodeId": "new-node"}}); err == nil || err.Error() != "GOAL_NO_PROGRESS" {
-		t.Fatal("new capture authorized the same state/action edge", err)
+	if next := availableProgressActions(t, &progress, observation, actions); len(next) != 0 {
+		t.Fatal("new capture authorized an observed no-op", next)
 	}
-	// The selected button is unchanged, but the result counter advances. This
-	// is meaningful progress, so repeated taps in a real counter task can proceed.
-	observation.Tree = append(observation.Tree, contracts.UINode{NodeID: "counter", ID: "count", Text: "1"})
+	if err := progress.advance(first[0].edge, first[0].Description); err == nil || err.Error() != "GOAL_NO_PROGRESS" {
+		t.Fatal("exhausted edge admitted", err)
+	}
+	// A changing counter is real progress, with no call quota.
+	observation.Tree = append(observation.Tree, contracts.UINode{NodeID: "counter", ID: "count", Visible: &yes, Bounds: []int64{0, 100, 100, 200}})
 	for index := range 301 {
 		observation.Tree[1].Text = fmt.Sprint(index)
-		if err := progress.advance(observation, "tap", map[string]any{"selector": map[string]any{"id": "add"}}); err != nil {
-			t.Fatal("changing goal state was capped by a call quota", index, err)
+		next := availableProgressActions(t, &progress, observation, actions)
+		if len(next) != 1 {
+			t.Fatal("changing state was capped", index, next)
+		}
+		if err := progress.advance(next[0].edge, next[0].Description); err != nil {
+			t.Fatal(index, err)
+		}
+	}
+}
+
+func TestGoalProductiveRoutesRemainAvailableForBacktracking(t *testing.T) {
+	yes := true
+	observation := contracts.Observation{TreeComplete: &yes, Projection: contracts.ObserveTree, TreeStructure: "hierarchical", AppContext: "app",
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}},
+		Tree:     []contracts.UINode{{NodeID: "list", ID: "list", Enabled: true, Visible: &yes, Scrollable: &yes, Bounds: []int64{0, 0, 400, 800}}}}
+	actions := goalActions([]goalCandidate{{Operation: "scroll", Description: "Scroll list", Selector: map[string]any{"id": "list"}}}, contracts.GoalRequest{})
+	progress := goalProgress{}
+	screens := []string{"Middle content", "Bottom content", "Middle content", "Bottom content", "Middle content"}
+	directions := []string{"up", "down", "up", "down"}
+	for index, text := range screens {
+		observation.Tree[0].Text = text
+		next := availableProgressActions(t, &progress, observation, actions)
+		if len(next) != 4 {
+			t.Fatal("productive navigation route was removed", index, next)
+		}
+		if index == len(directions) {
+			break
+		}
+		for _, action := range next {
+			if action.Params["direction"] == directions[index] {
+				if err := progress.advance(action.edge, action.Description); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if len(progress.observed) != 4 {
+		t.Fatal(progress.observed)
+	}
+	for index, step := range progress.observed {
+		if step.SemanticChange != "changed" || len(step.Before.VisibleText) != 1 || step.Before.VisibleText[0] != screens[index] ||
+			len(step.After.VisibleText) != 1 || step.After.VisibleText[0] != screens[index+1] {
+			t.Fatal("model history lost actual before/after content", index, step)
 		}
 	}
 }
 
 func TestGoalWaitCannotRepeatForeverWithoutObservableProgress(t *testing.T) {
+	yes := true
+	observation := contracts.Observation{TreeComplete: &yes, Projection: contracts.ObserveTree, TreeStructure: "hierarchical", AppContext: "app",
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}}, Tree: []contracts.UINode{}}
+	actions := goalActions([]goalCandidate{{Operation: "wait", Description: "Wait for condition"}}, contracts.GoalRequest{})
 	progress := goalProgress{}
-	complete := true
-	observation := contracts.Observation{TreeComplete: &complete, Projection: contracts.ObserveTree, TreeStructure: "hierarchical", AppContext: "app", Tree: []contracts.UINode{}}
-	if err := progress.advance(observation, "wait", nil); err != nil {
+	first := availableProgressActions(t, &progress, observation, actions)
+	if err := progress.advance(first[0].edge, first[0].Description); err != nil {
 		t.Fatal(err)
 	}
-	if err := progress.advance(observation, "wait", nil); err == nil || err.Error() != "GOAL_NO_PROGRESS" {
-		t.Fatal(err)
+	if next := availableProgressActions(t, &progress, observation, actions); len(next) != 0 {
+		t.Fatal(next)
 	}
 }
 
 func TestUnknownSemanticStateCannotBeReportedAsNoProgress(t *testing.T) {
-	for _, observation := range []contracts.Observation{
-		{Projection: contracts.ObservePixels},
-		{Projection: contracts.ObserveTree, TreeStructure: "hierarchical"},
-	} {
+	for _, projection := range []contracts.ObservationProjection{contracts.ObservePixels, contracts.ObserveTree} {
+		observation := contracts.Observation{Projection: projection, TreeStructure: "hierarchical", AppContext: "app",
+			Viewport: map[string]any{"physicalSize": []int64{400, 800}}, Tree: []contracts.UINode{}}
+		actions := goalActions([]goalCandidate{{Operation: "wait", Description: "Wait for condition"}}, contracts.GoalRequest{})
 		progress := goalProgress{}
 		for range 2 {
-			if err := progress.advance(observation, "wait", nil); err != nil {
-				t.Fatal("unknown semantic state was treated as unchanged", err)
+			next := availableProgressActions(t, &progress, observation, actions)
+			if len(next) != 1 {
+				t.Fatal("unknown state was treated as unchanged", next)
 			}
+			if err := progress.advance(next[0].edge, next[0].Description); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(progress.observed) != 1 || progress.observed[0].SemanticChange != "unavailable" {
+			t.Fatal(progress.observed)
 		}
 	}
 }
