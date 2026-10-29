@@ -76,11 +76,10 @@ test("输入按键和 Locator 读取", {
   recovery: { max: 1, baseline: "beforeEach" }, requires: { text: "ui", readback: "value", enabled: "value", focused: "value", keyboard: "value", foreground: "value", geometry: "value", image: "value", cleared: "value" },
 }, async context => {
   const input = control(context, "vilox-input");
+  // A keyboard assertion needs the user interaction that opens the IME;
+  // setting input focus or text alone does not promise a visible keyboard.
+  await input.click();
   await input.fill("ViloxX");
-  // Preserve a focused editor's caret; a second tap may select a word on iOS.
-  const focused = await input.isFocused();
-  if (focused === undefined) throw new Error("FOCUS_STATE_UNAVAILABLE");
-  if (focused === false) await input.click();
   await context.ui.key("Backspace");
   await expect(input, "text").toHaveText("Vilox");
   await expect(await input.inputValue(), "readback").toEqual("Vilox");

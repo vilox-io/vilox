@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fae1509c271c8dde6366f97b16119697492b37c5dbf108fabfe2c7bcf3db7186"
+const SchemaHash = "3fd981f037549e4eddcea12840c2acaae32a365d823cf811316c4bc4e1bc2201"
 const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
@@ -1044,6 +1044,7 @@ type ModelConnection struct {
 	ConnectionID       string `json:"connectionId"`
 	Protocol           string `json:"protocol"`
 	ExperimentalImages bool   `json:"experimentalImages,omitempty,omitzero"`
+	ReasoningEffort    string `json:"reasoningEffort,omitempty,omitzero"`
 }
 type ModelReview struct {
 	Status            string   `json:"status"`
@@ -2231,4 +2232,4 @@ var Methods = map[string]MethodInfo{
 	"device.app.releaseUnknown":        {"device.manage", true, true, "optional", "device app release-unknown", "", "", "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "934df68e59aa0b3bc0f1857994d9b97e423f603549a80163c66a453c632877cd", "ios": "ac945032e227516d306df9ae7dbd52f1bc5d978608a3191398386adbed0ee01d", "harmony": "6f0bab00c894343c4425e59ee53d73799aada1463f3788e13175c1f2fed3c741"}
+var NativeSourceHashes = map[string]string{"android": "8e47ff8ef6395244d967da0d53b4d7d7b364360b1bc0c7de5139150687e1b80c", "ios": "e357e46ee75808b0231517f81e7e4982ed6774d2e91a08b3b90d6f937ee9c56a", "harmony": "6f0bab00c894343c4425e59ee53d73799aada1463f3788e13175c1f2fed3c741"}

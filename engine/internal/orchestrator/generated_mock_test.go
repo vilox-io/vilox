@@ -109,6 +109,12 @@ func TestPlannerReceivesFlowSyntaxAcceptedByTheWorker(t *testing.T) {
 	if err = json.Unmarshal([]byte(requestBody()), &request); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(requestBody(), "Authoritative output JSON Schema") ||
+		!strings.Contains(requestBody(), "NetworkMockStateSpec") ||
+		!strings.Contains(requestBody(), "exactly one rule is selected per request") ||
+		!strings.Contains(requestBody(), "scrollIntoView") {
+		t.Fatal("planner did not receive the canonical Mock schema and target-scroll syntax")
+	}
 	for _, message := range request.Messages {
 		if message.Role != "user" {
 			continue
@@ -227,6 +233,7 @@ func TestPlannerMockReferenceAndRuleRejections(t *testing.T) {
 		{"empty-rule-list", generatedMockFlow, map[string]any{"search-empty": []any{}}, "MODEL_OUTPUT_INVALID"},
 		{"unknown-rule-field", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass", "unknown": true}}}, "MODEL_OUTPUT_INVALID"},
 		{"duplicate-rule-id", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass"}, map[string]any{"id": "r", "action": "pass"}}}, "MOCK_SCOPE_INVALID"},
+		{"unreachable-rule", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "search-response", "action": "mock", "method": "GET", "path": "/search", "status": 200, "body": "{}"}, map[string]any{"id": "never-selected", "action": "pass", "method": "GET", "path": "/search"}}}, "NETWORK_RULE_UNREACHABLE"},
 		{"mock-without-status", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "mock"}}}, "MOCK_SCOPE_INVALID"},
 		{"duplicate-yaml-key", generatedMockFlow + "network: {scope: search-empty}\n", proposedScopes(), "CASE_PLAN_FLOW_INVALID"},
 		{"multiple-yaml-documents", generatedMockFlow + "---\ncase: second\n", proposedScopes(), "CASE_PLAN_FLOW_INVALID"},

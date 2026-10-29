@@ -21,12 +21,13 @@ func TestWorkerProcessGroupClosesChildrenAfterParentExitAndCancellation(t *testi
 	for _, mode := range []string{"normal", "cancel", "kill"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAuthorProcessFixture(t)
-			child := `const fs=require('node:fs');process.on('SIGTERM',()=>{if(process.argv[2]!=='kill')process.exit(0)});fs.writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1000);`
+			child := `const fs=require('node:fs');process.on('SIGTERM',()=>{if(process.argv[2]!=='kill')process.exit(0)});fs.writeFileSync(process.argv[1]+'.tmp',String(process.pid));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);`
 			script := fmt.Sprintf(`import fs from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';
 const [kind,id,root]=process.argv.slice(2);const childFile=path.join(root,'child-'+id);
 spawn(process.execPath,['-e',%q,childFile,id],{stdio:'inherit'});
 process.on('SIGTERM',()=>{console.log(JSON.stringify({ok:true,id}));process.exit(0)});
-const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;fs.writeFileSync(path.join(root,'started-'+id),String(process.pid));if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);console.log(JSON.stringify({ok:true,id}));process.exit(0)}},5);`, child)
+let published=false;const startedFile=path.join(root,'started-'+id);
+const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;if(!published){fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);published=true}if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);console.log(JSON.stringify({ok:true,id}));process.exit(0)}},5);`, child)
 			runtimeTestFile(t, f.root, "worker.mjs", script)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -175,11 +176,11 @@ func TestWorkerProcessGroupUnconfirmedOutputRetainsActualAdmission(t *testing.T)
 	// This deliberately detached, test-owned child is outside the parent group
 	// and retains stdout. It proves conservative unresolved accounting, not a
 	// sandbox guarantee for arbitrary setsid descendants.
-	child := `const fs=require('node:fs');fs.writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1000);`
+	child := `const fs=require('node:fs');fs.writeFileSync(process.argv[1]+'.tmp',String(process.pid));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);`
 	script := fmt.Sprintf(`import fs from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';
 const [kind,id,root]=process.argv.slice(2);const childFile=%q;
 const child=spawn(process.execPath,['-e',%q,childFile],{stdio:'inherit',detached:true});child.unref();
-const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(timer);fs.writeFileSync(path.join(root,'started-'+id),String(process.pid));console.log(JSON.stringify({ok:true,id}));process.exit(0)},5);`, childFile, child)
+const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(timer);const startedFile=path.join(root,'started-'+id);fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);console.log(JSON.stringify({ok:true,id}));process.exit(0)},5);`, childFile, child)
 	runtimeTestFile(t, f.root, "worker.mjs", script)
 	t.Cleanup(func() {
 		data, err := os.ReadFile(childFile)

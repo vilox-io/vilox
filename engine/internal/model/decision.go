@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
+
+	"dev.vilox/engine/internal/executiontrace"
 )
 
 // Decision questions select from an authored finite domain. They never carry
@@ -50,18 +53,21 @@ type Answer struct {
 	Probabilities []Probability `json:"probabilities,omitempty"`
 }
 type DecisionResult struct {
-	ObservationID string   `json:"observationId,omitempty"`
-	Provider      string   `json:"provider"`
-	Model         string   `json:"model"`
-	Answers       []Answer `json:"answers"`
-	DurationMs    int64    `json:"durationMs"`
+	ObservationID            string   `json:"observationId,omitempty"`
+	Provider                 string   `json:"provider"`
+	Protocol                 string   `json:"protocol"`
+	RequestedReasoningEffort string   `json:"requestedReasoningEffort,omitempty"`
+	Model                    string   `json:"model"`
+	Answers                  []Answer `json:"answers"`
+	DurationMs               int64    `json:"durationMs"`
 }
 
 func (g *Gateway) Decide(ctx context.Context, workspace, owner string, c Config, session *Session, input DecisionRequest) (DecisionResult, error) {
+	defer executiontrace.Stage(ctx, "model.decision")()
 	if c.WorkspaceID != workspace {
 		return DecisionResult{}, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
 	}
-	if c.Protocol != "openai-decisions" && c.Protocol != "typesafe-systemone" {
+	if !supports(c.Protocol, DecideCapability) {
 		return DecisionResult{}, errors.New("MODEL_DECISION_PROTOCOL_REQUIRED")
 	}
 	body, err := decisionBody(c, input)
@@ -71,17 +77,35 @@ func (g *Gateway) Decide(ctx context.Context, workspace, owner string, c Config,
 	if session == nil {
 		return DecisionResult{}, errors.New("MODEL_SESSION_REQUIRED")
 	}
+	if trace := executiontrace.TraceID(ctx); trace != "" {
+		// The diagnostic uses the same state and questions as the wire compiler.
+		// Image references retain the exact evidence without logging pixel blobs
+		// or provider credentials. Normal runs do not serialize this payload.
+		refs := make([]string, len(input.Images))
+		for index, image := range input.Images {
+			refs[index] = image.Reference
+		}
+		payload, _ := json.Marshal(map[string]any{"state": input.State, "questions": input.Questions, "imageReferences": refs})
+		slog.InfoContext(ctx, "model_decision_request", "traceId", trace, "workspaceId", workspace, "ownerId", owner,
+			"observationId", input.ObservationID, "provider", c.Protocol, "model", c.Model, "payload", string(payload))
+	}
 	started := session.beginCall()
 	defer func() { session.recordDuration(time.Since(started)) }()
 	data, err := g.postJSON(ctx, c, body, 16<<20)
 	if err != nil {
 		return DecisionResult{}, err
 	}
-	result, err := decodeDecision(c, input, data)
+	var result DecisionResult
+	if c.Protocol == "openai-responses" {
+		result, err = decodeResponsesDecision(c, input, data)
+	} else {
+		result, err = decodeDecision(c, input, data)
+	}
 	if err != nil {
 		return DecisionResult{}, err
 	}
-	result.DurationMs = time.Since(started).Milliseconds()
+	result.Protocol, result.DurationMs = c.Protocol, time.Since(started).Milliseconds()
+	result.RequestedReasoningEffort = c.ReasoningEffort
 	if err := g.Store.Append(ctx, workspace, "model.decision", owner, result); err != nil {
 		return DecisionResult{}, err
 	}
@@ -130,6 +154,9 @@ func decisionBody(c Config, request DecisionRequest) (map[string]any, error) {
 	state, err := json.Marshal(request.State)
 	if err != nil || len(state) > 256<<10 {
 		return nil, errors.New("MODEL_DECISION_STATE_TOO_LARGE")
+	}
+	if c.Protocol == "openai-responses" {
+		return responsesDecisionBody(c, request)
 	}
 	if c.Protocol == "openai-decisions" {
 		parts := []any{map[string]any{"type": "input_text", "text": string(state)}}
@@ -311,7 +338,9 @@ func decodeDecision(c Config, request DecisionRequest, data []byte) (DecisionRes
 				sum += p
 				answer.Probabilities = append(answer.Probabilities, Probability{key, p})
 			}
-			if math.Abs(sum-1) > 0.0001 {
+			// TypeSafe reports rounded probabilities whose sum is approximate.
+			// Preserve its statistics and selected choice without renormalizing.
+			if c.Protocol == "openai-decisions" && math.Abs(sum-1) > 0.0001 {
 				return DecisionResult{}, invalid
 			}
 		}

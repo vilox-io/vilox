@@ -95,7 +95,7 @@ func (a *liveCDPAdapter) Open(_ context.Context, _ contracts.Device, app string,
 	return browser, err
 }
 
-func TestDOMInputFreshnessStartsWhenInspectionIsPublished(t *testing.T) {
+func TestDOMInputRevalidatesLiveStateAcrossSlowDebuggerReads(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, `<button data-testid="action" onclick="this.textContent='Done'">Action</button>`)
@@ -109,25 +109,40 @@ func TestDOMInputFreshnessStartsWhenInspectionIsPublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The real DOM snapshot precedes the final owner read and publication.
-	// Hold that read past the old renderer lifetime, without aging the Engine's
-	// not-yet-published inspection or changing the actual target.
+	// Real debugger latency crosses the former five-second cutoff both while
+	// publishing the inspection and while checking its owner before input.
+	// Actual node/document/state checks must decide whether input is valid.
 	verifications := 0
 	adapter.verify = func() {
 		verifications++
 		if verifications == 2 {
-			<-time.After(captureInputLifetime + 50*time.Millisecond)
+			<-time.After(5100 * time.Millisecond)
 		}
 	}
 	selector := testID("action")
 	inspection := currentInspection(t, m, s, d, anchor, binding, selector)
-	adapter.verify = nil
+	adapter.verify = func() { <-time.After(5100 * time.Millisecond) }
 	if receipt := liveAction(t, m, db, s, &d, &anchor, inspection, selector, "web.click", nil); receipt.Outcome != "native_settled_ok" {
-		t.Fatal("a fresh published inspection was rejected by a second renderer clock", receipt)
+		t.Fatal("unchanged live target was rejected because debugger reads took time", receipt)
 	}
+	adapter.verify = nil
 	if result := currentInspection(t, m, s, d, anchor, binding, selector); result.Elements[0].Text != "Done" {
 		t.Fatal("DOM action did not execute", result)
 	}
+	inspection = currentInspection(t, m, s, d, anchor, binding, selector)
+	entry, err := m.entry(s, d, binding.ContextID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter.verify = func() {
+		if _, err := entry.page.Call(context.Background(), "Runtime.evaluate", map[string]any{"expression": `document.querySelector('[data-testid="action"]').disabled=true`, "returnByValue": true}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if receipt := liveAction(t, m, db, s, &d, &anchor, inspection, selector, "web.click", nil); receipt.Outcome != "rejected_before_effect" {
+		t.Fatal("state changed during owner verification but target received input", receipt)
+	}
+	adapter.verify = nil
 }
 
 func currentInspection(t *testing.T, m *Manager, s Scope, d contracts.Device, obs NativeAnchor, binding Binding, selector Selector) Inspection {

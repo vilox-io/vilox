@@ -50,6 +50,8 @@ Flow 支持 `check` 的 UI 与 network 两种 matcher。网络 matcher 使用 `n
 
 Flow 的 `type: {id: username, value: "alice"}` 默认替换输入框内容；`replace: false` 明确表示追加，`replace: true` 明确表示替换。录制和探索会保留原操作的追加/替换参数，冻结和导出不会改变它们。`Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换；两者共享当前树的唯一定位、可操作性检查和一次原生输入派发。
 
+目标可能在屏幕外时，Flow 使用 `scrollIntoView: {selector: {id: submit}}`，可显式指定 `direction: up/down/left/right`。它调用与 `Locator.scrollIntoViewIfNeeded()` 相同的 Engine 定位滚动操作：已可见时不滑动，需要滚动时保留原生输入与回执；失败或中断不会继续点击。`scroll` 仍表示对指定容器滑动一次，二者不互相回退。
+
 输入、附件、报告和模型上下文保留原始内容。Flow 使用 `value`、`text` 或声明的 `valueFrom` 参数提供输入，不使用凭据引用。
 
 作者模块以当前用户身份执行，是本地可信代码，不是文件或网络沙箱。直接绕过 SDK 的文件、网络或工具操作不属于宿主设备控制保证。

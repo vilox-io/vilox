@@ -51,16 +51,17 @@ func (a *Authority) ObserveWebContext(ctx context.Context, workspace, hold, atte
 	return anchor, release, nil
 }
 
-func (a *Authority) webAnchorCurrent(anchor webview.NativeAnchor, h contracts.Hold, d contracts.Device, inputs store.InputState, maxAge time.Duration) error {
-	age := time.Since(a.start) - time.Duration(anchor.StudioMonotonicEnd)
-	if anchor.AnchorID == "" || anchor.WorkspaceID != h.WorkspaceID || anchor.HoldID != h.HoldID || anchor.OwnerID != h.OwnerID || anchor.DeviceID != d.DeviceID || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.StudioInstanceID != a.studioInstance || anchor.StudioMonotonicEnd < 0 || age < 0 || maxAge > 0 && age > maxAge || anchor.Origin != observationOrigin(d, h.HoldID) || anchor.EvidenceRef == "" || anchor.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) || inputs.Pending || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.Epoch != d.Epoch || h.State != "active" {
+func (a *Authority) webAnchorCurrent(anchor webview.NativeAnchor, h contracts.Hold, d contracts.Device, inputs store.InputState) error {
+	if anchor.AnchorID == "" || anchor.WorkspaceID != h.WorkspaceID || anchor.HoldID != h.HoldID || anchor.OwnerID != h.OwnerID || anchor.DeviceID != d.DeviceID || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.StudioInstanceID != a.studioInstance || anchor.StudioMonotonicEnd < 0 || anchor.Origin != observationOrigin(d, h.HoldID) || anchor.EvidenceRef == "" || anchor.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) || inputs.Pending || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.Epoch != d.Epoch || h.State != "active" {
 		return errors.New("WEB_NATIVE_ANCHOR_STALE")
 	}
 	return nil
 }
 
-// Read-only debugger latency does not renew input freshness. A later mutation
-// needs the exact anchor from its latest inspection and the normal short age.
+// A native anchor binds DOM work to a control/input generation, not a timed
+// native target lease. The WebView manager verifies the current App owner and
+// the renderer revalidates the captured document, node and state before input.
+// Debugger latency alone neither changes these facts nor renews the anchor.
 func (a *Authority) ValidateWebAnchorRead(ctx context.Context, workspace, hold string, anchor webview.NativeAnchor) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -87,5 +88,5 @@ func (a *Authority) ValidateWebAnchorRead(ctx context.Context, workspace, hold s
 	if err != nil {
 		return err
 	}
-	return a.webAnchorCurrent(anchor, h, d, inputs, 0)
+	return a.webAnchorCurrent(anchor, h, d, inputs)
 }

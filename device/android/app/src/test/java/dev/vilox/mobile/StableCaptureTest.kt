@@ -150,6 +150,16 @@ class StableCaptureTest {
         assertEquals(reader.images, reader.releasedImages.size)
     }
 
+    @Test fun exhaustedReadsKeepTheLastInvalidationCause() {
+        var time = 0L
+        val change = StableCapture.Changed("window generation changed")
+        val failure = assertThrows(StableCapture.Unavailable::class.java) {
+            CaptureRead({ time }, { time += it }).read<Int>(12) { throw change }
+        }
+        assertSame(change, failure.cause)
+        assertEquals(12L, time)
+    }
+
     @Test fun missingNodeUsesOnlyTheRemainingBudget() {
         val reader = Reader()
         reader.stateAt = { throw StableCapture.Changed() }

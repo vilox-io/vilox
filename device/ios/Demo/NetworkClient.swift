@@ -47,6 +47,9 @@ final class DemoNetworkClient {
         guard path.hasPrefix("/"), !path.hasPrefix("//"), var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { throw DemoNetworkError.configuration }
         components.path = path
         components.queryItems = query.isEmpty ? nil : query
+        // URLComponents leaves '+' literal, while HTTP query parsers decode it
+        // as a space. Preserve a literal plus in fixture input on the wire.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw DemoNetworkError.configuration }
         var request = URLRequest(url: url)
         request.httpMethod = method

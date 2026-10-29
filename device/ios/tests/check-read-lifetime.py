@@ -20,10 +20,7 @@ WAIT = 15  # Harness deadlock guard, never a production read/action timeout.
 
 class Server:
     def __init__(self, binary):
-        with socket.socket() as reserved:
-            reserved.bind(('127.0.0.1', 0))
-            self.port = reserved.getsockname()[1]
-        self.process = subprocess.Popen([str(binary), str(self.port), str(ROOT / 'contracts/generated/native-schema.json')],
+        self.process = subprocess.Popen([str(binary), '0', str(ROOT / 'contracts/generated/native-schema.json')],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.events = queue.Queue()
         self.pending = []
@@ -32,7 +29,7 @@ class Server:
         self.diagnostics = []
         threading.Thread(target=self.read_output, daemon=True).start()
         threading.Thread(target=self.read_diagnostics, daemon=True).start()
-        self.wait('ready')
+        self.port = self.wait('ready')['port']
         self.session_id = self.call('hello', {'deviceId': 'device'})['session']['sessionId']
 
     def read_output(self):
@@ -166,6 +163,13 @@ def checks(server):
             assert result.get('captureSeq') == '1' if method != 'app-context' else result['appContext'] == 'dev.vilox.demo'
             server.drain_main()
             assert server.counts()['reads'] == before + 1
+            total += 1
+
+        # A received response is the handoff to the next operation: it must
+        # never expose a still-owned SDK slot, even without a main-queue barrier.
+        for _ in range(100):
+            assert server.call(method)['sessionId'] == server.session_id
+            assert server.call('session/status')['state'] == 'idle'
             total += 1
 
         # FIN is legal HTTP half-close unless connection lifetime was declared.
@@ -306,9 +310,18 @@ def build_server(directory):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='vilox-native-read-lifetime-') as directory:
-        server = Server(build_server(Path(directory)))
+        binary = build_server(Path(directory))
+        server = Server(binary)
         try:
             total = checks(server)
+            # An occupied explicit port must surface the listener's real bind
+            # failure, rather than pretending that startup was completed.
+            conflict = subprocess.run([str(binary), str(server.port), str(ROOT / 'contracts/generated/native-schema.json')],
+                                      capture_output=True, text=True, timeout=WAIT)
+            failure = json.loads(conflict.stdout)
+            assert conflict.returncode == 1 and failure['event'] == 'startup-failed', (conflict.returncode, failure)
+            assert '48' in failure['message'], failure  # Darwin EADDRINUSE.
+            total += 1
         finally:
             server.close()
         print(f'Native v2 read/session lifetime: {total} real TCP checks passed; no XCTest/device execution')

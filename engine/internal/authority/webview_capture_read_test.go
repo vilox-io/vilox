@@ -41,8 +41,8 @@ func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {
 			params["contextId"], params["captureId"] = "context", "capture"
 			params["selector"] = map[string]any{"steps": []any{map[string]any{"kind": "testId", "value": "name"}}}
 		}
-		if _, err := a.Input(ctx, "w", hold.HoldID, "", "expired-"+operation, operation, params, observation.AnchorID); err == nil || operation == "web.click" && err.Error() != "WEB_NATIVE_ANCHOR_STALE" {
-			t.Fatal("read-only binding admitted old native/DOM input", operation, err)
+		if _, err := a.Input(ctx, "w", hold.HoldID, "", "unbound-"+operation, operation, params, observation.AnchorID); err == nil || operation == "web.click" && err.Error() != "WEBVIEW_UNAVAILABLE" {
+			t.Fatal("App context alone admitted native/DOM input", operation, err)
 		}
 	}
 	inputs, err := a.Inputs(ctx, hold.OwnerID)

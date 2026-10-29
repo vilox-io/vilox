@@ -5,11 +5,65 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// SQLite's driver exposes its numeric result through Code. Exercise that error
+// boundary independently of the scheduling race that determines whether the
+// driver returns SQLITE_INTERRUPT or the original context error.
+type databaseResultError int
+
+func (e databaseResultError) Error() string { return fmt.Sprintf("SQLite result %d", e) }
+func (e databaseResultError) Code() int     { return int(e) }
+
+func TestInterruptedWriteRetainsCancellationWithoutQuarantining(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(map[bool]string{false: "canceled", true: "deadline"}[deadline], func(t *testing.T) {
+			s, err := Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			if deadline {
+				cancel()
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			}
+			cancel()
+			interrupted := fmt.Errorf("write interrupted: %w", databaseResultError(sqlite3.SQLITE_INTERRUPT))
+			if got := s.writeResult(ctx, interrupted); !errors.Is(got, ctx.Err()) || s.DispatchError() != nil {
+				t.Fatal("cancellation was misclassified as storage failure", got)
+			}
+			select {
+			case <-s.DurabilityDone():
+				t.Fatal("canceled SQLite write stopped unrelated producers")
+			default:
+			}
+			if err := s.Put(context.Background(), "test", "after-interrupt", "w", map[string]any{"ok": true}); err != nil {
+				t.Fatal("unrelated write failed after cancellation", err)
+			}
+		})
+	}
+}
+
+func TestInterruptWithLiveContextStillQuarantines(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	interrupted := databaseResultError(sqlite3.SQLITE_INTERRUPT)
+	if got := s.writeResult(context.Background(), interrupted); got != interrupted || s.DispatchError() == nil {
+		t.Fatal("independent interruption with a live context was hidden", got)
+	}
+}
 
 func TestDurabilityDoneClosesOnceForConcurrentQuarantine(t *testing.T) {
 	s, err := Open(t.TempDir())

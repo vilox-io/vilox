@@ -38,6 +38,7 @@ function form(config = configured().connections[0]) {
   const value = new FormData();
   for (const [name, item] of Object.entries({ connectionId: config.connectionId, protocol: config.protocol, endpoint: config.endpoint,
     model: config.model, apiKey: config.apiKey })) value.set(name, String(item));
+  if (config.reasoningEffort !== undefined) value.set("reasoningEffort", config.reasoningEffort);
   if (config.provider === "local") value.set("localOnly", "on");
   return value;
 }
@@ -69,23 +70,53 @@ test("empty settings are explicit and a read failure cannot create editable defa
   await failed.controller.load(); assert.match(failed.view().error, /storage unavailable/);
   await assert.rejects(failed.controller.save(update()), /先成功读取/); assert.equal(failed.requests.length, 1);
 });
+test("reasoning effort is editable per connection and default omits the request setting", async () => {
+  for (const protocol of ["openai-responses", "chat-completions", "anthropic-messages"]) {
+    const settings = configured("one", { protocol, reasoningEffort: "high" });
+    const ui = harness(async () => settings); await ui.controller.load();
+    assert.equal(ui.view().result.connections[0].reasoningEffort, "high");
+    assert.equal(update(settings).connections[0].reasoningEffort, "high");
+    const input = form(settings.connections[0]); input.set("reasoningEffort", "");
+    assert.equal("reasoningEffort" in modelConnectionUpdate(input, settings, "primary").connections[0], false);
+    const html = renderToStaticMarkup(createElement(ModelConnectionFields, { connection: settings.connections[0] }));
+    assert.match(html, /name="reasoningEffort"/); assert.match(html, /value="high" selected=""/);
+    assert.match(html, /服务端默认（不发送参数）/);
+    if (protocol === "anthropic-messages") assert.doesNotMatch(html, /value="none"|value="minimal"/);
+    else assert.match(html, /value="none"/);
+  }
+});
+test("reasoning options cannot leak into decision or OCR protocols", () => {
+  for (const protocol of ["openai-decisions", "typesafe-systemone", "rapidocr-api"]) {
+    const settings = configured("one", { protocol });
+    const html = renderToStaticMarkup(createElement(ModelConnectionFields, { connection: settings.connections[0] }));
+    assert.doesNotMatch(html, /name="reasoningEffort"/);
+    const input = form(settings.connections[0]); input.set("reasoningEffort", "high");
+    assert.throws(() => modelConnectionUpdate(input, settings, "primary"), /不支持/);
+  }
+  for (const effort of ["none", "minimal", "invented"]) {
+    const input = form(); input.set("reasoningEffort", effort);
+    assert.throws(() => modelConnectionUpdate(input, configured(), "primary"), /不支持/);
+  }
+});
 test("shared connection can serve generation and vision, and unsupported decision binding is rejected", () => {
   const value = new FormData(); value.set("generate", "primary"); value.set("vision", "primary");
   assert.deepEqual(modelBindingUpdate(value, configured()).bindings, { generate: "primary", vision: "primary" });
   value.set("decide", "primary"); assert.throws(() => modelBindingUpdate(value, configured()), /不支持/);
 });
 
-test("Responses connection can be read, edited and assigned to generation, vision and text extraction", async () => {
+test("Responses connection can be read, edited and explicitly assigned to all four purposes", async () => {
   const settings = configured("one", { protocol: "openai-responses", provider: "openai", endpoint: "https://example.invalid/v1/responses" });
   const ui = harness(async () => settings);
   await ui.controller.load();
   assert.deepEqual(ui.view().result, settings);
   assert.equal(update(settings).connections[0].protocol, "openai-responses");
   const bindings = new FormData();
-  for (const name of ["generate", "vision", "readText"]) bindings.set(name, "primary");
-  assert.deepEqual(modelBindingUpdate(bindings, settings).bindings, { generate: "primary", vision: "primary", readText: "primary" });
-  bindings.set("decide", "primary");
-  assert.throws(() => modelBindingUpdate(bindings, settings), /不支持/);
+  for (const name of ["generate", "decide", "vision", "readText"]) bindings.set(name, "primary");
+  const allPurposes = modelBindingUpdate(bindings, settings).bindings;
+  assert.deepEqual(allPurposes, { generate: "primary", decide: "primary", vision: "primary", readText: "primary" });
+  const bound = { ...settings, bindings: allPurposes };
+  const reloaded = harness(async () => bound); await reloaded.controller.load();
+  assert.deepEqual(reloaded.view().result, bound);
   const html = renderToStaticMarkup(createElement(ModelConnectionFields, { connection: settings.connections[0] }));
   assert.match(html, /value="openai-responses" selected=""/);
 });

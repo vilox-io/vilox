@@ -5493,6 +5493,19 @@
         },
         "experimentalImages": {
           "type": "boolean"
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "description": "Optional request reasoning effort. Omit to use the provider default. Supported values depend on the selected model. Anthropic uses adaptive thinking."
         }
       },
       "required": [
@@ -5502,6 +5515,56 @@
         "endpoint",
         "model",
         "apiKey"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "enum": [
+                  "openai-decisions",
+                  "typesafe-systemone",
+                  "rapidocr-api"
+                ]
+              }
+            },
+            "required": [
+              "protocol"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "reasoningEffort"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "anthropic-messages"
+              }
+            },
+            "required": [
+              "protocol"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reasoningEffort": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            }
+          }
+        }
       ],
       "additionalProperties": false
     },

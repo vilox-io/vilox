@@ -9,8 +9,9 @@ import (
 )
 
 type goalWireQuestion struct {
-	Name    string         `json:"name"`
-	Choices []model.Choice `json:"choices"`
+	Name         string         `json:"name"`
+	Instructions string         `json:"instructions"`
+	Choices      []model.Choice `json:"choices"`
 }
 type goalWireRequest struct {
 	Input     json.RawMessage    `json:"input"`

@@ -16,8 +16,9 @@ import (
 // Protocol doubles exercise real Manager/Authority read admission. They do not
 // establish any native device or renderer capability.
 type captureReadBrowser struct {
-	hook      func(context.Context) error
-	mutations int
+	hook       func(context.Context) error
+	mutations  int
+	allowInput bool
 }
 
 func (b *captureReadBrowser) Verify(ctx context.Context) (webview.Owner, error) {
@@ -43,6 +44,9 @@ func (b *captureReadBrowser) Call(ctx context.Context, method string, params map
 	}
 	if mutation {
 		b.mutations++
+		if b.allowInput {
+			return json.RawMessage(`{"result":{"value":{"phase":"completed"}}}`), nil
+		}
 		return nil, errors.New("unexpected mutation in read-only test")
 	}
 	if method == "Runtime.releaseObject" {
@@ -86,7 +90,7 @@ func webReadParams(operation string, binding contracts.WebBinding) map[string]an
 	return map[string]any{}
 }
 
-func TestWebReadCanOutliveNativeInputFreshnessWithoutRefreshingCapture(t *testing.T) {
+func TestWebReadLatencyPreservesSourceAndAllowsStateValidatedDOMInput(t *testing.T) {
 	for _, operation := range []string{"web.targets", "web.bind", "web.inspect"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
@@ -167,6 +171,22 @@ func TestWebReadCanOutliveNativeInputFreshnessWithoutRefreshingCapture(t *testin
 			inputs, err := o.Authority.Inputs(ctx, attempt.RunID)
 			if err != nil || len(inputs) != 0 || browser.mutations != 0 {
 				t.Fatal("debugger read sent input", inputs, browser.mutations, err)
+			}
+			if operation == "web.inspect" {
+				inspection := value.(contracts.WebInspection)
+				browser.allowInput = true
+				params := map[string]any{"app": workspace.Apps["android"], "contextId": inspection.Binding.ContextID, "captureId": inspection.CaptureID, "selector": webReadParams(operation, binding)["selector"]}
+				input, err := o.Authority.Input(ctx, workspace.WorkspaceID, attempt.HoldID, attempt.AttemptID, "slow-read-input", "web.click", params, observation.AnchorID)
+				if err != nil || input.Settlement != "settled_ok" || browser.mutations != 1 {
+					t.Fatal("unchanged context was rejected because its read took time", input, browser.mutations, err)
+				}
+				queried, err := o.Authority.Input(ctx, workspace.WorkspaceID, attempt.HoldID, attempt.AttemptID, "slow-read-input", "web.click", params, observation.AnchorID)
+				if err != nil || queried.InputID != input.InputID || browser.mutations != 1 {
+					t.Fatal("input query repeated the DOM mutation", queried, browser.mutations, err)
+				}
+				if _, err := o.Authority.Input(ctx, workspace.WorkspaceID, attempt.HoldID, attempt.AttemptID, "changed-generation-input", "web.click", params, observation.AnchorID); err == nil || browser.mutations != 1 {
+					t.Fatal("prior input generation authorized a new mutation", browser.mutations, err)
+				}
 			}
 		})
 	}

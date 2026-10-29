@@ -1,0 +1,206 @@
+case: "全 Mock 登录拒绝与五阶段搜索状态机"
+platforms: [android, ios, harmony]
+runtimeKinds: [simulator]
+inputs:
+  username: string
+  password: string
+  loginError: string
+  throttleError: string
+  searchError: string
+  unicodeQuery: string
+  unicodeResults: string
+  longQuery: string
+  longResult: string
+network: {scope: super-state}
+recovery: {max: 0, baseline: beforeEach}
+requires:
+  initial_title: ui
+  initial_status: ui
+  initial_greeting: ui
+  initial_badge: ui
+  login_first_request: network
+  login_first_error: ui
+  login_first_greeting: ui
+  login_first_badge: ui
+  login_second_request: network
+  login_second_error: ui
+  login_second_greeting: ui
+  login_second_badge: ui
+  login_success_request: network
+  home_request: network
+  profile_request: network
+  login_success_ready: ui
+  login_success_greeting: ui
+  login_success_badge: ui
+  unicode_request: network
+  unicode_ready: ui
+  unicode_count: ui
+  unicode_results: ui
+  unicode_no_empty: ui
+  empty_request: network
+  empty_ready: ui
+  empty_count: ui
+  empty_message: ui
+  empty_visible: ui
+  empty_no_unicode: ui
+  cycle_first_request: network
+  cycle_first_error: ui
+  cycle_first_no_empty: ui
+  cycle_second_request: network
+  cycle_second_ready: ui
+  cycle_second_count: ui
+  cycle_second_results: ui
+  cycle_second_no_empty: ui
+  cycle_third_request: network
+  cycle_third_error: ui
+  cycle_third_no_empty: ui
+  cycle_fourth_request: network
+  cycle_fourth_ready: ui
+  cycle_fourth_count: ui
+  cycle_fourth_message: ui
+  cycle_fourth_visible: ui
+  cycle_fourth_no_previous: ui
+  cycle_fifth_request: network
+  cycle_fifth_ready: ui
+  cycle_fifth_count: ui
+  cycle_fifth_results: ui
+  cycle_fifth_no_empty: ui
+  long_request: network
+  long_ready: ui
+  long_count: ui
+  long_results: ui
+  long_no_empty: ui
+  tail_request: network
+  tail_ready: ui
+  tail_count: ui
+  tail_results: ui
+  tail_no_empty: ui
+  tail_no_long: ui
+steps:
+  - scrollIntoView: {selector: {id: vilox-open-business}}
+  - tap: {id: vilox-open-business}
+  - check: {id: initial_title, ui: {selector: {id: business-title}, text: {equals: "Business network"}}}
+  - check: {id: initial_status, ui: {selector: {id: business-status}, text: {equals: "Business: idle"}}}
+  - check: {id: initial_greeting, ui: {selector: {id: greeting}, text: {equals: "未登录"}}}
+  - check: {id: initial_badge, ui: {selector: {id: badge}, text: {equals: "—"}}}
+  - scrollIntoView: {selector: {id: username}}
+  - type: {id: username, valueFrom: username, replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: password}}
+  - type: {id: password, value: "wrong-password", replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: login}}
+  - tap: {id: login}
+  - check: {id: login_first_request, network: {rule: login-rejected, within: "10s"}}
+  - check: {id: login_first_error, ui: {selector: {id: business-status}, text: {equalsFrom: loginError}}}
+  - check: {id: login_first_greeting, ui: {selector: {id: greeting}, text: {equals: "未登录"}}}
+  - check: {id: login_first_badge, ui: {selector: {id: badge}, text: {equals: "—"}}}
+  - scrollIntoView: {selector: {id: login}}
+  - tap: {id: login}
+  - check: {id: login_second_request, network: {rule: login-rejected, within: "10s"}}
+  - check: {id: login_second_error, ui: {selector: {id: business-status}, text: {equalsFrom: throttleError}}}
+  - check: {id: login_second_greeting, ui: {selector: {id: greeting}, text: {equals: "未登录"}}}
+  - check: {id: login_second_badge, ui: {selector: {id: badge}, text: {equals: "—"}}}
+  - scrollIntoView: {selector: {id: password}}
+  - type: {id: password, valueFrom: password, replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: login}}
+  - tap: {id: login}
+  - check: {id: login_success_request, network: {rule: login-success, within: "10s"}}
+  - check: {id: home_request, network: {rule: home, within: "10s"}}
+  - check: {id: profile_request, network: {rule: profile, within: "10s"}}
+  - check: {id: login_success_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: login_success_greeting, ui: {selector: {id: greeting}, text: {equals: "你好，状态机验证"}}}
+  - check: {id: login_success_badge, ui: {selector: {id: badge}, text: {equals: "状态机会员"}}}
+  - scrollIntoView: {selector: {id: search-input}}
+  - type: {id: search-input, valueFrom: unicodeQuery, replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: unicode_request, network: {rule: search-unicode, within: "10s"}}
+  - check: {id: unicode_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: unicode_count, ui: {selector: {id: search-count}, text: {equals: "Results: 3"}}}
+  - check: {id: unicode_results, ui: {selector: {id: search-results}, text: {equalsFrom: unicodeResults}}}
+  - check: {id: unicode_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-input}}
+  - type: {id: search-input, value: "super-empty", replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: empty_request, network: {rule: search-empty, within: "10s"}}
+  - check: {id: empty_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: empty_count, ui: {selector: {id: search-count}, text: {equals: "Results: 0"}}}
+  - check: {id: empty_message, ui: {selector: {id: empty-state}, text: {equals: "没有找到结果"}}}
+  - scrollIntoView: {selector: {id: empty-state}}
+  - check: {id: empty_visible, ui: {selector: {id: empty-state}, visible: true}}
+  - check: {id: empty_no_unicode, ui: {selector: {text: "第一条 · Ω🙂 &?=+%/# '\"\n<b>这是文本而不是HTML</b>\n反斜杠 \\ 和引号 \" 保留"}, visible: false}}
+  - scrollIntoView: {selector: {id: search-input}}
+  - type: {id: search-input, value: "super-cycle", replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: cycle_first_request, network: {rule: search-cycle, within: "10s"}}
+  - check: {id: cycle_first_error, ui: {selector: {id: business-status}, text: {equalsFrom: searchError}}}
+  - check: {id: cycle_first_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: cycle_second_request, network: {rule: search-cycle, within: "10s"}}
+  - check: {id: cycle_second_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: cycle_second_count, ui: {selector: {id: search-count}, text: {equals: "Results: 2"}}}
+  - check: {id: cycle_second_results, ui: {selector: {id: search-results}, text: {equals: "第一次恢复A\n第一次恢复B"}}}
+  - check: {id: cycle_second_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: cycle_third_request, network: {rule: search-cycle, within: "10s"}}
+  - check: {id: cycle_third_error, ui: {selector: {id: business-status}, text: {equalsFrom: searchError}}}
+  - check: {id: cycle_third_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: cycle_fourth_request, network: {rule: search-cycle, within: "10s"}}
+  - check: {id: cycle_fourth_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: cycle_fourth_count, ui: {selector: {id: search-count}, text: {equals: "Results: 0"}}}
+  - check: {id: cycle_fourth_message, ui: {selector: {id: empty-state}, text: {equals: "没有找到结果"}}}
+  - scrollIntoView: {selector: {id: empty-state}}
+  - check: {id: cycle_fourth_visible, ui: {selector: {id: empty-state}, visible: true}}
+  - check: {id: cycle_fourth_no_previous, ui: {selector: {text: "第一次恢复A\n第一次恢复B"}, visible: false}}
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: cycle_fifth_request, network: {rule: search-cycle, within: "10s"}}
+  - check: {id: cycle_fifth_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: cycle_fifth_count, ui: {selector: {id: search-count}, text: {equals: "Results: 1"}}}
+  - check: {id: cycle_fifth_results, ui: {selector: {id: search-results}, text: {equals: "最终恢复结果"}}}
+  - check: {id: cycle_fifth_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-input}}
+  - type: {id: search-input, valueFrom: longQuery, replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: long_request, network: {rule: search-long, within: "10s"}}
+  - check: {id: long_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: long_count, ui: {selector: {id: search-count}, text: {equals: "Results: 1"}}}
+  - check: {id: long_results, ui: {selector: {id: search-results}, text: {equalsFrom: longResult}}}
+  - check: {id: long_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - scrollIntoView: {selector: {id: search-input}}
+  - type: {id: search-input, value: "super-tail", replace: true}
+  - key: Enter
+  - scrollIntoView: {selector: {id: search-submit}}
+  - tap: {id: search-submit}
+  - check: {id: tail_request, network: {rule: search-tail, within: "10s"}}
+  - check: {id: tail_ready, ui: {selector: {id: business-status}, text: {equals: "Business: ready"}}}
+  - check: {id: tail_count, ui: {selector: {id: search-count}, text: {equals: "Results: 1"}}}
+  - check: {id: tail_results, ui: {selector: {id: search-results}, text: {equals: "最终检查 · 没有遗留旧内容"}}}
+  - check: {id: tail_no_empty, ui: {selector: {id: empty-state}, visible: false}}
+  - check:
+      id: tail_no_long
+      ui:
+        selector:
+          text: "长结果-\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字0123456789Ω🙂汉字\
+            -尾部必须完整-END-4829"
+        visible: false

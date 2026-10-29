@@ -4,6 +4,7 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
+| GPT 完整动作选择、实际界面反馈与无进展循环的根因及采用边界 | [模型动作与进展](updates/2026-10-28-model-action-progress.md) |
 | Xcode 27／Device Hub 键盘对照、Harmony 安装期限冲突与真实回归边界 | [原模拟器复核](updates/2026-10-28-simulator-keyboard-and-install-lifetime.md) |
 | Engine 启动后遗留 Worker 的原进程组核验与正式收尾 | [启动恢复复核](updates/2026-10-28-worker-startup-recovery.md) |
 | iOS 遮挡复核、单目标投影／全树预取否定结果与原生采集阶段成本 | [本次同模拟器实验](updates/2026-10-28-ios-actionability-followup.md) · [固定来源及选读范围](updates/2026-10-28-ios-actionability-followup.sources.json) |

@@ -77,15 +77,17 @@ func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
 	if err != nil {
 		return Inventory{}, err
 	}
-	// A member can change after its own read while a later member is queried.
-	// The aggregate needs this final owner pass; per-member bookends alone do
-	// not cover the whole collection. No target is published on a mismatch.
-	after, err := b.Verify(ctx)
-	if err != nil {
-		return Inventory{}, err
-	}
-	if after != owner {
-		return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+	// One member's inventory already checks its owner before and after the
+	// remote read. Multiple members need a final pass because an earlier
+	// process can change while a later member is queried.
+	if len(b.members) > 1 {
+		after, err := b.Verify(ctx)
+		if err != nil {
+			return Inventory{}, err
+		}
+		if after != owner {
+			return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+		}
 	}
 	return Inventory{Owner: owner, Targets: out}, nil
 }

@@ -90,7 +90,7 @@ func TestResponsesDoesNotAcceptPartialRefusedToolOrInvalidStructuredResults(t *t
 	}
 }
 
-func TestResponsesConfigurationCanShareGenerationVisionAndTextButNotDecisions(t *testing.T) {
+func TestResponsesConfigurationRequiresExplicitDecisionBinding(t *testing.T) {
 	g, workspace := setupModel(t)
 	connection := storedConfiguration(workspace, "responses")
 	connection.Protocol, connection.Endpoint = "openai-responses", "https://example.invalid/v1/responses"
@@ -99,8 +99,11 @@ func TestResponsesConfigurationCanShareGenerationVisionAndTextButNotDecisions(t 
 	if err != nil || !reflect.DeepEqual(settings.Bindings, bindings) {
 		t.Fatal(settings, err)
 	}
+	if _, _, err := g.Start(context.Background(), workspace, DecideCapability); err == nil {
+		t.Fatal("unassigned Responses connection became a decision source")
+	}
 	bindings["decide"] = "responses"
-	if _, err := g.Configure(context.Background(), workspace, connectionParams(1, []Config{connection}, bindings)); err == nil {
-		t.Fatal("Responses generation was treated as Decisions")
+	if _, err := g.Configure(context.Background(), workspace, connectionParams(1, []Config{connection}, bindings)); err != nil {
+		t.Fatal("explicit Responses decision binding was rejected", err)
 	}
 }

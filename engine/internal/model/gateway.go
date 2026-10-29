@@ -21,6 +21,7 @@ type Config struct {
 	Provider           string `json:"provider"`
 	Protocol           string `json:"protocol"`
 	ExperimentalImages bool   `json:"experimentalImages,omitempty"`
+	ReasoningEffort    string `json:"reasoningEffort,omitempty"`
 	Endpoint           string `json:"endpoint"`
 	Model              string `json:"model"`
 	APIKey             string `json:"apiKey"`
@@ -113,6 +114,11 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 	} else {
 		schemaHint += `{"status":"pass|fail|unverified","publicExplanation":"","evidenceRefs":[]}. Judge only the fixed obligation and provided evidence, not any actor self-report.`
 	}
+	outputSchema := contracts.DefinitionSchema(definition)
+	if outputSchema == nil {
+		return nil, errors.New("MODEL_OUTPUT_DEFINITION_UNSUPPORTED")
+	}
+	schemaHint += "\nAuthoritative output JSON Schema (including all referenced definitions). Use its exact field names, enums and value shapes; examples above do not replace this contract:\n" + string(outputSchema)
 	out, e := g.call(ctx, owner, c, s, schemaHint, prompt, images)
 	if e != nil {
 		return nil, e
@@ -183,6 +189,9 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 	body := map[string]any{"model": c.Model}
 	if c.Protocol == "openai-responses" {
 		body = openAIResponsesBody(c.Model, system, prompt, images)
+		if c.ReasoningEffort != "" {
+			body["reasoning"] = map[string]any{"effort": c.ReasoningEffort}
+		}
 	} else if c.Protocol == "anthropic-messages" {
 		maxTokens, err := g.anthropicMaxTokens(ctx, c)
 		if err != nil {
@@ -195,6 +204,10 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 			parts = append(parts, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": image}})
 		}
 		body["messages"] = []any{map[string]any{"role": "user", "content": parts}}
+		if c.ReasoningEffort != "" {
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			body["output_config"] = map[string]any{"effort": c.ReasoningEffort}
+		}
 	} else {
 		parts := []any{map[string]any{"type": "text", "text": prompt}}
 		for _, image := range images {
@@ -202,6 +215,9 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 		}
 		body["messages"] = []any{map[string]any{"role": "system", "content": system}, map[string]any{"role": "user", "content": parts}}
 		body["response_format"] = map[string]any{"type": "json_object"}
+		if c.ReasoningEffort != "" {
+			body["reasoning_effort"] = c.ReasoningEffort
+		}
 	}
 	started := s.beginCall()
 	data, e := g.postJSON(ctx, c, body, 1<<20)
@@ -228,6 +244,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 	}
 	if err := g.Store.Append(ctx, c.WorkspaceID, "model.call", owner, map[string]any{
 		"connectionId": c.ConnectionID, "provider": c.Provider, "model": result.Model, "durationMs": duration.Milliseconds(),
+		"requestedReasoningEffort": c.ReasoningEffort,
 	}); err != nil {
 		return nil, err
 	}

@@ -1,0 +1,155 @@
+{
+  "super-session": [
+    {
+      "action": "pass",
+      "id": "login-valid-pass",
+      "method": "POST",
+      "path": "/login",
+      "requestBody": {
+        "fields": {
+          "/password": "fixture-only"
+        }
+      }
+    },
+    {
+      "action": "pass",
+      "id": "login-invalid-pass",
+      "method": "POST",
+      "path": "/login",
+      "requestBody": {
+        "fields": {
+          "/password": "wrong-password"
+        }
+      }
+    },
+    {
+      "action": "pass",
+      "id": "home-pass",
+      "method": "GET",
+      "path": "/home"
+    },
+    {
+      "action": "jsonPatch",
+      "direction": "response",
+      "id": "profile-response-patch",
+      "jsonPatches": [
+        {
+          "op": "replace",
+          "path": "/tier",
+          "value": "premium"
+        },
+        {
+          "op": "replace",
+          "path": "/label",
+          "value": "联调会员 · 仅改响应"
+        }
+      ],
+      "method": "GET",
+      "onError": "failClosed",
+      "path": "/profile"
+    },
+    {
+      "action": "pass",
+      "id": "search-vilox-pass",
+      "method": "GET",
+      "path": "/search",
+      "query": {
+        "q": "Vilox"
+      }
+    },
+    {
+      "action": "pass",
+      "id": "search-advanced-pass",
+      "method": "GET",
+      "path": "/search",
+      "query": {
+        "q": "advanced"
+      }
+    },
+    {
+      "action": "pass",
+      "id": "search-other-pass",
+      "method": "GET",
+      "path": "/search",
+      "query": {
+        "q": "Other"
+      }
+    },
+    {
+      "action": "mock",
+      "id": "search-a-recover",
+      "method": "GET",
+      "path": "/search",
+      "query": {
+        "q": "account-a-recover"
+      },
+      "state": {
+        "exhaustion": "failClosed",
+        "sequence": [
+          {
+            "count": 1,
+            "response": {
+              "body": "{\"error\":\"temporary_unavailable\"}",
+              "headers": {
+                "Content-Type": [
+                  "application/json"
+                ]
+              },
+              "status": 503
+            }
+          },
+          {
+            "count": 1,
+            "response": {
+              "body": "{\"query\":\"account-a-recover\",\"items\":[{\"id\":\"a-recovery\",\"title\":\"A恢复结果\"}],\"total\":1}",
+              "headers": {
+                "Content-Type": [
+                  "application/json"
+                ]
+              },
+              "status": 200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "action": "mock",
+      "id": "search-b-recover",
+      "method": "GET",
+      "path": "/search",
+      "query": {
+        "q": "account-b-recover"
+      },
+      "state": {
+        "exhaustion": "failClosed",
+        "sequence": [
+          {
+            "count": 1,
+            "response": {
+              "body": "{\"error\":\"temporary_unavailable\"}",
+              "headers": {
+                "Content-Type": [
+                  "application/json"
+                ]
+              },
+              "status": 503
+            }
+          },
+          {
+            "count": 1,
+            "response": {
+              "body": "{\"query\":\"account-b-recover\",\"items\":[{\"id\":\"b-recovery\",\"title\":\"B恢复结果\"}],\"total\":1}",
+              "headers": {
+                "Content-Type": [
+                  "application/json"
+                ]
+              },
+              "status": 200
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

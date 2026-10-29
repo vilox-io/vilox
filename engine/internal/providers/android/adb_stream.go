@@ -103,6 +103,9 @@ func openADBStream(ctx context.Context, network, server, transport, service stri
 	}
 	if err != nil {
 		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, err
 	}
 	return conn, nil

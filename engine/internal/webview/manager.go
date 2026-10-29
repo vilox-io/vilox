@@ -34,6 +34,7 @@ type evidencePin struct {
 }
 type pageOwner struct {
 	page     Page
+	targetID string
 	attempt  string
 	closed   bool
 	closeErr error
@@ -43,14 +44,7 @@ type captured struct {
 	selector       Selector
 	objectID       string
 	inputStateHash string
-	at             time.Time
 }
-
-// Input freshness starts when the complete inspection is published. The
-// renderer revalidates the actual document, root, node and state atomically
-// with the action; it must not apply another clock starting before the remote
-// owner reads and evidence publication needed to produce this inspection.
-const captureInputLifetime = 5 * time.Second
 
 type boundContext struct {
 	scope                      Scope
@@ -290,7 +284,14 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			if contracts.Validate("WebTarget", target) != nil {
 				return Binding{}, errors.New("WEBVIEW_TARGET_CONTRACT_INVALID")
 			}
-			if target.App == s.App && target.URL == request.URL && (request.TargetID == "" || target.TargetID == request.TargetID) {
+			// A supplied page identity selects the target. Its expected URL is
+			// checked against the live Document below, not discovery metadata:
+			// WebKit's listing can retain the pre-fragment-navigation URL.
+			matchesTarget := target.URL == request.URL
+			if request.TargetID != "" {
+				matchesTarget = target.TargetID == request.TargetID
+			}
+			if target.App == s.App && matchesTarget {
 				matches = append(matches, target)
 			}
 		}
@@ -298,12 +299,22 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			return Binding{}, errors.New("WEBVIEW_TARGET_MISSING_OR_AMBIGUOUS")
 		}
 		targetID = matches[0].TargetID
-		page, err = browser.browser.Attach(ctx, targetID)
-		if err != nil {
-			return Binding{}, err
+		// A document binding is shorter lived than its page connection. Reuse
+		// the owned debugger when navigation only replaces the document/root.
+		for key, owned := range browser.pages {
+			if owned.targetID == targetID && owned.attempt == s.AttemptID && !owned.closed {
+				page, pageKey = owned.page, key
+				break
+			}
 		}
-		pageKey = store.ID("web-page")
-		browser.pages[pageKey] = &pageOwner{page: page, attempt: s.AttemptID}
+		if page == nil {
+			page, err = browser.browser.Attach(ctx, targetID)
+			if err != nil {
+				return Binding{}, err
+			}
+			pageKey = store.ID("web-page")
+			browser.pages[pageKey] = &pageOwner{page: page, targetID: targetID, attempt: s.AttemptID}
+		}
 		raw, err := page.Call(ctx, "Runtime.evaluate", map[string]any{"expression": "document", "returnByValue": false, "objectGroup": "vilox"}, false)
 		if err != nil {
 			return Binding{}, err
@@ -449,7 +460,7 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 		delete(entry.captures, old)
 		_, _ = entry.page.Call(ctx, "Runtime.releaseObject", map[string]any{"objectId": value.objectID}, false)
 	}
-	entry.captures[inspection.CaptureID] = captured{inspection: inspection, selector: request.Selector, objectID: object, inputStateHash: anchor.InputStateHash, at: time.Now()}
+	entry.captures[inspection.CaptureID] = captured{inspection: inspection, selector: request.Selector, objectID: object, inputStateHash: anchor.InputStateHash}
 	return inspection, nil
 }
 
@@ -502,7 +513,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	capture, ok := entry.captures[action.CaptureID]
-	if !ok || time.Since(capture.at) > captureInputLifetime || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inspection.Binding.NativeAnchorID != anchor.AnchorID || capture.inputStateHash != anchor.InputStateHash {
+	if !ok || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inspection.Binding.NativeAnchorID != anchor.AnchorID || capture.inputStateHash != anchor.InputStateHash {
 		return reject("web capture stale or selector changed")
 	}
 	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
@@ -527,11 +538,10 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		config["text"] = *action.Text
 	}
 
-	// Owner verification and current-scope validation may await remote work.
-	// Those reads cannot extend an older DOM capture's input authorization.
-	if time.Since(capture.at) > captureInputLifetime {
-		return reject("web capture expired before DOM input")
-	}
+	// Correctness depends on the live owner, input generation and renderer
+	// state, not the duration of debugger reads. This single renderer call
+	// compares the retained document/root/node and its full captured state
+	// before applying the action. An equal-looking replacement is rejected.
 	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, actionFunction, []any{objectArg(entry.rootObject), objectArg(capture.objectID), valueArg(config)}, true), true)
 	if err != nil {
 		if !WasSent(err) {

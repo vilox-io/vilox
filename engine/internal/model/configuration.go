@@ -69,7 +69,9 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 
 func supports(protocol, capability string) bool {
 	switch protocol {
-	case "openai-responses", "chat-completions", "anthropic-messages":
+	case "openai-responses":
+		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability || capability == DecideCapability
+	case "chat-completions", "anthropic-messages":
 		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability
 	case "rapidocr-api":
 		return capability == ReadTextCapability

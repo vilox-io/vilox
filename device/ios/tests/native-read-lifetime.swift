@@ -137,16 +137,8 @@ struct NativeReadLifetimeChecks {
         let server = try NativeServer(config: ["deviceId": "device", "preparationId": "test-preparation",
             "allowedApps": ["dev.vilox.demo"], "listenHost": "127.0.0.1", "port": port],
             schema: URL(fileURLWithPath: CommandLine.arguments[2]))
-        server.start()
-        let probe = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
-        probe.stateUpdateHandler = { state in
-            switch state {
-            case .ready: Harness.emit("ready"); probe.cancel()
-            case .failed: Harness.emit("probe-failed"); exit(1)
-            default: break
-            }
-        }
-        probe.start(queue: DispatchQueue(label: "read-lifetime-probe"))
+        do { Harness.emit("ready", ["port": try server.start()]) }
+        catch { Harness.emit("startup-failed", ["message": String(describing: error)]); exit(1) }
         DispatchQueue.global().async {
             while let line = readLine() {
                 do { Harness.command(try jsonObject(Data(line.utf8))) }

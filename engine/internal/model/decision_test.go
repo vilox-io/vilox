@@ -83,6 +83,31 @@ func TestDecisionRefusalDoesNotInventAnAnswerOrDiscardOtherAnswers(t *testing.T)
 	}
 }
 
+func TestTypeSafePreservesRoundedProbabilityDistribution(t *testing.T) {
+	request := decisionFixture()
+	request.Questions = request.Questions[:1]
+	// A live Jev navigation response reproduced a 0.99 total. Its published
+	// contract and SDK require approximate, not exact, normalization.
+	result, err := decodeDecision(Config{Protocol: "typesafe-systemone"}, request, []byte(`{"model":"jev-1.14.0","answers":{"target":{"type":"choice","choice":"button","confidence":0.94,"probabilities":{"button":0.97,"none":0.02}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := result.Answers[0]
+	if answer.Choice != "button" || *answer.Confidence != 0.94 || len(answer.Probabilities) != 2 || answer.Probabilities[0].Probability != 0.97 || answer.Probabilities[1].Probability != 0.02 {
+		t.Fatal("rounded provider statistics were changed", answer)
+	}
+	for _, raw := range []string{
+		`{"type":"choice","choice":"foreign","confidence":0.94,"probabilities":{"button":0.97,"none":0.02}}`,
+		`{"type":"choice","choice":"button","probabilities":{"button":0.97,"none":0.02}}`,
+		`{"type":"choice","choice":"button","confidence":0.94,"probabilities":{"button":0.97}}`,
+		`{"type":"choice","choice":"button","confidence":0.94,"probabilities":{"button":1.2,"none":0.02}}`,
+	} {
+		if _, err := decodeDecision(Config{Protocol: "typesafe-systemone"}, request, []byte(`{"model":"jev-1.14.0","answers":{"target":`+raw+`}}`)); err == nil {
+			t.Fatal("invalid provider statistics accepted", raw)
+		}
+	}
+}
+
 func TestDecisionRejectsMalformedDomainsAndMissingStatisticsWithoutRetry(t *testing.T) {
 	request := decisionFixture()
 	request.Questions = request.Questions[:1]
@@ -126,6 +151,7 @@ func TestDecisionCapabilitiesAndExperimentalImagesAreExplicit(t *testing.T) {
 	}
 	gateway, workspace := setupModel(t)
 	config = boundaryConfig(workspace, "http://127.0.0.1:1")
+	config.Protocol = "chat-completions"
 	if _, err := gateway.Decide(context.Background(), workspace, "attempt", config, &Session{Started: time.Now()}, decisionFixture()); err == nil || err.Error() != "MODEL_DECISION_PROTOCOL_REQUIRED" {
 		t.Fatal("generation silently substituted for decision", err)
 	}
