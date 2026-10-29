@@ -1,6 +1,10 @@
 # 上游项目跟踪总表
 
-本轮登记更新至 `2026-10-28` UTC。登记 **143 条公开仓库引用、141 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。精确更新时间和字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+本轮登记更新至 `2026-10-29` UTC。登记 **143 条公开仓库引用、141 个合并已知别名后的项目**，另列 5 项内部工具／业务资产。精确更新时间和字段事实以 [JSON 登记](UPSTREAM-TRACKING.json) 为准；[返回固定入口](README.md)。
+
+新增[iOS 文本最终值证明](updates/2026-10-29-ios-text-value-postconditions.md) · [固定来源与原始失败](updates/2026-10-29-ios-text-value-postconditions.sources.json)：重新核对 WDA 当前 HEAD 的输入职责；修正本机执行器把焦点稳定与完整值混用的问题。491 项生产函数检查通过，新代码尚未换包做设备验收，原失败保留。
+
+新增[鸿蒙真机输入成本](updates/2026-10-29-harmony-physical-input-costs.md) · [固定来源与限制](updates/2026-10-29-harmony-physical-input-costs.sources.json)：重新核对一个官方仓库的远端 HEAD、三份输入相关实现，并拆解同一真机的 49 段完整输入 SDK 序列。优化候选尚未实施，没有运行上游基准，项目总数不变。
 
 新增[iOS 执行与实际采集成本复核](updates/2026-10-28-ios-actionability-followup.md) · [固定提交和选读范围](updates/2026-10-28-ios-actionability-followup.sources.json)：六个远端 HEAD、五个项目八份实现选读；单目标属性投影96对比较未获稳定收益，全树命中点预取32对比较四组均变慢，两项候选均未并入产品。另有四类原生采集共12次测量，未操作用户保留的真机、未启动共享引擎，项目总数不变。
 
@@ -120,7 +124,7 @@
 | [openatx/uiautomator2](https://github.com/openatx/uiautomator2) | 调研补充 | [`3adba4a59382`](https://github.com/openatx/uiautomator2/commit/3adba4a59382bf64cf0eee515f9d9102b5acff99) | 三端连接选读；实施／验收待逐项核对 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施 |
 | [openharmony/accessibility](https://github.com/openharmony/accessibility) | 调研补充 | [`3ffbe3513f07`](https://github.com/openharmony/accessibility/commit/3ffbe3513f07cb1df2bd98d74089582dff5eb33a) | 来源记录；实施／验收待逐项核对 |
 | [openharmony/developtools_hdc](https://github.com/openharmony/developtools_hdc) | 调研补充 | [`8efffcf2fa2f`](https://github.com/openharmony/developtools_hdc/commit/8efffcf2fa2f5d4f997f2de8eb287432959417c8) | 三端连接选读；实施／验收待逐项核对 |
-| [openharmony/testfwk_arkxtest](https://github.com/openharmony/testfwk_arkxtest) | 调研补充 | [`f59296c77aac`](https://github.com/openharmony/testfwk_arkxtest/commit/f59296c77aac5037a9335c317af58de3a0c22ecb) | 三端连接选读；实施／验收待逐项核对 ；[性能专项选读](updates/2026-10-25-device-execution-performance.md)，建议未实施 ；[等待/通用性复核](updates/2026-10-25-device-waiting-review.md)，行为整改待实施  ；[当前输入流程复核](updates/2026-10-27-execution-reliability-and-webview.md#鸿蒙文本输入重复读取的候选优化)，候选同机对照中 |
+| [openharmony/testfwk_arkxtest](https://github.com/openharmony/testfwk_arkxtest) | 调研补充 | [`eaaf779a5fed`](https://github.com/openharmony/testfwk_arkxtest/commit/eaaf779a5feda613f5439c951878f02590d7e666) | [最新真机 SDK 成本和三份输入实现复核](updates/2026-10-29-harmony-physical-input-costs.md)，候选未实施；既有连接、等待及生命周期研究见历史记录，未运行上游基准 |
 | [openharmony/window_window_manager](https://github.com/openharmony/window_window_manager) | 调研补充 | [`8b0d8fe1b973`](https://github.com/openharmony/window_window_manager/commit/8b0d8fe1b973d865904c942c286b3d2a3b9b08e7) | 来源记录；实施／验收待逐项核对 |
 | [OpenMinis/iCTRL](https://github.com/OpenMinis/iCTRL) | 精确链接／名称 | [`c1e4268859ba`](https://github.com/OpenMinis/iCTRL/commit/c1e4268859ba858d1579f7b846a56cb40641b7f6) | [本次 iOS 执行选读](updates/2026-10-28-ios-actionability-followup.md)：范围、否定候选与采集实测见记录；未运行上游基准。历史轮次见 JSON 登记。 |
 | [RedwindA/ictrl](https://github.com/RedwindA/ictrl) | 调研补充 | [`9fd0a7cc2081`](https://github.com/RedwindA/ictrl/commit/9fd0a7cc20819a1612f7d62ffbec5989d23f018e) | [fork 身份核实](EXECUTION-MECHANISMS-20261022.md)；未深读实现 |

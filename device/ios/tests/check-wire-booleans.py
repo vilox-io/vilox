@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Check actual native boolean producers through Foundation JSON, without XCTest."""
 from pathlib import Path
+import argparse
 import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-SOURCE = (HERE.parent / 'Runner/NativeEvents.m').read_text()
+parser = argparse.ArgumentParser()
+parser.add_argument('--source', type=Path, default=HERE.parent / 'Runner/NativeEvents.m')
+SOURCE = parser.parse_args().source.read_text()
 
 
 def section(start, end):

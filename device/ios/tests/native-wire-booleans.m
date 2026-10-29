@@ -227,8 +227,13 @@ static void checkTextState(XCUIApplication *app) {
         after.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, nil); error = nil;
         state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
-        require(state == nil && error != nil, @"focus acquired or lost inside the read cannot publish stale focus");
+        require(state != nil && error == nil, @"focus changes do not invalidate a stable editor value");
+        requireBoolean(state, @"focused", !focus.boolValue);
         requireReads(element, 2, 0);
+        NSDictionary *beforeFacts = ViloxSnapshotFacts(before, nil, NO, nil, nil);
+        NSDictionary *afterFacts = ViloxSnapshotFacts(after, nil, NO, nil, nil);
+        require(ViloxCanonicalValue(beforeFacts, beforeFacts, afterFacts, afterFacts) == nil,
+                @"semantic value reads do not weaken a combined capture used as an input anchor");
     }
     for (NSNumber *focus in @[@NO, @YES]) {
         SnapshotFixture *before = textSnapshot(@"val", YES, focus.boolValue);
@@ -246,14 +251,16 @@ static void checkTextState(XCUIApplication *app) {
         after.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, @[full, fullAfter]); error = nil;
         state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
-        require(state == nil && error != nil, @"a truncated target cannot acquire or lose focus during the read");
+        require(state != nil && error == nil, @"complete values remain readable across a focus change");
+        requireBoolean(state, @"focused", !focus.boolValue);
         requireReads(element, 2, 2);
 
         after.hasKeyboardFocus = focus.boolValue;
         full.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
         element = textElement(before, after, @[full, fullAfter]); error = nil;
         state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
-        require(state == nil && error != nil, @"stable standard and complete focus must not contradict each other");
+        require(state != nil && error == nil, @"focus projection differences do not replace complete raw-value proof");
+        requireBoolean(state, @"focused", !focus.boolValue);
         requireReads(element, 2, 2);
     }
     for (NSString *change in @[@"focus", @"selected", @"enabled", @"identity", @"value", @"truncated", @"failure"]) {
@@ -270,7 +277,9 @@ static void checkTextState(XCUIApplication *app) {
         XCUIElement *element = textElement(before, after, @[full, [change isEqualToString:@"failure"] ? NSNull.null : fullAfter]);
         NSError *error = nil;
         NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
-        require(state == nil && error != nil, @"changed or unavailable complete facts cannot settle a text read");
+        BOOL valueChanged = [@[@"identity", @"value", @"truncated", @"failure"] containsObject:change];
+        require(valueChanged ? state == nil && error != nil : state != nil && error == nil,
+                @"a text read rejects unavailable or changed content and identity, independently of editor interaction state");
         requireReads(element, 2, 2);
     }
     for (NSString *change in @[@"selected", @"enabled", @"identity", @"value", @"geometry"]) {
@@ -284,7 +293,9 @@ static void checkTextState(XCUIApplication *app) {
         XCUIElement *element = textElement(before, after, nil);
         NSError *error = nil;
         NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:nil error:&error];
-        require(state == nil && error != nil, @"complete final-side changes retain identity, selected, enabled and value guards");
+        BOOL valueChanged = [@[@"identity", @"value"] containsObject:change];
+        require(valueChanged ? state == nil && error != nil : state != nil && error == nil,
+                @"only identity or content changes invalidate a complete semantic read");
         requireReads(element, 2, 0);
     }
     for (NSString *value in @[@"", @"Enter text"]) {
@@ -354,9 +365,66 @@ static void checkTextState(XCUIApplication *app) {
         if ([change isEqualToString:@"enabled"]) after.enabled = NO;
         if ([change isEqualToString:@"selected"]) after.selected = YES;
         XCUIElement *element = textElement(before, after, nil);
-        require([NativeWireEvents textStateForElement:element application:app expectedValue:@"latest" error:nil] == nil,
-                @"an expected final value never bypasses editor identity or state checks");
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app expectedValue:@"latest" error:nil];
+        require([change isEqualToString:@"identity"] ? state == nil : [state[@"value"] isEqualToString:@"latest"],
+                @"an edit may change interaction state, but cannot move its value proof to another editor");
     }
+    NSString *longValue = [[@"0123456789" stringByPaddingToLength:640 withString:@"0123456789" startingAtIndex:0]
+                          stringByAppendingString:@"-vilox-long-tail-7c91"];
+    SnapshotFixture *longBefore = textSnapshot([longValue substringToIndex:40], YES, YES);
+    SnapshotFixture *longAfter = textSnapshot(longValue, NO, NO);
+    SnapshotFixture *longFull = textSnapshot(longValue, NO, NO);
+    XCUIElement *longEditor = textElement(longBefore, longAfter, @[longFull]);
+    NSDictionary *longState = [NativeWireEvents textStateForElement:longEditor application:app expectedValue:longValue error:nil];
+    require([longState[@"value"] isEqualToString:longValue], @"a 661-character complete postcondition survives loss of focus during truncated readback");
+    requireBoolean(longState, @"focused", NO);
+    requireReads(longEditor, 2, 1);
+    for (NSString *wrong in @[[longValue stringByReplacingCharactersInRange:NSMakeRange(longValue.length - 1, 1) withString:@"X"],
+                             [longValue substringToIndex:longValue.length - 1]]) {
+        SnapshotFixture *wrongAfter = textSnapshot(wrong, NO, NO);
+        longEditor = textElement(longBefore, wrongAfter, @[longFull]);
+        require([NativeWireEvents textStateForElement:longEditor application:app expectedValue:longValue error:nil] == nil,
+                @"focus loss never excuses a wrong final character, equal-length corruption or a missing tail");
+    }
+    SnapshotFixture *replacement = textSnapshot(longValue, NO, NO);
+    [(AXFixture *)replacement.accessibilityElement setElementID:10];
+    XCUIElement *replacedEditor = textElement(longBefore, replacement, @[longFull]);
+    require([NativeWireEvents textStateForElement:replacedEditor application:app expectedValue:longValue error:nil] == nil,
+            @"an identical value on a replacement native AX element cannot confirm the original edit");
+    SnapshotFixture *movingBefore = textSnapshot([longValue substringToIndex:40], YES, YES);
+    SnapshotFixture *movingAfter = textSnapshot([longValue substringToIndex:40], YES, NO);
+    SnapshotFixture *movingFull = textSnapshot(longValue, NO, NO);
+    SnapshotFixture *movingFullAfter = textSnapshot(longValue, NO, NO);
+    movingFull.frame = CGRectMake(11, 20, 100, 30);
+    movingAfter.frame = CGRectMake(12, 20, 100, 30);
+    movingFullAfter.frame = CGRectMake(13, 20, 100, 30);
+    XCUIElement *movingEditor = textElement(movingBefore, movingAfter, @[movingFull, movingFullAfter]);
+    NSDictionary *movingState = [NativeWireEvents textStateForElement:movingEditor application:app expectedValue:longValue error:nil];
+    require([movingState[@"value"] isEqualToString:longValue],
+            @"a truncated editor may move during completion without authorizing a tap at its old position");
+    SnapshotFixture *secureEmpty = textSnapshot(@"", NO, NO);
+    secureEmpty.elementType = XCUIElementTypeSecureTextField;
+    XCUIElement *missingPassword = textElement(secureEmpty, secureEmpty, nil);
+    require([NativeWireEvents textStateForElement:missingPassword application:app expectedValue:@"password" error:nil] == nil,
+            @"an empty secure editor cannot confirm nonempty input");
+    SnapshotFixture *secureNil = textSnapshot(nil, NO, NO);
+    secureNil.elementType = XCUIElementTypeSecureTextField;
+    XCUIElement *emptyPassword = textElement(secureNil, secureNil, nil);
+    NSDictionary *secureCleared = [NativeWireEvents textStateForElement:emptyPassword application:app expectedValue:@"" error:nil];
+    requireBoolean(secureCleared, @"secure", YES);
+    requireBoolean(secureCleared, @"empty", YES);
+    require(secureCleared[@"value"] == nil, @"a successful nullable secure getter exposes only canonical empty state");
+    requireReads(emptyPassword, 2, 0);
+    XCUIElement *nonemptyExpected = textElement(secureNil, secureNil, nil);
+    require([NativeWireEvents textStateForElement:nonemptyExpected application:app expectedValue:@"password" error:nil] == nil,
+            @"canonical empty secure content cannot confirm a nonempty input");
+    NSMutableDictionary *missingValue = [ViloxSnapshotFacts(secureNil, nil, NO, nil, nil) mutableCopy];
+    [missingValue removeObjectForKey:@"value"];
+    require(ViloxCanonicalReadValue(missingValue, missingValue, missingValue, missingValue) == nil,
+            @"an absent secure fact is not a completed nullable getter");
+    missingValue[@"value"] = @42;
+    require(ViloxCanonicalReadValue(missingValue, missingValue, missingValue, missingValue) == nil,
+            @"a non-string secure value cannot be normalized to empty text");
     XCUIElement *cleared = textElement(textSnapshot(@"previous", NO, YES), textSnapshot(nil, NO, YES), nil);
     requireBoolean([NativeWireEvents textStateForElement:cleared application:app expectedValue:@"" error:nil], @"empty", YES);
     XCUIElement *notCleared = textElement(textSnapshot(@"previous", NO, YES), textSnapshot(@"remaining", NO, YES), nil);

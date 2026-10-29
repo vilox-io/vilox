@@ -205,11 +205,10 @@ static NSString *ViloxCanonicalReadValue(NSDictionary *before, NSDictionary *ful
         [fullAfter[@"truncated"] boolValue] || ![before[@"truncated"] isEqual:after[@"truncated"]]) return nil;
     for (NSDictionary *facts in @[before, full, fullAfter, after]) {
         id value = facts[@"value"];
-        // SnapshotFacts records a completed nullable getter as NSNull. For
-        // an ordinary editor that is its empty value; an absent fact is not.
-        // A hidden secure-field value still cannot prove an empty password.
-        if (![value isKindOfClass:NSString.class] &&
-            !(value == NSNull.null && [facts[@"type"] unsignedIntegerValue] != XCUIElementTypeSecureTextField)) return nil;
+        // SnapshotFacts records a completed nullable AX getter as NSNull,
+        // including an empty secure editor. A missing fact or failed getter
+        // is different and must not become canonical empty text.
+        if (![value isKindOfClass:NSString.class] && value != NSNull.null) return nil;
     }
     NSString *first = ViloxRawString(before[@"value"]), *last = ViloxRawString(after[@"value"]);
     NSString *value = ViloxRawString(full[@"value"]), *valueAfter = ViloxRawString(fullAfter[@"value"]);
@@ -1154,19 +1153,16 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         }
         id<XCUIElementSnapshot> beforeSnapshot = [element snapshotWithError:error];
         NSDictionary *before = beforeSnapshot ? ViloxSnapshotFacts(beforeSnapshot, nil, YES, nil, error) : nil;
-        NSDictionary *full = before ? ViloxCompleteEditableFacts(element, before, YES, error) : nil;
+        NSDictionary *full = before ? ViloxCompleteEditableFacts(element, before, NO, error) : nil;
         id<XCUIElementSnapshot> afterSnapshot = full ? [element snapshotWithError:error] : nil;
         NSDictionary *after = afterSnapshot ? ViloxSnapshotFacts(afterSnapshot, nil, YES, nil, error) : nil;
-        // A complete, untruncated value reuses its own side's frozen facts.
-        // Reusing before here would hide a focus change in the final snapshot.
-        NSDictionary *fullAfter = after ? ViloxCompleteEditableFacts(element, after, YES, error) : nil;
-        if (!ViloxSameCapturedElement(before, full) || !ViloxSameCapturedElement(fullAfter, after) ||
-            !(expectedValue ? ViloxSameEditableState(full, fullAfter) : ViloxSameCompleteEditable(full, fullAfter)) ||
-            ![before[@"focused"] isEqual:after[@"focused"]] ||
-            ![before[@"focused"] isEqual:full[@"focused"]] ||
-            ![after[@"focused"] isEqual:fullAfter[@"focused"]] ||
-            !ViloxEditableType([full[@"type"] unsignedIntegerValue]) || ![before[@"enabled"] boolValue] ||
-            ![full[@"enabled"] boolValue] || ![after[@"enabled"] boolValue] ||
+        NSDictionary *fullAfter = after ? ViloxCompleteEditableFacts(element, after, NO, error) : nil;
+        // Focus admits the next input event in NativeExecutor. A completed
+        // edit may itself blur, disable or move this editor; those changes do
+        // not invalidate its value. Bind readback to the same native editor,
+        // and keep complete raw-value confirmation separate from hit testing.
+        if (!ViloxSameEditableValueTarget(before, full) || !ViloxSameEditableValueTarget(full, fullAfter) ||
+            !ViloxSameEditableValueTarget(fullAfter, after) ||
             app.state != XCUIApplicationStateRunningForeground) {
             NSLog(@"Vilox native diagnostic: event=text_state_rejected target=%d,%d complete=%d frame=%d,%d focus=%@,%@,%@,%@ enabled=%@,%@,%@ foreground=%d",
                   ViloxSameEditableValueTarget(before, full), ViloxSameEditableValueTarget(fullAfter, after),
@@ -1183,25 +1179,27 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
                   (unsigned long)ViloxRawString(full[@"value"]).length, (unsigned long)ViloxRawString(fullAfter[@"value"]).length,
                   full[@"selected"], fullAfter[@"selected"], full[@"enabled"], fullAfter[@"enabled"],
                   full[@"truncated"], fullAfter[@"truncated"]);
-            if (error) *error = ViloxEventError(@"Captured editable target or native focus unavailable");
+            if (error) *error = ViloxEventError(@"Captured editable target changed during value read");
             return nil;
         }
         BOOL secure = [full[@"type"] unsignedIntegerValue] == XCUIElementTypeSecureTextField;
         // Event synthesis may finish while the App is still applying the last
         // characters. Postconditions use the latest complete snapshot of the
         // same editor; preflight still requires an unchanged value throughout.
-        NSString *text = expectedValue ? ViloxCanonicalValue(after, fullAfter, fullAfter, after) :
-            ViloxCanonicalValue(before, full, fullAfter, after);
+        NSString *text = expectedValue ? ViloxCanonicalReadValue(after, fullAfter, fullAfter, after) :
+            ViloxCanonicalReadValue(before, full, fullAfter, after);
         if (!text) {
             if (error) *error = ViloxEventError(secure ? @"Native secure text state unavailable" : @"Native complete text value unavailable");
             return nil;
         }
-        if (expectedValue && (secure ? expectedValue.length == 0 && text.length != 0 : ![text isEqualToString:expectedValue])) {
+        // A secure editor exposes masked content, not the supplied password.
+        // Its observable postcondition is empty/nonempty, never raw equality.
+        if (expectedValue && (secure ? (expectedValue.length == 0) != (text.length == 0) : ![text isEqualToString:expectedValue])) {
             if (error) *error = ViloxEventError(@"Native text postcondition was not confirmed");
             return nil;
         }
         BOOL empty = text.length == 0;
-        NSMutableDictionary *state = [@{@"focused": full[@"focused"], @"secure": @(secure), @"empty": @(empty)} mutableCopy];
+        NSMutableDictionary *state = [@{@"focused": fullAfter[@"focused"], @"secure": @(secure), @"empty": @(empty)} mutableCopy];
         if (!secure) state[@"value"] = text;
         return state;
     } @catch (NSException *exception) {

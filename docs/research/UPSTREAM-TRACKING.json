@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-28T08:18:24.074446+00:00",
+  "updatedAt": "2026-10-29T02:00:25.055927+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -2769,6 +2769,14 @@
           "changed": false,
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "scope": "Selected current iOS execution source paths; no upstream runtime or benchmark."
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedDate": "2026-10-29",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "exitCode": 0,
+          "method": "git ls-remote HEAD; exact pinned source read through web tool",
+          "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json"
         }
       ],
       "sourceEvidence": [
@@ -2985,6 +2993,26 @@
           "reviewStatus": "selected-lines-read-not-whole-repository",
           "record": "updates/2026-10-28-ios-actionability-followup.sources.json",
           "runtimeExecuted": false
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "startLine": 55,
+          "endLine": 133,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBTyping.m#L55-L133",
+          "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json",
+          "scope": "keyboard admission and text event synthesis",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "startLine": 149,
+          "endLine": 203,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBTyping.m#L149-L203",
+          "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json",
+          "scope": "keyboard admission and text event synthesis",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -3008,7 +3036,8 @@
       "researchUpdates": [
         "updates/2026-10-27-execution-reliability-and-webview.md",
         "updates/2026-10-27-ios-native-hit-testing.md",
-        "updates/2026-10-28-ios-actionability-followup.md"
+        "updates/2026-10-28-ios-actionability-followup.md",
+        "updates/2026-10-29-ios-text-value-postconditions.md"
       ]
     },
     {
@@ -11852,6 +11881,18 @@
           "exitCode": 0,
           "method": "git ls-remote HEAD; exact SHA fetch and selected git show",
           "record": "updates/2026-10-27-harmony-lifecycle-focus.sources.json"
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-29T01:43:00Z",
+          "head": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "previousHead": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "changed": true,
+          "exitCode": 0,
+          "method": "git ls-remote HEAD; retrieved pinned raw sources",
+          "runtimeExecuted": false,
+          "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+          "scope": "selected text input and target retrieval source only"
         }
       ],
       "sourceEvidence": [
@@ -12060,6 +12101,46 @@
             "SysUiController::WaitForUiSteady"
           ],
           "record": "updates/2026-10-27-harmony-lifecycle-focus.sources.json"
+        },
+        {
+          "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1146,
+          "endLine": 1172,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/frontend_api_handler.cpp#L1146-L1172",
+          "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "path": "uitest/core/widget_operator.cpp",
+          "startLine": 171,
+          "endLine": 205,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/widget_operator.cpp#L171-L205",
+          "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 219,
+          "endLine": 305,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_driver.cpp#L219-L305",
+          "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 648,
+          "endLine": 670,
+          "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_driver.cpp#L648-L670",
+          "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -12080,7 +12161,8 @@
       "implementationEvidence": [],
       "validationEvidence": [],
       "researchUpdates": [
-        "updates/2026-10-27-harmony-lifecycle-focus.md"
+        "updates/2026-10-27-harmony-lifecycle-focus.md",
+        "updates/2026-10-29-harmony-physical-input-costs.md"
       ]
     },
     {
@@ -15741,6 +15823,18 @@
       "topic": "Original simulator keyboard positive/negative control and Harmony installation lifetime/partial retirement repair",
       "report": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.md",
       "record": "updates/2026-10-28-simulator-keyboard-and-install-lifetime.sources.json"
+    },
+    {
+      "date": "2026-10-29",
+      "topic": "Harmony physical text input SDK stage costs and current arkxtest input/target retrieval source; optimization candidate not implemented",
+      "report": "updates/2026-10-29-harmony-physical-input-costs.md",
+      "record": "updates/2026-10-29-harmony-physical-input-costs.sources.json"
+    },
+    {
+      "date": "2026-10-29",
+      "topic": "iOS text value postcondition separated from keyboard admission; exact readback retained; source and unit checks only, no installed fix acceptance",
+      "report": "updates/2026-10-29-ios-text-value-postconditions.md",
+      "record": "updates/2026-10-29-ios-text-value-postconditions.sources.json"
     }
   ]
 }

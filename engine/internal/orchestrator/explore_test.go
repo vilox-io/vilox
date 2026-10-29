@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,8 +133,31 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	}
 	promptsMu.Lock()
 	defer promptsMu.Unlock()
-	if len(prompts) != 2 || strings.Contains(prompts[0], "Recent public results") || !strings.Contains(prompts[1], "operation=tap; result=settled_ok") {
-		t.Fatal("completed history was not carried to the next decision", prompts)
+	if len(prompts) != 2 {
+		t.Fatal("unexpected decision call count", len(prompts))
+	}
+	for index, prompt := range prompts {
+		var messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(prompt), &messages); err != nil || len(messages) != 1 || len(messages[0].Content) != 1 {
+			t.Fatal("decision input changed", err)
+		}
+		var state struct {
+			RecentPublicResults []publicActionRecord `json:"recentPublicResults"`
+		}
+		if err := json.Unmarshal([]byte(messages[0].Content[0].Text), &state); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			if len(state.RecentPublicResults) != 0 {
+				t.Fatal("history was invented before an action", state)
+			}
+		} else if len(state.RecentPublicResults) != 1 || state.RecentPublicResults[0].Operation != "tap" || state.RecentPublicResults[0].Result != "settled_ok" || len(state.RecentPublicResults[0].EvidenceRefs) == 0 {
+			t.Fatal("completed history was not carried to the next decision", state)
+		}
 	}
 }
 

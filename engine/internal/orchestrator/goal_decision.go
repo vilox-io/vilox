@@ -12,11 +12,19 @@ import (
 	uiselect "dev.vilox/engine/internal/selector"
 )
 
-func goalDecisionState(observation contracts.Observation, request contracts.GoalRequest, history publicActionHistory) (map[string]any, error) {
+// Captured facts outside the visible projection can guide exploration, but
+// never enter the finite action domain. Ancestor IDs describe source hierarchy,
+// not a selector or a claim about which scroll direction reaches the element.
+type goalUnshownElement struct {
+	Node        contracts.UINode `json:"node"`
+	AncestorIDs []string         `json:"ancestorIds"`
+}
+
+func goalDecisionState(observation contracts.Observation, history publicActionHistory) (map[string]any, error) {
 	// The runner owns completion checks. Future selectors are not current-page
 	// action targets and can contradict the next-step judgment (e.g. the return
 	// button exists only after opening the requested page).
-	state := map[string]any{"goal": history.Goal(request.Goal), "app": observation.AppContext}
+	state := map[string]any{"app": observation.AppContext, "recentPublicResults": history.Context()}
 	if !contracts.ObservationHasTree(observation.Projection) {
 		return state, nil
 	}
@@ -27,8 +35,9 @@ func goalDecisionState(observation contracts.Observation, request contracts.Goal
 	// Read-only text supplies page context that the finite action list cannot:
 	// headings, status, and other non-clickable content. It grants no targets.
 	texts, seen := []string{}, map[string]bool{}
-	var visit func([]contracts.UINode, []int64) []contracts.UINode
-	visit = func(nodes []contracts.UINode, parentBounds []int64) []contracts.UINode {
+	unshown := []goalUnshownElement{}
+	var visit func([]contracts.UINode, []int64, []string) []contracts.UINode
+	visit = func(nodes []contracts.UINode, parentBounds []int64, ancestorIDs []string) []contracts.UINode {
 		visible := []contracts.UINode{}
 		for _, node := range nodes {
 			bounds := uiselect.Intersect(parentBounds, node.Bounds)
@@ -44,19 +53,30 @@ func goalDecisionState(observation contracts.Observation, request contracts.Goal
 					}
 				}
 			}
-			children := visit(node.Children, bounds)
+			childAncestors := ancestorIDs
+			if node.ID != "" {
+				childAncestors = append(append([]string(nil), ancestorIDs...), node.ID)
+			}
+			children := visit(node.Children, bounds, childAncestors)
 			if shown {
 				// Keep actual hierarchy, clipped positions and exposed states.
 				// Capture-local handles are not model action addresses.
 				node.NodeID, node.Bounds, node.Children = "", bounds, children
 				visible = append(visible, node)
 			} else {
+				// Preserve only named/textual source facts. Anonymous structural
+				// wrappers remain represented by their descendants and ancestors.
+				if node.ID != "" || node.Text != "" || node.Label != nil && *node.Label != "" {
+					node.NodeID, node.Children = "", nil
+					unshown = append(unshown, goalUnshownElement{Node: node, AncestorIDs: append([]string(nil), ancestorIDs...)})
+				}
 				visible = append(visible, children...)
 			}
 		}
 		return visible
 	}
-	state["visibleTree"] = visit(observation.Tree, layout.Viewport)
+	state["visibleTree"] = visit(observation.Tree, layout.Viewport, nil)
+	state["unshownElements"] = unshown
 	state["viewport"], state["treeStructure"], state["treeComplete"] = observation.Viewport, observation.TreeStructure, observation.TreeComplete
 	state["visibleText"], state["keyboardVisible"] = texts, observation.KeyboardVisible
 	return state, nil
