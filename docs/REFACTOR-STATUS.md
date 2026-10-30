@@ -8,6 +8,8 @@ Android vivo X80 与 Harmony ALN-AL80 已使用同一冻结的 22 条定义并�
 
 CLI、MCP 与共享 Engine 已换装同一 1.1.1 运行包，source hash 为 `3c3d0a40…`，build `188c5628…`，安装实例 `install_318a7cad…`；Studio 共用该 Engine。真机矩阵证据保留原始运行包身份，不把后续换装倒写成旧运行时的设备证据。
 
+同源 Vilox Studio 1.1.1 candidate App/DMG 也已构建并通过 runtime、前端、签名材料与 DMG 校验，收据为 `.checks/studio-delivery-20261030-r2/build-receipt.json`；未宣称生产签名或公证。
+
 ## 已完成 Goal：语义目标准入（2026-10-29）
 
 原方案逐请求阶段归因、两个运行方案的实际对照、被否定的剪贴板候选及本轮取舍见[研究与执行链记录](research/updates/2026-10-29-semantic-action-admission.md)。Go只改普通tap／type／setChecked的读取顺序：首份完整帧后由执行器独立重验原目标，几何手势仍比较两份稳定宿主帧。没有新增App特判、固定睡眠或协议兼容分支；三端189份原生来源输入与基线一致。
