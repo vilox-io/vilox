@@ -6,7 +6,7 @@ export enum TextInputStep {
 }
 export enum TextInputCheck {
   CaptureTarget = 'capture_target', Session = 'session', Layout = 'layout', Identity = 'identity',
-  AccessibilityUnique = 'accessibility_unique', NativeBinding = 'native_binding',
+  AccessibilityUnique = 'accessibility_unique', TargetFacts = 'target_facts', NativeBinding = 'native_binding',
   TreeID = 'tree_id', TreeType = 'tree_type', Editable = 'editable', TreeEnabled = 'tree_enabled', Visible = 'visible',
   ValueType = 'value_type', BoundsWidth = 'bounds_width', BoundsHeight = 'bounds_height',
   Window = 'window', DisplaySize = 'display_size', Rotation = 'rotation', Foreground = 'foreground',
@@ -43,6 +43,9 @@ export class TextInputGuard {
     this.facts.set(check, value);
     this.api = TextInputReadAPI.None;
     if (!value) { throw new Error('text input guard rejected'); }
+  }
+  failed(check: TextInputCheck): void {
+    this.check = check; this.api = TextInputReadAPI.None;
   }
   terminalBasis(basis: TextInputFailureBasis, cause?: Object): string {
     let code: number | undefined;

@@ -19,7 +19,8 @@ interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; or
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; }
 export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
-interface TextInputState { text: string; bounds: Array<number>; }
+enum TextInputReadPurpose { Focus, Edit, Readback }
+interface TextInputState { text: string; bounds: Array<number>; focused: boolean; }
 interface OperationCompletion { status: string; code: string; }
 interface TextInputProgress { completed: boolean; lastCompletedStep: TextInputStep; }
 export class NativeExecutor {
@@ -335,7 +336,7 @@ export class NativeExecutor {
     const window = await this.textInputRead(this.driver.findWindow({ bundleName: frame.app, focused: true }), command.sessionId, guard);
     guard.expect(window !== null, TextInputCheck.Foreground);
   }
-  private async textInputState(command: NativeCommand, frame: NodeFrame, input: boolean,
+  private async textInputState(command: NativeCommand, frame: NodeFrame, purpose: TextInputReadPurpose,
     guard: TextInputGuard): Promise<TextInputState> {
     const params = command.params as Params;
     const index = frame.nodes.findIndex((node: UINode) => node.nodeId === params.selector?.nodeId);
@@ -358,21 +359,29 @@ export class NativeExecutor {
     guard.expect(indices.length === 1, TextInputCheck.Identity);
     guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
     const current = layout.nodes[indices[0]];
+    if (purpose === TextInputReadPurpose.Focus) {
+      try { this.currentTarget(layout, identity, expected, command.targetGuard); }
+      catch (error) {
+        guard.failed(TextInputCheck.TargetFacts);
+        if (error instanceof Error) { throw error; }
+        throw new Error('native target fact validation failed');
+      }
+    }
     guard.expect(current.id === expected.id, TextInputCheck.TreeID);
     guard.expect(current.class === expected.class, TextInputCheck.TreeType);
     guard.expect(current.editable === true, TextInputCheck.Editable);
     guard.expect(typeof current.text === 'string', TextInputCheck.ValueType);
-    if (input) {
+    if (purpose !== TextInputReadPurpose.Readback) {
       guard.expect(current.enabled, TextInputCheck.TreeEnabled);
       guard.expect(!!current.visible, TextInputCheck.Visible);
-      guard.expect(!!current.focused, TextInputCheck.TreeFocus);
+      if (purpose === TextInputReadPurpose.Edit) { guard.expect(!!current.focused, TextInputCheck.TreeFocus); }
       guard.expect(current.bounds[2] > current.bounds[0], TextInputCheck.BoundsWidth);
       guard.expect(current.bounds[3] > current.bounds[1], TextInputCheck.BoundsHeight);
       await this.textInputContext(command, frame, guard);
     }
     // A completed edit may blur, disable or move its editor. Final readback
     // proves the original native target and its value; it admits no next input.
-    return { text: current.text!, bounds: current.bounds };
+    return { text: current.text!, bounds: current.bounds, focused: !!current.focused };
   }
   private textInputFailure(progress: TextInputProgress, basis: string): OperationCompletion {
     return this.completion(progress.completed ? 'failed' : 'rejected', basis);
@@ -399,6 +408,15 @@ export class NativeExecutor {
     const guard = new TextInputGuard(TextInputStep.Focus, progress.lastCompletedStep);
     let target: NativeComponentHandle;
     try {
+      // A captured focused editor may already accept input. Revalidate the
+      // original target and current context before avoiding a redundant tap.
+      // Later editing steps still take their own fresh admission reads.
+      const selector = (command.params as Params).selector;
+      const captured = frame.nodes.find((node: UINode) => node.nodeId === selector?.nodeId);
+      if (captured?.focused) {
+        const state = await this.textInputState(command, frame, TextInputReadPurpose.Focus, guard);
+        if (state.focused) { return undefined; }
+      }
       // Ordinary selector admission already checks the captured tuple and
       // uniqueness around one SDK handle lookup. Its click resolves that same
       // native window/hash; later key steps need current layout facts, not a
@@ -415,7 +433,7 @@ export class NativeExecutor {
     const guard = new TextInputGuard(step, progress.lastCompletedStep);
     let state: TextInputState;
     try {
-      state = await this.textInputState(command, frame, true, guard);
+      state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard);
       if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
     } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
     return this.textInputEffect(task, progress, step, guard, () => action(state));
@@ -424,7 +442,7 @@ export class NativeExecutor {
     progress: TextInputProgress): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(TextInputStep.SelectAll, progress.lastCompletedStep);
     let state: TextInputState;
-    try { state = await this.textInputState(command, frame, true, guard); }
+    try { state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
     // This fresh bound-target read proves there is nothing to delete. An
     // insertion still admits itself with another current empty-value read;
@@ -442,7 +460,7 @@ export class NativeExecutor {
     progress: TextInputProgress, expected: string | undefined): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(TextInputStep.VerifyFinal, progress.lastCompletedStep);
     let state: TextInputState;
-    try { state = await this.textInputState(command, frame, false, guard); }
+    try { state = await this.textInputState(command, frame, TextInputReadPurpose.Readback, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Readback, error)); }
     try { if (expected !== undefined) { guard.expect(state.text === expected, TextInputCheck.ReadbackValue); } }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Mismatch)); }
