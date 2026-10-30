@@ -110,8 +110,9 @@ therefore ends as a known failure; a phase that already reserved dispatch remain
 unknown without its original complete result. Plain BMS success text without the
 exact HDC artifact path and completion frame is not accepted.
 
-Complete, exact HDC refusal frames for version downgrade (`9568263`) and
-inconsistent signatures (`9568332`) are terminal installation failures. Their
+Complete, exact HDC refusal frames for version downgrade (`9568263`), missing
+signature files (`9568320`) and inconsistent signatures (`9568332`) are terminal
+installation failures. Their
 original bytes and source completion are retained; unrelated errors, truncated
 frames, different artifact paths and BMS wait timeouts remain unconfirmed.
 Simulator and physical package selection is explicit: this Harmony simulator

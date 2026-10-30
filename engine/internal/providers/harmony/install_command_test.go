@@ -212,3 +212,19 @@ func TestSignatureRefusalKeepsOriginalFrameAndClosesOnlyThatFailedPhase(t *testi
 		})
 	}
 }
+
+func TestNoSignatureRefusalIsTerminalWithOriginalFrame(t *testing.T) {
+	b, records := sourceFixture(t, "install")
+	addSourceDecision(b, records, "dispatch")
+	frame := "[Info]App install path:" + b.Plan.Artifact + " msg:" + installNoSignatureRefusal + " \nAppMod finish\n"
+	addSourcePhase(b, records, 0, "install", frame)
+	addSourceDone(b, records, "dispatch", 1)
+	snapshot, err := parseInstallationSnapshot(b, records)
+	if err != nil || snapshot.Outcome != "settled_error" || len(snapshot.Phases) != 1 {
+		t.Fatalf("outcome=%s phases=%d error=%v", snapshot.Outcome, len(snapshot.Phases), err)
+	}
+	failure := installFailure([]byte(frame), nil, b.Plan.AppID, b.Plan.Artifact)
+	if failure == nil || !strings.Contains(failure.Proof, ":bms:9568320:") || string(failure.Stdout) != frame {
+		t.Fatalf("no-signature refusal lost terminal evidence: %v", failure)
+	}
+}
