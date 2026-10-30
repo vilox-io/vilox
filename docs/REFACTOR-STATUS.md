@@ -1,5 +1,15 @@
 # Vilox 执行底座收尾状态
 
+## 已完成 Goal：语义目标准入（2026-10-29）
+
+原方案逐请求阶段归因、两个运行方案的实际对照、被否定的剪贴板候选及本轮取舍见[研究与执行链记录](research/updates/2026-10-29-semantic-action-admission.md)。Go只改普通tap／type／setChecked的读取顺序：首份完整帧后由执行器独立重验原目标，几何手势仍比较两份稳定宿主帧。没有新增App特判、固定睡眠或协议兼容分支；三端189份原生来源输入与基线一致。
+
+最终源码`fc9abb19…`的签名CLI／Engine／MCP运行包与唯一Studio已同源换装。原三端完整两轮132/132、420项检查通过，均attempt index=0；三个父网络和测试后端已关闭。最终包另有iOS三条动画／移动／延迟启用反例3/3、15项检查通过，Android100次冷启动首击100/100、100项检查通过；两者曾并发，资源指标不按单端归因。动态遮挡按用户决定未纳入。新的stdio MCP已读回最终完整报告并复用同一Engine，原Codex连接未冒称热刷新。
+
+A1／B1／B2／A2相同四条定义全部48/48、240项检查通过，小基准中位观察减少Android12.95%、iOS13.34%、Harmony6.26%，每种仅两轮，不宣称完整套件同等收益或性能极限。最终压力结束后同一Engine39.33秒空闲平均单核0.20%，RSS采样峰值67.42MiB、末值62.95MiB；这不是长期泄漏证明。全仓17项检查已全部通过，收据`run-qpdpyak3/results.json`，源码前后一致。
+
+分支`perf/semantic-action-admission`，本轮尚未提交、推送或合并。当前验收及下一步以`.checks/native-sdk-costs-9eaf5e0/GOAL-STAGE-CURRENT.json`为入口。主线程已逐项复核最终差异、合同和原始收据；源码／安装／运行／检查均通过。Mac锁屏使电脑操作工具无法完成最终已封存报告的画面核对，已请求人工解锁，Studio最终封存报告已在解锁后实际打开并核对，完成条件全部满足。详见[本轮交付报告](../.checks/native-sdk-costs-9eaf5e0/goal-profile/semantic/final/REPORT.md)。下面保留前轮各自源码与范围，不替代本轮验收。
+
 ## 当前：鸿蒙已聚焦输入成本（2026-10-29，本轮验收完成）
 
 最新源码 `b8c7d9f9…` 已在原三台模拟器跑完完整矩阵：各 22/22、合计 66/66 执行及 210 项检查通过，均为首次尝试；网络会话与临时后端已关闭。Android／iOS／Harmony 的用例累计墙钟分别为 171.36／438.55／342.60 秒；本轮共享 Engine 平均单核 CPU 20.72%、采样峰值 RSS 274.19 MiB，未包含模拟器、Worker 和执行器。完整套件整体提速尚未证明。CLI、Engine 与 Studio 已同源安装；Studio 显示本轮三设备通过记录，新建 MCP 会话也读回该结果并复用现有 Engine。最终全仓本地检查全部通过，源码前后一致；收据 `.checks/verification/run-7mt0jtbc/results.json`。结果和阶段统计分别见 `.checks/native-sdk-costs-9eaf5e0/suite-diag2-full-acceptance.json` 与 `suite-diag2-full-1-analysis.json`。

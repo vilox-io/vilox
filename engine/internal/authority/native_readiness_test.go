@@ -119,7 +119,7 @@ func TestNativeCaptureRequirementsFollowTheConsumer(t *testing.T) {
 				requireNativeOutcome(t, result, err, "succeeded")
 			}
 			wanted := 2
-			if operation == "wait" {
+			if operation == "wait" || operation == "action" {
 				wanted = 1
 			}
 			if len(plans) != wanted {
@@ -145,10 +145,10 @@ func TestIOSReadinessUsesOnlyTheFinalRetainedInputFrame(t *testing.T) {
 	}
 	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("ios-retained"))
 	requireNativeOutcome(t, result, err, "succeeded")
-	if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 1 {
+	if p.candidates.Load() != 0 || p.full.Load() != 1 || len(p.inputs()) != 1 {
 		t.Fatal(p.candidates.Load(), p.full.Load(), p.inputs())
 	}
-	if len(candidate.Fields) == 0 || containsString(candidate.Fields, "text") || containsString(candidate.Fields, "focused") || len(retained.Fields) != 0 {
+	if len(candidate.Fields) != 0 || len(retained.Fields) != 0 {
 		t.Fatal("probe collected unrelated values or projected the retained input capture", candidate, retained)
 	}
 	var full contracts.Observation
@@ -300,8 +300,8 @@ func TestIOSClickableSelectorsChooseCompleteReadsBeforeDispatch(t *testing.T) {
 	request.Selector = map[string]any{"kind": "and", "locators": []any{map[string]any{"id": "login"}, map[string]any{"clickable": true}}}
 	result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
 	requireNativeOutcome(t, result, err, "succeeded")
-	if p.candidates.Load() != 0 || p.full.Load() != 2 || len(p.inputs()) != 1 || len(result.ObservationRefs) != 2 {
-		t.Fatal("complete strategy repeated a third final read", result, p.candidates.Load(), p.full.Load())
+	if p.candidates.Load() != 0 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(result.ObservationRefs) != 1 {
+		t.Fatal("selector action repeated its complete frame", result, p.candidates.Load(), p.full.Load())
 	}
 }
 func TestIOSCompleteReadsNeverTreatUnavailableClickabilityAsAbsenceOrRetryAReadFailure(t *testing.T) {
@@ -338,7 +338,7 @@ func TestIOSReadinessCoversCheckedPostconditionScrollAndCollection(t *testing.T)
 		p.input = func(command contracts.NativeCommand) error { checked.Store(true); return nil }
 		result, err := a.ActionNative(context.Background(), "w", h.HoldID, "", contracts.NativeActionRequest{OperationID: "checked", Action: "setChecked", Selector: map[string]any{"id": "login"}, Checked: boolRef(true), TimeoutMs: 2000})
 		requireNativeOutcome(t, result, err, "succeeded")
-		if p.candidates.Load() != 1 || p.full.Load() != 2 || len(p.inputs()) != 1 {
+		if p.candidates.Load() != 0 || p.full.Load() != 2 || len(p.inputs()) != 1 {
 			t.Fatal(result, p.candidates.Load(), p.full.Load())
 		}
 	})
@@ -429,6 +429,7 @@ func TestIOSCompleteStrategyKeepsCancellationAndSameSequenceConflictGuards(t *te
 				}
 			}
 			request := tapRequest("full-guard")
+			request.Action, request.Scale = "pinch", 2
 			request.Selector = map[string]any{"id": "login", "clickable": true}
 			result, err := a.ActionNative(ctx, "w", h.HoldID, "", request)
 			requireNativeOutcome(t, result, err, "failed")

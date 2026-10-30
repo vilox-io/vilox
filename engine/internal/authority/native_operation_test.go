@@ -115,12 +115,12 @@ func requireNativeOutcome(t *testing.T, outcome contracts.NativeOperationOutcome
 		t.Fatalf("outcome violates canonical contract: %v %+v", err, outcome)
 	}
 }
-func TestNativeActionChecksTwoRetainedSamplesAndUsesTheFinalInputFrame(t *testing.T) {
+func TestNativeActionCarriesTheRetainedTargetAndGuardToTheExecutor(t *testing.T) {
 	a, p, h := compoundFixture(t)
 	ctx := context.Background()
 	outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", tapRequest("click"))
 	requireNativeOutcome(t, outcome, err, "succeeded")
-	if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(outcome.ObservationRefs) != 1 || len(outcome.EvidenceRefs) != 1 || len(outcome.InputRefs) != 1 {
+	if p.candidates.Load() != 0 || p.full.Load() != 1 || len(p.inputs()) != 1 || len(outcome.ObservationRefs) != 1 || len(outcome.EvidenceRefs) != 1 || len(outcome.InputRefs) != 1 {
 		t.Fatal("retained readiness repeated a native read or input", p.candidates.Load(), p.full.Load(), outcome, p.inputs())
 	}
 	var observation contracts.Observation
@@ -238,7 +238,7 @@ func TestNativeConcurrentOperationIsQueryAndCrashDoesNotResume(t *testing.T) {
 	<-entered
 	queried, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("concurrent"))
 	requireNativeOutcome(t, queried, err, "running")
-	if p.candidates.Load() != 1 || p.full.Load() != 1 || len(p.inputs()) != 0 {
+	if p.candidates.Load() != 0 || p.full.Load() != 1 || len(p.inputs()) != 0 {
 		t.Fatal("concurrent operation acquired another source")
 	}
 	close(release)
@@ -331,7 +331,7 @@ func TestNativeWaitHardFailureBudgetAndCancellation(t *testing.T) {
 			request.TimeoutMs = 2000
 			outcome, err := a.ActionNative(ctx, "w", h.HoldID, "", request)
 			requireNativeOutcome(t, outcome, err, "failed")
-			if len(p.inputs()) != 0 || p.candidates.Load() < 1 || p.full.Load() < 1 || mode != "missing" && p.full.Load() != 1 {
+			if len(p.inputs()) != 0 || p.full.Load() < 1 || mode != "missing" && (p.candidates.Load() != 0 || p.full.Load() != 1) {
 				t.Fatal("failure retried or input/capture escaped", outcome, p.candidates.Load(), p.full.Load())
 			}
 			if mode == "late" || mode == "missing" {
@@ -342,10 +342,21 @@ func TestNativeWaitHardFailureBudgetAndCancellation(t *testing.T) {
 		})
 	}
 }
-func TestNativeStableSamplesRequireNewSequenceAndCurrentTargetFacts(t *testing.T) {
+func TestNativeGeometrySamplesRequireNewSequenceAndCurrentTargetFacts(t *testing.T) {
 	for _, mode := range []string{"duplicate", "regressed", "conflict", "changing-final", "changing-caption", "moving-target"} {
 		t.Run(mode, func(t *testing.T) {
 			a, p, h := compoundFixture(t)
+			device, err := a.Device(context.Background(), h.DeviceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			capability := device.Capabilities["tap"]
+			capability.Operation = "pinch"
+			device.Capabilities["pinch"] = capability
+			if err := a.Store.Put(context.Background(), "device", device.DeviceID, "", device); err != nil {
+				t.Fatal(err)
+			}
+
 			p.candidate = func(_ context.Context, _ int, c *contracts.NativeCandidate) error {
 				switch mode {
 				case "duplicate", "conflict":
@@ -381,6 +392,7 @@ func TestNativeStableSamplesRequireNewSequenceAndCurrentTargetFacts(t *testing.T
 				}
 			}
 			request := tapRequest(mode)
+			request.Action, request.Scale = "pinch", 2
 			request.TimeoutMs = 650
 			if mode == "changing-final" || mode == "changing-caption" || mode == "moving-target" {
 				// These cases prove current target facts and capture ordering,
