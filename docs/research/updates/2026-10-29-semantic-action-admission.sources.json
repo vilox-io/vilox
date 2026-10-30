@@ -1,0 +1,82 @@
+{
+  "checkedAtUTC": "2026-10-30T03:32:19.796029+00:00",
+  "scope": "Selected relevant platform implementation and existing Vilox per-request traces; not an upstream-product benchmark",
+  "remoteHeads": {
+    "openharmony/testfwk_arkxtest": "eaaf779a5feda613f5439c951878f02590d7e666",
+    "appium/WebDriverAgent": "3d6a4e03cdd673e540289c610f7e189f8ffea434"
+  },
+  "files": [
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/ui_driver.cpp",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_driver.cpp",
+      "local": ".checks/native-sdk-costs-9eaf5e0/goal-profile/upstream/ui_driver.cpp",
+      "bytes": 43448,
+      "retrieved": true,
+      "reviewedRanges": [
+        [
+          351,
+          365
+        ],
+        [
+          648,
+          668
+        ]
+      ],
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/frontend_api_handler.cpp",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/frontend_api_handler.cpp",
+      "local": ".checks/native-sdk-costs-9eaf5e0/goal-profile/upstream/frontend_api_handler.cpp",
+      "bytes": 120564,
+      "retrieved": true,
+      "reviewedRanges": [
+        [
+          1146,
+          1171
+        ]
+      ],
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/ui_action.h",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_action.h",
+      "local": ".checks/native-sdk-costs-9eaf5e0/goal-profile/upstream/ui_action.h",
+      "bytes": 17719,
+      "retrieved": true,
+      "reviewedRanges": [
+        [
+          211,
+          225
+        ],
+        [
+          439,
+          443
+        ]
+      ],
+      "runtimeExecuted": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "commit": "eaaf779a5feda613f5439c951878f02590d7e666",
+      "path": "uitest/core/ui_action.cpp",
+      "url": "https://raw.githubusercontent.com/openharmony/testfwk_arkxtest/eaaf779a5feda613f5439c951878f02590d7e666/uitest/core/ui_action.cpp",
+      "local": ".checks/native-sdk-costs-9eaf5e0/goal-profile/upstream/ui_action.cpp",
+      "bytes": 30328,
+      "retrieved": true,
+      "reviewedRanges": [],
+      "runtimeExecuted": false
+    }
+  ],
+  "notes": [
+    "Downloaded ui_action.cpp was not used as proof; no selected range claimed.",
+    "WDA HEAD was revalidated; previously reviewed source remains in prior source record, no new WDA runtime claimed.",
+    "Platform source is not asserted byte-identical to the simulator system framework."
+  ]
+}

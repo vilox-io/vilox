@@ -331,11 +331,12 @@ func waitNativePoll(ctx context.Context, started time.Time) error {
 	}
 }
 
-// A stable target needs two distinct samples, not two candidates followed by
-// another full capture. The first ready sample seeds the comparison; the next
-// read already supplies the final complete frame. A condition wait starts with
-// a full read for the common already-ready case, then polls transient facts
-// while its predicate is unsatisfied. Required fields select the source before
+// Geometry stability needs two distinct host samples. The first ready sample
+// seeds the comparison; the next read supplies the final complete frame.
+// Selector-bound actions and condition waits start with a full read for the
+// common already-ready case, then poll transient facts while unsatisfied.
+// An action's executor independently revalidates that retained native target
+// before effect. Required fields select the source before
 // I/O; a failed read never triggers another source as a fallback.
 // A permanent read error never becomes a timeout. Only a proven changing
 // capture permits another read under the original deadline.

@@ -21,9 +21,9 @@ func TestNativeSamplingUsesOnlyTheFactsAndFinalFrameNeeded(t *testing.T) {
 	t.Run("ready_action", func(t *testing.T) {
 		a, p, hold := compoundFixture(t)
 		order := samplingOrder(p)
-		result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("two-samples"))
+		result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("retained-target"))
 		requireNativeOutcome(t, result, err, "succeeded")
-		if !reflect.DeepEqual(*order, []string{"candidate", "full"}) || len(result.ObservationRefs) != 1 || len(p.inputs()) != 1 {
+		if !reflect.DeepEqual(*order, []string{"full"}) || len(result.ObservationRefs) != 1 || len(p.inputs()) != 1 {
 			t.Fatal("ready action repeated sampling or admitted a transient frame", *order, result)
 		}
 	})
@@ -59,18 +59,18 @@ func TestNativeSamplingUsesOnlyTheFactsAndFinalFrameNeeded(t *testing.T) {
 }
 
 func TestNativeSamplingNeverChangesSourceOnReadFailure(t *testing.T) {
-	for _, stable := range []bool{false, true} {
-		t.Run(map[bool]string{false: "condition", true: "action"}[stable], func(t *testing.T) {
+	for _, action := range []bool{false, true} {
+		t.Run(map[bool]string{false: "condition", true: "action"}[action], func(t *testing.T) {
 			a, p, hold := compoundFixture(t)
 			order := samplingOrder(p)
 			failure := errors.New("original source unavailable")
 			p.candidate = func(context.Context, int, *contracts.NativeCandidate) error { return failure }
 			p.fullRead = func(context.Context, int, *providers.RawObservation) error { return failure }
-			if stable {
+			if action {
 				result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("failed-source"))
 				requireNativeOutcome(t, result, err, "failed")
-				if !reflect.DeepEqual(*order, []string{"candidate"}) {
-					t.Fatal("failed candidate selected another source", *order)
+				if !reflect.DeepEqual(*order, []string{"full"}) {
+					t.Fatal("failed retained capture selected another source", *order)
 				}
 			} else {
 				_, err := a.WaitNative(context.Background(), "w", hold.HoldID, "", contracts.NativeWaitRequest{Selector: map[string]any{"id": "login"}, TimeoutMs: 2000})

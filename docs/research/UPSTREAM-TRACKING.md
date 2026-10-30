@@ -1,5 +1,7 @@
 # 上游项目跟踪总表
 
+新增[执行阶段归因与语义目标准入](updates/2026-10-29-semantic-action-admission.md)：补核 OpenHarmony／WDA 当前 HEAD，拆分三端同机阶段成本；剪贴板替代候选因实际值错误被撤回。Go 语义目标准入原型完成四轮对照及 iOS 动画／Android100次首击验证，完整交付状态以动态收尾记录为准；没有运行上游产品基准，项目总数不变。
+
 最新追加：[原生输入与定向读取成本](updates/2026-10-29-native-input-and-read-costs.md) · [精确来源](updates/2026-10-29-native-input-and-read-costs.sources.json)：相同原模拟器完成 A／H1／返回 A／I1 小基准；iOS 长文本记录约减半，Harmony 标点改写已复现并用字面文本候选复测通过。Android 后续完整运行暴露坐标变换滞后，已追至 AOSP 服务缓存，最终资格检查仍进行中。没有将取回源码记成运行过上游产品。
 
 最新追加：[Android 输入面同步与坐标失效](updates/2026-10-29-android-input-surface.md)：保留 F 第二轮失败，最终 G3 在指针准入同步输入面，原搜索与三端三轮完整回归通过；198 次执行、630 项检查，无测试重试，阶段成本及性能限制单列。

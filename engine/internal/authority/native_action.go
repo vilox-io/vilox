@@ -117,8 +117,12 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}
+	// Selector-bound tap/type/setChecked commands carry this retained target to
+	// the executor, which independently rechecks its identity and guarded facts
+	// before effect. Swipes, drags and pinches keep two stable host frames.
+	stableGeometry := request.Action == "drag" || request.Action == "scroll" || request.Action == "pinch"
 	for {
-		observation, err := operation.scope.waitCapture(bounded, true, policy, func(obs contracts.Observation) (string, bool, error) {
+		observation, err := operation.scope.waitCapture(bounded, stableGeometry, policy, func(obs contracts.Observation) (string, bool, error) {
 			var signature string
 			var ready bool
 			targets, signature, ready, err = operation.scope.actionTargets(obs, queries, policy, request)
