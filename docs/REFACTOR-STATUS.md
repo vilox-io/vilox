@@ -2,13 +2,15 @@
 
 ## 当前 Goal：三台真机验收（2026-10-30，iOS 外部信任阻塞）
 
-Android vivo X80 与 Harmony ALN-AL80 已使用同一冻结的 22 条定义并发完成当前源码验收：每台 16 条适用用例首次通过，分别 49／52 项检查通过，运行 `run_0d9f6c436a44c9380baf965c508bb19d`，资源、网络和执行会话均已关闭。其余 6 条定义是 iOS 专属或平台筛选项，未被错误计入这两台设备。
+Android vivo X80 与 Harmony ALN-AL80 已使用同一冻结的 22 条定义并发完成当前源码验收：每台 16 条适用用例首次通过，分别 49／52 项检查通过，最终运行 `run_f2749ab101190126bfb2878187b55b27`，资源、网络和执行会话均已关闭。其余 6 条定义是 iOS 专属或平台筛选项，未被错误计入这两台设备。
 
 本轮同时修正了通用 Harmony 安装回执：完整 HDC `AppMod finish` 拒绝帧 `9568320 / no signature file` 现在结算为 `settled_error`，不会把确定的安装拒绝永久保留成 unknown；定向单元测试已通过。随后用当前源码签名的 Mobile/Runner HAP 重新准备，Harmony 真机接入成功并完成上述运行。iPhone 12 的当前签名 Runner 在 `xcresult` 中被 Apple 拒绝启动，原因为 Developer App Certificate 未信任／profile 未明确信任；没有派发测试输入。三台真机状态与原始证据见 `.checks/final-delivery-20261030/physical/physical-goal-status.json`、`.checks/final-delivery-20261030/physical/physical-blockers.json` 和 `.checks/final-delivery-20261030/physical/android-harmony-run.json`。
 
 CLI、MCP 与共享 Engine 已换装同一 1.1.1 运行包，source hash 为 `3c3d0a40…`，build `188c5628…`，安装实例 `install_318a7cad…`；Studio 共用该 Engine。真机矩阵证据保留原始运行包身份，不把后续换装倒写成旧运行时的设备证据。
 
 同源 Vilox Studio 1.1.1 candidate App/DMG 也已构建并通过 runtime、前端、签名材料与 DMG 校验，收据为 `.checks/studio-delivery-20261030-r2/build-receipt.json`；未宣称生产签名或公证。
+
+最终 Android/Harmony 运行期间以 1 秒间隔采样共享 Engine 进程 227 次：平均 CPU 10.79%、峰值 78.2%、RSS 峰值 154880 KiB；采样不包含设备、Worker 或原生 Runner。证据为 `.checks/final-delivery-20261030/physical/android-harmony-runtime-measurement.json`。
 
 ## 已完成 Goal：语义目标准入（2026-10-29）
 
