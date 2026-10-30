@@ -2232,4 +2232,4 @@ var Methods = map[string]MethodInfo{
 	"device.app.releaseUnknown":        {"device.manage", true, true, "optional", "device app release-unknown", "", "", "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "cda32f8b67a75ac9cf0f4977d9c1a9f29266e8b69664038d1b3007355706b70c", "ios": "084c44834fbf017e6a71fdb56effed6d2ee3e144224cb9a6a5ea2a57b0967086", "harmony": "7f9d1b9c9b88ead0b84ff998113ad4a6a5002864a4c99d461d403a5a0975a9e0"}
+var NativeSourceHashes = map[string]string{"android": "cda32f8b67a75ac9cf0f4977d9c1a9f29266e8b69664038d1b3007355706b70c", "ios": "084c44834fbf017e6a71fdb56effed6d2ee3e144224cb9a6a5ea2a57b0967086", "harmony": "46dd7b6abfc35cf6f6b05686634dca2528bc451e819fe11de53b273466437a97"}

@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { harness, deferred } from './native-harness.mjs';
 
+test('already focused editor is revalidated and edited without a second focus click', async () => {
+ const h = harness(); h.state.focused = true; h.state.text = 'before';
+ const result = await h.type('after');
+ assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'after');
+ assert.deepEqual(h.mutations, ['triggerCombineKeys', 'triggerKey', 'inputText']);
+});
+test('a focused editor that loses focus after admission receives no input', async () => {
+ const h = harness(); h.state.focused = true;
+ const observed = await h.observe(); let changed = false;
+ h.fixture.after = async name => { if (name === 'layout' && !changed) { changed = true; h.state.focused = false; } };
+ const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
+ assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []); assert.equal(h.state.text, '');
+});
+test('a replaced focused editor is rejected before any action', async () => {
+ const h = harness(); h.state.focused = true;
+ const observed = await h.observe(); h.state.hash = '7:replacement';
+ const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
+ assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
+});
+test('a focused editor with changed guarded facts reports that check before any input', async () => {
+ const h = harness(); h.state.focused = true; h.state.text = 'before';
+ const observed = await h.observe(); h.state.text = 'changed';
+ const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
+ assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
+ assert.match(result.code, /failedCheck=target_facts/);
+});
+test('a selector that permits focus changes refocuses when the current editor lost focus', async () => {
+ const h = harness(); h.state.focused = true;
+ const observed = await h.observe(); h.state.focused = false;
+ const command = h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed);
+ command.targetGuard = {kind: 'selector', fields: ['id']};
+ const result = await h.runtime.execute(command);
+ assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'new');
+ assert.deepEqual(h.mutations, ['component.click', 'inputText']);
+});
+
 test('long Unicode replacement, clear and append use bounded actions and real readback',async()=>{
  const h=harness();h.state.text='旧内容🙂'.repeat(300);
  const text='替换后👩🏽‍💻\n第二行 e\u0301';assert.equal((await h.type(text)).status,'completed');assert.equal(h.state.text,text);
