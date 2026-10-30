@@ -8,7 +8,7 @@
 
 A1／B1／B2／A2相同四条定义全部48/48、240项检查通过，小基准中位观察减少Android12.95%、iOS13.34%、Harmony6.26%，每种仅两轮，不宣称完整套件同等收益或性能极限。最终压力结束后同一Engine39.33秒空闲平均单核0.20%，RSS采样峰值67.42MiB、末值62.95MiB；这不是长期泄漏证明。全仓17项检查已全部通过，收据`run-qpdpyak3/results.json`，源码前后一致。
 
-分支`perf/semantic-action-admission`，本轮尚未提交、推送或合并。当前验收及下一步以`.checks/native-sdk-costs-9eaf5e0/GOAL-STAGE-CURRENT.json`为入口。主线程已逐项复核最终差异、合同和原始收据；源码／安装／运行／检查均通过。Mac锁屏使电脑操作工具无法完成最终已封存报告的画面核对，已请求人工解锁，Studio最终封存报告已在解锁后实际打开并核对，完成条件全部满足。详见[本轮交付报告](../.checks/native-sdk-costs-9eaf5e0/goal-profile/semantic/final/REPORT.md)。下面保留前轮各自源码与范围，不替代本轮验收。
+分支`perf/semantic-action-admission`，本轮已提交为`67122a8`，尚未推送；待本地审阅后可快进合入`main`。当前验收及下一步以`.checks/native-sdk-costs-9eaf5e0/GOAL-STAGE-CURRENT.json`为入口。主线程已逐项复核最终差异、合同和原始收据；源码／安装／运行／检查均通过。Mac锁屏使电脑操作工具无法完成最终已封存报告的画面核对，已请求人工解锁，Studio最终封存报告已在解锁后实际打开并核对，完成条件全部满足。详见[本轮交付报告](../.checks/native-sdk-costs-9eaf5e0/goal-profile/semantic/final/REPORT.md)。下面保留前轮各自源码与范围，不替代本轮验收。
 
 ## 当前：鸿蒙已聚焦输入成本（2026-10-29，本轮验收完成）
 
