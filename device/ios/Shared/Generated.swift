@@ -10,6 +10,91 @@ struct Capability: Codable {
   var `certaintyMode`: String
   var `supportedKeys`: [String]?
 }
+struct NativeActAction: Codable {
+  var `kind`: String
+  var `text`: String?
+  var `mode`: String?
+  var `key`: String?
+  var `direction`: String?
+  var `to`: NativeActTarget?
+  var `until`: Selector?
+  var `durationMs`: Int64?
+  var `maxSwipes`: Int64?
+}
+struct NativeActAfter: Codable {
+  var `screenshot`: String?
+  var `treeDiff`: [NativeActDiffEntry]?
+}
+struct NativeActCandidate: Codable {
+  var `bounds`: [Int64]
+  var `id`: String?
+  var `text`: String?
+  var `label`: String?
+  var `class`: String?
+  var `nodeRef`: String?
+}
+struct NativeActDiffEntry: Codable {
+  var `change`: String
+  var `nodeRef`: String
+  var `class`: String?
+  var `id`: String?
+  var `text`: String?
+  var `bounds`: [Int64]?
+}
+typealias NativeActFailure = String
+struct NativeActQuery: Codable {
+  var `sessionId`: String
+  var `actionId`: String
+  var `waitMs`: Int64?
+}
+struct NativeActQueryResult: Codable {
+  var `actionId`: String
+  var `status`: String
+  var `result`: NativeActResult?
+}
+struct NativeActRequest: Codable {
+  var `protocolVersion`: String
+  var `actionId`: String
+  var `sessionId`: String
+  var `sequence`: String
+  var `app`: String
+  var `target`: NativeActTarget?
+  var `action`: NativeActAction
+  var `timeoutMs`: Int64
+  var `verify`: NativeActVerify?
+  var `capture`: String?
+}
+struct NativeActResult: Codable {
+  var `actionId`: String
+  var `sessionId`: String
+  var `effect`: String
+  var `failure`: NativeActFailure?
+  var `target`: NativeActTargetInfo?
+  var `candidates`: [NativeActCandidate]?
+  var `timing`: NativeActTiming
+  var `after`: NativeActAfter?
+}
+struct NativeActTarget: Codable {
+  var `selector`: Selector?
+  var `point`: [Double]?
+}
+struct NativeActTargetInfo: Codable {
+  var `bounds`: [Int64]
+  var `matchCount`: Int64
+  var `nodeRef`: String?
+  var `point`: [Double]?
+}
+struct NativeActTiming: Codable {
+  var `resolve`: Int64
+  var `wait`: Int64
+  var `act`: Int64
+  var `verify`: Int64
+}
+struct NativeActVerify: Codable {
+  var `kind`: String
+  var `value`: String?
+  var `selector`: Selector?
+}
 struct NativeAppContext: Codable {
   var `deviceId`: String
   var `sessionId`: String

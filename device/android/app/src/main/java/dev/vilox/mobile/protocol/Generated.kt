@@ -12,6 +12,91 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `certaintyMode`: String,
   val `supportedKeys`: List<String>? = null,
 )
+@Serializable data class NativeActAction(
+  val `kind`: String,
+  val `text`: String? = null,
+  val `mode`: String? = null,
+  val `key`: String? = null,
+  val `direction`: String? = null,
+  val `to`: NativeActTarget? = null,
+  val `until`: Selector? = null,
+  val `durationMs`: Long? = null,
+  val `maxSwipes`: Long? = null,
+)
+@Serializable data class NativeActAfter(
+  val `screenshot`: String? = null,
+  val `treeDiff`: List<NativeActDiffEntry>? = null,
+)
+@Serializable data class NativeActCandidate(
+  val `bounds`: List<Long>,
+  val `id`: String? = null,
+  val `text`: String? = null,
+  val `label`: String? = null,
+  val `class`: String? = null,
+  val `nodeRef`: String? = null,
+)
+@Serializable data class NativeActDiffEntry(
+  val `change`: String,
+  val `nodeRef`: String,
+  val `class`: String? = null,
+  val `id`: String? = null,
+  val `text`: String? = null,
+  val `bounds`: List<Long>? = null,
+)
+typealias NativeActFailure = String
+@Serializable data class NativeActQuery(
+  val `sessionId`: String,
+  val `actionId`: String,
+  val `waitMs`: Long? = null,
+)
+@Serializable data class NativeActQueryResult(
+  val `actionId`: String,
+  val `status`: String,
+  val `result`: NativeActResult? = null,
+)
+@Serializable data class NativeActRequest(
+  val `protocolVersion`: String,
+  val `actionId`: String,
+  val `sessionId`: String,
+  val `sequence`: String,
+  val `app`: String,
+  val `target`: NativeActTarget? = null,
+  val `action`: NativeActAction,
+  val `timeoutMs`: Long,
+  val `verify`: NativeActVerify? = null,
+  val `capture`: String? = null,
+)
+@Serializable data class NativeActResult(
+  val `actionId`: String,
+  val `sessionId`: String,
+  val `effect`: String,
+  val `failure`: NativeActFailure? = null,
+  val `target`: NativeActTargetInfo? = null,
+  val `candidates`: List<NativeActCandidate>? = null,
+  val `timing`: NativeActTiming,
+  val `after`: NativeActAfter? = null,
+)
+@Serializable data class NativeActTarget(
+  val `selector`: Selector? = null,
+  val `point`: List<Double>? = null,
+)
+@Serializable data class NativeActTargetInfo(
+  val `bounds`: List<Long>,
+  val `matchCount`: Long,
+  val `nodeRef`: String? = null,
+  val `point`: List<Double>? = null,
+)
+@Serializable data class NativeActTiming(
+  val `resolve`: Long,
+  val `wait`: Long,
+  val `act`: Long,
+  val `verify`: Long,
+)
+@Serializable data class NativeActVerify(
+  val `kind`: String,
+  val `value`: String? = null,
+  val `selector`: Selector? = null,
+)
 @Serializable data class NativeAppContext(
   val `deviceId`: String,
   val `sessionId`: String,
