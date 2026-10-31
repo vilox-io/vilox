@@ -430,7 +430,7 @@ struct CartScreen: View {
                     .disabled(shop.cart.isEmpty)
                     .accessibilityIdentifier("lab-cart-checkout")
                 if let id = shop.lastOrder { Text("Order \(id) placed").accessibilityIdentifier("lab-order-success") }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("lab-cart-error") }
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
