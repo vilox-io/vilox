@@ -6,6 +6,7 @@ package appsource
 import (
 	"bytes"
 	"context"
+	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"io"
@@ -607,11 +608,10 @@ func errorCode(err error) string {
 	if err == nil {
 		return "APP_TOOL_RECEIPT_UNCONFIRMED"
 	}
-	s := err.Error()
-	if len(s) > 100 || strings.ContainsAny(s, " /\n\r") {
-		return "APP_TOOL_RECEIPT_UNCONFIRMED"
+	if code := errs.CodeOf(err); code != "" {
+		return code
 	}
-	return s
+	return "APP_TOOL_RECEIPT_UNCONFIRMED"
 }
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 

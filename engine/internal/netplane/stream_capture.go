@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
@@ -193,10 +194,10 @@ func (s *streamCapture) run() {
 			if err := s.publish(batch); err != nil {
 				s.mu.Lock()
 				reason := "stream_publication_failed"
-				if err.Error() == "NETWORK_STREAM_OWNER_CHANGED" {
+				if errs.HasCode(err, "NETWORK_STREAM_OWNER_CHANGED") {
 					reason = "stream_owner_changed"
 				}
-				if err.Error() == "NETWORK_STREAM_CHUNK_LIMIT" {
+				if errs.HasCode(err, "NETWORK_STREAM_CHUNK_LIMIT") {
 					reason = "stream_chunk_budget_exhausted"
 				}
 				if errors.Is(err, errRewriteMemory) {

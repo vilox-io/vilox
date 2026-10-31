@@ -3,6 +3,7 @@ package harmony
 import (
 	"bytes"
 	"context"
+	"dev.vilox/engine/internal/errs"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -136,7 +137,7 @@ func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePl
 		if readErr == nil && snapshot.Binding.Stage == "ready" {
 			return snapshot.Binding, nil
 		}
-		if readErr != nil && readErr.Error() != "HARMONY_INSTALL_SOURCE_NOT_READY" {
+		if readErr != nil && !errs.HasCode(readErr, "HARMONY_INSTALL_SOURCE_NOT_READY") {
 			return b, readErr
 		}
 		select {

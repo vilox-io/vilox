@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
@@ -290,7 +291,7 @@ func (a *Authority) SweepManual(ctx context.Context, now time.Time) error {
 				return err
 			}
 		} else {
-			if e = a.ReleaseExpired(ctx, h.WorkspaceID, h.HoldID, now); e != nil && e.Error() != "CRITICAL_RESOURCE_UNRESOLVED" {
+			if e = a.ReleaseExpired(ctx, h.WorkspaceID, h.HoldID, now); e != nil && !errs.HasCode(e, "CRITICAL_RESOURCE_UNRESOLVED") {
 				return e
 			}
 		}

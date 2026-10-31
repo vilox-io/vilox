@@ -2,6 +2,7 @@ package runtimecontrol
 
 import (
 	"context"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/payload"
 	"encoding/json"
 	"errors"
@@ -66,7 +67,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 	}
 	engineLock, err := p.Lock(ctx, "engine", false)
 	if err != nil {
-		if err.Error() == "RUNTIME_IN_USE" {
+		if errs.HasCode(err, "RUNTIME_IN_USE") {
 			return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
 		}
 		return zero, err

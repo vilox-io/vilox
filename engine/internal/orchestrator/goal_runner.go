@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/model"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
@@ -190,7 +191,7 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 		step := contracts.GoalTraceStep{OperationID: store.ID("goal_step"), Operation: candidate.Operation, Params: candidate.Params, ObservationID: observation.ObsID,
 			InputRefs: []string{}, EvidenceRefs: nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), Portable: candidate.Portable, ModelRequired: !candidate.Portable}
 		if err := progress.advance(candidate.edge, candidate.Description); err != nil {
-			if err.Error() == "GOAL_NO_PROGRESS" {
+			if errs.HasCode(err, "GOAL_NO_PROGRESS") {
 				result.Status = "no_progress"
 			}
 			return result, err
