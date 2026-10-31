@@ -595,6 +595,597 @@
         "fields"
       ],
       "additionalProperties": false
+    },
+    "NativeActTarget": {
+      "type": "object",
+      "description": "Selector IR resolved on the live device tree, or explicit physical-pixel coordinates.",
+      "properties": {
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "selector"
+          ],
+          "not": {
+            "required": [
+              "point"
+            ]
+          }
+        },
+        {
+          "required": [
+            "point"
+          ],
+          "not": {
+            "required": [
+              "selector"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeActAction": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "tap",
+            "longPress",
+            "doubleTap",
+            "type",
+            "key",
+            "swipe",
+            "drag",
+            "scrollUntil"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "replace",
+            "append",
+            "keys"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "enum": [
+            "Enter",
+            "Backspace",
+            "Escape",
+            "Back",
+            "Home",
+            "Tab"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        },
+        "to": {
+          "$ref": "#/$defs/NativeActTarget"
+        },
+        "until": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "maxSwipes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "type"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "text"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "key"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "key"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "drag"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "to"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "swipe"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "scrollUntil"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "until",
+              "direction"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeActVerify": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "none",
+            "valueEquals",
+            "gone",
+            "appears"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "valueEquals"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "appears"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "selector"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeActFailure": {
+      "type": "string",
+      "description": "Device-side Act failure code. With effect not_applied it precedes every injected event.",
+      "enum": [
+        "INVALID_REQUEST",
+        "APP_OUT_OF_SCOPE",
+        "APP_NOT_FOREGROUND",
+        "TARGET_REQUIRED",
+        "TARGET_NOT_FOUND",
+        "AMBIGUOUS",
+        "TARGET_NOT_VISIBLE",
+        "TARGET_NOT_ENABLED",
+        "TARGET_COVERED",
+        "TARGET_NOT_STABLE",
+        "TARGET_NOT_EDITABLE",
+        "TEXT_ACTION_UNSUPPORTED",
+        "SESSION_CHANGED",
+        "SESSION_BUSY",
+        "SESSION_STOPPING",
+        "SEQUENCE_INVALID",
+        "SEQUENCE_CONSUMED",
+        "INJECTION_FAILED",
+        "INJECTION_UNCONFIRMED",
+        "VERIFY_FAILED",
+        "SCROLL_EXHAUSTED",
+        "CAPTURE_FAILED"
+      ]
+    },
+    "NativeActRequest": {
+      "type": "object",
+      "description": "One device-side action: resolve, wait until actionable, inject, verify and capture in a single round trip.",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "actionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "target": {
+          "$ref": "#/$defs/NativeActTarget"
+        },
+        "action": {
+          "$ref": "#/$defs/NativeActAction"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        },
+        "verify": {
+          "$ref": "#/$defs/NativeActVerify"
+        },
+        "capture": {
+          "type": "string",
+          "enum": [
+            "none",
+            "afterScreenshot",
+            "afterTreeDiff"
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "actionId",
+        "sessionId",
+        "sequence",
+        "app",
+        "action",
+        "timeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActTargetInfo": {
+      "type": "object",
+      "properties": {
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "matchCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nodeRef": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "bounds",
+        "matchCount"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActCandidate": {
+      "type": "object",
+      "properties": {
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "nodeRef": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bounds"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActTiming": {
+      "type": "object",
+      "description": "Device-side stage durations in milliseconds.",
+      "properties": {
+        "resolve": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wait": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "act": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verify": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "resolve",
+        "wait",
+        "act",
+        "verify"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActDiffEntry": {
+      "type": "object",
+      "properties": {
+        "change": {
+          "type": "string",
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ]
+        },
+        "nodeRef": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "change",
+        "nodeRef"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActAfter": {
+      "type": "object",
+      "properties": {
+        "screenshot": {
+          "type": "string",
+          "description": "Base64 PNG"
+        },
+        "treeDiff": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeActDiffEntry"
+          },
+          "maxItems": 500
+        }
+      },
+      "additionalProperties": false
+    },
+    "NativeActResult": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "not_applied",
+            "applied",
+            "unknown"
+          ]
+        },
+        "failure": {
+          "$ref": "#/$defs/NativeActFailure"
+        },
+        "target": {
+          "$ref": "#/$defs/NativeActTargetInfo"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeActCandidate"
+          },
+          "maxItems": 16
+        },
+        "timing": {
+          "$ref": "#/$defs/NativeActTiming"
+        },
+        "after": {
+          "$ref": "#/$defs/NativeActAfter"
+        }
+      },
+      "required": [
+        "actionId",
+        "sessionId",
+        "effect",
+        "timing"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActQuery": {
+      "type": "object",
+      "description": "Reconcile a dispatched action by ID without replaying it. waitMs blocks while that action is still running.",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "actionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "waitMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "sessionId",
+        "actionId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActQueryResult": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "running",
+            "finished"
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/NativeActResult"
+        }
+      },
+      "required": [
+        "actionId",
+        "status"
+      ],
+      "additionalProperties": false
     }
   },
   "x-input-operations": {
@@ -1111,6 +1702,45 @@
           ]
         }
       ]
+    },
+    "act": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "target": {
+          "$ref": "#/$defs/NativeActTarget"
+        },
+        "action": {
+          "$ref": "#/$defs/NativeActAction"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        },
+        "verify": {
+          "$ref": "#/$defs/NativeActVerify"
+        },
+        "capture": {
+          "type": "string",
+          "enum": [
+            "none",
+            "afterScreenshot",
+            "afterTreeDiff"
+          ]
+        }
+      },
+      "required": [
+        "app",
+        "action",
+        "timeoutMs"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false
     }
   },
   "x-platform-input-defaults": {
