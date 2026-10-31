@@ -172,6 +172,49 @@ test('a new accessibility alias after binding rejects the next edit without sele
  assert.equal(result.status, 'failed'); assert.deepEqual(h.mutations, ['component.click']);
  assert.match(result.code, /accessibility_unique/);
 });
+for (const operation of ['insert', 'clear']) {
+ test('final ' + operation + ' read uses the original window/hash when another window reuses its AX ID', async () => {
+  const h = harness(), original = h.driver.layout;
+  let alias = false;
+  if (operation === 'clear') h.state.text = 'before';
+  h.fixture.after = async name => {
+   if (name === (operation === 'insert' ? 'inputText' : 'triggerKey')) alias = true;
+  };
+  h.driver.layout = async () => {
+   const layout = JSON.parse(await original());
+   if (alias) {
+    const other = structuredClone(layout.children[0]);
+    Object.assign(other.attributes, { bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42' });
+    other.attributes.text = 'unrelated value'; layout.children.push(other);
+   }
+   return JSON.stringify(layout);
+  };
+  const result = await h.type(operation === 'insert' ? 'new' : '');
+  assert.equal(result.status, 'completed'); assert.equal(h.state.text, operation === 'insert' ? 'new' : '');
+  assert.equal(h.calls.filter(call => call.name === 'findComponents').length, 1);
+  assert.equal(h.mutations.filter(name => name === 'inputText').length, operation === 'insert' ? 1 : 0);
+ });
+}
+test('an AX alias after clear cannot hide a nonempty value on the original editor', async () => {
+ const h = harness(), original = h.driver.layout;
+ h.state.text = 'before';
+ let alias = false;
+ h.fixture.after = async name => { if (name === 'triggerKey') { alias = true; h.state.text = 'concurrent'; } };
+ h.driver.layout = async () => {
+  const layout = JSON.parse(await original());
+  if (alias) {
+   const other = structuredClone(layout.children[0]);
+   Object.assign(other.attributes, { bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42', text: '' });
+   layout.children.push(other);
+  }
+  return JSON.stringify(layout);
+ };
+ const result = await h.type('');
+ assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
+ assert.match(result.code, /failedCheck=readback_value/);
+ assert.equal(h.mutations.filter(name => name === 'triggerKey').length, 1);
+ assert.equal(h.mutations.includes('inputText'), false);
+});
 test('insertion uses the current editor bounds after the keyboard moves the same target', async () => {
  const h = harness();
  h.fixture.after = async name => { if (name === 'component.click') h.state.bounds = '[30,200][390,260]'; };

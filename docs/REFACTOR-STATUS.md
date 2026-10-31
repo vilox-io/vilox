@@ -1,16 +1,18 @@
 # Vilox 执行底座收尾状态
 
-## 当前 Goal：三台真机验收（2026-10-30，iOS 外部信任阻塞）
+## 当前：三台真机完整验收通过（2026-10-30）
 
-Android vivo X80 与 Harmony ALN-AL80 已使用同一冻结的 22 条定义并发完成当前源码验收：每台 16 条适用用例首次通过，分别 49／52 项检查通过，最终运行 `run_f2749ab101190126bfb2878187b55b27`，资源、网络和执行会话均已关闭。其余 6 条定义是 iOS 专属或平台筛选项，未被错误计入这两台设备。
+当前源码 `1bd24310…` 的最终签名包已按设备完成原始完整矩阵：vivo X80 22/22、69 项检查；iPhone 12 22/22、69 项检查；Harmony ALN-AL80 22/22、72 项检查。共 66 次适用执行、210 项必需检查，每端来自单个完整运行，所有 attempt index=0。原四个测试文件实际为 24 条注册定义、每端 22 条适用，包含六条业务网络／Mock；此前将 16 条切片称为完整验收的说法已纠正。
 
-本轮同时修正了通用 Harmony 安装回执：完整 HDC `AppMod finish` 拒绝帧 `9568320 / no signature file` 现在结算为 `settled_error`，不会把确定的安装拒绝永久保留成 unknown；定向单元测试已通过。随后用当前源码签名的 Mobile/Runner HAP 重新准备，Harmony 真机接入成功并完成上述运行。iPhone 12 的当前签名 Runner 在 `xcresult` 中被 Apple 拒绝启动，原因为 Developer App Certificate 未信任／profile 未明确信任；没有派发测试输入。三台真机状态与原始证据见 `.checks/final-delivery-20261030/physical/physical-goal-status.json`、`.checks/final-delivery-20261030/physical/physical-blockers.json` 和 `.checks/final-delivery-20261030/physical/android-harmony-run.json`。
+Android／Harmony 最终 Run 为 `run_92de0c8af68fa7d3ebecc4672dbca883`，整体通过；iOS 完整通过列在 `run_daf7c83e66181b048bc99fa477a6ffea`，该混合运行的整体未决结论和其他端断连记录保留。没有拼接零散通过项。主线程实际读取并复核 849 份证据的 SHA-256／字节数，477 项必需资源关闭证明完整；另有 iOS 25 轮启动／关闭、50 次原生输入确认成功。
 
-CLI、MCP 与共享 Engine 已换装同一 1.1.1 运行包，source hash 为 `3c3d0a40…`，build `188c5628…`，安装实例 `install_318a7cad…`；Studio 共用该 Engine。真机矩阵证据保留原始运行包身份，不把后续换装倒写成旧运行时的设备证据。
+本轮修正未准备 reset 误设 fence、iOS 生命周期即时状态确认，以及 Harmony 最终纯读误要求跨窗口数字 AX ID 唯一。原生输入前的身份与唯一性检查、回执消费和业务断言保留；未新增 App／设备特判、兼容路径或用例重试。Android 6 次目标变化后的生效前拒绝记录完整保留，没有冒称所有底层派发一次命中。
 
-同源 Vilox Studio 1.1.1 candidate App/DMG 也已构建并通过 runtime、前端、签名材料与 DMG 校验，收据为 `.checks/studio-delivery-20261030-r2/build-receipt.json`；未宣称生产签名或公证。
+最终 CLI／Engine／Studio／新 MCP 会话同源 1.1.1，build `ab4f1738…`，安装实例 `install_b113829…`；实际 Engine 可执行字节、Studio 开发签名及 386 组件／13 份 Rust 官方版权材料已核对。Studio 已实际显示完整通过报告；新 MCP 复用同一 Engine 读回两个原始运行，原 Codex 连接未冒称热刷新。三台真机的本轮 Hold、输入、会话和准备资源均已正式关闭；父网络与临时后端已结束，工作区来源恢复，设备可自行使用。
 
-最终 Android/Harmony 运行期间以 1 秒间隔采样共享 Engine 进程 227 次：平均 CPU 10.79%、峰值 78.2%、RSS 峰值 154880 KiB；采样不包含设备、Worker 或原生 Runner。证据为 `.checks/final-delivery-20261030/physical/android-harmony-runtime-measurement.json`。
+相关 Go vet／race、Harmony 199 项、iOS 原生产函数及真实 TCP、打包 74 项、生成协议与桥接材料、覆盖链接和 diff 检查通过。没有完整套件整体提速或长期稳定性极限证明；系统弹窗／动态遮挡按用户决定延后。当前代码在本地 main，提交以交付收据为准，未推送。
+
+完整逐端耗时、CPU／RSS、故障归因、限制和原始记录见[本轮真机验收报告](../.checks/final-delivery-20261030/physical/FINAL-PHYSICAL-ACCEPTANCE.md)，机器可读审计为 `.checks/final-delivery-20261030/physical/final-per-device-audit.json`。下文保留历史各轮自身源码与范围，不替代本轮结论。
 
 ## 已完成 Goal：语义目标准入（2026-10-29）
 

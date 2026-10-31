@@ -357,7 +357,12 @@ export class NativeExecutor {
       if (sameLayoutIdentity(identity, layout.identities[offset])) { indices.push(offset); }
     }
     guard.expect(indices.length === 1, TextInputCheck.Identity);
-    guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
+    // Numeric SDK lookup must be unambiguous before another effect. Final
+    // readback uses the original window/hash tuple directly from this layout;
+    // another window reusing its AX ID cannot select or change that target.
+    if (purpose !== TextInputReadPurpose.Readback) {
+      guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
+    }
     const current = layout.nodes[indices[0]];
     if (purpose === TextInputReadPurpose.Focus) {
       try { this.currentTarget(layout, identity, expected, command.targetGuard); }
