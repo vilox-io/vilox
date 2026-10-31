@@ -1,0 +1,1 @@
+{"name":"vilox-lab-suite","private":true,"type":"module","devDependencies":{"@vilox/test":"file:../../worker"}}
