@@ -556,3 +556,9 @@ Engine 的原生队列阶段处于微秒量级。模拟器原生分阶段日志�
 鸿蒙恢复后另行发起 `run_2cc84817c027e4a6bbb8cffac4b75c4f`，24 条注册定义中 22 条适用用例全部通过；原未决 Run 及中断输入保持不变。新运行报告见 `.checks/maturity-repair-20261031/harmony-recovery-status.json` 和 `harmony-recovery-details.json`；其网络会话和执行器准备已关闭。该恢复运行没有消除 USB 不稳定的可能性，也不代表已完成长时压力验证。
 
 用户重启 Codex 后，本会话实际 `vilox_studio_status` 返回 ready、`vilox_workspace_list` 与 `vilox_workspace_select` 成功，设备 readiness 读取成功。MCP 进程实际使用 `install_fcfc5ad6876029425de1f1f14e418ffb`，与在线 Engine、Studio 和 CLI 的候选运行包一致。一次与 Engine 启动并发的 CLI 状态读取返回 `RUNTIME_EXIT_UNCONFIRMED`：实现要求旧 stopped 记录对应的 Engine 锁已释放才报告退出，后续读取确认新实例 ready；这次观察不证明持续故障。
+
+### 载体身份诊断收尾
+
+后续审计发现 Android/Harmony 部分载体校验将身份读取失败和确实读到另一设备都标记为身份变化，网络路由准备还覆盖底层原因。现区分身份无法确认与实际身份变化，并以稳定错误码保留原因链；无论哪种情况，未验证身份仍不能派发路由，也不改变未知输入隔离或恢复规则。Android/Harmony 的身份失败、设备替换与无副作用路由前置检查定向竞态测试通过；相关 provider、proxyroute 与 orchestrator 的完整竞态测试在最后一项 Android 无效绑定分类调整前启动，不能将其当作该最后改动的完整套件证明。`git diff --check` 通过。
+
+当前候选 build `bd453817178c4b87bebd607a817a7ce2`，源码指纹 `299f8d49f11e84ab1fecbe94963d46559ef8df57a6eb5c7f2b9f3f170239536e`；Engine、CLI、插件缓存及 Studio 已更新，Studio 实际显示在线。按用户明确要求不再做该版本真机复验，上述 22/22 及压力采样均属于先前 `0b6e66…` 版本。新插件缓存已更新，但本会话之前启动的 MCP 进程仍绑定旧运行包，需要后续重连才能确认当前连接；历史离线资源及鸿蒙 USB 断连原因仍保留，不能说已完成长时压力验证。

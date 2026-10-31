@@ -3,14 +3,44 @@ package harmony
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const proxyTestBoot = "694229a4-f7cb-4da6-a088-ec698982d232"
+
+func TestProxyPreflightDistinguishesUnconfirmedIdentityFromChanged(t *testing.T) {
+	for _, tc := range []struct{ name, udid, code string }{
+		{"unreadable identity", "", "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED"},
+		{"different identity", strings.Repeat("A", 64), "HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _, log, boot := proxyHDC(t, "")
+			route := hdcRoute(t, p)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(boot), "udid"), []byte(tc.udid), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := p.OpenProxyRoute(context.Background(), route)
+			var rejected *proxyroute.Error
+			if !errors.As(err, &rejected) || !rejected.BeforeEffect || rejected.Code != "HARMONY_PROXY_REVERSE_PRECHECK_FAILED" || !slices.Contains(providers.FailureCodes(err), tc.code) {
+				t.Fatal(err, providers.FailureCodes(err))
+			}
+			if tc.udid == "" && !slices.Contains(providers.FailureCodes(err), "HARMONY_UDID_UNCONFIRMED") {
+				t.Fatal("missing identity-read cause", providers.FailureCodes(err))
+			}
+			commands, err := os.ReadFile(log)
+			if err != nil || strings.Contains(string(commands), "rport ") {
+				t.Fatal("preflight failure dispatched a route", err, string(commands))
+			}
+		})
+	}
+}
 
 func proxyHDC(t *testing.T, deletion string) (*Provider, string, string, string) {
 	t.Helper()

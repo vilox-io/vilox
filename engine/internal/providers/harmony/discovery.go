@@ -109,7 +109,10 @@ func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.Pr
 		return errors.New("HARMONY_PREPARATION_HARDWARE_BINDING_REQUIRED")
 	}
 	observed, err := p.hardwareIdentity(ctx, r.BaseDevice)
-	if err != nil || observed != expected {
+	if err != nil {
+		return &providers.CodedCause{Code: "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
+	}
+	if observed != expected {
 		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil
@@ -135,7 +138,10 @@ func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device)
 		return errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
 	}
 	observed, err := p.hardwareIdentity(ctx, d)
-	if err != nil || observed != expected {
+	if err != nil {
+		return &providers.CodedCause{Code: "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
+	}
+	if observed != expected {
 		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil

@@ -6,6 +6,16 @@ import (
 
 var publicCauseCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,79}$`)
 
+// CodedCause preserves a stable boundary code and its diagnostic cause without
+// exposing command output as the public error message.
+type CodedCause struct {
+	Code  string
+	Cause error
+}
+
+func (e *CodedCause) Error() string { return e.Code }
+func (e *CodedCause) Unwrap() error { return e.Cause }
+
 // FailureCauses preserves internal error wrappers and joined failures for owned
 // diagnostic records. These details are not native completion proof or a public
 // error code, and do not determine whether an operation may be replayed.

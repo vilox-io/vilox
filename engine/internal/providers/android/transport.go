@@ -105,7 +105,10 @@ func (t *lifecycleTransport) shell(ctx context.Context, args []string) ([]byte, 
 }
 func (t *lifecycleTransport) verify(ctx context.Context) error {
 	identity, _, err := t.provider.runtimeIdentity(ctx, "-t", t.id)
-	if err != nil || identity != t.identity {
+	if err != nil {
+		return &providers.CodedCause{Code: "ANDROID_LIFECYCLE_TRANSPORT_IDENTITY_UNCONFIRMED", Cause: err}
+	}
+	if identity != t.identity {
 		return errors.New("ANDROID_LIFECYCLE_TRANSPORT_IDENTITY_CHANGED")
 	}
 	if t.boot != "" {

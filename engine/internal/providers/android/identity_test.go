@@ -3,12 +3,39 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestDeviceIdentityDistinguishesUnavailableFromDifferentHardware(t *testing.T) {
+	for _, tc := range []struct{ name, serialCommand, want string }{
+		{"unavailable", "exit 9", "ANDROID_DEBUG_CARRIER_IDENTITY_UNCONFIRMED"},
+		{"different", "printf 'another-device\\n'", "ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) " + tc.serialCommand + ";; *) exit 8;; esac\n"
+			p := New(androidFakeTool(t, body), nil)
+			d := contracts.Device{Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "selected"}
+			err := p.verifyDeviceIdentity(context.Background(), d)
+			if err == nil || err.Error() != tc.want || !slices.Contains(providers.FailureCodes(err), tc.want) {
+				t.Fatal(err, providers.FailureCodes(err))
+			}
+			if tc.name == "unavailable" && !slices.Contains(providers.FailureCodes(err), "ANDROID_HARDWARE_SERIAL_UNCONFIRMED") {
+				t.Fatal("missing identity-read cause", providers.FailureCodes(err))
+			}
+		})
+	}
+	p := New(androidFakeTool(t, "exit 9\n"), nil)
+	invalid := contracts.Device{Platform: "android", Kind: "physical", PlatformIdentityRef: "android:", DebugTarget: "selected"}
+	if err := p.verifyDeviceIdentity(context.Background(), invalid); err == nil || err.Error() != "ANDROID_CANONICAL_DEVICE_REQUIRED" {
+		t.Fatal("invalid expected identity was described as a changed carrier", err)
+	}
+}
 
 func TestDiscoverySeparatesAVDsWithSharedImageSerial(t *testing.T) {
 	tool := androidFakeTool(t, `if [ "$1" = devices ]; then

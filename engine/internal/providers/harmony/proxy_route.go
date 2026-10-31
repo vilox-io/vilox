@@ -80,11 +80,11 @@ func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (
 	}
 	device, host, err := p.verifyProxyRoute(ctx, route)
 	if err != nil {
-		return "", proxyroute.Reject("HARMONY_PROXY_REVERSE_TARGET_CHANGED")
+		return "", &proxyroute.Error{Code: "HARMONY_PROXY_REVERSE_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
 	if err != nil {
-		return "", proxyroute.Reject("HARMONY_PROXY_REVERSE_INVENTORY_UNAVAILABLE")
+		return "", &proxyroute.Error{Code: "HARMONY_PROXY_REVERSE_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
 	}
 	found, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host)
 	if err != nil || found || proxyroute.HDCUnambiguous(mappings, route.DebugTarget, device, host) != nil {

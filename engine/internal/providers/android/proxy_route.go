@@ -151,11 +151,11 @@ func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (
 	}
 	transport, device, host, err := p.proxyTransport(ctx, route)
 	if err != nil {
-		return "", proxyroute.Reject("ANDROID_PROXY_REVERSE_TARGET_CHANGED")
+		return "", &proxyroute.Error{Code: "ANDROID_PROXY_REVERSE_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	mappings, err := androidReverseInventory(ctx, transport)
 	if err != nil {
-		return "", proxyroute.Reject("ANDROID_PROXY_REVERSE_INVENTORY_UNAVAILABLE")
+		return "", &proxyroute.Error{Code: "ANDROID_PROXY_REVERSE_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
 	}
 	found, err := proxyroute.ReverseMatch(mappings, "", device, host)
 	if err != nil || found {

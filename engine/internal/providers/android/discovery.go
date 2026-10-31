@@ -55,7 +55,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 	property := func(key string) ([]byte, error) { return run("shell", shellWord("getprop")+" "+shellWord(key)) }
 	qemu, err := property("ro.kernel.qemu")
 	if err != nil {
-		return "", "", errors.New("ANDROID_RUNTIME_KIND_UNCONFIRMED")
+		return "", "", &providers.CodedCause{Code: "ANDROID_RUNTIME_KIND_UNCONFIRMED", Cause: err}
 	}
 	switch strings.TrimSpace(string(qemu)) {
 	case "1":
@@ -66,7 +66,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 			raw, err = run("emu", "avd", "path")
 		}
 		if err != nil {
-			return "", "", errors.New("ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+			return "", "", &providers.CodedCause{Code: "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED", Cause: err}
 		}
 		path, err := parseAVDPath(raw)
 		if err != nil {
@@ -75,8 +75,11 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 		return simulatorIdentityPrefix + path, "simulator", nil
 	case "0", "":
 		raw, err := property("ro.serialno")
+		if err != nil {
+			return "", "", &providers.CodedCause{Code: "ANDROID_HARDWARE_SERIAL_UNCONFIRMED", Cause: err}
+		}
 		serial := strings.TrimSpace(string(raw))
-		if err != nil || !hardwareSerial.MatchString(serial) || unknownSerial(serial) {
+		if !hardwareSerial.MatchString(serial) || unknownSerial(serial) {
 			return "", "", errors.New("ANDROID_HARDWARE_SERIAL_UNCONFIRMED")
 		}
 		return "android:" + serial, "physical", nil
@@ -117,10 +120,13 @@ func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
 func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {
 	kind, err := identityKind(d.PlatformIdentityRef)
 	if err != nil || d.Platform != "android" || d.Kind != kind {
-		return errors.New("ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED")
+		return errors.New("ANDROID_CANONICAL_DEVICE_REQUIRED")
 	}
 	identity, observedKind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
-	if err != nil || identity != d.PlatformIdentityRef || observedKind != kind {
+	if err != nil {
+		return &providers.CodedCause{Code: "ANDROID_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
+	}
+	if identity != d.PlatformIdentityRef || observedKind != kind {
 		return errors.New("ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil
