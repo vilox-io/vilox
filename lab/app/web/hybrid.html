@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vilox Lab Hybrid</title>
+<style>
+body { font-family: sans-serif; margin: 16px; }
+input, button { font-size: 16px; padding: 8px; margin: 4px 0; }
+iframe { width: 100%; height: 140px; border: 1px solid #999; }
+a { display: inline-block; margin-top: 16px; font-size: 18px; }
+</style>
+</head>
+<body>
+<!-- Shared by all Lab platforms. Query: from=<origin>&server=<lab server base URL>. -->
+<p id="lab-web-origin"></p>
+<input id="lab-web-name" placeholder="Name" aria-label="Name">
+<button id="lab-web-submit">Submit</button>
+<p id="lab-web-result"></p>
+<iframe id="lab-web-frame" title="Lab frame"></iframe>
+<a id="lab-web-to-native" href="viloxlab://screen/hybrid?from=web">Back to native</a>
+<script>
+const q = new URLSearchParams(location.search);
+document.getElementById('lab-web-origin').textContent = 'Opened from: ' + (q.get('from') || 'unknown');
+const server = q.get('server');
+if (server) document.getElementById('lab-web-frame').src = server.replace(/\/$/, '') + '/web/frame';
+document.getElementById('lab-web-submit').onclick = () => {
+  document.getElementById('lab-web-result').textContent = 'Hello, ' + document.getElementById('lab-web-name').value;
+};
+</script>
+</body>
+</html>
