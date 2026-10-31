@@ -51,7 +51,7 @@ func TestAttemptCreatesProxyEndpointOnlyForDeclaredNetworkWork(t *testing.T) {
 			// Stop at worker admission after exercising real attempt preparation.
 			// No native device result is fabricated by this resource-ownership test.
 			test.Options.TimeoutMs = 0
-			attempt := o.runAttempt(ctx, run, def, test, device, hold, session.SessionID, 0, "", "")
+			attempt := o.runAttempt(ctx, run, def, test, device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
 			if attempt.Lifecycle != "definition_mismatch" {
 				t.Fatal("did not reach worker admission", attempt)
 			}

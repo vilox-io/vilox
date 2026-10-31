@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"sync"
@@ -34,6 +35,14 @@ func (o *Orchestrator) transitionRun(ctx context.Context, workspace, id string, 
 }
 func (o *Orchestrator) registerAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt) error {
 	_, err := o.transitionRun(ctx, r.WorkspaceID, r.RunID, lifecycle.RunEvent{Kind: "register_attempt", DeviceID: a.DeviceID, Attempt: a})
+	return err
+}
+
+func (o *Orchestrator) recordRunDeviceFailure(ctx context.Context, r contracts.Run, device, stage string, cause error) error {
+	failure := contracts.RunDeviceFailure{DeviceID: device, Stage: stage, Code: cause.Error(),
+		Causes: providers.FailureCodes(cause), At: store.Now()}
+	_, err := o.transitionRun(context.WithoutCancel(ctx), r.WorkspaceID, r.RunID,
+		lifecycle.RunEvent{Kind: "device_failed", DeviceID: device, Failure: failure})
 	return err
 }
 func failedAttempt(a contracts.Attempt, reason string) contracts.Attempt {

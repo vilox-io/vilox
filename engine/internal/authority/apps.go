@@ -216,6 +216,19 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 		// Cleanup remains with this admission until the source takes ownership.
 		// Unknown sources retain the persisted snapshot for formal recovery.
 		source.Artifact, source.ArtifactState, source.ArtifactHash = request.Artifact, "ready", op.ArtifactHash
+		// Publish ownership of the frozen bytes before package identity or
+		// platform preparation. If a provider blocks or the host exits here,
+		// startup recovery can distinguish an owned artifact from an unfinished
+		// copy and close the source without guessing whether a remote install ran.
+		var artifactRevision int64
+		artifactRevision, err = a.Store.GetInWorkspace(ctx, "app_source", op.SourceID, op.WorkspaceID, &appSourceRecord{})
+		if err == nil {
+			err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_source", ID: op.SourceID, Workspace: op.WorkspaceID, Value: source, Expected: &artifactRevision}}, "device.app_artifact_frozen", op.OperationID, nil)
+		}
+		if err != nil {
+			_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(err))
+			return settleErr
+		}
 		request.AppID, err = p.AppArtifactIdentity(ctx, source.Binding.Spec.Device, request.Artifact)
 		if err != nil {
 			_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(err))

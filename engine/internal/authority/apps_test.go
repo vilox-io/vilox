@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/appsource"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -265,6 +266,11 @@ func TestAppPreflightUsesFrozenBytesAndDoesNotLockDeviceLane(t *testing.T) {
 	case frozen = <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("preflight did not start")
+	}
+	var frozenSource appSourceRecord
+	rows, err := a.Store.List(ctx, "app_source", "")
+	if err != nil || len(rows) != 1 || json.Unmarshal(rows[0], &frozenSource) != nil || frozenSource.ArtifactState != "ready" || frozenSource.ArtifactHash == "" {
+		t.Fatal("frozen artifact ownership was not durably published before identity", err, len(rows), frozenSource)
 	}
 	t.Cleanup(func() {
 		select {

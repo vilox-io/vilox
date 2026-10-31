@@ -49,8 +49,8 @@ func TestNetworkAdmissionValidatesExactSelectionsWithoutTakingNeighbors(t *testi
 		}
 	}
 	frozen.Manifest[0].Options.Requires["wire"] = json.RawMessage(`"network"`)
-	if err := o.validateDeviceAdmission(ctx, frozen, []string{"fake-device"}, nil); err == nil || err.Error() != "REQUIRED_NETWORK_BINDING_NOT_CONFIGURED" {
-		t.Fatal("required network guessed manual session", err)
+	if err := o.validateDeviceAdmission(ctx, frozen, []string{"fake-device"}, nil); err != nil {
+		t.Fatal("a case prerequisite blocked selection of independent work", err)
 	}
 	if err := o.validateDeviceAdmission(ctx, frozen, []string{"fake-device"}, map[string]string{"fake-device": second.SessionID}); err != nil {
 		t.Fatal(err)

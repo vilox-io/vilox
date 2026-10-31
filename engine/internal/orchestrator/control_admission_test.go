@@ -26,7 +26,7 @@ func (p *admissionControl) ProbeControl(ctx context.Context, d contracts.Device)
 	return p.Provider.ProbeControl(ctx, d)
 }
 
-func TestIdleDeviceAdmissionConfirmsOnlyApplicableSelection(t *testing.T) {
+func TestRunSelectionDoesNotProbeOrReserveDeviceReadiness(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(t.TempDir())
 	if err != nil {
@@ -62,11 +62,11 @@ func TestIdleDeviceAdmissionConfirmsOnlyApplicableSelection(t *testing.T) {
 	definition := workersup.Definition{Manifest: []workersup.ManifestTest{test}}
 	for i := 0; i < 2; i++ {
 		if err := o.validateDeviceAdmission(ctx, definition, []string{devices[0].DeviceID}, nil); err != nil {
-			t.Fatal("idle device requires a manual warmup before submission", err)
+			t.Fatal("an idle device blocked request validation", err)
 		}
 	}
-	if len(p.probed) != 1 || p.probed[0] != devices[0].DeviceID {
-		t.Fatal("admission probed unrelated/fresh devices", p.probed)
+	if len(p.probed) != 0 {
+		t.Fatal("request validation performed per-device preparation", p.probed)
 	}
 	for _, kind := range []string{"hold", "input", "run"} {
 		rows, err := db.List(ctx, kind, "")

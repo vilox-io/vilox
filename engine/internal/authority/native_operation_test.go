@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -191,6 +192,86 @@ func TestNativeActionNeverRepeatsFailedOrInterruptedSDKCalls(t *testing.T) {
 	}
 }
 
+func TestNativeActionFailureUsesActualEffectsAndOriginalCause(t *testing.T) {
+	for _, scenario := range []struct {
+		name, reply, code, outcome string
+		partial                    bool
+	}{
+		{"rejected", "rejected", "OPERATION_UNSUPPORTED", "failed", false},
+		{"failed-without-effect", "failed", "SDK_OPERATION_FAILED", "failed", false},
+		{"failed-after-effect", "failed", "TEXT_READBACK_FAILED", "partial", true},
+		{"not-connected", "", "NATIVE_REQUEST_NOT_SENT", "failed", false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			a, p, hold := compoundFixture(t)
+			p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
+				if scenario.reply == "" {
+					return nil
+				}
+				return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID,
+					Status: scenario.reply, Code: scenario.code, Partial: scenario.partial}
+			}
+			p.input = func(contracts.NativeCommand) error {
+				return &providers.TransportError{Written: false, Cause: errors.New("carrier absent before write")}
+			}
+			result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest(scenario.name))
+			requireNativeOutcome(t, result, err, scenario.outcome)
+			if result.Code != scenario.code || len(result.InputRefs) != 1 || len(p.inputs()) != 1 {
+				t.Fatal("input cause was erased or failed input was replayed", result, p.inputs())
+			}
+			device := capturedDevice(t, a, context.Background(), hold.DeviceID)
+			if device.Fenced || device.ActiveInputID != "" {
+				t.Fatal("a conclusively ended input made the device unavailable", device)
+			}
+		})
+	}
+}
+
+func TestNativeInputDiagnosticsPersistWithoutChangingSettlementOrReplaying(t *testing.T) {
+	for _, written := range []bool{false, true} {
+		t.Run(strconv.FormatBool(written), func(t *testing.T) {
+			a, p, hold := compoundFixture(t)
+			p.input = func(contracts.NativeCommand) error {
+				return &providers.TransportError{Written: written, Cause: errors.New("owned carrier disconnected")}
+			}
+			ctx := context.Background()
+			result, err := a.ActionNative(ctx, "w", hold.HoldID, "", tapRequest("diagnostic"))
+			want := "failed"
+			settlement := "not_sent"
+			if written {
+				want, settlement = "interrupted", "interrupted"
+			}
+			requireNativeOutcome(t, result, err, want)
+			var input contracts.NativeInput
+			if _, err := a.Store.Get(ctx, "input", result.InputRefs[0], &input); err != nil {
+				t.Fatal(err)
+			}
+			if input.Settlement != settlement || input.Diagnostic.Stage != "dispatch" ||
+				!slices.Contains(input.Diagnostic.Causes, "NATIVE_TRANSPORT_FAILED") ||
+				!slices.Contains(input.Diagnostic.Causes, "CAUSE_UNAVAILABLE") {
+				t.Fatal("native failure lost its original diagnosis or certainty", input)
+			}
+			if err := contracts.Validate("NativeInput", input); err != nil {
+				t.Fatal(err)
+			}
+			projection, err := a.Operation(ctx, "w", input.InputID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(projection.Result)
+			var projected contracts.NativeInput
+			if err != nil || json.Unmarshal(raw, &projected) != nil || !reflect.DeepEqual(input.Diagnostic, projected.Diagnostic) {
+				t.Fatal("operation query dropped the saved diagnostic", projection, err)
+			}
+			fresh := New(a.Store, a.Evidence, []providers.Provider{p})
+			again, err := fresh.ActionNative(ctx, "w", hold.HoldID, "", tapRequest("diagnostic"))
+			if err != nil || !reflect.DeepEqual(again, result) || len(p.inputs()) != 1 {
+				t.Fatal("diagnostic query resumed the original input", again, err)
+			}
+		})
+	}
+}
+
 func TestNativeTargetChangesKeepTheOriginalActionabilityDeadline(t *testing.T) {
 	a, p, h := compoundFixture(t)
 	var deadline time.Time
@@ -212,7 +293,7 @@ func TestNativeTargetChangesKeepTheOriginalActionabilityDeadline(t *testing.T) {
 	request := tapRequest("continuously-changing-target")
 	request.TimeoutMs = 650
 	outcome, _ := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
-	if outcome.Code != "NATIVE_OPERATION_TIMEOUT" || len(p.inputs()) == 0 || len(p.Provider.Commands()) != 0 {
+	if outcome.Status != "failed" || outcome.Code != "NATIVE_OPERATION_TIMEOUT" || len(p.inputs()) == 0 || len(p.Provider.Commands()) != 0 {
 		t.Fatal("changing targets executed SDK input or escaped their budget", outcome, p.inputs())
 	}
 }

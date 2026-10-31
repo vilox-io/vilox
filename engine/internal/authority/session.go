@@ -41,6 +41,12 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 // Admission closes before native I/O. Status and stop use the control channel,
 // so a blocked SDK call cannot keep this request behind the UI task it stops.
 func (a *Authority) beginStopLocked(ctx context.Context, d contracts.Device) (contracts.Device, error) {
+	// A manual owner may exist before native preparation. There is no native
+	// producer to fence or stop in that state; changing Fenced here would make
+	// the hold impossible to release and strand an otherwise unprepared device.
+	if d.SessionID == "" && d.PreparationID == "" && d.ActiveInputID == "" {
+		return d, nil
+	}
 	d.Fenced = true
 	docs, err := a.interruptPreparation(ctx, d)
 	if err != nil {

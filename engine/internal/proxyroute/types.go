@@ -37,9 +37,11 @@ type VerifyListener func(context.Context, string, string, string, string) error
 type Error struct {
 	Code         string
 	BeforeEffect bool
+	Cause        error
 }
 
 func (e *Error) Error() string { return e.Code }
+func (e *Error) Unwrap() error { return e.Cause }
 func Reject(code string) error { return &Error{Code: code, BeforeEffect: true} }
 
 func Device(route Route) contracts.Device {

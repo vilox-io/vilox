@@ -5,6 +5,7 @@ import type {
   Device,
   Workspace,
   Run,
+  RunDeviceFailure,
   Hold,
   Observation,
   UINode,
@@ -132,6 +133,12 @@ function inputResult(input: NativeInput) {
   if (input.settlement === "rejected_before_effect") return "生效前拒绝";
   return "未发送";
 }
+const nativeDiagnosticStages: Record<NonNullable<NativeInput["diagnostic"]>["stage"], string> = {
+  dispatch: "请求派发", reply: "回执校验", state: "执行归属", persist: "记录持久化",
+};
+const deviceFailureStages: Record<RunDeviceFailure["stage"], string> = {
+  admission: "设备接入", control: "设备连接", network: "网络准备", install: "App 安装", target: "运行目标",
+};
 function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: NativeInput[] }) {
   const deviceName = (id: string) =>
     deviceLabel(report.devices?.find((device) => device.deviceId === id), id);
@@ -154,7 +161,8 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
               <strong>{input.operation}</strong>
               <p>{deviceName(input.deviceId)} · {attemptId ? attemptName(attemptId) : "运行层"}{origin?.purpose ? ` · ${origin.purpose}` : ""}</p>
               <p>{inputResult(input)} · <span className="mono">{input.inputId}</span></p>
-              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : `平台工具：${input.receipt?.terminalBasis ?? input.errorCode ?? "未返回"}`}</p>
+              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : input.receipt ? `平台工具：${input.receipt.terminalBasis ?? input.receipt.outcome}` : `执行回执：未返回${input.errorCode ? ` · ${input.errorCode}` : ""}`}</p>
+              {input.diagnostic && <p className="warning-text">失败阶段：{nativeDiagnosticStages[input.diagnostic.stage]}，原始原因见详情。</p>}
               <details>
                 <summary>回执与归属详情</summary>
                 <pre>{json({
@@ -171,6 +179,7 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
                   execution: input.execution,
                   sessionId: input.sessionId,
                   errorCode: input.errorCode,
+                  diagnostic: input.diagnostic,
                   releaseProofRef: input.releaseProofRef,
                 })}</pre>
               </details>
@@ -506,6 +515,14 @@ export function ReportView({
         封存于 {date(report.sealedAt)} ·{" "}
         {online ? "已校验清单" : "本机保存的封存版本，仅只读"}
       </p>
+      {!!report.run.deviceFailures?.length && <section className="panel" aria-label="设备与网络准备失败">
+        <h3>设备与网络准备</h3>
+        {report.run.deviceFailures.map(failure => <div className="check-card" key={failure.deviceId + ":" + failure.stage + ":" + failure.at}>
+          <strong>{deviceLabel(report.devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)} · {deviceFailureStages[failure.stage]}</strong>
+          <p className="warning-text">{failure.code}</p>
+          <details><summary>原始诊断</summary><pre>{failure.causes.join("\n")}</pre></details>
+        </div>)}
+      </section>}
       <ReportNativeTimeline report={report} inputs={nativeInputs} />
       {report.qualification && <section className="panel">
         <h3>{report.qualification.status === "qualified" ? "测试驱动无需模型复跑：已验证" : "测试驱动无需模型复跑：未通过验证"}</h3>

@@ -22,13 +22,21 @@ func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contr
 			resource.OwnerID == r.RunID && resource.DeviceID == a.DeviceID && resource.Metadata["attemptId"] == a.AttemptID
 }
 
-func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int, previous, retryReason string) contracts.Attempt {
+type attemptNetwork struct {
+	sessionID      string
+	admissionError error
+}
+
+func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, network attemptNetwork, index int, previous, retryReason string) contracts.Attempt {
 	obs, definitionErr := obligations(t)
 	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
 	var preparationStage string
 	var preparationError error
 	failPreparation := func(stage string, cause error) {
 		a.Lifecycle = "prepare_failed"
+		if ctx.Err() != nil {
+			a.Lifecycle = "cancelled"
+		}
 		preparationStage, preparationError = stage, cause
 	}
 	for _, v := range obs {
@@ -53,6 +61,22 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if ctx.Err() != nil {
 		a.Lifecycle = "cancelled"
 	}
+	if a.Lifecycle == "running" {
+		for _, obligation := range obs {
+			if obligation.Required && (obligation.Source == "ui" || obligation.Source == "visual") && d.Capabilities["observe"].Status != "available" {
+				failPreparation("capabilities", errors.New("OBSERVATION_CAPABILITY_UNAVAILABLE"))
+				break
+			}
+		}
+	}
+	if mode := t.Options.Reset[d.Platform]; a.Lifecycle == "running" && mode != "" {
+		if d.Capabilities["reset."+mode].Status != "available" {
+			failPreparation("reset", errors.New("DECLARED_RESET_CAPABILITY_UNAVAILABLE"))
+		} else if mode == "reinstall" && resetArtifact(o, def, d) == "" {
+			failPreparation("reset", errors.New("FROZEN_REINSTALL_ARTIFACT_REQUIRED"))
+		}
+	}
+
 	if a.Lifecycle == "running" && t.Options.Reset[d.Platform] != "" {
 		mode := t.Options.Reset[d.Platform]
 		resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -69,15 +93,19 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	}
 
 	needsNetwork := requiresNetwork(t) || t.Options.Network.Scope != ""
-	if a.Lifecycle == "running" && needsNetwork && networkSession == "" {
-		failPreparation("network.admission", errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"))
+	if a.Lifecycle == "running" && needsNetwork {
+		if network.admissionError != nil {
+			failPreparation("network.admission", network.admissionError)
+		} else if network.sessionID == "" {
+			failPreparation("network.admission", errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"))
+		}
 	}
-	if a.Lifecycle == "running" && needsNetwork && networkSession != "" {
+	if a.Lifecycle == "running" && needsNetwork && network.sessionID != "" {
 		rules, err := networkRules(ctx, def, t)
 		if err != nil {
 			failPreparation("network.rules", err)
 		} else {
-			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules)
+			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules)
 			if activateErr != nil {
 				failPreparation("network.activate", activateErr)
 			} else {
@@ -85,6 +113,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			}
 		}
 	}
+
 	if err := o.Store.Put(context.Background(), "attempt", a.AttemptID, r.WorkspaceID, a); err != nil {
 		return failedAttempt(a, "attempt_preparation_not_durable")
 	}
@@ -140,6 +169,10 @@ func (o *Orchestrator) recordPreparationFailure(ctx context.Context, workspace s
 		"attemptId": attempt.AttemptID, "runId": attempt.RunID, "deviceId": attempt.DeviceID,
 		"stage": stage, "error": cause.Error(),
 	}
+	// Public wrappers keep stable codes. Preserve every internal cause in the
+	// owned evidence, including joined recovery failures, before that chain is
+	// projected into a preparation status.
+	diagnostic["causes"] = providers.FailureCodes(cause)
 	var command *providers.CommandError
 	if errors.As(cause, &command) {
 		// Process output is already bounded by the transport. Keep it in the

@@ -85,6 +85,23 @@ function input(inputId, operation, extra = {}) {
     settlement: "settled_ok", createdAt: "2026-10-18T00:00:00Z", ...extra,
   };
 }
+test("device admission failure stays visible without an attempt and does not erase another device result", () => {
+  const html = render({ applicable: true, status: "not_started", verdict: { headline: "incomplete", reasons: ["prepare_failed"] } }, {
+    run: { runId: "run", deviceIds: ["device", "ready"], cleanup: [], verdict: { headline: "incomplete", reasons: [], flags: [] },
+      deviceFailures: [{ deviceId: "device", stage: "admission", code: "DEVICE_BUSY", causes: ["owned by another task"], at: "2026-10-31T00:00:00Z" }] },
+    devices: [{ deviceId: "device", alias: "占用中的手机" }, { deviceId: "ready", alias: "已完成的手机" }],
+    matrix: [
+      { testId: "test", title: "原始用例", deviceId: "device", applicable: true, status: "not_started", verdict: { headline: "incomplete", reasons: ["prepare_failed"] } },
+      { testId: "test", title: "原始用例", deviceId: "ready", applicable: true, status: "finished", verdict: { headline: "pass", reasons: [] } },
+    ],
+  });
+  assert.match(html, /设备与网络准备失败/);
+  assert.match(html, /占用中的手机 · 设备接入/);
+  assert.match(html, /DEVICE_BUSY/);
+  assert.match(html, /owned by another task/);
+  assert.match(html, /准备失败/);
+  assert.match(html, /badge pass/);
+});
 function attempt(attemptId, index, inputs = []) {
   return {
     attemptId, runId: "run", testId: "test", deviceId: "device", index, inputs,
@@ -111,9 +128,21 @@ test("native ledger and attempt inputs merge once and preserve the final unknown
   });
   assert.equal((html.match(/data-input-id="shared-input"/g) ?? []).length, 1);
   assert.match(html, /本次执行中断/);
-  assert.match(html, /平台工具：未返回/);
+  assert.match(html, /执行回执：未返回/);
   assert.match(html, /timeline-dot undetermined/);
   assert.doesNotMatch(html, /原生终止回执/);
+});
+test("an interrupted native input exposes its diagnostic without inventing a terminal receipt", () => {
+  const diagnostic = { stage: "dispatch", causes: ["NATIVE_TRANSPORT_FAILED", "connection reset by peer"] };
+  const html = render({}, {
+    nativeInputs: [input("lost-reply", "tap", {
+      certaintyMode: "native_rpc", settlement: "interrupted", errorCode: "NATIVE_EXECUTION_INTERRUPTED", diagnostic,
+    })],
+  });
+  assert.match(html, /本次执行中断/);
+  assert.match(html, /失败阶段：请求派发/);
+  assert.match(html, /connection reset by peer/);
+  assert.doesNotMatch(html, /原生调用：completed|timeline-dot pass|平台工具：/);
 });
 test("retry shows the frozen previous attempt, reset input and next attempt relation", () => {
   const reset = input("reset-before-retry", "reset", {

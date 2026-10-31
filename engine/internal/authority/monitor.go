@@ -211,7 +211,8 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 	if err == nil || observed.Readiness["program"].Status != "ready" || observed.SessionID == "" {
 		return observed, err
 	}
-	if err = a.probeControl(ctx, observed, true); err != nil {
+	probe, err := a.probeControl(ctx, observed, true)
+	if err != nil {
 		return observed, err
 	}
 	current, err := a.Device(ctx, observed.DeviceID)
@@ -224,7 +225,14 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 	if current.Fenced {
 		return current, &Error{Code: "INPUT_FENCED", NotAdmitted: true, Settlement: "not_sent"}
 	}
-	return current, RequireControl(current)
+	err = RequireControl(current)
+	if current.Control == probe.control {
+		var unavailable *Error
+		if errors.As(err, &unavailable) {
+			unavailable.Cause = probe.cause
+		}
+	}
+	return current, err
 }
 
 func (a *Authority) ProbeControls(ctx context.Context) error {
@@ -239,7 +247,7 @@ func (a *Authority) probeControls(ctx context.Context, devices []contracts.Devic
 	errorsCh := make(chan error, len(devices))
 	for _, device := range devices {
 		wg.Add(1)
-		go func(d contracts.Device) { defer wg.Done(); errorsCh <- a.probeControl(ctx, d, false) }(device)
+		go func(d contracts.Device) { defer wg.Done(); _, err := a.probeControl(ctx, d, false); errorsCh <- err }(device)
 	}
 	wg.Wait()
 	close(errorsCh)
@@ -249,7 +257,18 @@ func (a *Authority) probeControls(ctx context.Context, devices []contracts.Devic
 	}
 	return result
 }
-func (a *Authority) probeControl(ctx context.Context, observed contracts.Device, wait bool) error {
+
+type controlProbeResult struct {
+	control contracts.DeviceControl
+	cause   error
+}
+
+// A disconnected control response is a published device fact. Keep its cause
+// separate from an inability to publish facts; demand admission can expose the
+// original failure without making background inventory fail as a whole.
+func (a *Authority) probeControl(ctx context.Context, observed contracts.Device, wait bool) (controlProbeResult, error) {
+	var result controlProbeResult
+	var probeFailure error
 	started := store.Now()
 	next := contracts.DeviceControl{Status: "needs_attention", CheckedAt: started, Basis: "native executor has not been prepared"}
 	if observed.SessionID != "" && observed.Readiness["program"].Status == "ready" {
@@ -263,7 +282,7 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 		}
 		cancel()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return result, ctx.Err()
 		}
 		if err == nil {
 			next = readyControl(observed, "matching native executor responded on its pinned control connection")
@@ -272,32 +291,34 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 			if observed.HoldID != "" {
 				var hold contracts.Hold
 				if _, readErr := a.Store.Get(ctx, "hold", observed.HoldID, &hold); readErr != nil {
-					return readErr
+					return result, readErr
 				}
 				workspace = hold.WorkspaceID
 			}
-			if _, reconnectErr := a.Reattach(ctx, workspace, observed); reconnectErr == nil {
-				return nil
+			_, reconnectErr := a.Reattach(ctx, workspace, observed)
+			if reconnectErr == nil {
+				return result, nil
 			}
+			probeFailure = errors.Join(err, reconnectErr)
 			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
 		}
 	}
 	lock := a.lane(observed.DeviceID)
 	if wait {
 		if err := lock.LockContext(ctx); err != nil {
-			return err
+			return result, err
 		}
 	} else if !lock.TryLock() {
-		return errDeviceFactsBusy
+		return result, errDeviceFactsBusy
 	}
 	defer lock.Unlock()
 	var current contracts.Device
 	revision, err := a.Store.Get(ctx, "device", observed.DeviceID, &current)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if !sameControlConnection(observed, current) || current.Readiness["program"].Status != observed.Readiness["program"].Status {
-		return nil
+		return result, nil
 	}
 	boundary := next.CheckedAt
 	if next.Status != "connected" {
@@ -306,8 +327,11 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 		boundary = started
 	}
 	if controlCheckedAfter(current.Control, boundary) {
-		return nil
+		return result, nil
 	}
 	current.Control = next
-	return a.saveDeviceFacts(ctx, current, &revision, "device.control_changed")
+	if err := a.saveDeviceFacts(ctx, current, &revision, "device.control_changed"); err != nil {
+		return result, err
+	}
+	return controlProbeResult{control: next, cause: probeFailure}, nil
 }

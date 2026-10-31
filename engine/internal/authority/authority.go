@@ -24,9 +24,11 @@ type Error struct {
 	InputID     string
 	Settlement  string
 	NotAdmitted bool
+	Cause       error
 }
 
 func (e *Error) Error() string { return e.Code }
+func (e *Error) Unwrap() error { return e.Cause }
 
 type Authority struct {
 	preparations    map[string]*preparationCall
@@ -231,12 +233,12 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if err := contracts.Validate("input:"+op, params); err != nil {
 		return contracts.NativeInput{}, errors.New("INVALID_INPUT_PARAMETERS")
 	}
+	provider := a.providers[preview.Platform]
+	if provider == nil {
+		return contracts.NativeInput{}, &Error{Code: "PROVIDER_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
+	}
 	if op == "install" || op == "reset" && params["mode"] == "reinstall" {
-		provider := a.providers[preview.Platform]
 		artifact, _ := params["artifact"].(string)
-		if provider == nil {
-			return contracts.NativeInput{}, errors.New("PROVIDER_UNAVAILABLE")
-		}
 		if err := provider.ValidateInstallArtifact(ctx, preview, app, artifact); err != nil {
 			return contracts.NativeInput{}, &Error{Code: err.Error(), NotAdmitted: true}
 		}
@@ -458,7 +460,6 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		command.Observation = contracts.NativeCaptureRef{CaptureSeq: obs.CaptureSeq, SessionID: obs.SessionID, AppContext: obs.AppContext, Viewport: obs.Viewport}
 	}
 
-	provider := a.providers[d.Platform]
 	deadline := time.Now().Add(settleBudget)
 	if outer, ok := ctx.Deadline(); ok && outer.Before(deadline) {
 		deadline = outer
@@ -468,10 +469,6 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	m.Unlock()
 	defer cancel()
 	defer a.finishCall(d.DeviceID, id, call)
-	if provider == nil {
-		return a.uncertain(workspace, i, "provider_unavailable")
-	}
-
 	var receipt contracts.Receipt
 	var reply contracts.NativeExecutionReply
 	if op == "web.click" || op == "web.fill" || op == "web.scroll" {
@@ -494,6 +491,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	defer m.Unlock()
 	var recorded contracts.NativeInput
 	if _, err := a.Store.Get(context.Background(), "input", id, &recorded); err != nil {
+		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "persist", Causes: providers.FailureCodes(err)}
 		return a.uncertainLocked(workspace, i)
 	}
 	// Stop may have ended this session while its response was returning. The
@@ -504,6 +502,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	i = recorded
 	i.FinishedAt = responseAt
 	if e != nil {
+		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "dispatch", Causes: providers.FailureCodes(e)}
 		var transport *providers.TransportError
 		if errors.As(e, &transport) && !transport.Written {
 			i.Settlement = "not_sent"
@@ -512,7 +511,12 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			return a.uncertainLocked(workspace, i)
 		}
 	} else if cap.CertaintyMode == "native_rpc" {
-		if reply.RequestID != id || reply.SessionID != d.SessionID || contracts.Validate("NativeExecutionReply", reply) != nil {
+		replyError := contracts.Validate("NativeExecutionReply", reply)
+		if reply.RequestID != id || reply.SessionID != d.SessionID {
+			replyError = errors.New("NATIVE_REPLY_IDENTITY_MISMATCH")
+		}
+		if replyError != nil {
+			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: providers.FailureCodes(replyError)}
 			return a.uncertainLocked(workspace, i)
 		}
 		i.Execution = reply
@@ -530,6 +534,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		}
 	} else {
 		if !matches(i, receipt) || !terminal(receipt) || receipt.Source != "verified_tool_receipt" {
+			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: []string{"NATIVE_RECEIPT_UNCONFIRMED"}}
 			return a.uncertainLocked(workspace, i)
 		}
 		i.Receipt = receipt
@@ -549,6 +554,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return i, loadErr
 	}
 	if current.SessionID != d.SessionID || current.HoldID != h.HoldID {
+		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "state", Causes: []string{"NATIVE_SESSION_OWNER_CHANGED"}}
 		return a.uncertainLocked(workspace, i)
 	}
 	if current.ActiveInputID == id {
@@ -562,6 +568,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		current.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: responseAt, Basis: "executor session changed; this request was rejected before execution", SessionID: d.SessionID}
 	}
 	if err := a.Store.Batch(context.Background(), []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i}, {Kind: "device", ID: d.DeviceID, Value: current}}, "input.settled", id, nil); err != nil {
+		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "persist", Causes: providers.FailureCodes(err)}
 		return a.uncertainLocked(workspace, i)
 	}
 	if settledState != nil {
@@ -581,12 +588,6 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 // their own App-context anchor; both use the same ownership/input ledger.
 func RequiresObservation(operation string) bool { return contracts.InputRequiresObservation[operation] }
 
-func (a *Authority) uncertain(workspace string, i contracts.NativeInput, reason string) (contracts.NativeInput, error) {
-	m := a.lane(i.DeviceID)
-	m.Lock()
-	defer m.Unlock()
-	return a.uncertainLocked(workspace, i)
-}
 func (a *Authority) uncertainLocked(workspace string, i contracts.NativeInput) (contracts.NativeInput, error) {
 	i.Settlement = "interrupted"
 	i.FinishedAt = store.Now()
@@ -784,7 +785,11 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	if e != nil {
 		return e
 	}
-	if unknown || !clear || d.Fenced {
+	// Releasing an owner requires resolved inputs and closed producers. Fencing
+	// controls admission to the native connection, not ownership of a finished
+	// task. Keep that fence for explicit preparation/reset after releasing the
+	// hold; its presence alone must not create a Release/Prepare deadlock.
+	if unknown || !clear {
 		h.State = "needs_attention"
 		if e = a.Store.Put(ctx, "hold", hold, workspace, h); e != nil {
 			return e

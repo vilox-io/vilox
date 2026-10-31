@@ -63,8 +63,19 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		return &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "device holder scope changed"}
 	}
 	if released.State != "released" {
-
-		_, networkErr := o.Net.CloseRun(ctx, r.WorkspaceID, r.NetworkSessions[device], device, r.RunID)
+		networkErr := error(nil)
+		sessionID := r.NetworkSessions[device]
+		if sessionID != "" {
+			var selected contracts.NetworkSession
+			if _, readErr := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &selected); readErr != nil {
+				networkErr = readErr
+			} else if selected.BorrowedBy == r.RunID {
+				// Only the run that successfully borrowed a session may close its
+				// bindings. A failed borrow or another task's borrower is read-only
+				// state for this device lane.
+				_, networkErr = o.Net.CloseRun(ctx, r.WorkspaceID, sessionID, device, r.RunID)
+			}
+		}
 		if networkErr == nil {
 			current, err := o.Authority.Device(ctx, device)
 			if err != nil {
@@ -121,6 +132,11 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	}
 	if session.DeviceID != device {
 		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + sessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "selected network session device identity changed"}
+	}
+	if session.BorrowedBy != r.RunID {
+		// This run never owned the selected session (or it was borrowed by
+		// another run). Do not close or restore another task's network state.
+		return nil
 	}
 	if session.BorrowedBy == r.RunID {
 		_, restoreErr := o.resumeOwnedNetwork(ctx, r.WorkspaceID, session)

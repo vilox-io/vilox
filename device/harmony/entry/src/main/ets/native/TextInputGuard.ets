@@ -6,7 +6,7 @@ export enum TextInputStep {
 }
 export enum TextInputCheck {
   CaptureTarget = 'capture_target', Session = 'session', Layout = 'layout', Identity = 'identity',
-  AccessibilityUnique = 'accessibility_unique', TargetFacts = 'target_facts', NativeBinding = 'native_binding',
+  TargetFacts = 'target_facts', NativeBinding = 'native_binding',
   TreeID = 'tree_id', TreeType = 'tree_type', Editable = 'editable', TreeEnabled = 'tree_enabled', Visible = 'visible',
   ValueType = 'value_type', BoundsWidth = 'bounds_width', BoundsHeight = 'bounds_height',
   Window = 'window', DisplaySize = 'display_size', Rotation = 'rotation', Foreground = 'foreground',
@@ -59,7 +59,7 @@ export class TextInputGuard {
     if (code !== undefined) { result += ' sdkCode=' + String(code); }
     if (cause instanceof NativeAPIFailure && cause.lookupAPI !== undefined) { result += ' lookupAPI=' + cause.lookupAPI; }
     const checks: Array<TextInputCheck> = [TextInputCheck.CaptureTarget, TextInputCheck.Session, TextInputCheck.Identity,
-      TextInputCheck.AccessibilityUnique, TextInputCheck.NativeBinding,
+      TextInputCheck.NativeBinding,
       TextInputCheck.TreeID, TextInputCheck.TreeType, TextInputCheck.Editable, TextInputCheck.TreeEnabled, TextInputCheck.Visible,
       TextInputCheck.ValueType, TextInputCheck.BoundsWidth, TextInputCheck.BoundsHeight,
       TextInputCheck.Foreground, TextInputCheck.Width, TextInputCheck.Height, TextInputCheck.Rotation,

@@ -61,7 +61,7 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 	if requested.TeamID != "" && requested.TeamID != providers.Parameter(record, "teamId") {
 		return nil, nil
 	}
-	if err = a.probeControl(ctx, device, true); err != nil {
+	if _, err = a.probeControl(ctx, device, true); err != nil {
 		return nil, err
 	}
 	current, err := a.Device(ctx, id)

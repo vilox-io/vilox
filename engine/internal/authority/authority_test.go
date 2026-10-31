@@ -113,6 +113,24 @@ func TestDiskFailureDoesNotDispatch(t *testing.T) {
 		t.Fatal("dispatched without durable host intent")
 	}
 }
+
+func TestMissingExecutionProviderRejectsBeforePublishingInput(t *testing.T) {
+	a, p, hold := setup(t)
+	delete(a.providers, "android")
+	input, err := a.Input(context.Background(), "w", hold.HoldID, "", "missing-provider", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+	var rejection *Error
+	if !errors.As(err, &rejection) || !rejection.NotAdmitted || rejection.Settlement != "not_sent" || input.InputID != "" {
+		t.Fatal("an unavailable dispatcher was recorded as an uncertain effect", input, err)
+	}
+	var saved contracts.NativeInput
+	if _, err = a.Store.Get(context.Background(), "input", "missing-provider", &saved); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal(saved, err)
+	}
+	d := capturedDevice(t, a, context.Background(), hold.DeviceID)
+	if d.Fenced || d.ActiveInputID != "" || len(p.Commands()) != 0 {
+		t.Fatal("missing provider changed native execution", d)
+	}
+}
 func TestFailedStopWritePoisonsAdmission(t *testing.T) {
 	a, p, h := setup(t)
 	ctx := context.Background()

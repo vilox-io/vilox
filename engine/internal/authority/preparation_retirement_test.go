@@ -76,6 +76,109 @@ func TestExplicitPreparationRebuildsFencedUnpreparedConnection(t *testing.T) {
 	}
 }
 
+func TestStopManualOnUnpreparedDeviceDoesNotTrapItsHold(t *testing.T) {
+	a, provider, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID); err != nil {
+		t.Fatal(err)
+	}
+	before := capturedDevice(t, a, ctx, device)
+	if before.SessionID != "" || before.PreparationID != "" || before.Fenced {
+		t.Fatal("fixture did not represent an unprepared device", before)
+	}
+	hold, err := a.Acquire(ctx, "w", device, "audit-operator", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.StopManual(ctx, "w", device, hold.HoldID, "audit-operator"); err != nil {
+		t.Fatal("stopping an unprepared manual owner failed", err)
+	}
+	afterStop := capturedDevice(t, a, ctx, device)
+	if afterStop.Fenced || afterStop.HoldID != hold.HoldID || afterStop.SessionID != "" || afterStop.PreparationID != "" {
+		t.Fatal("stop changed an unprepared owner into a trapped fence", afterStop)
+	}
+	if err = a.Release(ctx, "w", hold.HoldID); err != nil {
+		t.Fatal("unprepared manual hold could not be released", err)
+	}
+	fresh, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil || fresh.Device.Fenced || fresh.Device.SessionID == "" || fresh.Device.PreparationID == prepared.Device.PreparationID {
+		t.Fatal("released unprepared device could not be prepared", fresh, err)
+	}
+	if len(provider.Commands()) != 0 {
+		t.Fatal("unprepared stop/release replayed native work", provider.Commands())
+	}
+}
+
+func TestReleaseUnpreparedFenceRequiresClosedSourcesAndResolvedInputs(t *testing.T) {
+	for _, pendingSource := range []string{"none", "input", "closure"} {
+		t.Run(pendingSource, func(t *testing.T) {
+			a, p, device := bindingLifecycleFixture(t)
+			ctx := context.Background()
+			prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID); err != nil {
+				t.Fatal(err)
+			}
+			hold, err := a.Acquire(ctx, "w", device, "operator", "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			current := capturedDevice(t, a, ctx, device)
+			current.Fenced = true
+			if err = a.Store.Put(ctx, "device", device, "", current); err != nil {
+				t.Fatal(err)
+			}
+			if pendingSource == "input" {
+				input := contracts.NativeInput{InputID: "unknown", OwnerID: hold.OwnerID, DeviceID: device,
+					SessionID: "unconfirmed-native-session", Settlement: "interrupted", CertaintyMode: "native_rpc"}
+				if err = a.Store.Put(ctx, "input", input.InputID, "w", input); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pendingSource == "closure" {
+				resource := contracts.ResourceClosure{ResourceID: "producer", OwnerScope: "manual", OwnerID: hold.OwnerID,
+					DeviceID: device, Kind: "native_transport", Critical: true, Status: "unresolved"}
+				if err = a.Store.Put(ctx, "closure", resource.ResourceID, "w", resource); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = a.Release(ctx, "w", hold.HoldID)
+			if pendingSource != "none" {
+				if err == nil || !capturedDevice(t, a, ctx, device).Fenced {
+					t.Fatal("unresolved source was released", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal("a retired device retained an owner solely because of its fence flag", err)
+			}
+			closed, err := a.Hold(ctx, hold.HoldID, "w")
+			if err != nil || closed.State != "released" || closed.ReleaseProof == "" {
+				t.Fatal(closed, err)
+			}
+			if !capturedDevice(t, a, ctx, device).Fenced {
+				t.Fatal("releasing ownership reopened the native connection")
+			}
+			if _, err = a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Commands()) != 0 {
+				t.Fatal("releasing an unprepared owner dispatched input", p.Commands())
+			}
+			var historical contracts.PreparationRecord
+			if _, err = a.Store.Get(ctx, "preparation", prepared.Device.PreparationID, &historical); err != nil || historical.State != "resources_closed" {
+				t.Fatal(historical, err)
+			}
+		})
+	}
+}
+
 func TestPreparationRetirementAllowsAppManagementWithoutNativeControl(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("App source identity requires macOS libproc")

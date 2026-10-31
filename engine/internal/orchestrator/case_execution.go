@@ -23,7 +23,7 @@ func interruptedAttempt(attempt contracts.Attempt) bool {
 
 // Each iteration launches a complete author process with fresh fixtures, hooks,
 // node handles and Mock state. Recovery never resumes an instruction offset.
-func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network string) bool {
+func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network attemptNetwork) bool {
 	assertionRetries, recoveries := 0, 0
 	qualificationPasses := 0
 	previous, reason := "", ""

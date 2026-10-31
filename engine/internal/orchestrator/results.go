@@ -8,12 +8,13 @@ import (
 )
 
 type CaseResult struct {
-	TestID     string            `json:"testId"`
-	Title      string            `json:"title"`
-	DeviceID   string            `json:"deviceId"`
-	Applicable bool              `json:"applicable"`
-	Status     string            `json:"status"`
-	Verdict    contracts.Verdict `json:"verdict"`
+	TestID             string                      `json:"testId"`
+	Title              string                      `json:"title"`
+	DeviceID           string                      `json:"deviceId"`
+	Applicable         bool                        `json:"applicable"`
+	Status             string                      `json:"status"`
+	Verdict            contracts.Verdict           `json:"verdict"`
+	PreparationFailure *contracts.RunDeviceFailure `json:"preparationFailure,omitempty"`
 }
 
 func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []CaseResult {
@@ -41,6 +42,14 @@ func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []
 					result.Verdict.Flags = []string{"cancelled"}
 				} else if r.Lifecycle == "host_interrupted" {
 					reason = "host_interrupted_before_start"
+				} else {
+					for _, failure := range r.DeviceFailures {
+						if failure.DeviceID == cell.DeviceID && failure.Stage != "network" {
+							result.PreparationFailure = &failure
+							reason = "prepare_failed"
+							break
+						}
+					}
 				}
 				result.Verdict.Reasons = []string{reason}
 			} else if chain[len(chain)-1].SealedAt == "" {

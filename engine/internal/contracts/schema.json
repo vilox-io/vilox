@@ -6851,6 +6851,9 @@
         },
         "errorCode": {
           "type": "string"
+        },
+        "diagnostic": {
+          "$ref": "#/$defs/NativeInputDiagnostic"
         }
       },
       "required": [
@@ -6864,6 +6867,32 @@
         "settlement",
         "createdAt",
         "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeInputDiagnostic": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": [
+            "dispatch",
+            "reply",
+            "state",
+            "persist"
+          ]
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stage",
+        "causes"
       ],
       "additionalProperties": false
     },
@@ -10617,6 +10646,12 @@
             "minLength": 1
           },
           "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
+        },
+        "deviceFailures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunDeviceFailure"
+          }
         }
       },
       "required": [
@@ -10628,6 +10663,46 @@
         "lifecycle",
         "attemptIds",
         "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "RunDeviceFailure": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "admission",
+            "control",
+            "network",
+            "install",
+            "target"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "stage",
+        "code",
+        "causes",
+        "at"
       ],
       "additionalProperties": false
     },

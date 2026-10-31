@@ -9,6 +9,7 @@ type RunEvent struct {
 	Kind     string
 	DeviceID string
 	Attempt  contracts.Attempt
+	Failure  contracts.RunDeviceFailure
 }
 
 // ApplyRun is the only live run transition model. Cancellation is monotonic and
@@ -44,6 +45,13 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 			}
 		}
 		r.CancelledDeviceIDs = append(append([]string{}, r.CancelledDeviceIDs...), event.DeviceID)
+	case "device_failed":
+		if !selected || event.Failure.DeviceID != event.DeviceID || contracts.Validate("RunDeviceFailure", event.Failure) != nil {
+			return r, errors.New("RUN_DEVICE_FAILURE_INVALID")
+		}
+		failure := event.Failure
+		failure.Causes = append([]string{}, failure.Causes...)
+		r.DeviceFailures = append(append([]contracts.RunDeviceFailure{}, r.DeviceFailures...), failure)
 	case "register_attempt":
 		if !selected || event.Attempt.RunID != r.RunID || event.Attempt.DefinitionHash != r.DefinitionHash || event.Attempt.DeviceID != event.DeviceID {
 			return r, errors.New("ATTEMPT_RUN_IDENTITY_MISMATCH")

@@ -3,12 +3,15 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -20,7 +23,9 @@ func TestPreparationFailureRetainsWrappedCommandDiagnosticsInOwnedEvidence(t *te
 		t.Fatal(err)
 	}
 	cause := &providers.CommandError{ExitCode: 1, Stdout: []byte("partial output\n"), Stderr: []byte("cannot bind listener: Address already in use\n"), OutputComplete: true}
-	if err := o.recordPreparationFailure(ctx, w.WorkspaceID, a, "network.activate", fmt.Errorf("route: %w", cause)); err != nil {
+	wrapped := &proxyroute.Error{Code: "PROXY_ROUTE_CARRIER_UNCONFIRMED",
+		Cause: errors.Join(fmt.Errorf("route: %w", cause), errors.New("HDC_REVERSE_MAPPING_MISSING"))}
+	if err := o.recordPreparationFailure(ctx, w.WorkspaceID, a, "network.activate", wrapped); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.Store.Get(ctx, "attempt", a.AttemptID, &a); err != nil || len(a.EvidenceRefs) != 1 {
@@ -33,13 +38,16 @@ func TestPreparationFailureRetainsWrappedCommandDiagnosticsInOwnedEvidence(t *te
 	defer release()
 	var diagnostic struct {
 		Error, Stage string
+		Causes       []string
 		Command      struct {
 			ExitCode       int
 			Stdout, Stderr string
 			OutputComplete bool
 		}
 	}
-	if err := json.Unmarshal(body, &diagnostic); err != nil || diagnostic.Error != "route: PLATFORM_COMMAND_FAILED" || diagnostic.Stage != "network.activate" || diagnostic.Command.ExitCode != 1 || diagnostic.Command.Stdout != string(cause.Stdout) || diagnostic.Command.Stderr != string(cause.Stderr) || !diagnostic.Command.OutputComplete {
+	if err := json.Unmarshal(body, &diagnostic); err != nil || diagnostic.Error != wrapped.Code || diagnostic.Stage != "network.activate" ||
+		!slices.Contains(diagnostic.Causes, "HDC_REVERSE_MAPPING_MISSING") || !slices.Contains(diagnostic.Causes, "PLATFORM_COMMAND_FAILED") ||
+		diagnostic.Command.ExitCode != 1 || diagnostic.Command.Stdout != string(cause.Stdout) || diagnostic.Command.Stderr != string(cause.Stderr) || !diagnostic.Command.OutputComplete {
 		t.Fatal(string(body), err)
 	}
 }
@@ -73,7 +81,7 @@ func TestPreparationFailureRetainsActualStageAndCauseWithoutAuthorOrInput(t *tes
 			if selected == "original" {
 				selected = session.SessionID
 			}
-			attempt := o.runAttempt(ctx, run, definition, networkScopeTest(scenario.scope), device, hold, selected, 0, "", "")
+			attempt := o.runAttempt(ctx, run, definition, networkScopeTest(scenario.scope), device, hold, attemptNetwork{sessionID: selected}, 0, "", "")
 			if attempt.Lifecycle != "prepare_failed" || attempt.SealedAt == "" || len(attempt.AuthorFailures) != 0 || len(attempt.Inputs) != 0 || len(attempt.EvidenceRefs) != 1 || !attempt.EvidenceComplete {
 				t.Fatal("preparation failed without its durable original evidence", attempt)
 			}

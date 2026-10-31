@@ -337,7 +337,7 @@ func TestLateHealthResponseCannotReviveReplacementRuntime(t *testing.T) {
 	p.release = release
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before, false) }()
+	go func() { _, err := a.probeControl(ctx, before, false); done <- err }()
 	<-entered
 	current, _ := a.Device(ctx, before.DeviceID)
 	current.SessionID = "replacement"
@@ -528,7 +528,7 @@ func TestControlProbeFollowsConnectionWithoutRewritingTaskOrUnknownInput(t *test
 	p.entered, p.release = entered, release
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before, false) }()
+	go func() { _, err := a.probeControl(ctx, before, false); done <- err }()
 	<-entered
 	current, _ := a.Device(ctx, before.DeviceID)
 	current.HoldID, current.ActiveInputID, current.Fenced = "new-owner", "uncertain-input", true
@@ -560,7 +560,7 @@ func TestLateFailedControlProbeCannotEraseValidatedNativeObservation(t *testing.
 	p.offline[before.DeviceID] = true
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- a.probeControl(ctx, before, false) }()
+	go func() { _, err := a.probeControl(ctx, before, false); done <- err }()
 	<-entered
 	if _, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true}); err != nil {
 		t.Fatal(err)
