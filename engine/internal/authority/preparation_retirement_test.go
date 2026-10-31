@@ -22,6 +22,60 @@ func requireRetiredPreparation(t *testing.T, d contracts.Device) {
 	}
 }
 
+func TestResetAfterPreparationClosureDoesNotFenceUnpreparedDevice(t *testing.T) {
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID); err != nil {
+		t.Fatal(err)
+	}
+	before := capturedDevice(t, a, ctx, device)
+	if _, err = a.ResetExecution(ctx, "w", before); err == nil || err.Error() != "NATIVE_TRANSPORT_NOT_PREPARED" {
+		t.Fatal("reset of an unprepared device was accepted", err)
+	}
+	if after := capturedDevice(t, a, ctx, device); !reflect.DeepEqual(before, after) {
+		t.Fatal("rejected reset changed the retired device", before, after)
+	}
+	fresh, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil || fresh.Device.Fenced || fresh.Device.PreparationID == prepared.Device.PreparationID || fresh.Device.SessionID == "" {
+		t.Fatal("rejected reset prevented a new preparation", fresh, err)
+	}
+	if len(p.closed) != 1 || len(p.Commands()) != 0 {
+		t.Fatal("rejected reset repeated native work", p.closed, p.Commands())
+	}
+}
+
+func TestExplicitPreparationRebuildsFencedUnpreparedConnection(t *testing.T) {
+	a, p, device := bindingLifecycleFixture(t)
+	ctx := context.Background()
+	prepared, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ClosePreparationResources(ctx, "w", prepared.Device.PreparationID); err != nil {
+		t.Fatal(err)
+	}
+	unprepared := capturedDevice(t, a, ctx, device)
+	unprepared.Fenced = true
+	if err = a.Store.Put(ctx, "device", device, "", unprepared); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"})
+	if err != nil || fresh.Device.Fenced || fresh.Device.SessionID == "" || fresh.Device.PreparationID == prepared.Device.PreparationID {
+		t.Fatal("explicit preparation did not publish its own new connection", fresh, err)
+	}
+	var old contracts.PreparationRecord
+	if _, err = a.Store.Get(ctx, "preparation", prepared.Device.PreparationID, &old); err != nil || old.State != "resources_closed" || !reflect.DeepEqual(old.CandidateDevice, prepared.Device) {
+		t.Fatal("new preparation changed the closed source history", old, err)
+	}
+	if len(p.closed) != 1 || len(p.Commands()) != 0 {
+		t.Fatal("new preparation replayed input or closed the old source again", p.closed, p.Commands())
+	}
+}
+
 func TestPreparationRetirementAllowsAppManagementWithoutNativeControl(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("App source identity requires macOS libproc")

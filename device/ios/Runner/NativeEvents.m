@@ -1357,22 +1357,15 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     BOOL invoking = NO;
     @try {
         XCUIApplicationState finalState;
+        XCUIApplicationState expectedState;
         if ([operation isEqualToString:@"launch"]) {
             invoking = YES;
             [app launch];
-            completed = YES;
-            finalState = app.state;
-            BOOL confirmed = finalState == XCUIApplicationStateRunningForeground;
-            NSLog(@"Vilox native diagnostic: event=lifecycle_state operation=launch after=%ld confirmed=%d", (long)finalState, confirmed);
-            return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
+            expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {
             invoking = YES;
             [app terminate];
-            completed = YES;
-            finalState = app.state;
-            BOOL confirmed = finalState == XCUIApplicationStateNotRunning;
-            NSLog(@"Vilox native diagnostic: event=lifecycle_state operation=terminate after=%ld confirmed=%d", (long)finalState, confirmed);
-            return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
+            expectedState = XCUIApplicationStateNotRunning;
         } else if ([operation isEqualToString:@"background"]) {
             invoking = YES;
             // Backgrounding is a destination change, not a physical button
@@ -1391,12 +1384,23 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             }
             invoking = YES;
             [app activate];
-            completed = YES;
-            finalState = app.state;
-            BOOL confirmed = finalState == XCUIApplicationStateRunningForeground;
-            return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
+            expectedState = XCUIApplicationStateRunningForeground;
+        } else {
+            return @{@"dispatched": @NO, @"confirmed": @NO};
         }
-        return @{@"dispatched": @NO, @"confirmed": @NO};
+        completed = YES;
+        finalState = app.state;
+        BOOL confirmed = finalState == expectedState;
+        if (!confirmed) {
+            // XCTest can return before its application-state observation has
+            // advanced. Await that transition without dispatching again; the
+            // ordinary path retains its single immediate state read.
+            confirmed = [app waitForState:expectedState timeout:2];
+            finalState = app.state;
+            confirmed = confirmed && finalState == expectedState;
+        }
+        NSLog(@"Vilox native diagnostic: event=lifecycle_state operation=%@ after=%ld confirmed=%d", operation, (long)finalState, confirmed);
+        return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
     } @catch (NSException *exception) {
         // The synchronous native primitive already returned. A failed state
         // readback must not erase its completion and strand the input lane.

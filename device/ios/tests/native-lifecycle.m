@@ -12,6 +12,8 @@ typedef NS_ENUM(NSUInteger, XCTWaiterResult) {
 };
 static NSUInteger desktopCalls;
 static BOOL desktopThrows;
+static NSUInteger stateWaits;
+static BOOL stateTransitionThrows;
 
 @interface XCUIApplication : NSObject
 @property(nonatomic) XCUIApplicationState state;
@@ -19,11 +21,14 @@ static BOOL desktopThrows;
 @property(nonatomic) BOOL readThrows;
 @property(nonatomic) BOOL preserveStateAfterDispatch;
 @property(nonatomic) NSUInteger activations;
+@property(nonatomic) NSUInteger launches;
+@property(nonatomic) NSUInteger terminations;
 @property(nonatomic,copy) NSString *bundleIdentifier;
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)launch;
 - (void)terminate;
 - (void)activate;
+- (BOOL)waitForState:(XCUIApplicationState)state timeout:(NSTimeInterval)timeout;
 @end
 @implementation XCUIApplication
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier {
@@ -35,8 +40,15 @@ static BOOL desktopThrows;
     if (_readThrows) @throw [NSException exceptionWithName:@"StateRead" reason:nil userInfo:nil];
     return _state;
 }
-- (void)launch { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
-- (void)terminate { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateNotRunning; }
+- (void)launch { self.launches++; if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
+- (void)terminate { self.terminations++; if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateNotRunning; }
+- (BOOL)waitForState:(XCUIApplicationState)state timeout:(NSTimeInterval)timeout {
+    NSCAssert(timeout > 0 && timeout <= 2, @"Lifecycle confirmation must remain bounded");
+    stateWaits++;
+    if (stateTransitionThrows) @throw [NSException exceptionWithName:@"StateTransition" reason:nil userInfo:nil];
+    if (self.nextState != XCUIApplicationStateUnknown) self.state = self.nextState;
+    return self.state == state;
+}
 - (void)activate {
     if ([self.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         desktopCalls++;
@@ -163,6 +175,7 @@ int main(void) {
             for (NSNumber *confirmed in @[@NO, @YES]) {
                 BOOL expected = confirmed.boolValue;
                 app.preserveStateAfterDispatch = !expected;
+                app.nextState = XCUIApplicationStateUnknown;
                 if ([operation isEqualToString:@"activate"])
                     app.state = XCUIApplicationStateRunningBackground;
                 else if ([operation isEqualToString:@"background"])
@@ -173,6 +186,27 @@ int main(void) {
                 requireWireResult(result, expected);
             }
         }
+        for (NSString *operation in @[@"launch", @"terminate", @"activate"]) {
+            app.preserveStateAfterDispatch = YES;
+            app.state = [operation isEqualToString:@"launch"] ? XCUIApplicationStateNotRunning :
+                ([operation isEqualToString:@"terminate"] ? XCUIApplicationStateRunningForeground : XCUIApplicationStateRunningBackground);
+            app.nextState = [operation isEqualToString:@"terminate"] ? XCUIApplicationStateNotRunning : XCUIApplicationStateRunningForeground;
+            NSUInteger beforeWaits = stateWaits;
+            NSUInteger beforeInputs = app.launches + app.terminations + app.activations;
+            requireWireResult([ViloxNativeEvents lifecycle:operation application:app error:nil], YES);
+            require(stateWaits == beforeWaits + 1 && app.launches + app.terminations + app.activations == beforeInputs + 1,
+                    @"a delayed lifecycle state must be confirmed without redispatching its native operation");
+        }
+        app.state = XCUIApplicationStateRunningForeground;
+        app.preserveStateAfterDispatch = YES;
+        app.nextState = XCUIApplicationStateUnknown;
+        stateTransitionThrows = YES;
+        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app error:nil], NO);
+        stateTransitionThrows = NO;
+        app.preserveStateAfterDispatch = NO;
+        NSUInteger beforeWaits = stateWaits;
+        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app error:nil], YES);
+        require(stateWaits == beforeWaits, @"an immediate terminal state must not add a confirmation wait");
         printf("Native lifecycle: %lu production-method checks passed; no XCTest/device execution\n", (unsigned long)checks);
     }
     return 0;

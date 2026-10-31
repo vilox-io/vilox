@@ -75,7 +75,10 @@ if cargo.is_file() and (ROOT/'desktop/src-tauri/Cargo.lock').is_file():
 else:missing.append({'name':'Rust dependency graph','reason':'Cargo.lock/toolchain unavailable'})
 rustNotices=ROOT/'.toolchains/rust/share/doc/rust'
 if cargo.is_file() and rustNotices.is_dir():
- observe('Rust standard library and compiler builtins',subprocess.check_output([str(cargo.parent/'rustc'),'--version'],text=True).strip(),rustNotices,'compiler-runtime','MIT/Apache-2.0 and bundled notices',[rustNotices/'COPYRIGHT-library.html',*license_files(rustNotices/'licenses')])
+ # The official Rust distribution names these files Apache-2.0.txt, MIT.txt,
+ # LLVM-exception.txt, etc.; they do not have the generic LICENSE prefix.
+ rustLicenseTexts=sorted(path for path in (rustNotices/'licenses').iterdir() if path.is_file())
+ observe('Rust standard library and compiler builtins',subprocess.check_output([str(cargo.parent/'rustc'),'--version'],text=True).strip(),rustNotices,'compiler-runtime','MIT/Apache-2.0 and bundled notices',[rustNotices/'COPYRIGHT-library.html',*rustLicenseTexts])
 else:missing.append({'name':'Rust standard library notices','reason':'Toolchain notices unavailable'})
 node=ROOT/'.toolchains/node';nodeLock=ROOT/'packaging/node-runtime.lock.json'
 if nodeLock.is_file():observe('node',json.loads(nodeLock.read_text())['version'],node,'bundled-runtime','MIT and bundled third-party notices')

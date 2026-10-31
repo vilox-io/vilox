@@ -200,6 +200,9 @@ func (a *Authority) ResumeExecution(ctx context.Context, workspace string, stopp
 }
 
 func (a *Authority) ResetExecution(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
+	if expected.PreparationID == "" || expected.SessionID == "" {
+		return expected, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
+	}
 	stopped, err := a.DrainExecution(ctx, workspace, expected)
 	if err != nil {
 		return stopped, err

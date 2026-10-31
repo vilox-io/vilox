@@ -46,6 +46,33 @@ func TestExecutorReplacementCannotSupersedeUnclosedResources(t *testing.T) {
 		}
 	}
 }
+
+func TestNativePreparationClaimsOnlyAnUnownedDeviceOrClosedBinding(t *testing.T) {
+	device := contracts.Device{DeviceID: "device", Fenced: true}
+	plan := contracts.PreparationRecord{PreparationID: "new", DeviceID: device.DeviceID, BaseDevice: device, Kind: "native"}
+	_, claimed, err := Claim(plan, device, nil)
+	if err != nil || claimed.PreparationID != plan.PreparationID || !claimed.Fenced {
+		t.Fatal("explicit preparation could not claim an unprepared device", claimed, err)
+	}
+	for _, field := range []string{"hold", "input", "session", "preparation"} {
+		changed := device
+		var previous *contracts.PreparationRecord
+		switch field {
+		case "hold":
+			changed.HoldID = "owner"
+		case "input":
+			changed.ActiveInputID = "unknown"
+		case "session":
+			changed.SessionID = "unclosed"
+		case "preparation":
+			changed.PreparationID = "old"
+			previous = &contracts.PreparationRecord{PreparationID: "old", DeviceID: device.DeviceID, State: "needs_attention"}
+		}
+		if _, _, err = Claim(plan, changed, previous); err == nil {
+			t.Fatal("preparation superseded a retained native owner", field)
+		}
+	}
+}
 func TestExecutorClaimRequiresSameSessionAndClosedPriorSource(t *testing.T) {
 	d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior", SessionID: "session"}
 	prior := contracts.PreparationRecord{PreparationID: "prior", DeviceID: d.DeviceID, State: "resources_closed"}
