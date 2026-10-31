@@ -7,9 +7,8 @@
 | 项 | 位置 |
 |---|---|
 | 集成分支 | `v2`，从 main 的 `c3dde86` 拉出，所有工作都合到这里 |
-| `v2` 工作目录 | `vilox-wt/v2`（与主仓库 `vilox/` 同级） |
-| 主仓库 `vilox/` | 停在 `main`。工作区里有两个不是本轮写的未提交改动：`engine/internal/providers/android/preparation_process.go` 及其测试。没有动它们，接手前请向用户确认来源 |
-| 子分支 | `v2-ios-runner`、`v2-worker-pool`、`v2-mock-scope`、`v2-cli-mcp`、`v2-studio` 没有任何提交，可以直接删除。其余子分支已全部合入 `v2` |
+| 工作位置 | 就在当前仓库 `vilox/` 里，切到 `v2` 分支即可（`git switch v2`）。不使用单独的 worktree |
+| 子分支 | 并行开发用过的 `v2-*` 子分支已经合入或删除，只剩 `v2` |
 
 规则：
 - 不做旧数据、旧协议兼容。
@@ -42,14 +41,12 @@
 | `python3 contracts/generate.py --check` | 通过 |
 | `go test ./...` | 只有 orchestrator 包的 `TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage` 失败，其余全部通过 |
 
-这个失败的原因很可能是新工作目录里没有构建 Worker，依据有两条：
-- 测试依赖 `worker/dist/runner.js`，而 `vilox-wt/v2` 下还没有 `worker/dist`。
-- 主仓库 `vilox/` 有 `worker/dist`，main 上的全量测试是通过的。
+这个失败发生在一个当时没有构建 Worker 的单独 worktree 里，原因很可能就是缺少 Worker 构建产物：测试依赖 `worker/dist/runner.js`，而 main 上同一测试是通过的。在当前仓库切到 `v2` 后重新构建 Worker 再跑即可确认。
 
 确认方法：
 
 ```sh
-cd vilox-wt/v2/worker && npm ci && npm run build
+cd worker && npm ci && npm run build
 cd ../engine && go test ./internal/orchestrator -run TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage -count=1
 ```
 
