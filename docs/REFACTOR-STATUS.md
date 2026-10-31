@@ -554,3 +554,5 @@ Engine 的原生队列阶段处于微秒量级。模拟器原生分阶段日志�
 后续以官方 `codex plugin add vilox-test@vilox --json` 刷新 Codex 插件缓存；插件源和缓存现均指向 `install_fcfc5ad6876029425de1f1f14e418ffb`，缓存经插件校验，源码指纹及 build 与 Studio/Engine 一致。从缓存配置启动的新 stdio MCP 实际调用返回 ready。本会话既有 MCP 连接仍返回 `RUNTIME_UPDATE_REQUIRES_STOP`；没有重启 Codex，不能声称该连接已完成刷新。
 
 鸿蒙恢复后另行发起 `run_2cc84817c027e4a6bbb8cffac4b75c4f`，24 条注册定义中 22 条适用用例全部通过；原未决 Run 及中断输入保持不变。新运行报告见 `.checks/maturity-repair-20261031/harmony-recovery-status.json` 和 `harmony-recovery-details.json`；其网络会话和执行器准备已关闭。该恢复运行没有消除 USB 不稳定的可能性，也不代表已完成长时压力验证。
+
+用户重启 Codex 后，本会话实际 `vilox_studio_status` 返回 ready、`vilox_workspace_list` 与 `vilox_workspace_select` 成功，设备 readiness 读取成功。MCP 进程实际使用 `install_fcfc5ad6876029425de1f1f14e418ffb`，与在线 Engine、Studio 和 CLI 的候选运行包一致。一次与 Engine 启动并发的 CLI 状态读取返回 `RUNTIME_EXIT_UNCONFIRMED`：实现要求旧 stopped 记录对应的 Engine 锁已释放才报告退出，后续读取确认新实例 ready；这次观察不证明持续故障。
