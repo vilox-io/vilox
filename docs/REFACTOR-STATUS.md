@@ -8,6 +8,8 @@
 
 当前候选源码的最终本地收据为 `.checks/verification/run-0ybsrzg0/results.json`：`success=true`、`sourceUnchanged=true`，源码快照 `370db71793fca09fefed32f45cc9bdea351fa36ca0286383638e97204f4e92cc`。本收据包含 Go 全包 vet/race、Worker、Studio、Rust、契约、打包、原生会话/读取生命周期和本地集成/并发取消；未执行设备验收，也未部署生产产物。
 
+当前同源 Android vivo 运行 `run_8111a4c3420c357273f5621c9168c905` 使用了 current Mobile/Demo APK（分别与安装包 SHA `a980c827…`、`6d1dac73…` 相同）、current Mobile preparation 和新的 direct network route。22 条适用用例中 16 条首次通过；6 条业务网络/后端用例因外部 backend effect 未确认而保持 `author_execution_not_completed`，没有被归因成底座输入失败，也没有重试覆盖原结果。该结果是 Android 当前物理链路的部分证据，不是三端完整矩阵通过。
+
 撤回此前 WebKit 初始 deadline 根因结论和基于 Worker `finish` 事件的发送判断。真实 CDP 诊断为初始页面导航替换了 document；慢读测试现等待页面加载完成后再测试原操作，无产品重试或 WebKit 改动。旧三端完整矩阵属于下方历史安装物，不代表当前候选通过。
 
 ## 当前：三台真机完整验收通过（2026-10-30）
