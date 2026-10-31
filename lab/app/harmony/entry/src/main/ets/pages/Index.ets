@@ -1,8 +1,12 @@
-import { labGet, labPost, labServer, labWsEcho, labSseTicks, NetResult } from './LabNet';
+import { labGet, labPost, labServer, labWsEcho, labSse, labGrpcEcho, NetResult } from './LabNet';
+import {
+  AnimScreen, DupScreen, GestureScreen, KeyboardScreen, HybridScreen, LifecycleScreen, DelayScreen,
+  ShopScreen, DetailScreen, CartScreen, OrdersScreen,
+} from './Screens2';
 
 // Vilox Lab for HarmonyOS. Element ids follow lab/spec.yaml via .id(...).
-// Implemented: home, chrome, render delay, login, list, overlays, network.
-// Other screens render a placeholder (lab-not-implemented).
+// This file: home, chrome, render delay, login, list, overlays, network.
+// Screens2.ets: anim, dup, gesture, keyboard, hybrid, lifecycle, delay, shop.
 
 interface ScreenDef {
   id: string;
@@ -20,7 +24,11 @@ const SCREENS: ScreenDef[] = [
 
 function titleOf(route: string): string {
   const s = SCREENS.find((d: ScreenDef) => d.id === route);
-  return s === undefined ? route : s.title;
+  if (s !== undefined) { return s.title; }
+  if (route.startsWith('detail/')) { return 'Product'; }
+  if (route === 'cart') { return 'Cart'; }
+  if (route === 'orders') { return 'Orders'; }
+  return route;
 }
 
 function delayMs(): number {
@@ -50,7 +58,9 @@ function range(n: number): number[] {
 struct Index {
   @State stack: string[] = [];
   @State entry: number = 0;
-  @StorageProp('labDeepLink') @Watch('onDeepLink') deepLink: string = '';
+  @StorageProp('labDeepLink') deepLink: string = '';
+  // Watch the sequence, not the uri, so the same link twice still navigates.
+  @StorageProp('labDeepLinkSeq') @Watch('onDeepLink') deepLinkSeq: number = 0;
 
   aboutToAppear(): void { this.onDeepLink(); }
 
@@ -85,7 +95,11 @@ struct Index {
       } else {
         // Keyed by entry so every navigation re-creates the screen and its state.
         ForEach([this.entry], (_: number) => {
-          ScreenHost({ route: this.stack[this.stack.length - 1], onBack: () => { this.pop(); } })
+          ScreenHost({
+            route: this.stack[this.stack.length - 1],
+            onBack: () => { this.pop(); },
+            onPush: (route: string) => { this.push(route); },
+          })
         }, (n: number) => n.toString())
       }
     }.width('100%').height('100%')
@@ -96,6 +110,7 @@ struct Index {
 struct ScreenHost {
   route: string = '';
   onBack: () => void = () => {};
+  onPush: (route: string) => void = (_: string) => {};
   @State ready: boolean = false;
   private timer: number = -1;
 
@@ -124,8 +139,30 @@ struct ScreenHost {
           OverlayScreen()
         } else if (this.route === 'network') {
           NetworkScreen()
+        } else if (this.route === 'anim') {
+          AnimScreen()
+        } else if (this.route === 'dup') {
+          DupScreen()
+        } else if (this.route === 'gesture') {
+          GestureScreen()
+        } else if (this.route === 'keyboard') {
+          KeyboardScreen()
+        } else if (this.route === 'hybrid') {
+          HybridScreen()
+        } else if (this.route === 'lifecycle') {
+          LifecycleScreen()
+        } else if (this.route === 'delay') {
+          DelayScreen()
+        } else if (this.route === 'shop') {
+          ShopScreen({ onPush: this.onPush })
+        } else if (this.route === 'cart') {
+          CartScreen()
+        } else if (this.route === 'orders') {
+          OrdersScreen()
+        } else if (this.route.startsWith('detail/')) {
+          DetailScreen({ productId: this.route.substring(7), onPush: this.onPush })
         } else {
-          Text('Not implemented on HarmonyOS yet').id('lab-not-implemented')
+          Text('Unknown screen: ' + this.route)
         }
       }.width('100%').layoutWeight(1)
     }.width('100%').height('100%')
@@ -406,8 +443,19 @@ struct NetworkScreen {
   }
 
   async doSse(): Promise<void> {
-    try { this.sse = 'SSE: ' + (await labSseTicks('/api/sse?count=3&intervalMs=100')).join(','); }
-    catch (e) { this.sse = 'SSE: error'; }
+    // Streamed: the result text updates per event, as on Android and iOS.
+    const ticks: string[] = [];
+    this.sse = 'SSE: ';
+    try {
+      await labSse('/api/sse?count=3&intervalMs=100', (tick: string) => {
+        ticks.push(tick);
+        this.sse = 'SSE: ' + ticks.join(',');
+      });
+    } catch (e) { this.sse = 'SSE: error'; }
+  }
+
+  async doGrpc(): Promise<void> {
+    try { this.grpc = 'gRPC: ' + await labGrpcEcho('hello'); } catch (e) { this.grpc = 'gRPC: error'; }
   }
 
   async doH2(): Promise<void> {
@@ -437,8 +485,7 @@ struct NetworkScreen {
         }
         Button('REST').id('lab-net-rest').onClick(() => { this.track(() => this.doRest()); })
         if (this.rest.length > 0) { Text(this.rest).id('lab-net-rest-result') }
-        // No cleartext HTTP/2 framing in @ohos.net.http, so gRPC is not wired yet.
-        Button('gRPC').id('lab-net-grpc').onClick(() => { this.grpc = 'gRPC: error'; })
+        Button('gRPC').id('lab-net-grpc').onClick(() => { this.track(() => this.doGrpc()); })
         if (this.grpc.length > 0) { Text(this.grpc).id('lab-net-grpc-result') }
         Button('WebSocket').id('lab-net-ws').onClick(() => { this.track(() => this.doWs()); })
         if (this.ws.length > 0) { Text(this.ws).id('lab-net-ws-result') }
