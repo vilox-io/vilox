@@ -542,3 +542,15 @@ Engine 的原生队列阶段处于微秒量级。模拟器原生分阶段日志�
 鸿蒙首次新包准备中，HDC 服务在原连接步骤期间重启，转发清单随后为空，握手返回 `NATIVE_HELLO_UNCONFIRMED`；这是相关时间线证据，未证明 HDC 重启的原因。原准备的未知握手及关闭记录保留，确认关闭原资源后发起新准备并完成上述运行，没有把原未知结果改成成功。离线历史设备及路由仍有 36 条待恢复资源，不以本次通过代替历史关闭证明。
 
 与上一记录的 183.18、382.45、367.01 秒相比，本轮约 185.4、377.8、360.9 秒，定义及环境差异和自然波动未受控，不宣称性能提升。结束后一次进程采样为 Engine 约 264 MiB RSS、Studio 约 110 MiB RSS，仅是单点，不能代表运行峰值或长时稳定性。本次未完成新一轮全程 CPU/RSS 采样、当前 Codex MCP 连接刷新、跨端长时压力测试和历史离线资源收尾，故整体目标仍未完成。
+
+### 三机重叠复测及鸿蒙 USB 中断
+
+随后对同一源码和定义进行三机重叠复测：Android `run_4192937ac99f50d57e465e7e8bc762aa` 和 iOS `run_063eee49404870250c736c83d5d72c3f` 均 22/22 通过并关闭本轮资源；鸿蒙 `run_87c6fb4e9ad54a80774a9205c7156ed2` 在第 20 项密码输入的原生请求收到 EOF，输入记为 `interrupted`、结果为 `undetermined`，两项搜索未执行。HDC 服务进程没有重启；Mac USB 日志在请求报错后约 1.3 秒报告 HDC 硬件连接丢失，随后两次重新枚举并有 USB 超时。时间线支持载体不稳定，但不能证明输入是否生效，也不能确定线材、接口或设备哪一方造成了断连。
+
+原输入没有重放或改写为成功。通过原生会话正式停止和重建后，设备恢复可用；该网络路由获得 `hdc-reverse-absent` 关闭证明，原封存报告仍保留未决及未确认关闭状态。恢复后新建 Run 继续验证，不能将新 Run 的结果回填到旧报告。事件及主机日志保存在 `.checks/maturity-repair-20261031/repeat-harmony-incident.json` 和 `repeat-harmony-host-carrier.log`。
+
+本轮从准备前至复测结束按约 2 秒间隔共采样 215 次：Engine CPU 样本均值 18.76%、峰值 98.6%、RSS 峰值 274.80 MiB；Studio CPU 样本均值 7.96%、峰值 38.2%、RSS 峰值 112.61 MiB。百分比为采样点的单核口径，不是累计 CPU 时间；采样覆盖约 7 分钟，不代表长时压力或泄漏结论。原始样本为 `.checks/maturity-repair-20261031/three-device-repeat-samples.jsonl`。
+
+后续以官方 `codex plugin add vilox-test@vilox --json` 刷新 Codex 插件缓存；插件源和缓存现均指向 `install_fcfc5ad6876029425de1f1f14e418ffb`，缓存经插件校验，源码指纹及 build 与 Studio/Engine 一致。从缓存配置启动的新 stdio MCP 实际调用返回 ready。本会话既有 MCP 连接仍返回 `RUNTIME_UPDATE_REQUIRES_STOP`；没有重启 Codex，不能声称该连接已完成刷新。
+
+鸿蒙恢复后另行发起 `run_2cc84817c027e4a6bbb8cffac4b75c4f`，24 条注册定义中 22 条适用用例全部通过；原未决 Run 及中断输入保持不变。新运行报告见 `.checks/maturity-repair-20261031/harmony-recovery-status.json` 和 `harmony-recovery-details.json`；其网络会话和执行器准备已关闭。该恢复运行没有消除 USB 不稳定的可能性，也不代表已完成长时压力验证。
