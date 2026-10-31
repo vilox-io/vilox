@@ -1,0 +1,300 @@
+package dev.vilox.lab
+
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.random.Random
+
+// ---- hybrid --------------------------------------------------------------
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun HybridScreen() {
+    var open by remember { mutableStateOf(false) }
+    val fromWeb = LabState.hybridFromWeb
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { open = true }, Modifier.id("lab-hybrid-open-web")) { Text("Open web page") }
+        Text(if (fromWeb == null) "From web: none" else "From web: $fromWeb", Modifier.id("lab-hybrid-native-result"))
+        if (open) {
+            val url = "file:///android_asset/hybrid.html?from=native&server=" + Uri.encode(LabConfig.server)
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        @Suppress("DEPRECATION")
+                        settings.allowFileAccessFromFileURLs = true
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                if (request.url.scheme != "viloxlab") return false
+                                open = false
+                                handleDeepLink(request.url)
+                                return true
+                            }
+                        }
+                        loadUrl(url)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f).id("lab-webview"),
+            )
+        }
+    }
+}
+
+// ---- network -------------------------------------------------------------
+
+@Composable
+fun NetworkScreen() {
+    val scope = rememberCoroutineScope()
+    var inFlight by remember { mutableIntStateOf(0) }
+    val results = remember { mutableStateMapOf<String, String>() }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var retryOk by remember { mutableStateOf(false) }
+    val flakyKey = remember { Random.nextLong().toULong().toString(16) }
+
+    fun run(block: suspend () -> Unit) {
+        scope.launch { inFlight++; try { block() } finally { inFlight-- } }
+    }
+    suspend fun flaky(retry: Boolean) {
+        val (code, _) = try { Net.get("/api/flaky?key=$flakyKey&fails=1") } catch (e: Exception) { -1 to "" }
+        if (code == 200) { failed = null; if (retry) retryOk = true } else failed = if (code < 0) "network error" else "$code"
+    }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Server: ${LabConfig.server}", Modifier.id("lab-net-server"))
+                if (inFlight > 0) CircularProgressIndicator(Modifier.size(20.dp).id("lab-net-loading"))
+            }
+        }
+        item {
+            NetRow("lab-net-rest", "REST", results["rest"], "lab-net-rest-result") {
+                run {
+                    results["rest"] = try {
+                        val (code, body) = Net.get("/api/items?page=0&size=3")
+                        if (code != 200) "REST: error $code" else {
+                            val items = JSONObject(body).getJSONArray("items")
+                            "REST: " + (0 until items.length()).joinToString(", ") { items.getJSONObject(it).getString("title") }
+                        }
+                    } catch (e: Exception) { "REST: network error" }
+                }
+            }
+        }
+        item {
+            NetRow("lab-net-grpc", "gRPC", results["grpc"], "lab-net-grpc-result") {
+                run { results["grpc"] = try { "gRPC: " + Net.grpcEcho("hello") } catch (e: Exception) { "gRPC: error" } }
+            }
+        }
+        item {
+            NetRow("lab-net-ws", "WebSocket", results["ws"], "lab-net-ws-result") {
+                run { results["ws"] = try { "WebSocket: " + Net.wsEcho("ping") } catch (e: Exception) { "WebSocket: error" } }
+            }
+        }
+        item {
+            NetRow("lab-net-sse", "SSE", results["sse"], "lab-net-sse-result") {
+                run {
+                    val ticks = mutableListOf<String>()
+                    results["sse"] = "SSE: "
+                    try {
+                        Net.sse("/api/sse?count=3&intervalMs=100") { ticks += it; results["sse"] = "SSE: " + ticks.joinToString(",") }
+                    } catch (e: Exception) { results["sse"] = "SSE: error" }
+                }
+            }
+        }
+        item {
+            NetRow("lab-net-h2", "HTTP/2", results["h2"], "lab-net-h2-result") {
+                run {
+                    results["h2"] = try {
+                        val (_, body) = Net.get("/api/proto", http2 = true)
+                        "HTTP/2: " + JSONObject(body).getString("proto")
+                    } catch (e: Exception) { "HTTP/2: error" }
+                }
+            }
+        }
+        item {
+            NetRow("lab-net-slow", "Slow", results["slow"], "lab-net-slow-result") {
+                run {
+                    results["slow"] = try {
+                        if (Net.get("/api/slow?ms=3000").first == 200) "Slow: done" else "Slow: error"
+                    } catch (e: Exception) { "Slow: error" }
+                }
+            }
+        }
+        item {
+            Button(onClick = { retryOk = false; run { flaky(retry = false) } }, Modifier.id("lab-net-fail")) { Text("Fail then retry") }
+            failed?.let {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Failed: $it", Modifier.id("lab-net-error"), color = MaterialTheme.colorScheme.error)
+                    Button(onClick = { run { flaky(retry = true) } }, Modifier.id("lab-net-retry")) { Text("重试") }
+                }
+            }
+            if (retryOk) Text("Retry: ok", Modifier.id("lab-net-retry-result"))
+        }
+        item {
+            NetRow("lab-net-drop", "Drop", results["drop"], "lab-net-drop-result") {
+                run {
+                    results["drop"] = try { "Drop: unexpected ${Net.get("/api/drop").first}" } catch (e: Exception) { "Drop: network error" }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetRow(buttonId: String, label: String, result: String?, resultId: String, onClick: () -> Unit) {
+    Column {
+        Button(onClick = onClick, Modifier.id(buttonId)) { Text(label) }
+        result?.let { Text(it, Modifier.id(resultId)) }
+    }
+}
+
+// ---- lifecycle -----------------------------------------------------------
+
+@Composable
+fun LifecycleScreen() {
+    ScrollPage {
+        Text("Cold starts: ${LabState.coldStarts}", Modifier.id("lab-life-cold"))
+        Text("Resumes: ${LabState.resumes}", Modifier.id("lab-life-resumes"))
+        Text("Deep link: ${LabState.deepLink ?: "none"}", Modifier.id("lab-life-deeplink"))
+        Button(onClick = { throw IllegalStateException("Vilox Lab crash button") }, Modifier.id("lab-life-crash")) { Text("崩溃") }
+    }
+}
+
+// ---- random delay --------------------------------------------------------
+
+@Composable
+fun DelayScreen() {
+    var reloads by remember { mutableIntStateOf(1) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(reloads) { loaded = false; delay(Random.nextLong(0, 2001)); loaded = true }
+    ScrollPage {
+        Button(onClick = { reloads++ }, Modifier.id("lab-delay-reload")) { Text("Reload") }
+        if (loaded) Text("Loaded #$reloads", Modifier.id("lab-delay-content"))
+        else CircularProgressIndicator(Modifier.id("lab-delay-pending"))
+    }
+}
+
+// ---- shop ----------------------------------------------------------------
+
+data class Product(val id: String, val name: String, val priceCents: Int)
+
+fun price(cents: Int): String = String.format(Locale.ROOT, "¥%d.%02d", cents / 100, cents % 100)
+
+object Shop {
+    val products = mutableStateListOf<Product>()
+    /** productId -> qty, insertion ordered. */
+    val cart = mutableStateMapOf<String, Int>()
+    var lastOrder by mutableStateOf<String?>(null)
+    fun product(id: String) = products.firstOrNull { it.id == id }
+    val count: Int get() = cart.values.sum()
+}
+
+@Composable
+fun CartBar() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cart: ${Shop.count}", Modifier.id("lab-cart-badge"))
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(onClick = { LabState.push("cart") }, Modifier.id("lab-cart-open")) { Text("购物车") }
+        OutlinedButton(onClick = { LabState.push("orders") }, Modifier.id("lab-orders-open")) { Text("我的订单") }
+    }
+}
+
+@Composable
+fun ShopScreen() {
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        error = try {
+            val (code, body) = Net.get("/api/products")
+            if (code != 200) "Failed: $code" else {
+                val arr = JSONObject(body).getJSONArray("products")
+                Shop.products.clear()
+                for (i in 0 until arr.length()) arr.getJSONObject(i).let { Shop.products += Product(it.getString("id"), it.getString("name"), it.getInt("priceCents")) }
+                null
+            }
+        } catch (e: Exception) { "Failed: network error" }
+    }
+    Column(Modifier.fillMaxSize()) {
+        CartBar()
+        error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        LazyColumn(Modifier.fillMaxSize().id("lab-shop-list")) {
+            items(Shop.products, key = { it.id }) { p ->
+                TextButton(onClick = { LabState.push("detail/${p.id}") }, Modifier.fillMaxWidth().id("lab-product-${p.id}")) { Text("${p.name} · ${price(p.priceCents)}") }
+            }
+        }
+    }
+}
+
+@Composable
+fun DetailScreen(id: String) {
+    val p = Shop.product(id)
+    Column(Modifier.fillMaxSize()) {
+        CartBar()
+        if (p == null) Text("No such product", Modifier.padding(16.dp)) else ScrollPage {
+            Text(p.name, Modifier.id("lab-detail-title"), style = MaterialTheme.typography.headlineSmall)
+            Text(price(p.priceCents), Modifier.id("lab-detail-price"))
+            Button(onClick = { Shop.cart[p.id] = (Shop.cart[p.id] ?: 0) + 1 }, Modifier.id("lab-detail-add")) { Text("加入购物车") }
+        }
+    }
+}
+
+@Composable
+fun CartScreen() {
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    val total = Shop.cart.entries.sumOf { (id, qty) -> (Shop.product(id)?.priceCents ?: 0) * qty }
+    ScrollPage {
+        for ((id, qty) in Shop.cart.entries.toList()) {
+            Text("${Shop.product(id)?.name ?: id} × $qty", Modifier.id("lab-cart-item-$id"))
+        }
+        Text("Total: ${price(total)}", Modifier.id("lab-cart-total"))
+        Button(enabled = Shop.cart.isNotEmpty(), onClick = {
+            scope.launch {
+                error = null
+                val items = JSONArray()
+                Shop.cart.forEach { (id, qty) -> items.put(JSONObject().put("productId", id).put("qty", qty)) }
+                try {
+                    val (code, body) = Net.post("/api/orders", JSONObject().put("items", items).toString())
+                    if (code == 201) { Shop.lastOrder = JSONObject(body).getString("id"); Shop.cart.clear() } else error = "Failed: $code"
+                } catch (e: Exception) { error = "Failed: network error" }
+            }
+        }, modifier = Modifier.id("lab-cart-checkout")) { Text("下单") }
+        Shop.lastOrder?.let { Text("Order $it placed", Modifier.id("lab-order-success")) }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+fun OrdersScreen() {
+    val orders = remember { mutableStateListOf<Pair<String, Int>>() }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        error = try {
+            val (code, body) = Net.get("/api/orders")
+            if (code != 200) "Failed: $code" else {
+                val arr = JSONObject(body).getJSONArray("orders")
+                for (i in 0 until arr.length()) arr.getJSONObject(i).let { orders += it.getString("id") to it.getInt("totalCents") }
+                null
+            }
+        } catch (e: Exception) { "Failed: network error" }
+    }
+    ScrollPage {
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        for ((id, cents) in orders) Text("$id · ${price(cents)}", Modifier.id("lab-order-$id"))
+    }
+}
