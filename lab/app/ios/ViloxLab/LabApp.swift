@@ -8,7 +8,11 @@ enum LabConfig {
         if let v = UserDefaults.standard.string(forKey: key) { return v }  // `-key value` launch argument
         return nil
     }
-    static let server = (value("labServer") ?? "http://127.0.0.1:8787").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    static let server: String = {
+        var s = value("labServer") ?? "http://127.0.0.1:8787"
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }()
     static let renderDelay = value("labRenderDelay") ?? "random"
     static let run = value("labRun") ?? ""
 
@@ -21,23 +25,48 @@ enum LabConfig {
     }
 }
 
-/// Screen id -> title, in home-page order. Screens not yet implemented on iOS
-/// render a placeholder so the navigation contract stays identical.
+/// Screen id -> title, in home-page order.
 let screens: [(id: String, title: String)] = [
     ("login", "Login & Forms"), ("list", "Long List"), ("anim", "Animations"), ("overlay", "Overlays"),
     ("dup", "Duplicates"), ("gesture", "Gestures"), ("keyboard", "Keyboard"), ("hybrid", "Hybrid"),
     ("network", "Network"), ("lifecycle", "Lifecycle"), ("delay", "Random Delay"), ("shop", "Shop"),
 ]
 
+func titleOf(_ route: String) -> String {
+    if let s = screens.first(where: { $0.id == route }) { return s.title }
+    if route.hasPrefix("detail/") { return "Product" }
+    if route == "cart" { return "Cart" }
+    if route == "orders" { return "Orders" }
+    return route
+}
+
 @MainActor
 final class LabState: ObservableObject {
     @Published var path: [String] = []
     @Published var deepLink: String?
+    @Published var hybridFromWeb: String?
+    @Published var resumes = 0
+    let coldStarts: Int
 
+    init() {
+        // Persisted counter, incremented once per process start.
+        let n = UserDefaults.standard.integer(forKey: "labColdStarts") + 1
+        UserDefaults.standard.set(n, forKey: "labColdStarts")
+        coldStarts = n
+    }
+
+    func push(_ route: String) { path.append(route) }
+    func pop() { if !path.isEmpty { path.removeLast() } }
+
+    /// viloxlab://screen/{screen}[?from=...] opens that screen on top of home.
     func open(_ url: URL) {
         deepLink = url.absoluteString
         guard url.scheme == "viloxlab", url.host == "screen" else { return }
         let screen = url.pathComponents.dropFirst().first
+        if screen == "hybrid", let from = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "from" })?.value {
+            hybridFromWeb = from
+        }
         path = screen.flatMap { s in screens.contains { $0.id == s } ? [s] : nil } ?? []
     }
 }
@@ -45,6 +74,10 @@ final class LabState: ObservableObject {
 @main
 struct ViloxLabApp: App {
     @StateObject private var state = LabState()
+    @StateObject private var shop = ShopStore()
+    @Environment(\.scenePhase) private var phase
+    @State private var wasBackground = false
+
     var body: some Scene {
         WindowGroup {
             NavigationStack(path: $state.path) {
@@ -52,7 +85,12 @@ struct ViloxLabApp: App {
                     .navigationDestination(for: String.self) { ScreenHost(route: $0) }
             }
             .environmentObject(state)
+            .environmentObject(shop)
             .onOpenURL { state.open($0) }
+        }
+        .onChange(of: phase) { _, now in
+            if now == .background { wasBackground = true }
+            if now == .active, wasBackground { wasBackground = false; state.resumes += 1 }
         }
     }
 }
@@ -62,8 +100,9 @@ struct Home: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
+                Text("Vilox Lab").font(.largeTitle)
                 ForEach(screens, id: \.id) { s in
-                    Button(s.title) { state.path.append(s.id) }
+                    Button(s.title) { state.push(s.id) }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("lab-nav-\(s.id)")
@@ -72,7 +111,7 @@ struct Home: View {
             .padding()
         }
         .accessibilityIdentifier("lab-home")
-        .navigationTitle("Vilox Lab")
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
@@ -82,14 +121,12 @@ struct ScreenHost: View {
     @EnvironmentObject var state: LabState
     @State private var ready = false
 
-    var title: String { screens.first { $0.id == route }?.title ?? route }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("Back") { if !state.path.isEmpty { state.path.removeLast() } }
+                Button("Back") { state.pop() }
                     .accessibilityIdentifier("lab-back")
-                Text(title).font(.title2).accessibilityIdentifier("lab-screen-title")
+                Text(titleOf(route)).font(.title2).accessibilityIdentifier("lab-screen-title")
                 Spacer()
             }
             .padding(.horizontal)
@@ -99,6 +136,7 @@ struct ScreenHost: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             let ms = LabConfig.delayMs()
             if ms > 0 { try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000) }
@@ -110,9 +148,21 @@ struct ScreenHost: View {
         switch route {
         case "login": LoginScreen()
         case "list": ListScreen()
+        case "anim": AnimScreen()
         case "overlay": OverlayScreen()
+        case "dup": DupScreen()
+        case "gesture": GestureScreen()
+        case "keyboard": KeyboardScreen()
+        case "hybrid": HybridScreen()
         case "network": NetworkScreen()
-        default: Text("Not implemented on iOS yet").accessibilityIdentifier("lab-not-implemented")
+        case "lifecycle": LifecycleScreen()
+        case "delay": DelayScreen()
+        case "shop": ShopScreen()
+        case "cart": CartScreen()
+        case "orders": OrdersScreen()
+        default:
+            if route.hasPrefix("detail/") { DetailScreen(productId: String(route.dropFirst("detail/".count))) }
+            else { Text("Unknown screen: \(route)") }
         }
     }
 }
