@@ -9,6 +9,91 @@ export interface Capability {
   certaintyMode: string;
   supportedKeys?: Array<string>;
 }
+export interface NativeActAction {
+  kind: string;
+  text?: string;
+  mode?: string;
+  key?: string;
+  direction?: string;
+  to?: NativeActTarget;
+  until?: Selector;
+  durationMs?: number;
+  maxSwipes?: number;
+}
+export interface NativeActAfter {
+  screenshot?: string;
+  treeDiff?: Array<NativeActDiffEntry>;
+}
+export interface NativeActCandidate {
+  bounds: Array<number>;
+  id?: string;
+  text?: string;
+  label?: string;
+  class?: string;
+  nodeRef?: string;
+}
+export interface NativeActDiffEntry {
+  change: string;
+  nodeRef: string;
+  class?: string;
+  id?: string;
+  text?: string;
+  bounds?: Array<number>;
+}
+export type NativeActFailure = string;
+export interface NativeActQuery {
+  sessionId: string;
+  actionId: string;
+  waitMs?: number;
+}
+export interface NativeActQueryResult {
+  actionId: string;
+  status: string;
+  result?: NativeActResult;
+}
+export interface NativeActRequest {
+  protocolVersion: string;
+  actionId: string;
+  sessionId: string;
+  sequence: string;
+  app: string;
+  target?: NativeActTarget;
+  action: NativeActAction;
+  timeoutMs: number;
+  verify?: NativeActVerify;
+  capture?: string;
+}
+export interface NativeActResult {
+  actionId: string;
+  sessionId: string;
+  effect: string;
+  failure?: NativeActFailure;
+  target?: NativeActTargetInfo;
+  candidates?: Array<NativeActCandidate>;
+  timing: NativeActTiming;
+  after?: NativeActAfter;
+}
+export interface NativeActTarget {
+  selector?: Selector;
+  point?: Array<number>;
+}
+export interface NativeActTargetInfo {
+  bounds: Array<number>;
+  matchCount: number;
+  nodeRef?: string;
+  point?: Array<number>;
+}
+export interface NativeActTiming {
+  resolve: number;
+  wait: number;
+  act: number;
+  verify: number;
+}
+export interface NativeActVerify {
+  kind: string;
+  value?: string;
+  selector?: Selector;
+}
 export interface NativeAppContext {
   deviceId: string;
   sessionId: string;

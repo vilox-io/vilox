@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "267aa775a6bc471e41e1abd88742b764e0968b326353548f4768d1a50466c379"
-const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
+const SchemaHash = "2bcaa5eae5edc0a71ca64c226fd260f3b0c21372ea16dad23840b95d9466db54"
+const NativeSchemaHash = "b47947c8ac3c273b115f83ba2b36dab0672fa3035cebec708459f301d1cfe709"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
 const RPCRequestBytes = 67108864
@@ -1077,6 +1077,91 @@ type ModelVisualSearch struct {
 	PublicExplanation string    `json:"publicExplanation"`
 	EvidenceRefs      []string  `json:"evidenceRefs"`
 }
+type NativeActAction struct {
+	Kind       string          `json:"kind"`
+	Text       string          `json:"text,omitempty,omitzero"`
+	Mode       string          `json:"mode,omitempty,omitzero"`
+	Key        string          `json:"key,omitempty,omitzero"`
+	Direction  string          `json:"direction,omitempty,omitzero"`
+	To         NativeActTarget `json:"to,omitempty,omitzero"`
+	Until      Selector        `json:"until,omitempty,omitzero"`
+	DurationMs int64           `json:"durationMs,omitempty,omitzero"`
+	MaxSwipes  int64           `json:"maxSwipes,omitempty,omitzero"`
+}
+type NativeActAfter struct {
+	Screenshot string               `json:"screenshot,omitempty,omitzero"`
+	TreeDiff   []NativeActDiffEntry `json:"treeDiff,omitempty,omitzero"`
+}
+type NativeActCandidate struct {
+	Bounds  []int64 `json:"bounds"`
+	ID      string  `json:"id,omitempty,omitzero"`
+	Text    string  `json:"text,omitempty,omitzero"`
+	Label   string  `json:"label,omitempty,omitzero"`
+	Class   string  `json:"class,omitempty,omitzero"`
+	NodeRef string  `json:"nodeRef,omitempty,omitzero"`
+}
+type NativeActDiffEntry struct {
+	Change  string  `json:"change"`
+	NodeRef string  `json:"nodeRef"`
+	Class   string  `json:"class,omitempty,omitzero"`
+	ID      string  `json:"id,omitempty,omitzero"`
+	Text    string  `json:"text,omitempty,omitzero"`
+	Bounds  []int64 `json:"bounds,omitempty,omitzero"`
+}
+type NativeActFailure = string
+type NativeActQuery struct {
+	SessionID string `json:"sessionId"`
+	ActionID  string `json:"actionId"`
+	WaitMs    int64  `json:"waitMs,omitempty,omitzero"`
+}
+type NativeActQueryResult struct {
+	ActionID string          `json:"actionId"`
+	Status   string          `json:"status"`
+	Result   NativeActResult `json:"result,omitempty,omitzero"`
+}
+type NativeActRequest struct {
+	ProtocolVersion string          `json:"protocolVersion"`
+	ActionID        string          `json:"actionId"`
+	SessionID       string          `json:"sessionId"`
+	Sequence        string          `json:"sequence"`
+	App             string          `json:"app"`
+	Target          NativeActTarget `json:"target,omitempty,omitzero"`
+	Action          NativeActAction `json:"action"`
+	TimeoutMs       int64           `json:"timeoutMs"`
+	Verify          NativeActVerify `json:"verify,omitempty,omitzero"`
+	Capture         string          `json:"capture,omitempty,omitzero"`
+}
+type NativeActResult struct {
+	ActionID   string               `json:"actionId"`
+	SessionID  string               `json:"sessionId"`
+	Effect     string               `json:"effect"`
+	Failure    NativeActFailure     `json:"failure,omitempty,omitzero"`
+	Target     NativeActTargetInfo  `json:"target,omitempty,omitzero"`
+	Candidates []NativeActCandidate `json:"candidates,omitempty,omitzero"`
+	Timing     NativeActTiming      `json:"timing"`
+	After      NativeActAfter       `json:"after,omitempty,omitzero"`
+}
+type NativeActTarget struct {
+	Selector Selector  `json:"selector,omitempty,omitzero"`
+	Point    []float64 `json:"point,omitempty,omitzero"`
+}
+type NativeActTargetInfo struct {
+	Bounds     []int64   `json:"bounds"`
+	MatchCount int64     `json:"matchCount"`
+	NodeRef    string    `json:"nodeRef,omitempty,omitzero"`
+	Point      []float64 `json:"point,omitempty,omitzero"`
+}
+type NativeActTiming struct {
+	Resolve int64 `json:"resolve"`
+	Wait    int64 `json:"wait"`
+	Act     int64 `json:"act"`
+	Verify  int64 `json:"verify"`
+}
+type NativeActVerify struct {
+	Kind     string   `json:"kind"`
+	Value    string   `json:"value,omitempty,omitzero"`
+	Selector Selector `json:"selector,omitempty,omitzero"`
+}
 type NativeActionRequest struct {
 	OperationID    string   `json:"operationId"`
 	Action         string   `json:"action"`
@@ -2116,7 +2201,7 @@ type Workspace struct {
 	Evidence       map[string]any      `json:"evidence"`
 }
 
-var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "web.click": false, "web.fill": false, "web.scroll": false}
+var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "act": false, "web.click": false, "web.fill": false, "web.scroll": false}
 
 type MethodInfo struct {
 	Scope       string
@@ -2245,4 +2330,4 @@ var Methods = map[string]MethodInfo{
 	"device.app.releaseUnknown":        {"device.manage", true, true, "optional", "device app release-unknown", "", "", "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "cda32f8b67a75ac9cf0f4977d9c1a9f29266e8b69664038d1b3007355706b70c", "ios": "395c7c9668eef0124327c18e310729a314c80dbe167c40ef6a0f65c7adbc01f0", "harmony": "5dbb4e66a1df6565d0a22277858ad1e5454e33b589a41ae4fb7fa2470d39ce72"}
+var NativeSourceHashes = map[string]string{"android": "28975d03d911aafd8df1f56c29ad648afaf49dc60850f52c8df2bb7ec114e2e2", "ios": "a3edc37b05ea916b0419744d896e77e627cef5f6137240a846d2bf190f4ae017", "harmony": "266a8575c3341a9fbb983dff209adc9bd56785768df384109c33cc19f8650731"}
