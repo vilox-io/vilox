@@ -2,10 +2,10 @@ package api
 
 import (
 	"context"
+	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
@@ -50,8 +50,8 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		}
 		return contracts.APIResponse{Result: result, AsOf: seq}
 	}
-	code := e.Error()
-	if len(code) > 80 || strings.ContainsAny(code, " \n\r/") {
+	code := errs.CodeOf(e)
+	if code == "" {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)

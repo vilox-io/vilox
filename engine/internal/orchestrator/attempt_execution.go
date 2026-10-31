@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
@@ -141,7 +142,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 					a.Lifecycle = "author_error"
 				case executeErr != nil:
 					a.Lifecycle = "author_error"
-					if executeErr.Error() == "DEFINITION_MISMATCH" || executeErr.Error() == "DEFINITION_RUNTIME_MISMATCH" || result != nil && result["error"] == "DEFINITION_MISMATCH" {
+					if errs.HasCode(executeErr, "DEFINITION_MISMATCH") || errs.HasCode(executeErr, "DEFINITION_RUNTIME_MISMATCH") || result != nil && result["error"] == "DEFINITION_MISMATCH" {
 						a.Lifecycle = "definition_mismatch"
 					}
 				case len(failures) > 0:
@@ -279,5 +280,5 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 }
 
 func cancelledRegistration(err error) bool {
-	return errors.Is(err, context.Canceled) || err != nil && (err.Error() == "RUN_CANCELLED" || err.Error() == "RUN_DEVICE_CANCELLED")
+	return errors.Is(err, context.Canceled) || err != nil && (errs.HasCode(err, "RUN_CANCELLED") || errs.HasCode(err, "RUN_DEVICE_CANCELLED"))
 }

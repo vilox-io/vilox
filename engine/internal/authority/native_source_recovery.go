@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/errs"
 	"errors"
 	"reflect"
 
@@ -121,7 +122,7 @@ func (a *Authority) retireNativeLifecycleSources(ctx context.Context, workspace 
 			return errors.New("NATIVE_LIFECYCLE_SOURCE_UNAVAILABLE")
 		}
 		if source.Phase == "reserved" {
-			if _, err = a.completeReservedLifecycle(i, source, errors.New("NATIVE_LIFECYCLE_NOT_DISPATCHED")); err != nil && err.Error() != "NATIVE_LIFECYCLE_NOT_DISPATCHED" {
+			if _, err = a.completeReservedLifecycle(i, source, errors.New("NATIVE_LIFECYCLE_NOT_DISPATCHED")); err != nil && !errs.HasCode(err, "NATIVE_LIFECYCLE_NOT_DISPATCHED") {
 				return err
 			}
 			continue
@@ -190,7 +191,7 @@ func (a *Authority) recoverNativeLifecycleSources(ctx context.Context) error {
 				return err
 			}
 			if source.Phase == "reserved" {
-				if _, err = a.completeReservedLifecycle(i, source, errors.New("NATIVE_LIFECYCLE_NOT_DISPATCHED")); err != nil && err.Error() != "NATIVE_LIFECYCLE_NOT_DISPATCHED" {
+				if _, err = a.completeReservedLifecycle(i, source, errors.New("NATIVE_LIFECYCLE_NOT_DISPATCHED")); err != nil && !errs.HasCode(err, "NATIVE_LIFECYCLE_NOT_DISPATCHED") {
 					return err
 				}
 				continue

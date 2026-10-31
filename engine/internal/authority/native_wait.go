@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -505,18 +506,8 @@ func nativeFailureCode(err error) string {
 	if errors.As(err, &observation) {
 		return observation.code
 	}
-	code := err.Error()
-	if len(code) >= 2 && len(code) <= 80 {
-		valid := code[0] >= 'A' && code[0] <= 'Z'
-		for _, char := range code {
-			if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_') {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			return code
-		}
+	if code := errs.CodeOf(err); code != "" {
+		return code
 	}
 	return "NATIVE_OPERATION_UNAVAILABLE"
 }

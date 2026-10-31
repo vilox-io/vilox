@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"crypto/sha256"
+	"dev.vilox/engine/internal/errs"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -405,11 +406,10 @@ func appErrorCode(err error) string {
 	if err == nil {
 		return "APP_TOOL_RECEIPT_UNCONFIRMED"
 	}
-	code := err.Error()
-	if len(code) > 100 || strings.ContainsAny(code, " /\n\r") {
-		return "APP_TOOL_RECEIPT_UNCONFIRMED"
+	if code := errs.CodeOf(err); code != "" {
+		return code
 	}
-	return code
+	return "APP_TOOL_RECEIPT_UNCONFIRMED"
 }
 
 // The opened descriptor, not a mutable draft path, supplies the exact package

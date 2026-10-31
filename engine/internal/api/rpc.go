@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"io"
@@ -113,7 +114,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		cached, fresh, err := s.Store.BeginRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest)
 		if err != nil {
 			status := 409
-			if err.Error() == "REQUEST_EXPIRED" {
+			if errs.HasCode(err, "REQUEST_EXPIRED") {
 				status = 410
 			}
 			s.write(w, nil, err, status)
