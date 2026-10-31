@@ -564,3 +564,17 @@ Engine 的原生队列阶段处于微秒量级。模拟器原生分阶段日志�
 当前候选 build `bd453817178c4b87bebd607a817a7ce2`，源码指纹 `299f8d49f11e84ab1fecbe94963d46559ef8df57a6eb5c7f2b9f3f170239536e`；Engine、CLI、插件缓存及 Studio 已更新，Studio 实际显示在线。按用户明确要求不再做该版本真机复验，上述 22/22 及压力采样均属于先前 `0b6e66…` 版本。新插件缓存已更新，但本会话之前启动的 MCP 进程仍绑定旧运行包，需要后续重连才能确认当前连接；历史离线资源及鸿蒙 USB 断连原因仍保留，不能说已完成长时压力验证。
 
 之后 Codex 宿主启动了指向 `install_7f22ce4532790d8686c75151699852f2` 的新 MCP 进程；本会话再次读取 `vilox_studio_status` 返回 ready。旧进程仍存在，不能因此假设其他会话也已刷新。依用户要求未再派发真机用例；最终源码的设备矩阵因此没有新结果。
+
+### 最终运行包真机验收
+
+用户随后明确要求执行最终版本真机验收。源码指纹 `299f8d49f11e84ab1fecbe94963d46559ef8df57a6eb5c7f2b9f3f170239536e`，Engine/CLI/Studio/MCP 使用候选 build `bd453817178c4b87bebd607a817a7ce2`。与先前设备执行器构建快照逐文件比较，变化仅在 Engine provider 的身份诊断代码及其测试，`device/`、`fixtures/` 和原生协议生成物没有变化；因此继续使用此前按对应设备源码构建并签名的 iOS 与鸿蒙执行器，Android 使用最终插件自带 APK。
+
+| 设备 | Run | 适用结果 | 必需检查 | 用例耗时合计 |
+| --- | --- | ---: | ---: | ---: |
+| vivo X80 | `run_67d1735eb4e87f02d7a0f6bc7825ab1d` | 22/22 | 69/69 | 173.5 秒 |
+| iPhone 12 | `run_0df4eb37272787e7ed0eb528a6596603` | 22/22 | 69/69 | 390.9 秒 |
+| Harmony ALN-AL80 | `run_889cac0575577504a71dbd27d2c77fc6` | 22/22 | 72/72 | 369.8 秒 |
+
+三次 Run 均为 pass；每端 24 条注册、22 条适用，共 210 条必需检查通过且均有证据引用，所有 attempt 报告 evidenceComplete。Android 141 条输入 settled_ok、7 条生效前拒绝，iOS 131 条、鸿蒙 134 条输入均 settled_ok；所有本轮 Run 的必需关闭资源及父网络会话已关闭。鸿蒙测试后 USB 暂时离线，初次关闭准备返回 `HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED`；用户重连后通过正式关闭入口取得原资源关闭证明，三台本轮准备最终均为 resources_closed。未重放安装或修改原失败历史。逐项报告位于 `.checks/maturity-repair-20261031/final-299-{android,ios,harmony}-{status,details}.json`。
+
+本轮采样从部分准备阶段延续到测试收尾，约 2 秒间隔、230 个点，Engine CPU 样本均值 16.51%、峰值 90.2%、RSS 峰值 340.0 MiB；Studio 分别为 6.93%、29.0%、117.09 MiB。CPU 百分比为采样单核口径，不代表总 CPU 时间，约 8 分钟的并发负载也不证明长时稳定性；样本为 `.checks/maturity-repair-20261031/final-299-samples.jsonl`。历史离线设备和路由仍有 36 条独立待恢复资源；本轮成功不证明这些历史记录已经关闭，也不排除鸿蒙 USB 再次中断。
