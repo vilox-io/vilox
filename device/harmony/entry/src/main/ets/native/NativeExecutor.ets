@@ -259,7 +259,9 @@ export class NativeExecutor {
       if (sameLayoutIdentity(identity, layout.identities[index])) { indices.push(index); }
     }
     if (indices.length !== 1 || this.accessibilityCount(layout, identity.accessibilityId) !== 1) { throw new Error('captured native identity disappeared or became ambiguous'); }
-    const actual = layout.nodes[indices[0]];
+    this.currentTargetFacts(layout.nodes[indices[0]], expected, plan);
+  }
+  private currentTargetFacts(actual: UINode, expected: UINode, plan: NativeTargetGuard | undefined): void {
     if (!plan || (plan.kind !== 'snapshot' && plan.kind !== 'selector')) { throw new Error('target guard required'); }
     const fields: Array<string> = plan.kind === 'snapshot' ? ['id', 'text', 'class', 'package', 'bounds', 'inputProtection', 'enabled', 'clickable', 'visible', 'checked', 'focused', 'label', 'placeholder', 'hint', 'role', 'selected', 'editable', 'scrollable'] : ['id', 'class', 'package', 'bounds', 'inputProtection', 'enabled', 'clickable', 'visible', 'editable'];
     if (plan.kind === 'selector') {
@@ -357,15 +359,12 @@ export class NativeExecutor {
       if (sameLayoutIdentity(identity, layout.identities[offset])) { indices.push(offset); }
     }
     guard.expect(indices.length === 1, TextInputCheck.Identity);
-    // Numeric SDK lookup must be unambiguous before another effect. Final
-    // readback uses the original window/hash tuple directly from this layout;
-    // another window reusing its AX ID cannot select or change that target.
-    if (purpose !== TextInputReadPurpose.Readback) {
-      guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
-    }
+    // Editing and readback consume this exact window/hash tuple. They do not
+    // select an SDK component by numeric AX ID. Only find() needs global AX
+    // uniqueness; an unrelated window's alias cannot change this editor.
     const current = layout.nodes[indices[0]];
     if (purpose === TextInputReadPurpose.Focus) {
-      try { this.currentTarget(layout, identity, expected, command.targetGuard); }
+      try { this.currentTargetFacts(current, expected, command.targetGuard); }
       catch (error) {
         guard.failed(TextInputCheck.TargetFacts);
         if (error instanceof Error) { throw error; }

@@ -155,22 +155,52 @@ for (const change of ['identity', 'focus', 'enabled', 'visible', 'rotation', 'fo
   assert.equal(h.status().state, 'idle');
  });
 }
-test('a new accessibility alias after binding rejects the next edit without selecting it', async () => {
+for (const focused of [true, false]) {
+ test('an unrelated AX alias does not reselect the editor ' + (focused ? 'already focused' : 'after binding'), async () => {
+  const h = harness(), original = h.driver.layout;
+  h.state.focused = focused; h.state.text = 'before';
+  let alias = focused;
+  h.fixture.after = async name => { if (name === 'component.click') alias = true; };
+  h.driver.layout = async () => {
+   const layout = JSON.parse(await original());
+   if (alias) {
+    const other = structuredClone(layout.children[0]);
+    Object.assign(other.attributes, {bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42', text: 'unrelated'});
+    layout.children.push(other);
+   }
+   return JSON.stringify(layout);
+  };
+  const result = await h.type('new');
+  assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'new');
+  assert.deepEqual(h.mutations, [...(focused ? [] : ['component.click']), 'triggerCombineKeys', 'triggerKey', 'inputText']);
+  assert.equal(h.calls.filter(call => call.name === 'findComponents').length, focused ? 0 : 1);
+ });
+}
+test('an AX alias still rejects an unfocused editor that requires numeric lookup', async () => {
  const h = harness(), original = h.driver.layout;
- let alias = false;
- h.fixture.after = async name => { if (name === 'component.click') alias = true; };
  h.driver.layout = async () => {
   const layout = JSON.parse(await original());
-  if (alias) {
-   const other = structuredClone(layout.children[0]);
-   other.attributes.bundleName = 'org.example.other'; other.attributes.hashcode = 'other:42';
-   layout.children.push(other);
-  }
+  const other = structuredClone(layout.children[0]);
+  Object.assign(other.attributes, {bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42'});
+  layout.children.push(other);
   return JSON.stringify(layout);
  };
  const result = await h.type('new');
- assert.equal(result.status, 'failed'); assert.deepEqual(h.mutations, ['component.click']);
- assert.match(result.code, /accessibility_unique/);
+ assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
+ assert.equal(h.calls.some(call => call.name === 'findComponents'), false);
+});
+test('a focused edit rejects duplicate full window and hash identities', async () => {
+ const h = harness(), original = h.driver.layout;
+ h.state.focused = true;
+ const observed = await h.observe();
+ h.driver.layout = async () => {
+  const layout = JSON.parse(await original());
+  layout.children.push(structuredClone(layout.children[0]));
+  return JSON.stringify(layout);
+ };
+ const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
+ assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
+ assert.match(result.code, /failedCheck=identity/);
 });
 for (const operation of ['insert', 'clear']) {
  test('final ' + operation + ' read uses the original window/hash when another window reuses its AX ID', async () => {

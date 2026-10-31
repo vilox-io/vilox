@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "3fd981f037549e4eddcea12840c2acaae32a365d823cf811316c4bc4e1bc2201"
+const SchemaHash = "267aa775a6bc471e41e1abd88742b764e0968b326353548f4768d1a50466c379"
 const NativeSchemaHash = "5565b3ea67c4f27811ddc0fa8c75a43096715197e5bab3a97c9ab557c59f0ccf"
 const NativeProtocolVersion = "2.0.0"
 const ObservationCaptureAttempts = 3
@@ -1191,28 +1191,33 @@ type NativeHelloRequest struct {
 	DeviceID string `json:"deviceId"`
 }
 type NativeInput struct {
-	InputID             string               `json:"inputId"`
-	OwnerID             string               `json:"ownerId"`
-	DeviceID            string               `json:"deviceId"`
-	AttemptID           string               `json:"attemptId,omitempty,omitzero"`
-	Epoch               string               `json:"epoch"`
-	PayloadHash         string               `json:"payloadHash"`
-	Operation           string               `json:"operation"`
-	Payload             any                  `json:"payload,omitempty,omitzero"`
-	StudioState         string               `json:"studioState"`
-	Settlement          string               `json:"settlement"`
-	Partial             bool                 `json:"partial,omitempty,omitzero"`
-	CreatedAt           string               `json:"createdAt"`
-	Receipt             Receipt              `json:"receipt,omitempty,omitzero"`
-	CertaintyMode       string               `json:"certaintyMode,omitempty,omitzero"`
-	ReleaseProofRef     string               `json:"releaseProofRef,omitempty,omitzero"`
-	AuthoredRequestHash string               `json:"authoredRequestHash,omitempty,omitzero"`
-	Sequence            string               `json:"sequence,omitempty,omitzero"`
-	SessionID           string               `json:"sessionId"`
-	HoldID              string               `json:"holdId,omitempty,omitzero"`
-	Execution           NativeExecutionReply `json:"execution,omitempty,omitzero"`
-	FinishedAt          string               `json:"finishedAt,omitempty,omitzero"`
-	ErrorCode           string               `json:"errorCode,omitempty,omitzero"`
+	InputID             string                `json:"inputId"`
+	OwnerID             string                `json:"ownerId"`
+	DeviceID            string                `json:"deviceId"`
+	AttemptID           string                `json:"attemptId,omitempty,omitzero"`
+	Epoch               string                `json:"epoch"`
+	PayloadHash         string                `json:"payloadHash"`
+	Operation           string                `json:"operation"`
+	Payload             any                   `json:"payload,omitempty,omitzero"`
+	StudioState         string                `json:"studioState"`
+	Settlement          string                `json:"settlement"`
+	Partial             bool                  `json:"partial,omitempty,omitzero"`
+	CreatedAt           string                `json:"createdAt"`
+	Receipt             Receipt               `json:"receipt,omitempty,omitzero"`
+	CertaintyMode       string                `json:"certaintyMode,omitempty,omitzero"`
+	ReleaseProofRef     string                `json:"releaseProofRef,omitempty,omitzero"`
+	AuthoredRequestHash string                `json:"authoredRequestHash,omitempty,omitzero"`
+	Sequence            string                `json:"sequence,omitempty,omitzero"`
+	SessionID           string                `json:"sessionId"`
+	HoldID              string                `json:"holdId,omitempty,omitzero"`
+	Execution           NativeExecutionReply  `json:"execution,omitempty,omitzero"`
+	FinishedAt          string                `json:"finishedAt,omitempty,omitzero"`
+	ErrorCode           string                `json:"errorCode,omitempty,omitzero"`
+	Diagnostic          NativeInputDiagnostic `json:"diagnostic,omitempty,omitzero"`
+}
+type NativeInputDiagnostic struct {
+	Stage  string   `json:"stage"`
+	Causes []string `json:"causes"`
 }
 type NativeObservationRequest struct {
 	SessionID  string                `json:"sessionId"`
@@ -1818,21 +1823,29 @@ type ResourceClosure struct {
 	Metadata           map[string]any `json:"metadata,omitempty,omitzero"`
 }
 type Run struct {
-	RunID              string            `json:"runId"`
-	WorkspaceID        string            `json:"workspaceId"`
-	DefinitionHash     string            `json:"definitionHash"`
-	DeviceIDs          []string          `json:"deviceIds"`
-	Kind               string            `json:"kind"`
-	Lifecycle          string            `json:"lifecycle"`
-	AttemptIDs         []string          `json:"attemptIds"`
-	Verdict            Verdict           `json:"verdict,omitempty,omitzero"`
-	Cleanup            []ResourceClosure `json:"cleanup,omitempty,omitzero"`
-	CreatedAt          string            `json:"createdAt"`
-	SealedAt           string            `json:"sealedAt,omitempty,omitzero"`
-	CancelRequested    bool              `json:"cancelRequested,omitempty,omitzero"`
-	AllowFlaky         bool              `json:"allowFlaky,omitempty,omitzero"`
-	CancelledDeviceIDs []string          `json:"cancelledDeviceIds,omitempty,omitzero"`
-	NetworkSessions    map[string]string `json:"networkSessions,omitempty,omitzero"`
+	RunID              string             `json:"runId"`
+	WorkspaceID        string             `json:"workspaceId"`
+	DefinitionHash     string             `json:"definitionHash"`
+	DeviceIDs          []string           `json:"deviceIds"`
+	Kind               string             `json:"kind"`
+	Lifecycle          string             `json:"lifecycle"`
+	AttemptIDs         []string           `json:"attemptIds"`
+	Verdict            Verdict            `json:"verdict,omitempty,omitzero"`
+	Cleanup            []ResourceClosure  `json:"cleanup,omitempty,omitzero"`
+	CreatedAt          string             `json:"createdAt"`
+	SealedAt           string             `json:"sealedAt,omitempty,omitzero"`
+	CancelRequested    bool               `json:"cancelRequested,omitempty,omitzero"`
+	AllowFlaky         bool               `json:"allowFlaky,omitempty,omitzero"`
+	CancelledDeviceIDs []string           `json:"cancelledDeviceIds,omitempty,omitzero"`
+	NetworkSessions    map[string]string  `json:"networkSessions,omitempty,omitzero"`
+	DeviceFailures     []RunDeviceFailure `json:"deviceFailures,omitempty,omitzero"`
+}
+type RunDeviceFailure struct {
+	DeviceID string   `json:"deviceId"`
+	Stage    string   `json:"stage"`
+	Code     string   `json:"code"`
+	Causes   []string `json:"causes"`
+	At       string   `json:"at"`
 }
 type Selector = any
 type SelectorAnd struct {
@@ -2232,4 +2245,4 @@ var Methods = map[string]MethodInfo{
 	"device.app.releaseUnknown":        {"device.manage", true, true, "optional", "device app release-unknown", "", "", "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.", "rpc"},
 }
 
-var NativeSourceHashes = map[string]string{"android": "cda32f8b67a75ac9cf0f4977d9c1a9f29266e8b69664038d1b3007355706b70c", "ios": "395c7c9668eef0124327c18e310729a314c80dbe167c40ef6a0f65c7adbc01f0", "harmony": "2bc2dbb7f08a95ccd3576546d66237446e8a4eefd80163098cf2bf81b5228b0d"}
+var NativeSourceHashes = map[string]string{"android": "cda32f8b67a75ac9cf0f4977d9c1a9f29266e8b69664038d1b3007355706b70c", "ios": "395c7c9668eef0124327c18e310729a314c80dbe167c40ef6a0f65c7adbc01f0", "harmony": "5dbb4e66a1df6565d0a22277858ad1e5454e33b589a41ae4fb7fa2470d39ce72"}

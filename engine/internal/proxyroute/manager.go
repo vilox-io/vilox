@@ -328,8 +328,11 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 	if err != nil || resource.Kind != "proxy_route" || resource.DeviceID != route.DeviceID || resource.Status != "pending" || !routeOwnsResource(route, resource) || resource.ProofRef != route.ProofRef {
 		return Route{}, errors.New("PROXY_ROUTE_RESOURCE_CHANGED")
 	}
-	if m.verifyListener == nil || m.verifyListener(ctx, workspace, session.SessionID, deviceID, route.HostAddress) != nil {
+	if m.verifyListener == nil {
 		return Route{}, errors.New("PROXY_ROUTE_LISTENER_UNAVAILABLE")
+	}
+	if err := m.verifyListener(ctx, workspace, session.SessionID, deviceID, route.HostAddress); err != nil {
+		return Route{}, &Error{Code: "PROXY_ROUTE_LISTENER_UNAVAILABLE", Cause: err}
 	}
 	if route.Kind == "direct" {
 		host, _, err := net.SplitHostPort(route.ProxyAddress)
@@ -342,12 +345,15 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 		}
 	}
 	adapter := m.adapters[route.Platform]
-	if adapter == nil || adapter.VerifyProxyRoute(ctx, route) != nil {
+	if adapter == nil {
 		return Route{}, errors.New("PROXY_ROUTE_CARRIER_UNCONFIRMED")
+	}
+	if err := adapter.VerifyProxyRoute(ctx, route); err != nil {
+		return Route{}, &Error{Code: "PROXY_ROUTE_CARRIER_UNCONFIRMED", Cause: err}
 	}
 	ownerDocs = append(ownerDocs, store.Doc{Kind: "proxy_route", ID: routeID, Workspace: workspace, Expected: &routeRevision, ReadOnly: true}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true})
 	if err := m.db.Batch(ctx, ownerDocs, "", "", nil); err != nil {
-		return Route{}, errors.New("PROXY_ROUTE_PUBLICATION_CHANGED")
+		return Route{}, &Error{Code: "PROXY_ROUTE_PUBLICATION_CHANGED", Cause: err}
 	}
 	return route, nil
 }

@@ -57,15 +57,17 @@ func TestReadyRecordDoesNotHideLostCarrierOrListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe.verification = func(Route) error { return errors.New("carrier disconnected") }
-	if _, err := manager.GetReady(context.Background(), session.WorkspaceID, route.RouteID, device.DeviceID); err == nil || probe.open != 1 {
+	carrierError := errors.New("carrier disconnected")
+	probe.verification = func(Route) error { return carrierError }
+	if _, err := manager.GetReady(context.Background(), session.WorkspaceID, route.RouteID, device.DeviceID); !errors.Is(err, carrierError) || err.Error() != "PROXY_ROUTE_CARRIER_UNCONFIRMED" || probe.open != 1 {
 		t.Fatal("stale ready route was returned or silently re-created", err)
 	}
 	probe.verification = nil
+	listenerError := errors.New("owned listener absent")
 	manager.verifyListener = func(context.Context, string, string, string, string) error {
-		return errors.New("owned listener absent")
+		return listenerError
 	}
-	if _, err := manager.GetReady(context.Background(), session.WorkspaceID, route.RouteID, device.DeviceID); err == nil || probe.open != 1 {
+	if _, err := manager.GetReady(context.Background(), session.WorkspaceID, route.RouteID, device.DeviceID); !errors.Is(err, listenerError) || err.Error() != "PROXY_ROUTE_LISTENER_UNAVAILABLE" || probe.open != 1 {
 		t.Fatal("stale listener was treated as live or silently re-created", err)
 	}
 }

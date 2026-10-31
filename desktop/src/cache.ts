@@ -1,6 +1,7 @@
 import type {
   Attempt,
   Run,
+  RunDeviceFailure,
   EvidenceItem,
   Device,
   Verdict,
@@ -41,6 +42,7 @@ export interface Report {
     status?: string;
     applicable?: boolean;
     verdict?: Verdict;
+    preparationFailure?: RunDeviceFailure;
   }>;
   version: string;
   workspaceId: string;

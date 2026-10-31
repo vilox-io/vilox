@@ -43,7 +43,7 @@ func TestPreparationClosureRetiresControlBeforeLateResponses(t *testing.T) {
 			p := &closingControlProvider{bindingLifecycleProvider: base, entered: make(chan struct{}), release: make(chan struct{})}
 			a.providers["android"] = p
 			done := make(chan error, 1)
-			go func() { done <- a.probeControl(ctx, before, false) }()
+			go func() { _, err := a.probeControl(ctx, before, false); done <- err }()
 			select {
 			case <-p.entered:
 			case <-ctx.Done():

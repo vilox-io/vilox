@@ -36,6 +36,27 @@ func TestPerDeviceCancellationKeepsOtherDeviceAdmissible(t *testing.T) {
 	}
 }
 
+func TestDevicePreparationFailurePreservesOtherLaneAndSealedHistory(t *testing.T) {
+	original := contracts.Run{RunID: "r", DefinitionHash: "d", DeviceIDs: []string{"A", "B"}, Lifecycle: "running"}
+	failure := contracts.RunDeviceFailure{DeviceID: "A", Stage: "admission", Code: "DEVICE_BUSY", Causes: []string{"DEVICE_BUSY"}, At: "2026-10-31T00:00:00Z"}
+	failed, err := ApplyRun(original, RunEvent{Kind: "device_failed", DeviceID: "A", Failure: failure})
+	if err != nil || failed.Lifecycle != "running" || failed.CancelRequested || len(failed.DeviceFailures) != 1 || len(original.DeviceFailures) != 0 {
+		t.Fatal(failed, err)
+	}
+	failure.Causes[0] = "later change"
+	if failed.DeviceFailures[0].Causes[0] != "DEVICE_BUSY" {
+		t.Fatal("failure borrowed mutable caller data")
+	}
+	next, err := ApplyRun(failed, RunEvent{Kind: "register_attempt", DeviceID: "B", Attempt: contracts.Attempt{AttemptID: "b", RunID: "r", DefinitionHash: "d", DeviceID: "B"}})
+	if err != nil || len(next.AttemptIDs) != 1 || len(next.DeviceFailures) != 1 {
+		t.Fatal("A failure blocked B", next, err)
+	}
+	next.SealedAt = "2026-10-31T00:00:01Z"
+	if _, err = ApplyRun(next, RunEvent{Kind: "device_failed", DeviceID: "A", Failure: failure}); err == nil {
+		t.Fatal("late failure rewrote sealed history")
+	}
+}
+
 func TestExecutorReplacementCannotSupersedeUnclosedResources(t *testing.T) {
 	for _, state := range []string{"preparing", "completed", "interrupted", "closing", "needs_attention"} {
 		d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior", SessionID: "session"}

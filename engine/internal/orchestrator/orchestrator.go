@@ -486,15 +486,11 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 }
 func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workersup.Definition) {
 	workspace := r.WorkspaceID
-	// Even a run canceled before its goroutine starts must read its immutable
-	// plan and seal the unstarted matrix, rather than dropping its queued owner.
 	plan, err := o.runPlan(context.Background(), r)
 	if err != nil {
 		o.reportSealFailed(r, fmt.Errorf("read execution plan: %w", err))
 		return
 	}
-	holds := map[string]contracts.Hold{}
-	admittedNetwork := map[string]string{}
 	devices := []string{}
 	applicable := map[string]map[string]bool{}
 	for _, cell := range plan.Cells {
@@ -509,79 +505,39 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 	}
 	sort.Strings(devices)
 	final := []contracts.Verdict{}
+	cleanupFailures := []contracts.ResourceClosure{}
 	var resultMu sync.Mutex
-	started := map[string]bool{}
-	deviceFailures := []contracts.ResourceClosure{}
 	finish := func() {
-		unstarted := map[string]contracts.Hold{}
-		for device, hold := range holds {
-			if !started[device] {
-				// Admission failed before any device execution goroutine existed.
-				_ = o.retireDeviceExecution(context.Background(), workspace, hold)
-				unstarted[device] = hold
-			}
-		}
-		// Each started device has already completed its own finalization. The
-		// run barrier only gathers reports and closes unstarted reservations.
-		cleanup := o.closeRunDevices(context.Background(), r, unstarted)
+		// Every acquired device is finalized by its own lane. This barrier only
+		// gathers authoritative closure records and the fixed result matrix.
+		cleanup := o.closeRunDevices(context.Background(), r, nil)
 		known := map[string]bool{}
 		for _, resource := range cleanup {
 			known[resource.ResourceID] = true
 		}
-		for _, failure := range deviceFailures {
+		for _, failure := range cleanupFailures {
 			if !known[failure.ResourceID] {
 				cleanup = append(cleanup, failure)
 				known[failure.ResourceID] = true
 			}
 		}
-		r.Cleanup = append(r.Cleanup, cleanup...)
-		if runCleanupUnresolved(r.Cleanup) {
-			final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_critical_cleanup_unresolved"}, Flags: []string{}})
-		}
-		if len(final) > 0 {
-			r.Verdict = Aggregate(final)
-		}
-		r.Lifecycle = "finished"
-		r.SealedAt = store.Now()
 		o.mu.Lock()
-		latest, err := o.Status(context.Background(), workspace, r.RunID)
+		current, err := o.Status(context.Background(), workspace, r.RunID)
 		if err == nil {
-			r.CancelRequested = latest.CancelRequested
-			r.CancelledDeviceIDs = latest.CancelledDeviceIDs
+			current.Cleanup = append(current.Cleanup, cleanup...)
+			if runCleanupUnresolved(current.Cleanup) {
+				final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_critical_cleanup_unresolved"}, Flags: []string{}})
+			}
+			if len(final) > 0 {
+				current.Verdict = Aggregate(final)
+			}
+			current.Lifecycle = "finished"
+			current.SealedAt = store.Now()
+			err = o.sealReport(context.Background(), current)
 		}
-		err = o.sealReport(context.Background(), r)
 		o.mu.Unlock()
 		if err != nil {
 			o.reportSealFailed(r, fmt.Errorf("seal execution report: %w", err))
-		}
-	}
-	// Stable ordered multi-resource admission; roll back only proven-releasable reservations.
-	for _, device := range devices {
-		if ctx.Err() != nil {
-			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"cancelled_before_admission"}, Flags: []string{}})
-			finish()
-			return
-		}
-		h, err := o.Authority.Acquire(ctx, workspace, device, r.RunID, "run")
-		if err != nil {
-			slog.WarnContext(ctx, "run device admission failed", "runId", r.RunID, "deviceId", device, "error", err)
-			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"device_admission_failed"}, Flags: []string{}})
-			finish()
-			return
-		}
-		holds[device] = h
-		if err = o.recordRunHold(context.Background(), r, h); err != nil {
-			final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_native_holder_not_durable"}, Flags: []string{}})
-			finish()
-			return
-		}
-		if sessionID := r.NetworkSessions[device]; sessionID != "" {
-			admittedNetwork[device], err = o.Net.Borrow(ctx, workspace, sessionID, device, r.RunID)
-		}
-		if err != nil {
-			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"manual_network_busy"}, Flags: []string{}})
-			finish()
-			return
 		}
 	}
 	current, err := o.transitionRun(context.Background(), workspace, r.RunID, lifecycle.RunEvent{Kind: "start"})
@@ -593,77 +549,19 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 	r = current
 	var group sync.WaitGroup
 	for _, device := range devices {
-		device := device
-		started[device] = true
 		group.Add(1)
-		go func() {
+		go func(device string) {
 			defer group.Done()
-			defer func() {
-				_ = o.retireDeviceExecution(context.Background(), workspace, holds[device])
-				if failure := o.closeRunDevice(context.Background(), r, device, holds[device]); failure != nil {
-					resultMu.Lock()
-					deviceFailures = append(deviceFailures, *failure)
-					resultMu.Unlock()
-				}
-			}()
-			deviceCtx, releaseContext, contextErr := o.deviceExecutionContext(ctx, r, device)
-			defer releaseContext()
-			if contextErr != nil {
-				resultMu.Lock()
-				final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_device_state_unavailable"}, Flags: []string{}})
-				resultMu.Unlock()
-				return
+			verdicts, failure := o.executeRunDevice(ctx, r, def, plan, device, applicable[device])
+			resultMu.Lock()
+			final = append(final, verdicts...)
+			if failure != nil {
+				cleanupFailures = append(cleanupFailures, *failure)
 			}
-			d, err := o.Authority.Device(deviceCtx, device)
-			if err != nil {
-				resultMu.Lock()
-				final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"device_unavailable"}, Flags: []string{}})
-				resultMu.Unlock()
-				return
-			}
-			targetMatches := false
-			for _, cell := range plan.Cells {
-				if cell.DeviceID == device && cell.Platform == d.Platform && cell.RuntimeKind == d.Kind {
-					targetMatches = true
-					break
-				}
-			}
-			if !targetMatches {
-				resultMu.Lock()
-				final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"run_target_runtime_changed"}, Flags: []string{}})
-				resultMu.Unlock()
-				return
-			}
-			if err := o.installOnce(deviceCtx, r, d, holds[device], def); err != nil {
-				resultMu.Lock()
-				final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"run_install_not_completed"}, Flags: []string{}})
-				resultMu.Unlock()
-				return
-			}
-			for _, test := range def.Manifest {
-				if !applicable[device][test.TestID] {
-					continue
-				}
-				if !o.runCase(deviceCtx, r, def, test, d, holds[device], admittedNetwork[device]) {
-					return
-				}
-				if deviceCtx.Err() != nil {
-					break
-				}
-				currentDevice, err := o.Authority.Device(deviceCtx, device)
-				if err != nil || currentDevice.Fenced {
-					break
-				}
-			}
-		}()
+			resultMu.Unlock()
+		}(device)
 	}
 	group.Wait()
-	current, err = o.Status(context.Background(), workspace, r.RunID)
-	if err == nil {
-		r.AttemptIDs = current.AttemptIDs
-		r.CancelledDeviceIDs = current.CancelledDeviceIDs
-		r.CancelRequested = current.CancelRequested
-	}
 	finish()
 }
 func contains(xs []string, x string) bool {

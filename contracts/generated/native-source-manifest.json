@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "2bc2dbb7f08a95ccd3576546d66237446e8a4eefd80163098cf2bf81b5228b0d",
+    "sourceHash": "5dbb4e66a1df6565d0a22277858ad1e5454e33b589a41ae4fb7fa2470d39ce72",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -286,7 +286,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "fce0b428ae57ca20c3957dc201c7de437ebd94d2dd48ba8456b21c8d6f7fc818"
+        "sha256": "1a791fc608e4df7a32fc1d7068eb11dc0089850d1fe60d7454cd06193edc0eb6"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
@@ -318,7 +318,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/TextInputGuard.ets",
-        "sha256": "62ab8426a7c13a88f016eddc4c36268f8a8bf59d2cc0705bdb8aac737aaf50f6"
+        "sha256": "9441010eb0c261cc6afff9d841983e74ad942dbb9eabb4c1752f47c1401110a7"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/UiTestBackend.ets",

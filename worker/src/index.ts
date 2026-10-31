@@ -389,7 +389,11 @@ async function sendOperation<T>(
     const fail = (error: unknown) => {
       if (complete) return;
       complete = true;
-      if (nativeInput) r.fenced = true;
+      // Only an actual connect failure proves that this socket delivered no
+      // request. The peer can receive bytes before the local finish event;
+      // write/read failures and missing replies therefore remain uncertain.
+      const connectFailed = error instanceof Error && "syscall" in error && error.syscall === "connect";
+      if (nativeInput && !connectFailed) r.fenced = true;
       rej(readSignal?.aborted ? readSignal.reason : error);
     };
     const req = http.request(

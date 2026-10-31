@@ -64,12 +64,11 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 			test.Options.Network.Scope = testCase.scope
 			definition := workersup.Definition{Manifest: []workersup.ManifestTest{test}}
 			err := o.validateDeviceAdmission(ctx, definition, []string{devices[0].DeviceID}, nil)
-			if testCase.needsNetwork {
-				if err == nil || err.Error() != "REQUIRED_NETWORK_BINDING_NOT_CONFIGURED" {
-					t.Fatal("required network was admitted without a binding", err)
-				}
-			} else if err != nil {
-				t.Fatal("unopened optional network blocked UI task", err)
+			if err != nil {
+				t.Fatal("a case's network prerequisite blocked whole-run selection", err)
+			}
+			if needs := requiresNetwork(test) || test.Options.Network.Scope != ""; needs != testCase.needsNetwork {
+				t.Fatal("required and optional network dependencies were confused", needs)
 			}
 		})
 	}

@@ -96,15 +96,29 @@ func (a *liveCDPAdapter) Open(_ context.Context, _ contracts.Device, app string,
 }
 
 func TestDOMInputRevalidatesLiveStateAcrossSlowDebuggerReads(t *testing.T) {
+	ready := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fixture-ready" {
+			ready <- struct{}{}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, `<button data-testid="action" onclick="this.textContent='Done'">Action</button>`)
+		_, _ = io.WriteString(w, `<button data-testid="action" onclick="this.textContent='Done'">Action</button><script>addEventListener('load',()=>fetch('/fixture-ready'),{once:true});</script>`)
 	}))
 	defer server.Close()
 	url := server.URL + "/"
 	m, db, s, d, anchor, _ := managerFixture(t)
 	adapter := &liveCDPAdapter{base: chromeFixture(t, url), app: s.App}
 	m.adapters[d.Platform] = adapter
+	// DevToolsActivePort proves debugger availability, not that the initial
+	// navigation has committed. Test slow reads on this loaded document; an
+	// initial about:blank context may otherwise disappear between Bind calls.
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("isolated fixture page did not finish loading")
+	}
 	binding, err := m.Bind(context.Background(), s, d, anchor, BindRequest{URL: url})
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ type nativeOperation struct {
 	scope    *nativeScope
 	journal  contracts.NativeOperationJournal
 	revision int64
+	effected bool
 }
 
 var errNativeTargetChanged = errors.New("NATIVE_TARGET_CHANGED")
@@ -90,7 +91,7 @@ func (n *nativeOperation) save(ctx context.Context) error {
 func (n *nativeOperation) finish(ctx context.Context, status string, err error) (contracts.NativeOperationOutcome, error) {
 	if err != nil {
 		n.journal.Outcome.Code = nativeFailureCode(err)
-		if len(n.journal.Outcome.InputRefs) > 0 && status == "failed" {
+		if n.effected && status == "failed" {
 			status = "partial"
 		}
 		var native *Error
@@ -121,6 +122,10 @@ func (n *nativeOperation) input(ctx context.Context, operation string, params ma
 	params["app"] = observation.AppContext
 	var state store.InputState
 	input, err := n.scope.authority.input(ctx, n.scope.workspace, n.scope.hold.HoldID, n.scope.attempt, childID, operation, params, observation.ObsID, hash, &state, false)
+	// Recording a child is not evidence of an effect: a not-sent or rejected
+	// request still has an input ID. Only settled work or explicit partial
+	// completion can make a later failure a partially completed operation.
+	n.effected = n.effected || input.Settlement == "settled_ok" || input.Partial
 	if input.InputID != "" {
 		n.journal.Outcome.InputRefs = addRefs(n.journal.Outcome.InputRefs, input.InputID)
 		if saveErr := n.save(ctx); saveErr != nil {
@@ -137,7 +142,13 @@ func (n *nativeOperation) input(ctx context.Context, operation string, params ma
 		return errNativeTargetChanged
 	}
 	if input.Settlement != "settled_ok" {
-		return errors.New("NATIVE_INPUT_" + strings.ToUpper(input.Settlement))
+		code := input.ErrorCode
+		if code == "" {
+			// Tool receipts declare an outcome without a native diagnostic code.
+			code = "NATIVE_INPUT_" + strings.ToUpper(input.Settlement)
+		}
+		return &Error{Code: code, InputID: input.InputID, Settlement: input.Settlement,
+			NotAdmitted: input.Settlement == "not_sent" || input.Settlement == "rejected_before_effect"}
 	}
 	if state.Pending || state.AfterInput != input.InputID {
 		return errors.New("ACTIONABILITY_INPUT_CHANGED")

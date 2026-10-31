@@ -13,6 +13,22 @@ type sessionClose struct {
 	err  error
 }
 
+// Selection binds an existing session to its workspace and device. Whether its
+// listener can be borrowed is checked later by Borrow in that device's lane.
+func (n *Netplane) ValidateSessionSelection(ctx context.Context, workspace, sessionID, device string) error {
+	var session contracts.NetworkSession
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return errors.New("NETWORK_SESSION_SELECTION_INVALID")
+		}
+		return err
+	}
+	if session.SessionID != sessionID || session.DeviceID != device || device == "" {
+		return errors.New("NETWORK_SESSION_SELECTION_INVALID")
+	}
+	return nil
+}
+
 func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()

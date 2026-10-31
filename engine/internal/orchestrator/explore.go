@@ -50,7 +50,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 		seen[id] = true
 	}
 	networkSessions = maps.Clone(networkSessions)
-	if err := o.validateNetworkSelection(workspace, devices, networkSessions); err != nil {
+	if err := o.validateNetworkSelection(ctx, workspace, devices, networkSessions); err != nil {
 		return contracts.Run{}, err
 	}
 	var config model.Config
@@ -170,32 +170,46 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 	draftSource := ""
 	draftInputs := map[string]string{}
 	draftMocks := map[string]any{}
-	if e != nil {
+	var preparationStage string
+	var preparationError error
+	failPreparation := func(stage string, cause error) {
 		a.Lifecycle = "prepare_failed"
+		if ctx.Err() != nil {
+			a.Lifecycle = "cancelled"
+		}
+		preparationStage, preparationError = stage, cause
+	}
+	if e != nil {
+		failPreparation("device.admission", e)
 	} else {
 		defer o.retireDeviceExecution(context.Background(), r.WorkspaceID, hold)
 		a.HoldID = hold.HoldID
 		a.EpochAtStart = hold.Epoch
 		a.SessionIDAtStart = hold.SessionID
 		if err := o.recordRunHold(context.Background(), r, hold); err != nil {
-			a.Lifecycle = "prepare_failed"
+			failPreparation("device.owner", err)
 			a.EvidenceComplete = false
 		}
 		if err := o.Store.Put(ctx, "attempt", a.AttemptID, r.WorkspaceID, a); err != nil {
-			a.Lifecycle = "prepare_failed"
+			failPreparation("device.owner", err)
 			a.EvidenceComplete = false
+		}
+		if a.Lifecycle == "running" {
+			if _, err := o.executionDevice(ctx, device); err != nil {
+				failPreparation("device.control", err)
+			}
 		}
 		networkSession := ""
 		if sessionID := r.NetworkSessions[device]; a.Lifecycle == "running" && sessionID != "" {
 			networkSession, e = o.Net.Borrow(ctx, r.WorkspaceID, sessionID, device, r.RunID)
 		}
 		if e != nil {
-			a.Lifecycle = "prepare_failed"
+			failPreparation("network.admission", e)
 		}
 		if a.Lifecycle == "running" && networkSession != "" {
 			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil)
 			if err != nil {
-				a.Lifecycle = "prepare_failed"
+				failPreparation("network.activate", err)
 			} else {
 				a.BindingID = binding.BindingID
 			}
@@ -234,6 +248,11 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			}
 		}
 
+	}
+	if preparationError != nil {
+		if err := o.recordPreparationFailure(context.WithoutCancel(ctx), r.WorkspaceID, a, preparationStage, preparationError); err != nil {
+			a.EvidenceComplete = false
+		}
 	}
 	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil {
 		a.EvidenceComplete = false
