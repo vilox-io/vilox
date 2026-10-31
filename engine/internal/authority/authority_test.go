@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func setup(t *testing.T) (*Authority, *testdevice.Provider, contracts.Hold) {
+func setup(t testing.TB) (*Authority, *testdevice.Provider, contracts.Hold) {
 	t.Helper()
 	s, e := store.Open(t.TempDir())
 	if e != nil {
