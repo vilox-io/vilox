@@ -174,3 +174,101 @@ PRODUCT-PLAN §15 的 M4 之后都还没开始：
 - 本机 `/Users/aeatho/Android/tools/mitmproxy-addons` 的 Git 远程地址里嵌着 GitLab 访问令牌，建议在 GitLab 上作废。
 - 同一仓库的 `admin_server/eeapi/__init__.py` 里有 CA 私钥；GoblinX 仓库提交了共用 CA 私钥和描述文件；gradation_air 仓库里有企微 webhook、模型服务密钥和测试账号。
 - 以上内容都不要复制进 Vilox。
+
+## 6. 并行开发：上一轮 9 个子线程
+
+### 6.1 分工与实际结果
+
+上一轮在 2026-10-31 开了 9 个子线程，每个线程一个分支，完成后合入 `v2`。
+
+| 线程 | 分支 | 负责 | 实际产出 | 状态 |
+|---|---|---|---|---|
+| Engine 快链路 | `v2-engine-fastpath` | §3.1 | 只有轻点开销基准测试的脚手架 | 未完成，两次因服务端超时中断 |
+| Android 一次往返动作 | `v2-android-act` | §3.2 | Act 协议合同与全部生成代码 | 合同完成，执行器与 Engine 未接 |
+| iOS 单一 Runner 包 | `v2-ios-runner` | §3.3 | 无提交；测出了改造前的 iOS 基线延迟，确认 `simctl launch` 拉不起 xctrunner | 未完成 |
+| Worker 常驻池 | `v2-worker-pool` | §3.4 | 无提交 | 未完成，因服务端超时中断 |
+| B 站扩展包 | `v2-bilibili-pack` | §3.5 | RecordIO 测试样本和 infoc.proto；主线程随后补了 RecordIO 解码器 | 部分完成 |
+| 测试作用域 Mock | `v2-mock-scope` | §3.6 | 无提交 | 未完成，因服务端超时中断 |
+| 命令行与 MCP | `v2-cli-mcp` | §3.7 | 无提交 | 未完成，因服务端 502 中断 |
+| Studio | `v2-studio` | §3.8 | 无提交 | 未完成 |
+| Vilox Lab | `v2-lab` | §3.9 | 规格、Go 后端、三端 App 全部页面、26 条用例 | 基本完成，剩 §3.9 的收尾 |
+
+所有有提交的分支都已合入 `v2`，子分支已删除。
+
+### 6.2 上一轮的问题
+
+- **服务端超时导致线程中断。** 推理网关反复超时、返回 502，线程直接停止。写到一半没提交的代码就丢了。
+- **工具调用卡在权限检查。** 每次执行命令前的安全检查服务经常超时，大量时间花在重试上。
+- **提交太晚。** 多数线程先读代码一个多小时，准备最后一次性提交，中断时什么都没留下。
+- **线程各自编译和跑测试。** 编译、测试、模拟器占用了大量时间，几个线程还抢同一台模拟器。后来改为线程只写代码，由主线程统一编译和测试。
+
+### 6.3 给下一轮的规则
+
+每个子线程都要遵守：
+1. **只写代码。** 不跑 `go test`、gradle、xcodebuild、npm build/test，也不开模拟器。编译、测试和测延迟由主线程在合并后统一做。
+2. **写好一块就提交一块。** 不要攒到最后，这样中断也不会丢代码。
+3. **合同分开提交。** 改 `contracts/*.schema.json` 时，源文件和生成文件分两次提交。生成文件由主线程在合并时统一重新生成。
+4. **不提交二进制和构建产物。** 包括 `*.test`、APK、`.app`、`node_modules`、`dist`。
+5. **不复制任何凭据。** 见第 5 节。
+6. **不停本机正在运行的 Vilox Engine。**
+7. **不新增 Go 依赖。**
+
+主线程负责：
+1. 每个线程完成后先检查有没有改到别的线程的文件，有没有提交二进制。
+2. 全部完成后按下面的顺序合入 `v2`，统一重新生成合同，然后编译、跑测试，在三端模拟器上测延迟。
+3. 修合并冲突和编译错误。
+
+### 6.4 分工建议
+
+9 个线程正好对应第 3 节的 9 个工作项。
+
+| 线程 | 工作项 | 主要目录 | 和谁可能冲突 |
+|---|---|---|---|
+| 1 | §3.1 Engine 快链路 | `engine/internal/authority`、`engine/internal/store` | 线程 2 也会改 `authority/native_action.go`、`native_wait.go` |
+| 2 | §3.2 Android 一次往返动作 | `device/android`、`engine/internal/providers/android` | 线程 1 |
+| 3 | §3.3 iOS 单一 Runner 包 | `device/ios`、`engine/internal/providers/ios` | 无明显冲突 |
+| 4 | §3.4 Worker 常驻池 | `engine/internal/workersup`、`worker/src` | 线程 6 也会改 `worker/src` |
+| 5 | §3.5 B 站扩展包 | `engine/internal/netplane/bilibili` | 线程 6 也会改 `netplane` |
+| 6 | §3.6 测试作用域 Mock | `engine/internal/netplane`、`worker/src` | 线程 4、5 |
+| 7 | §3.7 命令行与 MCP | `engine/cmd`、`engine/internal/runtimecontrol` | 无明显冲突 |
+| 8 | §3.8 Studio | `desktop` | 无明显冲突 |
+| 9 | §3.9 Lab 收尾 | `lab` | 无冲突 |
+
+减少冲突的约定：
+- **线程 1 和 2。** 线程 2 只在 Android Provider 和设备端写 Act。`authority` 里只加一个调用 Act 的入口函数，放在新文件里，不改 `native_action.go` 和 `native_wait.go` 的既有逻辑。
+- **线程 4 和 6。** 线程 6 的用例 API 放在新文件 `worker/src/net.ts`，`index.ts` 只加一行导出。线程 4 拆分 `index.ts` 时保留这一行。
+- **线程 5 和 6。** 线程 5 只在 `netplane/bilibili` 子包里写。接入流量详情和 Mock 的钩子留一个接口，由线程 6 或主线程在合并时接上。
+
+合并顺序：
+
+1. 线程 4：Worker
+2. 线程 1：Engine
+3. 线程 6：Mock
+4. 线程 5：B 站扩展包
+5. 线程 7：命令行与 MCP
+6. 线程 2：Android
+7. 线程 3：iOS
+8. 线程 8：Studio
+9. 线程 9：Lab
+
+### 6.5 子线程任务说明模板
+
+给每个子线程的说明可以按这个格式写，把方括号部分换成第 3 节对应工作项的内容：
+
+```text
+你是 Vilox v2 的 9 个并行线程之一。
+只在分支 [分支名] 上工作，分支从 v2 拉出。不要改其他分支，不要合并，不要推送。
+先读 docs/PRODUCT-PLAN.md 的 [章节] 和 docs/V2-PROGRESS.md 的 [§3.x]。
+
+你的任务：[粘贴 §3.x 的“要做”列表]
+你主要改的目录：[目录]。尽量不改其他目录；必须改时写在最终汇报里。
+
+规则：
+- 只写代码，不编译、不跑测试、不开模拟器，主线程会统一做。
+- 写好一块就提交一块。提交信息说明改了什么。
+- 改合同时，schema 源文件和生成文件分两次提交。
+- 不提交二进制和构建产物，不复制任何凭据，不新增 Go 依赖，不停本机运行的 Vilox Engine。
+- 必须保持的不变量：意图先落盘再派发；结果不明的输入绝不重放；被隔离的设备绝不派发。
+
+完成后汇报：改了哪些文件、哪些地方可能编译不过或需要验证、哪些没做完。
+```
