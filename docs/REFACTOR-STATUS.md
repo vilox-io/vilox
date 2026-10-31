@@ -524,3 +524,21 @@ Engine 的原生队列阶段处于微秒量级。模拟器原生分阶段日志�
 - [上游执行流程与取舍](research/updates/2026-10-25-execution-pipeline-comparison.md)、[原生失败根因](research/updates/2026-10-26-native-failure-root-causes.md)。调研为固定版本、关键流程的深入选读，不宣称覆盖全市场或复现宣传准确率。
 
 此前滚动状态说明完整保存在 `.checks/execution-pipeline-20261025/REFACTOR-STATUS-before-final-09eab956.md`；旧运行的原始收据也保留。
+
+## 2026-10-31 当前源码真机复核
+
+当前源码指纹为 `0b6e66a1578a64090fff256c03694257ae2f909e22e6d07357e8ac5fd39ad2de`，`main` 在复核时为 `c3dde86`。同源 Engine、CLI、Studio 和 Vilox Test 插件候选 build 为 `1a0eae6bdd954a00834b4f8fdb3313d7`；Studio 实际打开并显示在线。原 Codex 会话内的旧 MCP 连接返回 `RUNTIME_UPDATE_REQUIRES_STOP`，新安装插件的独立 stdio MCP 进程实际调用 `studio.status` 返回 ready，不能将后者冒充原连接已刷新。
+
+同一份 24 条注册定义 `e854ae2f18b2cfdbb26192080b13d15359d99f8530872ca5b1cb727264aa8eed` 按设备运行：
+
+| 设备 | Run | 适用结果 | 必需检查 | 用例耗时合计 |
+| --- | --- | ---: | ---: | ---: |
+| vivo X80 | `run_8c44dae98d61e504835007374f0b4154` | 22/22 | 69/69 | 185.4 秒 |
+| iPhone 12 | `run_83830260b0d7eb8281bfd4112972d427` | 22/22 | 69/69 | 377.8 秒 |
+| Harmony ALN-AL80 | `run_5137bab9cd617d14fa0cd0abc1d2a7b5` | 22/22 | 72/72 | 360.9 秒 |
+
+三次 Run 均为 `pass`，210 条必需检查均有证据引用，全部 attempt 的 `evidenceComplete` 为真，Run 的关闭资源均已确认 closed；三条父网络会话与三台的本轮执行器准备也已正式关闭。这是各设备实际运行的结果，iOS、鸿蒙的新包运行部分重叠，不能称为三台新包同时启动。Android 执行器来自候选插件，iOS 重新用当前源码和本机 Apple Development 描述文件构建，鸿蒙使用现存 SDK 26 和本机开发签名重新构建主包及测试包；两个 HAP 经官方工具验签，其字节码、schema 和桥接库与当前源码构建的未签名包一致。签名产物和构建来源见 `.checks/maturity-repair-20261031/current5-native-build-provenance.json`，逐设备 `*-current5*-status.json` 与 `*-current5*-details.json` 保存封存报告。
+
+鸿蒙首次新包准备中，HDC 服务在原连接步骤期间重启，转发清单随后为空，握手返回 `NATIVE_HELLO_UNCONFIRMED`；这是相关时间线证据，未证明 HDC 重启的原因。原准备的未知握手及关闭记录保留，确认关闭原资源后发起新准备并完成上述运行，没有把原未知结果改成成功。离线历史设备及路由仍有 36 条待恢复资源，不以本次通过代替历史关闭证明。
+
+与上一记录的 183.18、382.45、367.01 秒相比，本轮约 185.4、377.8、360.9 秒，定义及环境差异和自然波动未受控，不宣称性能提升。结束后一次进程采样为 Engine 约 264 MiB RSS、Studio 约 110 MiB RSS，仅是单点，不能代表运行峰值或长时稳定性。本次未完成新一轮全程 CPU/RSS 采样、当前 Codex MCP 连接刷新、跨端长时压力测试和历史离线资源收尾，故整体目标仍未完成。
