@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,21 @@ func ownedPreparation() contracts.PreparationRecord {
 		BaseDevice:   contracts.Device{Platform: "harmony", PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "usb-key"},
 		BindingProof: map[string]any{"harmonyUDID": testUDID, "harmonyRunnerBundle": "dev.vilox.mobile"},
 		Steps:        []contracts.PreparationStep{{Kind: "install", State: "completed"}, {Kind: "install_test", State: "completed"}},
+	}
+}
+
+func TestPreparationIdentityDistinguishesUnavailableFromDifferentHardware(t *testing.T) {
+	for _, tc := range []struct{ name, response, want string }{
+		{"unavailable", "exit 9", "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED"},
+		{"different", "printf '" + strings.Repeat("A", 64) + "\\n'", "HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New(fakeTool(t, tc.response), nil)
+			err := p.verifyPreparationIdentity(context.Background(), ownedPreparation())
+			if err == nil || err.Error() != tc.want || !slices.Contains(providers.FailureCodes(err), tc.want) {
+				t.Fatal(err, providers.FailureCodes(err))
+			}
+		})
 	}
 }
 

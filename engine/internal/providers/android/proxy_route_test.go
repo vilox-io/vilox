@@ -3,13 +3,43 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestProxyPreflightDistinguishesUnconfirmedIdentityFromChanged(t *testing.T) {
+	for _, tc := range []struct{ name, serial, code string }{
+		{"unreadable identity", "", "ANDROID_LIFECYCLE_TRANSPORT_IDENTITY_UNCONFIRMED"},
+		{"different identity", "another-device", "ANDROID_LIFECYCLE_TRANSPORT_IDENTITY_CHANGED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _, log, boot := proxyADB(t, "")
+			route := adbRoute(t, p)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(boot), "serial"), []byte(tc.serial), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := p.OpenProxyRoute(context.Background(), route)
+			var rejected *proxyroute.Error
+			if !errors.As(err, &rejected) || !rejected.BeforeEffect || rejected.Code != "ANDROID_PROXY_REVERSE_PRECHECK_FAILED" || !slices.Contains(providers.FailureCodes(err), tc.code) {
+				t.Fatal(err, providers.FailureCodes(err))
+			}
+			if tc.serial == "" && !slices.Contains(providers.FailureCodes(err), "ANDROID_HARDWARE_SERIAL_UNCONFIRMED") {
+				t.Fatal("missing identity-read cause", providers.FailureCodes(err))
+			}
+			commands, err := os.ReadFile(log)
+			if err != nil || strings.Contains(string(commands), "reverse --no-rebind") {
+				t.Fatal("preflight failure dispatched a route", err, string(commands))
+			}
+		})
+	}
+}
 
 // Isolated command process: no ADB server or attached device is contacted.
 func proxyADB(t *testing.T, deletion string) (*Provider, string, string, string) {
