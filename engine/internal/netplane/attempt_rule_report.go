@@ -70,7 +70,7 @@ func (n *Netplane) FreezeAttemptRuleSnapshots(ctx context.Context, workspace str
 				if _, err := n.DB.GetInWorkspace(read, "network_rule_revision", snapshot.BaseRevision, workspace, &base); err != nil {
 					return nil, err
 				}
-				if base.Revision != snapshot.BaseRevision || base.WorkspaceID != workspace || base.RulesHash != binding.ScopeHash || rulesHash(base.Rules) != base.RulesHash {
+				if base.Revision != snapshot.BaseRevision || base.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash || rulesHash(base.Rules) != base.RulesHash {
 					return nil, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 				}
 				rules = append(rules, base.Rules...)

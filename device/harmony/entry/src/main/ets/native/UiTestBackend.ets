@@ -19,6 +19,8 @@ export interface UiTestBackend {
   accessibilityScope(): AccessibilityScope;
   forObservation(current: () => void): UiTestBackend;
   cleanup(drain?: boolean): Promise<void>;
+  changeGeneration(): Promise<string | undefined>;
+  waitForChange(generation: string, maximumMs: number): Promise<void>;
   layout(): Promise<string>;
   screenshot(): Promise<ArrayBuffer>;
   findWindow(filter: NativeWindowFilter): Promise<NativeWindowHandle | null>;
@@ -28,7 +30,6 @@ export interface UiTestBackend {
   click(x: number, y: number): Promise<void>;
   longClick(x: number, y: number, durationMs: number): Promise<void>;
   doubleClick(x: number, y: number): Promise<void>;
-  inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void>;
   pressBack(): Promise<void>;
   triggerKey(code: number): Promise<void>;
   triggerCombineKeys(first: number, second: number): Promise<void>;
@@ -36,4 +37,3 @@ export interface UiTestBackend {
   drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;
   createPointers(points: Array<Array<NativePoint>>): Promise<NativePointers>;
 }
-export interface NativeInputMode { addition: boolean; paste: boolean; }

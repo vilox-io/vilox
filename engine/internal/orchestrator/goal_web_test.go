@@ -104,7 +104,7 @@ func collectGoalTestSource(t *testing.T, o *Orchestrator, workspace, source stri
 		}
 		o.Workers = before
 	})
-	definition, err := o.CollectSource(context.Background(), workspace, source, nil)
+	definition, err := o.CollectSource(context.Background(), workspace, source, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

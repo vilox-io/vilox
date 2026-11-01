@@ -162,6 +162,9 @@ func runCompiledAuthor(t *testing.T, source string, qualify bool) []contracts.AP
 	if err = db.Put(ctx, "attempt", "attempt", "w", contracts.Attempt{AttemptID: "attempt", RunID: "run", DeviceID: "device"}); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Put(ctx, "device", "device", "", contracts.Device{DeviceID: "device", Platform: "android"}); err != nil {
+		t.Fatal(err)
+	}
 	result, err := sup.ExecuteAttempt(ctx, def, def.Manifest[0].TestID, "attempt", "device", "token", 10*time.Second)
 	if err != nil || result["status"] != "completed" {
 		t.Fatal(result, err)

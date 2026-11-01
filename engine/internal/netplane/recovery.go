@@ -41,6 +41,9 @@ func (n *Netplane) Recover(ctx context.Context) error {
 	if len(n.listeners) != 0 {
 		return errors.New("NETWORK_RECOVERY_REQUIRES_STARTUP")
 	}
+	if err := n.interruptRecordings(ctx); err != nil {
+		return err
+	}
 	rows, err := n.DB.List(ctx, "network_session", "")
 	if err != nil {
 		return err
@@ -62,7 +65,7 @@ func (n *Netplane) Recover(ctx context.Context) error {
 		}
 		session.State = "paused"
 		docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Value: session}}
-		bindings, err := n.DB.List(ctx, "binding", session.WorkspaceID)
+		bindings, err := n.DB.SessionBindingsForRecovery(ctx, session.WorkspaceID, session.SessionID)
 		if err != nil {
 			return err
 		}
@@ -111,13 +114,13 @@ func (n *Netplane) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	flows, err := n.DB.List(ctx, "flow", "")
+	flows, err := n.DB.NetworkFlowsForRecovery(ctx)
 	if err != nil {
 		return err
 	}
-	for _, raw := range flows {
+	for _, source := range flows {
 		var flow contracts.Flow
-		if err := contracts.DecodeJSON(raw, &flow); err != nil {
+		if err := contracts.DecodeJSON(source.Body, &flow); err != nil {
 			return err
 		}
 		if flow.Lifecycle != "open" {
@@ -126,14 +129,10 @@ func (n *Netplane) Recover(ctx context.Context) error {
 		flow.Lifecycle = "interrupted"
 		flow.Incomplete = true
 		flow.Error = "host_interrupted_capture"
-		var workspace string
-		if err := n.DB.DB.QueryRowContext(ctx, "SELECT workspace FROM docs WHERE kind='flow' AND id=?", flow.FlowID).Scan(&workspace); err != nil {
-			return err
-		}
-		if workspace == "" {
+		if source.Workspace == "" {
 			return errors.New("FLOW_SCOPE_REQUIRED")
 		}
-		if err := n.DB.Put(ctx, "flow", flow.FlowID, workspace, flow); err != nil {
+		if err := n.DB.Put(ctx, "flow", flow.FlowID, source.Workspace, flow); err != nil {
 			return err
 		}
 	}

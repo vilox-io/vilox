@@ -1783,6 +1783,436 @@
           }
         }
       ]
+    },
+    "NativeNetworkCaptureRoutingRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": { "type": "string", "const": "2.0.0" },
+        "deviceId": { "type": "string", "minLength": 1 },
+        "preparationId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["protocolVersion", "deviceId", "preparationId"],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureRoutingResult": {
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "preparationId": { "type": "string", "minLength": 1 },
+        "underlyingNetworkHandle": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+        "dnsAddress": { "type": "string", "minLength": 1 }
+      },
+      "required": ["deviceId", "preparationId", "underlyingNetworkHandle", "dnsAddress"],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureOwner": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "networkSessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captureId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "deviceId",
+        "preparationId",
+        "networkSessionId",
+        "routeId",
+        "captureId",
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureApp": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "appId",
+        "uid"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureOperation": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prepare",
+            "consent",
+            "start",
+            "stop"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "completed",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "requestId",
+        "kind",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCapturePrepareRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "proxyAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dnsAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "underlyingNetworkHandle": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "requestId",
+        "appIds",
+        "proxyAddress",
+        "dnsAddress",
+        "underlyingNetworkHandle"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureMutationRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "requestId",
+        "planHash"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureStopRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "requestId",
+        "planHash",
+        "timeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureStatusRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "networkSessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captureId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "prepared",
+            "consent_required",
+            "consent_denied",
+            "starting",
+            "active",
+            "stopping",
+            "retiring",
+            "closed",
+            "failed",
+            "unresolved",
+            "unknown"
+          ]
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "actualApps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeNetworkCaptureApp"
+          }
+        },
+        "proxyAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dnsAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "underlyingNetworkHandle": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "consentRequired": {
+          "type": "boolean"
+        },
+        "tunClosed": {
+          "type": "boolean"
+        },
+        "producersRetired": {
+          "type": "boolean"
+        },
+        "eventHighWatermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "$ref": "#/$defs/NativeNetworkCaptureOperation"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "networkSessionId",
+        "routeId",
+        "captureId",
+        "generation",
+        "state",
+        "actualApps",
+        "consentRequired",
+        "tunClosed",
+        "producersRetired",
+        "eventHighWatermark"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureEventsRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "after",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureEvent": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "eventJson": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "sequence",
+        "eventJson",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNetworkCaptureEventsResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "eventHighWatermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeNetworkCaptureEvent"
+          }
+        },
+        "nextAfter": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "eventHighWatermark",
+        "events",
+        "nextAfter"
+      ],
+      "additionalProperties": false
     }
   },
   "x-input-operations": {

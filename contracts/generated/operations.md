@@ -4,6 +4,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|
+| `ai.lock.review` | `vilox ai lock review` | — | — | required | `run` |
 | `attempt.op` | — | — | — | required | `attempt` |
 | `auth.closeMcp` | — | — | — | optional | `view` |
 | `auth.delegateDevice` | — | — | — | optional | `bootstrap.mcp` |
@@ -20,6 +21,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `case.qualify` | — | `vilox_test_run` | run | required | `run` |
 | `case.save` | — | `vilox_test_run` | run | required | `run` |
 | `case.tryDraft` | — | `vilox_test_run` | run | required | `run` |
+| `debug.resume` | `vilox test debug-resume` | `vilox_test_run` | run | required | `run` |
+| `debug.status` | `vilox test debug-status` | `vilox_test_run` | view | required | `view` |
 | `device.alias` | `vilox devices alias` | — | — | required | `policy.admin` |
 | `device.app.install` | `vilox app install` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.launch` | `vilox app launch` | `vilox_app` | device | optional | `device.manage` |
@@ -29,12 +32,18 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.recovery.execute` | `vilox app recovery execute` | — | — | optional | `device.manage` |
 | `device.app.recovery.plan` | `vilox app recovery plan` | `vilox_app` | view | optional | `view` |
 | `device.app.releaseUnknown` | `vilox app release-unknown` | — | — | optional | `device.manage` |
+| `device.app.sdk.call` | `vilox app sdk call` | `vilox_app` | device | required | `control.manual` |
+| `device.app.sdk.close` | `vilox app sdk close` | `vilox_app` | device | required | `control.manual` |
+| `device.app.sdk.connect` | `vilox app sdk connect` | `vilox_app` | device | required | `control.manual` |
 | `device.app.terminate` | `vilox app terminate` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
 | `device.candidates` | — | `vilox_devices` | view | optional | `view` |
 | `device.closePreparationResources` | `vilox agent stop` | — | — | required | `policy.admin` |
 | `device.connectWireless` | `vilox devices connect` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
+| `device.executorReplacement.execute` | `vilox agent replace` | — | — | required | `policy.admin` |
+| `device.executorReplacement.get` | `vilox agent replacement-status` | — | — | required | `policy.admin` |
+| `device.executorReplacement.plan` | `vilox agent replacement-plan` | — | — | required | `policy.admin` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
 | `device.preparations` | `vilox agent status` | `vilox_devices` | view | required | `view` |
@@ -42,10 +51,10 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
 | `device.reattach` | `vilox devices reattach` | `vilox_devices` | device | required | `control.manual` |
 | `device.resetExecution` | — | `vilox_act` | device | required | `control.manual` |
-| `device.route.close` | — | — | — | required | `device.manage` |
-| `device.route.create` | — | — | — | required | `device.manage` |
-| `device.route.get` | — | — | — | required | `device.manage` |
-| `device.route.list` | — | — | — | required | `device.manage` |
+| `device.route.close` | `vilox devices route close` | `vilox_devices` | device | required | `device.manage` |
+| `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
+| `device.route.get` | `vilox devices route get` | `vilox_devices` | device | required | `device.manage` |
+| `device.route.list` | `vilox devices route list` | `vilox_devices` | device | required | `device.manage` |
 | `engine.shutdownStatus` | — | — | — | optional | `view` |
 | `engine.status` | — | — | — | optional | `view` |
 | `engine.stop` | — | — | — | optional | `engine.manage` |
@@ -69,18 +78,38 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `model.configure` | `vilox config model-set` | — | — | required | `policy.admin` |
 | `model.get` | `vilox config model` | `vilox_config` | view | required | `view` |
 | `model.review` | — | `vilox_config` | run | required | `run` |
+| `network.androidCapture.consent` | `vilox net capture android consent` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.androidCapture.events` | `vilox net capture android events` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.androidCapture.prepare` | `vilox net capture android prepare` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.androidCapture.start` | `vilox net capture android start` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.androidCapture.status` | `vilox net capture android status` | `vilox_net_capture` | view | required | `view` |
+| `network.androidCapture.stop` | `vilox net capture android stop` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.apply` | `vilox net mock apply` | `vilox_net_mock` | network | required | `network.manual` |
 | `network.ca` | `vilox net capture ca` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.close` | `vilox net capture close` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.decodeFlow` | `vilox net capture decode` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.decodeProto` | — | — | — | required | `view` |
+| `network.decodeStream.close` | `vilox net capture stream close` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.decodeStream.open` | `vilox net capture stream open` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.decodeStream.read` | `vilox net capture stream read` | `vilox_net_capture` | view | required | `view` |
+| `network.decoder.context.create` | `vilox net capture context create` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.decoder.context.delete` | `vilox net capture context delete` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.decoder.context.list` | `vilox net capture context list` | `vilox_net_capture` | view | required | `view` |
 | `network.decoders` | `vilox net capture decoders` | `vilox_net_capture` | view | required | `view` |
 | `network.flowRead` | `vilox net capture read` | `vilox_net_capture` | view | required | `view` |
 | `network.flows` | `vilox net capture flows` | `vilox_net_capture` | view | required | `view` |
+| `network.iosPreparation.apply` | `vilox net capture ios apply` | — | — | required | `network.manual` |
+| `network.iosPreparation.close` | `vilox net capture ios close` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.iosPreparation.get` | `vilox net capture ios get` | `vilox_net_capture` | view | required | `view` |
+| `network.iosPreparation.materials` | `vilox net capture ios materials` | `vilox_net_capture` | view | required | `view` |
+| `network.iosPreparation.plan` | `vilox net capture ios plan` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.iosPreparation.snapshot` | `vilox net capture ios snapshot` | `vilox_net_capture` | view | optional | `view` |
+| `network.iosPreparation.verify` | `vilox net capture ios verify` | `vilox_net_capture` | view | required | `view` |
 | `network.mockState.get` | `vilox net mock status` | `vilox_net_mock` | view | required | `view` |
 | `network.mockState.reset` | `vilox net mock reset` | `vilox_net_mock` | network | required | `network.manual` |
 | `network.open` | `vilox net capture start` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.prepareRoute` | `vilox net capture prepare-route` | `vilox_net_capture` | network | required | `network.manual` |
+| `network.recording.export` | `vilox net recording export` | `vilox_net_capture` | view | required | `view` |
 | `network.resume` | `vilox net capture resume` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.review` | `vilox net capture review` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.route` | `vilox net capture route` | `vilox_net_capture` | view | required | `view` |
@@ -93,6 +122,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.streamChunks` | `vilox net capture stream-chunks` | `vilox_net_capture` | view | required | `view` |
 | `plugin.copyAsset` | — | — | — | required | `run` |
 | `plugin.createCase` | — | — | — | required | `run` |
+| `plugin.deviceBridges` | `vilox plugin bridges` | `vilox_config` | view | required | `view` |
 | `plugin.enable` | `vilox plugin enable` | — | — | optional | `policy.admin` |
 | `plugin.install` | `vilox plugin install` | — | — | optional | `policy.admin` |
 | `plugin.list` | `vilox plugin list` | `vilox_config` | view | optional | `view` |
@@ -100,6 +130,10 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `plugin.remove` | `vilox plugin remove` | — | — | optional | `policy.admin` |
 | `policy.get` | `vilox config policy` | `vilox_config` | view | required | `view` |
 | `policy.update` | `vilox config policy-set` | — | — | required | `policy.admin` |
+| `recording.input` | — | `vilox_recording` | device | required | `control.manual` |
+| `recording.start` | — | `vilox_recording` | device | required | `control.manual` |
+| `recording.status` | — | `vilox_recording` | device | required | `control.manual` |
+| `recording.stop` | — | `vilox_recording` | device | required | `control.manual` |
 | `report.brief` | `vilox trace brief` | `vilox_trace` | view | required | `view` |
 | `report.close` | — | `vilox_trace` | view | required | `view` |
 | `report.export` | `vilox trace export` | `vilox_trace` | view | required | `view` |
@@ -115,6 +149,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `run.list` | `vilox test list` | `vilox_test_run` | view | required | `view` |
 | `run.start` | — | `vilox_test_run` | run | required | `run` |
 | `run.status` | `vilox test status` | `vilox_test_run` | view | required | `view` |
+| `run.trace` | — | `vilox_trace` | view | required | `view` |
+| `run.triage` | `vilox trace triage` | `vilox_trace` | run | required | `run` |
 | `studio.page` | — | — | — | required | `view` |
 | `studio.snapshot` | — | — | — | optional | `view` |
 | `studio.status` | — | — | — | optional | `view` |
@@ -122,5 +158,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `verification.status` | — | `vilox_test_run` | view | required | `view` |
 | `verification.submit` | — | `vilox_test_run` | run | required | `run` |
 | `workspace.create` | `vilox workspace create` | — | — | optional | `policy.admin` |
+| `workspace.fileRead` | — | — | — | required | `view` |
+| `workspace.files` | — | — | — | required | `view` |
 | `workspace.list` | `vilox workspace list` | `vilox_workspace` | view | optional | `view` |
 | `workspace.update` | `vilox workspace update` | — | — | required | `policy.admin` |

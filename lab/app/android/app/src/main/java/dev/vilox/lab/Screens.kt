@@ -75,7 +75,7 @@ fun LoginScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var welcome by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    ScrollPage {
+    ScrollPage(Modifier.id("lab-login-scroll")) {
         OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth().id("lab-login-username"), label = { Text("Username") }, singleLine = true)
         OutlinedTextField(
             password, { password = it }, Modifier.fillMaxWidth().id("lab-login-password"), label = { Text("Password") }, singleLine = true,

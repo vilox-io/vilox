@@ -52,7 +52,7 @@ if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 // This all-skipped protocol fixture retains exact TypeScript closure identity.
 const assets={}; const sourceGraph=input.source?{'__vilox_draft__.vilox.ts':hash(input.source)}:{};
-const data={version:'1.0.0',protocolVersion:'2.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,config:input.config,sourceGraph};
+const data={version:'1.0.0',protocolVersion:'2.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios'],retry:0,timeoutMs:180000}}],assets,config:input.config,sourceGraph};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:snapshotHash(data)}));emitResult({});`
 	bootstrap := testworker.Write(t, "export const isolatedCollectionProtocol=true;\n", script)
 	o := New(db, authority.New(db, ev, nil), nil, ev, nil, &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap})
@@ -107,7 +107,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockPlan(), nil))
 			expected := map[string]any{"empty": "No results"}
 			result, err := o.SubmitVerification(ctx, "w", "Verify search empty state", expected, "", "", selection.devices,
-				"Open Search and submit", proposedScopes(), []string{"search.md"}, false, nil, false, nil, gateway)
+				"Open Search and submit", proposedScopes(), []string{"search.md"}, false, nil, false, nil, gateway, "")
 			if err != nil || result["state"] != "draft" || result["run"] != nil || result["plan"] != nil {
 				t.Fatal("device-free request did not remain a reviewable draft", result, err)
 			}
@@ -162,7 +162,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) {
 	ctx := context.Background()
 	o, caseID := verificationFixture(t)
-	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
+	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 	} {
 		t.Run(request.name, func(t *testing.T) {
 			for _, devices := range [][]string{nil, {}} {
-				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, "", nil, nil, request.execute, nil, false, nil, nil)
+				result, submitErr := o.SubmitVerification(ctx, "w", request.goal, nil, request.caseID, request.definition, devices, "", nil, nil, request.execute, nil, false, nil, nil, "")
 				if submitErr == nil || submitErr.Error() != "VERIFICATION_DEVICES_REQUIRED" || result != nil {
 					t.Fatal("missing explicit target was accepted", result, submitErr)
 				}
@@ -189,7 +189,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 		})
 	}
 	for _, devices := range [][]string{{""}, {"android", "android"}} {
-		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, "", nil, nil, false, nil, false, nil, nil); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
+		if _, err = o.SubmitVerification(ctx, "w", "Search", nil, "", "", devices, "", nil, nil, false, nil, false, nil, nil, ""); err == nil || err.Error() != "VERIFICATION_DEVICE_SELECTION_INVALID" {
 			t.Fatal("invalid explicit device selection accepted for draft", devices, err)
 		}
 	}
@@ -204,7 +204,7 @@ func TestVerificationRequiresDevicesForExecutionAndFrozenPlanning(t *testing.T) 
 func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t *testing.T) {
 	ctx := context.Background()
 	o, caseID := verificationFixture(t)
-	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
+	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 		t.Fatal(err)
 	}
 	for _, selection := range []struct{ caseID, definition string }{{caseID, ""}, {"", version.DefinitionHash}} {
-		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
+		result, err := o.SubmitVerification(ctx, "w", "", nil, selection.caseID, selection.definition, []string{"android"}, "", nil, nil, false, nil, false, nil, nil, "")
 		if err != nil || result["state"] != "planned" {
 			t.Fatal("execute=false did not produce a frozen plan", result, err)
 		}
@@ -238,7 +238,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 	}
 	// Execution remains explicit. This all-skipped fixture produces a real
 	// sealed incomplete run, not a fabricated successful device result.
-	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, "", nil, nil, true, nil, false, nil, nil)
+	result, err := o.SubmitVerification(ctx, "w", "", nil, caseID, "", []string{"android"}, "", nil, nil, true, nil, false, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,11 +264,11 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	definition, err := o.CollectSource(ctx, "w", "import { test } from '@vilox/test'; test('draft', { requires: {} }, async () => {});", nil)
+	definition, err := o.CollectSource(ctx, "w", "import { test } from '@vilox/test'; test('draft', { requires: {} }, async () => {});", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil, "")
 	if err == nil || err.Error() != "FROZEN_CASE_REQUIRED" {
 		t.Fatal("unfrozen definition planned as regression", err)
 	}
@@ -277,7 +277,7 @@ func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T
 	if err = o.Store.Put(ctx, "definition", definition.DefinitionHash, "foreign", definition); err != nil {
 		t.Fatal(err)
 	}
-	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil)
+	_, err = o.SubmitVerification(ctx, "w", "", nil, "", definition.DefinitionHash, []string{"android"}, "", nil, nil, false, nil, false, nil, nil, "")
 	if err == nil || err.Error() != "FORBIDDEN" {
 		t.Fatal("foreign definition planned", err)
 	}
@@ -315,11 +315,11 @@ func TestPlannerContextIsFrozenByTryAndFreezeAndSurvivesDraftRevision(t *testing
 	if err = os.WriteFile(path, []byte("A later implementation has different behavior."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
+	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil)
+	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,10 +385,10 @@ func TestPlannerContextRejectsDamagedDigestBeforeCollect(t *testing.T) {
 	if err := o.Store.Put(ctx, "case_draft", caseID, "w", draft); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID)); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
+	if _, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), ""); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
 		t.Fatal("freeze accepted damaged provenance", err)
 	}
-	if _, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
+	if _, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil, ""); err == nil || err.Error() != "DRAFT_CONTEXT_DIGEST_MISMATCH" {
 		t.Fatal("try accepted damaged provenance", err)
 	}
 	rows, err := o.Store.List(ctx, "definition", "w")
@@ -418,11 +418,11 @@ func TestPlanningContextReportPreservesCausalHashesAndOriginalBusinessFields(t *
 	if err := o.Store.Put(ctx, "case_draft", caseID, "w", draft); err != nil {
 		t.Fatal(err)
 	}
-	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
+	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", false, nil)
+	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", false, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

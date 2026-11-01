@@ -3,10 +3,18 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
   <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
-  <application android:icon="@drawable/vilox_icon" android:roundIcon="@drawable/vilox_icon" android:label="Vilox Mobile" android:theme="@style/ViloxTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+  <application android:icon="@drawable/vilox_icon" android:roundIcon="@drawable/vilox_icon" android:label="Vilox Agent" android:theme="@style/ViloxTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
     <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
     <provider android:name=".BootstrapProvider" android:authorities="dev.vilox.mobile.bootstrap" android:exported="true" android:permission="android.permission.DUMP" android:grantUriPermissions="false"/>
+    <activity android:name=".vpn.VpnConsentActivity" android:exported="false"/>
+    <service android:name=".vpn.VpnCaptureService" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE" android:foregroundServiceType="systemExempted">
+      <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+      <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false"/>
+    </service>
     <service android:name=".RuntimeService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Operator-started device test executor; runs only while its instrumentation connection is active"/>
     </service>

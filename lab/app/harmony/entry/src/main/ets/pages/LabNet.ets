@@ -4,8 +4,8 @@ import util from '@ohos.util';
 import { LabGrpcHeaders } from 'liblabgrpc.so';
 
 // Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
-// HTTP/2 and gRPC request HTTP/2 via usingProtocol; whether that works as
-// cleartext prior knowledge must be verified on device.
+// HTTP2 asks the system client to negotiate h2. For cleartext URLs its
+// CURL_HTTP_VERSION_2_0 transport uses HTTP/1.1 Upgrade, not prior knowledge.
 
 export interface NetResult {
   code: number;
@@ -107,8 +107,8 @@ export function labSse(path: string, onTick: (data: string) => void): Promise<vo
 // Unary /vilox.lab.v1.Lab/Echo: the normal system HTTP request still owns
 // transport, routing and TLS trust. A read-only public API24 observer supplies
 // its final raw trailers; HttpResponse.header can omit that last header block.
-// Whether @ohos.net.http speaks cleartext HTTP/2 with prior knowledge must be
-// verified on device; if it falls back to HTTP/1.1 the server answers 505.
+// The Lab server accepts the system client's cleartext h2c Upgrade. A real
+// HTTP/1.1 fallback still receives 505; it cannot satisfy this gRPC call.
 export async function labGrpcEcho(message: string): Promise<string> {
   const text = new util.TextEncoder().encodeInto(message);
   const msg: number[] = [0x0A];

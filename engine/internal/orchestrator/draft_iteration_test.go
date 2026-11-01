@@ -222,7 +222,7 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	caseID, revision := baseline["caseId"].(string), baseline["revision"].(int64)
 	weakenedPlan := changedIterationPlan(func(p map[string]any) { q := iterationStep(p, 2); q["matcher"] = "visible"; delete(q, "expected") })
 	gateway, _ := localMockPlanner(t, o, plannerOutput(weakenedPlan, nil))
-	result, err := o.SubmitVerification(ctx, "w", "Change the old requirement", map[string]any{"screen": "Visibility is now sufficient"}, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Change the old requirement", map[string]any{"screen": "Visibility is now sufficient"}, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway, "")
 	if err != nil || result["state"] != "review_required" || result["run"] != nil {
 		t.Fatal("changed criteria were rejected or silently dispatched", result, err)
 	}
@@ -242,11 +242,11 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	if err != nil || status["state"] != "review_required" || status["runId"] != nil {
 		t.Fatal(status, err)
 	}
-	if _, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale explicit trial admitted", err)
 	}
 	exact := draft["revision"].(int64)
-	run, err := o.TryDraft(ctx, "w", caseID, exact, []string{"android"}, nil)
+	run, err := o.TryDraft(ctx, "w", caseID, exact, []string{"android"}, nil, "")
 	if err != nil {
 		t.Fatal("explicit exact trial was permanently forbidden", err)
 	}
@@ -255,7 +255,7 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	secondPlan["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
 	secondPlan["steps"] = append(secondPlan["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "visible"}})
 	secondGateway, _ := localMockPlanner(t, o, plannerOutput(secondPlan, nil))
-	second, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: exact}, secondGateway)
+	second, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: exact}, secondGateway, "")
 	if err != nil || second["state"] != "review_required" || second["run"] != nil {
 		t.Fatal("second model iteration laundered changed source", second, err)
 	}
@@ -281,7 +281,7 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 		t.Fatal("restoration did not recompute real baseline", restored)
 	}
 	revision = restored["revision"].(int64)
-	if _, err = o.Freeze(ctx, "w", caseID, "", &revision); err != nil {
+	if _, err = o.Freeze(ctx, "w", caseID, "", &revision, ""); err != nil {
 		t.Fatal("explicit new-version publication forbidden", err)
 	}
 }
@@ -297,13 +297,13 @@ func TestAddedTypeScriptCheckRequiresReviewAndAutomaticAdmissionCannotBypassIt(t
 	added["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
 	added["steps"] = append(added["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "visible"}})
 	gateway, _ := localMockPlanner(t, o, plannerOutput(added, nil))
-	result, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway, "")
 	if err != nil || result["state"] != "review_required" || result["run"] != nil {
 		t.Fatal("executable addition was implicitly accepted", result, err)
 	}
 	draft := result["draft"].(map[string]any)
 	requireSourceReview(t, savedIteration(t, draft))
-	collected, err := o.collectDraftDefinition(ctx, "w", caseID, draft["revision"].(int64))
+	collected, err := o.collectDraftDefinition(ctx, "w", caseID, draft["revision"].(int64), "")
 	if err != nil {
 		t.Fatal(err)
 	}

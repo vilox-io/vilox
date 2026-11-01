@@ -15,9 +15,11 @@ const bundle = await build({ stdin: { contents: "export {NativeUiTest} from './N
     builder.onLoad({filter: /.*/, namespace: 'sdk'}, args => ({loader: 'js', contents: args.path === '@ohos.net.http'
       ? 'export default {RequestMethod: {GET:"GET",POST:"POST"},HttpDataType:{STRING:0},createHttp:()=>globalThis.bridgeHTTP()};'
       : args.path === '@ohos.systemDateTime' ? 'export default {TimeType:{STARTUP:0},getUptime:()=>performance.now()};'
+      : args.path === '@ohos.deviceInfo' ? 'export default globalThis.bridgeDeviceInfo;'
       : 'export default {Base64Helper: class {decodeSync(value) {return Uint8Array.from(Buffer.from(value,"base64"));}}};'}));
   }}]});
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vilox-uitest-transport-'));
+globalThis.bridgeDeviceInfo = {sdkApiVersion: 21};
 after(() => fs.rmSync(directory, {recursive: true, force: true}));
 const file = path.join(directory, 'bridge.mjs'); fs.writeFileSync(file, bundle.outputFiles[0].text);
 const {NativeUiTest, NativeIdentity} = await import(pathToFileURL(file).href);
@@ -50,6 +52,59 @@ test('one driver, actual AX handles and explicit backend cleanup share a bound t
   assert.equal(h.calls.filter(c=>c.url.endsWith('/Driver.create')).length,1);
   assert.equal(h.calls.filter(c=>c.url.endsWith('/BackendObjectsCleaner')).length,1);
   assert.equal(h.destroyed(),h.calls.length);
+});
+
+test('API22 component event transport preserves the official callback and keeps observer out of temporary cleanup', async () => {
+  globalThis.bridgeDeviceInfo.sdkApiVersion = 23;
+  let generation = 0, events = [], armed = new Set();
+  const h = harness((route, options) => {
+    if (route.startsWith('events/')) {
+      assert.equal(options.header['X-Vilox-Object'], 'UIEventObserver#2');
+      const captured = events; events = [];
+      return response({eventGeneration: String(generation), events: captured, eventOverflow: false});
+    }
+    const api = route.slice(5), args = JSON.parse(options.extraData || '[]');
+    if (api === 'UIEventObserver.once') {
+      assert.equal(args[0], 'componentEventOccur'); assert.deepEqual(args[2], {timeout: 2147483647});
+      assert.equal(args[3], 'vilox_component#' + args[1]); assert.equal(armed.has(args[1]), false); armed.add(args[1]);
+    }
+    if (api === 'BackendObjectsCleaner') assert.deepEqual(args, []);
+    return response({reply: {result: api === 'Driver.create' ? 'Driver#1' : api === 'Driver.createUIEventObserver' ? 'UIEventObserver#2' : null}});
+  });
+  try {
+    assert.equal(await h.bridge.changeGeneration(), '0'); assert.equal(armed.size, 5);
+    await h.bridge.forObservation(() => {}).changeGeneration();
+    assert.equal(h.calls.filter(c => c.url.endsWith('/UIEventObserver.once')).length, 5);
+    generation++; armed.delete(5);
+    events.push({api: 'UIEventObserver.once', this: 'UIEventObserver#2', args: [{componentEventType: 5, text: 'actual'}, 'vilox_component#5', false, true]});
+    await h.bridge.waitForChange('0', 37);
+    assert.equal(await h.bridge.changeGeneration(), '1'); assert.equal(armed.size, 5);
+    assert.equal(h.calls.filter(c => c.url.endsWith('/UIEventObserver.once')).length, 6);
+    await h.bridge.cleanup(true);
+    assert.equal(h.destroyed(), h.calls.length);
+  } finally { globalThis.bridgeDeviceInfo.sdkApiVersion = 21; }
+});
+
+test('API21 does not invent component event support or send observer RPCs', async () => {
+  const h = harness(() => assert.fail('unsupported event registration dispatched'));
+  assert.equal(await h.bridge.changeGeneration(), undefined); assert.equal(h.calls.length, 0);
+});
+
+test('foreign, malformed or dropped component callbacks cannot become a successful event receipt', async () => {
+  globalThis.bridgeDeviceInfo.sdkApiVersion = 23;
+  try {
+    for (const callback of [
+      {api: 'UIEventObserver.once', this: 'UIEventObserver#99', args: [{componentEventType: 1}, 'vilox_component#1', false, true]},
+      {api: 'UIEventObserver.once', this: 'UIEventObserver#2', args: [{componentEventType: 0}, 'vilox_component#0', false, true]},
+      {api: 'Driver.click', this: 'UIEventObserver#2', args: [{componentEventType: 1}, 'vilox_component#1', false, true]},
+      {api: 'UIEventObserver.once', this: 'UIEventObserver#2', args: [{componentEventType: 1}, 'vilox_component#5', false, true]}
+    ]) {
+      const h = harness(route => response(route.startsWith('events/') ? {eventGeneration: '1', events: [callback]} :
+        {reply: {result: route.endsWith('Driver.create') ? 'Driver#1' : 'UIEventObserver#2'}}));
+      await assert.rejects(h.bridge.changeGeneration());
+      assert.equal(h.calls.filter(c => c.url.endsWith('/UIEventObserver.once')).length, 0);
+    }
+  } finally { globalThis.bridgeDeviceInfo.sdkApiVersion = 21; }
 });
 
 test('wide capture identities never round into an int32 UiTest selector or send lookup RPCs', async () => {

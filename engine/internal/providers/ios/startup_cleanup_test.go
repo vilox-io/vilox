@@ -15,6 +15,7 @@ import (
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -75,7 +76,14 @@ func closeFailedRunner(t *testing.T, p *Provider, record contracts.PreparationRe
 	if err := os.MkdirAll(providers.PreparationDir(p.Registry, record), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := authority.New(db, nil, []providers.Provider{p})
+	if err := db.Put(context.Background(), "workspace", record.WorkspaceID, record.WorkspaceID, contracts.Workspace{WorkspaceID: record.WorkspaceID, Evidence: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := evidence.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := authority.New(db, ev, []providers.Provider{p})
 	closed, err := a.ClosePreparationResources(context.Background(), record.WorkspaceID, record.PreparationID)
 	if err != nil || closed.State != "resources_closed" {
 		t.Fatal("hello failure stranded an owned Runner", closed, err)

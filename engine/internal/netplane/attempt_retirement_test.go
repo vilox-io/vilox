@@ -61,7 +61,7 @@ func TestAttemptEndpointFailedClosureBlocksNextAttempt(t *testing.T) {
 	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "first"); err == nil {
 		t.Fatal("failed route closure was accepted")
 	}
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", nil); err == nil {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil {
 		t.Fatal("replacement admitted after unresolved closure")
 	}
 	var stored contracts.NetworkAttemptEndpoint
@@ -284,7 +284,7 @@ func TestAttemptEndpointRequiresManagedAppDeclaration(t *testing.T) {
 	}
 	client := endpointTestClient()
 	client.AppID = ""
-	b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", client, "", nil)
+	b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", client, "", nil, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}

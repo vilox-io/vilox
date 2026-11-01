@@ -29,7 +29,8 @@ fixture = r'''
 typedef int ViloxCaptureTiming;
 static void ViloxCaptureComplete(ViloxCaptureTiming *timing) { (void)timing; }
 static NSDictionary *candidate(NSDictionary *geometry) {
- NSArray *nodes=@[]; BOOL keyboardVisible=NO; BOOL includeVisibility=YES; ViloxCaptureTiming timing=0;
+ NSArray *nodes=@[], *identities=@[]; NSDictionary *bindings=@{};
+ BOOL bindTargets=NO; BOOL keyboardVisible=NO; BOOL includeVisibility=YES; ViloxCaptureTiming timing=0;
  PRODUCTION_BODY
 }
 int main(void) { @autoreleasepool {

@@ -2,7 +2,7 @@ import { op, OpError, runtime, type TestContext } from "./index.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./author-operation.js";
-import type { VisualTargetResult, NativeInput, GoalSpec, GoalResult, ObservationProjection, TextReading, AttemptAgentReadTextParams } from "./generated/protocol.js";
+import type { VisualTargetResult, NativeInput, GoalSpec, GoalResult, ObservationProjection, TextReading, AttemptAgentReadTextParams,AIActionResolution,AttemptAgentResolveParams } from "./generated/protocol.js";
 import type { Selector } from "./selector.js";
 
 export type { VisualTargetResult } from "./generated/protocol.js";
@@ -115,6 +115,10 @@ export class Agent {
       for (const input of result.inputs) settledInput(input, input.inputId);
       return result;
     });
+  }
+
+  resolve(description: string, options: Omit<AttemptAgentResolveParams,"description">): Promise<AIActionResolution> {
+    return this.run(() => op<AIActionResolution>("agent.resolve", {...options,description}));
   }
 
   locate(description: string, options: VisualLocateOptions = {}): Promise<VisualTarget> {

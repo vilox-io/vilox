@@ -38,7 +38,7 @@ func TestBorrowSealsManualHistoryBeforeBindingChangesAndRestore(t *testing.T) {
 	if _, err = n.DB.Get(ctx, "binding", session.BindingID, &original); err != nil || original.State != "sealed" {
 		t.Fatal(original, err)
 	}
-	if _, err = n.ActivateRun(ctx, "w", session.DeviceID, "run", session.SessionID, "run-revision", endpointTestClient(), "", nil); err != nil {
+	if _, err = n.ActivateRun(ctx, "w", session.DeviceID, "run", session.SessionID, "run-revision", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = n.CloseRun(ctx, "w", session.SessionID, session.DeviceID, "run"); err != nil {

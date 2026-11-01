@@ -24,7 +24,7 @@ struct LoginScreen: View {
                     .accessibilityIdentifier("lab-login-nickname")
                 Text("Nickname: \(nickname)").accessibilityIdentifier("lab-login-nickname-echo")
                 // Spec: UTF-16 code unit count, identical to Kotlin String.length.
-                Text("Length: \(nickname.utf16.count)").accessibilityIdentifier("lab-login-nickname-length")
+                Text(verbatim: "Length: \(nickname.utf16.count)").accessibilityIdentifier("lab-login-nickname-length")
                 TextField("Punctuation", text: $punct).textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("lab-login-punct")
                 Text("Punct: \(punct)").accessibilityIdentifier("lab-login-punct-echo")
@@ -36,7 +36,7 @@ struct LoginScreen: View {
                     .onChange(of: bio) { value in
                         if value.utf16.count > 2000 { bio = truncateUTF16(value, 2000) }
                     }
-                Text("Bio: \(bio.utf16.count)/2000").accessibilityIdentifier("lab-login-bio-count")
+                Text(verbatim: "Bio: \(bio.utf16.count)/2000").accessibilityIdentifier("lab-login-bio-count")
                 Button("登录") { Task { await submit() } }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("lab-login-submit")
@@ -45,6 +45,7 @@ struct LoginScreen: View {
             }
             .padding()
         }
+        .accessibilityIdentifier("lab-login-scroll")
     }
 
     @MainActor func submit() async {
@@ -235,7 +236,7 @@ struct NetworkScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    Text("Server: \(LabConfig.server)").accessibilityIdentifier("lab-net-server")
+                    Text("Server: \(Net.serverDescription)").accessibilityIdentifier("lab-net-server")
                     if inFlight > 0 { ProgressView().accessibilityIdentifier("lab-net-loading") }
                 }
                 row("lab-net-rest", "REST", "rest") {

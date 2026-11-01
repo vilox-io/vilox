@@ -44,10 +44,11 @@ test("atomic gesture uncertainty fences subsequent input without a host replay",
   }, request => nativeOutcome(request, { status: "interrupted", code: "NATIVE_EXECUTION_INTERRUPTED" }));
 });
 
-test("project actionability accepts caller long budgets and rejects duration overflow", async () => {
+test("project actionability preserves long author budgets and rejects inexact milliseconds", async () => {
   await nativeHost(async () => {
     assert.doesNotThrow(() => finalizeRegistrations({ run: { timeouts: { actionability: "200s" } } }));
-    assert.throws(() => finalizeRegistrations({ run: { timeouts: { actionability: "9223372036855ms" } } }), /INVALID_ACTIONABILITY_BUDGET/);
+    assert.doesNotThrow(() => finalizeRegistrations({ run: { timeouts: { actionability: "9223372036855ms" } } }));
+    assert.throws(() => finalizeRegistrations({ run: { timeouts: { actionability: "9007199254740992ms" } } }), /INVALID_ACTIONABILITY_BUDGET/);
   });
 });
 
@@ -93,4 +94,21 @@ test("scroll and collection propagate their declared app scope to the owning Eng
   assert.equal(calls[0].params.app,"permitted.app");assert.equal(calls[0].params.capture,"afterTreeDiff");assert.deepEqual(calls[0].params.container,{id:"list"});
   assert.equal(calls[1].params.app,"permitted.app");
  },request=>nativeOutcome(request,request.operation==="native.collect"?{collect:{coverage:"complete",reason:"",range:{startObserved:true,endObserved:true,direction:"up"},pages:1,rows:[],observationIds:[]}}:{}));
+});
+
+test("app author selectors share atomic Locator semantics and explicit App ownership", async () => {
+  await nativeHost(async (context, calls) => {
+    await context.app.getByTestId("submit").tap({ app: "authorized.other", capture: "afterTreeDiff" });
+    await context.app.getByRole("textField", { name: "Account" }).fill("9007199254740993 Ω🙂");
+    await context.app.getByText("Open").tap();
+    assert.deepEqual(calls.map(call => call.operation), ["native.action", "native.action", "native.action"]);
+    assert.deepEqual(calls[0].params.selector, { id: "submit" });
+    assert.equal(calls[0].params.app, "authorized.other");
+    assert.equal(calls[0].params.capture, "afterTreeDiff");
+    assert.deepEqual(calls[1].params.selector, { role: "textField", label: "Account" });
+    assert.equal(calls[1].params.text, "9007199254740993 Ω🙂");
+    assert.equal(calls[1].params.replace, true);
+    assert.equal(Object.hasOwn(calls[1].params, "app"), false);
+    assert.deepEqual(context.app.locator({ id: "a" }).selector, context.ui.locator({ id: "a" }).selector);
+  });
 });

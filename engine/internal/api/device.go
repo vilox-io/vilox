@@ -13,8 +13,14 @@ import (
 )
 
 func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	if strings.HasPrefix(r.Method, "device.executorReplacement.") {
+		return s.executorReplacementOperation(ctx, p, r)
+	}
 	if strings.HasPrefix(r.Method, "device.route.") {
 		return s.deviceRouteOperation(ctx, r)
+	}
+	if strings.HasPrefix(r.Method, "device.app.sdk.") {
+		return s.appSDKOperation(ctx, p, r)
 	}
 	if strings.HasPrefix(r.Method, "device.app.") {
 		return s.appOperation(ctx, p, r)
@@ -64,13 +70,22 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		if h.PrincipalID != p.ID {
 			return nil, errors.New("FORBIDDEN")
 		}
+		if s.SDK != nil {
+			if err := s.SDK.CloseHold(ctx, ws, h.HoldID); err != nil {
+				return nil, err
+			}
+		}
 		if err := s.Authority.CloseWebDevice(ctx, ws, h.OwnerID, h.DeviceID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"closed": true}, s.Authority.Release(ctx, ws, h.HoldID)
 	case "manual.stop":
 		device := str(x, "deviceId")
-		return map[string]any{"requested": true, "nativeStopped": false}, s.Authority.StopManual(ctx, ws, device, str(x, "holdId"), p.ID)
+		err := s.Authority.StopManual(ctx, ws, device, str(x, "holdId"), p.ID)
+		if err == nil && s.SDK != nil {
+			err = s.SDK.CloseHold(ctx, ws, str(x, "holdId"))
+		}
+		return map[string]any{"requested": true, "nativeStopped": false}, err
 	case "manual.observe", "manual.input", "manual.wait", "manual.action", "manual.scroll", "manual.collect":
 		hold := str(x, "holdId")
 		h, e := s.Authority.Hold(ctx, hold, ws)

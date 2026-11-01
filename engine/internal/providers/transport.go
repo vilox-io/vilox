@@ -73,6 +73,10 @@ type Agent struct {
 	DeviceID    string
 }
 
+// Control receipts have a separate, bounded lifetime from an authored action.
+// This budget never grants more native readiness, input, or verification time.
+const nativeControlTimeout = 3 * time.Second
+
 // The endpoint is derived by the platform adapter from an owned debug forward
 // or the paired CoreDevice tunnel. Arbitrary LAN endpoints are never accepted.
 func NewAgent(endpoint string) (*Agent, error) {
@@ -107,7 +111,30 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 	root, cancel := context.WithCancel(context.Background())
 	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, false), InputClient: client(1, true)}, nil
 }
+
+func networkCaptureShapes(method string) (request, response string) {
+	switch method {
+	case "network-capture/routing":
+		return "NativeNetworkCaptureRoutingRequest", "NativeNetworkCaptureRoutingResult"
+	case "network-capture/prepare":
+		return "NativeNetworkCapturePrepareRequest", "NativeNetworkCaptureResult"
+	case "network-capture/consent", "network-capture/start":
+		return "NativeNetworkCaptureMutationRequest", "NativeNetworkCaptureResult"
+	case "network-capture/stop":
+		return "NativeNetworkCaptureStopRequest", "NativeNetworkCaptureResult"
+	case "network-capture/status":
+		return "NativeNetworkCaptureStatusRequest", "NativeNetworkCaptureResult"
+	case "network-capture/events":
+		return "NativeNetworkCaptureEventsRequest", "NativeNetworkCaptureEventsResult"
+	}
+	return "", ""
+}
+
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
+	captureRequest, captureResponse := networkCaptureShapes(method)
+	if captureRequest != "" && contracts.Validate(captureRequest, in) != nil {
+		return &TransportError{Cause: &ProtocolError{Code: "NATIVE_REQUEST_SHAPE_INVALID"}}
+	}
 	read := method == "observe" || method == "candidate" || method == "app-context"
 	fail := func(code observationFailureCode, err error) error {
 		if read {
@@ -134,9 +161,11 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	defer executiontrace.Stage(ctx, "native.rpc."+method)()
 	budget := NativeReadTimeout
 	if method == "session/status" || method == "session/stop" {
-		budget = 3 * time.Second
+		budget = nativeControlTimeout
 	}
-	if method != "execute" && method != "act" && method != "act/query" {
+	// Capture owns its caller deadline and the Engine's already frozen stop
+	// budget. UI read/control caps cannot replace either of those facts.
+	if method != "execute" && method != "act" && method != "act/query" && captureRequest == "" {
 		// An action/condition owns its read deadline. Only unbounded reads
 		// need the transport default; short control operations keep their cap.
 		if _, bounded := ctx.Deadline(); !read || !bounded {
@@ -211,6 +240,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		"act": "NativeActResult", "act/query": "NativeActQueryResult",
 		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
 	}[method]
+	if captureResponse != "" {
+		shape = captureResponse
+	}
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
 	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
 		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})

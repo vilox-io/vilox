@@ -1,11 +1,12 @@
-import { Driver, UiDriver, UiComponent, UiWindow, BY, PointerMatrix } from '@kit.TestKit';
+import { Driver, UiDriver, UiComponent, UiWindow, BY, PointerMatrix, UIEventObserver, UIElementInfo, ComponentEventType } from '@kit.TestKit';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import { NativeAPIFailure } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
 import { NativeReadAbandoned } from './NativeUiTest';
+import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
-  NativePoint, NativePointers, NativeInputMode, AccessibilityScope } from './UiTestBackend';
+  NativePoint, NativePointers, AccessibilityScope } from './UiTestBackend';
 
 class DirectSession {
   readonly driver: Driver = Driver.create();
@@ -13,6 +14,8 @@ class DirectSession {
   sequence: number = 0;
   active: number = 0;
   files: Array<string> = [];
+  observer?: UIEventObserver;
+  readonly changes: ComponentChanges = new ComponentChanges();
 }
 
 // Both public typed facades share the SDK module's official session/controller.
@@ -52,6 +55,23 @@ export class DirectUiTest implements UiTestBackend {
     // observations. No HTTP cleaner or timeout can stand in for that drain.
     if (this.session.active !== 0) { throw new Error('official UiTest call still active'); }
     for (const path of this.session.files.slice()) { this.removeFile(path); }
+  }
+  async changeGeneration(): Promise<string> {
+    if (this.session.observer === undefined) {
+      this.session.observer = await this.invoke('Driver.createUIEventObserver', async (): Promise<UIEventObserver> => this.session.driver.createUIEventObserver());
+    }
+    await this.session.changes.arm(async (kind: number): Promise<void> => {
+      await this.invoke('UIEventObserver.once', async (): Promise<void> => {
+        this.session.observer!.once('componentEventOccur', kind as ComponentEventType,
+          { timeout: componentSubscriptionTimeout }, (event: UIElementInfo): void => {
+            if (event.componentEventType === kind) { this.session.changes.receive(kind); }
+          });
+      });
+    });
+    return this.session.changes.token();
+  }
+  async waitForChange(generation: string, maximumMs: number): Promise<void> {
+    await this.session.changes.wait(generation, maximumMs);
   }
   private removeFile(path: string): void {
     fs.unlinkSync(path);
@@ -119,7 +139,6 @@ export class DirectUiTest implements UiTestBackend {
   async click(x: number, y: number): Promise<void> { await this.invoke('Driver.click', () => this.session.driver.click(x, y)); }
   async longClick(x: number, y: number, durationMs: number): Promise<void> { await this.invoke('Driver.longClickAt', () => this.session.driver.longClickAt({ x: x, y: y }, durationMs)); }
   async doubleClick(x: number, y: number): Promise<void> { await this.invoke('Driver.doubleClickAt', () => this.session.driver.doubleClickAt({ x: x, y: y })); }
-  async inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void> { await this.invoke('Driver.inputText', () => this.session.driver.inputText(point, text, mode)); }
   async pressBack(): Promise<void> { await this.invoke('Driver.pressBack', () => this.session.driver.pressBack()); }
   async triggerKey(code: number): Promise<void> { await this.invoke('Driver.triggerKey', () => this.session.driver.triggerKey(code)); }
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.invoke('Driver.triggerCombineKeys', () => this.session.driver.triggerCombineKeys(first, second)); }

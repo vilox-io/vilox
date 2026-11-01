@@ -49,13 +49,36 @@ class SourceManifestTests(unittest.TestCase):
 
     def test_only_mutable_acceptance_and_progress_ledgers_are_excluded(self):
         baseline = source_manifest.manifest()
-        for name in ['docs/requirements.json', 'docs/REFACTOR-STATUS.md']:
+        for name in ['docs/requirements.json', 'docs/REFACTOR-STATUS.md', 'docs/V2-PROGRESS.md']:
             path = self.write(name, b'pending acceptance')
             self.assertEqual(source_manifest.manifest(), baseline)
             path.write_bytes(b'new acceptance result')
             self.assertEqual(source_manifest.manifest(), baseline)
         self.write('docs/FINAL-VILOX-ARCHITECTURE.md', b'changed product contract')
         self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], baseline['sourceTreeSha256'])
+
+    def test_ide_database_lifecycle_does_not_change_native_source_identity(self):
+        self.write('lab/app/harmony/entry/src/main/ets/pages/Index.ets', b'author source')
+        self.write('lab/app/harmony/build-profile.json5', b'{"products": []}')
+        baseline = source_manifest.manifest()
+        for name in [
+            'lab/app/harmony/.idea/.deveco/cxx/.cache/clangd/wecode-cpp.db-shm',
+            'lab/app/harmony/.idea/.deveco/cxx/.cache/clangd/wecode-cpp.db-wal',
+            'engine/.idea/workspace.xml',
+        ]:
+            with self.subTest(path=name):
+                path = self.write(name, b'first IDE state')
+                self.assertEqual(source_manifest.manifest(), baseline)
+                path.write_bytes(b'changed IDE state with another size')
+                self.assertEqual(source_manifest.manifest(), baseline)
+                path.unlink()
+                self.assertEqual(source_manifest.manifest(), baseline)
+        for name in ['lab/app/harmony/entry/src/main/ets/pages/Index.ets',
+                     'lab/app/harmony/build-profile.json5', 'docs/PRODUCT-PLAN.md']:
+            with self.subTest(authoritative=name):
+                before = source_manifest.manifest()['sourceTreeSha256']
+                self.write(name, b'changed authoritative input')
+                self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], before)
 
     def test_real_case_mock_and_config_source_remain_content_bound(self):
         for name, content in [

@@ -130,7 +130,7 @@ func TestFrozenNetworkScopeRejectionsPrecedeAcquisition(t *testing.T) {
 			// No downstream Worker/Authority/Net exists: validation must return
 			// before even inspecting a runtime or acquiring a network/device owner.
 			o := &Orchestrator{Store: db}
-			_, err = o.Start(context.Background(), definition.WorkspaceID, definition.DefinitionHash, []string{"unreached-device"}, "draft", false, nil)
+			_, err = o.Start(context.Background(), definition.WorkspaceID, definition.DefinitionHash, []string{"unreached-device"}, "draft", false, nil, false)
 			if err == nil || err.Error() != scenario.code {
 				t.Fatal("invalid frozen scope reached resource admission", err)
 			}

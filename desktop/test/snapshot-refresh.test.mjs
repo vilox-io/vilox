@@ -167,7 +167,7 @@ function appEnvironment(read) {
     assert.fail("App did not settle");
   }
   render();
-  return { requests, subscriptions, settle, elements: type => elements(tree, type),
+  return { requests, subscriptions, settle, elements: type => elements(tree, type), studio: () => tree.props.value,
     page(label) { elements(tree, "button").find(item => item.props["aria-label"] === label).props.onClick(); },
     button(label) { return elements(tree, "button").find(item => text(item).includes(label)); },
     close() {
@@ -192,7 +192,7 @@ test("App live reads update devices without advancing CaseEditor prerequisites o
   env.page("用例");await env.settle();const original=env.elements(CaseEditor)[0].props;assert.equal(original.asOf,"10");
   current="20";env.subscriptions[0].changed({kind:"device.control_changed"});t.mock.timers.tick(80);await env.settle();
   assert.deepEqual(env.requests[1].params.collections,[]);let editor=env.elements(CaseEditor)[0].props;assert.equal(editor.asOf,"10");assert.deepEqual(editor.drafts,original.drafts);
-  env.page("设备");await env.settle();assert.equal(env.elements(DeviceCard)[0].props.device.deviceId,"device-20");
+  env.page("设备");await env.settle();assert.equal(env.studio().devices[0].deviceId,"device-20");
   env.subscriptions[0].changed({kind:"unknown.event"});t.mock.timers.tick(80);await env.settle();env.page("用例");await env.settle();
   editor=env.elements(CaseEditor)[0].props;assert.equal(editor.asOf,"20");assert.deepEqual(editor.drafts,[{caseId:"draft-20"}]);
  }finally{env.close();}
@@ -250,12 +250,12 @@ test("an in-flight older page can publish consistently before a real revision ch
 });
 test("oversized current facts show the recovery action instead of silently truncating the snapshot",async()=>{
  const env=appEnvironment(async()=>{throw new StudioError("STUDIO_SNAPSHOT_LIVE_TOO_LARGE","too large");});
- try{await env.settle();assert.ok(env.elements("div").some(value=>text(value).includes("当前设备与工作区事实超过 8 MiB")));assert.equal(env.elements(DeviceCard).length,0);}finally{env.close();}
+ try{await env.settle();assert.ok(env.elements("div").some(value=>text(value).includes("当前设备与工作区事实超过 8 MiB")));assert.equal(env.studio().devices.length,0);}finally{env.close();}
 });
 test("App perform waits for its actual post-operation read, then reconnect reads without stale revision assumptions",async t=>{
  t.mock.timers.enable({apis:["setTimeout"]});const held=deferred(),next=deferred();let calls=0;
  const env=appEnvironment(async(_method,params)=>{calls++;if(calls===1)return snapshot("10",params);if(calls===2)return held.promise;if(calls===3)return next.promise;return snapshot("40",params);});
- try{await env.settle();env.page("设备");await env.settle();const perform=env.elements(DeviceCard)[0].props.perform;
+ try{await env.settle();env.page("设备");await env.settle();const perform=env.studio().perform;
   env.subscriptions[0].changed({kind:"device.presence_changed"});t.mock.timers.tick(80);await tick();
   let finished=false;const action=perform(async()=>"receipt").then(value=>{finished=true;return value;});await tick();held.resolve(snapshot("20",{collections:[]}));await env.settle();assert.equal(finished,false);
   next.resolve(snapshot("30",{collections:[...STUDIO_COLLECTIONS]}));assert.equal(await action,"receipt");await env.settle();
@@ -266,9 +266,9 @@ test("App perform waits for its actual post-operation read, then reconnect reads
 test("App discards late disconnected reads without rendering old device facts or operation success",async t=>{
  t.mock.timers.enable({apis:["setTimeout"]});const held=deferred();let calls=0;
  const env=appEnvironment(async(_method,params)=>++calls===1?snapshot("10",params):calls===2?held.promise:snapshot("30",params));
- try{await env.settle();env.page("设备");await env.settle();const perform=env.elements(DeviceCard)[0].props.perform;
+ try{await env.settle();env.page("设备");await env.settle();const perform=env.studio().perform;
   env.subscriptions[0].changed({kind:"device.presence_changed"});t.mock.timers.tick(80);await tick();const action=perform(async()=>"receipt");await tick();
-  env.subscriptions[0].offline();assert.equal(await action,undefined);held.resolve(snapshot("20",{collections:[]}));await env.settle();assert.equal(env.elements(DeviceCard).length,0);
+  env.subscriptions[0].offline();assert.equal(await action,undefined);held.resolve(snapshot("20",{collections:[]}));await env.settle();assert.equal(env.studio().devices.length,0);
   env.subscriptions[0].changed({kind:"run.updated"});await env.settle();assert.equal(env.requests.length,2);
  }finally{env.close();}
 });

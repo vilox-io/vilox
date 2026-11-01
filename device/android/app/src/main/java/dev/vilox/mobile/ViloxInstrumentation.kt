@@ -54,6 +54,7 @@ class ViloxInstrumentation : Instrumentation() {
                 RuntimeState.server = listener
                 RuntimeState.message = "设备程序已启动，执行详情请在电脑查看"
             }
+            RuntimeService.refreshNotification(context)
             RuntimeDiagnostics.record(context, "listening", preparationId)
             while (!listener.isClosed) {
                 val connection = listener.accept()

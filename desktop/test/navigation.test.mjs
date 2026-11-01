@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createNavigation, pageFromHash, PAGES } from "../src/navigation.ts";
+import { createNavigation, pageFromHash, PAGES, routeTarget } from "../src/navigation.ts";
 
 function browser(hash = "") {
   const events = new EventTarget();
@@ -59,4 +59,14 @@ test("navigation owns history, reports external traversal and releases its liste
   unsubscribe();
   surface.external("#/runs");
   assert.equal(changes.length, 4);
+});
+
+test("CLI inspect/record/debug links retain only explicit workspace and device/run identities", () => {
+  for (const page of ["inspect","record","debug"]) {
+    const surface = browser(`#/${page}?workspaceId=A&deviceId=phone%2Ftwo&runId=run-1&command=stop`);
+    const navigation = createNavigation(surface), stop = navigation.subscribe(() => {});
+    assert.deepEqual(routeTarget(surface.location.hash), {page,workspaceId:"A",deviceId:"phone/two",runId:"run-1"});
+    assert.ok(!surface.location.hash.includes("command="));
+    navigation.navigate("devices"); assert.equal(surface.location.hash,"#/devices"); stop();
+  }
 });

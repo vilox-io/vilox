@@ -87,10 +87,9 @@ func TestGRPCMockRequiresExplicitCoherentTerminalMetadata(t *testing.T) {
 			r.Trailers["grpc-status"] = []string{"7"}
 			r.Trailers["grpc-status-details-bin"] = []string{base64.StdEncoding.EncodeToString([]byte{8, 7, 26, 1, 10})}
 		}},
-		{"successful trailers only", func(r *Rule) { r.GrpcTrailersOnly = grpcMockShape(true); r.BodyBase64 = "" }},
 		{"trailers only with wire", func(r *Rule) { r.Trailers["grpc-status"] = []string{"7"}; r.GrpcTrailersOnly = grpcMockShape(true) }},
-		{"stream", func(r *Rule) { r.BodyBase64 = base64.StdEncoding.EncodeToString(make([]byte, 10)) }},
-		{"OK without unary message", func(r *Rule) { r.BodyBase64 = "" }},
+		{"truncated stream frame", func(r *Rule) { r.BodyBase64 = base64.StdEncoding.EncodeToString(make([]byte, 9)) }},
+		{"typed unary without descriptor", func(r *Rule) { r.BodyBase64 = ""; r.MessageType = "fixture.Reply" }},
 		{"metadata on pass", func(r *Rule) { r.Action = "pass" }},
 		{"metadata on ordinary HTTP", func(r *Rule) { r.Grpc = false }},
 	} {
@@ -138,6 +137,7 @@ func TestGRPCMockTLSH2ActualWireMatchesImmutableEvidence(t *testing.T) {
 		only, body, gzip bool
 	}{
 		{"success unary", "0", false, true, false}, {"success compressed unary", "0", false, true, true},
+		{"success empty stream", "0", false, false, false}, {"success trailers only", "0", true, false, false},
 		{"permission denied trailers only", "7", true, false, false}, {"unavailable trailers only", "14", true, false, false},
 		{"permission denied terminal no message", "7", false, false, false}, {"unavailable terminal after message", "14", false, true, false},
 	} {

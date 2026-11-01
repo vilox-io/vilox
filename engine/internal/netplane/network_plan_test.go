@@ -117,7 +117,7 @@ func TestRulePlanRetiresOnlyAfterLastOriginalProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := (&Netplane{}).newBinding("device", "session", "owner", "manual", plan, "1")
+	b := (&Netplane{}).newBinding("device", "session", "owner", "manual", plan, "1", &networkEnvironment{})
 	if !b.enter() {
 		t.Fatal("producer rejected")
 	}

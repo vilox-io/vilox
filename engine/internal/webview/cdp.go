@@ -30,6 +30,7 @@ type CDPPage struct {
 	closed   bool
 	closeErr error
 	onClose  func()
+	frames   cdpFrames
 }
 
 func NewCDPPage(ctx context.Context, endpoint string) (*CDPPage, error) {
@@ -70,6 +71,10 @@ func protocolCallContext(ctx context.Context, mutation bool) (context.Context, c
 }
 
 func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
+	return p.call(ctx, "", method, params, mutation)
+}
+
+func (p *CDPPage) call(ctx context.Context, session string, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || ctx.Err() != nil {
@@ -84,7 +89,11 @@ func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any
 	_ = p.conn.SetReadDeadline(deadline)
 	stop := context.AfterFunc(callCtx, func() { _ = p.conn.Close() })
 	defer stop()
-	if err := p.conn.WriteJSON(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	request := map[string]any{"id": id, "method": method, "params": params}
+	if session != "" {
+		request["sessionId"] = session
+	}
+	if err := p.conn.WriteJSON(request); err != nil {
 		p.closed = true
 		_ = p.conn.Close()
 		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_UNCONFIRMED"}
@@ -97,13 +106,17 @@ func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any
 			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNCONFIRMED"}
 		}
 		var message struct {
-			ID     int             `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  json.RawMessage `json:"error"`
+			ID        int             `json:"id"`
+			SessionID string          `json:"sessionId"`
+			Method    string          `json:"method"`
+			Params    json.RawMessage `json:"params"`
+			Result    json.RawMessage `json:"result"`
+			Error     json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal(body, &message) != nil {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_INVALID_REPLY"}
 		}
+		p.frames.event(message.SessionID, message.Method, message.Params)
 		if message.ID != id {
 			continue
 		}

@@ -45,10 +45,10 @@ func TestCaseDraftRevisionCreateAndEdit(t *testing.T) {
 	if _, err = o.SaveDraft(ctx, "w", caseID, "lost edit", generatedUIFlow+"\n// stale writer\n", "typescript", nil, revision); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale writer overwrote draft", err)
 	}
-	if _, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale trial collected new content", err)
 	}
-	if _, err = o.Freeze(ctx, "w", caseID, "", revision); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.Freeze(ctx, "w", caseID, "", revision, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale freeze collected new content", err)
 	}
 	if _, err = o.ExportDraft(ctx, "w", caseID, *revision); !errors.Is(err, store.ErrConflict) {
@@ -91,7 +91,7 @@ func TestTypeScriptDraftFreezeBindsExactSourceAndStandaloneCollectionSurvives(t 
 	ctx := context.Background()
 	o, _ := flowArchiveFixture(t)
 	source := generatedUIFlow
-	definition, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}})
+	definition, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,10 @@ func TestTypeScriptDraftFreezeBindsExactSourceAndStandaloneCollectionSurvives(t 
 		t.Fatal(err)
 	}
 	caseID, revision := draft["caseId"].(string), draft["revision"].(int64)
-	if _, err = o.Freeze(ctx, "export-workspace", caseID, definition.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
+	if _, err = o.Freeze(ctx, "export-workspace", caseID, definition.DefinitionHash, &revision, ""); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
 		t.Fatal("an external collection bypassed the exact draft source owner", err)
 	}
-	frozen, err := o.Freeze(ctx, "export-workspace", caseID, "", &revision)
+	frozen, err := o.Freeze(ctx, "export-workspace", caseID, "", &revision, "")
 	if err != nil || frozen.DefinitionHash != definition.DefinitionHash {
 		t.Fatal("valid exact source rejected", frozen, err)
 	}
@@ -111,19 +111,19 @@ func TestTypeScriptDraftFreezeBindsExactSourceAndStandaloneCollectionSurvives(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = o.Freeze(ctx, "export-workspace", caseID, "", &revision); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.Freeze(ctx, "export-workspace", caseID, "", &revision, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale source revision frozen", err)
 	}
 	latest := updated["revision"].(int64)
-	next, err := o.Freeze(ctx, "export-workspace", caseID, "", &latest)
+	next, err := o.Freeze(ctx, "export-workspace", caseID, "", &latest, "")
 	if err != nil || next.DefinitionHash == definition.DefinitionHash {
 		t.Fatal("source change reused stale collection", next, err)
 	}
-	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil)
+	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil, "")
 	if err != nil || standalone.CaseID == caseID || standalone.DefinitionHash != definition.DefinitionHash {
 		t.Fatal("immutable collection-only path lost", standalone, err)
 	}
-	if _, err = o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, &revision); err == nil {
+	if _, err = o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, &revision, ""); err == nil {
 		t.Fatal("collection-only supplied nonexistent draft revision")
 	}
 }
@@ -142,7 +142,7 @@ func TestTypeScriptDraftCollectionCannotBorrowStaleConfigMockOrAssetClosure(t *t
 			if err := os.WriteFile(filepath.Join(root, "data.json"), []byte(`{"value":"original"}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			original, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}})
+			original, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,14 +166,14 @@ func TestTypeScriptDraftCollectionCannotBorrowStaleConfigMockOrAssetClosure(t *t
 				t.Fatal(err)
 			}
 			revision := draft["revision"].(int64)
-			if _, err = o.Freeze(ctx, "export-workspace", draft["caseId"].(string), original.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
+			if _, err = o.Freeze(ctx, "export-workspace", draft["caseId"].(string), original.DefinitionHash, &revision, ""); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
 				t.Fatal("stale external closure attached to draft", change, err)
 			}
 			versions, err := o.Store.List(ctx, "case_version", "export-workspace")
 			if err != nil || len(versions) != 0 {
 				t.Fatal("rejected collection published version", versions, err)
 			}
-			frozen, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision)
+			frozen, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision, "")
 			if err != nil || frozen.DefinitionHash == original.DefinitionHash {
 				t.Fatal("fresh source collection lost changed dependency", change, frozen, err)
 			}
@@ -214,7 +214,7 @@ func TestTypeScriptDraftCollectionCannotBorrowStaleConfigMockOrAssetClosure(t *t
 func TestCollectedDefinitionComparisonPreservesPayloadFieldsAndNumberTokens(t *testing.T) {
 	ctx := context.Background()
 	o, _ := flowArchiveFixture(t)
-	base, err := o.CollectSource(ctx, "export-workspace", generatedUIFlow, nil)
+	base, err := o.CollectSource(ctx, "export-workspace", generatedUIFlow, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

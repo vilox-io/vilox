@@ -116,6 +116,7 @@ function fixture() {
     ),
     control: { status: "connected", sessionId: workspace + "-session" },
     sessionId: workspace + "-session",
+    ...(runtime.manual ? { holdId: workspace + "-hold" } : {}),
     ...(runtime.devicePatch ?? {}),
   });
   runtime.run = (workspace, runId, sealed = true) => ({
@@ -213,7 +214,19 @@ function fixture() {
       })),
       devices: [device(workspace)],
       preparations: [],
-      manualHolds: [],
+      manualHolds: runtime.manual
+        ? [
+            {
+              holdId: workspace + "-hold",
+              workspaceId: workspace,
+              deviceId: workspace + "-phone",
+              ownerKind: "manual",
+              ownerId: "current-principal",
+              epoch: "1",
+              state: "active",
+            },
+          ]
+        : [],
       candidates: [],
       revisions,
       pages: Object.fromEntries(
@@ -299,6 +312,306 @@ function fixture() {
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       };
     else if (method === "report.close") value = { closed: true };
+    else if (method === "workspace.files")
+      value = {
+        path: params.path ?? "",
+        entries:
+          params.path === "tests"
+            ? [{ path: "tests/home.vilox.ts", kind: "file", size: "160" }]
+            : [
+                { path: "tests", kind: "directory", size: "0" },
+                { path: "vilox.config.json", kind: "file", size: "2" },
+              ],
+      };
+    else if (method === "workspace.fileRead")
+      value = {
+        path: params.path,
+        hash: "a".repeat(64),
+        source: `import {test} from '@vilox/test';\ntest('${workspace} home', {requires:{}}, async context=>{await context.app.launch();});\n`,
+      };
+    else if (method === "case.collect")
+      value = {
+        definitionHash: workspace + "-collected",
+        manifest: [{ testId: "home", title: workspace + " home" }],
+      };
+    else if (method === "case.freeze")
+      value = {
+        caseId: "collected",
+        version: 1,
+        definitionHash: params.collectionId,
+      };
+    else if (method === "debug.status") {
+      if (!runtime.checkpoints)
+        runtime.checkpoints = ["first", "other"].map((id) => ({
+          runId: params.runId,
+          attemptId: workspace + "-attempt-" + id,
+          checkpointId: id,
+          operation: "action.native",
+          params: { action: "tap", selector: { id: "save" } },
+          status: "paused",
+          mode: "step",
+          createdAt: now,
+        }));
+      value = {
+        runId: params.runId,
+        enabled: true,
+        checkpoints: structuredClone(runtime.checkpoints),
+      };
+    } else if (method === "debug.resume") {
+      runtime.checkpoints.find(
+        (item) => item.checkpointId === params.checkpointId,
+      ).status = "released";
+      if (runtime.resumeLost) throw new Error("放行响应丢失");
+      value = { ...params, resumed: true };
+    } else if (method === "request.status")
+      value = {
+        status: "complete",
+        result: {
+          result:
+            params.method === "device.app.sdk.call"
+              ? runtime.sdkResult
+              : { resumed: true },
+        },
+        createdAt: now,
+        resubmissionExpired: false,
+      };
+    else if (method === "plugin.deviceBridges")
+      value = [
+        {
+          pluginId: "fixture.sdk",
+          pluginVersion: "2.0.1",
+          bridgeId: "actual",
+          title: "Installed fixture SDK",
+          devicePort: 19820,
+          enabled: true,
+        },
+      ];
+    else if (method === "device.app.sdk.connect")
+      value = {
+        sdkSessionId: "actual-sdk",
+        streamId: "actual-stream",
+        ...params.request,
+        app: params.app,
+        manifestHash: "pinned-manifest",
+        deviceId: workspace + "-phone",
+        holdId: params.holdId,
+        nativeSessionId: workspace + "-session",
+        epoch: "1",
+        state: "ready",
+        identity: { deviceId: "opaque-sdk-identity" },
+        tools: [
+          {
+            id: "set",
+            title: "Set actual value",
+            description: "Actual discovered tool",
+            parameters: { type: "object", required: ["value"] },
+            effect: "write",
+          },
+        ],
+      };
+    else if (method === "device.app.sdk.call") {
+      value = runtime.sdkResult = {
+        sdkSessionId: "actual-sdk",
+        effect: "write",
+        dispatched: true,
+        settlement: runtime.sdkLost ? "unknown" : "completed",
+        input: {
+          inputId: params.request.inputId,
+          settlement: runtime.sdkLost ? "interrupted" : "settled_ok",
+          certaintyMode: "app_sdk",
+        },
+      };
+      if (runtime.sdkLost) throw Error("SDK reply lost");
+    } else if (method === "device.app.sdk.close") value = { closed: true };
+    else if (method === "manual.renew") value = { renewed: true };
+    else if (method === "manual.observe" || method === "manual.wait") {
+      const seq = String(
+        runtime.calls.filter(
+          (item) =>
+            item.method === "manual.observe" || item.method === "manual.wait",
+        ).length,
+      );
+      const observation = {
+        obsId: "capture:" + seq,
+        captureSeq: seq,
+        deviceId: workspace + "-phone",
+        epoch: "1",
+        appContext: "lab.app",
+        viewport: { physicalSize: [400, 800] },
+        studioStart: now,
+        studioEnd: now,
+        afterSettled: true,
+        studioInstanceId: "studio",
+        inputStateHash: "same-state",
+        sessionId: workspace + "-session",
+        origin: { holdId: workspace + "-hold", connectionHash: "connection" },
+        treeComplete: !runtime.partialTree,
+        projection: "combined",
+        screenshotRef: "screen",
+        tree: [
+          {
+            nodeId: "button:" + seq,
+            id: "save",
+            text: "保存",
+            class: "Button",
+            role: "button",
+            enabled: true,
+            clickable: true,
+            visible: true,
+            bounds: [20, 100, 380, 200],
+            children: [],
+          },
+          ...(runtime.ambiguous
+            ? [
+                {
+                  nodeId: "other:" + seq,
+                  id: "save",
+                  text: "保存",
+                  class: "Button",
+                  role: "button",
+                  enabled: true,
+                  clickable: true,
+                  visible: true,
+                  bounds: [20, 300, 380, 400],
+                  children: [],
+                },
+              ]
+            : []),
+        ],
+      };
+      value =
+        method === "manual.wait"
+          ? {
+              status: runtime.waitStatus ?? "matched",
+              observation,
+              observationRefs: [],
+              evidenceRefs: [],
+            }
+          : observation;
+    } else if (method === "evidence.read")
+      value =
+        params.evidenceId === "trace-tree"
+          ? {
+              item: {
+                evidenceId: "trace-tree",
+                workspaceId: workspace,
+                kind: "act_tree_diff",
+                hash: runtime.badTraceHash ? "foreign-hash" : "hash",
+                size: "20",
+                truncated: false,
+                captureSeq: "actual-42",
+                afterInput: "trace-input",
+                createdAt: now,
+                availability: "available",
+                appContext: "lab.app",
+              },
+              base64: btoa(
+                String.fromCharCode(
+                  ...new TextEncoder().encode(
+                    JSON.stringify({
+                      changed: [{ id: "save", text: "已保存" }],
+                    }),
+                  ),
+                ),
+              ),
+            }
+          : {
+              base64:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+            };
+    else if (method === "run.trace") {
+      const input = {
+        inputId: "trace-input",
+        holdId: "trace-hold",
+        ownerId: params.runId,
+        deviceId: workspace + "-phone",
+        epoch: "1",
+        sessionId: workspace + "-session",
+        operation: "act",
+        settlement: "settled_ok",
+        payloadHash: "payload",
+        requestedAt: now,
+        attemptId: params.attemptId,
+      };
+      value = {
+        runId: params.runId,
+        ...(params.attemptId ? { attemptId: params.attemptId } : {}),
+        events: [{ seq: "41", workspaceId: workspace, kind: "input.planned", subjectId: "trace-input", data: { settlement: "planned" }, at: now }],
+        entries: [
+          {
+            input,
+            evidence: [
+              {
+                evidenceId: "trace-tree",
+                workspaceId: workspace,
+                kind: "act_tree_diff",
+                hash: "hash",
+                size: "20",
+                truncated: false,
+                captureSeq: "actual-42",
+                afterInput: "trace-input",
+                createdAt: now,
+                availability: "available",
+              },
+            ],
+          },
+        ],
+        asOf: "42",
+      };
+    } else if (method === "recording.start")
+      value = runtime.recording = {
+        recordingId: "recording-original",
+        workspaceId: workspace,
+        deviceId: workspace + "-phone",
+        holdId: workspace + "-hold",
+        epoch: "1",
+        sessionId: workspace + "-session",
+        state: "recording",
+        source: "Engine recording",
+        steps: [],
+      };
+    else if (method === "recording.input") {
+      const step = {
+        operationId: params.operationId,
+        operation: params.operation,
+        params: params.params,
+      };
+      const requires = JSON.stringify({ [params.operationId]: "ui" });
+      runtime.recording = {
+        ...runtime.recording,
+        steps: [...runtime.recording.steps, step],
+        source: `import {test,expect} from '@vilox/test';\ntest('Recorded',{requires:${requires}},async context=>{await expect(context.ui.locator({"id":"save"}),${JSON.stringify(params.operationId)}).toHaveText("保存");});`,
+      };
+      value = {
+        recording: runtime.recording,
+        ...(params.operation === "assert"
+          ? {
+              assertion: {
+                status: "matched",
+                observationRefs: [],
+                evidenceRefs: [],
+              },
+            }
+          : { input: { settlement: "settled_ok" } }),
+      };
+    } else if (method === "recording.status") value = runtime.recording;
+    else if (method === "recording.stop")
+      value = runtime.recording = {
+        ...runtime.recording,
+        state: "stopped",
+        draft: { caseId: "recorded-case", revision: 1 },
+      };
+    else if (method === "case.save")
+      value = {
+        caseId: params.caseId ?? "recorded-case",
+        workspaceId: workspace,
+        title: params.title,
+        sourceKind: "typescript",
+        source: params.source,
+        draft: true,
+        revision: (params.expectedRevision ?? 0) + 1,
+        updatedAt: now,
+      };
     else if (method === "input.reconcile")
       value = {
         inputId: params.inputId,
@@ -403,6 +716,48 @@ test("real React Workbench selects the exact frozen version and available device
             .length,
       ),
       1,
+    );
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("native Trace reads only exact afterInput evidence and refuses a changed proof hash", async () => {
+  const ui = await view(),
+    { page } = ui;
+  try {
+    await page
+      .getByRole("combobox", { name: "工作台用例" })
+      .selectOption("A-definition");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "03 · 开始运行" }).click();
+    const trace = page.getByRole("region", { name: "运行 Trace", exact: true });
+    await trace.locator('[data-trace-input="trace-input"]').waitFor();
+    await trace.getByRole("button", { name: /act_tree_diff/ }).click();
+    await trace
+      .getByRole("complementary", { name: "Trace 关联证据" })
+      .waitFor();
+    assert.match(await trace.innerText(), /已保存/);
+    assert.match(await trace.innerText(), /设备日志流尚无正式读取接口/);
+    await page.evaluate(() => {
+      window.fixture.badTraceHash = true;
+    });
+    await trace.getByRole("button", { name: /act_tree_diff/ }).click();
+    await trace.getByRole("alert").filter({ hasText: "来源不一致" }).waitFor();
+    assert.equal(
+      await trace
+        .getByRole("complementary", { name: "Trace 关联证据" })
+        .count(),
+      0,
+    );
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.fixture.calls
+          .filter((item) => item.method === "evidence.read")
+          .map((item) => item.params),
+      ),
+      [{ evidenceId: "trace-tree" }, { evidenceId: "trace-tree" }],
     );
     assert.deepEqual(ui.errors, []);
   } finally {
@@ -749,6 +1104,325 @@ test("real React recovery separates a confirmed effect from missing captured evi
   }
 });
 
+test("device wall opens a readonly inspector, copies only proven selectors and records a verified assertion as TypeScript", async () => {
+  const ui = await view(),
+    { page } = ui;
+  try {
+    await page.evaluate(() => {
+      window.fixture.manual = true;
+      window.fixture.emit("device.changed");
+    });
+    await page.getByRole("button", { name: "设备", exact: true }).click();
+    await page.getByTestId("device-wall").waitFor();
+    await page.getByRole("button", { name: "检查元素", exact: true }).click();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter((item) =>
+            item.method.startsWith("manual."),
+          ).length,
+      ),
+      0,
+      "opening inspector cannot adopt or renew the CLI's hold",
+    );
+    await page.getByRole("button", { name: "更新画面", exact: true }).click();
+    await page.locator("[data-testid=inspector-overlay] rect").click();
+    await page.getByTestId("inspector-selection").waitFor();
+    assert.ok(
+      await page.getByText("当前完整树内唯一", { exact: true }).count(),
+    );
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page
+      .getByRole("button", { name: "复制 TypeScript", exact: true })
+      .first()
+      .click();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      'context.ui.locator({"id":"save"})',
+    );
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter((item) =>
+            ["manual.input", "manual.action"].includes(item.method),
+          ).length,
+      ),
+      0,
+      "element selection cannot input the device",
+    );
+    await page
+      .getByRole("tab", { name: "录制到 TypeScript", exact: true })
+      .click();
+    await page.getByRole("button", { name: "● 录制操作", exact: true }).click();
+    await page
+      .getByRole("button", { name: "添加文本断言", exact: true })
+      .click();
+    await page.waitForFunction(
+      () =>
+        window.fixture.calls.filter((item) => item.method === "recording.input")
+          .length === 1,
+    );
+    assert.match(
+      await page.getByTestId("recording-source").innerText(),
+      /expect\(context.ui.locator\(\{"id":"save"\}\),.*\)\.toHaveText\("保存"\)/,
+    );
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter(
+            (item) =>
+              item.method === "recording.input" &&
+              item.params.operation === "assert",
+          ).length,
+      ),
+      1,
+    );
+    await page
+      .getByRole("button", { name: "■ 停止并保存录制", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "录制已保存", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter((item) => item.method === "case.save")
+            .length,
+      ),
+      0,
+    );
+    await page.evaluate(() => {
+      window.fixture.ambiguous = true;
+    });
+    await page.getByRole("button", { name: "更新画面", exact: true }).click();
+    await page.getByRole("tab", { name: "检查器", exact: true }).click();
+    await page.locator("[data-testid=inspector-overlay] rect").first().click();
+    await page.waitForFunction(() =>
+      document
+        .querySelector("[data-testid=inspector-selection]")
+        ?.textContent.includes("2 个已知匹配"),
+    );
+    for (const button of await page
+      .getByRole("button", { name: "复制 TypeScript", exact: true })
+      .all())
+      assert.equal(await button.isDisabled(), true);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter((item) =>
+            [
+              "manual.input",
+              "manual.action",
+              "manual.stop",
+              "manual.open",
+            ].includes(item.method),
+          ).length,
+      ),
+      0,
+    );
+    await mkdir(resolve("../.checks/studio"), { recursive: true });
+    await page.screenshot({
+      path: resolve("../.checks/studio/studio-inspector-ambiguity.png"),
+      fullPage: true,
+    });
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("App SDK discovers actual tools and retains a lost write identity through readonly readback and close", async () => {
+  const ui = await view(),
+    { page } = ui;
+  try {
+    await page.evaluate(() => {
+      window.fixture.manual = true;
+      window.fixture.sdkLost = true;
+      window.fixture.emit("device.changed");
+    });
+    await page.getByRole("button", { name: "设备", exact: true }).click();
+    await page.getByRole("button", { name: "控制设备", exact: true }).click();
+    await page.getByRole("button", { name: "更新画面", exact: true }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: /^App SDK 工具$/ })
+      .click();
+    await page
+      .getByRole("combobox", { name: "选择 App SDK bridge" })
+      .selectOption(JSON.stringify(["fixture.sdk", "2.0.1", "actual"]));
+    await page
+      .getByRole("button", { name: "连接并发现工具", exact: true })
+      .click();
+    await page
+      .getByRole("combobox", { name: "选择 App SDK 工具" })
+      .selectOption("set");
+    await page
+      .getByRole("textbox", { name: "App SDK 工具参数 JSON" })
+      .fill('{"value":"fixture write"}');
+    await page.getByRole("button", { name: /调用选定工具/ }).click();
+    await page
+      .getByRole("button", { name: "只读核查原 SDK 请求", exact: true })
+      .click();
+    const tools = page.locator(".app-sdk-tools");
+    await tools.getByText(/回执 unknown/).waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: /调用选定工具/ }).isDisabled(),
+      true,
+    );
+    await page
+      .getByRole("button", { name: "关闭本 hold 的 SDK 通道", exact: true })
+      .click();
+    await tools.getByText(/SDK 会话.*closed/).waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "连接并发现工具", exact: true })
+        .isDisabled(),
+      true,
+    );
+    const calls = await page.evaluate(() =>
+      window.fixture.calls.filter((item) =>
+        item.method.startsWith("device.app.sdk."),
+      ),
+    );
+    assert.deepEqual(
+      calls.map((item) => item.method),
+      ["device.app.sdk.connect", "device.app.sdk.call", "device.app.sdk.close"],
+    );
+    assert.ok(calls[1].params.request.inputId);
+    assert.deepEqual(calls[1].params.request.params, {
+      value: "fixture write",
+    });
+    await page.screenshot({
+      path: resolve("../.checks/studio/studio-sdk-unknown.png"),
+      fullPage: true,
+    });
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("test directory reads scoped files, previews the hash and collects/freezes only explicitly chosen entrypoints", async () => {
+  const ui = await view(),
+    { page } = ui;
+  try {
+    await page.getByRole("button", { name: "用例", exact: true }).click();
+    await page.getByRole("button", { name: "项目文件", exact: true }).click();
+    await page.getByRole("button", { name: "▸ tests/", exact: true }).click();
+    await page
+      .getByRole("button", { name: "home.vilox.ts 160 B", exact: true })
+      .click();
+    await page.getByTestId("workspace-file-source").waitFor();
+    assert.match(
+      await page.getByTestId("workspace-file-source").innerText(),
+      /A home/,
+    );
+    await page
+      .getByRole("button", { name: "加入收集入口", exact: true })
+      .click();
+    assert.equal(
+      await page.locator('textarea[name="entries"]').inputValue(),
+      "tests/home.vilox.ts",
+    );
+    await page
+      .getByRole("button", { name: "收集 TypeScript 用例", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "冻结此项目收集", exact: true })
+      .click();
+    await page.waitForFunction(() =>
+      window.fixture.calls.some((item) => item.method === "case.freeze"),
+    );
+    const calls = await page.evaluate(() => window.fixture.calls);
+    assert.deepEqual(
+      calls.find((item) => item.method === "case.collect").params.entryPoints,
+      ["tests/home.vilox.ts"],
+    );
+    assert.equal(
+      calls.find((item) => item.method === "case.freeze").params.collectionId,
+      "A-collected",
+    );
+    assert.equal(
+      calls.filter((item) => item.method === "case.save").length,
+      0,
+      "browsing/collecting never overwrites a project file or saves a separate draft",
+    );
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("debug deeplink selects its workspace, exact checkpoint release never resumes another attempt or replays lost response", async () => {
+  const ui = await view(),
+    { page } = ui;
+  try {
+    await page.evaluate(() => {
+      window.fixture.resumeLost = true;
+      window.location.hash = "#/debug?workspaceId=B&runId=B-debug";
+    });
+    await page.locator('[data-checkpoint="first"]').waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.fixture.calls.filter(
+            (item) => item.method === "debug.status" && item.workspace === "A",
+          ).length,
+      ),
+      0,
+    );
+    await page
+      .locator('[data-checkpoint="first"]')
+      .getByRole("button", { name: "单步放行此操作", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "核查原放行请求", exact: true })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "核查原放行请求", exact: true })
+      .click();
+    assert.equal(
+      await page
+        .locator('[data-checkpoint="first"]')
+        .getByRole("button", { name: "单步放行此操作", exact: true })
+        .isDisabled(),
+      true,
+    );
+    assert.equal(
+      await page
+        .locator('[data-checkpoint="other"]')
+        .getByRole("button", { name: "单步放行此操作", exact: true })
+        .isEnabled(),
+      true,
+    );
+    const calls = await page.evaluate(() => window.fixture.calls);
+    assert.equal(
+      calls.filter((item) => item.method === "debug.resume").length,
+      1,
+    );
+    assert.deepEqual(
+      calls.find((item) => item.method === "debug.resume").params,
+      {
+        runId: "B-debug",
+        attemptId: "B-attempt-first",
+        checkpointId: "first",
+        mode: "step",
+      },
+    );
+    assert.equal(
+      calls.filter((item) =>
+        ["manual.input", "manual.action", "run.start"].includes(item.method),
+      ).length,
+      0,
+    );
+    assert.deepEqual(ui.errors, []);
+  } finally {
+    await ui.close();
+  }
+});
+
 test("workbench renders real empty, offline and dark narrow layouts without horizontal overflow", async () => {
   const ui = await view({ dark: true }),
     { page } = ui;
@@ -766,9 +1440,9 @@ test("workbench renders real empty, offline and dark narrow layouts without hori
       ),
       false,
     );
-    await mkdir(resolve("output/playwright"), { recursive: true });
+    await mkdir(resolve("../.checks/studio"), { recursive: true });
     await page.screenshot({
-      path: resolve("output/playwright/studio-workbench-dark.png"),
+      path: resolve("../.checks/studio/studio-workbench-dark.png"),
       fullPage: true,
     });
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -780,7 +1454,7 @@ test("workbench renders real empty, offline and dark narrow layouts without hori
       );
     });
     await page.screenshot({
-      path: resolve("output/playwright/studio-workbench-light.png"),
+      path: resolve("../.checks/studio/studio-workbench-light.png"),
       fullPage: true,
     });
     await page.evaluate(() => window.fixture.disconnect());

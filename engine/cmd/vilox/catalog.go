@@ -105,6 +105,12 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 // by the Engine/MCP. It never connects to the Engine or reads device state.
 func catalogHelp(output io.Writer, args []string) int {
 	query := strings.Join(args, " ")
+	if query == "" || query == "migrate" || query == "migrate gradation-air" {
+		fmt.Fprintln(output, "vilox migrate gradation-air FILE.py... --output NEW_DIRECTORY [--platform android|ios|harmony] [--data FINAL_JSON_DIRECTORY]\n  One-time Python 3 AST import to TypeScript. Preserves final JSON bytes and explicit review diagnostics; never runs legacy code. Exit 65 means review is required.")
+		if query != "" {
+			return 0
+		}
+	}
 	if query == "" || query == "trace" || query == "trace open" {
 		fmt.Fprintln(output, "vilox trace open RUN --workspace ID\n  Export and open the actual offline report with its captured evidence.")
 	}
@@ -112,7 +118,13 @@ func catalogHelp(output io.Writer, args []string) int {
 		return 0
 	}
 	if query == "" || query == "test" {
-		fmt.Fprintln(output, "vilox test [files] --device ID | --project NAME [--shard i/n] [--timeout duration]\n  Collect, freeze and run tests; project selects a configured workspace.devices binding. Waits for the verdict; interruption retains the run ID.")
+		fmt.Fprintln(output, "vilox test [files] --device ID | --project NAME [--device ID] [--shard i/n] [--watch] [--debug] [--reporter junit,html,trace] [--output DIR] [--timeout duration]\n  --project selects a declared vilox.config.ts project; targets come from its deviceIds or explicit --device. --definition requires explicit devices and cannot select a project.\n  Collect, freeze and run tests; watch reruns after source/data changes. Reporters publish original sealed verdicts and captured trace evidence. Interruption retains the run ID.")
+	}
+	if query == "" || query == "inspect" || query == "record" {
+		fmt.Fprintln(output, "vilox inspect|record --workspace ID --device ID\n  Open the selected device in Studio for inspection or recording. Device interaction starts only from the explicit Studio controls.")
+		if query != "" {
+			return 0
+		}
 	}
 	if query == "" || query == "doctor" {
 		fmt.Fprintln(output, "vilox doctor\n  Inspect Engine status, refresh device discovery and read agent preparation facts.")
@@ -159,6 +171,9 @@ func catalogHelp(output io.Writer, args []string) int {
 			fmt.Fprintf(output, "  --%s <%v> (%s)\n", parameterFlag(key, property), property["type"], kind)
 		}
 		fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
+		if method == "network.recording.export" {
+			fmt.Fprintln(output, "  --output <new file> (required): preserve the exact complete replay archive; existing files are never overwritten.")
+		}
 		if info.Human {
 			fmt.Fprintln(output, "  Requires a human in an interactive terminal.")
 		}
@@ -166,8 +181,30 @@ func catalogHelp(output io.Writer, args []string) int {
 	return 0
 }
 
+func returnsAppOperation(method string) bool {
+	switch method {
+	case "device.app.install", "device.app.uninstall", "device.app.launch", "device.app.terminate", "device.app.open-url",
+		"device.app.reconcile", "device.app.recovery.execute", "device.app.releaseUnknown":
+		return true
+	}
+	return false
+}
+
 func appOperationExit(method string, result []byte) int {
-	if contracts.Methods[method].Scope != "device.manage" {
+	if strings.HasPrefix(method, "device.executorReplacement.") {
+		var value contracts.ExecutorReplacement
+		if json.Unmarshal(result, &value) != nil || value.ReplacementID == "" {
+			return 70
+		}
+		if method == "device.executorReplacement.plan" && value.State == "planned" || value.State == "completed" {
+			return 0
+		}
+		if value.State == "failed" {
+			return 1
+		}
+		return 2
+	}
+	if !returnsAppOperation(method) {
 		return 0
 	}
 	var op contracts.AppOperation

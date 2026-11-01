@@ -106,6 +106,7 @@ func TestAuthorityAppSourceProcess(t *testing.T) {
 			cp.Outcome, cp.Proof, cp.ErrorCode = "settled_error", "original-source-bms-refusal", "HARMONY_INSTALL_FAILED"
 			cp.ProducerClosed, cp.MaterialClosed = true, true
 			cp.Evidence = map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "phase0.stdout": []byte("exact original BMS refusal\n"), "done": []byte("original done\n")}
+			cp.TerminalReceipt = cp.Evidence["done"]
 			if string(retirementMode) == "material-fail" {
 				cp.MaterialClosed = false
 			}

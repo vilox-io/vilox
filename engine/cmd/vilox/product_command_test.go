@@ -41,9 +41,11 @@ func TestCLIProductEntrancesAndJSONInRealProcess(t *testing.T) {
 		{[]string{"run", "start", "--definition-hash", "hash", "--device-ids", "[]"}, 64, false},
 		{[]string{"device", "list"}, 64, false},
 		{[]string{"network", "open"}, 64, false},
-		{[]string{"record", "--device", "fake"}, 69, false},
-		{[]string{"inspect", "--device", "fake"}, 69, false},
-		{[]string{"net", "replay"}, 69, false},
+		{[]string{"record", "--device", "fake"}, 64, false},
+		{[]string{"inspect", "--device", "fake"}, 64, false},
+		{[]string{"net", "replay"}, 64, false},
+		{[]string{"net", "recording", "export", "--workspace", "explicit", "--recording-id", "fixture"}, 64, false},
+		{[]string{"migrate", "gradation-air"}, 64, false},
 	} {
 		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
 			args := append([]string{"--state", t.TempDir()}, tc.args...)
@@ -80,7 +82,9 @@ func TestCLIProductCollectFreezeShardAndRunOverRealEngineWorker(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.root, "product.vilox.ts"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rpcValue[contracts.Workspace](t, h.desktop, "workspace.update", workspace, map[string]any{"devices": map[string]string{"android": "fake-device-1"}})
+	if err := os.WriteFile(filepath.Join(h.root, "vilox.config.ts"), []byte(`export default {projects:[{name:'android',platform:'android',deviceIds:['fake-device-1']}]};`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	options, err := productcli.ParseTest([]string{"product.vilox.ts", "--project", "android", "--shard", "2/2"})
 	if err != nil {
 		t.Fatal(err)

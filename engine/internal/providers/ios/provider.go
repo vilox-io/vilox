@@ -282,7 +282,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			}
 		}
 
-		if e := p.Registry.Processes.Start(providers.ProcessKey(r), p.xcodeTool, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
+		if e := p.startRunner(r, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil

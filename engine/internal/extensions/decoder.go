@@ -21,7 +21,7 @@ import (
 // Decode executes one explicitly declared contribution. Registry version,
 // enablement and the package lease cover the entire process lifetime.
 // This is a local subprocess boundary, not an OS sandbox.
-func (m Manager) Decode(ctx context.Context, id, version, decoderID string, input []byte) (Installed, map[string]any, error) {
+func (m Manager) Decode(ctx context.Context, id, version, decoderID string, input, configuration []byte) (Installed, map[string]any, error) {
 	if len(input) > contracts.RPCRequestBytes {
 		return Installed{}, nil, errors.New("PLUGIN_DECODER_INPUT_TOO_LARGE")
 	}
@@ -40,6 +40,13 @@ func (m Manager) Decode(ctx context.Context, id, version, decoderID string, inpu
 	}
 	if selected == nil {
 		return p, nil, errors.New("PLUGIN_DECODER_NOT_DECLARED")
+	}
+	input, err = materializeDecoderContext(p, *selected, input, configuration)
+	if err != nil {
+		return p, nil, err
+	}
+	if len(input) > contracts.RPCRequestBytes {
+		return p, nil, errors.New("PLUGIN_DECODER_INPUT_TOO_LARGE")
 	}
 	root, err := os.OpenRoot(p.Directory)
 	if err != nil {

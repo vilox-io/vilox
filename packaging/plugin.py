@@ -5,6 +5,7 @@ No command starts/stops an Engine, edits old Vilox state or rewrites Codex cache
 """
 from pathlib import Path, PurePosixPath
 import argparse
+import asyncio
 import datetime
 import hashlib
 import importlib.util
@@ -24,9 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location('vilox_sources', ROOT / 'scripts/source-manifest.py')
 SOURCES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SOURCES)
-IGNORED = shutil.ignore_patterns('node_modules', 'dist', 'build', 'target', '.gradle',
-                                '.hvigor', 'oh_modules', '__pycache__', '*.log',
-                                'local.properties', 'DerivedData', '*.xcuserstate')
+IGNORED = shutil.ignore_patterns(*SOURCES.IGNORED, *SOURCES.IGNORED_FILES,
+                                '*.log', 'DerivedData', '*.xcuserstate')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
@@ -176,7 +176,38 @@ def inventory(runtime, host_source):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def build(output, sign_identity=None):
+def build_ios_proxy_component(host, runtime):
+    """Build the pinned macOS read/QR component from the frozen Engine copy.
+
+    This does not deploy a privileged writer or execute a preferences command.
+    Runtime selection uses only these two exact manifest-declared paths.
+    """
+    source = host / 'internal/proxyroute/iospreparation'
+    component = runtime / 'native/vilox-proxy-preferences'
+    receipt_path = runtime / 'native/macos-proxy-component.json'
+    raw = json.loads(subprocess.check_output(
+        ['python3', str(source / 'build.py'), '--output', str(component)],
+        cwd=host, text=True))
+    expected = {'path', 'sha256', 'sourceSha256', 'architectures',
+                'minimumMacOS', 'signature', 'systemWriteExecuted'}
+    if (not isinstance(raw, dict) or set(raw) != expected
+            or raw['path'] != str(component.resolve())
+            or raw['sha256'] != digest(component)
+            or raw['sourceSha256'] != digest(source / 'ProxyPreferences.swift')
+            or not isinstance(raw['architectures'], list)
+            or sorted(raw['architectures']) != ['arm64', 'x86_64']
+            or raw['minimumMacOS'] != '13.0' or raw['signature'] != 'ad-hoc'
+            or raw['systemWriteExecuted'] is not False):
+        raise SystemExit('macOS proxy component build receipt differs from frozen material')
+    receipt = {'path': 'native/vilox-proxy-preferences', 'sha256': raw['sha256'],
+               'sourceHash': raw['sourceSha256'], 'architectures': raw['architectures'],
+               'minimumMacOS': raw['minimumMacOS'], 'signature': raw['signature'],
+               'systemWriteExecuted': False}
+    write_json(receipt_path, receipt)
+    return receipt
+
+
+def build(output, sign_identity=None, include_hub=False):
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
@@ -201,7 +232,7 @@ def build(output, sign_identity=None):
     plugin_inventory(plugin)
     version = read_json(plugin / '.codex-plugin/plugin.json')['version']
     source_hash = before['sourceTreeSha256']
-    host = work / 'studio'
+    host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
     for name in ['vilox-engine', 'vilox']:
@@ -209,6 +240,10 @@ def build(output, sign_identity=None):
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
         run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
+    hub_component = None
+    if include_hub:
+        from hub import build_component
+        hub_component = build_component(output / 'components/hub', before, version, build_id, engine=host)
     if sign_identity:
         write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
     toolchain = ROOT / '.toolchains/node'
@@ -247,9 +282,12 @@ def build(output, sign_identity=None):
     shutil.copytree(ROOT / 'fixtures/harmony', runtime / 'templates/harmony-demo', ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
+    build_ios_proxy_component(host, runtime)
     # Build both APKs from the same frozen source copy as this runtime. A package
     # name and output hash cannot prove that a pre-existing Demo APK is current.
-    android = work / 'android'
+    # Keep the production source graph: Android's JNI builder resolves its
+    # owned Go module at ../../engine, inside this same frozen build copy.
+    android = work / 'device/android'
     shutil.copytree(ROOT / 'device/android', android, ignore=IGNORED)
     gradle = ROOT / '.toolchains/gradle-8.13/bin/gradle'
     if not gradle.is_file():
@@ -299,6 +337,7 @@ def build(output, sign_identity=None):
                'plugin': str(plugin), 'version': version, 'buildId': build_id, 'sourceTreeSha256': source_hash,
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
+               'includeHub': include_hub, 'hub': hub_component,
                'developmentSigningPerformed': bool(sign_identity)}
     if not stable:
         write_json(output / 'build-receipt.json', receipt)
@@ -371,6 +410,46 @@ def verify_android(apk, source_hash, schema_hash):
             'nativeQualificationAccepted': False}
 
 
+async def probe_mcp(command, cwd):
+    """Complete discovery before EOF ends the client's owned MCP session."""
+    process = await asyncio.create_subprocess_exec(
+        command['command'], *command['args'], cwd=cwd,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={key: value for key, value in os.environ.items() if key != 'VILOX_WORKSPACE'})
+    responses = []
+    try:
+        async with asyncio.timeout(10):
+            for request in [
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+                    'protocolVersion': '2025-06-18', 'capabilities': {},
+                    'clientInfo': {'name': 'vilox-package-verifier', 'version': '1'}}},
+                {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+                {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {}},
+            ]:
+                process.stdin.write((json.dumps(request) + '\n').encode())
+                await process.stdin.drain()
+                if 'id' not in request:
+                    continue
+                line = await process.stdout.readline()
+                if not line:
+                    raise SystemExit('Bundled MCP closed before its discovery response')
+                response = json.loads(line)
+                if (response.get('jsonrpc') != '2.0' or response.get('id') != request['id']
+                        or 'error' in response or not isinstance(response.get('result'), dict)):
+                    raise SystemExit('Bundled MCP discovery failed: ' + line.decode().strip())
+                responses.append(response)
+            process.stdin.close()
+            remaining, stderr = await process.communicate()
+            if process.returncode or remaining.strip():
+                raise SystemExit('Bundled MCP discovery did not close cleanly: ' + stderr.decode())
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.communicate()
+    return responses
+
+
 def verify(plugin):
     if plugin.is_symlink() or (plugin / 'runtime').is_symlink():
         raise SystemExit('Plugin root/runtime must not be a symlink')
@@ -414,20 +493,13 @@ def verify(plugin):
             or identity.get('protocolVersion') != manifest['protocolVersion']
             or identity.get('schemaHash') != digest(ROOT / 'contracts/generated/schema.json')):
         raise SystemExit('CLI compiled identity differs from runtime manifest')
-    messages = '\n'.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': {}})
-                         for i, method in [(1, 'initialize'), (2, 'tools/list')]) + '\n'
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-cwd-', dir='/tmp') as unrelated:
-        process = subprocess.run([command['command'], *command['args']], cwd=unrelated,
-                                 input=messages, capture_output=True, text=True, timeout=10,
-                                 env={key: value for key, value in os.environ.items() if key != 'VILOX_WORKSPACE'})
-    if process.returncode:
-        raise SystemExit('Bundled MCP initialization failed: ' + process.stderr)
-    responses = [json.loads(line) for line in process.stdout.splitlines()]
-    if len(responses) != 2 or responses[0]['result']['serverInfo']['version'] != manifest['version']:
+        responses = asyncio.run(probe_mcp(command, unrelated))
+    if responses[0]['result']['serverInfo']['version'] != manifest['version']:
         raise SystemExit('MCP response does not match installed product version')
     tools = {item['name'] for item in responses[1]['result']['tools']}
     catalog = read_json(runtime / 'worker/dist/generated/schema.json')['x-methods']
-    expected = {'vilox_workspace_select'} | {info['mcp'] for name, info in catalog.items()
+    expected = {'vilox_workspace'} | {info['mcp'] for name, info in catalog.items()
         if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
             info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))}
     if tools != expected:
@@ -541,6 +613,7 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
     item.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
+    item.add_argument('--include-hub', action='store_true', help='also build a separate Hub component; never install or start it')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
@@ -551,7 +624,7 @@ def main():
     if args.action == 'build':
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity)
+            build(args.output, args.sign_identity, include_hub=args.include_hub)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.

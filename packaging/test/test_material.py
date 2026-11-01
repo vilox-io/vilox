@@ -57,7 +57,7 @@ class MaterialTests(unittest.TestCase):
         native_schema = (ROOT / 'contracts/generated/native-schema.json').read_bytes()
         native_schema_hash = hashlib.sha256(native_schema).hexdigest()
         catalog = json.loads(schema)['x-methods']
-        bootstrap_tools = sorted({'vilox_workspace_select'} | {info['mcp'] for name, info in catalog.items()
+        bootstrap_tools = sorted({'vilox_workspace'} | {info['mcp'] for name, info in catalog.items()
             if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
                 info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))})
         native_hash = 'b' * 64
@@ -69,8 +69,20 @@ identity = %s
 if sys.argv[1:]==['version']:
  print(json.dumps(identity));raise SystemExit()
 assert sys.argv[1:3]==['mcp','--runtime'] and len(sys.argv)==4
+initialized = False
+ready = False
 for line in sys.stdin:
  request=json.loads(line)
+ if request['method']=='initialize':
+  assert request['params']['protocolVersion']=='2025-06-18'
+  assert request['params']['clientInfo']['name']=='vilox-package-verifier'
+  initialized=True
+ elif request['method']=='notifications/initialized':
+  assert initialized
+  ready=True
+  continue
+ else:
+  assert request['method']=='tools/list' and ready
  result={'serverInfo':{'name':'controlled-fixture','version':identity['version']}} if request['method']=='initialize' else {'tools':[{'name':x} for x in %s]}
  print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
 ''' % (repr(identity), repr(bootstrap_tools))

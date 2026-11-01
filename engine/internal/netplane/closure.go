@@ -39,6 +39,12 @@ func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 // Keep the retiring session registered until its producers and exact route
 // have been reconciled. Other sessions retain their independent listeners.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
+	if err := n.closeAndroidCapture(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
+	if err := n.closeSessionAttemptCaptures(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
 	n.mu.Lock()
 	var session Session
 	revision, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &session)
@@ -50,11 +56,17 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		n.mu.Unlock()
 		return errors.New("SESSION_BORROWED")
 	}
+	// A Prepare may win the lock between the pre-close cleanup and this
+	// fence. Never retire its listener without the newly claimed proof.
+	if _, err := n.androidCaptureProofLocked(ctx, session); err != nil {
+		n.mu.Unlock()
+		return err
+	}
 	l := n.listeners[session.SessionID]
 	if l != nil && l.session.SessionID != id {
 		l = nil
 	}
-	if l != nil && l.closing {
+	if l != nil && (l.closing || l.captureRestoring) {
 		result := l.closeResult
 		n.mu.Unlock()
 		select {
@@ -66,7 +78,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 	}
 	if l == nil && session.State == "ended" {
 		n.mu.Unlock()
-		return nil
+		return n.CloseIOSPreparations(ctx, workspace, id)
 	}
 	// Unresolved is a durable no-dispatch fence, not a closure claim.
 	session.State = "unresolved"
@@ -74,13 +86,42 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		n.mu.Unlock()
 		return err
 	}
+	restoreNeeded, preparationErr := n.iosPreparationCleanupPending(ctx, workspace, id)
+	if preparationErr != nil {
+		if l != nil {
+			l.session = session
+		}
+		n.mu.Unlock()
+		return preparationErr
+	}
 	var completion *sessionClose
 	if l != nil {
-		l.closing = true
-		l.retiring = true
+		// Only a pending preparation needs live proxy traffic during restore.
+		// Ordinary closure retains its original atomic closing fence/DB wake.
+		l.captureRestoring = restoreNeeded
+		l.closing = !restoreNeeded
+		l.retiring = !restoreNeeded
 		completion = &sessionClose{done: make(chan struct{})}
 		l.closeResult = completion
 		l.session = session
+	}
+	n.mu.Unlock()
+	if restoreNeeded {
+		if err := n.CloseIOSPreparations(ctx, workspace, id); err != nil {
+			return n.abortIOSPreparationClose(l, completion, err)
+		}
+	}
+	n.mu.Lock()
+	if l != nil {
+		var latest Session
+		_, checkErr := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &latest)
+		if n.listeners[id] != l || l.closeResult != completion || !sameSession(l.session, session) || checkErr != nil || !sameSession(latest, session) {
+			n.mu.Unlock()
+			return n.abortIOSPreparationClose(l, completion, errors.Join(errors.New("NETWORK_SESSION_CHANGED_DURING_IOS_RESTORE"), checkErr))
+		}
+		l.captureRestoring = false
+		l.closing = true
+		l.retiring = true
 	}
 	n.mu.Unlock()
 	var closeErr error
@@ -168,6 +209,10 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	for _, e := range endpoints {
 		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, device, owner, e.AttemptID))
 	}
+	var captureUnconfirmed *attemptCaptureClosureUnconfirmed
+	if errors.As(closeErr, &captureUnconfirmed) {
+		return contracts.Binding{}, closeErr
+	}
 	b, err := n.closeBindings(ctx, listener, owner)
 	return b, errors.Join(closeErr, err)
 }
@@ -225,7 +270,7 @@ func (n *Netplane) closeSelectedBindings(ctx context.Context, l *listener, owner
 		b.Transport.CloseIdleConnections()
 	}
 	for _, c := range connections {
-		c.Close()
+		c.closeOwnedResource()
 	}
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
@@ -254,11 +299,18 @@ wait:
 	// Closing facts survive cancellation of the original caller.
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	closureErr = errors.Join(closureErr, bindingCleanupResult(bindings))
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	docs := []store.Doc{}
 	var result contracts.Binding
 	for _, b := range bindings {
+		recordings, err := n.cancelRecordingDocs(persist, l.workspaceID, b)
+		if err != nil {
+			closureErr = errors.Join(closureErr, err)
+		} else {
+			docs = append(docs, recordings...)
+		}
 		if b.dynamic != nil {
 			var head attemptRuleHead
 			revision, err := n.DB.GetInWorkspace(persist, "network_attempt_rule_head", b.Info.BindingID, l.workspaceID, &head)
@@ -302,5 +354,6 @@ wait:
 			delete(l.conns, c)
 		}
 	}
+	result.Environment = cloneNetworkEnvironment(result.Environment)
 	return result, errors.Join(closureErr, writeErr)
 }

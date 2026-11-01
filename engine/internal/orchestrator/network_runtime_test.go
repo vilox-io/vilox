@@ -29,18 +29,22 @@ func TestAttemptDynamicNetworkUsesRealProxyFactsAndNetworkVerdict(t *testing.T) 
 		t.Fatal(err)
 	}
 	attemptID := "dynamic-network-attempt"
-	binding, err := o.Net.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, attemptID,
-		contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: definition.DefinitionHash, ClientGeneration: hold.HoldID}, "capture", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	a := contracts.Attempt{AttemptID: attemptID, RunID: run.RunID, DefinitionHash: definition.DefinitionHash, DeviceID: hold.DeviceID,
-		HoldID: hold.HoldID, EpochAtStart: hold.Epoch, BindingID: binding.BindingID, Lifecycle: "running",
+		HoldID: hold.HoldID, EpochAtStart: hold.Epoch, Lifecycle: "running",
 		Checks: []contracts.CheckResult{
 			{ObligationID: "request", Source: "network", SourceStrength: "route-only", Method: "deterministic", Required: true, Status: "not_run"},
 			{ObligationID: "absent", Source: "network", SourceStrength: "route-only", Method: "deterministic", Required: true, Status: "not_run"},
 			{ObligationID: "strong", Source: "network", SourceStrength: "target-app", Method: "deterministic", Required: true, Status: "not_run"},
 		}}
+	if err := o.registerAttempt(ctx, run, a); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := o.Net.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, attemptID,
+		contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: definition.DefinitionHash, ClientGeneration: hold.HoldID}, "capture", nil, contracts.NetworkEnvironment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.BindingID = binding.BindingID
 	if err = o.Store.Put(ctx, "attempt", a.AttemptID, "w", a); err != nil {
 		t.Fatal(err)
 	}

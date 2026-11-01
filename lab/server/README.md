@@ -1,0 +1,94 @@
+# Lab backend with explicit fixture TLS
+
+The ordinary `--addr` listener supports HTTP/1.1, HTTP/2 prior knowledge and
+HTTP/1.1 `Upgrade: h2c`. Harmony's system `HttpProtocol.HTTP2` selects libcurl
+`CURL_HTTP_VERSION_2_0`, which negotiates cleartext HTTP/2 through Upgrade.
+A prior-knowledge-only listener lets that client remain on HTTP/1.1; it cannot
+satisfy either the actual-protocol assertion or the gRPC endpoint.
+`--tls-cert` and `--tls-key` retain their existing single-listener behavior.
+Neither path installs certificates or changes a host/device trust store.
+
+The Upgrade handler uses official `golang.org/x/net/http2/h2c` at the same pinned
+version as Engine. Its deprecation recommends standard `net/http` unencrypted
+HTTP/2, which this server continues to use for prior knowledge. Go 1.26 does not
+provide the equivalent Upgrade entry point, so this local Lab fixture still
+needs that handler. This dependency is confined to the test backend; it adds no
+protocol fallback to Engine or the device client. `h2c_upgrade_test.go` exercises
+normal curl `--http2`, prior knowledge and HTTP/1.1 on one actual listener, and
+checks application request counts, the received protocol and final gRPC status.
+The upstream [Harmony version mapping](https://github.com/openharmony/communication_netstack/blob/master/frameworks/js/napi/http/options/src/http_request_options.cpp)
+and [libcurl protocol option](https://curl.se/libcurl/c/CURLOPT_HTTP_VERSION.html)
+explain the client negotiation; the [h2c package](https://pkg.go.dev/golang.org/x/net/http2/h2c)
+documents its deprecation and the standard-library prior-knowledge replacement.
+
+The optional fixture mode starts two listeners in **one new process**, sharing
+the exact same Lab instance, request journal and state. The first is the HTTP
+control/backend origin; the second is the TLS App origin and negotiates HTTP/2.
+It creates an ECDSA P-256 CA and server certificate valid for 12 hours, with SANs
+limited to explicitly supplied IPs. It never changes an already running backend.
+
+Example recipe, to be run only by the owner coordinating the backend:
+
+```sh
+go -C lab/server build -o /absolute/new-output/lab-server .
+/absolute/new-output/lab-server \
+  --addr 0.0.0.0:0 --fixture-tls-addr 0.0.0.0:0 \
+  --fixture-tls-directory /absolute/new-output/fresh-tls-material \
+  --fixture-tls-ip 127.0.0.1 --fixture-tls-ip CURRENT_LAN_IP
+```
+
+The material directory must not exist; its parent must exist. Existing material
+is never overwritten. Directory mode is `0700`, files `0600`. The CA private key
+is used in memory to issue the one leaf and is not written. The server private
+key stays in `server-key.pem`. `ca.der`/`ca.pem` and `server.pem` are public
+certificate material. No system keychain commands are used.
+
+The startup JSON and `receipt.json` record the actual bound ports, explicitly
+advertised HTTP/TLS IP origins, process PID, random Lab instance, expiry and CA/
+leaf SHA256. Both listeners expose the same public `tlsFixture` declaration at
+`GET /qa/preparation`. That declaration contains no private key.
+
+Authorize the selected actual HTTP and HTTPS origins in a dedicated workspace.
+Use the HTTP origin for Engine backend assertions and formal `device.route`
+preparation. For example:
+
+```sh
+python3 lab/prepare.py \
+  --engine-socket ACTUAL_OPERATOR_SOCKET --workspace EXACT_WORKSPACE_ID \
+  --host-origin ACTUAL_HTTP_LOOPBACK_ORIGIN --device EXACT_IOS_DEVICE_ID \
+  --tls-fixture-receipt /absolute/new-output/fresh-tls-material/receipt.json \
+  --output /absolute/new-output/new-preparation-receipt.json \
+  --entry-point flows.vilox.ts
+```
+
+Physical iOS also requires an explicit `--lan-origin DEVICE_ID=ACTUAL_HTTP_LAN_ORIGIN`.
+Use a workspace rooted at `lab/tests` for these entries. The receipt must advertise
+the corresponding LAN TLS origin and its certificate SAN must include that IP.
+
+Preparation compares the local fixture receipt with the live HTTP instance,
+verifies complete CA bytes/hash, then probes the exact advertised HTTPS origin
+with **only that CA**, normal hostname/chain verification and the expected leaf
+hash. Unauthorized origins fail before route effects. It freezes an independent
+`tlsFixture` with the exact selected device/route binding. The HTTP route remains
+HTTP; its receipt does not claim to establish TLS or target-App connectivity.
+
+The shared Lab launch helper validates instance, explicit device, route/proof,
+authorized origins, DER CA bytes/hash and certificate validity. It sends only the
+selected `labFixtureTLS` origin/CA to the iOS Lab App. Native REST/SSE/WebSocket
+and gRPC use that TLS origin; the existing WebView HTTP setup remains separate.
+This App-specific fixture trust is not arbitrary-App proxy/CA preparation.
+
+Local checks, with no device/shared backend interaction:
+
+```sh
+go -C lab/server test ./...
+python3 lab/app/ios/tests/check-grpc.py
+node lab/check.mjs
+```
+
+The protocol checker owns fresh ephemeral loopback processes and their files,
+builds the actual Go backend, and runs production Swift NIO/URLSession clients.
+It checks TLS HTTP/2 unary and large body flow control, final and nonzero trailers,
+trailers-only, truncation, wrong/missing CA and wrong hostname, URLSession HTTP/2,
+SSE and WSS, plus frozen preparation/launch identity rejection. These are macOS
+protocol checks, not iOS device acceptance or a generic gRPC streaming SDK claim.

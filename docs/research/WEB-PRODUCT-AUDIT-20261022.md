@@ -1,10 +1,10 @@
 # 网页产品与本机底座续审（历史方案）
 
-> 本文保留当时网页方向与评审分歧。当前产品同时保留 Mac App、Web、CLI 和 MCP，Engine 按需启动、保持运行直到显式停止。本文结论仅对应旧快照，现行合同见[最终架构](../FINAL-VILOX-ARCHITECTURE.md)，历史修订见[后续记录](updates/2026-10-22-mac-runtime-lifecycle.md)；旧 Opus 结果未批准当前完整产品。
+> 本文保留当时网页方向与评审分歧。当前产品同时保留 Mac App、Web、CLI 和 MCP，Engine 按需启动、保持运行直到显式停止。本文结论仅对应旧快照，现行合同见[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)，历史修订见[后续记录](updates/2026-10-22-mac-runtime-lifecycle.md)；旧 Opus 结果未批准当前完整产品。
 
 2026-10-22，`main@865edb7868df7c0dbb2a5597dada148e4cc8b23b`。用户明确只提供网页、不发行 Mac App，并要求与 Pi Opus 5.5 xhigh 继续审计再决定实施。本轮仅调研/设计/文档，不改产品源码、不构建、不启动/停止服务或设备、不改凭据、不提交 Git。
 
-权威方案仍是[最终架构](../FINAL-VILOX-ARCHITECTURE.md)，流程与入口见[实施合同](../PRODUCT-AND-IMPLEMENTATION.md)及[CLI 参考](../CLI-REFERENCE.md)。旧 v3 审查只覆盖原快照，不能替这次网页产品方案背书。本次模型、真实读取范围、上游内容指纹见[来源登记](WEB-PRODUCT-AUDIT-20261022.sources.json)。
+权威方案仍是[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)，流程与入口见[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)及[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)。旧 v3 审查只覆盖原快照，不能替这次网页产品方案背书。本次模型、真实读取范围、上游内容指纹见[来源登记](WEB-PRODUCT-AUDIT-20261022.sources.json)。
 
 ## 1. Mac App 与网页的实际取舍
 

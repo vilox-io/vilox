@@ -146,6 +146,14 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 		return err
 	}
 	docs := []store.Doc{}
+	externalUnresolved := false
+	if d.ActiveInputID != "" {
+		var active contracts.NativeInput
+		if _, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &active); err != nil {
+			return err
+		}
+		externalUnresolved = sdkUnresolved(active)
+	}
 	for _, raw := range rows {
 		var input contracts.NativeInput
 		if err := contracts.DecodeJSON(raw, &input); err != nil {
@@ -155,14 +163,28 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 			input.Settlement, input.ErrorCode, input.FinishedAt = "interrupted", "NATIVE_SESSION_STOPPED", store.Now()
 			docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Value: input})
 		}
+		if sdkUnresolved(input) {
+			externalUnresolved = true
+		}
 	}
-	d.ActiveInputID = ""
+	if !externalUnresolved {
+		d.ActiveInputID = ""
+	}
 	resource := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID, Status: "closed", ProofRef: "native-session-stopped:" + d.SessionID}
 	docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
-	return a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID})
+	if err := a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID}); err != nil {
+		return err
+	}
+	if externalUnresolved {
+		return errors.New("APP_SDK_UNCONFIRMED")
+	}
+	return nil
 }
 
 func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
+	if input.CertaintyMode == "app_sdk" {
+		return !sdkUnresolved(input)
+	}
 	if input.Settlement == "interrupted" && a.actReleaseResolved(ctx, input) {
 		return true
 	}
@@ -233,6 +255,9 @@ func (a *Authority) publishSession(ctx context.Context, workspace string, expect
 	}
 	if !sameRecoveryGeneration(expected, d) || !d.Fenced || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
 		return d, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
+	}
+	if unresolved, err := a.sdkSessionUnresolved(ctx, workspace, d); err != nil || unresolved {
+		return d, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
 	}
 	d.SessionID, d.NativeSequence, d.ActiveInputID, d.Fenced = hello.Session.SessionID, 0, "", false
 	d.Capabilities = providers.RuntimeCapabilities(d.Platform, hello.Capabilities)

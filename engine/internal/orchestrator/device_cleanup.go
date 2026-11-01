@@ -81,7 +81,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			if err != nil {
 				networkErr = err
 			} else if current.Fenced && current.HoldID == hold.HoldID {
-				_, networkErr = o.Authority.ResetExecution(ctx, r.WorkspaceID, current)
+				_, networkErr = o.resetOwnedRunDevice(ctx, r, released)
 			}
 		}
 		if networkErr == nil {
@@ -96,7 +96,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			if readErr != nil || current.HoldID != hold.HoldID {
 				clear = false
 			} else if current.Fenced {
-				if _, err = o.Authority.ResetExecution(ctx, r.WorkspaceID, current); err != nil {
+				if _, err = o.resetOwnedRunDevice(ctx, r, released); err != nil {
 					clear = false
 				}
 			}

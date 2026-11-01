@@ -49,7 +49,10 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	}
 	params := map[string]any{"action": action, "timeoutMs": timeout}
 	if request.Container != nil {
-		params["target"] = map[string]any{"selector": map[string]any{"kind": "and", "locators": []any{request.Container, map[string]any{"scrollable": true}}}}
+		// An explicit container identifies the gesture region, including custom
+		// views without AX scroll actions. Only inferred regions need that fact;
+		// the device still resolves this exact scope and proves until visible.
+		params["target"] = map[string]any{"selector": request.Container}
 	}
 	app := request.App
 	if app == "" {

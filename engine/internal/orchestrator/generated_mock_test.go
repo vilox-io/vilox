@@ -164,11 +164,11 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 			t.Fatal("proposal performed execution", kind, e, len(rows))
 		}
 	}
-	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
+	version, err := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil)
+	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

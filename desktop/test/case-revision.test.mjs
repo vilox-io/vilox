@@ -115,6 +115,20 @@ test("a late save from a previous editor visit cannot select a base in a new wor
 function entriesInput(ui){return elements(ui.tree(),"textarea").find(item=>item.props.name==="entries");}
 function collect(ui){elements(ui.tree(),"form").find(form=>elements(form,"textarea").some(item=>item.props.name==="entries")).props.onSubmit({preventDefault(){}});}
 const collection={definitionHash:"collected-current",manifest:[{testId:"screen",title:"Collected screen"}]};
+const projectInput=ui=>elements(ui.tree(),"input").find(item=>item.props["aria-label"]==="Vilox 项目名");
+test("explicit workspace project selects collection, never overwrites its later frozen identity",async()=>{
+ const ui=harness(async()=>collection);
+ try{
+  await ui.settle();projectInput(ui).props.onChange({target:{value:"android-debug"}});await ui.settle();
+  ui.button("项目文件").props.onClick();await ui.settle();entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();collect(ui);await ui.settle();
+  assert.equal(ui.requests[0][2].project,"android-debug");
+  projectInput(ui).props.onChange({target:{value:"ios-release"}});await ui.settle();
+  ui.button("冻结此项目收集").props.onClick();await ui.settle();
+  assert.deepEqual(ui.requests[1],["case.freeze","w",{collectionId:collection.definitionHash}]);
+  assert.equal(ui.verification().props.project,"ios-release");
+  ui.props.workspace="other";ui.render();await ui.settle();assert.equal(projectInput(ui).props.value,"");assert.equal(ui.verification().props.project,"");
+ }finally{ui.close();}
+});
 test("project files collect independently without replacing a saved TypeScript draft source",async()=>{
  const ui=harness(async()=>collection);
  try{await ui.settle();ui.button("Search").props.onClick();await ui.settle();const original=ui.draft.source;

@@ -1,5 +1,5 @@
 import { expect, test, type TestContext } from '@vilox/test';
-import { backendState, id, launchArguments, open } from './lab';
+import { backendState, deviceBackendURL, id, launchArguments, open } from './lab';
 
 // Network, hybrid, lifecycle and business-flow traps. Backend assertions use
 // /qa/state filtered by the per-attempt run id.
@@ -111,7 +111,7 @@ test('混合页：网页表单、跨域 iframe、网页跳回原生', {
   await page.locator('#lab-web-submit').click();
   await expect(page.locator('#lab-web-result'), 'hello').toHaveText('Hello, 小明🙂');
   // Cross-origin iframe served by lab/server; the URL binds the frame identity.
-  const frame = await page.frame('#lab-web-frame', '/web/frame');
+  const frame = await page.frame('#lab-web-frame', deviceBackendURL(context, '/web/frame'));
   await frame.locator('#lab-frame-button').click();
   await expect(frame.locator('#lab-frame-result'), 'frame').toHaveText('Frame clicks: 1');
   await page.locator('#lab-web-to-native').click();

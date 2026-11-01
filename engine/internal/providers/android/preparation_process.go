@@ -46,15 +46,18 @@ func (p *Provider) verifyProcessCarrier(ctx context.Context, r contracts.Prepara
 	if err != nil {
 		return nil, err
 	}
-	if err := p.verifyOwnedInstallation(ctx, r, transport); err != nil {
-		return nil, err
-	}
 	return transport, nil
 }
 
 func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
 	transport, err := p.verifyProcessCarrier(ctx, r, carrier)
 	if err != nil {
+		return "", err
+	}
+	if proof, err := p.retiredNativeProducer(ctx, r, transport); proof != "" || err != nil {
+		return proof, err
+	}
+	if err := p.verifyOwnedInstallation(ctx, r, transport); err != nil {
 		return "", err
 	}
 	// The preparation ID, not a retired ADB handle or a bootstrap hash,

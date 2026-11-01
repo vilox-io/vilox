@@ -17,6 +17,7 @@ export {abilityLaunchCommand,abilityCommandCompletion} from './AbilityLaunch';
 export {awaitAbilityForeground,awaitAbilityBackground} from './AbilityFocus';
 export {nativeEditable} from './NativeSemantics'; export {visualGuardBounds} from './VisualGuard';
 export {resolveNativeSelector,NativeSelectorUnavailable} from './NativeSelector';
+export {ComponentChanges} from './ComponentChanges';
 export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCode} from './NativeReadError';`,resolveDir:path.resolve(here,'../entry/src/main/ets/native'),loader:'ts'},
  bundle:true,platform:'node',format:'esm',write:false,loader:{'.ets':'ts'},resolveExtensions:['.ets'],
  plugins:[{name:'official-sdk-boundary',setup(builder){
@@ -27,7 +28,8 @@ export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCo
    args.path==='@ohos.util'?'export default globalThis.harmonyUtil;':
    args.path==='@ohos.net.socket'?'export default {constructTCPSocketServerInstance:()=>globalThis.harmonyFixture.socketServer};':
    args.path==='@kit.TestKit'?'export const abilityDelegatorRegistry={getAbilityDelegator:()=>globalThis.harmonyFixture.delegator};':
-   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_HOME:1,KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070,KEYCODE_TAB:2049}};':
+   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_HOME:1,KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_V:2038,KEYCODE_MOVE_END:2082,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070,KEYCODE_TAB:2049}};':
+   args.path==='@ohos.pasteboard'?'export default {MIMETYPE_TEXT_PLAIN:"text/plain",ShareOption:{LOCALDEVICE:1},createData:(mimeType,text)=>({mimeType,text,property:{shareOption:2},getProperty(){return{...this.property};},setProperty(value){this.property=value;}}),getSystemPasteboard:()=>({setData:data=>globalThis.harmonyFixture.writeClipboard(data.text,data.property.shareOption,data.mimeType)})};':
    args.path==='@ohos.systemDateTime'?'export default {TimeType:{STARTUP:0},getUptime:()=>globalThis.harmonyFixture.now()};':
    'export default {};'}));
  }}]});
@@ -46,10 +48,11 @@ export function nativeLayout(state){return{attributes:{},children:[{attributes:{
  scrollable:'false',checkable:'false',checked:'false'},children:[]}]};}
 export function harness(){
  const calls=[],mutations=[];
- const state={text:'',focused:false,selected:false,app,width:400,height:800,rotation:0,id:'vilox-input',hash:'7:42',bounds:'[20,100][380,160]',enabled:true,visible:true,masked:false};
+ const state={text:'',clipboard:'',caret:0,focused:false,selected:false,app,width:400,height:800,rotation:0,id:'vilox-input',hash:'7:42',bounds:'[20,100][380,160]',enabled:true,visible:true,masked:false};
  const fixture=globalThis.harmonyFixture={socketServer:{},now:()=>Date.now(),hook:async()=>{},after:async()=>{},
   delegator:{async executeShellCommand(shell,timeout){return call('shell',[shell,timeout],()=>{state.app=shell.startsWith('aa force-stop')?'com.ohos.sceneboard':app;return{exitCode:0,stdResult:shell.startsWith('aa force-stop')?'force stop process successfully.\n':'start ability successfully.\n'};},true);}}};
  fixture.layout=()=>nativeLayout(state);
+ fixture.writeClipboard=(text,shareOption,mimeType)=>call('clipboard.setData',[text,shareOption,mimeType],()=>{state.clipboard=text;},true);
  async function call(name,args,action,mutation=false,current){
   if(current)current();calls.push({name,args});await fixture.hook(name,args);
   const result=await action();if(mutation)mutations.push(name);
@@ -60,9 +63,11 @@ export function harness(){
   const facts={getId:()=>42,getKey:()=>state.id,getType:()=> 'TextInput',getText:()=>state.masked&&state.text!==''?'••••':state.text,
    isEnabled:()=>state.enabled,isClickable:()=>true,isScrollable:()=>false,isSelected:()=>false,isFocused:()=>state.focused};
   for(const [name,action]of Object.entries(facts))component[name]=()=>call('component.'+name,[],action,false,current);
-  component.click=()=>call('component.click',[],()=>{state.focused=true;},true,current);
+  component.click=()=>call('component.click',[],()=>{state.focused=true;state.caret=Math.floor(state.text.length/2);},true,current);
   return{accessibilityScope:()=> 'all_windows',forObservation:check=>driverView(check),
    cleanup:drain=>call('cleanup',[drain],()=>{}),
+   changeGeneration:()=>call('changeGeneration',[],()=>fixture.events?.token(),false,current),
+   waitForChange:(token,maximumMs)=>call('waitForChange',[token,maximumMs],()=>fixture.events.wait(token,maximumMs),false,current),
    layout:()=>call('layout',[],()=>JSON.stringify(fixture.layout()),false,current),
    screenshot:()=>call('screenshot',[],()=>new ArrayBuffer(24),false,current),
    findWindow:filter=>call('findWindow',[filter],()=>filter.bundleName&&filter.bundleName!==state.app?null:{
@@ -74,9 +79,12 @@ export function harness(){
    click:(...args)=>call('click',args,()=>{},true,current),
    longClick:(...args)=>call('longClick',args,()=>{},true,current),
    doubleClick:(...args)=>call('doubleClick',args,()=>{},true,current),
-   inputText:(point,text,mode)=>call('inputText',[point,text,mode],()=>{state.text+=text;},true,current),
-   triggerCombineKeys:(...args)=>call('triggerCombineKeys',args,()=>{state.selected=true;},true,current),
-   triggerKey:code=>call('triggerKey',[code],()=>{if(code===1)state.app='com.ohos.sceneboard';if(code===2055&&state.selected){state.text='';state.selected=false;}},true,current),
+   triggerCombineKeys:(...args)=>call('triggerCombineKeys',args,()=>{
+    if(args[1]===2017)state.selected=true;
+    if(args[1]===2082){state.caret=state.text.length;state.selected=false;}
+    if(args[1]===2038){const caret=state.selected?0:state.caret;state.text=state.selected?state.clipboard:state.text.slice(0,caret)+state.clipboard+state.text.slice(caret);state.caret=caret+state.clipboard.length;state.selected=false;}
+   },true,current),
+   triggerKey:code=>call('triggerKey',[code],()=>{if(code===1)state.app='com.ohos.sceneboard';if(code===2055&&state.selected){state.text='';state.caret=0;state.selected=false;}},true,current),
    pressBack:()=>call('pressBack',[],()=>{},true,current),
    swipe:(...args)=>call('swipe',args,()=>{},true,current),drag:(...args)=>call('drag',args,()=>{},true,current),
    waitForIdle:(...args)=>call('waitForIdle',args,()=>true,false,current),

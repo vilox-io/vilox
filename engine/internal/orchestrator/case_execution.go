@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/workersup"
-	"time"
 )
 
 func interruptedAttempt(attempt contracts.Attempt) bool {
@@ -59,26 +58,29 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 		}
 		if interruptedAttempt(attempt) {
 			policy := test.Options.Recovery
-			if recoveries >= policy.Max || policy.Baseline == "" || policy.Baseline == "reset" && test.Options.Reset[device.Platform] == "" {
-				return false
+			retry := recoveries < policy.Max && policy.Baseline != "" && (policy.Baseline != "reset" || test.Options.Reset[device.Platform] != "")
+			// Recovery authorizes another attempt of this case. Advancing to an
+			// independent case instead uses the frozen lifecycle settlement budget;
+			// neither path resumes or replays the interrupted command.
+			budget, err := frozenAttemptNetworkLifecycleBudget(definition)
+			if retry {
+				budget, err = authorBudget(policy.TimeoutMs, "INVALID_CASE_RECOVERY_POLICY")
 			}
-			budget := time.Duration(policy.TimeoutMs) * time.Millisecond
-			if budget <= 0 || budget > 5*time.Minute {
+			if err != nil {
 				return false
 			}
 			recoverCtx, cancel := context.WithTimeout(ctx, budget)
 			leave, err := o.enterDeviceFinalization(recoverCtx, run.WorkspaceID, run.RunID, device.DeviceID)
 			if err == nil {
-				expected, readErr := o.Authority.Device(recoverCtx, device.DeviceID)
-				err = readErr
-				if err == nil {
-					_, err = o.Authority.ResetExecution(recoverCtx, run.WorkspaceID, expected)
-				}
+				_, err = o.resetOwnedRunDevice(recoverCtx, run, hold)
 				leave()
 			}
 			cancel()
 			if err != nil {
 				return false
+			}
+			if !retry {
+				return true
 			}
 			recoveries++
 			previous, reason = attempt.AttemptID, "connection"

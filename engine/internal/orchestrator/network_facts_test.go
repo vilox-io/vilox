@@ -19,11 +19,12 @@ func TestAttemptNetworkFactsKeepAuthorityAndEvidenceProvenance(t *testing.T) {
 	if err := o.Store.Put(ctx, "definition", run.DefinitionHash, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	binding, err := o.Net.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, "facts-attempt", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: run.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil)
+	a := registerManagedNetworkAttempt(t, o, run, hold, "facts-attempt")
+	binding, err := o.Net.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, "facts-attempt", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: run.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := contracts.Attempt{AttemptID: "facts-attempt", RunID: run.RunID, DefinitionHash: run.DefinitionHash, DeviceID: hold.DeviceID, HoldID: hold.HoldID, EpochAtStart: hold.Epoch, BindingID: binding.BindingID, Lifecycle: "running"}
+	a.BindingID = binding.BindingID
 	if err = o.Store.Put(ctx, "attempt", a.AttemptID, "w", a); err != nil {
 		t.Fatal(err)
 	}

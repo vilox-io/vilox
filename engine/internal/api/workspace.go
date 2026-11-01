@@ -10,6 +10,7 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -17,6 +18,8 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "workspace.files", "workspace.fileRead":
+		return s.workspaceFiles(ctx, r)
 	case "workspace.list":
 		return s.allowedWorkspaces(ctx, p)
 	case "workspace.create":
@@ -33,6 +36,13 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			return nil, e
 		}
 		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+		if raw, exists := x["networkEnvironment"]; exists {
+			value, err := decodeParams[contracts.NetworkEnvironment](raw)
+			if err != nil {
+				return nil, err
+			}
+			w.NetworkEnvironment = &value
+		}
 		for key, value := range object(x, "evidence") {
 			w.Evidence[key] = value
 		}
@@ -70,6 +80,13 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		}
 		if x["backendOrigins"] != nil {
 			w.BackendOrigins = stringsParam(x, "backendOrigins")
+		}
+		if raw, exists := x["networkEnvironment"]; exists {
+			value, err := decodeParams[contracts.NetworkEnvironment](raw)
+			if err != nil {
+				return nil, err
+			}
+			w.NetworkEnvironment = &value
 		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
@@ -110,6 +127,11 @@ func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace,
 }
 
 func validateWorkspace(w contracts.Workspace) error {
+	if w.NetworkEnvironment != nil {
+		if err := netplane.ValidateNetworkEnvironment(*w.NetworkEnvironment); err != nil {
+			return err
+		}
+	}
 	if w.WorkspaceID == "" {
 		return errors.New("WORKSPACE_REQUIRED")
 	}

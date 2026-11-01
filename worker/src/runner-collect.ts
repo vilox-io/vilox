@@ -1,3 +1,4 @@
+import {readAILock} from "./ai-lock.js";
 import {analyzeJavaScript,type StaticAuthorAnalysis} from "./author-analysis.js";
 import {AuthorRuntimeError,WorkerInfrastructureError,workerIO,CollectionValidationError} from "./author-error.js";
 import { build, transform, type Loader } from "esbuild";
@@ -12,6 +13,7 @@ import { snapshotHash } from "./snapshot.js";
 import { frozenAssetReferences, type SourceModule, type SyntaxNode } from "./asset-closure.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
+import {selectProject,applyProjectDefaults} from "./project.js";
 async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
 async function rootPath(root: string, path: string) {
   const full = await realpath(resolve(root, path));
@@ -73,6 +75,7 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
   };
   installRuntime(r);
   const sourceModules = new Map<string, SourceModule>();
+  const authoredBytes = new Map<string,Buffer>();
   const analyses = new Map<string,StaticAuthorAnalysis>();
   const sdkDirectory = dirname(fileURLToPath(new URL("index.js", import.meta.url)));
   let imports = entries.map((p) => `import ${JSON.stringify(p)};`).join("\n");
@@ -80,6 +83,7 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
   if (input.source !== undefined) {
     if (entries.length > 0) throw new Error("COLLECTION_SOURCE_AMBIGUOUS");
     imports = `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(inlineFile)};\n${input.source}`;
+    authoredBytes.set(resolve(root,inlineFile),Buffer.from(input.source));
   }
   const configPath = resolve(root, "vilox.config.ts");
   try {
@@ -113,7 +117,7 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
         name: "vilox-register-source",
         setup(b) {
           const recordModule = async (path:string,text:string,loader:Loader) => {
-          const javascript = await transform(text, { loader, format: "esm", target: "esnext", sourcefile: path });
+          const javascript = await transform(text, { loader, target: "esnext", sourcefile: path });
           analyses.set(path,analyzeJavaScript(javascript.code,text));
           const tree = parse(javascript.code, { ecmaVersion: "latest", sourceType: "module" }) as unknown as SyntaxNode;
           const imports = new Map<string, string>();
@@ -134,7 +138,9 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
           b.onResolve({ filter: /^@vilox\/test$/ }, () => ({ path: authorRuntimeSpecifier, external: true }));
           b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
             if (args.path.startsWith(sdkDirectory + sep)) return;
-            const text = await readFile(args.path, "utf8");
+            const bytes = await readFile(args.path);
+            authoredBytes.set(args.path,bytes);
+            const text = bytes.toString("utf8");
             const loader: Loader = /\.tsx$/.test(args.path) ? "tsx" : /\.jsx$/.test(args.path) ? "jsx" : /\.[cm]?ts$/.test(args.path) ? "ts" : "js";
             await recordModule(args.path,text,loader);
             return {
@@ -143,6 +149,11 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
                 text,
               loader,
             };
+          });
+          b.onLoad({filter:/\.json$/},async args=>{
+            const bytes=await readFile(args.path);
+            authoredBytes.set(args.path,bytes);
+            return {contents:bytes,loader:"json"};
           });
         },
       },
@@ -159,16 +170,26 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
   await import(pathToFileURL(modulePath).href);
   const sourceGraph: Record<string, string> = input.source === undefined ? {} : {[inlineFile]: hash(input.source)};
+  const sourceFiles: Record<string, string> = input.source === undefined ? {} : {[inlineFile]: Buffer.from(input.source).toString("base64")};
   for (const p of Object.keys(result.metafile.inputs)) {
     const full = resolve(root, p);
     if (p === "vilox-collection-entry.ts") continue;
-    sourceGraph[p] = hash(await readFile(full));
+    // These are the bytes supplied to esbuild, before author registration ran.
+    // Rereading here could bind a changed workspace file to an older bundle.
+    const sourceBytes = authoredBytes.get(full);
+    if (!sourceBytes) throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_UNAVAILABLE");
+    sourceGraph[p] = hash(sourceBytes);
+    sourceFiles[p] = sourceBytes.toString("base64");
   }
   const suppliedConfig = input.config === undefined ? {} : input.config;
   const projectConfig = r.projectConfig === undefined ? {} : r.projectConfig;
+  if (projectConfig && typeof projectConfig === "object" && (Object.hasOwn(projectConfig,"selectedProject") || Object.hasOwn(projectConfig,"projectSelection")) ||
+      suppliedConfig && typeof suppliedConfig === "object" && Object.hasOwn(suppliedConfig,"selectedProject"))
+    throw new CollectionValidationError("RESERVED_DEFINITION_CONFIG_KEY");
   const declaredProjectScopes = mockScopesFrom(projectConfig, "mockScopes");
   const suppliedMockScopes = mockScopesFrom(suppliedConfig, "mockScopes");
   const frozenConfig = { ...projectConfig, ...suppliedConfig };
+  selectProject(frozenConfig);
   if (declaredProjectScopes || suppliedMockScopes) {
     frozenConfig.mockScopes = { ...(declaredProjectScopes ?? {}), ...(suppliedMockScopes ?? {}) };
   }
@@ -187,6 +208,12 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
   for (const path of (declaredAssets as string[] | undefined) ?? []) {
     asset(path);
   }
+  const ai = frozenConfig.ai;
+  if (ai !== undefined) {
+    if (!ai || typeof ai !== "object" || Array.isArray(ai) || Object.keys(ai).some(key => key !== "lock") || !("lock" in ai) || typeof ai.lock !== "string" || !ai.lock)
+      throw new CollectionValidationError("AI_LOCK_CONFIG_INVALID");
+    await readAILock(asset(ai.lock));
+  }
   const network = frozenConfig.network as { mockset?: string } | undefined;
   if (network?.mockset) {
     const mockset = JSON.parse(
@@ -201,6 +228,7 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
       frozenConfig.mockScopes = { ...(frozenConfig.mockScopes as Record<string, unknown> | undefined ?? {}), ...projectScopes, ...(suppliedMockScopes ?? {}) };
     }
   }
+  applyProjectDefaults(frozenConfig,r.tests);
   finalizeRegistrations(frozenConfig);
   const data: Omit<Snapshot, "hash"> = {
     version: VERSION,
@@ -211,6 +239,7 @@ async function collectAuthored(input: { root: string; entryPoints: string[]; con
     assets: r.assets,
     config: frozenConfig,
     sourceGraph,
+    sourceFiles,
     authorAnalysis: {
       sourceGraphHash:snapshotHash({sourceGraph}),
       dependencyProof:[...analyses.values()].every(value=>value.dependencyProof==="sdk-only")?"sdk-only":"unproven",

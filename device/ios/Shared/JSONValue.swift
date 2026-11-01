@@ -19,28 +19,98 @@ final class SchemaValidator {
     func validate(_ name: String, _ value: Any) throws {
         let schema = name.hasPrefix("input:") ? operations[String(name.dropFirst(6))] : defs[name]
         guard let schema = schema as? [String: Any] else { throw ViloxError.invalid("schema type") }
-        try node(schema,value,0)
+        try node(schema,value)
     }
-    private func node(_ schema: [String: Any], _ value: Any, _ depth: Int) throws {
-        guard depth <= 64 else { throw ViloxError.invalid("protocol nesting") }
-        if let ref = schema["$ref"] as? String {
-            guard let target = defs[String(ref.split(separator: "/").last!)] as? [String: Any] else { throw ViloxError.invalid("schema reference") }
-            try node(target,value,depth+1);return
+    private enum Outcome { case valid, invalid(String) }
+    private enum Choice { case one, any }
+    private enum Work {
+        case node([String: Any], Any)
+        case all([Work])
+        case allNext([Work], Int)
+        case alternatives([[String: Any]], Any, Choice)
+        case alternativeNext([[String: Any]], Any, Choice, Int, Int)
+        case excluded([String: Any], Any)
+        case excludedResult
+        case conditional([String: Any], [String: Any]?, [String: Any]?, Any)
+        case conditionalResult([String: Any]?, [String: Any]?, Any)
+    }
+    private func node(_ schema: [String: Any], _ value: Any) throws {
+        // Schema references and combinators do not represent payload depth.
+        // Continuations keep recursive trees and branch matching on this work
+        // stack without imposing another limit on the already captured JSON.
+        var pending: [Work] = [.node(schema, value)]
+        var outcome: Outcome = .valid
+        while let work = pending.popLast() {
+            switch work {
+            case .node(let schema, let value):
+                if let ref = schema["$ref"] as? String {
+                    guard let name = ref.split(separator: "/").last,
+                          let target = defs[String(name)] as? [String: Any] else { throw ViloxError.invalid("schema reference") }
+                    pending.append(.node(target, value))
+                } else {
+                    do { pending.append(.all(try constraints(schema, value))) }
+                    catch ViloxError.invalid(let reason) { outcome = .invalid(reason) }
+                }
+            case .all(let parts):
+                if let first = parts.first {
+                    pending.append(.allNext(parts, 1))
+                    pending.append(first)
+                } else { outcome = .valid }
+            case .allNext(let parts, let next):
+                if case .invalid = outcome { continue }
+                if next < parts.count {
+                    pending.append(.allNext(parts, next + 1))
+                    pending.append(parts[next])
+                }
+            case .alternatives(let variants, let value, let choice):
+                if let first = variants.first {
+                    pending.append(.alternativeNext(variants, value, choice, 1, 0))
+                    pending.append(.node(first, value))
+                } else { outcome = .invalid(choice == .one ? "protocol variant" : "protocol union") }
+            case .alternativeNext(let variants, let value, let choice, let next, let previousMatches):
+                var matches = previousMatches
+                if case .valid = outcome { matches += 1 }
+                if choice == .any && matches > 0 { outcome = .valid }
+                else if choice == .one && matches > 1 { outcome = .invalid("protocol variant") }
+                else if next < variants.count {
+                    pending.append(.alternativeNext(variants, value, choice, next + 1, matches))
+                    pending.append(.node(variants[next], value))
+                } else {
+                    outcome = matches == 1 ? .valid : .invalid(choice == .one ? "protocol variant" : "protocol union")
+                }
+            case .excluded(let schema, let value):
+                pending.append(.excludedResult)
+                pending.append(.node(schema, value))
+            case .excludedResult:
+                if case .valid = outcome { outcome = .invalid("protocol excluded value") }
+                else { outcome = .valid }
+            case .conditional(let condition, let yes, let no, let value):
+                pending.append(.conditionalResult(yes, no, value))
+                pending.append(.node(condition, value))
+            case .conditionalResult(let yes, let no, let value):
+                let branch: [String: Any]?
+                if case .valid = outcome { branch = yes } else { branch = no }
+                if let branch { pending.append(.node(branch, value)) }
+                else { outcome = .valid }
+            }
         }
+        if case .invalid(let reason) = outcome { throw ViloxError.invalid(reason) }
+    }
+    private func constraints(_ schema: [String: Any], _ value: Any) throws -> [Work] {
+        var work: [Work] = []
         if let constant = schema["const"] as? NSObject, !constant.isEqual(value) {
             throw ViloxError.invalid("constant")
         }
         if let variants = schema["oneOf"] as? [[String: Any]] {
-            var matches = 0
-            for variant in variants { do { try node(variant,value,depth+1); matches += 1 } catch {} }
-            guard matches == 1 else { throw ViloxError.invalid("protocol variant") }
+            work.append(.alternatives(variants, value, .one))
         }
-        if let parts = schema["allOf"] as? [[String: Any]] { for part in parts { try node(part,value,depth+1) } }
-        if let parts = schema["anyOf"] as? [[String: Any]], !parts.contains(where: { matches($0,value,depth+1) }) { throw ViloxError.invalid("protocol union") }
-        if let excluded = schema["not"] as? [String: Any], matches(excluded,value,depth+1) { throw ViloxError.invalid("protocol excluded value") }
+        if let parts = schema["allOf"] as? [[String: Any]] {
+            work += parts.map { .node($0, value) }
+        }
+        if let parts = schema["anyOf"] as? [[String: Any]] { work.append(.alternatives(parts, value, .any)) }
+        if let excluded = schema["not"] as? [String: Any] { work.append(.excluded(excluded, value)) }
         if let condition = schema["if"] as? [String: Any] {
-            let key = matches(condition,value,depth+1) ? "then" : "else"
-            if let branch = schema[key] as? [String: Any] { try node(branch,value,depth+1) }
+            work.append(.conditional(condition, schema["then"] as? [String: Any], schema["else"] as? [String: Any], value))
         }
         if let allowed = schema["enum"] as? [NSObject], !allowed.contains(where: { $0.isEqual(value) }) { throw ViloxError.invalid("enum") }
         if let required = schema["required"] as? [String] {
@@ -53,16 +123,17 @@ final class SchemaValidator {
             guard let object = value as? [String: Any] else { throw ViloxError.invalid("object") }
             if let min = schema["minProperties"] as? Int, object.count < min { throw ViloxError.invalid("empty object") }
             let properties = schema["properties"] as? [String: [String: Any]] ?? [:]
-            for (key,item) in object {
-                if let property = properties[key] { try node(property,item,depth+1) }
-                else if let extra = schema["additionalProperties"] as? [String: Any] { try node(extra,item,depth+1) }
+            for key in object.keys.sorted() {
+                let item = object[key]!
+                if let property = properties[key] { work.append(.node(property, item)) }
+                else if let extra = schema["additionalProperties"] as? [String: Any] { work.append(.node(extra, item)) }
                 else if schema["additionalProperties"] as? Bool == false { throw ViloxError.invalid("unknown field") }
             }
         case "array":
             guard let array = value as? [Any], let item = schema["items"] as? [String: Any] else { throw ViloxError.invalid("array") }
             if let min = schema["minItems"] as? Int, array.count < min { throw ViloxError.invalid("array count") }
             if let max = schema["maxItems"] as? Int, array.count > max { throw ViloxError.invalid("array count") }
-            for value in array { try node(item,value,depth+1) }
+            work += array.map { .node(item, $0) }
             if schema["uniqueItems"] as? Bool == true {
                 for i in array.indices { for j in array.indices where j < i {
                     if let item = array[i] as? NSObject, item.isEqual(array[j]) { throw ViloxError.invalid("duplicate item") }
@@ -83,8 +154,6 @@ final class SchemaValidator {
             if let max = schema["maximum"] as? Double, n > max { throw ViloxError.invalid("maximum") }
         default: break
         }
-    }
-    private func matches(_ schema: [String: Any], _ value: Any, _ depth: Int) -> Bool {
-        do { try node(schema,value,depth); return true } catch { return false }
+        return work
     }
 }

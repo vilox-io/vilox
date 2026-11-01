@@ -102,7 +102,7 @@ func TestConnectionPinnedAndSwitchSealsOld(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	binding, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "new", Path: "/home", Action: "mock", Status: 200, Body: "new"}})
+	binding, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "new", Path: "/home", Action: "mock", Status: 200, Body: "new"}}, contracts.NetworkEnvironment{})
 	if e != nil || !binding.Ready {
 		t.Fatal(binding, e)
 	}
@@ -261,7 +261,7 @@ func TestHTTPSMITMAndH2(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	next, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "override", Action: "mock", Status: 200, Body: "next"}})
+	next, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "override", Action: "mock", Status: 200, Body: "next"}}, contracts.NetworkEnvironment{})
 	if e != nil || !next.Ready {
 		t.Fatal(next, e)
 	}

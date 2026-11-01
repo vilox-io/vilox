@@ -6,6 +6,43 @@ const revision="a".repeat(64);
 const registration={mockId:"dynamic",bindingId:"binding",version:"2",rulesHash:revision,ruleRevision:"revision"};
 const rule={id:"dynamic-rule",action:"mock",host:"example.test",path:"/events",status:200,body:"{}"};
 const facts={bindingId:"binding",readAt:new Date().toISOString(),requests:[],count:0,complete:false};
+const recording={recordingId:"record",bindingId:"binding",attemptId:"attempt",state:"recording",startedAt:new Date().toISOString(),afterSeq:0,count:0,evidenceRefs:[]};
+
+test("ending an author context leaves an unstopped recording for Engine cancellation",async()=>{
+ await nativeHost(async(context,calls)=>{
+  const handle=await context.net.record();assert.equal(handle.recordingId,"record");
+ },request=>{assert.equal(request.operation,"net.record.start","cleanup must not wait for streaming responses");return recording});
+});
+
+test("network observation forwards independent cursors and explicit zero without hidden defaults",async()=>{
+ await nativeHost(async(context,calls)=>{
+  const first=await context.net.observe({match:{path:"/events"}});
+  const second=await context.net.observe({match:{path:"/events"},afterSeq:first.afterSeq,timeoutMs:0});
+  assert.equal(second.afterSeq,18);
+  assert.deepEqual(calls[0].params,{match:{path:"/events"}});
+  assert.deepEqual(calls[1].params,{match:{path:"/events"},afterSeq:17,timeoutMs:0});
+ },request=>{assert.equal(request.operation,"net.observe");return {bindingId:"binding",readAt:new Date().toISOString(),afterSeq:request.params.afterSeq===undefined?17:18,requests:[],complete:true}});
+});
+
+test("an explicitly cancelled stop can be explicitly read again without an automatic retry",async()=>{
+ let entered,retired;
+ const began=new Promise(resolve=>entered=resolve),closed=new Promise(resolve=>retired=resolve);
+ let stops=0;
+ await nativeHost(async(context,calls)=>{
+  const handle=await context.net.record({match:{path:"/stream"}});
+  const controller=new AbortController(),reason=new Error("stop cancelled");
+  const first=handle.stop({signal:controller.signal});await began;controller.abort(reason);
+  await assert.rejects(first,error=>error===reason);await closed;
+  assert.equal(stops,1,"cancel must not retry stop");
+  const completed=await handle.stop();assert.equal(completed.state,"complete");
+  assert.equal(await handle.stop(),completed);assert.equal(stops,2);
+ },async(request,req,res)=>{
+  if(request.operation==="net.record.start")return recording;
+  assert.equal(request.operation,"net.record.stop");stops++;
+  if(stops===1){entered();await new Promise(resolve=>res.on("close",()=>{retired();resolve()}));return undefined}
+  return {...recording,state:"complete",stoppedAt:new Date().toISOString(),throughSeq:1,archiveEvidenceId:"archive",archiveHash:revision};
+ });
+});
 
 test("dynamic mocks expose immutable revision ownership, explicit stop and scope cleanup",async()=>{
  let stops=0;

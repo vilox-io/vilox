@@ -41,6 +41,7 @@ func object(p map[string]any, key string) map[string]any {
 	return m
 }
 func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any) (any, error) {
+	ctx = context.WithValue(ctx, authoredStepBoundary{}, true)
 	result, err := o.op(ctx, principal, workspace, attemptID, operation, params, nil)
 	if err != nil {
 		slog.Error("Attempt operation failed", "attemptId", attemptID, "workspaceId", workspace, "operation", operation, "cause", err)
@@ -48,7 +49,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	return result, err
 }
 
-func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any, authoredRequest map[string]any) (any, error) {
+func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any, authoredRequest map[string]any) (result any, operationErr error) {
 	if principal.Kind != "worker" || principal.AttemptID != attemptID || !principal.Has("attempt", workspace) {
 		return nil, errors.New("FORBIDDEN")
 	}
@@ -75,6 +76,10 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 	if a.Lifecycle != "running" {
 		return nil, errors.New("ATTEMPT_NOT_RUNNING")
 	}
+	ctx, step := o.beginAuthoredStep(ctx, workspace, a, operation)
+	if step != nil {
+		defer func() { o.finishAuthoredStep(ctx, step, result, operationErr) }()
+	}
 	if r.Kind == "qualification" {
 		ctx = model.WithoutInference(ctx)
 		if inferenceOperation(operation) {
@@ -90,7 +95,28 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return nil, e
 	}
 	switch operation {
-	case "net.mock", "net.unmock", "net.request", "net.capture":
+	case "debug.checkpoint":
+		return o.DebugCheckpoint(ctx, workspace, attemptID, params)
+	case "agent.resolve":
+		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		var request contracts.AttemptAgentResolveParams
+		if err := decodeOperationParams(params, &request); err != nil {
+			return nil, err
+		}
+		return o.ResolveAIAction(ctx, workspace, a, request)
+	case "app.sdk.connect", "app.sdk.call":
+		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		return o.appSDKOperation(ctx, w, a, operation, params)
+	case "net.decode":
+		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		return o.decodeAttemptFlow(ctx, principal, workspace, a, params)
+	case "net.mock", "net.unmock", "net.request", "net.capture", "net.record.start", "net.record.stop", "net.replay", "net.observe":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
 		}
@@ -316,7 +342,9 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if !bytes.Equal(actual, expected) {
 			status = "fail"
 		}
-		item, releaseEvidence, e := o.Evidence.PutPinned(ctx, workspace, "author_value", []byte(`{"method":"author-value"}`))
+		item, releaseEvidence, e := o.Evidence.PutPinned(ctx, workspace, "author_value", evidenceJSON(map[string]any{
+			"method": "author-value", "actual": params["actual"], "expected": params["expected"],
+		}))
 		if e != nil {
 			return nil, e
 		}
@@ -539,9 +567,13 @@ func (o *Orchestrator) addAttemptEvidence(ctx context.Context, workspace, attemp
 		}
 	}
 	if len(attempt.EvidenceRefs) == before {
+		recordStepEvidence(ctx, workspace, attemptID, refs)
 		return nil
 	}
 	err = o.Store.Batch(ctx, []store.Doc{{Kind: "attempt", ID: attemptID, Workspace: workspace, Value: attempt, Expected: &revision}}, "attempt.agent_evidence", attemptID, map[string]any{"refs": refs})
+	if err == nil {
+		recordStepEvidence(ctx, workspace, attemptID, refs)
+	}
 	return err
 }
 
@@ -788,7 +820,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 		evidenceErr := o.addAttemptEvidence(evidenceCtx, w.WorkspaceID, a.AttemptID, result.EvidenceRefs)
 		cancel()
 		if evidenceErr != nil {
-			return contracts.CheckResult{}, evidenceErr
+			return contracts.CheckResult{}, errors.Join(readErr, evidenceErr)
 		}
 		observation, evidenceRefs, observeErr = result.State, result.EvidenceRefs, readErr
 		matched, conditionErr = result.Matched, result.ConditionErr
@@ -797,7 +829,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 		return contracts.CheckResult{}, err
 	}
 	if observeErr != nil {
-		return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", []string{}, "observation unavailable: "+authority.ObservationFailureCode(observeErr), executedCheckRequest{"check.ui", p})
+		return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", evidenceRefs, "observation unavailable: "+authority.ObservationFailureCode(observeErr), executedCheckRequest{"check.ui", p})
 	}
 	status, message := "fail", "element did not satisfy the expectation"
 	device, err := o.Authority.Device(ctx, a.DeviceID)

@@ -17,7 +17,7 @@ ROOT_FILES = (
 )
 IGNORED = {
     'node_modules', '.toolchains', '.checks', 'dist', 'target', 'build',
-    '.gradle', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox',
+    '.gradle', '.idea', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox',
 }
 GENERATED_DIRS = {
     'desktop/src-tauri/resources/runtime', 'desktop/src-tauri/resources/compliance',
@@ -26,7 +26,7 @@ GENERATED_DIRS = {
 }
 IGNORED_FILES = {'source.tar.gz', 'local.properties', '.DS_Store'}
 # Mutable acceptance/progress records are updated after a source freeze.
-IGNORED_PATHS = {'docs/requirements.json', 'docs/REFACTOR-STATUS.md'}
+IGNORED_PATHS = {'docs/requirements.json', 'docs/IMPLEMENTATION-MATRIX.md', 'docs/REFACTOR-STATUS.md', 'docs/V2-PROGRESS.md'}
 
 
 def sources():

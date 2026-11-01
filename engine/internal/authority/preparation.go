@@ -54,7 +54,19 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if parameters == nil {
 		parameters = map[string]any{}
 	}
-	record := contracts.PreparationRecord{PreparationID: store.ID("prepare"), WorkspaceID: p.WorkspaceID, DeviceID: id, Kind: kind, State: "preparing", BaseDevice: d, Parameters: parameters, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, KeepFenced: keepFenced, CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	preparationID := store.ID("prepare")
+	var replacement *executorReplacement
+	if replacementID, _ := ctx.Value(replacementKey{}).(string); replacementID != "" {
+		var planned executorReplacement
+		if _, err := a.Store.GetInWorkspace(ctx, "executor_replacement", replacementID, p.WorkspaceID, &planned); err != nil {
+			return zero, err
+		}
+		if planned.Public.State != "preparing" || planned.Public.DeviceID != id || planned.Artifact != p.Artifact {
+			return zero, errors.New("EXECUTOR_REPLACEMENT_STATE_CHANGED")
+		}
+		preparationID, replacement = planned.Public.NewPreparationID, &planned
+	}
+	record := contracts.PreparationRecord{PreparationID: preparationID, WorkspaceID: p.WorkspaceID, DeviceID: id, Kind: kind, State: "preparing", BaseDevice: d, Parameters: parameters, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, KeepFenced: keepFenced, CreatedAt: store.Now(), UpdatedAt: store.Now()}
 	if kind == "wireless" {
 		parameters["sourcePreparationId"] = expected.PreparationID
 		if binding, ok := parameters["binding"].(map[string]any); ok {
@@ -67,6 +79,9 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if err != nil {
 		return zero, err
 	}
+	if replacement != nil && providers.Parameter(record, "artifactHash") != replacement.Public.ArtifactHash {
+		return zero, errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
+	}
 	providers.AddStep(&record, "native_session")
 	if err = lifecycle.Validate(record); err != nil {
 		return zero, err
@@ -75,6 +90,10 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	lock.Lock()
 	current, err := a.Device(ctx, id)
 	if err != nil {
+		lock.Unlock()
+		return record, err
+	}
+	if _, err = a.replacementGuard(ctx, id); err != nil {
 		lock.Unlock()
 		return record, err
 	}
@@ -117,7 +136,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		return record, err
 	}
 	lock.Unlock()
-	defer a.endPreparationExecution(record.PreparationID, id, call)
+	defer a.endPreparationExecution(bound, record.PreparationID, id, call)
 	for index := range record.Steps {
 		lock.Lock()
 		revision, loadErr := a.Store.Get(bound, "preparation", record.PreparationID, &record)
@@ -149,7 +168,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 			result, effectErr = adapter.ExecutePreparation(bound, snapshot, index)
 		}
 		// Receipt writes use a bounded independent context, so cancellation cannot discard an actual late effect.
-		persist, done := context.WithTimeout(context.Background(), 5*time.Second)
+		persist, done := context.WithTimeout(context.WithoutCancel(bound), 5*time.Second)
 		lock.Lock()
 		revision, loadErr = a.Store.Get(persist, "preparation", record.PreparationID, &record)
 		if loadErr == nil {
@@ -240,14 +259,29 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 		doc.Expected = &revision
 	}
 	docs := []store.Doc{doc}
+	guards, guardErr := a.replacementGuard(ctx, r.DeviceID)
+	if guardErr != nil {
+		return guardErr
+	}
+	docs = append(docs, guards...)
 	for _, v := range r.Resources {
 		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v})
 	}
 	if d != nil {
-		docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: *d})
+		deviceDoc := store.Doc{Kind: "device", ID: d.DeviceID, Value: *d}
+		if len(guards) != 0 {
+			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &contracts.Device{})
+			if err != nil {
+				return err
+			}
+			deviceDoc.Expected = &revision
+		}
+		docs = append(docs, deviceDoc)
 	}
 	if err := a.Store.Batch(ctx, docs, event, r.DeviceID, map[string]any{"preparationId": r.PreparationID, "state": r.State}); err != nil {
-		a.poisoned.Store(true)
+		if a.Store.DispatchError() != nil {
+			a.poisoned.Store(true)
+		}
 		return err
 	}
 	return nil
@@ -307,6 +341,9 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	}
 	if r.WorkspaceID != workspace {
 		return r, errors.New("FORBIDDEN")
+	}
+	if _, err := a.replacementGuard(ctx, r.DeviceID); err != nil {
+		return r, err
 	}
 	a.mu.Lock()
 	call := a.preparations[id]
@@ -439,6 +476,15 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		proof := "not_dispatched"
 		var closeErr error
 		if dispatched {
+			if resource.Kind == "private_material" {
+				if inspector, ok := adapter.(providers.PreparationDiagnosticsInspector); ok {
+					r, err = a.checkpointPreparationDiagnostics(bound, r, resource, inspector)
+					if err != nil {
+						return r, err
+					}
+					resource = r.Resources[index]
+				}
+			}
 			if inspector, ok := adapter.(providers.PreparationInstallationInspector); ok {
 				inspected, inspectErr := inspector.InspectPreparationInstallation(bound, r, resource)
 				if inspectErr != nil {
@@ -469,7 +515,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			resource.Status = "unresolved"
 			resource.Reason = "closure_unconfirmed"
 		}
-		persist, cancelPersist := context.WithTimeout(context.Background(), 5*time.Second)
+		persist, cancelPersist := context.WithTimeout(context.WithoutCancel(bound), 5*time.Second)
 		lock.Lock()
 		revision, err = a.Store.Get(persist, "preparation", id, &r)
 		if err == nil {
@@ -547,8 +593,8 @@ func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.Pr
 	next.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), Basis: "native preparation resources are closed"}
 	return &next, nil
 }
-func (a *Authority) endPreparationExecution(id, device string, call *preparationCall) {
-	persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (a *Authority) endPreparationExecution(ctx context.Context, id, device string, call *preparationCall) {
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	lock := a.lane(device)
 	lock.Lock()

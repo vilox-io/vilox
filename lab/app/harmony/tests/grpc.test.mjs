@@ -41,6 +41,9 @@ globalThis.labGrpcHttp = {
         const folder = mkdtempSync(path.join(directory, 'rpc-'));
         const input = path.join(folder, 'in'), output = path.join(folder, 'out'), headers = path.join(folder, 'headers');
         writeFileSync(input, Buffer.from(options.extraData));
+        // This Node HTTP/2-only fixture tests framing/trailers, not the system
+        // client's h2c negotiation. That client maps HTTP2 to curl --http2
+        // (Upgrade), covered against the actual Lab server in h2c_upgrade_test.go.
         const args = ['--silent', '--show-error', '--http2-prior-knowledge', '--noproxy', '*', '--max-time', '10', '--request', 'POST',
           '--data-binary', '@' + input, '--dump-header', headers, '--output', output, '--write-out', '%{http_code}'];
         for (const [name, value] of Object.entries(options.header)) args.push('--header', name + ': ' + value);

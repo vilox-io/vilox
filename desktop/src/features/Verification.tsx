@@ -209,9 +209,10 @@ export function VerificationDetails({ view, online, loadDraft, openRun, openRepo
   </>;
 }
 
-export function Verification({ workspace, workspaceRoot = "", devices, online, asOf, mockSource, baseCase, clearBase, perform, loadDraft, openRun, openReport }: {
+export function Verification({ workspace, workspaceRoot = "", devices, online, asOf, mockSource, project = "", baseCase, clearBase, perform, loadDraft, openRun, openReport }: {
   workspace: string; devices: Device[]; online: boolean; asOf: string; mockSource: string; perform: Perform;
   workspaceRoot?: string;
+  project?: string;
   baseCase?: CaseDraftBase; clearBase?: () => void;
   loadDraft: (draft: Draft) => void; openRun: (run: Run) => void; openReport: (runId: string) => void;
 }) {
@@ -240,10 +241,11 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
       try {
         const params = verificationParams(new FormData(event.currentTarget), baseCase);
         setFormError("");
-        void perform(() => controller.submit(params));
+        void perform(() => controller.submit({...params,...(project ? {project} : {})}));
       } catch (error) { setFormError(error instanceof Error ? error.message : "验证参数无效"); }
     }}>
       <label>{baseCase ? "新增需求或修改目标" : "测试目标"}<textarea name="goal" required maxLength={8000} placeholder="例如：搜索空列表时显示空态，并确认请求命中给定 Mock。" /></label>
+      <p>生成草稿所用源码项目：<code>{project || "未指定（由 Engine 校验配置）"}</code>；使用当前工作区上方明确填写的项目名。</p>
       <label>操作路径（可选）<textarea name="userPath" maxLength={12000} placeholder="打开搜索 → 输入关键词 → 提交 → 检查空态" /></label>
       <label>结构化预期（可选，JSON 对象）<textarea name="expected" spellCheck={false} placeholder={'{"emptyState":"暂无结果"}'} /></label>
       <label>给定 Mock scopes（可选，JSON 对象）<textarea name="mock" spellCheck={false} value={mock} onChange={(event) => setMock(event.target.value)} placeholder="留空由目标和接口依据提出草稿；{} 表示无给定 Mock" /></label>

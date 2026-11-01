@@ -1723,3 +1723,34 @@ footer {
 .device-diagnostics {
   margin-top: 12px;
 }
+.device-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; }
+.device-tile { min-width: 0; }
+.device-tile .panel-heading h2 { font-size: 16px; }
+.wall-frame { max-height: 350px; }
+.device-workspace { max-width: 1080px; margin: 18px auto; }
+.device-workspace .device-card { display: grid; grid-template-columns: minmax(250px, 360px) minmax(0, 1fr); grid-template-rows: repeat(24, min-content); align-content: start; align-items: start; gap: 12px 24px; }
+.device-workspace .device-card > * { grid-column: 2; }
+.device-workspace .device-card > .phone-frame { grid-column: 1; grid-row: 1 / span 24; max-height: 680px; align-self: start; position: sticky; top: 20px; }
+.device-workspace .device-card > .preparation { grid-column: 1 / -1; }
+.view-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.view-tabs [aria-selected="true"] { background: var(--accent); color: white; }
+.inspector-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.inspector-overlay rect { fill: transparent; stroke: #39b8fa66; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: all; cursor: crosshair; }
+.inspector-overlay rect.hovered, .inspector-overlay rect:focus { fill: #39b8fa33; stroke: #39b8fa; stroke-width: 2; outline: none; }
+.inspector-overlay rect.selected { fill: #ffb34733; stroke: #ffb347; stroke-width: 2; }
+.inspector-selection { min-width: 0; }
+.inspector-selection dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; }
+.inspector-selection dd { margin: 0; overflow-wrap: anywhere; }
+.selector-suggestion { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-block: 8px; }
+.selector-suggestion code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.selector-suggestion button { justify-self: start; }
+.success-text { color: var(--green, #268445); }
+.workspace-files { display: grid; grid-template-columns: minmax(180px, 0.7fr) minmax(0, 1.3fr); gap: 20px; padding-block: 12px; border-block: 1px solid var(--border); }
+.file-tree { list-style: none; padding-left: 14px; margin: 0; }
+.file-tree button { max-width: 100%; text-align: left; overflow-wrap: anywhere; margin-block: 3px; }
+.file-preview { min-width: 0; }
+.file-preview pre { max-height: 400px; overflow: auto; }
+@media(max-width: 850px) { .workspace-files { grid-template-columns: 1fr; } }
+@media(max-width: 850px) { .device-workspace .device-card { display: block; } .device-workspace .phone-frame { max-width: 360px; margin: auto; } }
+
+.trace-timeline{list-style:none;padding:0;display:grid;gap:1rem}.trace-timeline>li{border-left:2px solid var(--border);padding:.8rem 1rem;background:var(--surface)}.trace-filmstrip{display:flex;gap:.5rem;flex-wrap:wrap}.trace-evidence img{max-width:100%;max-height:44rem;object-fit:contain}.trace-evidence pre{max-height:36rem;overflow:auto}

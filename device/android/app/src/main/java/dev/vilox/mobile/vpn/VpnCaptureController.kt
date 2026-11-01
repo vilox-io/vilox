@@ -1,0 +1,334 @@
+package dev.vilox.mobile.vpn
+
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+
+/** Native API integration must publish each callback as its owned NetworkSession fact. */
+fun interface VpnCaptureEvents {
+    fun publish(plan: VpnCapturePlan, actualEventJson: String): Boolean
+}
+
+class VpnCaptureController {
+    private class Session(val plan: VpnCapturePlan, val events: VpnCaptureEvents, var state: String) {
+        val stopRequested = AtomicBoolean(false)
+        val finished = CountDownLatch(1)
+        val serviceDestroyed = CountDownLatch(1)
+        val nativeLock = Any()
+        val stopLock = ReentrantLock()
+        var serviceCleanupError: String? = null
+        var consentActivity: VpnConsentActivity? = null
+        var consentDestroyed = CountDownLatch(0)
+        var service: VpnCaptureService? = null
+        var handle = 0L
+        var tunClosed = true
+        var retired = true
+        var error: String? = null
+        fun receipt() = VpnCaptureReceipt(plan.captureId, plan.generation, plan.networkSessionId, plan.routeId, plan.planHash,
+            state, plan.apps.toList(), plan.underlyingNetworkHandle, tunClosed, retired && handle == 0L && finished.count == 0L && consentDestroyed.count == 0L && (service == null || (serviceDestroyed.count == 0L && serviceCleanupError == null)), error)
+    }
+    private var current: Session? = null
+
+    @Synchronized
+    fun prepare(context: Context, requested: VpnCapturePlan, events: VpnCaptureEvents): VpnCaptureReceipt {
+        val plan = requested.frozen()
+        val previous = current
+        if (previous != null) {
+            synchronized(previous) {
+                if (previous.plan == plan) return previous.receipt()
+                check(previous.receipt().producersRetired && previous.tunClosed && previous.state in setOf("closed", "failed")) { "VPN_CAPTURE_OWNER_BUSY" }
+            }
+        }
+        plan.validateApps(context)
+        plan.network(context, rejectOtherVpn = true)
+        val session = Session(plan, events, if (VpnService.prepare(context) == null) "prepared" else "consent_required")
+        current = session
+        return session.receipt()
+    }
+
+    /** Reserves the dispatched Activity before launch so a late attach remains owned. */
+    fun launchConsent(context: Context, captureId: String, generation: String) {
+        val session = selected(captureId, generation)
+        synchronized(session) {
+            check(session.state == "consent_required" && !session.stopRequested.get() && session.consentDestroyed.count == 0L) { "VPN_CONSENT_NOT_PENDING" }
+            session.consentDestroyed = CountDownLatch(1)
+        }
+        try {
+            context.startActivity(Intent(context, VpnConsentActivity::class.java)
+                .putExtra("captureId", captureId).putExtra("generation", generation).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (error: Throwable) {
+            // A thrown dispatch does not prove Android cannot deliver the Activity later.
+            synchronized(session) { session.state = "unresolved"; addError(session, error.toString()); session.stopRequested.set(true); session.finished.countDown() }
+            throw error
+        }
+    }
+
+    internal fun attachConsent(activity: VpnConsentActivity, captureId: String, generation: String): Boolean {
+        val session = synchronized(this) { current?.takeIf { it.plan.captureId == captureId && it.plan.generation == generation } } ?: return false
+        synchronized(session) {
+            if (session.consentActivity != null || session.consentDestroyed.count == 0L) return false
+            session.consentActivity = activity
+            // Even a cancelled late dispatch must receive its real onDestroy callback.
+            return session.state == "consent_required" && !session.stopRequested.get()
+        }
+    }
+
+    internal fun consentResult(context: Context, captureId: String, generation: String, approved: Boolean) {
+        val session = selected(captureId, generation)
+        synchronized(session) {
+            if (session.stopRequested.get()) return
+            check(session.state == "consent_required") { "VPN_CONSENT_NOT_PENDING" }
+            session.state = if (approved && VpnService.prepare(context) == null) "prepared" else "consent_denied"
+        }
+    }
+
+    internal fun consentDestroyed(activity: VpnConsentActivity) {
+        val session = synchronized(this) { current } ?: return
+        synchronized(session) {
+            if (session.consentActivity !== activity) return
+            session.consentActivity = null
+            if (activity.isChangingConfigurations && !session.stopRequested.get()) return
+            session.consentDestroyed.countDown()
+            if (session.stopRequested.get() && session.service == null && session.retired) session.state = "closed"
+        }
+    }
+
+    fun start(context: Context, captureId: String, generation: String): VpnCaptureReceipt {
+        val session = selected(captureId, generation)
+        synchronized(session) {
+            check(session.state == "prepared" && session.consentDestroyed.count == 0L && !session.stopRequested.get()) { "VPN_CAPTURE_NOT_PREPARED" }
+            check(VpnService.prepare(context) == null) { "VPN_CONSENT_REQUIRED" }
+            session.plan.validateApps(context)
+            session.plan.network(context, rejectOtherVpn = true)
+            session.state = "starting"
+            session.retired = false
+        }
+        try { NativeTunnel.ensureLoaded() } catch (error: Throwable) {
+            synchronized(session) { session.state = "failed"; session.retired = true; session.error = error.toString() }
+            session.finished.countDown()
+            throw error
+        }
+        try {
+            val intent = Intent(context, VpnCaptureService::class.java).putExtra("captureId", captureId).putExtra("generation", generation)
+            val component = if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            check(component != null) { "VPN_SERVICE_DISPATCH_REJECTED" }
+        } catch (error: Throwable) {
+            // A platform dispatch failure cannot prove a late Service will not attach.
+            synchronized(session) { session.state = "unresolved"; session.error = error.toString(); session.stopRequested.set(true) }
+            throw error
+        }
+        return status(captureId, generation)
+    }
+
+    internal fun attach(service: VpnCaptureService, captureId: String, generation: String) {
+        val session = selected(captureId, generation)
+        synchronized(session) {
+            check(session.state in setOf("starting", "stopping", "unresolved") && session.service == null) { "VPN_SERVICE_OWNER_MISMATCH" }
+            session.service = service
+        }
+        Thread({ run(session, service) }, "vilox-vpn-${session.plan.captureId}").start()
+    }
+
+    private fun run(session: Session, service: VpnCaptureService) {
+        var parcel: ParcelFileDescriptor? = null
+        var detached = false
+        var confirmedRetired = false
+        var confirmedTunClosed = false
+        try {
+            if (session.stopRequested.get()) {
+                synchronized(session) { session.retired = true; session.tunClosed = true; session.state = "retiring" }
+                return
+            }
+            val plan = session.plan
+            val network = plan.network(service, rejectOtherVpn = true)
+            service.observeIdentity(plan, network)
+            plan.validateApps(service)
+            plan.network(service, rejectOtherVpn = true)
+            check(VpnService.prepare(service) == null) { "VPN_CONSENT_REVOKED" }
+            parcel = service.establishTunnel(plan, network)
+            synchronized(session) { session.tunClosed = false }
+            // Builder resolves package names in the system process. Recheck
+            // with observers already active before any native packet dispatch.
+            plan.validateApps(service)
+            plan.network(service, rejectOtherVpn = false)
+            service.showCaptureNotification(plan)
+            if (session.stopRequested.get()) {
+                parcel.close()
+                parcel = null
+                synchronized(session) { session.tunClosed = true; session.retired = true; session.state = "retiring" }
+                return
+            }
+            val configuration = JSONObject().put("proxyAddress", plan.proxyAddress).put("dnsAddress", plan.dnsAddress).toString()
+            val fd = parcel.detachFd()
+            detached = true // JNI takes ownership on entry even when construction fails.
+            val handle = NativeTunnel.start(fd, configuration, object : NativeTunnel.Callbacks {
+                override fun protect(socketFd: Int): Boolean = !session.stopRequested.get() && service.protectSocket(plan, network, socketFd)
+                override fun onEvent(actualEventJson: String): Boolean = session.events.publish(plan, actualEventJson)
+            })
+            synchronized(session.nativeLock) {
+                synchronized(session) { session.handle = handle; session.state = if (session.stopRequested.get()) "stopping" else "active" }
+                if (session.stopRequested.get()) NativeTunnel.stop(handle)
+            }
+            val result = JSONObject(NativeTunnel.waitForRetirement(handle, -1))
+            synchronized(session) {
+                session.retired = result.getBoolean("retired")
+                session.tunClosed = session.retired && !result.has("retirementError")
+                confirmedRetired = session.retired
+                confirmedTunClosed = session.tunClosed
+                session.error = listOfNotNull(session.error, if (result.has("error")) result.getString("error") else null).distinct().joinToString("; ").ifEmpty { null }
+                session.state = if (session.retired && session.tunClosed) "retiring" else "unresolved"
+            }
+            if (result.getBoolean("retired")) {
+                synchronized(session.nativeLock) {
+                    NativeTunnel.release(handle)
+                    synchronized(session) { session.handle = 0 }
+                }
+            }
+        } catch (error: Throwable) {
+            var closeError: Throwable? = null
+            if (!detached) {
+                try { parcel?.close() } catch (failed: Throwable) { closeError = failed }
+            }
+            synchronized(session) {
+                session.error = listOfNotNull(error.toString(), closeError?.toString()).joinToString("; ")
+                if (!detached) {
+                    session.retired = closeError == null
+                    session.tunClosed = closeError == null
+                } else if (session.handle == 0L && error is NativeTunnel.StartFailure) {
+                    session.retired = error.fdClosed
+                    session.tunClosed = error.fdClosed
+                } else {
+                    session.retired = confirmedRetired
+                    session.tunClosed = confirmedTunClosed
+                }
+                // Unknown adoption or a retained JNI handle remains owned.
+                session.state = if (session.retired && session.tunClosed && session.handle == 0L) "failed" else "unresolved"
+            }
+        } finally {
+            val retired = synchronized(session) { session.retired && session.tunClosed }
+            if (retired) {
+                try {
+                    service.finishCapture()
+                    session.serviceDestroyed.await()
+                    synchronized(session) {
+                        if (session.serviceCleanupError != null) session.state = "unresolved"
+                        else if (session.state == "retiring") session.state = "closed"
+                    }
+                } catch (error: Throwable) {
+                    synchronized(session) { session.error = listOfNotNull(session.error, error.toString()).joinToString("; "); session.state = "unresolved" }
+                }
+            }
+            session.finished.countDown()
+        }
+    }
+
+    /** Call on an executor thread. -1 has no implicit deadline; 0 only requests Stop. */
+    fun stop(captureId: String, generation: String, timeoutMs: Long = -1): VpnCaptureReceipt {
+        require(timeoutMs >= -1) { "VPN_WAIT_BUDGET_INVALID" }
+        check(timeoutMs == 0L || Looper.myLooper() != Looper.getMainLooper()) { "VPN_BLOCKING_STOP_REQUIRES_BACKGROUND_THREAD" }
+        val session = selected(captureId, generation)
+        val began = SystemClock.elapsedRealtime()
+        fun remaining(): Long = if (timeoutMs < 0) -1 else maxOf(0, timeoutMs - (SystemClock.elapsedRealtime() - began))
+        session.stopRequested.set(true)
+        val acquired = if (timeoutMs < 0) { session.stopLock.lockInterruptibly(); true }
+            else session.stopLock.tryLock(remaining(), TimeUnit.MILLISECONDS)
+        if (!acquired) return synchronized(session) { session.receipt() }
+        try {
+            fun await(latch: CountDownLatch): Boolean {
+                val budget = remaining()
+                return if (budget < 0) { latch.await(); true } else latch.await(budget, TimeUnit.MILLISECONDS)
+            }
+            synchronized(session) {
+                session.stopRequested.set(true)
+                if (session.state in setOf("prepared", "consent_required", "consent_denied")) {
+                    session.state = if (session.consentDestroyed.count == 0L) "closed" else "stopping"
+                    session.finished.countDown()
+                } else if (!session.retired) session.state = "stopping"
+            }
+            val consent = synchronized(session) { session.consentActivity }
+            consent?.runOnUiThread { consent.cancelConsent() }
+            requestNativeStop(session)
+            if (!await(session.finished) || !await(session.consentDestroyed)) {
+                synchronized(session) { session.state = if (timeoutMs == 0L) "stopping" else "unresolved"; return session.receipt() }
+            }
+            // Only an explicit subsequent Stop may reconcile a previous unknown.
+            synchronized(session.nativeLock) {
+                val handle = synchronized(session) { session.handle }
+                if (handle != 0L) {
+                    val result = JSONObject(NativeTunnel.waitForRetirement(handle, remaining()))
+                    synchronized(session) {
+                        session.retired = result.getBoolean("retired")
+                        session.tunClosed = session.retired && !result.has("retirementError")
+                        addError(session, if (result.has("error")) result.getString("error") else null)
+                    }
+                    if (result.getBoolean("retired")) {
+                        NativeTunnel.release(handle)
+                        synchronized(session) { session.handle = 0 }
+                    }
+                }
+            }
+            val service = synchronized(session) { if (session.retired && session.tunClosed) session.service else null }
+            if (service != null && session.serviceDestroyed.count != 0L) {
+                service.finishCapture()
+                await(session.serviceDestroyed)
+            }
+            synchronized(session) {
+                val complete = session.retired && session.tunClosed && session.handle == 0L && session.consentDestroyed.count == 0L &&
+                    (session.service == null || (session.serviceDestroyed.count == 0L && session.serviceCleanupError == null))
+                session.state = if (complete) "closed" else "unresolved"
+                return session.receipt()
+            }
+        } finally { session.stopLock.unlock() }
+    }
+
+    private fun requestNativeStop(session: Session) = synchronized(session.nativeLock) {
+        val handle = synchronized(session) { session.handle }
+        if (handle != 0L) NativeTunnel.stop(handle)
+    }
+
+    private fun addError(session: Session, error: String?) {
+        session.error = listOfNotNull(session.error, error).distinct().joinToString("; ").ifEmpty { null }
+    }
+
+    internal fun serviceStopped(service: VpnCaptureService, reason: String) {
+        val session = synchronized(this) { current } ?: return
+        synchronized(session) {
+            if (session.service !== service || session.retired) return
+            addError(session, reason)
+            session.stopRequested.set(true)
+            session.state = "stopping"
+        }
+        requestNativeStop(session)
+    }
+
+    internal fun serviceDestroyed(service: VpnCaptureService, cleanupError: String?) {
+        val session = synchronized(this) { current } ?: return
+        synchronized(session) {
+            if (session.service !== service) return
+            session.serviceCleanupError = cleanupError
+            addError(session, cleanupError)
+            session.serviceDestroyed.countDown()
+        }
+    }
+
+    fun status(captureId: String, generation: String): VpnCaptureReceipt {
+        val session = selected(captureId, generation)
+        return synchronized(session) { session.receipt() }
+    }
+
+    @Synchronized
+    private fun selected(captureId: String, generation: String): Session = current?.takeIf {
+        it.plan.captureId == captureId && it.plan.generation == generation
+    } ?: throw IllegalStateException("VPN_CAPTURE_OWNER_MISMATCH")
+}
+
+object VpnCaptureRuntime { val controller = VpnCaptureController() }

@@ -16,6 +16,10 @@ import (
 // parent/event payload in a prepared queue. Bounds deliberately include JSON
 // escaping and object overhead; they are not a total-process heap limit.
 func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, error) {
+	return metadataBudget(docs, events, false)
+}
+
+func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (int64, error) {
 	limit := int64(contracts.MaxWorkspaceEvidencePublishMemoryBytes)
 	var total int64
 	consume := func(size int64) error {
@@ -33,11 +37,22 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 		if !value.IsValid() {
 			return consume(4)
 		}
+		if value.Kind() == reflect.Interface {
+			if value.IsNil() {
+				return consume(4)
+			}
+			return walk(value.Elem(), depth+1)
+		}
 		if value.Type() == reflect.TypeOf(json.RawMessage{}) {
 			if !value.IsNil() && !json.Valid(value.Bytes()) {
 				return errors.New("EVIDENCE_STAGE_INVALID_JSON")
 			}
-			return consume(int64(value.Len()) + 16)
+			length := int64(value.Len())
+			if freeze {
+				// Freezing calls json.Marshal, which can HTML-escape raw JSON.
+				length *= 6
+			}
+			return consume(length + 16)
 		}
 		if value.Kind() == reflect.Pointer && value.Type().Elem() == reflect.TypeOf(json.RawMessage{}) {
 			if value.IsNil() {
@@ -53,6 +68,16 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 			}
 			return consume(int64(value.Len()) + 16)
 		}
+		// json.Marshal also invokes pointer receiver methods on addressable
+		// slice/struct elements. Those remain callbacks even for host metadata.
+		if value.CanAddr() && value.Addr().CanInterface() {
+			if _, ok := value.Addr().Interface().(json.Marshaler); ok {
+				return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
+			}
+			if _, ok := value.Addr().Interface().(encoding.TextMarshaler); ok {
+				return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
+			}
+		}
 		if value.CanInterface() {
 			if _, ok := value.Interface().(json.Marshaler); ok {
 				return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
@@ -62,7 +87,7 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 			}
 		}
 		switch value.Kind() {
-		case reflect.Pointer, reflect.Interface:
+		case reflect.Pointer:
 			if value.IsNil() {
 				return consume(4)
 			}
@@ -123,9 +148,31 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 			kind := value.Type()
 			for i := 0; i < kind.NumField(); i++ {
 				field := kind.Field(i)
-				name := strings.Split(field.Tag.Get("json"), ",")[0]
-				if field.PkgPath != "" || name == "-" {
+				tag := strings.Split(field.Tag.Get("json"), ",")
+				name := tag[0]
+				if name == "-" {
 					continue
+				}
+				if field.PkgPath != "" {
+					embedded := field.Type
+					if embedded.Kind() == reflect.Pointer {
+						embedded = embedded.Elem()
+					}
+					// Match encoding/json: exported children of an unexported
+					// anonymous struct still participate in serialization.
+					if !field.Anonymous || embedded.Kind() != reflect.Struct {
+						continue
+					}
+				}
+				if freeze {
+					for _, option := range tag[1:] {
+						if option == "omitzero" {
+							zeroer := reflect.TypeFor[interface{ IsZero() bool }]()
+							if field.Type.Implements(zeroer) || reflect.PointerTo(field.Type).Implements(zeroer) {
+								return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
+							}
+						}
+					}
 				}
 				if name == "" {
 					name = field.Name
@@ -142,8 +189,14 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 			return errors.New("EVIDENCE_STAGE_METADATA_TYPE_REJECTED")
 		}
 	}
+	// Freezing replaces each top-level value with an owned RawMessage. Its
+	// wrapper is additional even when the original value is false/typed nil.
+	var wrapper int64
+	if freeze {
+		wrapper = 16
+	}
 	for _, doc := range docs {
-		if err := consume(int64(len(doc.Kind)+len(doc.ID)+len(doc.Workspace))*6 + 128); err != nil {
+		if err := consume(int64(len(doc.Kind)+len(doc.ID)+len(doc.Workspace))*6 + 128 + wrapper); err != nil {
 			return 0, err
 		}
 		if err := walk(reflect.ValueOf(doc.Value), 0); err != nil {
@@ -151,7 +204,7 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 		}
 	}
 	for _, event := range events {
-		if err := consume(int64(len(event.Kind)+len(event.Subject)+len(event.Workspace))*6 + 128); err != nil {
+		if err := consume(int64(len(event.Kind)+len(event.Subject)+len(event.Workspace))*6 + 128 + wrapper); err != nil {
 			return 0, err
 		}
 		if err := walk(reflect.ValueOf(event.Data), 0); err != nil {

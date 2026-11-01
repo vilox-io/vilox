@@ -85,7 +85,7 @@ case "$4" in
    query) python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Row: 0 "+", ".join(k+"="+(json.dumps(d[k],separators=(",",":")) if isinstance(d[k],list) else str(d[k])) for k in ["deviceId","preparationId","allowedApps","listenHost","port","commandScript"]))' "$root/bootstrap";;
    *) exit 16;;
   esac;;
- am) printf 'launch\n' >> "$root/effects"; exec sleep 30;;
+ *"exec am instrument"*) printf 'launch\n' >> "$root/effects"; touch "$root/launched"; exec sleep 30;;
  *"'content' 'query'"*)
   case "$4" in
    *"/configuration"*) python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Row: 0 "+", ".join(k+"="+(json.dumps(d[k],separators=(",",":")) if isinstance(d[k],list) else str(d[k])) for k in ["deviceId","preparationId","allowedApps","listenHost","port","commandScript"]))' "$root/bootstrap";;
@@ -97,7 +97,11 @@ case "$4" in
   [ -f "$root/installed" ] || exit 1
   printf 'package:/data/app/~~frozen/dev.vilox.mobile-123/base.apk\n';;
  *"'sha256sum'"*) printf '%s  /data/app/~~frozen/dev.vilox.mobile-123/base.apk\n' "$(cat "$root/hash")";;
- *"'force-stop'"*) printf 'stop\n' >> "$root/effects";;
+ *"'pm' 'list' 'packages' '-U'"*) printf 'package:dev.vilox.mobile uid:10123\n';;
+ *"'force-stop'"*) printf 'stop\n' >> "$root/effects"; touch "$root/stopped";;
+ *"'ps' '-A' '-o' 'UID,PID,NAME'"*)
+  printf 'UID PID NAME\n0 1 init\n2000 100 adbd\n'
+  if [ -f "$root/launched" ] && [ ! -f "$root/stopped" ]; then printf '10123 77 dev.vilox.mobile\n'; fi;;
  *"'ps' '-A'"*) printf 'PID NAME\n100 adbd\n';;
  *"'dumpsys' 'package' 'installs'"*)
   if [ -f "$root/abandoned" ] && [ -f "$root/abandoned-history" ]; then cat "$root/abandoned-history";
@@ -229,7 +233,7 @@ func TestPreparationRetainsOneTransportAcrossAllStepsAndClosures(t *testing.T) {
 	if f.read(t, "uploaded") != "isolated frozen APK" {
 		t.Fatal("install-write did not deliver the original APK")
 	}
-	if !strings.Contains(f.read(t, "commands"), "-t 42 shell am instrument --user 0 -e androidUserId 0 -w dev.vilox.mobile/.ViloxInstrumentation\n") {
+	if !strings.Contains(f.read(t, "commands"), "exec am instrument --user '0' -e androidUserId '0' -e viloxPreparationId 'prepare_owned' -e viloxDebugTarget '192.0.2.22:5555' -w -r dev.vilox.mobile/.ViloxInstrumentation\n") {
 		t.Fatal("instrumentation did not retain its selected Android user", f.read(t, "commands"))
 	}
 	for _, kind := range []string{"android_native_process", "android_app_command", "package_install_session", "native_launcher", "native_transport"} {
@@ -306,6 +310,30 @@ func TestPreparationConnectionFailureReadsDiagnosticsThroughOriginalTransport(t 
 		t.Fatal("connection failure lost its pinned diagnostic", result, err)
 	}
 	f.assertPinned(t)
+}
+
+func TestPreparationConnectFailureStillClosesItsBootstrapOwnedProcess(t *testing.T) {
+	f := newPreparationFixture(t)
+	for i, step := range f.record.Steps {
+		if step.Kind == "native_connect" {
+			break
+		}
+		f.execute(t, i)
+	}
+	f.provider.DialAgent = func(context.Context, contracts.Device, string) (*providers.Agent, error) {
+		return nil, errors.New("isolated native connection failure")
+	}
+	if _, err := f.provider.ExecutePreparation(context.Background(), f.record, len(f.record.Steps)-1); err == nil {
+		t.Fatal("failed native connection became ready")
+	}
+	resource := contracts.ResourceClosure{OwnerID: f.record.PreparationID, DeviceID: f.record.DeviceID, Kind: "android_native_process"}
+	proof, err := f.provider.ClosePreparationResource(context.Background(), f.record, resource)
+	if err != nil || proof != "owned-android-mobile-process-closed:"+f.record.PreparationID {
+		t.Fatal("supplemental proof requirements blocked the original owned stop", proof, err, f.read(t, "commands"))
+	}
+	if strings.Count(f.read(t, "effects"), "stop\n") != 1 || strings.Contains(f.read(t, "commands"), "/stat") {
+		t.Fatal("closure replayed stop or required process birth", f.read(t, "commands"))
+	}
 }
 
 func newWirelessPreparationFixture(t *testing.T) preparationFixture {
@@ -475,8 +503,14 @@ func TestWirelessConnectionClosureOnlyProvesOriginalTransportAbsence(t *testing.
 	}
 }
 
-func TestNativePreparationDoesNotBindThePhoneBootCycle(t *testing.T) {
+func TestNativeConfigurationDoesNotRebindThePhoneBootCycle(t *testing.T) {
 	f := newPreparationFixture(t)
+	// Planning retains the producer's boot for its launch/retirement proof.
+	// Configuration and transport reattachment must not depend on that boot.
+	plannedCommands := f.read(t, "commands")
+	if providers.BindingString(f.record, "androidNativeBootIdentity") != testBoot || strings.Count(plannedCommands, "boot_id") != 1 {
+		t.Fatal("planning did not retain the original native producer boot", plannedCommands)
+	}
 	f.mark(t, "rebooted")
 	f.record.BaseDevice.BootIdentity = testBoot
 	f.record.BindingProof["androidInstallBootIdentity"] = testBoot
@@ -488,8 +522,9 @@ func TestNativePreparationDoesNotBindThePhoneBootCycle(t *testing.T) {
 			f.execute(t, i)
 		}
 	}
-	if strings.Contains(f.read(t, "commands"), "boot_id") {
-		t.Fatal("native configuration queried the phone boot cycle", f.read(t, "commands"))
+	configurationCommands := strings.TrimPrefix(f.read(t, "commands"), plannedCommands)
+	if strings.Contains(configurationCommands, "boot_id") {
+		t.Fatal("native configuration queried the phone boot cycle", configurationCommands)
 	}
 	if len(f.read(t, "effects")) != 0 {
 		t.Fatal("configuration preparation dispatched device input")

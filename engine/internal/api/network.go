@@ -23,10 +23,25 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "network.androidCapture.prepare", "network.androidCapture.consent", "network.androidCapture.start", "network.androidCapture.stop", "network.androidCapture.status", "network.androidCapture.events":
+		return s.androidCaptureOperation(ctx, p, r)
+	case "network.iosPreparation.snapshot", "network.iosPreparation.plan", "network.iosPreparation.get", "network.iosPreparation.apply", "network.iosPreparation.verify", "network.iosPreparation.close", "network.iosPreparation.materials":
+		return s.iosPreparationOperation(ctx, p, r)
+	case "network.decoder.context.delete":
+		return s.deleteDecoderContext(ctx, r.WorkspaceID, str(r.Params, "contextId"))
+	case "network.decoder.context.create":
+		return s.createDecoderContext(ctx, r)
+	case "network.decoder.context.list":
+		return s.listDecoderContexts(ctx, r.WorkspaceID)
+
+	case "network.recording.export":
+		return s.exportNetworkRecording(ctx, ws, str(x, "recordingId"))
 	case "network.decoders":
 		return s.DecoderCatalog(ctx)
 	case "network.decodeFlow":
 		return s.decodeNetworkFlow(ctx, p, r)
+	case "network.decodeStream.open", "network.decodeStream.read", "network.decodeStream.close":
+		return s.decodeNetworkStream(ctx, p, r)
 	case "network.status":
 		sessions, err := s.Net.Sessions(ctx, ws)
 		if err != nil {

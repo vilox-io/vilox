@@ -71,6 +71,10 @@ private enum NativeTargetValidation {
         return ["id", "text", "class", "bounds", "inputProtection", "enabled", "clickable", "visible", "checked",
                 "focused", "label", "placeholder", "role", "selected", "editable"]
     }
+    static func keyboardFields(_ fields: [String]?) -> Set<String> {
+        let selection = fields.map(Set.init) ?? requiredFields(nil).subtracting(["clickable"])
+        return selection.union(["id", "class", "package", "bounds", "inputProtection", "enabled", "visible", "editable", "focused"])
+    }
     static func point(source: [String: Any], live: [String: Any], sourceIdentity: String, liveIdentity: String,
                       sourcePoint: [Double]?, livePoint: [Double]?, viewport: [String: Any], fields: [String]?) throws -> CGPoint {
         guard !sourceIdentity.isEmpty, sourceIdentity == liveIdentity,
@@ -90,6 +94,9 @@ private enum NativeTargetValidation {
 /// Captures and SDK calls belong to one replaceable execution session.
 final class NativeExecutor {
     private static let inputLog = Logger(subsystem: "dev.vilox.mobile.native", category: "input")
+    private static func logScrollFrame(_ json: String) {
+        inputLog.notice("event=scroll_until_frame data=\(json, privacy: .public)")
+    }
     private struct Capture {
         let sequence: String
         let sessionId: String
@@ -162,11 +169,14 @@ final class NativeExecutor {
         return result
     }
 
-    private func capture(_ app: String, projection: String) throws -> (Capture, Data, [[String: Any]]?) {
+    private func capture(_ app: String, projection: String, fields: Set<String>? = nil) throws -> (Capture, Data, [[String: Any]]?) {
         try checkReadable()
         let sessionId = session.id
         let value: [AnyHashable: Any]
-        do { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection) }
+        do {
+            if let fields { value = try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields) }
+            else { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection) }
+        }
         catch let failure as NSError where failure.domain == ViloxNativeErrorDomain &&
             failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
             throw NativeObservationFailure.captureChanged
@@ -264,9 +274,14 @@ final class NativeExecutor {
         let includeVisibility = fields.contains("visible") || fields.contains("keyboardVisible")
         let value: [AnyHashable: Any]
         do { value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: current), fields: Set(fields)) }
-        catch let error as NSError where error.domain == ViloxNativeErrorDomain &&
-            error.code == ViloxNativeErrorCode.captureChanged.rawValue { throw NativeObservationFailure.captureChanged }
-        catch { throw NativeObservationFailure.captureFailed }
+        catch {
+            NativeReadDiagnostic.record(error, method: .candidate, stage: .nativeCall)
+            let failure = error as NSError
+            if failure.domain == ViloxNativeErrorDomain && failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
+                throw NativeObservationFailure.captureChanged
+            }
+            throw NativeObservationFailure.captureFailed
+        }
         guard let geometry = value["geometry"] as? [String: Any],
               let foreground = geometry["foreground"] as? Bool,
               let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
@@ -391,6 +406,54 @@ final class NativeExecutor {
         return point
     }
 
+    // Bind action facts to the one occurrence chosen from the fresh selector
+    // tree. Clickability is unknown in that tree until this native target read.
+    private func actionTarget(_ source: Capture, index: Int, fields: [String]?, requiresHitPoint: Bool = true) throws -> Capture {
+        guard let target = source.targets[index],
+              let size = source.viewport["physicalSize"] as? [Int], size.count == 2,
+              let transform = source.viewport["transform"] as? [Double], transform.count == 6 else {
+            throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+        }
+        let required = requiresHitPoint ? NativeTargetValidation.requiredFields(fields) : NativeTargetValidation.keyboardFields(fields)
+        let value = try ViloxNativeEvents.targetState(for: target, application: XCUIApplication(bundleIdentifier: source.app), fields: required)
+        guard let raw = value["node"] as? [String: Any], let identity = value["nativeIdentity"] as? String,
+              identity == source.nativeIdentities[index] else { throw NativeTargetValidation.Failure.changed }
+        var live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
+            width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
+        let before = source.nodes[index]
+        let selection = requiresHitPoint ? required.subtracting(["clickable"]) : required
+        let unavailable = Set(before["unavailableFields"] as? [String] ?? []).union(live["unavailableFields"] as? [String] ?? [])
+        guard unavailable.isDisjoint(with: selection) else {
+            if !requiresHitPoint { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            throw NativeTargetValidation.Failure.changed
+        }
+        guard NSDictionary(dictionary: before.filter { selection.contains($0.key) }).isEqual(to: live.filter { selection.contains($0.key) }) else {
+            throw NativeTargetValidation.Failure.changed
+        }
+        live["nodeId"] = before["nodeId"]
+        let point = value["hitPoint"] as? [Double]
+        if let point {
+            guard let bounds = live["bounds"] as? [Int],
+                  (try? NativeHitPointGuard.point(source: point, live: point, bounds: bounds, viewport: source.viewport)) != nil else {
+                throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+            }
+        }
+        var nodes = source.nodes, hitPoints = source.hitPoints
+        nodes[index] = live
+        hitPoints[index] = point
+        func replacing(_ tree: [[String: Any]]) -> [[String: Any]] {
+            tree.map { node in
+                var result = node["nodeId"] as? String == live["nodeId"] as? String ? live : node
+                result["children"] = replacing(node["children"] as? [[String: Any]] ?? [])
+                return result
+            }
+        }
+        return Capture(sequence: source.sequence, sessionId: source.sessionId, app: source.app, orientation: source.orientation,
+            viewport: source.viewport, nodes: nodes, tree: replacing(source.tree), treeComplete: source.treeComplete,
+            targets: source.targets, nativeIdentities: source.nativeIdentities, hitPoints: hitPoints,
+            keyboardVisible: source.keyboardVisible, png: source.png)
+    }
+
     private func validateVisualPixels(_ source: Capture, bounds: [Int]) throws {
         guard source.sessionId == session.id,
               let size = source.viewport["physicalSize"] as? [Int],
@@ -429,7 +492,6 @@ final class NativeExecutor {
             return [tap]
         case "type":
             guard let text = params["text"] as? String else { throw ViloxError.invalid("resolved text required") }
-            let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard)
             guard let selector = params["selector"] as? [String: String],
                   let index = source.nodes.firstIndex(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }) else {
                 throw ViloxError.invalid("captured editable target required")
@@ -442,7 +504,6 @@ final class NativeExecutor {
             guard replace || originalValue != nil || state?["secure"] as? Bool == true else {
                 throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
             }
-            let expected = replace ? text : originalValue.map { $0 + text }
             let identity = source.nativeIdentities[index]
             func hasFocus() throws -> Bool {
                 try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
@@ -451,7 +512,18 @@ final class NativeExecutor {
                 guard try hasFocus() else { throw ViloxError.invalid("captured target lost native keyboard focus") }
             }
             var steps: [Step] = []
-            if try !hasFocus() {
+            if try hasFocus() {
+                let snapshotGuard = targetGuard?["kind"] as? String == "snapshot"
+                let fields = targetGuard?["fields"] as? [String]
+                guard snapshotGuard || (targetGuard?["kind"] as? String == "selector" && fields != nil) else {
+                    throw ViloxError.invalid("keyboard target guard required")
+                }
+                // Keyboard events go to the already focused, retained editor.
+                // Revalidate its selector facts and identity, without requiring
+                // a pointer hit point behind the keyboard.
+                _ = try actionTarget(source, index: index, fields: snapshotGuard ? nil : fields, requiresHitPoint: false)
+            } else {
+                let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard)
                 var tap = try record("tap", point: point)
                 tap.after = focused
                 steps.append(tap)
@@ -459,8 +531,13 @@ final class NativeExecutor {
             if replace {
                 var clear = try record("clearText")
                 clear.before = focused
-                clear.after = {
-                    _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: "")
+                if !text.isEmpty {
+                    // Replacing in two records needs an empty editor before
+                    // the next text record. A final edit's App value belongs
+                    // to the request's explicit verification policy.
+                    clear.after = {
+                        _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: "")
+                    }
                 }
                 steps.append(clear)
             } else {
@@ -471,18 +548,6 @@ final class NativeExecutor {
             if !text.isEmpty {
                 var type = try record("text", text: text)
                 type.before = focused
-                type.after = {
-                    if let expected {
-                        _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expected)
-                    } else {
-                        // Secure append can write at the native caret end, but
-                        // it cannot reconstruct or claim the hidden raw value.
-                        let state = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: nil)
-                        guard state["secure"] as? Bool == true, state["empty"] as? Bool == false else {
-                            throw ViloxError.invalid("native secure input not confirmed")
-                        }
-                    }
-                }
                 steps.append(type)
             }
             return steps
@@ -599,6 +664,7 @@ final class NativeExecutor {
     // Legacy commands and Act share record submission, callback ownership,
     // focus/readback steps and stop admission. Neither owns a second SDK lane.
     private func perform(_ steps: [Step], task: ExecutionSession.Task, check: @escaping () throws -> Void,
+                         beforeDispatch: (() throws -> Void)? = nil,
                          completion: @escaping (String, String?, Int) -> Void) {
         let requestId = task.requestId ?? ""
         var completed = 0
@@ -618,7 +684,7 @@ final class NativeExecutor {
             catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_SESSION_STOPPING"); return }
             do { try step.before?() }
             catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_TARGET_PRECONDITION_CHANGED"); return }
-            do { try check() }
+            do { try check(); try beforeDispatch?(); try check() }
             catch let error as NativeActFailureError { finish(completed == 0 ? "rejected" : "failed", error.code); return }
             catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_SESSION_STOPPING"); return }
             do {
@@ -711,6 +777,15 @@ extension NativeExecutor {
         var result: NativeActResult
         private var stage = "resolve"
         private var stageStarted = DispatchTime.now().uptimeNanoseconds
+        private var scrollInputBatches = 0
+        private var scrollInputsCompleted = 0
+        private var lastScrollFrame: [String: Any]?
+
+        private func emitScrollFrame(_ summary: [String: Any]) {
+            // Only fixed tags, input identity and numeric/boolean frame facts enter this object.
+            let data = try! JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
+            NativeExecutor.logScrollFrame(String(decoding: data, as: UTF8.self))
+        }
 
         init(_ executor: NativeExecutor, _ request: NativeActRequest, _ task: ExecutionSession.Task, started: UInt64) {
             self.executor = executor; self.request = request; self.task = task
@@ -754,13 +829,30 @@ extension NativeExecutor {
             }
             visit(try object(selector))
             if request.action.kind == "setChecked" { result.insert("checked") }
-            if request.action.kind == "scrollUntil" { result.insert("scrollable") }
+            if request.action.kind == "scrollUntil" && request.target == nil { result.insert("scrollable") }
             return Array(result)
         }
         private func sample() throws -> Capture {
             try check()
+            let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
+            Thread.current.threadDictionary["ViloxExecutionTrace"] = request.actionId
+            defer {
+                if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
+                else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
+            }
             let frame: Capture
-            do { frame = try executor.capture(request.app, projection: "tree").0 }
+            do {
+                if request.capture == "afterTreeDiff" { frame = try executor.capture(request.app, projection: "tree").0 }
+                else {
+                    var requested = NativeTargetValidation.requiredFields([]).subtracting(["clickable"])
+                    for selector in [request.target?.selector, request.action.to?.selector, request.action.until, request.verify?.selector] {
+                        requested.formUnion(try fields(selector))
+                    }
+                    if request.verify?.kind == "valueEquals" { requested.insert("text") }
+                    if request.action.kind == "type" { requested.insert("focused") }
+                    frame = try executor.capture(request.app, projection: "tree", fields: requested).0
+                }
+            }
             catch { try check(); throw error }
             try check()
             guard frame.app == request.app, frame.treeComplete else { throw NativeActFailureError.code("APP_NOT_FOREGROUND") }
@@ -772,18 +864,55 @@ extension NativeExecutor {
             return frame.nodes.indices.filter { ids.contains(frame.nodes[$0]["nodeId"] as? String ?? "") }
         }
         private func untilVisible(_ frame: Capture, _ selector: Selector) throws -> Bool {
+            var summary: [String: Any] = ["event": "scroll_until_frame", "phase": "predicate",
+                "actionId": request.actionId, "sessionId": request.sessionId, "sequence": request.sequence,
+                "captureSeq": frame.sequence, "timeMs": DispatchTime.now().uptimeNanoseconds / 1_000_000,
+                "viewport": frame.viewport["physicalSize"] ?? NSNull(), "decision": "error",
+                "regionMatchCount": NSNull(), "untilMatchCount": NSNull(), "nativeVisible": NSNull(),
+                "ancestorClip": NSNull(), "effectiveRect": NSNull(), "clipEvaluated": false,
+                "keyboardKnown": frame.keyboardVisible != nil, "keyboardVisible": frame.keyboardVisible.map { $0 as Any } ?? NSNull(),
+                "keyboardRects": NSNull(), "inputBatchCount": scrollInputBatches, "inputCount": scrollInputsCompleted,
+                "inputCountBasis": "completed_native_records"]
+            if let visible = frame.keyboardVisible {
+                if !visible { summary["keyboardRects"] = [[Int]]() }
+                else {
+                    let keyboards = frame.nodes.filter { $0["class"] as? String == String(XCUIElement.ElementType.keyboard.rawValue) && $0["visible"] as? Bool == true }
+                    let rectangles = keyboards.compactMap { node -> [Int]? in
+                        guard Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]),
+                              let bounds = node["bounds"] as? [Int], bounds.count == 4 else { return nil }
+                        return bounds
+                    }
+                    if !keyboards.isEmpty && rectangles.count == keyboards.count { summary["keyboardRects"] = rectangles }
+                }
+            }
+            defer { lastScrollFrame = summary; emitScrollFrame(summary) }
+            if request.target != nil && request.target?.selector == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }
             let scoped: Selector
             if let container = request.target?.selector {
                 scoped = .object(["kind": .string("descendant"), "ancestor": container, "locator": selector])
             } else { scoped = selector }
+            if let container = request.target?.selector {
+                let regions = try matches(frame, container)
+                summary["regionMatchCount"] = regions.count
+                guard regions.count <= 1 else { throw NativeActFailureError.code("AMBIGUOUS") }
+                if regions.isEmpty { summary["decision"] = "continue"; return false }
+            }
             let found = try matches(frame, scoped)
+            summary["untilMatchCount"] = found.count
             guard found.count <= 1 else { throw NativeActFailureError.code("AMBIGUOUS") }
-            guard let index = found.first else { return false }
+            guard let index = found.first else { summary["decision"] = "continue"; return false }
             guard let visible = frame.nodes[index]["visible"] as? Bool,
                   !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("visible") else {
                 throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
             }
-            return visible
+            summary["nativeVisible"] = visible
+            if !visible { summary["decision"] = "continue"; return false }
+            summary["clipEvaluated"] = true
+            do {
+                summary["effectiveRect"] = try clipped(frame, index, requireEnabled: false, diagnostic: { summary["ancestorClip"] = $0 })
+                summary["decision"] = "satisfied"; return true
+            }
+            catch let error as NativeActFailureError where error.code == "TARGET_NOT_VISIBLE" { summary["decision"] = "continue"; return false }
         }
         private func reference(_ frame: Capture, _ index: Int) -> String {
             reference(frame, index, path: paths(frame)[frame.nodes[index]["nodeId"] as! String]!)
@@ -807,7 +936,8 @@ extension NativeExecutor {
             NativeActTargetInfo(bounds: target.bounds.map(Int64.init), matchCount: target.index == nil ? 0 : 1,
                                 nodeRef: target.index.map { reference(frame, $0) }, point: target.point)
         }
-        private func clipped(_ frame: Capture, _ index: Int) throws -> [Int] {
+        private func clipped(_ frame: Capture, _ index: Int, requireEnabled: Bool = true, point: [Double]? = nil,
+                             diagnostic: (([Int]) -> Void)? = nil) throws -> [Int] {
             let id = frame.nodes[index]["nodeId"] as? String
             var path: [[String: Any]] = []
             func find(_ nodes: [[String: Any]], _ parents: [[String: Any]]) -> Bool {
@@ -822,14 +952,44 @@ extension NativeExecutor {
             var box = [0, 0, size[0], size[1]]
             for node in path {
                 try check()
-                guard node["enabled"] as? Bool == true else { throw NativeActFailureError.code("TARGET_NOT_ENABLED") }
-                guard let bounds = node["bounds"] as? [Int], bounds.count == 4 else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+                if requireEnabled && node["enabled"] as? Bool != true { throw NativeActFailureError.code("TARGET_NOT_ENABLED") }
+                guard let bounds = node["bounds"] as? [Int], bounds.count == 4,
+                      !(node["unavailableFields"] as? [String] ?? []).contains("bounds") else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
                 box = [max(box[0], bounds[0]), max(box[1], bounds[1]), min(box[2], bounds[2]), min(box[3], bounds[3])]
             }
+            diagnostic?(box)
             guard box[0] < box[2], box[1] < box[3] else { throw NativeActFailureError.code("TARGET_NOT_VISIBLE") }
-            return box
+            var regions = [box]
+            if frame.keyboardVisible == true {
+                // AX frames can extend behind the keyboard. A container hit
+                // point proves one reachable location, not that whole frame.
+                let keyboardClass = String(XCUIElement.ElementType.keyboard.rawValue)
+                let keyboards = frame.nodes.filter { $0["class"] as? String == keyboardClass && $0["visible"] as? Bool == true }
+                guard !keyboards.isEmpty else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+                for keyboard in keyboards where !path.contains(where: { $0["nodeId"] as? String == keyboard["nodeId"] as? String }) {
+                    guard let cut = keyboard["bounds"] as? [Int], cut.count == 4,
+                          Set(keyboard["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else {
+                        throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+                    }
+                    regions = regions.flatMap { region -> [[Int]] in
+                        let overlap = [max(region[0], cut[0]), max(region[1], cut[1]), min(region[2], cut[2]), min(region[3], cut[3])]
+                        if overlap[0] >= overlap[2] || overlap[1] >= overlap[3] { return [region] }
+                        return [[region[0], region[1], region[2], overlap[1]], [region[0], overlap[3], region[2], region[3]],
+                                [region[0], overlap[1], overlap[0], overlap[3]], [overlap[2], overlap[1], region[2], overlap[3]]]
+                            .filter { $0[0] < $0[2] && $0[1] < $0[3] }
+                    }
+                }
+            }
+            guard !regions.isEmpty else { throw NativeActFailureError.code("TARGET_NOT_VISIBLE") }
+            if let point {
+                guard let region = regions.first(where: { point[0] >= Double($0[0]) && point[0] < Double($0[2]) && point[1] >= Double($0[1]) && point[1] < Double($0[3]) }) else {
+                    throw NativeActFailureError.code("TARGET_COVERED")
+                }
+                return region
+            }
+            return regions.max { ($0[2] - $0[0]) * ($0[3] - $0[1]) < ($1[2] - $1[0]) * ($1[3] - $1[1]) }!
         }
-        private func resolve(_ frame: Capture, _ spec: NativeActTarget, requiresInput: Bool = true) throws -> Target {
+        private func resolve(_ frame: inout Capture, _ spec: NativeActTarget, requiresInput: Bool = true) throws -> Target {
             if let point = spec.point {
                 _ = try executor.logicalPoint(point, frame)
                 return Target(index: nil, bounds: [Int(floor(point[0])), Int(floor(point[1])), Int(floor(point[0])) + 1, Int(floor(point[1])) + 1], point: point)
@@ -848,7 +1008,28 @@ extension NativeExecutor {
                 }
                 throw NativeActFailureError.code(found.isEmpty ? "TARGET_NOT_FOUND" : "AMBIGUOUS")
             }
-            let index = found[0], node = frame.nodes[index]
+            let index = found[0]
+            if requiresInput && request.action.kind == "type" {
+                let node = frame.nodes[index]
+                guard let focused = node["focused"] as? Bool,
+                      !(node["unavailableFields"] as? [String] ?? []).contains("focused") else {
+                    throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+                }
+                if focused {
+                    guard node["editable"] as? Bool == true else { throw NativeActFailureError.code("TARGET_NOT_EDITABLE") }
+                    guard node["enabled"] as? Bool == true else { throw NativeActFailureError.code("TARGET_NOT_ENABLED") }
+                    guard frame.targets[index] != nil, let bounds = node["bounds"] as? [Int], bounds.count == 4 else {
+                        throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+                    }
+                    // prepare(type) proves current native focus and consumed
+                    // selector facts on this same AX binding before any input.
+                    return Target(index: index, bounds: bounds, point: nil)
+                }
+            }
+            if requiresInput && request.capture != "afterTreeDiff" {
+                frame = try executor.actionTarget(frame, index: index, fields: try fields(selector))
+            }
+            let node = frame.nodes[index]
             result.target = NativeActTargetInfo(bounds: (node["bounds"] as? [Int] ?? [0, 0, 0, 0]).map(Int64.init), matchCount: 1, nodeRef: reference(frame, index))
             guard let bounds = node["bounds"] as? [Int], bounds.count == 4 else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             // A satisfied setChecked is a read, so it needs no input point,
@@ -868,7 +1049,7 @@ extension NativeExecutor {
             _ = try executor.selectedPoint(params, frame, requestId: request.actionId,
                     targetGuard: ["kind": "selector", "fields": try fields(selector)])
         }
-        private func prepare(_ frame: Capture, _ target: Target?) throws -> [Step] {
+        private func prepare(_ frame: inout Capture, _ target: Target?) throws -> [Step] {
             let kind = request.action.kind
             var params: [String: Any] = ["app": request.app]
             if let target {
@@ -887,20 +1068,20 @@ extension NativeExecutor {
                 params["key"] = request.action.key
             case "swipe" where request.action.to != nil, "drag":
                 guard let target, let spec = request.action.to else { throw NativeActFailureError.code("TARGET_REQUIRED") }
-                let destination = try resolve(frame, spec)
+                let destination = try resolve(&frame, spec)
                 try guardTarget(frame, target, request.target?.selector)
                 try guardTarget(frame, destination, spec.selector)
                 params["from"] = try target.inputPoint(); params["to"] = try destination.inputPoint()
             case "swipe", "scrollUntil":
                 guard let direction = request.action.direction else { throw NativeActFailureError.code("INVALID_REQUEST") }
                 guard let target, target.index != nil else { throw NativeActFailureError.code("TARGET_REQUIRED") }
-                if kind == "scrollUntil" {
+                if kind == "scrollUntil" && request.target == nil {
                     guard let scrollable = frame.nodes[target.index!]["scrollable"] as? Bool,
                           !(frame.nodes[target.index!]["unavailableFields"] as? [String] ?? []).contains("scrollable") else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
                     guard scrollable else { throw NativeActFailureError.code("TARGET_REQUIRED") }
                 }
                 try guardTarget(frame, target, request.target?.selector)
-                let b = try clipped(frame, target.index!).map(Double.init), x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2
+                let b = try clipped(frame, target.index!, point: target.inputPoint()).map(Double.init), x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2
                 let left = b[0] + (b[2] - b[0]) / 5, right = b[2] - (b[2] - b[0]) / 5
                 let top = b[1] + (b[3] - b[1]) / 5, bottom = b[3] - (b[3] - b[1]) / 5
                 params["from"] = direction == "left" ? [right, y] : direction == "right" ? [left, y] : direction == "down" ? [x, top] : [x, bottom]
@@ -921,11 +1102,18 @@ extension NativeExecutor {
         }
         private func inject(_ steps: [Step], frame: Capture) async throws {
             try check()
+            if request.action.kind == "scrollUntil" { scrollInputBatches += 1 }
             let completion: (String, String?, Int) = await withCheckedContinuation { continuation in
-                executor.perform(steps, task: task, check: { try self.check(); try self.executor.validateForeground(frame) }) { status, code, completed in
+                // A completed native record may itself dismiss or crash its
+                // App. Geometry admits each next record, not the callback of
+                // the record which already completed. Session/deadline checks
+                // still run after every native acknowledgement.
+                executor.perform(steps, task: task, check: { try self.check() },
+                                 beforeDispatch: { try self.executor.validateForeground(frame) }) { status, code, completed in
                     continuation.resume(returning: (status, code, completed))
                 }
             }
+            if request.action.kind == "scrollUntil" { scrollInputsCompleted += completion.2 }
             if completion.0 == "interrupted" { result.effect = "unknown"; throw NativeActFailureError.code("INJECTION_UNCONFIRMED") }
             if completion.2 > 0 { result.effect = "applied" }
             guard completion.0 == "completed" else {
@@ -975,7 +1163,13 @@ extension NativeExecutor {
                     guard let selector = request.verify?.selector else { throw NativeActFailureError.code("INVALID_REQUEST") }
                     let found = try matches(frame, selector)
                     guard found.count <= 1 else { throw NativeActFailureError.code("AMBIGUOUS") }
-                    verified = verified && found.count == 1 && frame.nodes[found[0]]["visible"] as? Bool == true
+                    if let index = found.first {
+                        guard let visible = frame.nodes[index]["visible"] as? Bool,
+                              !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("visible") else {
+                            throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+                        }
+                        verified = verified && visible
+                    } else { verified = false }
                 case "none": break
                 default: throw NativeActFailureError.code("INVALID_REQUEST")
                 }
@@ -1025,7 +1219,42 @@ extension NativeExecutor {
             }
             return result
         }
+        private func admit(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (Capture, Target?, [Step]) {
+            var frame = initial, target: Target?
+            var prepared: [Step]
+            while true {
+                if request.action.kind == "scrollUntil", let until = request.action.until, try untilVisible(frame, until) {
+                    return (frame, nil, [])
+                }
+                do {
+                    target = try actionTarget.map { try resolve(&frame, $0, requiresInput: request.action.kind != "setChecked") }
+                    if let target { result.target = info(frame, target) }
+                    if request.action.kind == "setChecked" {
+                        guard let index = target?.index, let checked = frame.nodes[index]["checked"] as? Bool,
+                              !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("checked") else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+                        if checked == request.action.checked { return (frame, target, []) }
+                        target = try actionTarget.map { try resolve(&frame, $0) }
+                    }
+                    prepared = try prepare(&frame, target)
+                    if let target { result.target = info(frame, target) }
+                    return (frame, target, prepared)
+                } catch let error as NativeActFailureError {
+                    guard ["TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_COVERED", "TARGET_NOT_STABLE"].contains(error.code) else { throw error }
+                    try check(); await Task.yield(); frame = try sample()
+                } catch NativeTargetValidation.Failure.changed {
+                    try check(); await Task.yield(); frame = try sample()
+                }
+            }
+        }
         func execute() async -> NativeActResult {
+            defer {
+                if var terminal = lastScrollFrame {
+                    terminal["phase"] = "terminal"; terminal["inputBatchCount"] = scrollInputBatches
+                    terminal["inputCount"] = scrollInputsCompleted; terminal["effect"] = result.effect
+                    terminal["failure"] = result.failure.map { $0 as Any } ?? NSNull()
+                    emitScrollFrame(terminal)
+                }
+            }
             do {
                 try check()
                 guard executor.allowed.contains(request.app) else { throw NativeActFailureError.code("APP_OUT_OF_SCOPE") }
@@ -1055,27 +1284,8 @@ extension NativeExecutor {
                         actionTarget = NativeActTarget(selector: selector)
                     }
                 }
-                var prepared: [Step] = []
-                while true {
-                    do {
-                        target = try actionTarget.map { try resolve(frame, $0, requiresInput: request.action.kind != "setChecked") }
-                        if let target { result.target = info(frame, target) }
-                        if request.action.kind == "setChecked" {
-                            guard let index = target?.index, let checked = frame.nodes[index]["checked"] as? Bool,
-                                  !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("checked") else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-                            if checked == request.action.checked { prepared = []; break }
-                            target = try actionTarget.map { try resolve(frame, $0) }
-                        }
-                        prepared = try prepare(frame, target)
-                        if let target { result.target = info(frame, target) }
-                        break
-                    } catch let error as NativeActFailureError {
-                        guard ["TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_COVERED", "TARGET_NOT_STABLE"].contains(error.code) else { throw error }
-                        try check(); await Task.yield(); frame = try sample()
-                    } catch NativeTargetValidation.Failure.changed {
-                        try check(); await Task.yield(); frame = try sample()
-                    }
-                }
+                var prepared: [Step]
+                (frame, target, prepared) = try await admit(frame, actionTarget)
                 let selectedFrame = frame, selectedTarget = target
                 phase("act")
                 if request.action.kind == "scrollUntil" {
@@ -1087,8 +1297,9 @@ extension NativeExecutor {
                         try await inject(prepared, frame: frame); swipes += 1
                         frame = try sample()
                         if try untilVisible(frame, until) { break }
-                        target = try actionTarget.map { try resolve(frame, $0) }
-                        prepared = try prepare(frame, target)
+                        phase("wait")
+                        (frame, target, prepared) = try await admit(frame, actionTarget)
+                        phase("act")
                     }
                 } else if !prepared.isEmpty { try await inject(prepared, frame: frame) }
                 phase("verify")

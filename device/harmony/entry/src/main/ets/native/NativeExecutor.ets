@@ -6,7 +6,7 @@ import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import image from '@ohos.multimedia.image';
 import { Capability, NativeActRequest, NativeActResult, NativeCandidate, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
-import { NativeAct, ActFrame, ActPort, ActFailure, NativeTargetChanged } from './NativeAct';
+import { NativeAct, ActFrame, ActPort, ActFailure, NativeTargetChanged, actNow } from './NativeAct';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { awaitAbilityForeground, awaitAbilityBackground } from './AbilityFocus';
@@ -14,6 +14,7 @@ import { VisualGuardValue, visualGuardBounds } from './VisualGuard';
 import { LayoutCapture, LayoutIdentity, parseNativeLayout, sameLayoutIdentity } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
 import { TextInputGuard, TextInputStep, TextInputCheck, TextInputReadAPI, TextInputFailureBasis } from './TextInputGuard';
+import { freshConditionIntervalMs } from './ComponentChanges';
 interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; visualGuard?: VisualGuardValue; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
@@ -23,7 +24,12 @@ interface PendingCapture { frame: NodeFrame; capture: Capture; }
 enum TextInputReadPurpose { Focus, Edit, Readback }
 interface TextInputState { text: string; bounds: Array<number>; focused: boolean; }
 interface OperationCompletion { status: string; code: string; }
-interface TextInputProgress { completed: boolean; lastCompletedStep: TextInputStep; }
+interface TextInputProgress { sessionId: string; sequence: string; completed: boolean; lastCompletedStep: TextInputStep; }
+enum TextInputPhase {
+  Start = 'start', Admitted = 'admitted', Dispatch = 'dispatch', Completed = 'completed',
+  Unconfirmed = 'unconfirmed', NotDispatched = 'not_dispatched', NotNeeded = 'not_needed',
+  Readback = 'readback', Failed = 'failed', Rejected = 'rejected', Finished = 'finished'
+}
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private seq: number = 0;
@@ -70,6 +76,16 @@ export class NativeExecutor implements ActPort {
   async act(request: NativeActRequest, task: ExecutionTask): Promise<NativeActResult> {
     const action = new NativeAct(this.session, this.allowed, this);
     return action.execute(request, task);
+  }
+  async changeGeneration(current: () => void): Promise<string | undefined> {
+    current(); const generation = await this.driver.changeGeneration(); current(); return generation;
+  }
+  async waitForChange(generation: string | undefined, current: () => void, task: ExecutionTask): Promise<void> {
+    current();
+    if (generation === undefined) { return; }
+    const remaining = task.deadline === undefined ? freshConditionIntervalMs : Math.max(0, task.deadline - actNow());
+    await this.driver.waitForChange(generation, Math.min(freshConditionIntervalMs, remaining));
+    current();
   }
   async readActFrame(app: string, current: () => void, task: ExecutionTask, pixels: boolean = false): Promise<ActFrame> {
     current();
@@ -311,7 +327,7 @@ export class NativeExecutor implements ActPort {
     this.currentTarget(before, identity, expected, command.targetGuard);
     // This selector is the captured numeric accessibility ID. UiTest
     // retains the returned widget's native hash and
-    // window identity through its eventual click/inputText dispatch.
+    // window identity through its eventual click/text-edit dispatch.
     const targets = await this.driver.findComponents(identity.accessibilityId, source.app, () => {
       if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { throw new Error('native sessionId changed during lookup'); }
     });
@@ -466,7 +482,18 @@ export class NativeExecutor implements ActPort {
     // proves the original native target and its value; it admits no next input.
     return { text: current.text!, bounds: current.bounds, focused: !!current.focused };
   }
+  private textInputPhase(progress: TextInputProgress, step: TextInputStep, phase: TextInputPhase,
+    state?: TextInputState): void {
+    // Correlate the original input with platform paste/IME logs. SDK settlement
+    // and App value changes are distinct; never log text, selectors or errors.
+    let message = 'VILOX_TEXT_INPUT_PHASE session=' + progress.sessionId + ' sequence=' + progress.sequence +
+      ' time_ms=' + String(systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false)) +
+      ' step=' + step + ' phase=' + phase;
+    if (state !== undefined) { message += ' valueEmpty=' + String(state.text.length === 0) + ' focused=' + String(state.focused); }
+    console.info(message);
+  }
   private textInputFailure(progress: TextInputProgress, basis: string): OperationCompletion {
+    this.textInputPhase(progress, progress.lastCompletedStep, progress.completed ? TextInputPhase.Failed : TextInputPhase.Rejected);
     return this.completion(progress.completed ? 'failed' : 'rejected', basis);
   }
   private async textInputEffect(task: ExecutionTask, progress: TextInputProgress, step: TextInputStep,
@@ -476,14 +503,21 @@ export class NativeExecutor implements ActPort {
     try {
       await this.session.step(task, () => {
         dispatched = true;
+        this.textInputPhase(progress, step, TextInputPhase.Dispatch);
         return action();
       });
     } catch (error) {
-      if (dispatched) { throw new Error('text input dispatch completion unconfirmed'); }
+      if (dispatched) {
+        this.textInputPhase(progress, step, TextInputPhase.Unconfirmed);
+        console.error('VILOX_TEXT_INPUT_UNCONFIRMED ' + guard.terminalBasis(TextInputFailureBasis.Dispatch, error));
+        throw new Error('text input dispatch completion unconfirmed');
+      }
+      this.textInputPhase(progress, step, TextInputPhase.NotDispatched);
       return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Stopped, error));
     }
     progress.completed = true;
     progress.lastCompletedStep = step;
+    this.textInputPhase(progress, step, TextInputPhase.Completed);
     return undefined;
   }
   private async focusTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
@@ -498,7 +532,7 @@ export class NativeExecutor implements ActPort {
       const captured = frame.nodes.find((node: UINode) => node.nodeId === selector?.nodeId);
       if (captured?.focused) {
         const state = await this.textInputState(command, frame, TextInputReadPurpose.Focus, guard);
-        if (state.focused) { return undefined; }
+        if (state.focused) { this.textInputPhase(progress, TextInputStep.Focus, TextInputPhase.Admitted, state); return undefined; }
       }
       // Ordinary selector admission already checks the captured tuple and
       // uniqueness around one SDK handle lookup. Its click resolves that same
@@ -515,14 +549,16 @@ export class NativeExecutor implements ActPort {
   }
   private async textInputStep(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
     progress: TextInputProgress, step: TextInputStep, requiredText: string | undefined,
-    action: (state: TextInputState) => Promise<void>): Promise<OperationCompletion | undefined> {
+    prepare: (state: TextInputState) => () => Promise<void>): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(step, progress.lastCompletedStep);
-    let state: TextInputState;
+    let action: () => Promise<void>;
     try {
-      state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard);
+      const state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard);
       if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
+      action = prepare(state);
+      this.textInputPhase(progress, step, TextInputPhase.Admitted, state);
     } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
-    return this.textInputEffect(task, progress, step, guard, () => action(state));
+    return this.textInputEffect(task, progress, step, guard, action);
   }
   private async clearTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
     progress: TextInputProgress): Promise<OperationCompletion | undefined> {
@@ -530,17 +566,18 @@ export class NativeExecutor implements ActPort {
     let state: TextInputState;
     try { state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
+    this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.Admitted, state);
     // This fresh bound-target read proves there is nothing to delete. An
     // insertion still admits itself with another current empty-value read;
     // skipped key actions never become completed native effects.
-    if (state.text.length === 0) { return undefined; }
+    if (state.text.length === 0) { this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.NotNeeded); return undefined; }
     // Component.clearText deletes once per old UTF-8 byte. Use a constant
     // number of official key actions; never fall back to that deletion loop.
     const failure = await this.textInputEffect(task, progress, TextInputStep.SelectAll, guard,
       () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A));
     if (failure) { return failure; }
     return this.textInputStep(command, task, frame, progress, TextInputStep.Delete, undefined,
-      () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
+      () => () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
   }
   private async textInputReadback(command: NativeCommand, frame: NodeFrame,
     progress: TextInputProgress, expected: string | undefined): Promise<OperationCompletion | undefined> {
@@ -548,6 +585,7 @@ export class NativeExecutor implements ActPort {
     let state: TextInputState;
     try { state = await this.textInputState(command, frame, TextInputReadPurpose.Readback, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Readback, error)); }
+    this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Readback, state);
     try { if (expected !== undefined) { guard.expect(state.text === expected, TextInputCheck.ReadbackValue); } }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Mismatch)); }
     progress.lastCompletedStep = TextInputStep.VerifyFinal;
@@ -556,26 +594,39 @@ export class NativeExecutor implements ActPort {
   private async inputText(command: NativeCommand, task: ExecutionTask, frame: NodeFrame): Promise<OperationCompletion> {
     const params = command.params as Params;
     const text = params.text!;
-    const progress: TextInputProgress = { completed: false, lastCompletedStep: TextInputStep.None };
+    // The supported shell text entry takes one literal argv value. NUL cannot
+    // be represented there; reject before focus or a destructive replace.
+    if (text.indexOf('\u0000') >= 0) { return this.completion('rejected', 'text_input_argument_unrepresentable'); }
+    const shell = "uitest uiInput text '" + text.replace(/'/g, "'\"'\"'") + "'";
+    const progress: TextInputProgress = { sessionId: command.sessionId, sequence: command.sequence,
+      completed: false, lastCompletedStep: TextInputStep.None };
+    this.textInputPhase(progress, TextInputStep.None, TextInputPhase.Start);
     let failure = await this.focusTextInput(command, task, frame, progress);
     if (failure) { return failure; }
     if (params.replace) {
       failure = await this.clearTextInput(command, task, frame, progress);
       if (failure) { return failure; }
     }
-    if (text.length > 0 || !params.replace) {
+    if (text.length > 0) {
+      if (!params.replace) {
+        failure = await this.textInputStep(command, task, frame, progress, TextInputStep.MoveToEnd, undefined,
+          () => () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END));
+        if (failure) { return failure; }
+      }
       failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert, params.replace ? '' : undefined,
-        (state: TextInputState) => {
-          // This admission just proved an empty editor. Asking UiTest to append
-          // would move to its end and add another SDK focus delay; only an
-          // actual append needs that cursor movement.
-          // Use UiTest's literal-text mode for every string. Its default ASCII
-          // key events pass through the IME, which can substitute punctuation
-          // and insert paired characters. The same official paste path already
-          // handles Unicode and long strings; a failed paste is never retried
-          // as keystrokes. Key operations remain separate from text insertion.
-          return this.driver.inputText({ x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
-            y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: !params.replace, paste: true });
+        () => async (): Promise<void> => {
+          // Unlike Driver.inputText(Point,...), the official shell text entry
+          // uses the already focused editor without clicking or moving its
+          // caret. Its Unicode paste is staged by TestServer, whose permission
+          // is independent of an App's one-shot clipboard-read grant.
+          const seconds = task.deadline === undefined ? 0 : Math.max(1, Math.ceil((task.deadline - actNow()) / 1000));
+          const result = await abilityDelegatorRegistry.getAbilityDelegator().executeShellCommand(shell, seconds);
+          // uiInput prints the framework error but can still exit zero. Only
+          // its empty NO_ERROR output confirms completion. A lost or error
+          // reply may follow input; let the existing step retain unknown.
+          if (result.exitCode !== 0 || !['', '\n', '\r\n'].includes(result.stdResult)) {
+            throw new Error('text_input_shell_completion_unconfirmed');
+          }
         });
       if (failure) { return failure; }
     }
@@ -585,10 +636,15 @@ export class NativeExecutor implements ActPort {
     // values and business effects belong to the author's explicit assertions.
     failure = await this.textInputReadback(command, frame, progress, params.replace && text.length === 0 ? '' : undefined);
     if (failure) { return failure; }
+    this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Finished);
     return this.completion('completed', 'text_input_completed_target_verified');
   }
-  private speed(distance: number, durationMs?: number): number {
-    if (durationMs === undefined) { return 600; }
+  private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
+    if (durationMs === undefined) {
+      // Swipe/drag defaults describe the same physical duration at every density.
+      // Only this unspecified duration may reach the SDK's speed boundaries.
+      return defaultDurationMs === undefined ? 600 : Math.max(200, Math.min(40000, Math.round(distance * 1000 / defaultDurationMs)));
+    }
     const speed = Math.round(distance * 1000 / durationMs);
     // UiTest silently substitutes 600 outside this range. Reject before input
     // instead of accepting a caller duration the platform cannot represent.
@@ -699,7 +755,7 @@ export class NativeExecutor implements ActPort {
           // rounding could move a valid point onto the excluded display edge.
           const from = p.from.map((n: number) => Math.floor(n));
           const to = p.to.map((n: number) => Math.floor(n));
-          const speed = this.speed(Math.hypot(to[0] - from[0], to[1] - from[1]), p.durationMs);
+          const speed = this.speed(Math.hypot(to[0] - from[0], to[1] - from[1]), p.durationMs, 300);
           await this.dispatchCurrent(command, task, frame, () => command.operation === 'drag' ? this.driver.drag(from[0], from[1], to[0], to[1], speed) : this.driver.swipe(from[0], from[1], to[0], to[1], speed));
           break;
         }

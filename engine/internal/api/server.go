@@ -9,10 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/flowdecode"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -22,6 +24,8 @@ import (
 )
 
 type Server struct {
+	DecodeStreams  *flowdecode.FlowStreamService
+	SDK            *appsdk.Manager
 	Media          *authority.Media
 	Store          *store.Store
 	Auth           *authz.Auth

@@ -21,7 +21,7 @@ if (ROOT / 'engine/cmd/viloxd').exists():
 required = ('contracts/schema.json', 'engine/go.mod', 'engine/cmd/vilox/main.go',
             'engine/cmd/vilox-engine/main.go', 'worker/package-lock.json',
             'desktop/package-lock.json', 'desktop/src-tauri/Cargo.lock',
-            'device/ios/Vilox.xcodeproj/project.pbxproj', 'docs/ARCHITECTURE.md')
+            'device/ios/Vilox.xcodeproj/project.pbxproj', 'docs/PRODUCT-PLAN.md')
 errors += [f'missing build source: {name}' for name in required if not (ROOT / name).is_file()]
 
 

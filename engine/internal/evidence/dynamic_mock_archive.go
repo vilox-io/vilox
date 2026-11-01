@@ -10,7 +10,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func archivedRuleSnapshots(report any) ([]contracts.NetworkRuleSnapshot, error) {
+func archivedNetworkEnvelope(report any) (map[string]any, error) {
 	envelope, ok := report.(map[string]any)
 	if !ok {
 		return nil, errors.New("REPORT_NETWORK_MANIFEST_INVALID")
@@ -20,6 +20,14 @@ func archivedRuleSnapshots(report any) ([]contracts.NetworkRuleSnapshot, error) 
 		if err != nil || contracts.DecodeJSON(body, &envelope) != nil {
 			return nil, errors.New("REPORT_NETWORK_MANIFEST_INVALID")
 		}
+	}
+	return envelope, nil
+}
+
+func archivedRuleSnapshots(report any) ([]contracts.NetworkRuleSnapshot, error) {
+	envelope, err := archivedNetworkEnvelope(report)
+	if err != nil {
+		return nil, err
 	}
 	value, present := envelope["networkRuleSnapshots"]
 	if !present {
@@ -41,6 +49,76 @@ func archivedRuleSnapshots(report any) ([]contracts.NetworkRuleSnapshot, error) 
 		seen[snapshot.Version] = true
 	}
 	return snapshots, nil
+}
+
+type archivedNetworkBinding struct {
+	binding contracts.Binding
+	body    []byte
+}
+
+func (s *Store) archivedNetworkBindings(ctx context.Context, workspace, runID string, report any, refs archiveRules) (map[string]archivedNetworkBinding, error) {
+	envelope, err := archivedNetworkEnvelope(report)
+	if err != nil {
+		return nil, err
+	}
+	selected := map[string]string{}
+	if value, exists := envelope["attempts"]; exists {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		var attempts []contracts.Attempt
+		if contracts.DecodeJSON(raw, &attempts) != nil || attempts == nil {
+			return nil, errors.New("REPORT_NETWORK_BINDING_SELECTION_INVALID")
+		}
+		for _, attempt := range attempts {
+			if attempt.BindingID == "" {
+				continue
+			}
+			if _, duplicate := selected[attempt.BindingID]; duplicate || attempt.AttemptID == "" || attempt.RunID != runID {
+				return nil, errors.New("REPORT_NETWORK_BINDING_SELECTION_INVALID")
+			}
+			selected[attempt.BindingID] = attempt.AttemptID
+		}
+	}
+	bindings := map[string]archivedNetworkBinding{}
+	value, exists := envelope["networkBindingSnapshots"]
+	if !exists && len(selected) == 0 {
+		return bindings, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var snapshots []contracts.NetworkBindingSnapshot
+	if contracts.DecodeJSON(raw, &snapshots) != nil || snapshots == nil || len(snapshots) != len(selected) {
+		return nil, errors.New("REPORT_NETWORK_BINDING_RECEIPTS_REQUIRED")
+	}
+	for _, snapshot := range snapshots {
+		if contracts.Validate("NetworkBindingSnapshot", snapshot) != nil || !archiveRuleID.MatchString(snapshot.BindingID) {
+			return nil, errors.New("REPORT_NETWORK_BINDING_RECEIPT_INVALID")
+		}
+		if _, duplicate := bindings[snapshot.BindingID]; duplicate || selected[snapshot.BindingID] != snapshot.AttemptID {
+			return nil, errors.New("REPORT_NETWORK_BINDING_SELECTION_INVALID")
+		}
+		original, err := base64.StdEncoding.Strict().DecodeString(snapshot.BodyBase64)
+		if err != nil || contentHash(original) != snapshot.Sha256 {
+			return nil, errors.New("REPORT_NETWORK_BINDING_HASH_MISMATCH")
+		}
+		var binding contracts.Binding
+		if contracts.Validate("Binding", json.RawMessage(original)) != nil || contracts.DecodeJSON(original, &binding) != nil || binding.BindingID != snapshot.BindingID || binding.OwnerScope != "run" || binding.OwnerID != runID || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision == "" {
+			return nil, errors.New("REPORT_NETWORK_BINDING_IDENTITY_INVALID")
+		}
+		base, err := s.archivedDynamicRules(ctx, workspace, binding.RuleRevision, refs)
+		if err != nil {
+			return nil, err
+		}
+		if contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash {
+			return nil, errors.New("REPORT_NETWORK_BINDING_SCOPE_MISMATCH")
+		}
+		bindings[snapshot.BindingID] = archivedNetworkBinding{binding: binding, body: original}
+	}
+	return bindings, nil
 }
 
 type archivedDynamicApplication struct {
@@ -81,6 +159,15 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 	if err != nil {
 		return err
 	}
+	bindings, err := s.archivedNetworkBindings(ctx, workspace, runID, report, refs)
+	if err != nil {
+		return err
+	}
+	for id, receipt := range bindings {
+		if err := write("network/bindings/"+id+".json", receipt.body); err != nil {
+			return err
+		}
+	}
 	applications := map[string]bool{}
 	for _, snapshot := range snapshots {
 		var original json.RawMessage
@@ -91,11 +178,9 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		if contracts.DecodeJSON(original, &stored) != nil || !reflect.DeepEqual(stored, snapshot) {
 			return errors.New("REPORT_NETWORK_SNAPSHOT_CHANGED")
 		}
-		var binding contracts.Binding
-		if _, err := s.DB.GetInWorkspace(ctx, "binding", snapshot.BindingID, workspace, &binding); err != nil {
-			return err
-		}
-		if binding.BindingID != snapshot.BindingID || binding.OwnerScope != "run" || binding.OwnerID != runID || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision != snapshot.BaseRevision {
+		receipt, present := bindings[snapshot.BindingID]
+		binding := receipt.binding
+		if !present || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision != snapshot.BaseRevision {
 			return errors.New("REPORT_NETWORK_SNAPSHOT_IDENTITY_INVALID")
 		}
 		var rules []contracts.NetworkRule
@@ -132,7 +217,7 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		if err != nil {
 			return err
 		}
-		if base.RulesHash != binding.ScopeHash {
+		if contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash {
 			return errors.New("REPORT_NETWORK_RULE_IDENTITY_INVALID")
 		}
 		rules = append(rules, base.Rules...)

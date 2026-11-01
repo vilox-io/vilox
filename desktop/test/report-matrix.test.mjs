@@ -50,6 +50,12 @@ test("skipped platform cell remains neutral even if a verdict field says pass", 
   assert.match(html, /不计入这台设备的必测项/);
   assert.doesNotMatch(html, /badge pass/);
 });
+test("report project identity comes only from its sealed selectedProject",()=>{
+  const html=render({status:"skip",applicable:false},{definition:{definitionHash:"fixed",manifest:[],workspaceSnapshot:{project:"live-other-project"},selectedProject:{name:"android-frozen",platform:"android",deviceIds:["fixed-device"]}}});
+  assert.match(html,/封存项目：android-frozen/);assert.match(html,/fixed-device/);
+  const projectSection=html.match(/<section[^>]*aria-label="封存项目身份"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(projectSection);assert.doesNotMatch(projectSection,/live-other-project/);
+});
 test("explicit inapplicability needs no verdict and never crashes report rendering", () => {
   const html = render({ applicable: false });
   assert.match(html, /平台不适用/);

@@ -25,7 +25,7 @@ func validateQualificationDefinition(definition workersup.Definition) error {
 	return workersup.ValidateQualification(definition)
 }
 
-func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string) (contracts.Run, error) {
+func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string, project string) (contracts.Run, error) {
 	draft, snapshot, actual, err := o.readCollectionDraft(ctx, workspace, caseID, revision)
 	if err != nil {
 		return contracts.Run{}, err
@@ -35,7 +35,7 @@ func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID strin
 		return contracts.Run{}, err
 	}
 	config["qualification"] = map[string]any{"caseId": caseID, "revision": actual, "mode": "zero-model", "modelPolicy": "forbidden"}
-	definition, err := o.CollectSource(ctx, workspace, draft.Source, config)
+	definition, err := o.CollectSource(ctx, workspace, draft.Source, config, project)
 	if err != nil {
 		return contracts.Run{}, err
 	}
@@ -43,7 +43,7 @@ func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID strin
 		return contracts.Run{}, err
 	}
 	collected := collectedDraftDefinition{definition: definition, snapshot: snapshot, guard: store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &actual, ReadOnly: true}}
-	return o.startRun(ctx, workspace, definition.DefinitionHash, devices, "qualification", false, sessions, &runAdmission{draft: &collected})
+	return o.startRun(ctx, workspace, definition.DefinitionHash, devices, "qualification", false, sessions, &runAdmission{draft: &collected}, false)
 }
 
 func qualificationProof(run contracts.Run, definition workersup.Definition, attempts []contracts.Attempt, matrix []CaseResult) (map[string]any, error) {

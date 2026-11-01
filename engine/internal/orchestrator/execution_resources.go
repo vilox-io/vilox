@@ -68,7 +68,11 @@ func (o *Orchestrator) retireAttemptOperations(ctx context.Context, workspace st
 			}
 		}
 	}
-	return o.retireExecutionResource(ctx, workspace, lifecycle.AttemptOperationsResource(attempt), errors.Join(credentialErr, operationErr, webErr))
+	var sdkErr error
+	if credentialErr == nil && operationErr == nil && o.SDK != nil {
+		sdkErr = o.SDK.CloseAttempt(ctx, workspace, attempt.AttemptID)
+	}
+	return o.retireExecutionResource(ctx, workspace, lifecycle.AttemptOperationsResource(attempt), errors.Join(credentialErr, operationErr, webErr, sdkErr))
 }
 
 func (o *Orchestrator) retireDeviceExecution(ctx context.Context, workspace string, hold contracts.Hold) error {

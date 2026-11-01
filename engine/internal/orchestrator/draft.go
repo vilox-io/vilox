@@ -62,12 +62,12 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	return config, nil
 }
 
-func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string) (contracts.Run, error) {
-	collected, err := o.collectDraftDefinition(ctx, workspace, caseID, expectedRevision)
+func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string, project string) (contracts.Run, error) {
+	collected, err := o.collectDraftDefinition(ctx, workspace, caseID, expectedRevision, project)
 	if err != nil {
 		return contracts.Run{}, err
 	}
-	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", false, networkSessions, &runAdmission{draft: &collected})
+	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", false, networkSessions, &runAdmission{draft: &collected}, false)
 }
 
 type collectedDraftDefinition struct {
@@ -109,7 +109,7 @@ func (o *Orchestrator) readCollectionDraft(ctx context.Context, workspace, caseI
 	return draft, snapshot, revision, nil
 }
 
-func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, caseID string, expectedRevision int64) (collectedDraftDefinition, error) {
+func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, caseID string, expectedRevision int64, project string) (collectedDraftDefinition, error) {
 	draft, snapshot, revision, err := o.readCollectionDraft(ctx, workspace, caseID, expectedRevision)
 	if err != nil {
 		return collectedDraftDefinition{}, err
@@ -118,7 +118,7 @@ func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, ca
 	if e != nil {
 		return collectedDraftDefinition{}, e
 	}
-	definition, e := o.CollectSource(ctx, workspace, draft.Source, config)
+	definition, e := o.CollectSource(ctx, workspace, draft.Source, config, project)
 	if e != nil {
 		return collectedDraftDefinition{}, e
 	}

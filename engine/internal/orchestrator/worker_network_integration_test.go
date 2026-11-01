@@ -223,6 +223,7 @@ func TestWorkerNetworkAuthorSDKUsesRealProxyAndAttemptCleanup(t *testing.T) {
 	}
 	first := o.runAttempt(t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
 	if first.Lifecycle != "completed" || first.SealedAt == "" {
+		logManagedPreparationFailure(t, o, first)
 		t.Fatalf("actual author body failed: %+v", first)
 	}
 	assertWorkerNetworkCheck(t, first, "hit", "pass", "route-only")
@@ -375,6 +376,7 @@ func assertWorkerNetworkCheck(t *testing.T, a contracts.Attempt, id, status, str
 
 func assertWorkerNetworkClosed(t *testing.T, o *Orchestrator, a contracts.Attempt, hasDynamic bool) {
 	t.Helper()
+	assertManagedNetworkCaptureClosed(t, o, a)
 	var binding contracts.Binding
 	if _, err := o.Store.GetInWorkspace(t.Context(), "binding", a.BindingID, "w", &binding); err != nil || binding.State != "sealed" || binding.Ready {
 		t.Fatal("attempt binding did not close", binding, err)
@@ -456,6 +458,8 @@ func workerNetworkFixture(t *testing.T) (*Orchestrator, contracts.Run, contracts
 	}
 	plane := netplane.New(db, ev)
 	t.Cleanup(func() { plane.Close() })
+	o := &Orchestrator{Store: db, Authority: a, Net: plane}
+	prepareManagedNetworkCapture(t, o, "fake-device")
 	run := contracts.Run{RunID: "worker-network", WorkspaceID: "w", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
 	if err := db.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
@@ -464,7 +468,7 @@ func workerNetworkFixture(t *testing.T) (*Orchestrator, contracts.Run, contracts
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := plane.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "manual"}}})
+	session, err := plane.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "manual"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,14 +481,13 @@ func workerNetworkFixture(t *testing.T) (*Orchestrator, contracts.Run, contracts
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.DebugTarget = "fixture"
 	if _, err := plane.PrepareProxyRoute(ctx, "w", session.SessionID, client, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := plane.Borrow(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
 		t.Fatal(err)
 	}
-	return &Orchestrator{Store: db, Authority: a, Net: plane}, run, hold, session
+	return o, run, hold, session
 }
 
 type workerNetworkCarrier struct{}

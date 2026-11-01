@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +54,134 @@ func TestNativeConditionNegativeVisibilityRequiresCompleteKnownFacts(t *testing.
 				t.Fatalf("matched=%v err=%v, want matched=%v err=%s", matched, err, tc.matched, tc.err)
 			}
 		})
+	}
+}
+
+type conditionDiagnosticProof struct {
+	DiagnosticOnly bool  `json:"diagnosticOnly"`
+	SourceCurrent  *bool `json:"sourceCurrent"`
+	DeviceID       string
+	HoldID         string
+	ObservedAt     string
+	Source         struct {
+		CaptureSeq, SessionID, AppContext, CaptureStartedAt, CapturedAt string
+		Tree                                                            []contracts.UINode
+	}
+	ReadError struct {
+		Code, Stage, StartedAt, FinishedAt string
+		Causes                             []string
+	}
+	SourceInvalidated struct{ Code, At string }
+}
+
+func TestNativeConditionRetainsOnlyLastCompletedSourceOnReadFailure(t *testing.T) {
+	for _, mode := range []string{"deadline", "cancelled", "read-failed", "capture-changed"} {
+		t.Run(mode, func(t *testing.T) {
+			a, p, hold := compoundFixture(t)
+			useIOSReadiness(t, a, p, hold)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			private := errors.New("original controlled native read error")
+			changed := providers.ObservationCaptureChanged(errors.New("bookends no longer describe the same tree"))
+			var last contracts.NativeCandidate
+			p.candidate = func(ctx context.Context, call int, value *contracts.NativeCandidate) error {
+				if call <= 2 {
+					value.Tree[0].Text = strings.Repeat("界", 2000) + string(rune('0'+call))
+					last = *value
+					return nil
+				}
+				switch mode {
+				case "cancelled":
+					cancel()
+					return ctx.Err()
+				case "read-failed":
+					return private
+				case "capture-changed":
+					if call == 3+contracts.ObservationCaptureAttempts {
+						<-ctx.Done()
+					}
+					return changed
+				default:
+					<-ctx.Done()
+					return ctx.Err()
+				}
+			}
+			request := contracts.NativeWaitRequest{Selector: map[string]any{"id": "login"}, Condition: "text", Expected: "not captured", TimeoutMs: 1000}
+			result, release, err := a.CheckNativeCondition(ctx, "w", hold.HoldID, "", request)
+			if release != nil {
+				defer release()
+			}
+			wantErr := error(context.DeadlineExceeded)
+			if mode == "cancelled" {
+				wantErr = context.Canceled
+			} else if mode == "read-failed" {
+				wantErr = private
+			}
+			if !errors.Is(err, wantErr) || result.Matched || result.ConditionErr != nil || result.State.CaptureSeq != "" || result.State.ObsID != "" || len(result.EvidenceRefs) != 1 {
+				t.Fatal("interrupted read lost its history/error or exposed historical state as current", result, err)
+			}
+			body, item, done, readErr := a.Evidence.ReadOwned(t.Context(), result.EvidenceRefs[0], "w")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			defer done()
+			var proof conditionDiagnosticProof
+			if err := json.Unmarshal(body, &proof); err != nil {
+				t.Fatal(err)
+			}
+			captured, captureErr := time.Parse(time.RFC3339Nano, proof.Source.CapturedAt)
+			failed, failureErr := time.Parse(time.RFC3339Nano, proof.ReadError.FinishedAt)
+			wantTree, _ := json.Marshal(last.Tree)
+			gotTree, _ := json.Marshal(proof.Source.Tree)
+			if item.Kind != "native-condition" || !proof.DiagnosticOnly || proof.SourceCurrent == nil || *proof.SourceCurrent || proof.HoldID != hold.HoldID || proof.DeviceID != hold.DeviceID || proof.Source.SessionID != last.SessionID || proof.Source.CaptureSeq != last.CaptureSeq || string(gotTree) != string(wantTree) || proof.ObservedAt != proof.Source.CapturedAt || captureErr != nil || failureErr != nil || !captured.Before(failed) || !slices.Contains(proof.ReadError.Causes, wantErr.Error()) {
+				t.Fatal("diagnostic changed source bytes, timing, identity or original error", proof.Source.CaptureSeq, last.CaptureSeq, string(gotTree) == string(wantTree), proof.ReadError, captureErr, failureErr)
+			}
+			if mode == "capture-changed" && (proof.SourceInvalidated.Code != "OBSERVATION_CAPTURE_CHANGED" || proof.SourceInvalidated.At == "") {
+				t.Fatal("discarded capture did not invalidate the historical source", proof)
+			}
+			wantCalls := int32(3)
+			if mode == "capture-changed" {
+				wantCalls += contracts.ObservationCaptureAttempts
+				invalidated, err := time.Parse(time.RFC3339Nano, proof.SourceInvalidated.At)
+				if err != nil || !captured.Before(invalidated) || invalidated.After(failed) {
+					t.Fatal("capture invalidation lost the actual sample/failure ordering", proof.SourceInvalidated, err)
+				}
+			}
+			if p.candidates.Load() != wantCalls || p.full.Load() != 0 || len(p.inputs()) != 0 {
+				t.Fatal("diagnostic recollected through a fallback or dispatched an input", p.candidates.Load(), p.full.Load(), p.inputs())
+			}
+			observations, err := a.Store.List(t.Context(), "observation", "w")
+			if err != nil || len(observations) != 0 {
+				t.Fatal("historical condition source granted input permission", len(observations), err)
+			}
+		})
+	}
+}
+
+func TestNativeConditionDiagnosticEvidenceFailureRetainsOriginalReadError(t *testing.T) {
+	a, p, hold := compoundFixture(t)
+	private := errors.New("original error must survive evidence publication failure")
+	p.candidate = func(_ context.Context, call int, state *contracts.NativeCandidate) error {
+		if call == 1 {
+			state.Tree[0].Text = "last completed source"
+			return nil
+		}
+		var workspace contracts.Workspace
+		if _, err := a.Store.Get(t.Context(), "workspace", "w", &workspace); err != nil {
+			t.Fatal(err)
+		}
+		workspace.Evidence["maxBytes"] = "1"
+		if err := a.Store.Put(t.Context(), "workspace", "w", "w", workspace); err != nil {
+			t.Fatal(err)
+		}
+		return private
+	}
+	result, release, err := a.CheckNativeCondition(t.Context(), "w", hold.HoldID, "", contracts.NativeWaitRequest{Selector: map[string]any{"id": "login"}, Condition: "text", Expected: "not captured", TimeoutMs: 1000})
+	if release != nil {
+		release()
+	}
+	if !errors.Is(err, private) || !strings.Contains(err.Error(), "INVALID_EVIDENCE_QUOTA") || len(result.EvidenceRefs) != 0 || result.State.CaptureSeq != "" || p.candidates.Load() != 2 || len(p.inputs()) != 0 {
+		t.Fatal("evidence failure replaced native error, invented a source or retried capture", result, err)
 	}
 }
 

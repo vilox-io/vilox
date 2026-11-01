@@ -12,6 +12,14 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "ai.lock.review":
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.ReviewAILock(ctx, ws, str(x, "proposalId"), revision)
+	case "run.triage":
+		return s.Orchestrator.TriageFailure(ctx, ws, str(x, "runId"), str(x, "attemptId"))
 	case "case.qualify":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
@@ -21,7 +29,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		return s.Orchestrator.QualifyDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions)
+		return s.Orchestrator.QualifyDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions, str(x, "project"))
 	case "case.tryDraft":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
@@ -31,7 +39,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions)
+		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions, str(x, "project"))
 	case "case.planDraft":
 		return s.Orchestrator.PlanDraft(ctx, ws, str(x, "goal"), s.Model)
 	case "case.get":
@@ -64,7 +72,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), object(x, "mockScopes"), expected)
 	case "case.collect":
-		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"))
+		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"), str(x, "project"))
 	case "case.freeze":
 		var expected *int64
 		if value, exists := x["expectedRevision"]; exists {
@@ -74,7 +82,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			expected = &revision
 		}
-		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"), expected)
+		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"), expected, str(x, "project"))
 	case "verification.submit":
 		var documentRefs []string
 		if value, exists := x["documentRefs"]; exists {
@@ -100,7 +108,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
-		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), str(x, "userPath"), object(x, "mock"), documentRefs, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model)
+		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), str(x, "userPath"), object(x, "mock"), documentRefs, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model, str(x, "project"))
 	case "verification.status":
 		return s.Orchestrator.VerificationStatus(ctx, ws, str(x, "verificationId"))
 	case "verification.report":
@@ -120,11 +128,13 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if kind == "" {
 			kind = "regression"
 		}
-		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, boolean(x, "allowFlaky"), networkSessions)
+		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, boolean(x, "allowFlaky"), networkSessions, boolean(x, "debug"))
 	case "run.list":
 		return s.Store.List(ctx, "run", ws)
 	case "run.details":
 		return s.Orchestrator.Details(ctx, ws, str(x, "runId"))
+	case "run.trace":
+		return s.runTrace(ctx, r)
 	case "run.status":
 		return s.Orchestrator.Status(ctx, ws, str(x, "runId"))
 	case "run.cancelDevice":

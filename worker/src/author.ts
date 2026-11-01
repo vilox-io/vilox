@@ -5,6 +5,7 @@ import {runtime,hash,type TestOptions,type Registration,type AuthorHook,type Aut
 import {makeContext,type TestContext} from "./context.js";
 import {duration} from "./duration.js";
 import {authorFailureCode} from "./operation.js";
+import {validAuthorOptions} from "./project.js";
 function stable(value: unknown): unknown {
   if (typeof value === "function")
     throw new Error("unfrozen function in options");
@@ -198,7 +199,9 @@ export async function executeRegistration(reg: Registration): Promise<AuthorFail
   // A pending JS Promise alone does not keep Node alive. The Engine owns the
   // attempt timeout/cancellation; wait for its signal instead of exiting before
   // afterEach and fixture cleanup can run.
-  const lifetime = setTimeout(() => {}, 2147483647);
+  // Repeat Node's largest native timer interval; a one-shot keepalive would
+  // expire before a valid longer Engine-owned attempt deadline.
+  const lifetime = setInterval(() => {}, 2147483647);
   const unhandled = (error: unknown) => execution.failures.push({
     stage: execution.phase === "closed" ? "operation" : execution.phase,
     index: execution.index, code: authorFailureCode(error), ...errorDiagnostics(error),
@@ -254,7 +257,7 @@ export async function executeRegistration(reg: Registration): Promise<AuthorFail
       execution.failures.push({ stage: "body", index: 0, code: "CANCELLED" });
     execution.phase = "closed";
     process.removeListener("unhandledRejection", unhandled);
-    clearTimeout(lifetime);
+    clearInterval(lifetime);
   }
   return execution.failures;
 }
@@ -282,20 +285,14 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
   runtime().projectConfig = config;
   if (
     projectRun?.retry?.max !== undefined &&
-    (!Number.isInteger(projectRun.retry.max) ||
-      projectRun.retry.max < 0 ||
-      projectRun.retry.max > 3)
+    (!Number.isSafeInteger(projectRun.retry.max) || projectRun.retry.max < 0)
   )
     throw new Error("INVALID_PROJECT_RETRY_BUDGET");
-  for (const key of ["inputSettle", "lifecycleSettle"] as const) {
-    const budget = duration(projectRun.timeouts[key]);
-    if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300000)
-      throw new Error(key === "inputSettle" ? "INVALID_INPUT_SETTLEMENT_BUDGET" : "INVALID_LIFECYCLE_SETTLEMENT_BUDGET");
+  for (const [key,code] of [["test","INVALID_TEST_TIMEOUT"],["inputSettle","INVALID_INPUT_SETTLEMENT_BUDGET"],["lifecycleSettle","INVALID_LIFECYCLE_SETTLEMENT_BUDGET"],["actionability","INVALID_ACTIONABILITY_BUDGET"]] as const) {
+    let budget:number;
+    try {budget=duration(projectRun.timeouts[key]);}catch {throw new Error(code);}
+    if (!Number.isSafeInteger(budget) || budget < 1) throw new Error(code);
   }
-  const readyBudget = duration(projectRun.timeouts.actionability);
-  // Match Go time.Duration representation; long workflows have no business ceiling.
-  if (!Number.isSafeInteger(readyBudget) || readyBudget < 1 || readyBudget > Math.floor(Number(2n ** 63n - 1n) / 1000000))
-    throw new Error("INVALID_ACTIONABILITY_BUDGET");
   for (const registration of runtime().tests) {
     registration.hooks = (runtime().hooks ?? []).filter(hook => hook.file === registration.file);
     const options = { ...registration.options };
@@ -305,9 +302,7 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
       options.timeoutMs = duration(projectRun.timeouts.test);
     if (
       options.timeoutMs !== undefined &&
-      (!Number.isSafeInteger(options.timeoutMs) ||
-        options.timeoutMs < 1 ||
-        options.timeoutMs > 86400000)
+      (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1)
     )
       throw new Error("INVALID_TEST_TIMEOUT");
     for (const [field, allowed] of [["platforms", ["android", "ios", "harmony"]], ["runtimeKinds", ["physical", "simulator"]]] as const) {
@@ -318,9 +313,9 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
     const recovery = options.recovery ?? projectRun.recovery;
     if (recovery !== undefined) {
       if (!recovery || typeof recovery !== "object" || Array.isArray(recovery) ||
-          !Number.isInteger(recovery.max) || recovery.max < 0 || recovery.max > 3 ||
+          !Number.isSafeInteger(recovery.max) || recovery.max < 0 ||
           !["beforeEach", "reset"].includes(recovery.baseline) ||
-          recovery.timeoutMs !== undefined && (!Number.isSafeInteger(recovery.timeoutMs) || recovery.timeoutMs < 1 || recovery.timeoutMs > 300000))
+          recovery.timeoutMs !== undefined && (!Number.isSafeInteger(recovery.timeoutMs) || recovery.timeoutMs < 1))
         throw new Error("INVALID_CASE_RECOVERY_POLICY");
       if (recovery.max > 0 && recovery.baseline === "beforeEach" && !registration.hooks.some(hook => hook.stage === "beforeEach"))
         throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
@@ -328,6 +323,8 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
         throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
       options.recovery = { ...recovery, timeoutMs: recovery.timeoutMs ?? 30000 };
     }
+    if (!validAuthorOptions(options) || !Number.isSafeInteger(options.retry) || (options.retry as number) < 0)
+      throw new Error("INVALID_AUTHOR_TEST_OPTIONS");
     registration.options = options;
     registration.hash = hash(
       JSON.stringify(

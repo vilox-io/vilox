@@ -53,7 +53,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 				t.Fatal(err)
 			}
 			assertSameJSON(t, saved["mockScopes"], scopes)
-			version, err := o.Freeze(ctx, "export-workspace", caseID, "", revision)
+			version, err := o.Freeze(ctx, "export-workspace", caseID, "", revision, "")
 			if err != nil {
 				t.Fatal("freeze actual TypeScript with explicit gRPC terminal metadata", err)
 			}

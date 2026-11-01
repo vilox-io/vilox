@@ -18,6 +18,8 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 	m := extensions.Manager{Root: s.Store.Root, Kind: "testing"}
 	x := r.Params
 	switch r.Method {
+	case "plugin.deviceBridges":
+		return s.deviceBridgeCatalog()
 	case "plugin.list":
 		return m.List()
 	case "plugin.install":
@@ -114,4 +116,18 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 		return nil, errors.New("PLUGIN_TEMPLATE_NOT_FOUND")
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
+}
+
+func (s *Server) deviceBridgeCatalog() ([]contracts.AppSDKBridge, error) {
+	values, err := (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).List()
+	if err != nil {
+		return nil, err
+	}
+	out := []contracts.AppSDKBridge{}
+	for _, plugin := range values {
+		for _, bridge := range plugin.DeviceBridges {
+			out = append(out, contracts.AppSDKBridge{PluginID: plugin.ID, PluginVersion: plugin.Version, BridgeID: bridge.ID, Title: plugin.Name + " / " + bridge.ID, DevicePort: int64(bridge.DevicePort), Enabled: plugin.Enabled, Problem: plugin.Problem})
+		}
+	}
+	return out, nil
 }

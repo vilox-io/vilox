@@ -80,13 +80,13 @@ func TestFrozenBudgetMissingKeyUsesItsOwnCurrentDefault(t *testing.T) {
 	}
 }
 
-func TestFrozenBudgetsRejectInvalidValuesAndKeepFiveMinuteCeiling(t *testing.T) {
+func TestFrozenBudgetsRejectInvalidValuesAndOnlyLimitDurationRepresentation(t *testing.T) {
 	a, _, _ := setup(t)
 	for _, category := range []struct{ key, operation, invalidCode string }{
 		{"inputSettle", "tap", "INVALID_INPUT_SETTLEMENT_BUDGET"},
 		{"lifecycleSettle", "install", "INVALID_LIFECYCLE_SETTLEMENT_BUDGET"},
 	} {
-		for _, invalid := range []any{"", "not-a-duration", "0s", "-1s", "5m1ns", 123, true, nil, []string{"20s"}} {
+		for _, invalid := range []any{"", "not-a-duration", "0s", "-1s", "9223372036854775808ns", 123, true, nil, []string{"20s"}} {
 			h, attempt := budgetDefinition(t, a, map[string]any{category.key: invalid})
 			for _, attemptID := range []string{"", attempt} {
 				got, err := a.inputBudget(context.Background(), h, attemptID, category.operation)
@@ -95,10 +95,15 @@ func TestFrozenBudgetsRejectInvalidValuesAndKeepFiveMinuteCeiling(t *testing.T) 
 				}
 			}
 		}
-		h, attempt := budgetDefinition(t, a, map[string]any{category.key: "5m"})
-		got, err := a.inputBudget(context.Background(), h, attempt, category.operation)
-		if err != nil || got != 5*time.Minute {
-			t.Fatal("valid budget ceiling rejected", category.key, got, err)
+		for _, value := range []string{"5m1ns", "400000ms", "9223372036854775807ns"} {
+			h, attempt := budgetDefinition(t, a, map[string]any{category.key: value})
+			want, _ := time.ParseDuration(value)
+			for _, attemptID := range []string{"", attempt} {
+				got, err := a.inputBudget(context.Background(), h, attemptID, category.operation)
+				if err != nil || got != want {
+					t.Fatal("representable declared budget rejected", category.key, got, want, err)
+				}
+			}
 		}
 	}
 }
@@ -157,6 +162,38 @@ func TestInputDispatchUsesTheSelectedOperationBudget(t *testing.T) {
 			}
 			if observed.remaining <= 0 || observed.remaining > want || observed.remaining < want-time.Second {
 				t.Fatal("provider got a different deadline budget", observed.remaining, want)
+			}
+		})
+	}
+}
+
+func TestFrozenLongBudgetsReachActualProviderWithoutAWaitingCeiling(t *testing.T) {
+	for _, operation := range []string{"launch", "reset"} {
+		t.Run(operation, func(t *testing.T) {
+			a, p, hold := setup(t)
+			hold = frozenActRun(t, a, hold, nil, nil)
+			var definition map[string]any
+			if _, err := a.Store.Get(t.Context(), "definition", "act-definition", &definition); err != nil {
+				t.Fatal(err)
+			}
+			definition["config"].(map[string]any)["run"] = map[string]any{"timeouts": map[string]any{"inputSettle": "400000ms", "lifecycleSettle": "400001ms"}}
+			if err := a.Store.Put(t.Context(), "definition", "act-definition", "w", definition); err != nil {
+				t.Fatal(err)
+			}
+			observed := &deadlineBudgetProvider{Provider: p}
+			a.providers["android"] = observed
+			params := map[string]any{"app": "dev.vilox.fixture"}
+			want := 400000 * time.Millisecond
+			if operation == "reset" {
+				params["mode"] = "app-data"
+				want = 400001 * time.Millisecond
+			}
+			input, err := a.Input(t.Context(), "w", hold.HoldID, "act-attempt", "declared-long-budget", operation, params, "")
+			if err != nil || input.Settlement != "settled_ok" {
+				t.Fatal(input, err)
+			}
+			if observed.remaining > want || observed.remaining < want-time.Second {
+				t.Fatal("declared long budget was replaced", observed.remaining, want)
 			}
 		})
 	}

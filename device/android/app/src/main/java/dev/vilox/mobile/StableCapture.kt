@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Selection offsets are not capture facts; input preflight reads the live caret. */
 internal class CaptureGeneration {
+    class Invalidated(val before: Long, val after: Long) : StableCapture.Changed("events=$before->$after")
     private val sequence = AtomicLong()
     fun get(): Long = sequence.get()
     fun record(eventType: Int): Boolean {
@@ -45,7 +46,7 @@ internal class StableCapture<State : Any, Image : Any>(
     private val releaseState: (State) -> Unit,
     private val releaseImage: (Image) -> Unit,
 ) {
-    class Changed(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
+    open class Changed(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
     class Unavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_NOT_STABLE", cause)
     data class Result<State, Image, Peer>(val state: State, val image: Image, val peer: Peer)
 

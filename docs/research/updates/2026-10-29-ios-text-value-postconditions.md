@@ -48,7 +48,7 @@ iPhone 12 的基础回归 `run_14473f3f7b03efec137810b746e32cb6` 中，用例“
 
 长值原生回读逐字匹配 15/661/673/0 字符；独立从未修改的 `demo.vilox.ts` 公式重构也一致。业务与原始 home/search 中 14 次密码填充均有当前会话的完成回执，实际 POST 密码正文匹配原作者源码，登录、Mock 和独立后端状态验证通过。没有把成功的 secure 输入推导成已经取得失败当时的 AX getter 原始类型；原失败缺少该字段的限制继续保留。
 
-独立核对入口为 `.checks/continuation-2236c40-20261028/navigation-final-sim-parent-completed-groups-audit.json`、`navigation-final-iphone-parent-completed-groups-audit.json`、`navigation-final-iphone-business-parent-raw-network-audit.json`、`navigation-nullable-parent-package-review.json`。原拒绝启动的日志在 `phone-window-iphone-navigation-final-trusted-interruption-runner-stdout-snapshot.txt`；完整结果及收尾另在[成熟度验收](../../MATURITY-ACCEPTANCE-20261028.md)更新。
+独立核对入口为 `.checks/continuation-2236c40-20261028/navigation-final-sim-parent-completed-groups-audit.json`、`navigation-final-iphone-parent-completed-groups-audit.json`、`navigation-final-iphone-business-parent-raw-network-audit.json`、`navigation-nullable-parent-package-review.json`。原拒绝启动的日志在 `phone-window-iphone-navigation-final-trusted-interruption-runner-stdout-snapshot.txt`；完整结果及收尾另在[现行落实清单（旧入口已撤销）](../../IMPLEMENTATION-MATRIX.md)更新。
 
 ## 前次上游对照
 

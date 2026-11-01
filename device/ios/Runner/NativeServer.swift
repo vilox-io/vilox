@@ -321,6 +321,14 @@ final class NativeServer {
     return runtime
   }
 
+  private func observationCode(_ error: ExecutionSession.Failure) -> String {
+    switch error {
+    case .changed: return "NATIVE_OBSERVATION_SESSION_CHANGED"
+    case .stopping: return "NATIVE_OBSERVATION_SESSION_STOPPING"
+    case .busy: return "NATIVE_OBSERVATION_BUSY"
+    }
+  }
+
   private func route(_ connection: Session, request: Request, requestStreamComplete: Bool) throws {
     do {
       switch request.path {
@@ -349,11 +357,15 @@ final class NativeServer {
         let action = try JSONDecoder().decode(NativeActRequest.self, from: jsonBytes(request.params))
         let fingerprint = try jsonBytes(request.params)
         let started = DispatchTime.now().uptimeNanoseconds
+        if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.enqueued", request.traceId) }
         runtimeLock.lock()
         let current = runtime
         runtimeLock.unlock()
         DispatchQueue.main.async {
+          let dequeued = DispatchTime.now().uptimeNanoseconds
+          if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, dequeued - started) }
           let task = current.session.beginAct(action, fingerprint: fingerprint) { result in
+            if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.act duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - dequeued) }
             do { self.respond(connection, value: try self.object(result)) }
             catch { connection.connection.cancel() }
           }
@@ -370,21 +382,14 @@ final class NativeServer {
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
         try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : request.path == "/v2/candidate" ? "NativeCandidateRequest" : "NativeSessionRequest", request.params)
         let current = try currentRuntime(required(request.params, "sessionId"))
-        let task = try current.session.beginRead(sessionId: required(request.params, "sessionId"))
         observe(connection, request: request, requestStreamComplete: requestStreamComplete,
-                current: current, task: task)
+                current: current)
       default:
         respond(connection, value: ["code": "NATIVE_ENDPOINT_UNKNOWN"], status: 404)
       }
     } catch let error as ExecutionSession.Failure {
-      let code: String
-      switch error {
-      case .changed: code = "NATIVE_OBSERVATION_SESSION_CHANGED"
-      case .stopping: code = "NATIVE_OBSERVATION_SESSION_STOPPING"
-      case .busy: code = "NATIVE_OBSERVATION_BUSY"
-      }
       if let method = NativeReadMethod(rawValue: String(request.path.split(separator: "/").last ?? "")) {
-        respond(connection, value: ["code": code, "method": method.rawValue], status: 409)
+        respond(connection, value: ["code": observationCode(error), "method": method.rawValue], status: 409)
       } else {
         let controlCode = error == .changed ? "NATIVE_SESSION_CHANGED" : "NATIVE_SESSION_NOT_AVAILABLE"
         respond(connection, value: ["code": controlCode], status: 400)
@@ -476,7 +481,7 @@ final class NativeServer {
   }
 
   private func observe(_ connection: Session, request: Request, requestStreamComplete: Bool,
-                       current: Runtime, task: ExecutionSession.Task) {
+                       current: Runtime) {
     let read = ReadRequest(connection.connection, requestStreamComplete: requestStreamComplete,
                            connectionBound: request.connectionBoundRead)
     let queuedAt = DispatchTime.now().uptimeNanoseconds
@@ -490,7 +495,24 @@ final class NativeServer {
         else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
         if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.read duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - started) }
       }
-      guard read.beginRead() else { current.session.finishRead(task); return }
+      // A cancelled HTTP read may still be inside synchronous XCTest work.
+      // Admit this read behind that actual work, without freeing its slot early.
+      guard read.beginRead() else { return }
+      let task: ExecutionSession.Task
+      do { task = try current.session.beginRead(sessionId: required(request.params, "sessionId")) }
+      catch let error as ExecutionSession.Failure {
+        guard read.beginResponse() else { return }
+        self.respond(connection, value: ["code": self.observationCode(error),
+            "method": String(request.path.split(separator: "/").last ?? "")],
+                     status: 409, completion: read.finish)
+        return
+      } catch {
+        guard read.beginResponse() else { return }
+        self.respond(connection, value: ["code": "NATIVE_OBSERVATION_REQUEST_INVALID",
+            "method": String(request.path.split(separator: "/").last ?? "")],
+                     status: 400, completion: read.finish)
+        return
+      }
       do { try current.session.checkActive(task) }
       catch {
         current.session.finishRead(task)

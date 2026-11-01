@@ -61,4 +61,4 @@ Vilox自己的替换输入存在可直接合并的重复：删除后完整读取
 - 历史 iOS 表单 `OPERATION_FAILED` 与鸿蒙首次 `aa start` 错误的原始原因仍未复现取得。连续通过只是新的运行证据，不能抹掉原失败或宣称已确定根因。
 - Provider 及 WebView 受影响范围 race/vet 已通过；当前源码尚未重新完成全仓交付检查与同源换装。
 
-原始证据位于 `.checks/execution-reliability-20261027/`。进度后续更新到 [收尾状态](../../REFACTOR-STATUS.md)，本报告对应上述源码与本次核对时点。
+原始证据位于 `.checks/execution-reliability-20261027/`。进度后续更新到 [现行落实清单（旧入口已撤销）](../../IMPLEMENTATION-MATRIX.md)，本报告对应上述源码与本次核对时点。

@@ -15,11 +15,12 @@ import org.json.JSONObject
 internal class NativeRuntime(
     ui: UiAutomation,
     private val config: BootstrapConfig,
-    context: Context,
+    private val context: Context,
     userId: Int,
 ) {
     private val lifecycle = Any()
     private val validator = SchemaValidator(context)
+    private val networkCapture = NativeNetworkCapture(context, config)
     private val createExecutor = { session: ExecutionSession ->
         NativeExecutor(ui, session, config.allowedApps, context, userId, config.commandScript)
     }
@@ -27,6 +28,7 @@ internal class NativeRuntime(
     private var executor = createExecutor(session)
 
     fun stopLocal(): JSONObject = synchronized(lifecycle) { encoded(session.stop()) }
+    fun localSessionState(): String = synchronized(lifecycle) { session.status().state }
 
     private inline fun <reified T> encoded(value: T): JSONObject = JSONObject(Json.encodeToString(value))
 
@@ -60,6 +62,26 @@ internal class NativeRuntime(
                         session = replacement
                         hello()
                     }
+                }
+            }
+            "/v2/network-capture/routing", "/v2/network-capture/prepare", "/v2/network-capture/consent", "/v2/network-capture/start",
+            "/v2/network-capture/status", "/v2/network-capture/stop", "/v2/network-capture/events" -> {
+                val requestSchema = when (path.substringAfterLast('/')) {
+                    "routing" -> "NativeNetworkCaptureRoutingRequest"
+                    "prepare" -> "NativeNetworkCapturePrepareRequest"
+                    "status" -> "NativeNetworkCaptureStatusRequest"
+                    "stop" -> "NativeNetworkCaptureStopRequest"
+                    "events" -> "NativeNetworkCaptureEventsRequest"
+                    else -> "NativeNetworkCaptureMutationRequest"
+                }
+                validator.validate(requestSchema, payload)
+                return networkCapture.request(path, payload).also {
+                    val resultSchema = when (path.substringAfterLast('/')) {
+                        "routing" -> "NativeNetworkCaptureRoutingResult"
+                        "events" -> "NativeNetworkCaptureEventsResult"
+                        else -> "NativeNetworkCaptureResult"
+                    }
+                    validator.validate(resultSchema, it)
                 }
             }
             "/v2/execute" -> {
@@ -149,6 +171,12 @@ internal class NativeRuntime(
         } finally {
             android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
                 " sessionId=" + session.id + " duration_ns=" + (android.os.SystemClock.elapsedRealtimeNanos() - started))
+            if (!path.startsWith("/v2/network-capture/") && RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped", "restart_required"))) {
+                // Notification delivery cannot change the already-recorded
+                // native outcome or prevent its original result being read.
+                try { RuntimeService.refreshNotification(context) }
+                catch (error: Exception) { android.util.Log.e("ViloxNotification", "Unable to publish current control state", error) }
+            }
         }
     }
 

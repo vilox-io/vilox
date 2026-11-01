@@ -56,9 +56,22 @@ assertion reads do not scroll; hidden, disabled, protected or replaced nodes
 remain unavailable. Explicit `scrollIntoViewIfNeeded()` uses the same path.
 
 Frame/shadow scopes are explicit and bounded. Same-origin frames, including
-`about:srcdoc`, and open shadow roots support the original Hybrid scenario.
-An inaccessible cross-origin frame or closed shadow root returns unavailable;
-it does not fall back to a native coordinate or another page. DOM click/fill
+`about:srcdoc`, and cross-origin frames share one protocol binding path. Each
+frame retains its actual owner node, parent Document/root, protocol frame ID,
+normal execution context, and child Document. CDP uses `DOM.describeNode` and
+Runtime context events, routing cross-process frames through attached sessions
+on the existing page connection. WebKit uses `DOM.requestNode`/DOM node events
+and `Runtime.executionContextCreated`, including frame targets on the owned
+inspector relay. The child URL must equal the author's absolute expected URL.
+No page JavaScript crosses the same-origin boundary, changes browser security,
+or selects a different debugger page by URL. A closed shadow root, lost frame
+context or replaced owner/document stays unavailable. Shadow hosts may be
+inline or `display:contents`; target hit testing follows the composed tree,
+without requiring the host's own center/box to cover its child. Frame input
+checks target-point projection and occlusion in every ancestor document.
+An offscreen frame scrolls its retained ancestors and target within one admitted
+input; a partial/lost scroll remains uncertain and never activates the target.
+DOM click/fill
 are semantic DOM operations and do not claim a browser `isTrusted` event or a
 physical pointer/keyboard gesture.
 
@@ -75,5 +88,12 @@ closure. Process exit is never used as proof that a remote forward disappeared.
 
 The headless Chromium test uses an isolated temporary profile and a local HTML
 fixture. It proves the CDP/DOM core, including stale-node and navigation checks.
-WIR protocol tests use explicit in-memory peers. Neither test is a three-platform
+The cross-site test verifies an actual separate iframe renderer/session and
+that `contentDocument` remains inaccessible to the parent. WIR protocol tests
+use explicit in-memory peers. Neither test is a three-platform
 simulator or physical-device acceptance result.
+
+Protocol sources: [CDP DOM](https://chromedevtools.github.io/devtools-protocol/tot/DOM/),
+[CDP Runtime](https://chromedevtools.github.io/devtools-protocol/tot/Runtime/),
+[WebKit DOM](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/inspector/protocol/DOM.json),
+[WebKit Runtime](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/inspector/protocol/Runtime.json).

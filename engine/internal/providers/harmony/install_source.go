@@ -340,6 +340,9 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 	}
 	if s.Outcome != "unknown" {
 		s.Proof = "harmony-install-source:" + sourceNonce(b) + ":" + s.DoneHash
+		if s.Outcome == "settled_ok" || s.Outcome == "settled_error" {
+			s.TerminalReceipt = append([]byte{}, records["done"]...)
+		}
 	}
 	return s, nil
 }
@@ -404,7 +407,7 @@ func (p *Provider) inspectInstallation(ctx context.Context, b installSourceBindi
 		return s, sourceRecordMismatch("root")
 	}
 	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
-		return s, err
+		return installationFailureSnapshot(b, err), err
 	}
 	// Read absence explicitly only under the original deterministic root. An
 	// existing root must have exact recorded identity and shell ownership.
@@ -487,6 +490,9 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		return s, err
 	}
 	if s.DoneHash == "" && s.Decision != "retire" {
+		if s.Decision == "dispatch" && s.Binding.Stage == "ready" {
+			return p.reconcileInstallationCaptures(ctx, s, records)
+		}
 		return s, nil
 	}
 	if s.Binding.Stage != "ready" {
@@ -496,24 +502,9 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	// may have exited before writing done; actual process closure can finish
 	// that source without inventing an installation result. A dispatched source
 	// still requires its original terminal command evidence.
-	raw, err = p.installationShell(ctx, b.Plan.Device, "set -eu; if [ -d /proc/"+s.Binding.PID+" ]; then /bin/toybox cat /proc/"+s.Binding.PID+"/stat; else printf 'absent\\n'; fi")
+	raw, s.ProducerClosed, err = p.inspectInstallationProducer(ctx, s.Binding)
 	if err != nil {
 		return s, err
-	}
-	if string(raw) == "absent\n" {
-		s.ProducerClosed = true
-	} else {
-		text := strings.TrimSpace(string(raw))
-		after := strings.LastIndex(text, ") ")
-		if !strings.HasPrefix(text, s.Binding.PID+" (") || after < 0 {
-			return s, sourceRecordMismatch("process")
-		}
-		fields := strings.Fields(text[after+2:])
-		if len(fields) < 20 || !sourceDecimal(fields[19], true) {
-			return s, sourceRecordMismatch("process")
-		}
-		// A reused PID cannot be signalled. It does establish that the old birth ended.
-		s.ProducerClosed = fields[19] != s.Binding.Birth
 	}
 	if s.DoneHash == "" && s.ProducerClosed {
 		s.Evidence, err = installationEvidence(records)
@@ -525,6 +516,27 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		s.Proof = "harmony-install-source-retired:" + sourceNonce(s.Binding) + ":" + s.DecisionHash + ":" + s.Binding.ReadyHash
 	}
 	return s, nil
+}
+
+func (p *Provider) inspectInstallationProducer(ctx context.Context, b installSourceBinding) ([]byte, bool, error) {
+	raw, err := p.installationShell(ctx, b.Plan.Device, "set -eu; if [ -d /proc/"+b.PID+" ]; then /bin/toybox cat /proc/"+b.PID+"/stat; else printf 'absent\\n'; fi")
+	if err != nil {
+		return nil, false, err
+	}
+	if string(raw) == "absent\n" {
+		return raw, true, nil
+	}
+	text := strings.TrimSpace(string(raw))
+	after := strings.LastIndex(text, ") ")
+	if !strings.HasPrefix(text, b.PID+" (") || after < 0 {
+		return nil, false, sourceRecordMismatch("process")
+	}
+	fields := strings.Fields(text[after+2:])
+	if len(fields) < 20 || !sourceDecimal(fields[19], true) {
+		return nil, false, sourceRecordMismatch("process")
+	}
+	// A reused PID cannot be signalled. It proves only that the old birth ended.
+	return raw, fields[19] != b.Birth, nil
 }
 func (p *Provider) dispatchInstallation(ctx context.Context, b installSourceBinding, run installationMutator) error {
 	if err := validateInstallSourceBinding(b); err != nil {
@@ -571,7 +583,7 @@ func (p *Provider) awaitInstallation(ctx context.Context, b installSourceBinding
 		if err != nil {
 			return s, err
 		}
-		if s.ProducerClosed && (s.DoneHash != "" || s.Outcome == "retired_before_effect" && s.Proof != "") {
+		if s.ProducerClosed && (s.DoneHash != "" || s.Proof != "" && (s.Outcome == "retired_before_effect" || s.Outcome == "settled_ok" || s.Outcome == "settled_error")) {
 			return s, nil
 		}
 		select {
@@ -614,6 +626,13 @@ func (p *Provider) closeInstallationMaterial(ctx context.Context, s installSourc
 	}
 	b := s.Binding
 	terminal, terminalHash := "done", s.DoneHash
+	if terminalHash == "" && s.Decision == "dispatch" && (s.Outcome == "settled_ok" || s.Outcome == "settled_error") &&
+		len(s.Evidence["producer.closed"]) > 0 && s.Proof == installationHostProof(s) {
+		// The source worker ended before it could publish done. Its original
+		// dispatch decision and the checkpointed host capture remain the owner;
+		// never synthesize done or send another package command to retire it.
+		terminal, terminalHash = "claim/decision", s.DecisionHash
+	}
 	if terminalHash == "" && s.Outcome == "retired_before_effect" && len(s.Evidence["producer.closed"]) > 0 {
 		terminalHash = s.DecisionHash
 		if s.Evidence["claim/decision"] != nil {

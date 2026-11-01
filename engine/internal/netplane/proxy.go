@@ -15,7 +15,6 @@ import (
 	"errors"
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
-	"golang.org/x/net/http2"
 	"hash"
 	"io"
 	"net"
@@ -405,6 +404,9 @@ func ruleMatch(rule Rule, match *requestMatch) (bool, int) {
 	if rule.Method != "" && !strings.EqualFold(rule.Method, r.Method) {
 		return false, 0
 	}
+	if rule.URL != "" && rule.URL != r.URL.String() {
+		return false, 0
+	}
 	if rule.Host != "" && !strings.EqualFold(rule.Host, host) {
 		return false, 0
 	}
@@ -430,6 +432,9 @@ func ruleMatch(rule Rule, match *requestMatch) (bool, int) {
 	score := 0
 	if rule.Method != "" {
 		score += 4
+	}
+	if rule.URL != "" {
+		score += 12
 	}
 	if rule.Host != "" {
 		score += 4
@@ -496,6 +501,10 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 	n.forward(l, c, w, r)
 }
 func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
+	if _, present := r.Header[http.CanonicalHeaderKey(transparentProtocolHeader)]; present {
+		n.connectTransparent(l, c, w, r)
+		return
+	}
 	if !c.binding.enter() {
 		http.Error(w, "binding sealed", 503)
 		return
@@ -550,41 +559,16 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 		n.forward(l, c, out, in)
 	})
-	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
-		locked := &writeConn{Conn: tlsConn}
-		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second}
-		if e = http2.ConfigureServer(base, h2); e != nil {
-			return
+	retirement := n.serveTunnelHTTP(c, r.Context(), tlsConn, handler, tlsConn.ConnectionState().NegotiatedProtocol == "h2")
+	if retirement.drainErr != nil {
+		if err := n.DB.Append(context.Background(), l.workspaceID, "network.capture_gap", c.binding.Info.BindingID,
+			map[string]any{"reason": "http_tunnel_drain_failed", "sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID, "deviceId": l.deviceID, "generation": c.binding.Info.Revision}); err != nil {
+			c.binding.stop()
 		}
-		c.mu.Lock()
-		if c.draining {
-			c.mu.Unlock()
-			return
-		}
-		c.h2Done = make(chan struct{})
-		done := c.h2Done
-		c.mu.Unlock()
-		defer close(done)
-		h2Handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-			// Handler entry proves ServeConn registered with this configured
-			// server; publishing before registration can lose a concurrent stop.
-			c.mu.Lock()
-			c.h2 = base
-			draining := c.draining
-			c.mu.Unlock()
-			if draining {
-				c.goAway()
-			}
-			handler.ServeHTTP(out, in)
-		})
-		// Use the configured server. x/net's Go1.27 adapter copies BaseConfig
-		// into a separate server, which would detach our shutdown owner.
-		h2.ServeConn(locked, &http2.ServeConnOpts{Context: r.Context(), Handler: h2Handler})
-		return
 	}
-	server := &http.Server{Handler: handler, ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	_ = server.Serve(&oneListener{conn: tlsConn, done: make(chan struct{})})
+	if retirement.actualCloseErr != nil {
+		c.binding.recordCleanupFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
+	}
 }
 
 type bufferedConn struct {

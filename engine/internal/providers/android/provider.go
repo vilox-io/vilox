@@ -82,6 +82,11 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	r.Parameters["artifactHash"] = hash
 	r.Parameters["artifactSignerSha256"] = signer
 	r.BindingProof["androidUserId"] = user
+	boot, e := transportBoot(ctx, transport)
+	if e != nil {
+		return r, e
+	}
+	r.BindingProof["androidNativeBootIdentity"] = boot
 	installedHash, e := installedMobileHash(ctx, transport, user)
 	if e != nil {
 		return r, e
@@ -102,7 +107,9 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	providers.AddStep(&r, "app_command", "android_app_command")
 	providers.AddStep(&r, "bootstrap")
-	providers.AddStep(&r, "launch", "native_launcher", "android_native_process")
+	// Retire the exact host producer before inspecting the remote generation.
+	// Its exit receipt is independent of whether the device process has ended.
+	providers.AddStep(&r, "launch", "android_native_process", "native_launcher")
 	providers.AddStep(&r, "native_connect", "native_transport")
 	return r, nil
 }
@@ -182,8 +189,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 			}
 		}
 	case "launch":
-		user := providers.BindingString(r, "androidUserId")
-		if e = p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-t", transport.id, "shell", "am", "instrument", "--user", user, "-e", "androidUserId", user, "-w", "dev.vilox.mobile/.ViloxInstrumentation"}); e != nil {
+		if e = p.startNativeProducer(ctx, r, transport); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil

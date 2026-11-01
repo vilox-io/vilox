@@ -30,9 +30,11 @@ guards = section('private enum NativeHitPointGuard', '/// Captures and SDK calls
 capabilities = section('    func capabilities()', '    private func capture(')
 submit = section('    private func perform(', '    private func background(')
 flow = section('    @MainActor\n    private final class ActRun', '    func act(_ request: NativeActRequest, task: ExecutionSession.Task, started: UInt64)')
+hydrate = section('    private func actionTarget(', '    private func validateVisualPixels(').replace('private func actionTarget(', 'private func hydratedActionTarget(')
+projection = 'private enum NativeCaptureTree' + source.split('private enum NativeCaptureTree', 1)[1]
 type_preparation = '        case "type":' + source.split('\n        case "type":', 1)[1].split('\n        case "key":', 1)[0]
 fixture = (here / 'native-act.swift').read_text()
-fixture = fixture.replace('// PRODUCTION_GUARDS', guards).replace('// PRODUCTION_CAPABILITIES', capabilities).replace('// PRODUCTION_TYPE_PREPARATION', type_preparation).replace('// PRODUCTION_PERFORM', submit).replace('// PRODUCTION_ACT', flow)
+fixture = fixture.replace('// PRODUCTION_GUARDS', guards).replace('// PRODUCTION_CAPABILITIES', capabilities).replace('// PRODUCTION_TYPE_PREPARATION', type_preparation).replace('// PRODUCTION_PERFORM', submit).replace('// PRODUCTION_ACT', flow).replace('// PRODUCTION_HYDRATION', hydrate).replace('// PRODUCTION_PROJECTION', projection)
 
 with tempfile.TemporaryDirectory(prefix='vilox-ios-native-act-') as directory:
     root = Path(directory)
@@ -40,6 +42,6 @@ with tempfile.TemporaryDirectory(prefix='vilox-ios-native-act-') as directory:
     generated.write_text(fixture)
     binary = root / 'check'
     subprocess.run(['xcrun', 'swiftc', '-warnings-as-errors', str(ios / 'Shared/JSONValue.swift'),
-        str(ios / 'Shared/Generated.swift'), str(ios / 'Runner/ExecutionSession.swift'), str(ios / 'Runner/NativeSelector.swift'),
+        str(ios / 'Shared/Generated.swift'), str(ios / 'Runner/ExecutionSession.swift'), str(ios / 'Runner/NativeSelector.swift'), str(ios / 'Runner/NativeReadError.swift'),
         str(generated), '-o', str(binary)], check=True)
     subprocess.run([str(binary), str(selector_corpus)], check=True, timeout=30)

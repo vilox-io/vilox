@@ -22,6 +22,9 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 	if err := p.failed(); err != nil {
 		return err
 	}
+	if job.metadataOnly {
+		return nil // immutable, scoped commit was prepared before admission
+	}
 	ctx := context.WithoutCancel(job.ctx)
 	limits, err := job.owner.limits(ctx, job.workspace)
 	if err != nil {
@@ -29,6 +32,7 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 	}
 	var actualBytes int64
 	var driverBytes int64
+	payloads := map[publicationBufferIdentity]bool{}
 	for _, write := range job.writes {
 		item := contracts.EvidenceItem{EvidenceID: store.ID("ev"), WorkspaceID: job.workspace, Kind: write.Kind, CreatedAt: store.Now(), Availability: "available"}
 		item.ExpiresAt = time.Now().Add(time.Duration(limits.Days) * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
@@ -46,7 +50,12 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 			item.AppContext, item.CaptureSeq = capture.AppContext, capture.CaptureSeq
 			proof = &captureProof{EvidenceID: item.EvidenceID, WorkspaceID: job.workspace, Hash: item.Hash, Kind: item.Kind, Platform: capture.Platform, AppContext: capture.AppContext, CaptureSeq: capture.CaptureSeq}
 		}
-		actualBytes += int64(len(write.Body)) + int64(len(body)) + (64 << 10)
+		key := publicationBufferKey(write.Body)
+		if !payloads[key] {
+			actualBytes += int64(len(write.Body)) + int64(len(body))
+			payloads[key] = true
+		}
+		actualBytes += 64 << 10
 		driverBytes = max(driverBytes, int64(len(body)))
 		if actualBytes > job.bytes {
 			return errors.New("EVIDENCE_PUBLISH_MEMORY_BUDGET")

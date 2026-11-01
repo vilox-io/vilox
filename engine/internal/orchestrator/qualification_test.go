@@ -166,7 +166,7 @@ func TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.QualifyDraft(ctx, "w", draft["caseId"].(string), 1, []string{"fake-device"}, nil)
+	run, err := o.QualifyDraft(ctx, "w", draft["caseId"].(string), 1, []string{"fake-device"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage(t *testing.
 	if versions, err := db.List(ctx, "case_version", "w"); err != nil || len(versions) != 0 {
 		t.Fatal("qualification accepted a baseline", versions, err)
 	}
-	if _, err := o.QualifyDraft(ctx, "w", draft["caseId"].(string), 2, []string{"fake-device"}, nil); !errors.Is(err, store.ErrConflict) {
+	if _, err := o.QualifyDraft(ctx, "w", draft["caseId"].(string), 2, []string{"fake-device"}, nil, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("wrong source revision qualified", err)
 	}
 }

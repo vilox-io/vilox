@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// CloseAttempt retires the listener before selecting its producers. Accept
+// CloseAttempt fences admission before retiring its native capture, listener
+// and producers in that order. Accept
 // always refers to this exact endpoint, including sockets returned just before
 // this fence. No registry lookup can retag them with a later attempt.
 func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, device, run, attempt string) (resultErr error) {
@@ -40,6 +41,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	completion := &sessionClose{done: make(chan struct{})}
 	e.closeResult = completion
 	endpointID := e.info.EndpointID
+	identity := e.info
 	e.closing = true
 	n.mu.Unlock()
 	defer func() {
@@ -49,6 +51,10 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		e.closeResult = nil
 		n.mu.Unlock()
 	}()
+	captured, captureErr := n.closeAttemptCapture(ctx, workspace, identity)
+	if captureErr != nil {
+		return &attemptCaptureClosureUnconfirmed{cause: n.captureBlockedEndpoint(ctx, workspace, e, captureErr)}
+	}
 	var closureErr error
 	if err := e.net.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		closureErr = err
@@ -70,8 +76,12 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		if closureErr != nil || n.Routes == nil {
 			closureErr = errors.Join(closureErr, errors.New("PROXY_ENDPOINT_ROUTE_CLOSE_UNCONFIRMED"))
 		} else {
-			persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			_, err := n.Routes.Close(persist, workspace, routeID)
+			routeCtx := ctx
+			cancel := func() {}
+			if !captured {
+				routeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			}
+			_, err := n.Routes.Close(routeCtx, workspace, routeID)
 			cancel()
 			closureErr = errors.Join(closureErr, err)
 		}
@@ -97,7 +107,9 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		resource.Status, resource.Reason = "unresolved", closureErr.Error()
 	}
 	err = n.DB.Batch(persist, []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}}, "network.endpoint_closed", stored.EndpointID, map[string]any{"closed": closureErr == nil})
-	e.info = stored
+	if err == nil {
+		e.info = stored
+	}
 	if closureErr == nil && err == nil {
 		delete(l.endpoints, attempt)
 	}

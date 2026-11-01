@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openSetting(intent: Intent) {
         try { startActivity(intent) }
-        catch (_: ActivityNotFoundException) { Toast.makeText(this, "系统未提供此入口，请在系统设置中查找 Vilox Mobile", Toast.LENGTH_LONG).show() }
+        catch (_: ActivityNotFoundException) { Toast.makeText(this, "系统未提供此入口，请在系统设置中查找 Vilox Agent", Toast.LENGTH_LONG).show() }
     }
 
     private fun notificationSettings() = if (Build.VERSION.SDK_INT >= 26) {
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text("Vilox Mobile", style = MaterialTheme.typography.headlineLarge)
+                        Text("Vilox Agent", style = MaterialTheme.typography.headlineLarge)
                         Text("在电脑选择设备并开始测试，测试期间保持手机解锁。", style = MaterialTheme.typography.bodyMedium)
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     stopping = false
                                     message = RuntimeState.message
+                                    RuntimeService.refreshNotification(this@MainActivity)
                                     if (!confirmed) Toast.makeText(this@MainActivity, "停止未确认，请在电脑核对设备", Toast.LENGTH_LONG).show()
                                 }
                             }.start()

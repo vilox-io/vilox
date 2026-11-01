@@ -33,9 +33,25 @@ type EvidenceCommit struct {
 
 func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (string, error) {
 	workspace := ""
-	for _, d := range docs {
+	for index := 0; index < len(docs); {
+		d := docs[index]
+		index++
 		if workspace == "" {
 			workspace = d.Workspace
+		}
+		if plainDocumentUpsert(d) && index < len(docs) && plainDocumentUpsert(docs[index]) {
+			start := index - 1
+			for index < len(docs) && plainDocumentUpsert(docs[index]) {
+				index++
+			}
+			scope, err := writeDocumentBlock(ctx, tx, docs[start:index])
+			if err != nil {
+				return "", err
+			}
+			if workspace == "" {
+				workspace = scope
+			}
+			continue
 		}
 		if d.ReadOnly {
 			if d.Expected == nil || d.CreateOnly || d.Value != nil || d.Delete {
@@ -104,7 +120,7 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 				return "", ErrConflict
 			}
 		} else {
-			result, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1 WHERE docs.workspace=excluded.workspace", d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
+			result, e := tx.ExecContext(ctx, plainDocumentUpsertSQL, d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
 			if e != nil {
 				return "", e
 			}

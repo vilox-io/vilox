@@ -78,7 +78,10 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 		closure.OwnerScope != "manual" || closure.DeviceID != current.DeviceID || closure.Kind != "proxy_route" || closure.Status != "pending" {
 		return errors.New("PROXY_ROUTE_SESSION_CHANGED")
 	}
-	docs := []store.Doc{}
+	docs, err := n.androidCaptureAdmissionLocked(ctx, current)
+	if err != nil {
+		return err
+	}
 	if route.Kind == "reverse" {
 		// A missing transport mapping is not permission to inherit an old
 		// unresolved owner's port. Keep its historical closing obligation.

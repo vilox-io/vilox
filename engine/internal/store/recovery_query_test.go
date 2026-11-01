@@ -58,6 +58,81 @@ func TestWorkerRecoveryQueryRetainsExactScopeRevisionAndUnprovenClosures(t *test
 	}
 }
 
+func TestWorkerRecoveryUsesOnlyUnprovenIndexAndTracksOriginalUpdates(t *testing.T) {
+	ctx := context.Background()
+	for _, history := range []int{0, 100, 3000} {
+		t.Run(fmt.Sprint(history), func(t *testing.T) {
+			s, err := Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			docs := []Doc{}
+			for i := range history {
+				id := fmt.Sprintf("retired-%06d", i)
+				kind, status := "worker_process", "closed"
+				if i%2 != 0 {
+					kind, status = "worker_context", "superseded"
+				}
+				docs = append(docs, Doc{Kind: "closure", ID: id, Workspace: "history", Value: contracts.ResourceClosure{ResourceID: id, Kind: kind, Status: status, ProofRef: "original-exit-proof"}})
+			}
+			for _, status := range []string{"closed", "superseded", "unresolved"} {
+				docs = append(docs, Doc{Kind: "closure", ID: status, Workspace: status, Value: contracts.ResourceClosure{ResourceID: status, Kind: "worker_context", Status: status}})
+			}
+			if err := s.Batch(ctx, docs, "fixture", "workers", nil); err != nil {
+				t.Fatal(err)
+			}
+			var indexed int
+			if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs INDEXED BY docs_recovery_worker WHERE "+workerRecoveryPredicate).Scan(&indexed); err != nil || indexed != 3 {
+				t.Fatal("retired history entered recovery index or unproven source was omitted", indexed, err)
+			}
+			plan, err := s.reader(ctx).QueryContext(ctx, "EXPLAIN QUERY PLAN "+workerSourcesForRecoverySQL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var details strings.Builder
+			for plan.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := plan.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				details.WriteString(detail + "\n")
+			}
+			if err := plan.Err(); err != nil {
+				t.Fatal(err)
+			}
+			plan.Close()
+			if !strings.Contains(details.String(), "docs_recovery_worker") || strings.Contains(details.String(), "TEMP B-TREE") {
+				t.Fatal("worker recovery scans/sorts retired history", details.String())
+			}
+			before, err := s.WorkerSourcesForRecovery(ctx)
+			if err != nil || len(before) != 3 {
+				t.Fatal(before, err)
+			}
+			// A canonical update must immediately remove only the proven source.
+			var original contracts.ResourceClosure
+			revision, err := s.GetInWorkspace(ctx, "closure", "closed", "closed", &original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original.ProofRef = "confirmed-original-group-exit"
+			if err := s.Batch(ctx, []Doc{{Kind: "closure", ID: "closed", Workspace: "closed", Value: original, Expected: &revision}}, "fixture.retired", "closed", nil); err != nil {
+				t.Fatal(err)
+			}
+			after, err := s.WorkerSourcesForRecovery(ctx)
+			if err != nil || len(after) != 2 {
+				t.Fatal(after, err)
+			}
+			for _, source := range after {
+				if source.Workspace != source.Closure.ResourceID || source.Revision != 1 || source.Closure.ProofRef != "" {
+					t.Fatal("original source scope/revision changed", source)
+				}
+			}
+		})
+	}
+}
+
 func TestRecoveryQueriesRetainSealedOwnersAndMissingReports(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(t.TempDir())

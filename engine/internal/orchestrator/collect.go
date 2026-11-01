@@ -6,22 +6,24 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 )
 
 type WorkspaceSnapshot struct {
-	Apps           map[string]string   `json:"apps"`
-	AllowedApps    map[string][]string `json:"allowedApps"`
-	BackendOrigins []string            `json:"backendOrigins"`
+	NetworkEnvironment *contracts.NetworkEnvironment `json:"networkEnvironment,omitempty"`
+	Apps               map[string]string             `json:"apps"`
+	AllowedApps        map[string][]string           `json:"allowedApps"`
+	BackendOrigins     []string                      `json:"backendOrigins"`
 }
 
-func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any) (workersup.Definition, error) {
-	return o.collectTypeScript(ctx, workspace, entries, nil, config)
+func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any, project string) (workersup.Definition, error) {
+	return o.collectTypeScript(ctx, workspace, entries, nil, config, project)
 }
-func (o *Orchestrator) CollectSource(ctx context.Context, workspace, source string, config map[string]any) (workersup.Definition, error) {
-	return o.collectTypeScript(ctx, workspace, nil, &source, config)
+func (o *Orchestrator) CollectSource(ctx context.Context, workspace, source string, config map[string]any, project string) (workersup.Definition, error) {
+	return o.collectTypeScript(ctx, workspace, nil, &source, config, project)
 }
-func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, entries []string, source *string, config map[string]any) (workersup.Definition, error) {
+func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, entries []string, source *string, config map[string]any, project string) (workersup.Definition, error) {
 	w, e := o.Workspace(ctx, workspace)
 	if e != nil {
 		return workersup.Definition{}, e
@@ -31,12 +33,15 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 	}
 	copyConfig := map[string]any{}
 	for k, v := range config {
-		if k == "workspaceSnapshot" || k == "authoring" {
+		if k == "workspaceSnapshot" || k == "authoring" || k == "projectSelection" || k == "selectedProject" {
 			return workersup.Definition{}, errors.New("RESERVED_DEFINITION_CONFIG_KEY")
 		}
 		copyConfig[k] = v
 	}
-	snapshot := WorkspaceSnapshot{Apps: w.Apps, AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins}
+	snapshot := WorkspaceSnapshot{Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment}
+	if project != "" {
+		copyConfig["projectSelection"] = project
+	}
 	copyConfig["workspaceSnapshot"] = snapshot
 	copyConfig["authoring"] = map[string]any{"kind": "typescript", "entryPoints": append([]string{}, entries...)}
 	baselines, e := o.Store.List(ctx, "baseline", workspace)
@@ -60,6 +65,10 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		copyConfig["authoring"] = map[string]any{"kind": "typescript", "sourceHash": workersup.Hash([]byte(*source))}
 		d, e = o.Workers.CollectSource(ctx, workspace, w.Root, *source, copyConfig)
 	}
+	if e != nil {
+		return d, e
+	}
+	snapshot, e = projectWorkspaceSnapshot(d, project, snapshot)
 	if e != nil {
 		return d, e
 	}
@@ -87,6 +96,7 @@ func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt,
 		w.Apps = definition.Workspace.Apps
 		w.AllowedApps = definition.Workspace.AllowedApps
 		w.BackendOrigins = definition.Workspace.BackendOrigins
+		w.NetworkEnvironment = definition.Workspace.NetworkEnvironment
 		return w, nil
 	}
 	var def workersup.Definition
@@ -104,5 +114,6 @@ func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt,
 	w.Apps = snapshot.Apps
 	w.AllowedApps = snapshot.AllowedApps
 	w.BackendOrigins = snapshot.BackendOrigins
+	w.NetworkEnvironment = snapshot.NetworkEnvironment
 	return w, nil
 }

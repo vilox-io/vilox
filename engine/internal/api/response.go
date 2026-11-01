@@ -9,6 +9,7 @@ import (
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/store"
@@ -29,6 +30,16 @@ func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts
 	if op, ok := operation.Result.(contracts.AppOperation); ok && op.OperationID != "" {
 		response.Error.Data = map[string]any{"operationId": op.OperationID}
 	}
+	if data, ok := operation.Error.Data.(map[string]any); ok {
+		if receipt, ok := data["reportExport"].(contracts.ExportFailureReceipt); ok {
+			response.Error.Data = map[string]any{"reportExport": receipt}
+		}
+	}
+	if archive, ok := operation.Result.(contracts.ReportArchive); ok && archive.ArchiveID != "" {
+		// The descriptor was published even if the request receipt was not.
+		// Preserve only its cleanup identity, never claim a successful export.
+		response.Error.Data = map[string]any{"reportExport": contracts.ExportFailureReceipt{ArchiveID: archive.ArchiveID, RunID: archive.RunID, Retired: false}}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	json.NewEncoder(w).Encode(response)
@@ -44,6 +55,9 @@ type ownedResponse struct {
 func (s *Server) response(result any, e error) contracts.APIResponse {
 	seq, _ := s.Store.Seq(context.Background())
 	if e == nil {
+		if page, ok := result.(contracts.RunTracePage); ok {
+			seq = page.AsOf
+		}
 		if snapshot, ok := result.(map[string]any); ok {
 			if cursor, ok := snapshot["asOf"].(string); ok {
 				seq = cursor
@@ -56,6 +70,10 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)
+	var exportErr *evidence.ExportFailure
+	if errors.As(e, &exportErr) {
+		data = map[string]any{"reportExport": exportErr.Receipt}
+	}
 	var admissionErr *appAdmissionError
 	if errors.As(e, &admissionErr) {
 		data = map[string]any{"appAdmission": "rejected_before_effect"}

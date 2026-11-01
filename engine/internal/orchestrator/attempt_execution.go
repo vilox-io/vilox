@@ -93,7 +93,11 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		}
 	}
 
-	needsNetwork := requiresNetwork(t) || t.Options.Network.Scope != ""
+	environment, environmentErr := frozenNetworkEnvironment(def, t)
+	if a.Lifecycle == "running" && environmentErr != nil {
+		failPreparation("network.environment", environmentErr)
+	}
+	needsNetwork := requiresNetwork(t) || t.Options.Network.Scope != "" || t.Options.Network.Environment != nil || len(environment.HostsOverrides) > 0 || len(environment.RequestHeaderOverrides) > 0
 	if a.Lifecycle == "running" && needsNetwork {
 		if network.admissionError != nil {
 			failPreparation("network.admission", network.admissionError)
@@ -102,16 +106,21 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		}
 	}
 	if a.Lifecycle == "running" && needsNetwork && network.sessionID != "" {
-		rules, err := networkRules(ctx, def, t)
+		setup, cancelSetup, err := attemptNetworkSetupContext(ctx, def, d)
 		if err != nil {
-			failPreparation("network.rules", err)
+			failPreparation("network.lifecycle", err)
 		} else {
-			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules)
-			if activateErr != nil {
-				failPreparation("network.activate", activateErr)
+			rules, err := networkRules(setup, def, t)
+			if err != nil {
+				failPreparation("network.rules", err)
 			} else {
+				binding, activateErr := o.Net.ActivateRun(setup, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules, environment)
 				a.BindingID = binding.BindingID
+				if activateErr != nil {
+					failPreparation("network.activate", activateErr)
+				}
 			}
+			cancelSetup()
 		}
 	}
 
@@ -123,8 +132,8 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		if err != nil {
 			failPreparation("authorization", err)
 		} else {
-			timeout := time.Duration(t.Options.TimeoutMs) * time.Millisecond
-			if timeout <= 0 {
+			timeout, budgetErr := authorBudget(t.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
+			if budgetErr != nil {
 				a.Lifecycle = "definition_mismatch"
 			} else {
 				execution, cancelExecution := context.WithTimeout(ctx, timeout)
@@ -222,8 +231,12 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil && o.Store.DispatchError() != nil {
 		return failedAttempt(a, "attempt_producer_closure_not_durable")
 	}
-	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, r.NetworkSessions[a.DeviceID], a.DeviceID, r.RunID, a.AttemptID); err != nil {
+	traceSummary, traceErr := o.sealStepTrace(a.AttemptID)
+	if err := o.closeAttemptNetwork(r, def, a); err != nil {
 		a.EvidenceComplete = false
+		if evidenceErr := o.recordPreparationFailure(context.Background(), r.WorkspaceID, a, "network.cleanup", err); evidenceErr != nil {
+			slog.Error("Attempt network cleanup diagnostic unavailable", "attemptId", a.AttemptID, "cause", err, "evidenceError", evidenceErr)
+		}
 	}
 	var recorded contracts.Attempt
 	revision, readErr := o.Store.Get(context.Background(), "attempt", a.AttemptID, &recorded)
@@ -231,12 +244,16 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 		return failedAttempt(a, "attempt_facts_unavailable")
 	}
 	if recorded.SealedAt != "" {
+		o.stepTraces.Delete(a.AttemptID)
 		return recorded
 	}
 	a.Checks = recorded.Checks
 	a.Attachments = recorded.Attachments
 	a.EvidenceRefs = recorded.EvidenceRefs
 	a.EvidenceComplete = a.EvidenceComplete && recorded.EvidenceComplete
+	if traceErr != nil {
+		a.EvidenceComplete = false
+	}
 	resources, err := o.Store.ListOwned(context.Background(), "closure", r.WorkspaceID, a.AttemptID, r.RunID)
 	if err != nil {
 		a.EvidenceComplete = false
@@ -273,9 +290,17 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	a.FinishedAt = store.Now()
 	a.SealedAt = a.FinishedAt
 	a.Verdict = Verdict(a)
-	if err = o.Store.Batch(context.Background(), []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: r.WorkspaceID, Value: a, Expected: &revision}}, "attempt.sealed", a.AttemptID, nil); err != nil {
+	if traceErr != nil && !contains(a.Verdict.Flags, "trace_incomplete") {
+		a.Verdict.Flags = append(a.Verdict.Flags, "trace_incomplete")
+	}
+	var sealData any
+	if traceSummary.Expected != 0 {
+		sealData = map[string]any{"stepTrace": traceSummary}
+	}
+	if err = o.Store.Batch(context.Background(), []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: r.WorkspaceID, Value: a, Expected: &revision}}, "attempt.sealed", a.AttemptID, sealData); err != nil {
 		return failedAttempt(a, "attempt_seal_failed")
 	}
+	o.stepTraces.Delete(a.AttemptID)
 	for _, resource := range a.Cleanup {
 		if resource.ResourceID == a.AttemptID+":worker" && resource.Kind == "worker_context" && resource.Status == "closed" && resource.ProofRef != "" {
 			if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {

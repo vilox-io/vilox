@@ -607,7 +607,7 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 		if err == nil && mcpserver.NativeFailed(method, body) {
 			result.(map[string]any)["isError"] = true
 		}
-		if err == nil && info.Scope == "device.manage" {
+		if err == nil && returnsAppOperation(method) {
 			var op contracts.AppOperation
 			if json.Unmarshal(body, &op) == nil && !appOperationSucceeded(op) {
 				result.(map[string]any)["isError"] = true

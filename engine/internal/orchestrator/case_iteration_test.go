@@ -43,11 +43,11 @@ func TestCaseIterationPreservesIdentityValuesMockObligationsAndOldRun(t *testing
 		t.Fatal(err)
 	}
 	originalRevision := draft["revision"].(int64)
-	version, err := o.Freeze(ctx, "w", caseID, "", &originalRevision)
+	version, err := o.Freeze(ctx, "w", caseID, "", &originalRevision, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRun, err := o.TryDraft(ctx, "w", caseID, originalRevision, []string{"android"}, nil)
+	oldRun, err := o.TryDraft(ctx, "w", caseID, originalRevision, []string{"android"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCaseIterationPreservesIdentityValuesMockObligationsAndOldRun(t *testing
 	scopes["search-empty"].([]any)[0].(map[string]any)["body"] = `{"items":[],"hint":"Search again"}`
 	scopes["new-scope"] = []any{map[string]any{"id": "new-rule", "action": "pass", "host": "api.example.test", "path": "/hints"}}
 	gateway, prompt := localMockPlanner(t, o, plannerOutput(updatedPlan, scopes))
-	result, err := o.SubmitVerification(ctx, "w", "Add the hint requirement", map[string]any{"hint": "Search again"}, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: originalRevision}, gateway)
+	result, err := o.SubmitVerification(ctx, "w", "Add the hint requirement", map[string]any{"hint": "Search again"}, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: originalRevision}, gateway, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestCaseIterationPreservesIdentityValuesMockObligationsAndOldRun(t *testing
 		}
 	}
 	latest := revised["revision"].(int64)
-	nextVersion, err := o.Freeze(ctx, "w", caseID, "", &latest)
+	nextVersion, err := o.Freeze(ctx, "w", caseID, "", &latest, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestCaseIterationConcurrentEditDoesNotOverwriteOrAttachMetadata(t *testing.
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := o.SubmitVerification(ctx, "w", "Add scenario", nil, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
+		_, err := o.SubmitVerification(ctx, "w", "Add scenario", nil, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway, "")
 		done <- err
 	}()
 	<-entered
@@ -244,9 +244,9 @@ func TestDraftTryAndFreezeRejectRevisionChangeInAdmissionTransaction(t *testing.
 				t.Fatal(err)
 			}
 			if operation == "try" {
-				_, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil)
+				_, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil, "")
 			} else {
-				_, err = o.Freeze(ctx, "w", caseID, "", revision)
+				_, err = o.Freeze(ctx, "w", caseID, "", revision, "")
 			}
 			if !errors.Is(err, store.ErrConflict) {
 				t.Fatal("admitted changed revision", err)

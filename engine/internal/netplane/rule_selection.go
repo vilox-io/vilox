@@ -33,7 +33,7 @@ func rulePredicateKey(rule Rule) (string, error) {
 	for name, value := range rule.RequestHeaders {
 		headers[http.CanonicalHeaderKey(name)] = value
 	}
-	predicate := Rule{Method: strings.ToUpper(rule.Method), Host: strings.ToLower(rule.Host),
+	predicate := Rule{Method: strings.ToUpper(rule.Method), URL: rule.URL, RequestBodySHA256: rule.RequestBodySHA256, Host: strings.ToLower(rule.Host),
 		Path: rule.Path, PathRegex: rule.PathRegex, RequestHeaders: headers, Query: rule.Query, RequestBody: rule.RequestBody}
 	if rule.RequestBody != nil {
 		var fields any

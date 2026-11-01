@@ -20,8 +20,23 @@ test('a project without npm installation collects and executes against one pinne
   const elsewhere=join(root,'elsewhere');await mkdir(elsewhere);const moved=join(elsewhere,'snapshot.json');await copyFile(snapshot,moved);
   await new Promise(r=>server.listen(socket,r));
   for(const invalidDevice of [undefined, '', '   ']){const rejected=await child(['attempt',moved,frozen.manifest[0].testId],{VILOX_DEVICE_ID:invalidDevice});assert.equal(rejected.code,65,rejected.stdout);assert.equal(calls.length,0,'missing device reached author operations');}
-  const executed=await child(['attempt',moved,frozen.manifest[0].testId],{VILOX_SOCKET:socket,VILOX_ATTEMPT_TOKEN:'isolated-test-token',VILOX_WORKSPACE:'workspace',VILOX_DEVICE_ID: "fixture-device", VILOX_ATTEMPT_ID:'attempt'});
+  for(const invalidPlatform of [undefined, '', 'node', 'ios ']){const rejected=await child(['attempt',moved,frozen.manifest[0].testId],{VILOX_DEVICE_ID:'fixture-device',VILOX_DEVICE_PLATFORM:invalidPlatform});assert.equal(rejected.code,65,rejected.stdout);assert.equal(calls.length,0,'unproven platform reached author operations');}
+  const executed=await child(['attempt',moved,frozen.manifest[0].testId],{VILOX_SOCKET:socket,VILOX_ATTEMPT_TOKEN:'isolated-test-token',VILOX_WORKSPACE:'workspace',VILOX_DEVICE_ID: "fixture-device", VILOX_DEVICE_PLATFORM:'android', VILOX_ATTEMPT_ID:'attempt'});
   assert.equal(executed.code,0,executed.stderr+'\n'+executed.stdout);const result=JSON.parse(executed.stdout.trim().split('\n').at(-1));assert.deepEqual(result.failures,[]);
   assert.deepEqual(calls.map(x=>x.params.operation),['check.ui']);assert.equal(calls[0].params.params.obligationId,'title');assert.equal(calls[0].params.params.expected,'Hello');
  }finally{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});}
+});
+
+test('lane requests cannot inherit an absent actual platform from their OS environment',async()=>{
+ for(const platform of [undefined,'','node','ios ']){
+  const request={type:'attempt',attemptId:'attempt',snapshotPath:'/unread-invalid-platform-snapshot',testId:'test',deviceId:'opaque-device',token:'token',workspaceId:'workspace',socket:'/unused-socket',platform};
+  const body=Buffer.from(JSON.stringify(request)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);
+  const p=spawn(process.execPath,[runner,'lane'],{env:{...process.env,VILOX_WORKER_IPC:'1',VILOX_DEVICE_PLATFORM:'android'},stdio:['ignore','pipe','pipe','pipe','pipe']});
+  const frames=[];let stderr='';p.stdio[4].on('data',chunk=>frames.push(chunk));p.stderr.on('data',chunk=>stderr+=chunk);
+  const closed=new Promise((resolve,reject)=>{p.once('error',reject);p.once('close',resolve)});
+  p.stdio[3].end(Buffer.concat([header,body]));
+  assert.equal(await closed,65,stderr);
+  const output=Buffer.concat(frames);assert.equal(output.readUInt32BE(0),output.length-4);
+  assert.deepEqual(JSON.parse(output.subarray(4).toString()),{error:'WORKER_FAILED'});
+ }
 });

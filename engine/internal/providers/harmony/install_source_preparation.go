@@ -74,7 +74,10 @@ func (p *Provider) executeInstallationStep(ctx context.Context, r contracts.Prep
 		return providers.PreparationResult{}, err
 	}
 	if err = p.dispatchInstallation(ctx, b, providers.Run); err != nil {
-		return providers.PreparationResult{}, err
+		// Dispatch can return after the command completed but before its capture
+		// reached the source. Preserve that original fact without marking ready.
+		s := installationFailureSnapshot(b, err)
+		return providers.PreparationResult{Binding: map[string]any{"harmonyInstallSourceResult:" + strconv.Itoa(index): s}}, err
 	}
 	s, err := p.awaitInstallation(ctx, b)
 	result := providers.PreparationResult{Binding: map[string]any{"harmonyInstallSourceResult:" + strconv.Itoa(index): s}}

@@ -33,6 +33,7 @@ import {
 } from "../components/ui";
 import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
 import { downloadReport, type ReportDownloadProgress } from "../report-download";
+import { RunTrace } from "./RunTrace";
 import { GoalTrace } from "./GoalTrace";
 import { deviceLabel } from "../device-state";
 
@@ -520,6 +521,11 @@ export function ReportView({
         封存于 {date(report.sealedAt)} ·{" "}
         {online ? "已校验清单" : "本机保存的封存版本，仅只读"}
       </p>
+      {report.definition?.selectedProject && <section className="notice" aria-label="封存项目身份">
+        <strong>封存项目：{report.definition.selectedProject.name}</strong> · {report.definition.selectedProject.platform}
+        {!!report.definition.selectedProject.deviceIds?.length && <p>固定设备范围：{report.definition.selectedProject.deviceIds.join("、")}</p>}
+        <p>来自该 definition 的 selectedProject；当前编辑器的项目输入不会改变此身份。</p>
+      </section>}
       {!!report.run.deviceFailures?.length && <section className="panel" aria-label="设备与网络准备失败">
         <h3>设备与网络准备</h3>
         {report.run.deviceFailures.map(failure => <div className="check-card" key={failure.deviceId + ":" + failure.stage + ":" + failure.at}>
@@ -599,6 +605,7 @@ export function ReportView({
       </div>
       {selected ? (
         <>
+          <RunTrace key={workspace+":"+report.run.runId+":"+selected.attemptId} workspace={workspace} runId={report.run.runId} attemptId={selected.attemptId} online={online} />
           <GoalTrace goals={report.goals ?? []} devices={report.devices} attemptId={selected.attemptId} />
           {selected.lifecycle === "prepare_failed" && <p className="warning-text" role="status">
             准备阶段失败，本次用例步骤和断言未执行。尝试证据记录了具体阶段与原因。

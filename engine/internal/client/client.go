@@ -3,9 +3,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -99,7 +99,11 @@ func New(socket, token string) *Client {
 	}}}}
 }
 func RequestID() string {
-	return strconv.FormatInt(time.Now().UnixMilli(), 10) + ":" + store.ID("request")
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic(err)
+	}
+	return strconv.FormatInt(time.Now().UnixMilli(), 10) + ":request_" + hex.EncodeToString(nonce[:])
 }
 
 // WithRPCBudget bounds an RPC through its complete response body, including

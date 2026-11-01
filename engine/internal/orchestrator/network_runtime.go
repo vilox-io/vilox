@@ -21,6 +21,58 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 	var refs []string
 	var err error
 	switch operation {
+	case "net.observe":
+		var q contracts.AttemptNetObserveParams
+		if err = contracts.Validate("AttemptNetObserveParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			var value contracts.NetworkRequestObservation
+			value, err = o.Net.ObserveAttempt(ctx, w.WorkspaceID, a.BindingID, q)
+			result = value
+			for _, captured := range value.Requests {
+				refs = append(refs, captured.EvidenceRefs...)
+			}
+		}
+	case "net.record.start":
+		var q contracts.AttemptNetRecordStartParams
+		if err = contracts.Validate("AttemptNetRecordStartParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			return o.Net.StartAttemptRecording(ctx, w.WorkspaceID, a.BindingID, q)
+		}
+	case "net.record.stop":
+		var q contracts.AttemptNetRecordStopParams
+		if err = contracts.Validate("AttemptNetRecordStopParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			value, stopErr := o.Net.StopAttemptRecording(ctx, w.WorkspaceID, a.BindingID, q)
+			if stopErr != nil {
+				return nil, stopErr
+			}
+			refs := append([]string{}, value.EvidenceRefs...)
+			if value.ArchiveEvidenceID != "" {
+				refs = append(refs, value.ArchiveEvidenceID)
+			}
+			if err := o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, refs); err != nil {
+				return nil, err
+			}
+			return value, nil
+		}
+	case "net.replay":
+		var q contracts.AttemptNetReplayParams
+		if err = contracts.Validate("AttemptNetReplayParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			var raw []byte
+			raw, err = o.FrozenAsset(ctx, w.WorkspaceID, a, q.AssetPath)
+			if err == nil {
+				return o.Net.ReplayAttempt(ctx, w.WorkspaceID, a.BindingID, raw)
+			}
+		}
 	case "net.mock":
 		var q contracts.AttemptNetMockParams
 		if err = contracts.Validate("AttemptNetMockParams", params); err == nil {

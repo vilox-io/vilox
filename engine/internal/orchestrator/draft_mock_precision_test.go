@@ -101,7 +101,7 @@ func TestExactDraftMockExportsUnchangedButCannotFreezeThroughLossyWorkerJSON(t *
 	}
 	assertSameJSON(t, actual, scopes)
 	revision := int64(1)
-	_, err = o.Freeze(ctx, "export-workspace", caseID, "", &revision)
+	_, err = o.Freeze(ctx, "export-workspace", caseID, "", &revision, "")
 	var failure *workersup.CollectionError
 	if !errors.As(err, &failure) || failure.Error() != "UNSAFE_JSON_INTEGER" {
 		t.Fatal("a real Worker must not publish a different effective Mock", err)

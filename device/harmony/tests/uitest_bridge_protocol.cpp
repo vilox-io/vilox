@@ -17,10 +17,14 @@ RetCode CallFixture(Text in, ReceiveBuffer out, bool *fatal) {
     std::memcpy(out.data, reply.c_str(), reply.size() + 1); *out.size = reply.size();
     return RETCODE_SUCCESS;
 }
-std::string Exchange(const std::string &request) {
+std::string Exchange(const std::string &request, size_t fragment = 0) {
     int sockets[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
     std::thread server([&]() { Serve(sockets[1]); close(sockets[1]); });
-    assert(send(sockets[0], request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()));
+    for (size_t offset = 0; offset < request.size();) {
+        const size_t size = fragment && fragment < request.size() - offset ? fragment : request.size() - offset;
+        const auto count = send(sockets[0], request.data() + offset, size, 0);
+        assert(count > 0); offset += static_cast<size_t>(count);
+    }
     shutdown(sockets[0], SHUT_WR);
     std::string result; char bytes[8192]; ssize_t count;
     while ((count = recv(sockets[0], bytes, sizeof(bytes), 0)) > 0) result.append(bytes, static_cast<size_t>(count));
@@ -62,7 +66,11 @@ int main() {
     assert(Allowed("Driver.triggerCombineKeys", "Driver#1"));
     assert(!Allowed("Driver.triggerCombineKeys", "Component#1"));
     assert(!Allowed("Component.inputText", "Component#1"));
+    assert(!Allowed("Driver.inputText", "Driver#1"));
     assert(!Allowed("Component.clearText", "Component#1"));
+    assert(Allowed("Driver.createUIEventObserver", "Driver#1"));
+    assert(Allowed("UIEventObserver.once", "UIEventObserver#2"));
+    assert(!Allowed("UIEventObserver.once", "Driver#1"));
     const auto ok = Exchange(RequestFor("Driver.click", "Driver#1", "[12,34]"));
     assert(ok.find("200 OK") != std::string::npos && ok.find("\"reply\":{\"result\":null}") != std::string::npos);
     assert(calls == 1);
@@ -83,4 +91,43 @@ int main() {
     };
     for (const auto &request : bad) assert(Exchange(request).find("503 Unavailable") != std::string::npos);
     assert(calls == 2); // no malformed/foreign request ever dispatched or retried
+    std::string text;
+    for (size_t i = 0; i < 2000; ++i) text += "汉";
+    assert(text.size() == 6000);
+    const auto expectedInput = "[{\"x\":210,\"y\":230},\"" + text + "\",{\"addition\":false,\"paste\":true}]";
+    const auto originalRequest = RequestFor("Driver.inputText", "Driver#1", expectedInput);
+    int sockets[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    Request captured;
+    std::thread reader([&]() { assert(ReadRequest(sockets[1], captured)); close(sockets[1]); });
+    for (size_t offset = 0; offset < originalRequest.size(); ++offset)
+        assert(send(sockets[0], originalRequest.data() + offset, 1, 0) == 1);
+    shutdown(sockets[0], SHUT_WR); close(sockets[0]); reader.join();
+    assert(captured.body == expectedInput); // original UTF-8 framing was lossless
+    assert(Exchange(originalRequest, 127).find("503 Unavailable") != std::string::npos);
+    assert(calls == 2); // obsolete inputText cannot bypass the literal-text lane
+    const auto eventRequest = [](const std::string &path, const std::string &caller = "UIEventObserver#2") {
+        return "GET /" + preparationId + "/events/" + path + " HTTP/1.1\r\nX-Vilox-Object: " + caller + "\r\n\r\n";
+    };
+    assert(Exchange(eventRequest("0/0")).find("503 Unavailable") != std::string::npos);
+    eventsAvailable = true;
+    const auto empty = Exchange(eventRequest("0/0"));
+    assert(empty.find("\"eventGeneration\":\"0\"") != std::string::npos && empty.find("\"events\":[]") != std::string::npos);
+    const std::string callback = "{\"api\":\"UIEventObserver.once\",\"this\":\"UIEventObserver#2\",\"args\":[{\"componentEventType\":4,\"text\":\"actual event\"},\"vilox_component#4\",false,true]}";
+    std::thread event([&]() {
+        ReceiveComponentEvent(Text{callback.data(), callback.size()});
+    });
+    const auto started = std::chrono::steady_clock::now();
+    const auto changed = Exchange(eventRequest("0/100"));
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    event.join();
+    assert(elapsed < std::chrono::milliseconds(90));
+    assert(changed.find("\"eventGeneration\":\"1\"") != std::string::npos);
+    assert(changed.find(callback) != std::string::npos);
+    assert(Exchange(eventRequest("0/100")).find("\"events\":[]") != std::string::npos);
+    for (const auto &path : {"1/101", "1/-1", "1/1/extra", "1/01", "18446744073709551616/0"})
+        assert(Exchange(eventRequest(path)).find("503 Unavailable") != std::string::npos);
+    assert(Exchange(eventRequest("1/0", "Driver#1")).find("503 Unavailable") != std::string::npos);
+    ReceiveComponentEvent(Text{nullptr, 0});
+    assert(Exchange(eventRequest("1/0")).find("\"eventOverflow\":true") != std::string::npos);
+    assert(calls == 2); // event reads and wakeups never inject input or replay SDK calls
 }

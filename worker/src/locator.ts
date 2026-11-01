@@ -10,6 +10,7 @@ export function locatorId(selector: Selector): string {
   return `locator-${hash(JSON.stringify(selector)).slice(0, 16)}`;
 }
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
+export interface NativeReadOptions { timeoutMs?: number }
 export interface TextLocatorOptions { exact?: boolean }
 export interface RoleLocatorOptions { name?: string | RegExp; exact?: boolean }
 export interface LocatorFilter { hasText?: string | RegExp; hasNotText?: string | RegExp; has?: Locator; hasNot?: Locator }
@@ -54,19 +55,22 @@ export class Locator {
       return value;
     });
   }
-  private async readProperty(property: NativeReadRequest["property"]): Promise<unknown> {
-    const result = await this.context.ui.read({ property, selector: this.selector });
+  private async readProperty(property: NativeReadRequest["property"], options: NativeReadOptions = {}): Promise<unknown> {
+    const wait = property !== "count";
+    const result = await this.context.ui.read({ property, selector: this.selector,
+      ...(wait ? {wait:true,...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs})} : {}) });
     if (!result.readId || result.property !== property) throw new SelectorError("NATIVE_READ_RESULT_INVALID");
-    if (!result.available && result.code === "SELECTOR_RESOLUTION_UNVERIFIED") throw new SelectorError(result.code);
+    if (!result.available && (wait || result.code === "SELECTOR_RESOLUTION_UNVERIFIED")) throw new SelectorError(result.code || "NATIVE_READ_RESULT_UNAVAILABLE");
     return result.available ? result.value : undefined;
   }
-  async textContent(): Promise<string | undefined> { return ownOperation(async () => { const value = await this.readProperty("text"); return typeof value === "string" ? value : undefined; }); }
-  async isEnabled(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("enabled"); return typeof value === "boolean" ? value : undefined; }); }
-  async isFocused(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("focused"); return typeof value === "boolean" ? value : undefined; }); }
-  async isChecked(): Promise<boolean | undefined> { return ownOperation(async () => { const value = await this.readProperty("checked"); return typeof value === "boolean" ? value : undefined; }); }
-  async inputValue(): Promise<string> {
+  async textContent(options: NativeReadOptions = {}): Promise<string> { return ownOperation(async () => { const value = await this.readProperty("text",options); if(typeof value !== "string") throw new SelectorError("NATIVE_READ_RESULT_INVALID");return value; }); }
+  async isEnabled(options: NativeReadOptions = {}): Promise<boolean> { return this.readBoolean("enabled",options); }
+  async isFocused(options: NativeReadOptions = {}): Promise<boolean> { return this.readBoolean("focused",options); }
+  async isChecked(options: NativeReadOptions = {}): Promise<boolean> { return this.readBoolean("checked",options); }
+  private readBoolean(property: "enabled"|"focused"|"checked", options: NativeReadOptions): Promise<boolean> { return ownOperation(async()=>{const value=await this.readProperty(property,options);if(typeof value!=="boolean")throw new SelectorError("NATIVE_READ_RESULT_INVALID");return value;}); }
+  async inputValue(options: NativeReadOptions = {}): Promise<string> {
     return ownOperation(async () => {
-      const value = await this.readProperty("text");
+      const value = await this.readProperty("text",options);
       if (typeof value !== "string") throw new SelectorError("INPUT_VALUE_UNAVAILABLE");
       return value;
     });
@@ -78,8 +82,8 @@ export class Locator {
     screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds, hash: hash(bytes) });
     return bytes;
   }
-  async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
-    return ownOperation(async () => { const bounds = await this.readProperty("bounds"); if (!validBounds(bounds)) return;
+  async boundingBox(options: NativeReadOptions = {}): Promise<{ x: number; y: number; width: number; height: number }> {
+    return ownOperation(async () => { const bounds = await this.readProperty("bounds",options); if (!validBounds(bounds)) throw new SelectorError("NATIVE_READ_RESULT_INVALID");
       return { x: bounds[0], y: bounds[1], width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] }; });
   }
   private async native(...args: NativeOperationArgs): Promise<NativeOperationOutcome> {
@@ -92,6 +96,7 @@ export class Locator {
   async click(options: NativeActionOptions = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "tap", selector: this.selector, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
+  async tap(options: NativeActionOptions = {}): Promise<unknown> { return this.click(options); }
   async longPress(options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "longPress", selector: this.selector,
       durationMs: options.durationMs ?? 1500, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });

@@ -18,10 +18,12 @@ function value(node: SyntaxNode | undefined, constants: Map<string,unknown>): un
 function property(node: SyntaxNode): string | undefined { return node.type==="MemberExpression"&&!node.computed&&node.property.type==="Identifier"?node.property.name:undefined; }
 const operations = new Set(["wait","check.ui","check.network","check.backend","check.value","check.visual"]);
 const methods:Record<string,Record<string,string>>={
-  context:{}, app:{launch:"value",terminate:"value",background:"value"},
+  context:{}, app:{locator:"locator",getByRole:"locator",getByLabel:"locator",getByText:"locator",getByTestId:"locator",getByPlaceholder:"locator",launch:"value",terminate:"value",background:"value"},
   ui:{locator:"locator",getByRole:"locator",getByLabel:"locator",getByText:"locator",getByTestId:"locator",getByPlaceholder:"locator",tap:"value",type:"value",swipe:"value",key:"value",drag:"value",pinch:"value",observe:"value",read:"value",wait:"value",keyboardVisible:"value",resolve:"value"},
-  locator:{locator:"locator",getByRole:"locator",getByLabel:"locator",getByText:"locator",getByTestId:"locator",getByPlaceholder:"locator",filter:"locator",and:"locator",or:"locator",nth:"locator",first:"locator",last:"locator",click:"value",longPress:"value",doubleTap:"value",type:"value",fill:"value",clear:"value",check:"value",uncheck:"value",dragTo:"value",pinch:"value",scroll:"value",scrollIntoViewIfNeeded:"value",collect:"value",textContent:"value",inputValue:"value",isEnabled:"value",isChecked:"value",isFocused:"value",count:"value",boundingBox:"value",screenshot:"value",waitFor:"value"},
-  net:{request:"request",capture:"value",mock:"mock",uniqueId:"value",expectHit:"check",proxy:"value",flows:"value",fields:"value"}, request:{wait:"value"}, mock:{stop:"value"},
+  locator:{locator:"locator",getByRole:"locator",getByLabel:"locator",getByText:"locator",getByTestId:"locator",getByPlaceholder:"locator",filter:"locator",and:"locator",or:"locator",nth:"locator",first:"locator",last:"locator",click:"value",tap:"value",longPress:"value",doubleTap:"value",type:"value",fill:"value",clear:"value",check:"value",uncheck:"value",dragTo:"value",pinch:"value",scroll:"value",scrollIntoViewIfNeeded:"value",collect:"value",textContent:"value",inputValue:"value",isEnabled:"value",isChecked:"value",isFocused:"value",count:"value",boundingBox:"value",screenshot:"value",waitFor:"value"},
+  ai:{tap:"value",type:"value"},
+  sdk:{connect:"value",call:"value"},
+  net:{observe:"value",record:"recording",replay:"mock",decode:"value",request:"request",capture:"value",mock:"mock",uniqueId:"value",expectHit:"check",proxy:"value",flows:"value",fields:"value"}, request:{wait:"value"}, mock:{stop:"value"},recording:{stop:"value"},
   backend:{get:"value",post:"value",delete:"value"}, testInfo:{attach:"value"},
   web:{page:"page",targets:"value"}, page:{frame:"page",shadow:"page",locator:"locator",getByRole:"locator",getByText:"locator",getByLabel:"locator",getByTestId:"locator",mutate:"value",assertion:"check"},
   assertion:{toEqual:"check",toBeVisible:"check",toHaveText:"check",toBeChecked:"check",toHaveBeenCalled:"check",toHaveBeenCalledWith:"check"},
@@ -31,7 +33,7 @@ const methods:Record<string,Record<string,string>>={
 // imports, callbacks, dynamic dispatch or ambient Node calls remain unproven;
 // Engine independently forbids inference during every qualification attempt.
 export async function analyzeTypeScript(source: string): Promise<StaticAuthorAnalysis> {
-  const javascript=await transform(source,{loader:"ts",format:"esm",target:"esnext"});
+  const javascript=await transform(source,{loader:"ts",target:"esnext"});
   return analyzeJavaScript(javascript.code,source);
 }
 export function analyzeJavaScript(javascript: string, source: string): StaticAuthorAnalysis {
@@ -76,6 +78,8 @@ export function analyzeJavaScript(javascript: string, source: string): StaticAut
         const owner=expression(node.object),name=property(node);
         if(owner==="context"&&name&&["app","ui","net","backend","testInfo","web"].includes(name))return name;
         if(owner==="context"&&name==="agent"){modelDependent=true;return;}
+        if(owner==="app"&&name==="ai")return "ai";
+        if(owner==="app"&&name==="sdk")return "sdk";
         if(owner==="assertion"&&name==="not")return "assertion";
         return;
       }

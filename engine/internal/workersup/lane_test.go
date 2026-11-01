@@ -46,6 +46,9 @@ func persistentFixture(t *testing.T, author func(string) string) (*Supervisor, D
 	if err = db.Put(context.Background(), "run", "run", "w", contracts.Run{RunID: "run", WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Put(context.Background(), "device", "device", "", contracts.Device{DeviceID: "device", Platform: "android"}); err != nil {
+		t.Fatal(err)
+	}
 	return s, def, root
 }
 

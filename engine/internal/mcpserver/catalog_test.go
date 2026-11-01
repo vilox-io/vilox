@@ -8,8 +8,14 @@ import (
 
 func TestSemanticCatalogComesFromMethodMetadataWithoutLegacyEntrances(t *testing.T) {
 	all := Tools(func(_ string, _ contracts.MethodInfo) bool { return true })
-	if len(all) != 12 {
-		t.Fatal(len(all))
+	groups := map[string]bool{}
+	for _, info := range contracts.Methods {
+		if info.MCP != "" {
+			groups[info.MCP] = true
+		}
+	}
+	if len(all) != len(groups) {
+		t.Fatal(len(all), len(groups))
 	}
 	seen := map[string]bool{}
 	methodActions := map[string]string{}
@@ -26,6 +32,9 @@ func TestSemanticCatalogComesFromMethodMetadataWithoutLegacyEntrances(t *testing
 	for _, raw := range all {
 		tool := raw.(map[string]any)
 		name := tool["name"].(string)
+		if tool["description"] == "" {
+			t.Fatal("missing semantic tool description", name)
+		}
 		if seen[name] || !strings.HasPrefix(name, "vilox_") {
 			t.Fatal(name)
 		}

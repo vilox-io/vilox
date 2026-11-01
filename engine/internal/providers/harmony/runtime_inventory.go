@@ -280,7 +280,12 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 	seen := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 4 || fields[0] == "" || seen[fields[0]] || strings.ContainsAny(fields[0], "\x00\r\n") {
+		// Official HDC adds its literal identifier as a fifth column. Both
+		// installed SDK formats describe the same four connection facts.
+		if len(fields) != 4 && (len(fields) != 5 || fields[4] != "hdc") {
+			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
+		}
+		if fields[0] == "" || seen[fields[0]] || strings.ContainsAny(fields[0], "\x00\r\n") {
 			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
 		}
 		seen[fields[0]] = true

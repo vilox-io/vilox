@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { readFrames, writeFrame } from "./worker-ipc.js";
+import {isDevicePlatform} from "./runtime.js";
 
 export async function runLane(): Promise<void> {
   let active: { attemptId: string; worker: Worker; done: Promise<void> } | undefined;
@@ -17,13 +18,13 @@ export async function runLane(): Promise<void> {
     }
     if (frame.type !== "attempt" || active || typeof frame.attemptId !== "string" ||
         typeof frame.snapshotPath !== "string" || typeof frame.testId !== "string" ||
-        typeof frame.deviceId !== "string" || typeof frame.token !== "string" ||
+        typeof frame.deviceId !== "string" || !isDevicePlatform(frame.platform) || typeof frame.token !== "string" ||
         typeof frame.workspaceId !== "string" || typeof frame.socket !== "string")
       throw new Error("WORKER_INVALID_REQUEST");
     const worker = new Worker(new URL("attempt-isolate.js", import.meta.url), {
       workerData: { snapshotPath: frame.snapshotPath, testId: frame.testId },
       env: { ...process.env, VILOX_SOCKET: frame.socket, VILOX_ATTEMPT_TOKEN: frame.token,
-        VILOX_ATTEMPT_ID: frame.attemptId, VILOX_DEVICE_ID: frame.deviceId, VILOX_WORKSPACE: frame.workspaceId },
+        VILOX_ATTEMPT_ID: frame.attemptId, VILOX_DEVICE_ID: frame.deviceId, VILOX_DEVICE_PLATFORM: frame.platform, VILOX_DEBUG: frame.debug === true ? "1" : "0", VILOX_WORKSPACE: frame.workspaceId },
     });
     const threadId = worker.threadId;
     let response: { result?: unknown; error?: string; authorError?: unknown } | undefined;

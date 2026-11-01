@@ -70,6 +70,12 @@ class NativeAppContextTest {
         assertEquals("unknown", executor.appContext(session.id).getString("appContext"))
     }
 
+    @Test fun applicationPopupRetainsItsActualWindowOwnerWithoutReadingAccessibility() {
+        Automation.output = focusDump().replace("dev.vilox.demo/dev.vilox.demo.MainActivity}", "Pop-Up Window}")
+        assertEquals("dev.vilox.demo", executor.appContext(session.id).getString("appContext"))
+        assertEquals(1, Automation.reads)
+    }
+
     @Test fun deadShellEofCannotMasqueradeAsNoFocusedApp() {
         Automation.output = ""
         val error = assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
@@ -82,6 +88,7 @@ class NativeAppContextTest {
         companion object { var reads = 0; var output = "" }
         @Implementation protected fun getRootInActiveWindow(): AccessibilityNodeInfo? = error("App identity cannot depend on the accessibility root")
         @Implementation protected fun executeShellCommand(command: String): android.os.ParcelFileDescriptor {
+            check(command == "dumpsys -t 1 window")
             reads++
             return focusDescriptor(output)
         }

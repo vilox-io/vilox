@@ -106,7 +106,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			o, _, _, _, _ := shutdownFixture(t)
 			ctx := context.Background()
 			open := func() contracts.NetworkSession {
-				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -115,12 +115,12 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			selected, neighbor := open(), open()
 			var selection map[string]string
 			if borrow {
+				prepareManagedNetworkCapture(t, o, "fake-device")
 				o.Net.Routes = proxyroute.New(o.Store, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", o.Net.ClaimProxyRoute, o.Net.VerifyProxyListener)
 				d, err := o.Authority.Device(ctx, "fake-device")
 				if err != nil {
 					t.Fatal(err)
 				}
-				d.DebugTarget = "fixture"
 				if _, err := o.Net.PrepareProxyRoute(ctx, "w", selected.SessionID, d, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
 					t.Fatal(err)
 				}
@@ -158,6 +158,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			select {
 			case <-entered:
 			case <-time.After(5 * time.Second):
+				logManagedRunPreparationFailures(t, o, run.RunID)
 				t.Fatal("exploration did not reach the controlled model response")
 			}
 			var persisted contracts.Run
@@ -206,6 +207,15 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			if persisted.Verdict.Headline != "explored" {
 				t.Fatal(persisted.Verdict)
 			}
+			if borrow {
+				for _, id := range persisted.AttemptIDs {
+					var attempt contracts.Attempt
+					if _, err := o.Store.GetInWorkspace(ctx, "attempt", id, "w", &attempt); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedNetworkCaptureClosed(t, o, attempt)
+				}
+			}
 			for _, session := range []contracts.NetworkSession{selected, neighbor} {
 				var current contracts.NetworkSession
 				if _, err := o.Store.Get(ctx, "network_session", session.SessionID, &current); err != nil || current.BorrowedBy != "" || current.State != "active" {
@@ -242,7 +252,7 @@ func TestRunPersistsExplicitSelectionAndNeverBorrowsUnselectedSession(t *testing
 				}
 				selection = map[string]string{"fake-device": first.SessionID}
 			}
-			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, selection)
+			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, selection, false)
 			if err != nil {
 				t.Fatal(err)
 			}

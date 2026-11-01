@@ -179,6 +179,100 @@ struct NativeHello: Codable {
 struct NativeHelloRequest: Codable {
   var `deviceId`: String
 }
+struct NativeNetworkCaptureApp: Codable {
+  var `appId`: String
+  var `uid`: Int64
+}
+struct NativeNetworkCaptureEvent: Codable {
+  var `sequence`: String
+  var `eventJson`: String
+  var `sha256`: String
+}
+struct NativeNetworkCaptureEventsRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `after`: String
+  var `limit`: Int64
+}
+struct NativeNetworkCaptureEventsResult: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `eventHighWatermark`: String
+  var `events`: [NativeNetworkCaptureEvent]
+  var `nextAfter`: String
+}
+struct NativeNetworkCaptureMutationRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `requestId`: String
+  var `planHash`: String
+}
+struct NativeNetworkCaptureOperation: Codable {
+  var `requestId`: String
+  var `kind`: String
+  var `state`: String
+}
+struct NativeNetworkCaptureOwner: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `networkSessionId`: String
+  var `routeId`: String
+  var `captureId`: String
+  var `generation`: String
+}
+struct NativeNetworkCapturePrepareRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `requestId`: String
+  var `appIds`: [String]
+  var `proxyAddress`: String
+  var `dnsAddress`: String
+  var `underlyingNetworkHandle`: String
+}
+struct NativeNetworkCaptureResult: Codable {
+  var `protocolVersion`: String
+  var `deviceId`: String
+  var `preparationId`: String
+  var `networkSessionId`: String
+  var `routeId`: String
+  var `captureId`: String
+  var `generation`: String
+  var `state`: String
+  var `planHash`: String?
+  var `actualApps`: [NativeNetworkCaptureApp]
+  var `proxyAddress`: String?
+  var `dnsAddress`: String?
+  var `underlyingNetworkHandle`: String?
+  var `consentRequired`: Bool
+  var `tunClosed`: Bool
+  var `producersRetired`: Bool
+  var `eventHighWatermark`: String
+  var `error`: String?
+  var `operation`: NativeNetworkCaptureOperation?
+}
+struct NativeNetworkCaptureRoutingRequest: Codable {
+  var `protocolVersion`: String
+  var `deviceId`: String
+  var `preparationId`: String
+}
+struct NativeNetworkCaptureRoutingResult: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `underlyingNetworkHandle`: String
+  var `dnsAddress`: String
+}
+struct NativeNetworkCaptureStatusRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `requestId`: String?
+}
+struct NativeNetworkCaptureStopRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `requestId`: String
+  var `planHash`: String
+  var `timeoutMs`: Int64
+}
 struct NativeObservationRequest: Codable {
   var `sessionId`: String
   var `projection`: ObservationProjection

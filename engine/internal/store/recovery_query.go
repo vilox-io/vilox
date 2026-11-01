@@ -13,13 +13,19 @@ type WorkerRecoverySource struct {
 	Revision  int64
 }
 
+// A status label without its original retirement proof still owns recovery.
+// This differs from the generic run-resource predicate below.
+const workerRecoveryPredicate = `kind='closure' AND json_extract(body,'$.kind') IN ('worker_process','worker_context')
+ AND NOT (coalesce(json_extract(body,'$.status'),'') IN ('closed','superseded')
+ AND coalesce(json_extract(body,'$.proofRef'),'')!='')`
+
+const workerSourcesForRecoverySQL = `SELECT workspace,body,revision FROM docs INDEXED BY docs_recovery_worker
+ WHERE ` + workerRecoveryPredicate + ` ORDER BY created,id`
+
 // Return the original scope and revision with each unsettled local process.
 // Startup must not load sealed worker history or borrow a UI inventory limit.
 func (s *Store) WorkerSourcesForRecovery(ctx context.Context) ([]WorkerRecoverySource, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT workspace,body,revision FROM docs
- WHERE kind='closure' AND json_extract(body,'$.kind') IN ('worker_process','worker_context')
- AND NOT (coalesce(json_extract(body,'$.status'),'') IN ('closed','superseded')
- AND coalesce(json_extract(body,'$.proofRef'),'')!='') ORDER BY created,id`)
+	rows, err := s.reader(ctx).QueryContext(ctx, workerSourcesForRecoverySQL)
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +57,13 @@ const recoveryPrincipalPredicate = `kind='principal' AND CASE WHEN json_valid(bo
 // not introduce a recovery owner or rewrite historical state during startup.
 func (s *Store) installRecoveryIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
+CREATE INDEX IF NOT EXISTS docs_recovery_worker ON docs(kind,created,id) WHERE `+workerRecoveryPredicate+`;
 CREATE INDEX IF NOT EXISTS docs_recovery_closure ON docs(workspace,json_extract(body,'$.ownerId'),created,id) WHERE `+recoveryClosurePredicate+`;
 CREATE INDEX IF NOT EXISTS docs_recovery_principal ON docs(workspace,json_extract(body,'$.attemptId'),created,id) WHERE `+recoveryPrincipalPredicate+`;`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.installNetworkRecoveryIndexes(ctx)
 }
 
 const runsForRecoverySQL = `WITH owners(workspace,scope,owner) AS (

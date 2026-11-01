@@ -145,7 +145,7 @@ func TestMockStateInitializationDoesNotHoldRegistryLock(t *testing.T) {
 					_, err := n.Open(ctx, Session{SessionID: "opening", WorkspaceID: "w", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: saved.Rules, RuleRevision: saved.Revision})
 					done <- err
 				} else {
-					_, err := n.activate(ctx, "w", active.DeviceID, active.SessionID, "manual", active.SessionID, "next", saved.Revision, saved.Rules, &active, nil, nil)
+					_, err := n.activate(ctx, "w", active.DeviceID, active.SessionID, "manual", active.SessionID, "next", saved.Revision, saved.Rules, &active, nil, nil, &networkEnvironment{})
 					done <- err
 				}
 			}()
@@ -243,7 +243,7 @@ func TestMockStateNestedProtoPlanSharesBudgetAndRetiresWithProducer(t *testing.T
 	if plan.compilations != 1 || plan.compiled[rule.ID].state != plan.compiled[other.ID].state {
 		t.Fatal("same program repeatedly compiled")
 	}
-	binding := (&Netplane{}).newBinding("d", "s", "s", "manual", plan, "1")
+	binding := (&Netplane{}).newBinding("d", "s", "s", "manual", plan, "1", &networkEnvironment{})
 	if !binding.enter() {
 		t.Fatal("entry failed")
 	}
@@ -278,7 +278,7 @@ func TestMockStateFrozenScopeHasCanonicalIndependentProvenance(t *testing.T) {
 		if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, run); err != nil {
 			t.Fatal(err)
 		}
-		binding, err := n.ActivateRun(ctx, "w", s.DeviceID, run, s.SessionID, run+"-attempt", endpointTestClient(), scope, rules)
+		binding, err := n.ActivateRun(ctx, "w", s.DeviceID, run, s.SessionID, run+"-attempt", endpointTestClient(), scope, rules, contracts.NetworkEnvironment{})
 		if err != nil {
 			t.Fatal(err)
 		}

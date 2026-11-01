@@ -67,7 +67,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val app: String, val width: Int, val height: Int, val windowId: Int,
         val windows: List<CaptureWindow>, val nodes: JSONArray,
         val targets: Map<String, AccessibilityNodeInfo>, val presentation: Long?, val generation: Long,
-        val captureSeq: String,
+        val captureSeq: String, val invalidatedReads: Long,
     ) : java.io.Closeable {
         override fun close() = releaseTargets(targets)
         fun geometry() = TouchGeometry(windowId, windows, width, height)
@@ -84,21 +84,34 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         current()
         val capture = seq.incrementAndGet().toString()
         if (pointer) syncInputSurface(capture, deadline, current)
-        val size = displaySize()
-        val source = snapshot("act", (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1), current, forceRefresh = true)
-        var retained = false
-        try {
-            val presentation = if (pointer) presented(source.fingerprint.activeWindowId) else null
+        var invalidatedReads = 0L
+        while (true) {
             current()
-            if (size != displaySize()) throw StableCapture.Changed("display changed")
-            clipTree(source.nodes, size.x, size.y)
-            return ActFrame(source.fingerprint.app, size.x, size.y, source.fingerprint.activeWindowId,
-                source.fingerprint.windows, source.nodes, source.targets, presentation,
-                source.fingerprint.eventGeneration, capture).also { retained = true }
-        } finally { if (!retained) releaseTargets(source.targets) }
+            val size = displaySize()
+            val source = try { snapshot("act", (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1), current, forceRefresh = true) }
+            catch (change: CaptureGeneration.Invalidated) {
+                // Discarded AX reads own no published handles or input. Keep
+                // this frame's surface barrier: toggling the window observer
+                // again can itself invalidate every subsequent read.
+                if (invalidatedReads++ == 0L) android.util.Log.i("ViloxTiming",
+                    "stage=act.capture-invalidated sessionId=${session.id} captureSeq=$capture " +
+                        "reason=ax-generation before=${change.before} after=${change.after}")
+                continue
+            }
+            var retained = false
+            try {
+                val presentation = if (pointer) presented(source.fingerprint.activeWindowId) else null
+                current()
+                if (size != displaySize()) throw StableCapture.Changed("display changed")
+                clipTree(source.nodes, size.x, size.y)
+                return ActFrame(source.fingerprint.app, size.x, size.y, source.fingerprint.activeWindowId,
+                    source.fingerprint.windows, source.nodes, source.targets, presentation,
+                    source.fingerprint.eventGeneration, capture, invalidatedReads).also { retained = true }
+            } finally { if (!retained) releaseTargets(source.targets) }
+        }
     }
 
-    fun validateActFrame(frame: ActFrame, pointer: Boolean, current: () -> Unit) {
+    fun validateActFrame(frame: ActFrame, pointer: Boolean, nativeTarget: Boolean, current: () -> Unit) {
         current()
         NativePreflight.require(displaySize() == Point(frame.width, frame.height), NativePreflight.Code.VIEWPORT_CHANGED)
         ui.withActiveAccessibilityRoot { root ->
@@ -107,7 +120,9 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
         if (pointer) {
             frame.geometry().requireUnchanged(windows())
-            NativePreflight.require(frame.presentation != null && presented(frame.windowId) == frame.presentation,
+            val livePresentation = presented(frame.windowId)
+            NativePreflight.require(frame.presentation != null && livePresentation != null &&
+                livePresentation >= frame.presentation && (nativeTarget || livePresentation == frame.presentation),
                 NativePreflight.Code.TARGET_STATE_CHANGED)
         }
         current()
@@ -278,10 +293,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val windows = windows()
             current()
             val afterGeneration = eventGeneration.get()
-            if (windows.none { it.id == root.windowId } || generation != afterGeneration || sessionId != session.id)
+            if (windows.none { it.id == root.windowId } || sessionId != session.id)
                 throw StableCapture.Changed("capture=$capture rootWindow=${root.windowId} windows=${windows.map { it.id }} " +
                     "events=$generation->$afterGeneration lastType=$lastEventType lastWindow=$lastEventWindow " +
                     "contentChanges=$lastContentChanges sessionChanged=${sessionId != session.id}")
+            if (generation != afterGeneration) throw CaptureGeneration.Invalidated(generation, afterGeneration)
             val fingerprint = CaptureFingerprint(sessionId, root.packageName?.toString() ?: "unknown", root.windowId,
                 generation, windows, nodes.toString(), targets.toMap())
             return Snapshot(fingerprint, nodes, targets.toMap()).also { retained = true }

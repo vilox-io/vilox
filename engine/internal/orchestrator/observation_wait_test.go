@@ -360,8 +360,12 @@ func TestUIObservationCheckDoesNotReuseFrameAfterCaptureChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := value.(contracts.CheckResult)
-	if check.Status != "unverified" || len(check.EvidenceRefs) != 0 || p.reads.Load() < int32(1+contracts.ObservationCaptureAttempts) || p.inputs.Load() != 0 {
+	if check.Status != "unverified" || len(check.EvidenceRefs) != 1 || p.reads.Load() < int32(1+contracts.ObservationCaptureAttempts) || p.inputs.Load() != 0 {
 		t.Fatal("changing reads reused the earlier nonmatching frame", check, p.reads.Load(), p.inputs.Load())
+	}
+	proof := readUIConditionDiagnostic(t, o, check.EvidenceRefs[0], p.sequences[0])
+	if proof.SourceInvalidated.Code != "OBSERVATION_CAPTURE_CHANGED" || proof.SourceInvalidated.At == "" {
+		t.Fatal("capture change did not invalidate the historical source", proof)
 	}
 }
 

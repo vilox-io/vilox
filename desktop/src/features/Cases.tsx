@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
 import { Verification } from "./Verification";
+import { WorkspaceFiles } from "./WorkspaceFiles";
 import { CaseIterationDiff } from "./CaseIterationDiff";
 import { appendPickedPaths, PathPicker } from "../native-picker";
 import { parseEditorJSON } from "../editor-json";
@@ -129,14 +130,16 @@ export function CaseEditor({
   const [title, setTitle] = useState("登录后首页");
   const [source, setSource] = useState(initialSource);
   const [tab, setTab] = useState("source");
+  const [project, setProject] = useState("");
   const [collection, setCollection] = useState("");
+  const [collectionProject, setCollectionProject] = useState("");
   const [collecting, setCollecting] = useState(false);
   const collectionRequest = useRef(0);
   const [entries, setEntries] = useState("");
   const [matrix, setMatrix] = useState<
     Array<Pick<CollectedManifestTest, "testId" | "title" | "row">>
   >([]);
-  const [review, setReview] = useState<{ action: "trial" | "freeze" | "qualify"; draft: Draft; visit: number; edit: number; collectionId?: string }>();
+  const [review, setReview] = useState<{ action: "trial" | "freeze" | "qualify"; draft: Draft; visit: number; edit: number; project: string }>();
   const [mockSource, setMockSource] = useState("{}");
   const [explanation, setExplanation] = useState("");
   function invalidateCollection() {
@@ -161,6 +164,7 @@ export function CaseEditor({
     setId(""); setRevision(undefined); setVerificationBase(undefined);
     setTitle("登录后首页"); setSource(initialSource); setTab("source");
     setEntries(""); invalidateCollection(); setReview(undefined);
+    setProject(""); setCollectionProject("");
     setMockSource("{}"); setExplanation("");
     setSavedDraft(undefined); setDirty(true); setDraftOpening(undefined);
     return () => { editorVisit.current++; collectionRequest.current++; draftOpenRequest.current++; };
@@ -239,7 +243,7 @@ export function CaseEditor({
   async function reviewCurrent(action: "trial" | "freeze" | "qualify") {
     const result = await saveCurrent();
     if (!result.current) throw new Error("该版本已保存，但编辑器已有后续修改或已切换用例；请重新保存并审阅。");
-    setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current });
+    setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current, project });
   }
   const sourceReady = tab === "source";
 
@@ -247,6 +251,14 @@ export function CaseEditor({
     <div className="editor-layout">
       <section className="panel case-list">
         <h2>用例</h2>
+        <label>vilox.config.ts 项目名（可选，精确名称）
+          <input aria-label="Vilox 项目名" value={project} disabled={!online || submittingReview} placeholder="例如 android-debug；未配置 projects 时可留空"
+            onChange={event => {
+              setProject(event.target.value); editSequence.current++; setReview(undefined);
+              collectionRequest.current++; setCollecting(false);
+            }}/>
+        </label>
+        <p className="muted">仅作用于当前工作区的源码收集和草稿执行；不写入草稿，不选择默认项目。已收集或冻结的身份不会被此输入覆盖。</p>
         <button
           className="subtle"
           disabled={!online}
@@ -339,6 +351,11 @@ export function CaseEditor({
               TS 作者文件保存在你的项目中。收集会冻结模块图、数据与
               runtime。文件收集与当前草稿源码分别冻结。
             </p>
+            <WorkspaceFiles workspace={workspace} online={online} addEntry={path => { setEntries(current => Array.from(new Set([...current.split("\n").filter(Boolean), path])).join("\n")); markEdited(); }}
+              loadDraft={file => {
+                editorVisit.current++; markEdited(); setId(""); setRevision(undefined); setSavedDraft(undefined);
+                setTitle(file.path.split("/").at(-1) ?? file.path); setSource(file.source); setMockSource("{}"); setExplanation(""); setEntries(""); setTab("source");
+              }} />
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -356,9 +373,11 @@ export function CaseEditor({
                     const def = await call("case.collect", workspace, {
                       entryPoints,
                       config: {},
+                      ...(project ? { project } : {}),
                     });
                     if (visit === editorVisit.current && request === collectionRequest.current) {
                       setCollection(def.definitionHash);
+                      setCollectionProject(project);
                       setMatrix(def.manifest);
 
                     }
@@ -389,7 +408,7 @@ export function CaseEditor({
               <p className="muted">文件须已在 Engine 工作区内；选择只填写入口路径，不会自动收集或执行。</p>
               <button disabled={!online || collecting}>{collecting ? "正在收集 TypeScript 用例…" : "收集 TypeScript 用例"}</button>
             </form>
-            {collection && <><code className="hash">{collection}</code><button disabled={!online || collecting} onClick={() => void perform(async () => {
+            {collection && <><code className="hash">{collection}</code><p>本次收集请求项目：<code>{collectionProject || "未指定"}</code>。冻结只使用此收集身份。</p><button disabled={!online || collecting} onClick={() => void perform(async () => {
               await call("case.freeze", workspace, { collectionId: collection });
             }, "已冻结收集时的项目源码与数据；当前草稿保持原内容。")}>冻结此项目收集</button></>}
             {matrix.length > 0 && (
@@ -494,6 +513,7 @@ export function CaseEditor({
         <Modal title={review.action === "trial" ? "审阅并试跑已保存版本" : review.action === "qualify" ? "审阅无需模型复跑验证" : "审阅并冻结已保存版本"} close={() => setReview(undefined)}>
           <CaseIterationDiff draft={review.draft} />
           <p>本次只{review.action === "trial" ? "试跑" : review.action === "qualify" ? "验证无需模型复跑" : "冻结"} <code>{review.draft.caseId}</code> · r{review.draft.revision}。修改编辑内容后须重新保存、审阅。</p>
+          <p>本次源码项目：<code>{review.project || "未指定（由 Engine 校验配置）"}</code></p>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -506,7 +526,7 @@ export function CaseEditor({
                 try {
                   if (visit !== selected.visit || editSequence.current !== selected.edit || dirty)
                     throw new Error("审阅后内容已变化，请重新保存并查看差异。");
-                  const params = { caseId: selected.draft.caseId, expectedRevision: selected.draft.revision };
+                  const params = { caseId: selected.draft.caseId, expectedRevision: selected.draft.revision, ...(selected.project ? { project: selected.project } : {}) };
                   if (selected.action === "freeze") {
                     await call("case.freeze", workspace, params);
                     if (visit === editorVisit.current) setReview(undefined);
@@ -563,6 +583,7 @@ export function CaseEditor({
           </form>
         </details>
         <Verification workspace={workspace} workspaceRoot={workspaceRoot} devices={devices} online={online} asOf={asOf}
+          project={project}
           baseCase={verificationBase} clearBase={() => setVerificationBase(undefined)}
           mockSource={mockSource} perform={perform} loadDraft={(draft) => void openDraftReference(draft, draft.workspaceId)} openRun={openRun} openReport={openReport} />
         <p>

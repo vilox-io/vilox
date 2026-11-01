@@ -41,7 +41,7 @@ const hash=v=>createHash('sha256').update(v).digest('hex');
 if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 const assets={};const sourceGraph=input.source?{'__vilox_draft__.vilox.ts':hash(input.source)}:{};
-const data={version:'1.0.0',protocolVersion:'PROTOCOL_VERSION',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,config:input.config,sourceGraph};
+const data={version:'1.0.0',protocolVersion:'PROTOCOL_VERSION',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios'],retry:0,timeoutMs:180000}}],assets,config:input.config,sourceGraph};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:snapshotHash(data)}));emitResult({});`
 	bootstrap := testworker.Write(t, "export const collectionProtocolFixture=true;\n", strings.ReplaceAll(script, "PROTOCOL_VERSION", contracts.ProtocolVersion))
 	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, &workersup.Supervisor{Store: s.Store, Node: node, Bootstrap: bootstrap})

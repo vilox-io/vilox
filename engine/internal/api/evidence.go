@@ -7,6 +7,7 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -27,7 +28,7 @@ func (s *Server) evidenceOperation(ctx context.Context, p authz.Principal, r con
 	case "report.export":
 		report, e := s.Orchestrator.Report(ctx, ws, str(x, "runId"))
 		if e != nil {
-			return nil, e
+			return nil, &evidence.ExportFailure{Receipt: contracts.ExportFailureReceipt{RunID: str(x, "runId"), Retired: true}, Cause: e}
 		}
 		return s.Evidence.ExportDownload(ctx, ws, str(x, "runId"), p.ID, report)
 	case "report.exportRead":

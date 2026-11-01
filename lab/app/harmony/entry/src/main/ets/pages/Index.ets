@@ -262,7 +262,7 @@ struct LoginScreen {
         if (this.error.length > 0) { Text(this.error).fontColor(Color.Red).id('lab-login-error') }
         if (this.welcome.length > 0) { Text('Welcome, ' + this.welcome).id('lab-login-result') }
       }.padding(16).alignItems(HorizontalAlign.Start)
-    }.height('100%')
+    }.height('100%').id('lab-login-scroll')
   }
 }
 

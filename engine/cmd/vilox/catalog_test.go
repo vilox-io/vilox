@@ -111,3 +111,10 @@ func TestAppRecoveryUsesCanonicalCLIAndMCPNames(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkRecordingExportDocumentsRequiredNewFile(t *testing.T) {
+	var output bytes.Buffer
+	if code := catalogHelp(&output, []string{"net", "recording", "export"}); code != 0 || !strings.Contains(output.String(), "--output <new file> (required)") {
+		t.Fatal(code, output.String())
+	}
+}

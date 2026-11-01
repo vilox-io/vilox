@@ -45,6 +45,23 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 	params["timeoutMs"] = timeout
 	var result contracts.NativeActResult
 	if err := agent.Call(ctx, "act", params, &result); err != nil {
+		// The action and its HTTP delivery share the authored deadline. At
+		// expiry the peer can have committed a terminal ledger entry while the
+		// response is still being serialized. Read that exact identity before
+		// the owner closes its session; never resend or increase its timeout.
+		var transport *TransportError
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.As(err, &transport) && transport.Written {
+			confirmation, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeControlTimeout)
+			defer cancel()
+			query := contracts.NativeActQuery{ActionID: command.RequestID, SessionID: command.SessionID, WaitMs: nativeControlTimeout.Milliseconds()}
+			var retained contracts.NativeActQueryResult
+			if queryErr := agent.Call(confirmation, "act/query", query, &retained); queryErr == nil &&
+				contracts.Validate("NativeActQueryResult", retained) == nil && retained.ActionID == command.RequestID && retained.Status == "finished" {
+				if reply, replyErr := actExecutionReply(command.RequestID, command.SessionID, retained.Result); replyErr == nil {
+					return reply, nil
+				}
+			}
+		}
 		return contracts.NativeExecutionReply{}, err
 	}
 	return actExecutionReply(command.RequestID, command.SessionID, result)

@@ -63,7 +63,7 @@ func TestResumeConsumesCapturedBorrowerBeforeTouchingNewRunProducer(t *testing.T
 		t.Fatal(err)
 	}
 	old := capturedSession(t, n, s.SessionID)
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "r1", s.SessionID, "first", endpointTestClient(), "", nil); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "r1", s.SessionID, "first", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.CloseRun(ctx, "w", s.SessionID, s.DeviceID, "r1"); err != nil {
@@ -75,7 +75,7 @@ func TestResumeConsumesCapturedBorrowerBeforeTouchingNewRunProducer(t *testing.T
 	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "r2"); err != nil {
 		t.Fatal(err)
 	}
-	next, err := n.ActivateRun(ctx, "w", s.DeviceID, "r2", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "new", Action: "mock", Status: 200, Body: "r2"}})
+	next, err := n.ActivateRun(ctx, "w", s.DeviceID, "r2", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "new", Action: "mock", Status: 200, Body: "r2"}}, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestRunBindingKeepsItsOwnRulesProvenanceWhenManualSessionIsBorrowed(t *test
 		t.Fatal(err)
 	}
 	runRules := []Rule{{ID: "run", Action: "mock", Status: 200, Body: "run"}}
-	binding, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", runRules)
+	binding, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", runRules, contracts.NetworkEnvironment{})
 	if err != nil || binding.MockRevision != rulesHash(runRules) || binding.MockSetID == manual.MockSetID {
 		t.Fatal("run inherited unrelated manual mock provenance", binding, err)
 	}
@@ -212,7 +212,7 @@ func TestRunBindingKeepsItsOwnRulesProvenanceWhenManualSessionIsBorrowed(t *test
 		t.Fatal("recording copied current manual rules instead of executed rules", recorded, err)
 	}
 	recorded[0].Body = "edited copy"
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", []Rule{{ID: "later", Action: "mock", Status: 200, Body: "later"}}); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", []Rule{{ID: "later", Action: "mock", Status: 200, Body: "later"}}, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	recorded, err = n.BindingRules(ctx, "w", binding.BindingID)

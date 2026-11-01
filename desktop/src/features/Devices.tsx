@@ -27,11 +27,14 @@ import { DevicePreparation } from "./DevicePreparation";
 import { deviceState, canObserve, canInput, deviceCarriers } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
-import { createRecordingDraft, readRecordingSave, recordingSaveCache, type RecordingDraftView, type RecordingSaveLocator } from "../recording-draft";
-import { recordingTap, recordStep } from "../recording";
+import { recordingClient, type RecordingView } from "../recording-client";
+
 import { captureNativeSelection, nativeNodes, prepareNativeSelection, rebindNativeSelection, selectedNativeNode, type NativeSelection } from "../native-selection";
 import { manualCanvasKey, type ManualTextRequest } from "../manual-text";
 import { ManualTextInput } from "./ManualTextInput";
+import { InspectorOverlay, InspectorSelection } from "./Inspector";
+import { selectorSuggestions } from "../inspector";
+import { AppSDKTools } from "./AppSDKTools";
 export function DeviceCard({
   device: d,
   preparation,
@@ -41,6 +44,7 @@ export function DeviceCard({
   perform,
   attention,
   onDraft,
+  workspaceView = "control",
 }: {
   device: Device;
   preparation?: PreparationSummary;
@@ -50,6 +54,7 @@ export function DeviceCard({
   perform: Perform;
   attention: () => void;
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
+  workspaceView?: "control" | "inspector" | "recording";
 }) {
   const [preview, setPreview] = useState<"h264" | "screenshots" | null>(null);
   // Permission comes only from the current authenticated Studio snapshot.
@@ -79,26 +84,14 @@ export function DeviceCard({
   const image = visibleFrame?.image ?? "";
   latest.current = { ...latest.current, key: sessionKey, owner: ownerKey, online, controllable: eligible, observationId: observation?.obsId ?? "" };
   const [recordNotice, setRecordNotice] = useState("");
-  const [verifiedRecording, setVerifiedRecording] = useState<{ key: string; reference: CaseDraftBase }>();
-  const [recordingView, setRecordingView] = useState<RecordingDraftView>({ sessionKey, state: "idle", saving: false, savedSteps: 0, message: "" });
-  const [recordingRequests, setRecordingRequests] = useState<RecordingSaveLocator[]>([]);
-  const [readingRecording, setReadingRecording] = useState("");
-  const recordingCache = useMemo(() => recordingSaveCache({
-    getItem: (key) => window.localStorage.getItem(key),
-    setItem: (key, value) => window.localStorage.setItem(key, value),
-  }), []);
-  function refreshRecordingRequests() {
-    if (!latest.current.mounted || latest.current.key !== sessionKey) return;
-    try { setRecordingRequests(recordingCache.list(workspace, d.deviceId)); }
-    catch { setRecordNotice("无法读取本机录制保存定位符；新录制须先恢复本机存储，已有 Engine 草稿不受影响。"); }
-  }
-  const recordingDraft = useMemo(() => createRecordingDraft({ workspaceId: workspace, deviceId: d.deviceId, sessionKey }, {
-    invoke: call, reference: requestReference,
-    retain: (locator) => { recordingCache.retain(locator); refreshRecordingRequests(); },
-    forget: (locator) => { recordingCache.forget(locator); refreshRecordingRequests(); },
-  }, (view) => { if (latest.current.mounted && latest.current.key === sessionKey) setRecordingView(view); }), [workspace, d.deviceId, sessionKey, recordingCache]);
-  const recorded = recordingView.sessionKey === sessionKey ? recordingView : undefined;
-  const recording = recorded?.state === "recording";
+  const [recordingView, setRecordingView] = useState<RecordingView>({ key: sessionKey, busy: false, message: "" });
+  const recorder = useMemo(() => recordingClient({ workspace, device: d.deviceId, hold: hold?.holdId ?? "", epoch: hold?.epoch ?? d.epoch,
+    session: d.control?.sessionId ?? "", key: sessionKey }, { invoke: call, reference: requestReference,
+    storage: { getItem: key => window.localStorage.getItem(key), setItem: (key,value) => window.localStorage.setItem(key,value) } },
+    value => { if (latest.current.mounted && latest.current.key === sessionKey) setRecordingView(value); }), [workspace,d.deviceId,sessionKey]);
+  const recordingState = recordingView.key === sessionKey ? recordingView : undefined;
+  const recorded = recordingState?.value;
+  const recording = recorded?.state === "recording" && !recordingState?.pending;
   const [selection, setSelection] = useState<NativeSelection | null>(null);
   const selected = selectedNativeNode(selection, sessionKey, observation);
   // Portable identity survives a normal fresh capture, but a different App,
@@ -107,7 +100,7 @@ export function DeviceCard({
   const [setup, setSetup] = useState(false);
   const preparationClosed=preparation?.state==="resources_closed";
   const [focused, setFocused] = useState(false);
-  const acting = pendingKey === ownerKey || recoveringKey === sessionKey || recorded?.saving === true;
+  const acting = pendingKey === ownerKey || recoveringKey === sessionKey || recordingState?.busy === true || !!recordingState?.pending;
   const blocked = !online || !eligible || readyKey !== sessionKey || !observation || acting;
   const [canvasNotice, setCanvasNotice] = useState("");
   const gesture = useRef(createCanvasGesture());
@@ -117,11 +110,11 @@ export function DeviceCard({
   const canvasContext = useRef({ allowed: false, sessionKey, ownerKey, observationId: "", viewport: viewportKey,
     physicalSize: [] as number[], image: "", permissions: canvasPermissions });
   if (canvasContext.current.permissions !== canvasPermissions) gesture.current.cancel();
-  canvasContext.current = { allowed: !blocked && !preview && (canInput(d, "tap") || canInput(d, "swipe")), sessionKey, ownerKey, observationId: observation?.obsId ?? "",
+  canvasContext.current = { allowed: workspaceView !== "inspector" && !blocked && !preview && (canInput(d, "tap") || canInput(d, "swipe")), sessionKey, ownerKey, observationId: observation?.obsId ?? "",
     viewport: viewportKey, physicalSize: Array.isArray(observation?.viewport.physicalSize) ? observation.viewport.physicalSize : [], image, permissions: canvasPermissions };
   // Invalidate synchronously even when a blocked render is immediately followed
   // by an eligible one. A gesture never resumes across an upstream block.
-  if (blocked || preview) gesture.current.cancel();
+  if (blocked || preview || workspaceView === "inspector") gesture.current.cancel();
   function cancelCanvasGesture() {
     gesture.current.cancel();
     const sequence = canvasSequence.current;
@@ -237,7 +230,6 @@ export function DeviceCard({
   function openRecordedDraft(reference: Partial<CaseDraftBase>) {
     if (!current(sessionKey) || typeof reference.caseId !== "string" || !reference.caseId ||
         typeof reference.revision !== "number" || !Number.isSafeInteger(reference.revision) || reference.revision < 1) return;
-    recordingDraft.stop();
     onDraft(workspace, { caseId: reference.caseId, revision: reference.revision });
   }
   function sameOwner(owner: string) {
@@ -250,18 +242,14 @@ export function DeviceCard({
   useEffect(() => {
     capture.current++;
     setFrame(null); setReadyKey(""); setRecoveringKey(""); setPreview(null); setSelection(null);
-    setRecordNotice(""); setVerifiedRecording(undefined); setRecordingRequests([]); setReadingRecording(""); setFocused(false);
+    setRecordNotice(""); setFocused(false);
     setSessionError(null);
   }, [sessionKey]);
   useEffect(() => {
-    recordingDraft.attach();
-    setRecordingView(recordingDraft.snapshot());
-    refreshRecordingRequests();
-    return () => recordingDraft.detach();
-  }, [recordingDraft]);
-  useEffect(() => {
-    if (!online) recordingDraft.stop("连接已断开，录制已停止；已准入动作的回执仍保存到原草稿。");
-  }, [online, recordingDraft]);
+    recorder.attach(); setRecordingView(recorder.snapshot());
+    if (online && hold) void recorder.read().catch(error => { if (current(sessionKey)) setRecordNotice(error instanceof Error ? error.message : "录制状态不可用"); });
+    return () => recorder.detach();
+  }, [recorder, online]);
   async function observe(h: Hold, key: string, alive = () => current(key), captured?: Observation) {
     const version = ++capture.current;
     const obs = captured ?? await call("manual.observe", workspace, { holdId: h.holdId });
@@ -332,31 +320,9 @@ export function DeviceCard({
     });
   }
   async function input(operation: string, params: Record<string, unknown>) {
-    if (!hold || blocked || !observation || !canInput(d, operation)) return;
+    if (!hold || blocked || !observation || !canInput(d, operation) || recorded && !["recording","stopped"].includes(recorded.state)) return;
     const h = hold; const observed = observation;
-    const semantic = operation === "tap" || operation === "type";
-    if (recording && semantic && observed.treeComplete !== true) {
-      setRecordNotice("尚未执行：当前元素树不完整，无法建立唯一录制定位，请更新画面。");
-      return;
-    }
     let dispatchParams = params;
-    if (recording && operation === "tap" && !params.selector) {
-      const control = typeof params.x === "number" && typeof params.y === "number"
-        ? recordingTap(observed.tree ?? [], params.x, params.y) : null;
-      if (!control) {
-        setRecordNotice("尚未执行点击：请从元素树选择要录制的控件，再点“点击选中控件”。");
-        return;
-      }
-      dispatchParams = control;
-    }
-    const recordable = semantic || operation === "swipe";
-    if (recording && recordable) {
-      if (!recordStep(operation, dispatchParams, observed.tree ?? [])) {
-        setRecordNotice("尚未执行：控件、输入或滑动参数无法安全保存为录制步骤；请核对后重新操作。");
-        return;
-      }
-      setRecordNotice("");
-    }
     const selector = dispatchParams.selector as { nodeId?: string } | undefined;
     const intent = ["tap", "type"].includes(operation) && typeof selector?.nodeId === "string"
       ? selection?.nodeId === selector.nodeId && selectedNativeNode(selection, sessionKey, observed)
@@ -383,28 +349,24 @@ export function DeviceCard({
         dispatchParams = { ...dispatchParams, selector: target.selector };
       }
       if (!current(key) || !latest.current.controllable || version !== capture.current) return;
-      if (recording && recordable && !recordStep(operation, dispatchParams, prepared.tree ?? [])) {
-        await observe(h, key, () => current(key), prepared);
-        if (current(key)) setRecordNotice("尚未执行：新画面中的目标或输入无法安全保存为录制步骤，草稿保留；请重新选择。");
-        return;
-      }
       const inputId = crypto.randomUUID();
-      const admission = recordingDraft.admit(inputId, operation, dispatchParams, prepared.tree ?? []);
       let receipt: { settlement: string };
       try {
-        const response = await call("manual.input", workspace, {
-          holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId,
-        });
-        if (!("settlement" in response.result) || typeof response.result.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
-        receipt = response.result;
+        const response = recording
+          ? await recorder.input(operation as "tap" | "type" | "key" | "swipe" | "launch" | "terminate", dispatchParams, prepared.obsId)
+          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId });
+        const native = "recording" in response ? response.input : response.result;
+        if (!native && "recording" in response && response.recording.state === "incomplete" && !response.recording.pendingOperationId)
+          throw new StudioError(response.recording.errorCode || "RECORDING_OPERATION_FAILED", "录制原操作未完成，Engine 未登记待结算输入；未生成成功步骤。");
+        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执未确认。");
+        if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
+        receipt = native;
       } catch (error) {
         const facts = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
           ? error.data as Record<string, unknown> : undefined;
         const notAdmitted = error instanceof StudioError && !["NATIVE_EXECUTION_INTERRUPTED", "STUDIO_UNREACHABLE", "INPUT_ID_CONFLICT"].includes(error.code) &&
           facts?.notAdmitted === true && (facts.operationId === undefined || facts.operationId === "" || facts.operationId === inputId) &&
           (facts.settlement === undefined || facts.settlement === "" || facts.settlement === "not_sent");
-        if (notAdmitted) await recordingDraft.notAdmitted(admission);
-        else await recordingDraft.complete(admission, "unconfirmed");
         if (sameOwner(ownerKey)) {
           unavailable(key, error);
           if (notAdmitted) setRecordNotice("本次输入未准入，未写入录制；请核对新画面后操作，原操作不会自动重发。");
@@ -414,10 +376,9 @@ export function DeviceCard({
       }
       // The actual native receipt is independent of this view's lifetime and
       // of whether the artifact save succeeds. Never replay an input to save it.
-      await recordingDraft.complete(admission, receipt.settlement);
       if (!sameOwner(ownerKey)) return;
       if (receipt.settlement !== "settled_ok") {
-        const uncertain = receipt.settlement.startsWith("unknown");
+        const uncertain = receipt.settlement.startsWith("unknown") || ["running","interrupted"].includes(receipt.settlement);
         const error = new StudioError(uncertain ? "NATIVE_EXECUTION_INTERRUPTED" : "NATIVE_OPERATION_FAILED", "原生操作未成功完成：" + receipt.settlement);
         unavailable(key, error);
         if (uncertain) setUnknownKey(ownerKey);
@@ -434,10 +395,24 @@ export function DeviceCard({
         request.target.observationId !== observation.obsId || request.target.nodeId !== selected.nodeId) return;
     await input("type", { selector: { nodeId: selected.nodeId }, text: request.text, replace: request.replace });
   }
+  async function recordAssertion(condition: "visible" | "text" | "checked") {
+    if (!hold || !observation || !selected || !recording || blocked) return;
+    const target = selected;
+    const selector = selectorSuggestions(observation, target).find(item => item.unique)?.selector;
+    if (!selector || target.unavailableFields?.includes(condition) ||
+        condition === "text" && (target.inputProtection === "protected" || typeof target.text !== "string") ||
+        condition === "checked" && typeof target.checked !== "boolean") return;
+    const expected = condition === "text" ? target.text : condition === "checked" ? target.checked : undefined;
+    const observed = observation;
+    await action(async key => {
+      const result = await recorder.input("assert", { selector, condition, ...(expected !== undefined ? {expected} : {}) }, observed.obsId);
+      if (current(key) && result.assertion?.status !== "matched") throw new Error("断言未获匹配证据，未写入成功步骤。");
+    });
+  }
+
   function stop() {
     const key = sessionKey;
     if (!hold || !current(key)) return;
-    recordingDraft.stop();
     capture.current++;
     setReadyKey(""); setFrame(null); setSelection(null);
     void perform(async () => {
@@ -488,7 +463,7 @@ export function DeviceCard({
             stop();
             return;
           }
-          if (blocked || !focused) return;
+          if (blocked || !focused || workspaceView === "inspector") return;
           const key = manualCanvasKey({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey,
             altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
           if (key) {
@@ -528,9 +503,11 @@ export function DeviceCard({
             <small>按需截图 · 预览不代表回执</small>
           </div>
         )}
+        {workspaceView === "inspector" && observation && !preview && <InspectorOverlay observation={observation}
+          selected={selected?.nodeId} choose={nodeId => { if (!blocked && current(sessionKey)) setSelection(captureNativeSelection(sessionKey, observation, nodeId)); }} />}
         {d.fenced && <div className="canvas-fence">! 后续输入已阻断</div>}
       </div>
-      <p className="muted" role="status">{preview ? "预览中；停止预览后操作采集画面。" : "采集画面：单击点击，拖动滑动（0.1–3 秒）。"}{canvasNotice && ` ${canvasNotice}`}</p>
+      <p className="muted" role="status">{preview ? "预览中；停止预览后操作采集画面。" : workspaceView === "inspector" ? "检查模式：画面选择只读取元素事实。需要操作时请明确点击下方操作按钮。" : "采集画面：单击点击，拖动滑动（0.1–3 秒）。"}{canvasNotice && ` ${canvasNotice}`}</p>
       {/* Keep the hint's space when focus leaves, so buttons do not move between pointerdown and pointerup. */}
       <div className={"focus-hint" + (focused ? " visible" : "")} aria-hidden={!focused}>
         画布仅接收回车／退格／Esc · 文本请在本地草稿编辑 · ⌃⌥Esc 退出 · ⌘. 请求停止
@@ -637,39 +614,15 @@ export function DeviceCard({
           : readyKey === sessionKey ? "手工会话已连接 · 续约正常" : "原手工会话已保留，请更新画面后继续"}
         {sessionError?.key === sessionKey && <p className="warning-text">{sessionError.message}</p>}
       </div>}
-      {(recorded?.message || recordNotice) && <p className="warning-text" role="status">{recordNotice || recorded?.message}</p>}
-      {verifiedRecording?.key === sessionKey && <button disabled={!online}
-        onClick={() => openRecordedDraft(verifiedRecording.reference)}>
-        打开已核实草稿 r{verifiedRecording.reference.revision}
-      </button>}
-      {recordingRequests.length > 0 && <details>
-        <summary>核查录制草稿保存请求（{recordingRequests.length}）</summary>
-        {recordingRequests.map((locator) => <p key={locator.request.requestId}>
-          <code>{locator.request.requestId}</code> · {locator.caseId ?? "创建草稿"}
-          <button type="button" disabled={!online || !!readingRecording} onClick={() => {
-            const key = sessionKey;
-            setReadingRecording(locator.request.requestId);
-            setVerifiedRecording(undefined);
-            void perform(async () => {
-              try {
-                const result = await readRecordingSave(locator, call);
-                let message = result.message;
-                if (result.state !== "unconfirmed") {
-                  try { recordingCache.forget(locator); }
-                  catch { message += " 本机定位符未能清除；原请求结果不变。"; }
-                }
-                if (current(key)) {
-                  setRecordNotice(message); refreshRecordingRequests();
-                  if (result.state === "saved") setVerifiedRecording({ key, reference: { caseId: result.draft.caseId, revision: result.draft.revision } });
-                }
-              } finally { if (current(key)) setReadingRecording(""); }
-            });
-          }}>只读核查原请求</button>
-        </p>)}
-      </details>}
+      {(recordingState?.message || recordNotice) && <p className="warning-text" role="status">{recordNotice || recordingState?.message}</p>}
+      {(recorded || recordingState?.pending) && <button disabled={!online || recordingState?.busy} onClick={() => void perform(() => recorder.read())}>只读核查原录制请求</button>}
+      <AppSDKTools key={sessionKey} workspace={workspace} device={d} hold={hold} online={online}
+        ready={eligible && readyKey === sessionKey && !acting} observedApp={observation?.appContext ?? ""} perform={perform}
+        recording={recordingState ? {view:recordingState,call:recorder.sdkCall} : undefined}/>
       {hold && (
-        <details>
+        <details open={workspaceView !== "control" ? true : undefined}>
           <summary>元素树与录制</summary>
+          {observation && <InspectorSelection observation={observation} selected={selected} />}
           {recording && <p className="muted">录制中：画布点击会选择可识别的控件。重叠或自定义控件请从元素树明确选择后点击。</p>}
           <ul className="tree-list">
             {nativeNodes(observation?.tree ?? []).map((n) => (
@@ -701,26 +654,23 @@ export function DeviceCard({
               <button type="button" key={key} disabled={blocked || !canInput(d, "key")}
                 onClick={() => void input("key", { key })}>{label}</button>)}
           </div>
-          <button
-            aria-pressed={recording}
-            disabled={!recording && (blocked || recorded?.state === "failed")}
-            onClick={() => {
-              setRecordNotice("");
-              if (recording) recordingDraft.stop();
-              else void perform(() => recordingDraft.start());
-            }}
-          >
-            {recording ? "■ 停止录制" : recorded?.state === "starting" ? "正在建立录制草稿…" : "● 录制操作"}
+          <button aria-pressed={recording} disabled={!online || recordingState?.busy || !!recordingState?.pending || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
+            onClick={() => { setRecordNotice(""); void perform(() => recorded ? recorder.stop() : recorder.start()); }}>
+            {recorded && recorded.state !== "stopped" ? recorded.pendingOperationId ? "■ 停止并结算原录制" : "■ 停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "● 录制操作"}
           </button>
-          <button
-            disabled={!recorded?.caseId || !Number.isSafeInteger(recorded.revision) || recorded.revision! < 1 || recorded.saving || !online}
-            onClick={() => {
-              const saved = recordingDraft.snapshot();
-              if (saved.sessionKey === sessionKey && !saved.saving) openRecordedDraft(saved);
-            }}
-          >
-            查看已保存草稿（{recorded?.savedSteps ?? 0}）
+          <button disabled={!recorded?.draft || recordingState?.busy || !online} onClick={() => { if (recorded?.draft) openRecordedDraft(recorded.draft); }}>
+            查看已保存草稿（{recorded?.steps.length ?? 0}）
           </button>
+          {recording && <div className="actions" aria-label="录制只读断言">{(["visible", "text", "checked"] as const).map(condition =>
+            <button key={condition} disabled={blocked || !selected || !observation || !selectorSuggestions(observation, selected).some(item => item.unique) ||
+              selected.unavailableFields?.includes(condition) || condition === "text" && (selected.inputProtection === "protected" || !selected.text) ||
+              condition === "checked" && typeof selected.checked !== "boolean"}
+              onClick={() => void recordAssertion(condition)}>{{visible: "添加可见断言", text: "添加文本断言", checked: "添加勾选断言"}[condition]}</button>)}</div>}
+          {recorded && <details open={workspaceView === "recording" ? true : undefined}><summary>Engine TypeScript · {recorded.state} · {recorded.steps.length} 步</summary>
+            {recorded.pendingOperationId && <p>尚无完整可保存源码；预览只包含已确认步骤，未确认的 SDK 调用不会成为成功操作或断言。</p>}
+            <pre data-testid="recording-source">{recorded.source}</pre>
+            {recorded.pendingOperationId && <p>未结算原操作：<code>{recorded.pendingOperationId}</code>；未生成成功步骤。</p>}</details>}
+
         </details>
       )}
       {setup && (

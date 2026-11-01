@@ -47,11 +47,16 @@ func (e *ApplyError) Unwrap() error { return e.Cause }
 
 type runtimeBinding struct {
 	admission      sync.Mutex
+	cleanupMu      sync.Mutex
+	cleanupErr     error
 	Active         bindingActivity
 	Info           contracts.Binding
 	Rules          []Rule
 	plan           *rulePlan
+	baseRulesHash  string
+	environment    *networkEnvironment
 	dynamic        *attemptRuleRuntime
+	recordings     map[string]bool
 	stateNamespace string
 	ruleIDs        map[string]bool
 	Ready          chan struct{}
@@ -79,33 +84,37 @@ func (b *runtimeBinding) stop() {
 }
 
 type listener struct {
-	workspaceID   string
-	deviceID      string
-	sourceAddress string
-	pending       []*runtimeBinding
-	session       Session
-	server        *http.Server
-	net           net.Listener
-	current       *runtimeBinding
-	conns         map[*boundConn]bool
-	CA            *CA
-	serveDone     chan struct{}
-	closing       bool
-	retiring      bool
-	closeResult   *sessionClose
-	endpoints     map[string]*attemptEndpoint
+	workspaceID      string
+	deviceID         string
+	sourceAddress    string
+	pending          []*runtimeBinding
+	session          Session
+	server           *http.Server
+	net              net.Listener
+	current          *runtimeBinding
+	conns            map[*boundConn]bool
+	CA               *CA
+	serveDone        chan struct{}
+	closing          bool
+	retiring         bool
+	closeResult      *sessionClose
+	captureRestoring bool
+	iosLifetimeID    string
+	endpoints        map[string]*attemptEndpoint
 }
 type Netplane struct {
-	DB            *store.Store
-	Evidence      *evidence.Store
-	Routes        *proxyroute.Manager
-	mu            sync.Mutex
-	listeners     map[string]*listener
-	drain         time.Duration
-	captureMemory *captureMemory
-	ruleMemory    *captureMemory
-	shuttingDown  bool
-	cursorKey     [32]byte
+	DB             *store.Store
+	Evidence       *evidence.Store
+	Routes         *proxyroute.Manager
+	IOSPreparation *IOSPreparationService
+	AndroidCapture *AndroidCaptureService
+	mu             sync.Mutex
+	listeners      map[string]*listener
+	drain          time.Duration
+	captureMemory  *captureMemory
+	ruleMemory     *captureMemory
+	shuttingDown   bool
+	cursorKey      [32]byte
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
@@ -164,7 +173,7 @@ func validateRuleShapes(rules []Rule) error {
 			return errors.New("rule delay outside budget")
 		}
 		switch r.Action {
-		case "mock", "pass", "error", "disconnect", "patch", "jsonPatch":
+		case "mock", "pass", "error", "disconnect", "patch", "jsonPatch", "requestHeaders":
 		default:
 			return errors.New("unsupported rule action")
 		}
@@ -243,7 +252,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	// State admission may perform one durable initialization per stateful rule.
 	// Keep it outside the registry lock; publication below still checks this
 	// exact session and uses the caller's original persisted-session CAS.
-	b := n.newBinding(s.DeviceID, s.SessionID, s.SessionID, "manual", plan, s.Generation)
+	b := n.newBinding(s.DeviceID, s.SessionID, s.SessionID, "manual", plan, s.Generation, &networkEnvironment{})
 	defer func() {
 		if !owned {
 			b.cancel()
@@ -265,6 +274,9 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	}
 	if _, ok := n.listeners[s.SessionID]; ok {
 		return s, errors.New("NETWORK_BUSY")
+	}
+	if err := n.iosPreparationAdmissionLocked(ctx, s.WorkspaceID, s.SessionID); err != nil {
+		return s, err
 	}
 	ca, e := EnsureCA(n.DB, s.WorkspaceID)
 	if e != nil {
@@ -307,13 +319,12 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	}()
 	return s, nil
 }
-func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePlan, revision string) *runtimeBinding {
+func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePlan, revision string, environment *networkEnvironment) *runtimeBinding {
 	rules := plan.rules
-	raw, _ := json.Marshal(rules)
 	ctx, cancel := context.WithCancel(context.Background())
 	ruleRevision := rulesHash(rules)
 	mockSet := "mockset:" + digest.Hash([]byte(scope + ":" + ruleRevision))[:16]
-	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: digest.Hash(raw), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}, ctx: ctx, cancel: cancel}
+	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: environment.dial(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}, ctx: ctx, cancel: cancel}
 	for _, rule := range rules {
 		b.ruleIDs[rule.ID] = true
 	}
@@ -324,9 +335,13 @@ func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePl
 
 // ActivateRun consumes the exact session granted at admission. A listener that
 // appears later is never a grant, even when it happens to use the same device.
-func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, sessionID, attemptID string, client contracts.NetworkEndpointClient, networkScope string, rules []Rule) (contracts.Binding, error) {
+func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, sessionID, attemptID string, client contracts.NetworkEndpointClient, networkScope string, rules []Rule, environment contracts.NetworkEnvironment) (contracts.Binding, error) {
 	if workspace == "" || owner == "" || sessionID == "" || attemptID == "" || client.DefinitionHash == "" || client.ClientGeneration == "" {
 		return contracts.Binding{}, errors.New("NETWORK_NOT_ADMITTED")
+	}
+	environmentPlan, err := compileNetworkEnvironment(environment)
+	if err != nil {
+		return contracts.Binding{}, err
 	}
 	if err := n.DB.DispatchError(); err != nil {
 		return contracts.Binding{}, err
@@ -348,9 +363,20 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 	if err != nil {
 		return contracts.Binding{}, err
 	}
-	return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, nil, nil, endpoint)
+	current, reused, err := n.reuseAndroidAttemptBinding(ctx, workspace, endpoint, saved.Revision, contracts.NetworkBindingScopeHash(rulesHash(rules), &environmentPlan.value))
+	if err != nil {
+		return current, err
+	}
+	if !reused {
+		current, err = n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, nil, nil, endpoint, environmentPlan)
+		if err != nil {
+			return current, err
+		}
+	}
+	return current, n.startAttemptCapture(ctx, workspace, current)
 }
-func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope, sessionID, revision, ruleRevision string, rules []Rule, expected *Session, guard func(contracts.Binding) ([]store.Doc, error), endpoint *attemptEndpoint) (info contracts.Binding, err error) {
+func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope, sessionID, revision, ruleRevision string, rules []Rule, expected *Session, guard func(contracts.Binding) ([]store.Doc, error), endpoint *attemptEndpoint, environment *networkEnvironment) (info contracts.Binding, err error) {
+	defer func() { info.Environment = cloneNetworkEnvironment(info.Environment) }()
 	if err = n.DB.DispatchError(); err != nil {
 		return info, err
 	}
@@ -403,7 +429,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_ATTEMPT_CLOSURE_PENDING")
 	}
-	next := n.newBinding(device, sessionID, owner, scope, plan, revision)
+	next := n.newBinding(device, sessionID, owner, scope, plan, revision, environment)
 	next.Info.RuleRevision = ruleRevision
 	var pins []contracts.NetworkMockStatePin
 	if scope == "manual" {
@@ -522,7 +548,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		if !c.isIdle() {
 			terminated++
 		}
-		_ = c.Close()
+		c.closeOwnedResource()
 		drained++
 	}
 	for _, b := range old {
@@ -545,6 +571,21 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 	defer n.mu.Unlock()
 	if n.shuttingDown || n.listeners[sessionID] != l || !listenerLive(l) || l.current != next || endpoint != nil && endpoint.closing {
 		return next.Info, errors.New("ACTIVATION_REPLACED")
+	}
+	if cleanupErr := bindingCleanupResult(old); cleanupErr != nil {
+		docs := []store.Doc{}
+		for _, b := range old {
+			if err := b.cleanupResult(); err != nil {
+				b.Info.State, b.Info.Ready = "unresolved", false
+				resource := bindingResource(b.Info)
+				resource.Status, resource.Reason = "unresolved", err.Error()
+				docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: l.workspaceID, Value: resource})
+			}
+		}
+		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		writeErr := n.DB.Batch(persist, docs, "network.binding_cleanup_failed", next.Info.BindingID, nil)
+		return next.Info, errors.Join(errors.New("ACTIVATION_UNRESOLVED"), cleanupErr, writeErr)
 	}
 	next.Info.Ready = true
 	next.Info.State = "active"
@@ -781,7 +822,7 @@ func sameSessionControl(a, b Session) bool {
 		a.Generation == b.Generation && a.State == b.State && a.BindingID == b.BindingID && a.BorrowedBy == b.BorrowedBy &&
 		a.RulesHash == b.RulesHash && a.MockSetID == b.MockSetID && a.MockRevision == b.MockRevision &&
 		a.RuleRevision == b.RuleRevision && slices.Equal(a.MockStates, b.MockStates) &&
-		a.RouteID == b.RouteID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
+		a.RouteID == b.RouteID && a.AndroidCaptureID == b.AndroidCaptureID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
 }
 
 func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (string, error) {
@@ -831,6 +872,15 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 		n.mu.Unlock()
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
+	if e := n.iosPreparationAdmissionLocked(ctx, workspace, sessionID); e != nil {
+		n.mu.Unlock()
+		return "", e
+	}
+	captureGuards, e := n.androidCaptureAdmissionLocked(ctx, s)
+	if e != nil {
+		n.mu.Unlock()
+		return "", e
+	}
 	snapshot, e := n.snapshotFor(ctx, s, "borrow", "sealing", run, days)
 	if e != nil {
 		n.mu.Unlock()
@@ -840,7 +890,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	s.State = "paused"
 	s.BorrowedBy = run
 	restore := contracts.ResourceClosure{ResourceID: run + ":restore:" + s.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: run, DeviceID: device, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"snapshotId": snapshot.SnapshotID}}
-	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, {Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
+	if e = n.DB.Batch(ctx, append(captureGuards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, store.Doc{Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, store.Doc{Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}), "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
 		n.mu.Unlock()
 		return "", e
 	}
@@ -867,6 +917,12 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	n.mu.Lock()
 	var s Session
 	rev, e := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, workspace, &s)
+	if e == nil {
+		if guard := n.iosPreparationAdmissionLocked(ctx, workspace, expected.SessionID); guard != nil {
+			n.mu.Unlock()
+			return s, guard
+		}
+	}
 	hasListener := n.listeners[s.SessionID] != nil
 	listenerMatches := !hasListener || n.listeners[s.SessionID].session.SessionID == s.SessionID
 	n.mu.Unlock()
@@ -900,10 +956,10 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		latest.BindingID = binding.BindingID
 		latest.MockSetID, latest.MockRevision = binding.MockSetID, binding.MockRevision
 		latest.RuleRevision, latest.MockStates = binding.RuleRevision, binding.MockStates
-		latest.RulesHash = binding.ScopeHash
+		latest.RulesHash = rulesHash(latest.Rules)
 		final = latest
 		return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: latest, Expected: &rev}}, nil
-	}, nil)
+	}, nil, &networkEnvironment{})
 	if e != nil {
 		return s, e
 	}

@@ -22,11 +22,12 @@ var errRuleMemory = errors.New("NETWORK_RULE_MEMORY_BUDGET_EXCEEDED")
 var validationRuleMemory = newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)
 
 type compiledRule struct {
-	state   *compiledState
-	schemas *Schemas
-	wire    []byte
-	mock    bool
-	request *requestMatcher
+	state          *compiledState
+	schemas        *Schemas
+	wire           []byte
+	mock           bool
+	request        *requestMatcher
+	requestHeaders *networkEnvironment
 }
 
 type rulePlan struct {
@@ -161,6 +162,12 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 	states := map[string]string{}
 	statePrograms := map[string]*compiledState{}
 	for _, rule := range p.rules {
+		if rule.URL != "" {
+			if err := validateReplayURL(rule.URL); err != nil {
+				return nil, err
+			}
+		}
+		p.requestBody = p.requestBody || rule.RequestBodySHA256 != ""
 		if rule.PathRegex != "" {
 			if rule.Path != "" {
 				return nil, errors.New("NETWORK_PATH_MATCH_EXCLUSIVE")
@@ -175,6 +182,10 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 			return nil, err
 		}
 		entry := &compiledRule{}
+		entry.requestHeaders, err = compileRequestHeaderRewrite(rule)
+		if err != nil {
+			return nil, err
+		}
 		if rule.RequestBody != nil {
 			p.requestBody = true
 			bound, e := jsonScratchBound(rule.RequestBody.Fields)

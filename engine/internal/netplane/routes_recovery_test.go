@@ -52,7 +52,7 @@ func TestClosingDuringActivationCannotOverwriteSealedProducer(t *testing.T) {
 	if _, err := n.Borrow(ctx, "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
@@ -70,7 +70,7 @@ func TestClosingDuringActivationCannotOverwriteSealedProducer(t *testing.T) {
 	}()
 	activation := make(chan error, 1)
 	go func() {
-		_, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil)
+		_, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "first", endpointTestClient(), "", nil, contracts.NetworkEnvironment{})
 		activation <- err
 	}()
 	var next *runtimeBinding

@@ -36,10 +36,17 @@ class RuntimeService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder = Binder()
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            RuntimeState.stopLocal()
+            refreshNotification(this)
+        }
+        return START_NOT_STICKY
+    }
 
     companion object {
         const val CHANNEL_ID = "vilox-execution"
+        const val ACTION_STOP = "dev.vilox.mobile.STOP_EXECUTION"
         private const val NOTIFICATION_ID = 1
 
         fun notificationsEnabled(context: Context): Boolean {
@@ -55,8 +62,21 @@ class RuntimeService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context)
             }
-            return builder.setSmallIcon(R.drawable.ic_runtime_notification).setContentTitle("Vilox Mobile")
-                .setContentText("工作中")
+            val state = RuntimeState.runtime?.localSessionState()
+            if (state in setOf("idle", "running")) {
+                val stop = PendingIntent.getService(context, 1, Intent(context, RuntimeService::class.java).setAction(ACTION_STOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                builder.addAction(Notification.Action.Builder(null, "停止设备控制", stop).build())
+            }
+            val text = when (state) {
+                null -> "Vilox Agent 正在启动"
+                "stopping" -> "正在停止设备控制；当前操作仍需核对"
+                "stopped" -> "设备控制已停止；结果请在电脑核对"
+                "restart_required" -> "操作结果待核对；请在电脑处理"
+                else -> "Vilox 正在控制此设备"
+            }
+            return builder.setSmallIcon(R.drawable.ic_runtime_notification).setContentTitle("Vilox Agent")
+                .setContentText(text)
                 .setContentIntent(open).setShowWhen(false).setOnlyAlertOnce(true)
                 .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE).build()
         }

@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"testing"
 
-	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
@@ -28,7 +27,7 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
+	if err := db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "app"}}); err != nil {
 		t.Fatal(err)
 	}
 	ev, err := evidence.New(db)
@@ -37,25 +36,49 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 	}
 	network := netplane.New(db, ev)
 	defer network.Close()
-	network.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", network.ClaimProxyRoute, network.VerifyProxyListener)
-	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
+	o := &Orchestrator{Store: db, Evidence: ev, Net: network}
+	attachManagedNetworkDevice(t, o, "device")
+	run := contracts.Run{RunID: "run", WorkspaceID: "w", DefinitionHash: "definition", Kind: "exploration", DeviceIDs: []string{"device"}, Lifecycle: "running"}
+	if err := db.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: "w", Value: run}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}}, "fixture", run.RunID, nil); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := o.Authority.Acquire(ctx, "w", run.DeviceIDs[0], run.RunID, "run")
 	if err != nil {
 		t.Fatal(err)
 	}
-	device := contracts.Device{DeviceID: "device", Platform: "android", Kind: "simulator", PlatformIdentityRef: "fixture", DebugTarget: "fixture"}
+	if err := o.recordRunHold(ctx, run, hold); err != nil {
+		t.Fatal(err)
+	}
+	network.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", network.ClaimProxyRoute, network.VerifyProxyListener)
+	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := o.Authority.Device(ctx, hold.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := network.PrepareProxyRoute(ctx, "w", session.SessionID, device, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := network.Borrow(ctx, "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	binding, err := network.ActivateRun(ctx, "w", "device", "run", session.SessionID, "attempt", contracts.NetworkEndpointClient{AppID: "app", DefinitionHash: "definition", ClientGeneration: "1"}, "", []netplane.Rule{{ID: "base", Action: "mock", Status: 200, Body: "base"}})
+	run.NetworkSessions = map[string]string{hold.DeviceID: session.SessionID}
+	if err := db.Put(ctx, "run", run.RunID, "w", run); err != nil {
+		t.Fatal(err)
+	}
+	attempt := registerManagedNetworkAttempt(t, o, run, hold, "attempt")
+	if _, err := db.GetInWorkspace(ctx, "run", run.RunID, "w", &run); err != nil {
+		t.Fatal(err)
+	}
+	environment := contracts.NetworkEnvironment{HostsOverrides: map[string]string{"fixture.invalid": "127.0.0.1"}, RequestHeaderOverrides: map[string][]string{"X-Archive-Environment": {"frozen"}}}
+	binding, err := network.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, attempt.AttemptID, contracts.NetworkEndpointClient{AppID: "app", DefinitionHash: run.DefinitionHash, ClientGeneration: hold.HoldID}, "", []netplane.Rule{{ID: "base", Action: "mock", Status: 200, Body: "base"}}, environment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := contracts.Run{RunID: "run", WorkspaceID: "w", Kind: "exploration", AttemptIDs: []string{"attempt"}, Lifecycle: "running"}
-	attempt := contracts.Attempt{AttemptID: "attempt", RunID: run.RunID, DeviceID: "device", BindingID: binding.BindingID, Lifecycle: "running"}
-	if err := db.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: "w", Value: run}, {Kind: "attempt", ID: attempt.AttemptID, Workspace: "w", Value: attempt}}, "fixture", "run", nil); err != nil {
+	attempt.BindingID = binding.BindingID
+	if err := db.Put(ctx, "attempt", attempt.AttemptID, "w", attempt); err != nil {
 		t.Fatal(err)
 	}
 	first, err := network.RegisterAttemptMock(ctx, "w", binding.BindingID, contracts.AttemptNetMockParams{Rules: []netplane.Rule{{ID: "first", Action: "mock", Status: 200, Body: "Token=original; exact=9007199254740993"}}})
@@ -121,12 +144,33 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 	if err := network.CloseAttempt(ctx, "w", session.SessionID, "device", run.RunID, attempt.AttemptID); err != nil {
 		t.Fatal(err)
 	}
-	attempt.Lifecycle, attempt.SealedAt = "completed", store.Now()
-	run.Lifecycle, run.SealedAt = "finished", store.Now()
-	if err := db.Batch(ctx, []store.Doc{{Kind: "attempt", ID: attempt.AttemptID, Workspace: "w", Value: attempt}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}}, "fixture.sealed", run.RunID, nil); err != nil {
+	if _, err := network.CloseRun(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
 		t.Fatal(err)
 	}
-	o := &Orchestrator{Store: db, Evidence: ev, Net: network, Authority: authority.New(db, ev, nil)}
+	assertManagedNetworkCaptureClosed(t, o, attempt)
+	if err := o.retireAttemptOperations(ctx, "w", attempt); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.retireDeviceExecution(ctx, "w", hold); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Authority.Release(ctx, "w", hold.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	var originalBinding json.RawMessage
+	if _, err := db.GetInWorkspace(ctx, "binding", binding.BindingID, "w", &originalBinding); err != nil {
+		t.Fatal(err)
+	}
+	var frozenBinding contracts.Binding
+	if err := contracts.DecodeJSON(originalBinding, &frozenBinding); err != nil || frozenBinding.Environment == nil || !reflect.DeepEqual(*frozenBinding.Environment, environment) {
+		t.Fatal("binding lost frozen environment", frozenBinding, err)
+	}
+	originals["network/bindings/"+binding.BindingID+".json"] = originalBinding
+	attempt.Lifecycle, attempt.SealedAt = "completed", store.Now()
+	run.Lifecycle, run.SealedAt = "finished", store.Now()
+	if err := db.Batch(ctx, []store.Doc{{Kind: "attempt", ID: attempt.AttemptID, Workspace: "w", Value: attempt}}, "fixture.sealed", run.RunID, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := o.sealReport(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -139,15 +183,24 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	var payload struct {
-		NetworkRuleSnapshots []contracts.NetworkRuleSnapshot `json:"networkRuleSnapshots"`
-		NetworkRuleRevisions []string                        `json:"networkRuleRevisions"`
-		MockStateSnapshots   []contracts.NetworkMockSnapshot `json:"mockStateSnapshots"`
+		NetworkRuleSnapshots    []contracts.NetworkRuleSnapshot    `json:"networkRuleSnapshots"`
+		NetworkBindingSnapshots []contracts.NetworkBindingSnapshot `json:"networkBindingSnapshots"`
+		NetworkRuleRevisions    []string                           `json:"networkRuleRevisions"`
+		MockStateSnapshots      []contracts.NetworkMockSnapshot    `json:"mockStateSnapshots"`
 	}
 	if err := contracts.DecodeJSON(sealed, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if len(payload.NetworkRuleSnapshots) != 4 || len(payload.NetworkRuleRevisions) != 3 {
 		t.Fatal(payload)
+	}
+	if len(payload.NetworkBindingSnapshots) != 1 {
+		t.Fatal("sealed report lost the selected binding receipt", payload.NetworkBindingSnapshots)
+	}
+	receipt := payload.NetworkBindingSnapshots[0]
+	sealedBinding, err := base64.StdEncoding.DecodeString(receipt.BodyBase64)
+	if err != nil || receipt.BindingID != binding.BindingID || receipt.AttemptID != attempt.AttemptID || receipt.Sha256 != digest.Hash(originalBinding) || !bytes.Equal(sealedBinding, originalBinding) {
+		t.Fatal("sealed binding receipt rewrote original environment or bytes", receipt, err)
 	}
 	for i, snapshot := range payload.NetworkRuleSnapshots {
 		if snapshot.Version != expectedVersions[i] || !reflect.DeepEqual(snapshot.Applications, expectedApps[i]) {
@@ -165,6 +218,11 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 	}
 	// A newer live head cannot become part of already sealed history or assets.
 	if err := db.Put(ctx, "network_attempt_rule_head", binding.BindingID, "w", map[string]any{"version": "unsealed_latest_head", "closedAt": store.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	frozenBinding.OwnerID = "later-owner"
+	frozenBinding.Environment = &contracts.NetworkEnvironment{}
+	if err := db.Put(ctx, "binding", binding.BindingID, "w", frozenBinding); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := ev.ExportDownload(ctx, "w", run.RunID, "reader", report)
@@ -236,7 +294,7 @@ func TestDynamicMockReportRejectsAnotherRunOrAttemptBinding(t *testing.T) {
 			defer db.Close()
 			ctx := t.Context()
 			base := netplane.RuleRevision{Revision: "base", WorkspaceID: "w", Rules: []netplane.Rule{}, RulesHash: digest.Hash([]byte("[]"))}
-			binding := contracts.Binding{BindingID: "binding", OwnerScope: "run", OwnerID: "run", AttemptID: "attempt", RuleRevision: base.Revision, ScopeHash: base.RulesHash}
+			binding := contracts.Binding{BindingID: "binding", OwnerScope: "run", OwnerID: "run", AttemptID: "attempt", RuleRevision: base.Revision, ScopeHash: contracts.NetworkBindingScopeHash(base.RulesHash, nil)}
 			if mode == "run" {
 				binding.OwnerID = "another-run"
 			}
@@ -251,8 +309,8 @@ func TestDynamicMockReportRejectsAnotherRunOrAttemptBinding(t *testing.T) {
 			network := netplane.New(db, nil)
 			defer network.Close()
 			o := &Orchestrator{Store: db, Net: network}
-			if snapshots, err := o.reportRuleSnapshots(ctx, contracts.Run{RunID: "run", WorkspaceID: "w"}, []contracts.Attempt{attempt}); err == nil {
-				t.Fatal("foreign immutable history entered run report", snapshots)
+			if snapshots, err := o.reportRuleSnapshots(ctx, contracts.Run{RunID: "run", WorkspaceID: "w"}, []contracts.Attempt{attempt}); err == nil || err.Error() != "REPORT_NETWORK_SNAPSHOT_OWNER_MISMATCH" {
+				t.Fatal("foreign immutable history did not fail its owning boundary", snapshots, err)
 			}
 		})
 	}

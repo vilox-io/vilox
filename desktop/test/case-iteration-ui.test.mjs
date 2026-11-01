@@ -43,12 +43,32 @@ const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);re
 const tick=()=>new Promise(done=>setImmediate(done));
 const input=(ui,label)=>ui.elements("textarea").find(item=>item.props["aria-label"]===label);
 const difference=ui=>elements(ui.tree(),CaseIterationDiff)[0].props;
-const reviewForm=ui=>ui.elements("form").find(form=>elements(form,"button").some(button=>/^试跑 r|^冻结 r/.test(String(button.props.children))));
+const reviewForm=ui=>ui.elements("form").find(form=>elements(form,"button").some(button=>/^试跑 r|^冻结 r|^验证 r/.test(String(button.props.children))));
 async function confirm(ui,form=reviewForm(ui)){
  const NativeFormData=globalThis.FormData;globalThis.FormData=class{getAll(key){return key==="devices"?["device-a"]:[];}};
  try{form.props.onSubmit({preventDefault(){},currentTarget:{}});await ui.settle();}finally{globalThis.FormData=NativeFormData;}
 }
 async function select(ui){await ui.settle();ui.button("Search").props.onClick();await ui.settle();}
+
+for(const [button,method] of [["在设备上试跑草稿","case.tryDraft"],["验证无需模型复跑","case.qualify"],["冻结为新版本","case.freeze"]]){
+ test(`explicit project reaches ${method} without entering the reusable draft`,async()=>{
+  const ui=harness(async(method,_workspace,params)=>method === "case.save" ? {...ui.draft,...params,revision:5,iteration} : {runId:"result",workspaceId:"w"},{iteration});
+  try{
+   await select(ui);ui.elements("input").find(item=>item.props["aria-label"] === "Vilox 项目名").props.onChange({target:{value:"android-debug"}});await ui.settle();
+   ui.button(button).props.onClick();await ui.settle();await confirm(ui);
+   assert.equal(ui.requests[0][0],"case.save");assert.equal("project" in ui.requests[0][2],false);
+   assert.equal(ui.requests[1][0],method);assert.equal(ui.requests[1][2].project,"android-debug");
+  }finally{ui.close();}
+ });
+}
+test("changing project invalidates a retained draft confirmation without editing the source",async()=>{
+ const ui=harness(async(_method,_workspace,params)=>({...ui.draft,...params,revision:5,iteration}),{iteration});
+ try{
+  await select(ui);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();const old=reviewForm(ui);
+  ui.elements("input").find(item=>item.props["aria-label"] === "Vilox 项目名").props.onChange({target:{value:"ios-debug"}});await ui.settle();
+  assert.equal(reviewForm(ui),undefined);await confirm(ui,old);assert.equal(ui.requests.length,1);assert.match(ui.errors[0].message,/审阅后内容已变化/);
+ }finally{ui.close();}
+});
 
 test("typing during save preserves newer source and adopts only the saved revision metadata",async()=>{
  const waiting=deferred();let count=0;

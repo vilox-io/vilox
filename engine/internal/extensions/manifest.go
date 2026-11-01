@@ -1,6 +1,6 @@
 // Package extensions manages optional CLI commands and testing assets.
 // Company-specific operations belong to extension executables. The Engine may
-// execute only explicit decoder contributions, never arbitrary CLI commands.
+// execute explicit decoder and device bridge contributions, never arbitrary CLI commands.
 package extensions
 
 import (
@@ -20,9 +20,18 @@ type Command struct {
 }
 
 type Decoder struct {
+	ID                string `json:"id"`
+	Command           string `json:"command"`
+	SchemaPath        string `json:"schemaPath"`
+	ContextSchemaPath string `json:"contextSchema,omitempty"`
+	StreamCommand     string `json:"streamCommand,omitempty"`
+}
+
+type DeviceBridge struct {
 	ID         string `json:"id"`
 	Command    string `json:"command"`
 	SchemaPath string `json:"schemaPath"`
+	DevicePort int    `json:"devicePort,omitempty"`
 }
 
 type Template struct {
@@ -42,19 +51,20 @@ type Asset struct {
 }
 
 type Manifest struct {
-	SchemaVersion int        `json:"schemaVersion"`
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Version       string     `json:"version"`
-	Kind          string     `json:"kind"`
-	Description   string     `json:"description"`
-	Command       string     `json:"command,omitempty"`
-	Entrypoint    string     `json:"entrypoint,omitempty"`
-	Runtime       string     `json:"runtime,omitempty"`
-	Commands      []Command  `json:"commands,omitempty"`
-	Decoders      []Decoder  `json:"decoders,omitempty"`
-	Templates     []Template `json:"templates,omitempty"`
-	Assets        []Asset    `json:"assets,omitempty"`
+	SchemaVersion int            `json:"schemaVersion"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Version       string         `json:"version"`
+	Kind          string         `json:"kind"`
+	Description   string         `json:"description"`
+	Command       string         `json:"command,omitempty"`
+	Entrypoint    string         `json:"entrypoint,omitempty"`
+	Runtime       string         `json:"runtime,omitempty"`
+	Commands      []Command      `json:"commands,omitempty"`
+	Decoders      []Decoder      `json:"decoders,omitempty"`
+	DeviceBridges []DeviceBridge `json:"deviceBridges,omitempty"`
+	Templates     []Template     `json:"templates,omitempty"`
+	Assets        []Asset        `json:"assets,omitempty"`
 }
 
 type Installed struct {
@@ -109,12 +119,47 @@ func ReadManifest(directory string) (Manifest, error) {
 				return m, errors.New("PLUGIN_DECODER_MANIFEST_INVALID")
 			}
 			seen[decoder.ID] = true
+			if decoder.StreamCommand != "" {
+				declared = 0
+				for _, command := range m.Commands {
+					if command.Name == decoder.StreamCommand {
+						declared++
+					}
+				}
+				if declared != 1 || strings.Join(strings.Fields(decoder.StreamCommand), " ") != decoder.StreamCommand {
+					return m, errors.New("PLUGIN_DECODER_STREAM_COMMAND_INVALID")
+				}
+			}
 			if err = regularFile(directory, decoder.SchemaPath); err != nil {
+				return m, err
+			}
+			if decoder.ContextSchemaPath != "" {
+				if !RelativePath(decoder.ContextSchemaPath) {
+					return m, errors.New("PLUGIN_DECODER_CONTEXT_SCHEMA_INVALID")
+				}
+				if err = regularFile(directory, decoder.ContextSchemaPath); err != nil {
+					return m, err
+				}
+			}
+		}
+		seen = map[string]bool{}
+		for _, bridge := range m.DeviceBridges {
+			declared := 0
+			for _, command := range m.Commands {
+				if command.Name == bridge.Command {
+					declared++
+				}
+			}
+			if !identifier.MatchString(bridge.ID) || seen[bridge.ID] || bridge.Command == "" || declared != 1 || strings.Join(strings.Fields(bridge.Command), " ") != bridge.Command || !RelativePath(bridge.SchemaPath) || bridge.DevicePort < 0 || bridge.DevicePort > 65535 {
+				return m, errors.New("PLUGIN_BRIDGE_MANIFEST_INVALID")
+			}
+			seen[bridge.ID] = true
+			if err = regularFile(directory, bridge.SchemaPath); err != nil {
 				return m, err
 			}
 		}
 	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.Templates) == 0 && len(m.Assets) == 0 {
+		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.Templates) == 0 && len(m.Assets) == 0 {
 			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
 		}
 		seen := map[string]bool{}

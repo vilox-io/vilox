@@ -26,7 +26,7 @@ func (n *Netplane) mockSnapshotProgram(ctx context.Context, workspace string, bi
 	if _, err := n.DB.GetInWorkspace(ctx, "network_rule_revision", binding.RuleRevision, workspace, &revision); err != nil {
 		return result, err
 	}
-	if revision.Revision != binding.RuleRevision || revision.WorkspaceID != workspace || revision.RulesHash != binding.ScopeHash || rulesHash(revision.Rules) != revision.RulesHash {
+	if revision.Revision != binding.RuleRevision || revision.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash || rulesHash(revision.Rules) != revision.RulesHash {
 		return result, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 	}
 	for _, pin := range binding.MockStates {
@@ -85,7 +85,7 @@ func (n *Netplane) FreezeMockSnapshots(ctx context.Context, workspace string, bi
 				if err := contracts.DecodeJSON(raw, &application); err != nil {
 					return nil, err
 				}
-				program := contracts.Binding{BindingID: id, RuleRevision: application.RuleRevision, ScopeHash: application.RulesHash, MockStates: application.MockStates}
+				program := contracts.Binding{BindingID: id, RuleRevision: application.RuleRevision, ScopeHash: contracts.NetworkBindingScopeHash(application.RulesHash, nil), MockStates: application.MockStates}
 				version, err := n.mockSnapshotProgram(read, workspace, program, flows)
 				if err != nil {
 					return nil, err

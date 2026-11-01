@@ -610,6 +610,7 @@ func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
 		return nil, err
 	}
 	var target string
+	var frames webKitFrames
 	for target == "" {
 		raw, err := wire.next(ctx)
 		if err != nil {
@@ -620,7 +621,9 @@ func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
 			Method string `json:"method"`
 			Params struct {
 				TargetInfo struct {
-					TargetID string `json:"targetId"`
+					TargetID      string `json:"targetId"`
+					Type          string `json:"type"`
+					IsProvisional bool   `json:"isProvisional"`
 				} `json:"targetInfo"`
 			} `json:"params"`
 		}
@@ -629,10 +632,14 @@ func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
 			return nil, errors.New("WEBKIT_TARGET_EVENT_INVALID")
 		}
 		if event.Method == "Target.targetCreated" {
-			target = event.Params.TargetInfo.TargetID
+			info := event.Params.TargetInfo
+			frames.targetEvent(event.Method, "", info.TargetID, info.Type)
+			if info.Type == "page" && !info.IsProvisional {
+				target = info.TargetID
+			}
 		}
 	}
-	result := &webKitPage{wire: wire, app: app, page: page, sender: sender, target: target}
+	result := &webKitPage{wire: wire, app: app, page: page, sender: sender, target: target, frames: frames}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -682,9 +689,13 @@ type webKitPage struct {
 	next           int
 	closed         bool
 	onClose        func()
+	frames         webKitFrames
 }
 
 func (p *webKitPage) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
+	return p.call(ctx, p.target, method, params, mutation)
+}
+func (p *webKitPage) call(ctx context.Context, target, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || ctx.Err() != nil {
@@ -696,7 +707,7 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 	innerID := p.next
 	outerID := innerID + 1_000_000
 	inner, _ := json.Marshal(map[string]any{"id": innerID, "method": method, "params": params})
-	outer, _ := json.Marshal(map[string]any{"id": outerID, "method": "Target.sendMessageToTarget", "params": map[string]any{"targetId": p.target, "message": string(inner)}})
+	outer, _ := json.Marshal(map[string]any{"id": outerID, "method": "Target.sendMessageToTarget", "params": map[string]any{"targetId": target, "message": string(inner)}})
 	stop := context.AfterFunc(deadline, func() { _ = p.wire.conn.Close() })
 	defer stop()
 	sendStarted := time.Now()
@@ -727,8 +738,12 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 			Method string          `json:"method"`
 			Error  json.RawMessage `json:"error"`
 			Params struct {
-				TargetID string `json:"targetId"`
-				Message  string `json:"message"`
+				TargetID   string `json:"targetId"`
+				Message    string `json:"message"`
+				TargetInfo struct {
+					TargetID string `json:"targetId"`
+					Type     string `json:"type"`
+				} `json:"targetInfo"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(raw, &envelope) != nil {
@@ -740,7 +755,8 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 		if envelope.ID == outerID && len(envelope.Error) > 0 {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_OUTER_COMMAND_FAILED"}
 		}
-		if envelope.Method != "Target.dispatchMessageFromTarget" || envelope.Params.TargetID != p.target {
+		p.frames.targetEvent(envelope.Method, envelope.Params.TargetID, envelope.Params.TargetInfo.TargetID, envelope.Params.TargetInfo.Type)
+		if envelope.Method != "Target.dispatchMessageFromTarget" {
 			continue
 		}
 		var reply struct {
@@ -748,6 +764,7 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  json.RawMessage `json:"error"`
+			Params json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal([]byte(envelope.Params.Message), &reply) != nil {
 			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_INNER_REPLY_INVALID"}
@@ -755,7 +772,8 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 		if len(received) < 16 {
 			received = append(received, fmt.Sprintf("inner=%d method=%s result=%t error=%t", reply.ID, reply.Method, len(reply.Result) > 0, len(reply.Error) > 0))
 		}
-		if reply.ID != innerID {
+		p.frames.event(envelope.Params.TargetID, reply.Method, reply.Params)
+		if envelope.Params.TargetID != target || reply.ID != innerID {
 			continue
 		}
 		if len(reply.Error) > 0 || len(reply.Result) == 0 {

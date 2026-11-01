@@ -1,5 +1,8 @@
 # Vilox 调研与上游跟踪入口
 
+> 本目录均为有日期的研究或历史证据。文中的“最终方案”“采用”“下一步”“待实施”仅表示当时判断，不能覆盖现行 [产品方案](../PRODUCT-PLAN.md) 和 [落实清单](../IMPLEMENTATION-MATRIX.md)。本次收敛的阅读范围和清理依据见 [2026-11-01 审计](2026-11-01-product-consolidation.md)。
+
+
 桌面「Vilox 开源调研」快捷方式指向本目录。这是长期入口；后续继续更新本目录，不另建一份脱离仓库的清单。
 
 | 要找的内容 | 文档 |
@@ -18,17 +21,17 @@
 | iOS 遮挡复核、单目标投影／全树预取否定结果与原生采集阶段成本 | [本次同模拟器实验](updates/2026-10-28-ios-actionability-followup.md) · [固定来源及选读范围](updates/2026-10-28-ios-actionability-followup.sources.json) |
 | 当前执行链计时、三端同模拟器 A/B、最新源码深读与尚未完成项 | [方案对照](updates/2026-10-25-execution-pipeline-comparison.md) · [固定来源](updates/2026-10-25-execution-pipeline-comparison.sources.json) |
 | 再次复核等待/输入完整调用链与跨App通用性；明确待整改的生命周期缺口 | [深度复核](updates/2026-10-25-device-waiting-review.md) · [固定来源与选读范围](updates/2026-10-25-device-waiting-review.sources.json) |
-| 设备底座性能：三端实测、iOS采集拆分、7仓最新源码选读与整体优化（待实施） | [整体优化方案](../DEVICE-EXECUTION-PERFORMANCE.md) · [专项研究](updates/2026-10-25-device-execution-performance.md) · [固定来源](updates/2026-10-25-device-execution-performance.sources.json) |
-| OCR/视觉最终分工、按需路由、后端候选、性能与实际缺口；最新设计未等同新后端已实现 | [界面感知设计](../SCREEN-PERCEPTION-DESIGN.md) · [本轮来源](updates/2026-10-25-perception-routing.md) |
-| 智能测试底座升级：11仓、41份历史研究来源；实施及补充决定以当前方案/状态为准 | [完整方案](../FOUNDATION-UPGRADE-PROPOSAL.md) · [实施状态](../REFACTOR-STATUS.md) · [专项研究快照](updates/2026-10-24-decision-driven-testing.md) · [固定来源](updates/2026-10-24-decision-driven-testing.sources.json) |
+| 设备底座性能：三端实测、iOS采集拆分、7仓最新源码选读与整体优化（待实施） | [整体优化方案（历史研究摘录）](history/excerpts/DEVICE-EXECUTION-PERFORMANCE-研究摘录.md) · [专项研究](updates/2026-10-25-device-execution-performance.md) · [固定来源](updates/2026-10-25-device-execution-performance.sources.json) |
+| OCR/视觉最终分工、按需路由、后端候选、性能与实际缺口；最新设计未等同新后端已实现 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) · [本轮来源](updates/2026-10-25-perception-routing.md) |
+| 智能测试底座升级：11仓、41份历史研究来源；实施及补充决定以当前方案/状态为准 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) · [现行落实清单（旧入口已撤销）](../IMPLEMENTATION-MATRIX.md) · [专项研究快照](updates/2026-10-24-decision-driven-testing.md) · [固定来源](updates/2026-10-24-decision-driven-testing.sources.json) |
 | Android 执行器宿主候选、本轮失败探针与未采用边界 | [宿主核对与只读探针](updates/2026-10-24-android-executor-host-probe.md) |
 | 全部项目、分类、上游版本、来源与吸收状态 | [项目跟踪总表](UPSTREAM-TRACKING.md) · [机器可读登记](UPSTREAM-TRACKING.json) |
-| 本次已确认、正在实施的最终设备底座方案：明确三端通道、结果存储、恢复与验收 | [总体架构 §4.1](../FINAL-VILOX-ARCHITECTURE.md#41-设备连接与执行最终方案2026-10-24实施中) |
+| 本次已确认、正在实施的最终设备底座方案：明确三端通道、结果存储、恢复与验收 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
 | 最新三端连接／无线调试／原操作结果恢复：主线程源码核对、现状纠正与待实施替换方案 | [三端连接与操作结果](updates/2026-10-23-device-connections-and-operation-results.md) · [逐仓提交、选读范围与边界](updates/2026-10-23-device-connections-and-operation-results.sources.json) |
 | 这次回查会话的范围、补录与未确认项 | [历史会话补录](USER-PROJECT-HISTORY.md) |
 | CLI / MCP / SDK 应怎样统一，当前到底缺什么 | [接口一致性分析](CLI-MCP-SDK-CONSISTENCY.md) |
 | Opus 从需求独立设计、再对照与争论的原稿和结论 | [独立设计与父级复核](independent-design-20261022/README.md) |
-| 调研转成的改造顺序、性能负载与完成标准 | [最终架构 §9.1](../FINAL-VILOX-ARCHITECTURE.md#91-最新上游研究转成的改造顺序) |
+| 调研转成的改造顺序、性能负载与完成标准 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
 | 最新三路审查、17 项发现、整改顺序与逐项验收标准（当前仅文档） | [整体复核与整改清单](FOUNDATION-AUDIT-20261023.md) |
 | 前次 Go 包边界、历史增长热点、定向修复与未完成项 | [Go 底座审计](FOUNDATION-AUDIT-20261022.md) |
 | 最新执行底层：15 仓远程 HEAD、55 份明确选读范围、99.1 归属与快路径设计 | [执行机制深读](EXECUTION-MECHANISMS-20261022.md) · [逐仓来源与采用判断](EXECUTION-MECHANISMS-20261022.sources.json) |
@@ -37,8 +40,8 @@
 | 旧报告纠错及来源边界 | [来源更正](SOURCE-ERRATA.md) |
 | 历史：网页唯一 GUI 的 Opus 续审（已被 Mac 决定替代，不代表当前方案通过） | [网页产品与底座续审](WEB-PRODUCT-AUDIT-20261022.md) · [来源/覆盖](WEB-PRODUCT-AUDIT-20261022.sources.json) |
 | 历史：Mac App＋CLI＋MCP 共同运行时讨论；其中五分钟空闲退出已取消，当前以最终架构为准 | [当时修订](updates/2026-10-22-mac-runtime-lifecycle.md) · [当时来源/检查](updates/2026-10-22-mac-runtime-lifecycle.sources.json) |
-| 当前产品总体架构与实施流程 | [最终架构](../FINAL-VILOX-ARCHITECTURE.md) · [产品与实施合同](../PRODUCT-AND-IMPLEMENTATION.md) |
-| CLI 实际已有命令、完整目标目录、参数/输出与 MCP 对应 | [CLI 参考](../CLI-REFERENCE.md)（现有与目标分列，目标未计为实现） |
+| 当前产品总体架构与实施流程 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) · [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
+| CLI 实际已有命令、完整目标目录、参数/输出与 MCP 对应 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)（现有与目标分列，目标未计为实现） |
 | 原收敛版 v3 的 Opus 复核与未验证边界（不覆盖后续安装修订） | [收敛版复核](OVERALL-PLAN-REVIEW-20261022.md) · [内容与读取指纹](OVERALL-PLAN-REVIEW-20261022.sources.json) |
 | CLI/MCP/Mac 调用与共同底座安装的后续修订 | [入口与安装对比](updates/2026-10-22-entry-and-installation.md) · [本次固定来源](updates/2026-10-22-entry-and-installation.sources.json) |
 

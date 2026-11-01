@@ -73,3 +73,31 @@ func TestModelEgressRefusesUnreliableRawAndForbiddenEvidence(t *testing.T) {
 		t.Fatal("request sent before policy denial")
 	}
 }
+
+func TestPlannerRequestsOnlyStructuredAuthorPlan(t *testing.T) {
+	g, workspace := setupModel(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) < 1 {
+			t.Error("planner request missing", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var system string
+		if err := json.Unmarshal(request.Messages[0].Content, &system); err != nil || !strings.Contains(system, "structured AuthorPlan") || strings.Contains(system, "YAML Flow with required checks") || strings.Contains(strings.Split(system, "Authoritative output JSON Schema")[0], `"source":`) {
+			t.Error("planner was instructed to generate an obsolete author language", system, err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "fixture", "choices": []any{map[string]any{"message": map[string]any{"content": `{"title":"Inspect supplied state","plan":{"options":{"requires":{}},"setup":[],"steps":[],"cleanup":[]},"publicExplanation":"Draft only"}`}}}})
+	}))
+	defer server.Close()
+	config := boundaryConfig(workspace, server.URL)
+	result, err := g.Generate(context.Background(), workspace, "author", config, &Session{Started: time.Now()}, "PlannedCase", nil, "Inspect supplied state")
+	if err != nil || result["plan"] == nil || result["source"] != nil {
+		t.Fatal("planner did not cross the structured plan boundary", result, err)
+	}
+}

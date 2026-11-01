@@ -23,6 +23,11 @@ type protocolDouble struct {
 	closeErr         error
 }
 
+func (p *protocolDouble) FrameDocument(context.Context, string) (FrameDocument, error) {
+	return FrameDocument{Page: p, ObjectID: "frame-document", FrameID: "frame", ContextID: "context"}, nil
+}
+func (p *protocolDouble) ValidateFrame(context.Context, string, FrameDocument) error { return nil }
+
 func (p *protocolDouble) Call(_ context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
