@@ -1,5 +1,5 @@
 {
-  "planSha256": "fdade32ec230f3f3d6d7c37578b14e25fc1d6bf93ca39df3f70cccf716beaa80",
+  "planSha256": "4686c85ebaef16a1a28cdf8b4f8ca23397aeffb01bec5284645f3a7798cca032",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -1265,16 +1265,16 @@
     "updatedAt": "2026-11-01",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "v2",
-    "head": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+    "head": "dd493aa5e602678a683d29f173e0e71d91bf74fb",
     "main": "d2fcc59dc321cfa74d88cb482e0d021b0edfe225",
-    "mode": "产品定稿与文档清理；执行Goal仍暂停。本轮不改产品实现、不构建、不写/运行单测、不操作设备。",
+    "mode": "本地源码快照已提交，下一轮执行配置已准备；现有 Goal 仍暂停，本轮未启动子线程、不改产品实现、不构建、不写/运行单测、不操作设备。",
     "overall": "尚未完成产品验收。文档已定稿；已有源码继续复用，以下任务卡描述收口工作而非重新开发全部模块。",
     "next": "实施恢复后先完成一条完整真实工作流：现有包接入、Mock、操作、UI/网络断言、失败后继续、报告和保存复跑。先三模拟器，逐端收口。",
     "scope": [
       "当前用户限定设备验收为Android/iOS/Harmony三台模拟器；本轮本身不执行。",
       "真机支持仍属产品目标，后续获得对应证据再宣称；当前不操作用户真机。",
       "不得新增单测或以单测数量推进任务；保留已有检查，不冒充已执行。",
-      "保留现有脏工作区和其他任务成果；新一轮修改前核对实际分支与文件所有权。"
+      "本地基线已提交；新一轮修改前核对实际分支、工作区新增改动与文件所有权，保留其他任务成果。"
     ],
     "historicalMatrix": [
       {
@@ -1309,7 +1309,7 @@
       "以上是最后保留的同候选原35条Lab完整矩阵，95项检查另见原报告；不是当前源码全部结果。",
       "后续e4d34a1a等候选存在定向运行和修复，尚无完整通过证据；本轮没有重新查询在线Runtime。",
       "main旧Demo与Lab不是等价集合；不能用这张表计算v2相对main的速度或正确率。",
-      "当前工作区包含大量未提交修改，任务接手时必须重新核对源码/安装物，不能只读HEAD。",
+      "历史验收之后的源码已纳入 dd493aa5 本地快照；历史包仍不能代表该快照，接手时只做必要的源码与安装物对应核对。",
       "旧验收账本完整保存在research/history/acceptance-ledger-before-consolidation-20261101.json；原收据不改写。"
     ],
     "stages": [
@@ -1341,9 +1341,146 @@
       "遇到错误在拥有该语义的层修复，保留原失败样本；不要用重试、延时、默认值或Lab特例掩盖。",
       "停止点是任务卡的用户可观察结果及约定验收；外部阻塞记录具体事实，其他独立任务继续。",
       "仅更新本清单的机器源requirements.json并生成，不追加新的进度MD或最终方案。",
-      "本轮无提交/推送/发布请求；后续执行授权不能从历史一次提交自动扩大到新操作。"
+      "本轮已获全部待提交内容的本地提交授权，快照位于 v2，未推送或合并。下一轮共享本机换装沿用用户已给授权并统一调度；提交、外部发布和破坏性操作按届时明确授权执行，不反复为每个候选要求换装确认。"
     ],
-    "completeRule": "每项分别记录source、build/package、install、runtime/business四层证据；没有当前实际运行记录就保持待验。任务数不等于工时，不报虚假的整体完成百分比。"
+    "completeRule": "每项分别记录source、build/package、install、runtime/business四层证据；没有当前实际运行记录就保持待验。任务数不等于工时，不报虚假的整体完成百分比。",
+    "snapshotNote": "本地快照已包含此前全部待提交源码与定稿文档，未推送；随后补充本启动说明。快照不是验收通过证明。启动时重新核对分支、状态及新增改动，不重置工作区。",
+    "goalLaunch": {
+      "status": "这是待启动配置，不代表已经创建或恢复 Goal，也没有修改当前主线程模型。现有 Goal 状态为 paused；用户选好主线程模型并要求继续后，沿用它执行以下范围，不另造互相冲突的目标。",
+      "recommendation": "推荐主线程 GPT-6 Astra / xhigh；子线程统一 GPT-6.1 Sol，按负责链路采用 high 或 xhigh，最多八个同时运行。子线程负责分析并写代码，主线程负责跨模块判断、合同整合和最终复核。",
+      "models": [
+        {
+          "role": "主线程",
+          "model": "GPT-6 Astra（gpt-6-astra）",
+          "effort": "xhigh",
+          "purpose": "产品边界、根因判断、公共合同、跨端集成、审查与完成判断"
+        },
+        {
+          "role": "Engine / iOS / Harmony / 网络子线程",
+          "model": "GPT-6.1 Sol（gpt-6.1-sol）",
+          "effort": "xhigh",
+          "purpose": "已有失败证据涉及状态机、异步回执、平台约束及网络生效语义"
+        },
+        {
+          "role": "Android / Worker / Studio与入口 / 业务扩展子线程",
+          "model": "GPT-6.1 Sol（gpt-6.1-sol）",
+          "effort": "high",
+          "purpose": "在明确合同和任务卡下分析、实现、修复并交付可检查结果"
+        }
+      ],
+      "rationale": "这是针对当前任务的配置建议，未做模型速度对照实验，不能保证某个固定倍数的提速。官方把 Astra 用于最难的分析与高要求交付，把 Sol 用于兼顾质量、时间和成本的复杂工程；推理更高通常意味着更多延迟。故不用 Luna，也不把所有工作默认设为 max/ultra。角色分工是建议，启动前以用户最终模型选择为准；执行中不静默换模型。",
+      "references": [
+        {
+          "title": "OpenAI 模型选择指南",
+          "url": "https://developers.openai.com/api/docs/guides/model-selection"
+        },
+        {
+          "title": "GPT-6.1 Sol 模型说明",
+          "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol"
+        },
+        {
+          "title": "推理程度与延迟权衡",
+          "url": "https://developers.openai.com/api/docs/guides/deployment-checklist"
+        }
+      ],
+      "ownershipRule": "下表是写入范围上限，不是整目录重写指令。派单时从任务卡挑出实际文件、生产者/消费者及验收样本。同一文件同时只有一个写入者；所有生成输出均排除在子线程直接编辑范围之外，由主线程运行正式生成器。跨目录改动先交给该目录 owner，空闲后可明确移交，不靠两个线程同时改同一文件。",
+      "mainResponsibilities": [
+        "拥有 PRODUCT-PLAN、requirements.json 及生成的落实清单；维护每卡实际改动、当前证据和剩余项。所有子线程的结论由主线程查 diff、上游输入、下游消费及实际结果后确认。",
+        "拥有 contracts/**、公共错误/选择器/平台合同、生成器及输出、lab/spec.yaml、lab/bench/**、scripts/** 和 packaging/**；先复用当前合同。只在具体失败或需求证明不合理时调整，给各端同步明确的新字段与语义，不添加兼容分支。",
+        "未分配的共享路径由主线程负责或显式转交，包括公共 provider、runtimecontrol/localipc、依赖清单与锁文件。主线程安排公共合同和实现一起交付，避免等所有模块重构完才开始调用。",
+        "共享 Engine、CLI 插件、Studio 的打包换装只有一个调度者。主线程可以指定一名执行者操作三台模拟器，主线程继续复核；指定期间不得从另一个线程并行换包或操作同一设备。"
+      ],
+      "workers": [
+        {
+          "slot": 1,
+          "role": "Engine与执行调度",
+          "effort": "xhigh",
+          "tasks": "M0、M1恢复、M2调度/报告；与席位5协作M5目标执行",
+          "files": "engine/internal/{authority,orchestrator,store,lifecycle,api,appsource,events,evidence,executiontrace,diagnostics}/**；engine/cmd/vilox-engine/**",
+          "deliverable": "沿实际请求串起调度→输入→回执→报告；普通失败后继续、设备隔离、未知历史与后续新操作分开。保留原失败样本；API适配也由本席位写。"
+        },
+        {
+          "slot": 2,
+          "role": "Android",
+          "effort": "high",
+          "tasks": "M1三端共同行为、M8 Lab与性能",
+          "files": "device/android/**；engine/internal/providers/android/**；lab/app/android/**",
+          "deliverable": "先解决原失败/无法判定项；交付真实定位、完整文本、滚动/坐标、动作结果与当前Lab场景。Android VPN/JNI桥由本席位按网络owner合同实现。"
+        },
+        {
+          "slot": 3,
+          "role": "iOS",
+          "effort": "xhigh",
+          "tasks": "M1三端共同行为、M8 Lab与性能",
+          "files": "device/ios/**；engine/internal/providers/ios/**；lab/app/ios/**",
+          "deliverable": "以原失败步骤验证XCTest与WebView调用、文本追加和长值、动作回执及会话恢复。模拟器验收不冒充真机；复用设备适配层。"
+        },
+        {
+          "slot": 4,
+          "role": "Harmony",
+          "effort": "xhigh",
+          "tasks": "M1三端共同行为、M8 Lab与性能",
+          "files": "device/harmony/**；engine/internal/providers/harmony/**；lab/app/harmony/**",
+          "deliverable": "查UiTest真实读写与控件身份、文本和滚动行为，完成对应Lab场景；以当前鸿蒙调用证据修复，避免移植其他端假设。"
+        },
+        {
+          "slot": 5,
+          "role": "Worker与智能产物",
+          "effort": "high",
+          "tasks": "M2运行/资产、M5模型/复用/SDK；M4录制",
+          "files": "worker/**；engine/internal/{workersup,model,recording,appsdk,webview}/**；lab/tests/**；lab/app/web/**",
+          "deliverable": "把自然语言/录制/Dev交接落实为同一可编辑用例资产，模型退出后能复跑；修实际Worker/SDK链路。orchestrator/API改动交席位1，不新增单测。"
+        },
+        {
+          "slot": 6,
+          "role": "网络与Mock",
+          "effort": "xhigh",
+          "tasks": "M3全链路、M8业务后端",
+          "files": "engine/internal/netplane/**（排除bilibili/**）；engine/internal/{proxyroute,devicehostroute,vpntunnel,flowdecode}/**；lab/server/**",
+          "deliverable": "按当前环境建立路由，验证Mock生效屏障、设备隔离、原始/生效报文及UI/网络断言。宿主共享vpntunnel归本席位，Android原生桥归席位2。"
+        },
+        {
+          "slot": 7,
+          "role": "Studio与统一入口",
+          "effort": "high",
+          "tasks": "M4全部、M2报告界面、M3调试界面、M5配置界面",
+          "files": "desktop/**；engine/cmd/{vilox,vilox-ui-bridge}/**；engine/internal/{cli,mcpserver,client,webui}/**（cli排除gradationair/**）；skills/**",
+          "deliverable": "任务工作台能真实发起、观察、继续和复跑；CLI/MCP消费相同事实。修界面及入口的实际断链，不在UI另写状态机；更新测试使用说明。"
+        },
+        {
+          "slot": 8,
+          "role": "业务扩展与迁移",
+          "effort": "high",
+          "tasks": "M6全部，与席位5/7协作M5交接/SDK",
+          "files": "extensions/**；engine/internal/extensions/**；engine/internal/netplane/bilibili/**；engine/internal/cli/gradationair/**",
+          "deliverable": "平台CLI、业务资产、协议解码和旧样本转换留在正确扩展边界；用真实样本核对搜索及另一日常场景。通用Test不引入KNTR源码知识；不以Lab替代内部链路证明。"
+        }
+      ],
+      "laterAssignments": [
+        "M7 Hub团队能力没有删除。席位1完成首轮执行链收口后，主线程复用该席位处理 engine/internal/hub/** 和 engine/cmd/vilox-hub/**；主线程与席位7接入证据共享、Studio入口及发布材料。不为Hub增加第九个活跃子线程，也不让其他七席全部等待Hub。",
+        "Lab不单开第九席：三端靶场分属席位2/3/4，共用Web/现有业务用例属席位5，后端属席位6，场景定义和性能对照由主线程整合。",
+        "对其他仓库的Vilox Dev改动，先定位已有独立会话/分支和授权，由主线程确认文件所有权后派单。当前仓库的交接合同可以先完成，不能直接覆盖其他会话的Dev成果。",
+        "每次派单包含目标/不在范围、精确写入文件、现有合同、先修样本、验收出口。子线程完成后报告实际修改、调用结果、失败和未验项；不能只交一份评估，也不能自行宣布整张跨模块任务卡已完成。"
+      ],
+      "schedule": [
+        "核对当前v2和本地快照后的差异，阅读产品方案、本清单及历史失败原件。确认旧子线程是否仍写文件，先分配所有权；不从头再做一轮全产品方案，也不重新证明已明确的历史事实。",
+        "主线程先定本批可复用接口和原失败样本，将有清楚输入/输出的任务立即并行派给最多八席。依赖不清的席位先做本范围内独立实现，禁止虚构公共接口或为凑八个而并发改同一链路。",
+        "首批目标是一条实际工作流：选择现有App→当前环境网络接入/Mock→真实操作→UI与网络断言→一次失败后继续独立用例→查看报告→保存复跑。当前已有代码能用就直接跑，边调用边定位归属。",
+        "子线程做必要的受影响检查；主线程按可运行功能批次合并审查、生成合同、构建一次并统一换装。沿用已给的本机换装授权，候选来源记录一次即可；发现新差异才重新核对。不并发跑八套全仓构建。",
+        "指定唯一设备操作owner，在一条协调执行链中并发跑Android、iOS、Harmony三个模拟器。各端普通用例失败继续后续独立项；一端环境阻塞不拖住另两端。其他线程继续静态分析和代码修复，不抢设备或切换共享Runtime。",
+        "原失败场景先复验，再跑同一固定完整集合；按端记录结果和找控件/读取/输入/等待/断言各阶段时间，比较相同样本与相同设备。可靠性未证明前不以耗时下降宣称优化。",
+        "工作流A跑通后继续B/C/D，不把一次Lab全绿当结束；复用空闲席位补Hub、业务迁移与交付。主线程持续更新这份落实清单，处理自身审查发现后再验受影响路径，避免只有子线程自证。"
+      ],
+      "acceptanceRules": [
+        "37张任务卡全部有当前源码改动/已满足项、必须的实际证据和剩余结论。已有实现经过核对即可计入，不要求为每卡重写；有必需未验或外部阻塞时，整体仍未完成。",
+        "当前授权设备范围是三台模拟器。真机支持的产品目标保留，真机实测在本轮范围外，不为等待真机占住本Goal；交付报告明确只对已验范围下结论。",
+        "完整工作流、独立业务扩展、团队交付各自按任务卡验收。B站或Dev缺真实输入/环境时明确记录缺哪项并继续其他任务；不能拿伪造业务数据或Lab通过替代其必需证明。",
+        "不新增单测；实际调用与固定完整场景是本轮证据重点，保留必要的编译、类型/契约和diff检查。source、build/package、install、runtime/business四层分开，禁止旧包/旧结果冒充当前通过。",
+        "不添加兼容逻辑、Demo/包名特例或未经证明的兜底；不弱化断言、不靠无依据的延时/重试跑绿，不重放可能已发生的输入。性能、准确性与稳定性一并观察。",
+        "主线程最终检查所有跨层差异和实际交付物，关闭本轮自己的资源并给出可复跑入口、按端结果、遗留范围。Goal完成不是“代码已写”或“文档已定稿”；未经授权不推送、发布或合入main。"
+      ],
+      "goalPrompt": "继续现有 Vilox Goal，在当前 v2 上完整落实 docs/PRODUCT-PLAN.md 与 docs/IMPLEMENTATION-MATRIX.md 的37张任务卡及最新用户修正。已有 v2 实现先核对复用，不另建 v3 引擎，不追加另一份产品方案或进度文档。\n\n主线程使用 GPT-6 Astra / xhigh。最多同时运行8个 GPT-6.1 Sol 子线程；Engine、iOS、Harmony、网络用xhigh，Android、Worker、Studio/CLI/MCP、业务扩展用high。按落实清单的写入边界派单，子线程自己分析并写代码，主线程独立复核合同、上下游、最终diff和证据。Hub与后续任务复用空闲席位。\n\n先用当前实现串通完整工作流并修复原失败样本，不等待所有模块重写。共享合同/生成器/打包由主线程整合；本机共享换装沿用我已给的授权，一批可运行变更统一换装，不为每个候选反复问我。模拟器操作只交一个owner调度，三个平台并发；其他子线程不得抢设备或更换共享Runtime。\n\n当前只验证Android、iOS、Harmony三台模拟器，不使用真机，不新增单测。实际调用优先，失败继续后续独立用例，一端受阻继续其他端。记录分端正确性、稳定性和各阶段耗时；原失败修复后完成同一固定完整集合，再完成独立业务扩展、AI资产复跑、团队与交付任务。用当前证据区分源码、构建、安装和实际业务运行，不用旧包、Lab结果或静态检查代替未执行的验收。\n\n不得新增兼容逻辑或业务特例，不为跑绿弱化断言、盲目重试或重放未知输入。保留其他任务修改及资源所有权。遇到不合理设计在所属层整体修正；遇到外部阻塞写清缺项并继续独立工作，不虚报完成。持续更新唯一落实清单，直至本轮约定范围和必需验收闭合。不得自动推送、发布或合入main。"
+    }
   },
   "currentAcceptance": {
     "state": "design_consolidated_execution_paused",
