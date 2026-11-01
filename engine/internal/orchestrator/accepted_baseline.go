@@ -16,14 +16,14 @@ type acceptedCaseBaseline struct {
 }
 
 // Only the Freeze owner creates this author snapshot. In particular, the
-// Definition's merged config cannot reconstruct the draft's exact inputs or
+// Definition's merged config cannot reconstruct the draft's exact source or
 // Mock scope declarations.
 func sourceDraftBaseline(draft map[string]any) (map[string]any, error) {
 	baseline, err := iterationObject(map[string]any{
 		"caseId": draft["caseId"], "revision": draft["revision"], "source": draft["source"],
-		"inputs": draft["inputs"], "mockScopes": draft["mockScopes"],
+		"mockScopes": draft["mockScopes"],
 	})
-	if err != nil || draft["sourceKind"] != "flow" || contracts.Validate("CaseIterationBaseline", baseline) != nil {
+	if err != nil || draft["sourceKind"] != "typescript" || contracts.Validate("CaseIterationBaseline", baseline) != nil {
 		return nil, errAcceptedBaseline
 	}
 	return baseline, nil
@@ -46,7 +46,7 @@ func (o *Orchestrator) readCaseVersionSnapshot(ctx context.Context, workspace, c
 	}
 	if value, present := snapshot["sourceDraft"]; present {
 		baseline, err := iterationObject(value)
-		if err != nil || snapshot["sourceKind"] != "flow" || baseline["caseId"] != caseID {
+		if err != nil || snapshot["sourceKind"] != "typescript" || baseline["caseId"] != caseID {
 			return nil, errAcceptedBaseline
 		}
 	}

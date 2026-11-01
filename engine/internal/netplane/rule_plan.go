@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"sync"
 
 	"dev.vilox/engine/internal/contracts"
@@ -35,11 +36,12 @@ type rulePlan struct {
 	releases     []func()
 	once         sync.Once
 	requestBody  bool
+	patterns     map[string]*regexp.Regexp
 }
 
 func (p *rulePlan) close() {
 	p.once.Do(func() {
-		p.rules, p.compiled = nil, nil
+		p.rules, p.compiled, p.patterns = nil, nil, nil
 		for _, release := range p.releases {
 			release()
 		}
@@ -104,7 +106,7 @@ func ruleGraphCharge(value reflect.Value, remaining int) (int, error) {
 }
 
 func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string, rules []Rule) (_ *rulePlan, err error) {
-	p := &rulePlan{compiled: map[string]*compiledRule{}}
+	p := &rulePlan{compiled: map[string]*compiledRule{}, patterns: map[string]*regexp.Regexp{}}
 	defer func() {
 		if err != nil {
 			p.close()
@@ -159,6 +161,16 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 	states := map[string]string{}
 	statePrograms := map[string]*compiledState{}
 	for _, rule := range p.rules {
+		if rule.PathRegex != "" {
+			if rule.Path != "" {
+				return nil, errors.New("NETWORK_PATH_MATCH_EXCLUSIVE")
+			}
+			pattern, e := regexp.Compile(rule.PathRegex)
+			if e != nil {
+				return nil, e
+			}
+			p.patterns[rule.PathRegex] = pattern
+		}
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}

@@ -5,6 +5,7 @@ package proxyroute
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/devicehostroute"
 )
 
 type Route = contracts.ProxyRoute
@@ -34,15 +35,9 @@ type ReverseAdapter interface {
 type Claim func(context.Context, contracts.NetworkSession, Route, contracts.ResourceClosure) error
 type VerifyListener func(context.Context, string, string, string, string) error
 
-type Error struct {
-	Code         string
-	BeforeEffect bool
-	Cause        error
-}
+type Error = devicehostroute.Error
 
-func (e *Error) Error() string { return e.Code }
-func (e *Error) Unwrap() error { return e.Cause }
-func Reject(code string) error { return &Error{Code: code, BeforeEffect: true} }
+func Reject(code string) error { return devicehostroute.Reject(code) }
 
 func Device(route Route) contracts.Device {
 	return contracts.Device{DeviceID: route.DeviceID, Platform: route.Platform, Kind: route.RuntimeKind, PlatformIdentityRef: route.PlatformIdentityRef,

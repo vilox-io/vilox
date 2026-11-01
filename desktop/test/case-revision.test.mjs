@@ -27,7 +27,7 @@ function elements(element,type){if(!element||typeof element!=="object")return[];
 function harness(dispatch,draftOverrides={}){
  const slots=[],effects=[],requests=[],errors=[],pending=[];let cursor=0,dirty=false,tree;
  const hooks={state(initial){const index=cursor++;slots[index]??={value:typeof initial==="function"?initial():initial};return[slots[index].value,next=>{const value=typeof next==="function"?next(slots[index].value):next;if(!Object.is(value,slots[index].value)){slots[index].value=value;dirty=true;}}];},ref(initial){const index=cursor++;slots[index]??={value:{current:initial}};return slots[index].value;},effect(effect,deps){const index=cursor++,prior=slots[index];if(!prior||deps.some((value,at)=>!Object.is(value,prior.deps[at])))effects.push(()=>{prior?.cleanup?.();slots[index]={deps,cleanup:effect()};});}};
- const draft={caseId:"search",workspaceId:"w",revision:4,title:"Search",source:"case: Search\nrequires: {}\nsteps: [launch]\n",sourceKind:"flow",draft:true,updatedAt:"now",inputs:{query:""},mockScopes:{},documentRefs:[],...draftOverrides};
+ const draft={caseId:"search",workspaceId:"w",revision:4,title:"Search",source:"import {test} from '@vilox/test';test(\"Search\",{requires:{}},async()=>{});",sourceKind:"typescript",draft:true,updatedAt:"now",inputs:{query:""},mockScopes:{},documentRefs:[],...draftOverrides};
  const props={workspace:"w",devices:[],drafts:[draft],versions:[],online:true,asOf:"0",openRun(){},openReport(){},perform(fn){const promise=Promise.resolve().then(fn).catch(error=>errors.push(error));pending.push(promise);return promise;}};
  globalThis.__caseRevisionBridge=async(...args)=>{requests.push(args);return dispatch(...args);};
  function render(){globalThis.__caseRevisionHooks=hooks;cursor=0;dirty=false;tree=CaseEditor(props);for(const effect of effects.splice(0))effect();}
@@ -37,9 +37,9 @@ function harness(dispatch,draftOverrides={}){
  render();return {draft,props,requests,errors,render,settle,button,tree:()=>tree,verification:()=>elements(tree,Verification)[0],close(){for(const slot of slots)slot?.cleanup?.();delete globalThis.__caseRevisionHooks;delete globalThis.__caseRevisionBridge;}};
 }
 test("manual create omits identity while editing requires the exact current revision",()=>{
- assert.deepEqual(caseSaveParams({caseId:"",title:"New",source:"Flow",sourceKind:"flow"}),{title:"New",source:"Flow",sourceKind:"flow"});
- assert.equal(caseSaveParams({caseId:"search",revision:4,title:"Edit",source:"Flow",sourceKind:"flow"}).expectedRevision,4);
- for(const revision of [undefined,0,1.5,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>caseSaveParams({caseId:"search",revision,title:"Edit",source:"Flow",sourceKind:"flow"}),/当前草稿版本/);
+ assert.deepEqual(caseSaveParams({caseId:"",title:"New",source:"Flow",sourceKind:"typescript"}),{title:"New",source:"Flow",sourceKind:"typescript"});
+ assert.equal(caseSaveParams({caseId:"search",revision:4,title:"Edit",source:"Flow",sourceKind:"typescript"}).expectedRevision,4);
+ for(const revision of [undefined,0,1.5,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>caseSaveParams({caseId:"search",revision,title:"Edit",source:"Flow",sourceKind:"typescript"}),/当前草稿版本/);
 });
 for(const value of ["9007199254740993","-9007199254740993","1e309","-1e309"]){
  test(`an unrepresentable Mock value ${value} cannot save, freeze, export or become a planning base`,async()=>{
@@ -115,93 +115,34 @@ test("a late save from a previous editor visit cannot select a base in a new wor
 function entriesInput(ui){return elements(ui.tree(),"textarea").find(item=>item.props.name==="entries");}
 function collect(ui){elements(ui.tree(),"form").find(form=>elements(form,"textarea").some(item=>item.props.name==="entries")).props.onSubmit({preventDefault(){}});}
 const collection={definitionHash:"collected-current",manifest:[{testId:"screen",title:"Collected screen"}]};
-test("an existing Flow draft on the code tab cannot freeze or operate on its hidden Flow source before collection",async()=>{
- const ui=harness(async()=>{throw new Error("unexpected dispatch");});
- try{
-  await ui.settle();ui.button("Search").props.onClick();await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
-  ui.button("代码").props.onClick();await ui.settle();
-  entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();
-  for(const label of ["冻结为新版本","在设备上试跑草稿","保存草稿","导出 TypeScript 与 Mock","基于此用例"])
-   assert.equal(ui.button(label).props.disabled,true,label);
-  assert.equal(ui.requests.length,0);
-  ui.button("Flow").props.onClick();await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
-  assert.equal(elements(ui.tree(),"textarea").find(item=>item.props["aria-label"]==="Flow 源码").props.value,ui.draft.source);
-  assert.equal(ui.requests.length,0);
- }finally{ui.close();}
-});
-test("a collected TypeScript draft on the Flow tab cannot freeze or silently become Flow",async()=>{
- const ui=harness(async()=>collection,{sourceKind:"typescript",source:"screen.vilox.ts"});
- try{
-  await ui.settle();ui.button("Search").props.onClick();await ui.settle();
-  collect(ui);await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
-  ui.button("Flow").props.onClick();await ui.settle();
-  for(const label of ["冻结为新版本","在设备上试跑草稿","保存草稿","基于此用例"])
-   assert.equal(ui.button(label).props.disabled,true,label);
-  assert.equal(ui.button("导出 TypeScript 与 Mock"),undefined);
-  ui.button("代码").props.onClick();await ui.settle();
-  assert.equal(entriesInput(ui).props.value,"screen.vilox.ts");
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
+test("project files collect independently without replacing a saved TypeScript draft source",async()=>{
+ const ui=harness(async()=>collection);
+ try{await ui.settle();ui.button("Search").props.onClick();await ui.settle();const original=ui.draft.source;
+  ui.button("项目文件").props.onClick();await ui.settle();entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();
+  for(const label of ["冻结为新版本","在设备上试跑草稿","保存草稿","基于此用例"])assert.equal(ui.button(label).props.disabled,true,label);
+  collect(ui);await ui.settle();assert.deepEqual(ui.requests,[["case.collect","w",{entryPoints:["screen.vilox.ts"],config:{}}]]);
+  assert.equal(ui.button("冻结此项目收集").props.disabled,false);
+  ui.button("TypeScript 草稿").props.onClick();await ui.settle();assert.equal(elements(ui.tree(),"textarea").find(item=>item.props["aria-label"]==="TypeScript 源码").props.value,original);
   assert.equal(ui.requests.length,1);
  }finally{ui.close();}
 });
-test("an existing TypeScript draft requires a current completed collection before freeze",async()=>{
- let release;const waiting=new Promise(done=>release=done);
- const ui=harness(async()=>waiting,{sourceKind:"typescript",source:"screen.vilox.ts"});
- try{
-  await ui.settle();ui.button("Search").props.onClick();await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,true);
-  collect(ui);ui.render();await new Promise(done=>setImmediate(done));
-  assert.equal(ui.button("冻结为新版本").props.disabled,true);
-  assert.equal(ui.button("TypeScript 用例").props.disabled,true);
-  assert.deepEqual(ui.requests,[["case.collect","w",{entryPoints:["screen.vilox.ts"],config:{}}]]);
-  release(collection);await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
-  entriesInput(ui).props.onChange({target:{value:" screen.vilox.ts\n"}});await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,true);
-  assert.equal(elements(ui.tree(),"code").some(item=>item.props.children===collection.definitionHash),false);
-  assert.equal(ui.requests.length,1);
- }finally{ui.close();}
+test("a project collection freezes its exact identity without saving entry paths as draft source",async()=>{
+ const ui=harness(async method=>method==="case.collect"?collection:{});
+ try{await ui.settle();ui.button("项目文件").props.onClick();await ui.settle();entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();collect(ui);await ui.settle();ui.button("冻结此项目收集").props.onClick();await ui.settle();assert.deepEqual(ui.requests.map(x=>x[0]),["case.collect","case.freeze"]);assert.deepEqual(ui.requests[1],["case.freeze","w",{collectionId:collection.definitionHash}]);}finally{ui.close();}
 });
-for(const change of ["entries","workspace","draft","flow"]){
- test(`a late TypeScript collection cannot replace the current editor after ${change} changes`,async()=>{
-  let release;const waiting=new Promise(done=>release=done);
-  const ui=harness(async()=>waiting,{sourceKind:"typescript",source:"screen.vilox.ts"});
-  try{
-   await ui.settle();ui.button("Search").props.onClick();await ui.settle();
-   collect(ui);ui.render();await new Promise(done=>setImmediate(done));
+for(const change of ["entries","workspace","draft","source"]){
+ test(`a late project collection cannot replace the current editor after ${change} changes`,async()=>{
+  let release;const waiting=new Promise(done=>release=done);const ui=harness(async()=>waiting);
+  try{await ui.settle();ui.button("Search").props.onClick();await ui.settle();ui.button("项目文件").props.onClick();await ui.settle();entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();collect(ui);ui.render();await new Promise(done=>setImmediate(done));
    if(change==="entries")entriesInput(ui).props.onChange({target:{value:"next.vilox.ts"}});
    if(change==="workspace"){ui.props.workspace="other";ui.props.drafts=[];}
    if(change==="draft")ui.button("Search").props.onClick();
-   if(change==="flow"){
-    ui.button("Flow").props.onClick();ui.render();
-    elements(ui.tree(),"textarea").find(item=>item.props["aria-label"]==="Flow 源码").props.onChange({target:{value:"case: Local\nsteps: []\n"}});
-   }
-   ui.render();release(collection);await ui.settle();
-   assert.equal(elements(ui.tree(),"code").some(item=>item.props.children===collection.definitionHash),false);
-   assert.equal(elements(ui.tree(),"div").some(item=>item.props.className==="matrix-preview"),false);
-   if(change==="entries")assert.equal(entriesInput(ui).props.value,"next.vilox.ts");
-   if(change==="flow")assert.equal(ui.button("保存草稿").props.disabled,false);
-   if(change==="entries"||change==="draft")assert.equal(ui.button("冻结为新版本").props.disabled,true);
-   assert.equal(ui.errors.length,0);
+   if(change==="source"){ui.button("TypeScript 草稿").props.onClick();ui.render();elements(ui.tree(),"textarea").find(item=>item.props["aria-label"]==="TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test('Local',{requires:{}},async()=>{});"}});}
+   ui.render();release(collection);await ui.settle();assert.equal(elements(ui.tree(),"code").some(item=>item.props.children===collection.definitionHash),false);assert.equal(elements(ui.tree(),"div").some(item=>item.props.className==="matrix-preview"),false);if(change==="entries")assert.equal(entriesInput(ui).props.value,"next.vilox.ts");assert.equal(ui.errors.length,0);
   }finally{ui.close();}
  });
 }
 test("an invalidated collection finishing cannot clear a newer request's pending guard",async()=>{
- const releases=[];const ui=harness(async()=>new Promise(done=>releases.push(done)),{sourceKind:"typescript",source:"screen.vilox.ts"});
- try{
-  await ui.settle();ui.button("Search").props.onClick();await ui.settle();
-  collect(ui);ui.render();await new Promise(done=>setImmediate(done));
-  entriesInput(ui).props.onChange({target:{value:"next.vilox.ts"}});ui.render();
-  collect(ui);ui.render();await new Promise(done=>setImmediate(done));
-  releases[0](collection);await new Promise(done=>setImmediate(done));ui.render();
-  assert.equal(ui.button("TypeScript 用例").props.disabled,true);
-  assert.equal(ui.button("冻结为新版本").props.disabled,true);
-  releases[1]({...collection,definitionHash:"next-collection"});await ui.settle();
-  assert.equal(ui.button("冻结为新版本").props.disabled,false);
-  assert.equal(elements(ui.tree(),"code").some(item=>item.props.children==="next-collection"),true);
-  assert.equal(elements(ui.tree(),"code").some(item=>item.props.children===collection.definitionHash),false);
- }finally{ui.close();}
+ const releases=[];const ui=harness(async()=>new Promise(done=>releases.push(done)));
+ try{await ui.settle();ui.button("项目文件").props.onClick();await ui.settle();entriesInput(ui).props.onChange({target:{value:"screen.vilox.ts"}});await ui.settle();collect(ui);ui.render();await new Promise(done=>setImmediate(done));entriesInput(ui).props.onChange({target:{value:"next.vilox.ts"}});ui.render();collect(ui);ui.render();await new Promise(done=>setImmediate(done));releases[0](collection);await new Promise(done=>setImmediate(done));ui.render();assert.equal(ui.button("TypeScript 用例").props.disabled,true);releases[1]({...collection,definitionHash:"next-collection"});await ui.settle();assert.equal(ui.button("冻结此项目收集").props.disabled,false);assert.equal(elements(ui.tree(),"code").some(item=>item.props.children==="next-collection"),true);assert.equal(elements(ui.tree(),"code").some(item=>item.props.children===collection.definitionHash),false);}finally{ui.close();}
 });

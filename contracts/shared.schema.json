@@ -38,6 +38,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "actSupport": {
+          "$ref": "#/$defs/NativeActSupport",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -535,6 +539,95 @@
         "index"
       ],
       "additionalProperties": false
+    },
+    "NativeActSupport": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "selectorFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "selectorOperators": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "textMatches": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "regexFlags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "typeModes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "verifyKinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "captureKinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "regexDialect": {
+          "type": "string",
+          "enum": [
+            "none",
+            "re2-linear"
+          ]
+        }
+      },
+      "required": [
+        "actions",
+        "selectorFields",
+        "selectorOperators",
+        "textMatches",
+        "regexFlags",
+        "typeModes",
+        "keys",
+        "verifyKinds",
+        "captureKinds",
+        "regexDialect"
+      ],
+      "additionalProperties": false,
+      "description": "Native session-declared Act subset. Host validates author intent before durable input admission; declaration never substitutes unavailable per-node facts."
     }
   }
 }

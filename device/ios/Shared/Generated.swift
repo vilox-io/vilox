@@ -9,6 +9,7 @@ struct Capability: Codable {
   var `protocolVersion`: String?
   var `certaintyMode`: String
   var `supportedKeys`: [String]?
+  var `actSupport`: NativeActSupport?
 }
 struct NativeActAction: Codable {
   var `kind`: String
@@ -20,10 +21,15 @@ struct NativeActAction: Codable {
   var `until`: Selector?
   var `durationMs`: Int64?
   var `maxSwipes`: Int64?
+  var `scale`: Double?
+  var `checked`: Bool?
 }
 struct NativeActAfter: Codable {
   var `screenshot`: String?
   var `treeDiff`: [NativeActDiffEntry]?
+  var `captureSeq`: String?
+  var `appContext`: String?
+  var `treeDiffTruncated`: Bool?
 }
 struct NativeActCandidate: Codable {
   var `bounds`: [Int64]
@@ -73,6 +79,18 @@ struct NativeActResult: Codable {
   var `candidates`: [NativeActCandidate]?
   var `timing`: NativeActTiming
   var `after`: NativeActAfter?
+}
+struct NativeActSupport: Codable {
+  var `actions`: [String]
+  var `selectorFields`: [String]
+  var `selectorOperators`: [String]
+  var `textMatches`: [String]
+  var `regexFlags`: [String]
+  var `typeModes`: [String]
+  var `keys`: [String]
+  var `verifyKinds`: [String]
+  var `captureKinds`: [String]
+  var `regexDialect`: String
 }
 struct NativeActTarget: Codable {
   var `selector`: Selector?
@@ -144,6 +162,7 @@ struct NativeExecutionReply: Codable {
   var `status`: String
   var `code`: String?
   var `partial`: Bool?
+  var `act`: NativeActResult?
 }
 struct NativeExecutionStatus: Codable {
   var `sessionId`: String

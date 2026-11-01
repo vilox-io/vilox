@@ -159,11 +159,36 @@ static NSError *ViloxEventError(NSString *reason) {
 }
 @end
 
+// Only the AX transport and node serialization are controlled here. The
+// production target-state method and scalar getter plan execute unchanged.
+static SnapshotFixture *targetVisibleSnapshot;
+static NSUInteger targetDepth;
+static id ViloxSnapshotAttributeDataSource(id query, id root, NSError **error) {
+    (void)error;
+    NSCAssert(query && root, @"target read must retain its native query and root");
+    return query;
+}
+static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
+    (void)error; return @{@"key": @42};
+}
+static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id root, NSDictionary *attributes, id source, id app, NSUInteger depth, NSError **error) {
+    (void)error;
+    NSCAssert(root && attributes && source && app, @"target snapshot must keep its owning AX source");
+    targetDepth = depth;
+    return targetVisibleSnapshot;
+}
+static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *children, NSString *text) {
+    (void)text;
+    NSCAssert(children.count == 0, @"single-target preflight cannot serialize descendants");
+    return facts;
+}
+
 @interface NativeWireEvents : NSObject
 @end
 @implementation NativeWireEvents
 #include "NativeWireGeometry.inc"
 #include "NativeWireTextState.inc"
+#include "NativeWireTargetState.inc"
 @end
 
 static NSUInteger checks;
@@ -205,6 +230,35 @@ static void requireReads(XCUIElement *element, NSUInteger standard, NSUInteger c
 }
 
 static void checkTextState(XCUIApplication *app) {
+    SnapshotFixture *idOnly = textSnapshot(@"unrequested editor content", YES, YES);
+    idOnly.forbidValue = YES; idOnly.hideFocus = YES;
+    idOnly.additionalAttributes = @{@42: @YES};
+    idOnly.hit = [HitFixture new]; idOnly.hit.hittable = YES; idOnly.hit.hitPoint = CGPointMake(20, 25);
+    targetVisibleSnapshot = idOnly; targetDepth = NSNotFound;
+    XCUIElement *idElement = textElement(idOnly, idOnly, nil);
+    NSError *targetError = nil;
+    NSDictionary *idState = [NativeWireEvents targetStateForElement:idElement application:app
+        fields:[NSSet setWithArray:@[@"id", @"enabled", @"visible", @"clickable"]] error:&targetError];
+    require(idState != nil && targetError == nil && idOnly.valueReads == 0 && idElement.query.reads == 0,
+            @"ID-only target preflight never requests or completes unrelated editable content");
+    require(targetDepth == 0 && idOnly.hitPointReads == 1 && [idState[@"hitPoint"] isEqual:@[@20, @25]],
+            @"single-target scalar reads keep maxDepth zero and the actual native hit point");
+    require(idState[@"node"][@"focused"] == nil && idState[@"node"][@"selected"] == nil,
+            @"ID-only input guards do not consume unrelated focus or selection");
+    idOnly.hideFocus = NO;
+    idElement = textElement(idOnly, idOnly, nil); targetError = nil;
+    require([NativeWireEvents targetStateForElement:idElement application:app
+        fields:[NSSet setWithObject:@"text"] error:&targetError] == nil && targetError != nil,
+            @"requested text still rejects its failing native value getter");
+    idOnly.forbidValue = NO;
+    SnapshotFixture *replacementTarget = textSnapshot(@"different", NO, YES);
+    replacementTarget.accessibilityElement.elementID = 100;
+    replacementTarget.additionalAttributes = @{@42: @YES}; replacementTarget.hit = idOnly.hit;
+    targetVisibleSnapshot = replacementTarget;
+    idElement = textElement(idOnly, idOnly, nil); targetError = nil;
+    require([NativeWireEvents targetStateForElement:idElement application:app
+        fields:[NSSet setWithObject:@"id"] error:&targetError] == nil && targetError != nil,
+            @"reducing scalar reads cannot authorize a replaced native AX target");
     for (NSNumber *focused in @[@NO, @YES]) {
         SnapshotFixture *snapshot = textSnapshot(@"unrequested", YES, focused.boolValue);
         XCUIElement *element = textElement(snapshot, snapshot, nil);

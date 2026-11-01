@@ -142,7 +142,7 @@ func TestEngineConnectionPreservesServerAdmissionOnRealUDS(t *testing.T) {
 			}
 			connectionPhase(t, s, phase)
 			for _, start := range []bool{false, true} {
-				c, err := connectEngineLaunch(ctx, l, start)
+				c, err := runtimecontrol.Connect(ctx, l, start)
 				if err != nil {
 					t.Fatalf("connect start=%v: %v", start, err)
 				}
@@ -190,7 +190,7 @@ func TestEngineConnectionRejectsPayloadConflictWhileClosing(t *testing.T) {
 			l, s, _ := connectionRuntime(t)
 			connectionPayload(t, l, "different-payload")
 			connectionPhase(t, s, phase)
-			if c, err := connectEngineLaunch(context.Background(), l, true); c != nil || err == nil || err.Error() != "RUNTIME_PAYLOAD_CONFLICT" {
+			if c, err := runtimecontrol.Connect(context.Background(), l, true); c != nil || err == nil || err.Error() != "RUNTIME_PAYLOAD_CONFLICT" {
 				t.Fatal("active payload conflict was ignored", c, err)
 			}
 		})
@@ -234,7 +234,7 @@ func TestEngineConnectionRejectsConflictingLiveIdentity(t *testing.T) {
 			if err := l.Paths.Write("instance", record); err != nil {
 				t.Fatal(err)
 			}
-			if c, err := connectEngineLaunch(context.Background(), l, true); c != nil || err == nil || err.Error() != want {
+			if c, err := runtimecontrol.Connect(context.Background(), l, true); c != nil || err == nil || err.Error() != want {
 				t.Fatal("conflicting instance was connected", conflict, c, err)
 			}
 		})
@@ -259,7 +259,7 @@ func TestEngineConnectionDoesNotRecoverUnknownOrStoppedInstances(t *testing.T) {
 				t.Fatal("old runtime did not retire")
 			}
 		}
-		if c, err := connectEngineLaunch(ctx, l, true); c != nil || err == nil || err.Error() != "RUNTIME_STATE_UNCONFIRMED" {
+		if c, err := runtimecontrol.Connect(ctx, l, true); c != nil || err == nil || err.Error() != "RUNTIME_STATE_UNCONFIRMED" {
 			t.Fatal("unknown runtime was implicitly replaced", c, err)
 		}
 		after, err := os.ReadFile(filepath.Join(l.Paths.Root, "instance.json"))
@@ -279,7 +279,7 @@ func TestEngineConnectionDoesNotRecoverUnknownOrStoppedInstances(t *testing.T) {
 			if err := s.Runtime.Stopped(result); err != nil {
 				t.Fatal(err)
 			}
-			if c, err := connectEngineLaunch(context.Background(), l, false); c != nil || err == nil || err.Error() != want {
+			if c, err := runtimecontrol.Connect(context.Background(), l, false); c != nil || err == nil || err.Error() != want {
 				t.Fatal("read-only connection recovered an unavailable instance", phase, c, err)
 			}
 			if phase == "stopped" {
@@ -287,7 +287,7 @@ func TestEngineConnectionDoesNotRecoverUnknownOrStoppedInstances(t *testing.T) {
 				// fabricate a replacement or turn a stopped receipt into a live one.
 				want = "RUNTIME_NOT_INSTALLED"
 			}
-			if c, err := connectEngineLaunch(context.Background(), l, true); c != nil || err == nil || err.Error() != want {
+			if c, err := runtimecontrol.Connect(context.Background(), l, true); c != nil || err == nil || err.Error() != want {
 				t.Fatal("unavailable instance was implicitly recovered", phase, c, err)
 			}
 		})

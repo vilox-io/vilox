@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -189,5 +190,53 @@ func TestGRPCOverH2C(t *testing.T) {
 	}
 	if count, _ := binary.Uvarint(msg[len(msg)-1:]); count != 1 {
 		t.Fatalf("count = %d", count)
+	}
+}
+
+// A stale route must not silently send the app to another Lab server.
+func TestPreparationPinsServerInstance(t *testing.T) {
+	base := start(t)
+	_, preparation := do(t, "GET", base+"/qa/preparation", "", nil)
+	instance, ok := preparation["instance"].(string)
+	if !ok || instance == "" {
+		t.Fatal("missing server instance")
+	}
+	for _, identity := range []string{"", "another-server", instance} {
+		req, _ := http.NewRequest("GET", base+"/api/proto", nil)
+		req.Header.Set("X-Lab-Client", "ios")
+		req.Header.Set("X-Lab-Server-Instance", identity)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		want := http.StatusConflict
+		if identity == instance {
+			want = http.StatusOK
+		}
+		if res.StatusCode != want {
+			t.Fatalf("instance %q: got %d, want %d", identity, res.StatusCode, want)
+		}
+	}
+}
+
+// TLS clients must negotiate real h2; HTTP/1 success cannot satisfy the Lab case.
+func TestTLSReportsHTTP2(t *testing.T) {
+	server := httptest.NewUnstartedServer(NewLab())
+	server.Config = newServer("", server.Config.Handler.(*Lab))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	response, err := server.Client().Get(server.URL + "/api/proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if response.ProtoMajor != 2 || body["proto"] != "HTTP/2.0" {
+		t.Fatalf("transport=%s backend=%v", response.Proto, body)
 	}
 }

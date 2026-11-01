@@ -1,6 +1,7 @@
 import http from '@ohos.net.http';
 import webSocket from '@ohos.net.webSocket';
 import util from '@ohos.util';
+import { LabGrpcHeaders } from 'liblabgrpc.so';
 
 // Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
 // HTTP/2 and gRPC request HTTP/2 via usingProtocol; whether that works as
@@ -12,13 +13,16 @@ export interface NetResult {
 }
 
 export function labServer(): string {
-  return AppStorage.get<string>('labServer') ?? 'http://127.0.0.1:8787';
+  const server = AppStorage.get<string>('labServer');
+  if (server === undefined || server.length === 0) { throw new Error('LAB_PREPARATION_REQUIRED: labServer'); }
+  return server;
 }
 
 function headers(json: boolean): Record<string, string> {
   const h: Record<string, string> = {
     'X-Lab-Client': 'harmony',
     'X-Lab-Run': AppStorage.get<string>('labRun') ?? '',
+    'X-Lab-Server-Instance': AppStorage.get<string>('labServerInstance') ?? '',
   };
   if (json) { h['Content-Type'] = 'application/json'; }
   return h;
@@ -100,8 +104,9 @@ export function labSse(path: string, onTick: (data: string) => void): Promise<vo
   });
 }
 
-// Unary /vilox.lab.v1.Lab/Echo, hand-framed like Android:
-// 5-byte gRPC prefix + EchoRequest{string message = 1}, over HTTP/2.
+// Unary /vilox.lab.v1.Lab/Echo: the normal system HTTP request still owns
+// transport, routing and TLS trust. A read-only public API24 observer supplies
+// its final raw trailers; HttpResponse.header can omit that last header block.
 // Whether @ohos.net.http speaks cleartext HTTP/2 with prior knowledge must be
 // verified on device; if it falls back to HTTP/1.1 the server answers 505.
 export async function labGrpcEcho(message: string): Promise<string> {
@@ -115,12 +120,20 @@ export async function labGrpcEcho(message: string): Promise<string> {
   const len = msg.length;
   frame[1] = (len >>> 24) & 0xFF; frame[2] = (len >>> 16) & 0xFF; frame[3] = (len >>> 8) & 0xFF; frame[4] = len & 0xFF;
   frame.set(msg, 5);
+  let observer: LabGrpcHeaders;
+  try { observer = (await import('liblabgrpc.so')).default; }
+  catch (error) { throw new Error('LAB_GRPC_TRAILERS_UNAVAILABLE: public API24 observer required'); }
+  const token = util.generateRandomUUID(true);
+  const url = labServer() + '/vilox.lab.v1.Lab/Echo';
   const client = http.createHttp();
+  let registered = false;
   try {
+    observer.begin(token, url); registered = true;
     const h = headers(false);
     h['Content-Type'] = 'application/grpc';
     h['TE'] = 'trailers';
-    const res = await client.request(labServer() + '/vilox.lab.v1.Lab/Echo', {
+    h['X-Lab-Grpc-Token'] = token;
+    const res = await client.request(url, {
       method: http.RequestMethod.POST,
       header: h,
       extraData: frame.buffer,
@@ -128,44 +141,78 @@ export async function labGrpcEcho(message: string): Promise<string> {
       expectDataType: http.HttpDataType.ARRAY_BUFFER,
       readTimeout: 10000,
       connectTimeout: 10000,
+      usingCache: false,
+      maxRedirects: 0,
     });
     if (res.responseCode !== 200) { throw new Error('HTTP ' + res.responseCode); }
-    // Trailers are not exposed by @ohos.net.http; a status in headers means an error.
-    const hdr = res.header as Record<string, string>;
-    const status = hdr['grpc-status'] ?? hdr['Grpc-Status'];
-    if (status !== undefined && status !== '0') { throw new Error('grpc-status ' + status); }
+    requireGrpcSuccess(observer.read(token));
+    if (!(res.result instanceof ArrayBuffer)) { throw new Error('invalid gRPC response body'); }
     const body = new Uint8Array(res.result as ArrayBuffer);
     if (body.length < 5) { throw new Error('empty gRPC reply'); }
+    const size = body[1] * 16777216 + body[2] * 65536 + body[3] * 256 + body[4];
+    if (body[0] !== 0 || size !== body.length - 5) { throw new Error('invalid gRPC response frame'); }
     return decodeStringField1(body.subarray(5));
   } finally {
-    client.destroy();
+    try { if (registered) { observer.drop(token); } }
+    finally { client.destroy(); }
   }
+}
+
+function requireGrpcSuccess(rawHeaders: Array<string>): void {
+  let status: string | undefined; let message: string | undefined; let contentType: string | undefined;
+  for (const raw of rawHeaders) {
+    for (const line of raw.split('\n')) {
+      const colon = line.indexOf(':');
+      if (colon < 0) { continue; }
+      const name = line.substring(0, colon).trim().toLowerCase();
+      const value = line.substring(colon + 1).trim();
+      if (name === 'content-type') { contentType = value; }
+      if (name === 'grpc-status') {
+        if (status !== undefined) { throw new Error('duplicate grpc-status'); }
+        status = value;
+      }
+      if (name === 'grpc-message') {
+        if (message !== undefined) { throw new Error('duplicate grpc-message'); }
+        message = value;
+      }
+    }
+  }
+  if (contentType === undefined || !/^application\/grpc(?:\+proto)?(?:\s*;.*)?$/i.test(contentType)) { throw new Error('invalid gRPC content-type'); }
+  if (status === undefined) { throw new Error('LAB_GRPC_STATUS_UNAVAILABLE'); }
+  if (!/^(0|[1-9][0-9]*)$/.test(status)) { throw new Error('invalid grpc-status'); }
+  if (status !== '0') { throw new Error('grpc-status ' + status + (message === undefined ? '' : ': ' + decodeURIComponent(message))); }
 }
 
 function decodeStringField1(b: Uint8Array): string {
   let i = 0;
   let out = '';
-  const varint = (): number => {
-    let shift = 0;
+  const varint = (maximum: number = 5): number => {
     let result = 0;
-    while (i < b.length) {
+    for (let offset = 0; offset < maximum && i < b.length; offset++) {
       const c = b[i++];
-      result += (c & 0x7F) * Math.pow(2, shift);
-      if (c < 0x80) { return result; }
-      shift += 7;
+      if (maximum === 5) { result += (c & 0x7F) * Math.pow(2, offset * 7); }
+      if (c < 0x80) {
+        if (offset === maximum - 1 && c > (maximum === 5 ? 15 : 1)) { throw new Error('invalid varint'); }
+        return result;
+      }
     }
-    throw new Error('truncated varint');
+    throw new Error('invalid or truncated varint');
   };
   while (i < b.length) {
     const tag = varint();
     const wire = tag % 8;
-    if (wire === 0) { varint(); }
-    else if (wire === 1) { i += 8; }
-    else if (wire === 5) { i += 4; }
+    const field = Math.floor(tag / 8);
+    if (field === 0 || field === 1 && wire !== 2) { throw new Error('invalid protobuf field'); }
+    if (wire === 0) { varint(10); }
+    else if (wire === 1 || wire === 5) {
+      const size = wire === 1 ? 8 : 4;
+      if (i + size > b.length) { throw new Error('truncated fixed field'); }
+      i += size;
+    }
     else if (wire === 2) {
       const l = varint();
       if (i + l > b.length) { throw new Error('truncated field'); }
-      if (Math.floor(tag / 8) === 1) { out = util.TextDecoder.create('utf-8').decodeToString(b.subarray(i, i + l)); }
+      if (field === 1) { out = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(b.subarray(i, i + l)); }
       i += l;
     } else { throw new Error('unsupported wire type'); }
   }

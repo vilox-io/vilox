@@ -10,8 +10,8 @@
       "id": "counter",
       "title": "Demo 计数器",
       "description": "启动原有 Vilox Demo，点击计数器并检查结果。",
-      "source": "counter.flow.yaml",
-      "sourceKind": "flow"
+      "source": "counter.vilox.ts",
+      "sourceKind": "typescript"
     }
   ]
 }

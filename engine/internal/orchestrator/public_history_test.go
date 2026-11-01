@@ -11,12 +11,12 @@ import (
 func TestPublicHistoryBoundsActualResultsAndKeepsDeviceContextsSeparate(t *testing.T) {
 	history, other := publicActionHistory{}, publicActionHistory{}
 	for i := 0; i < 10; i++ {
-		history.Native(contracts.NativeInput{InputID: fmt.Sprint(i), Operation: "tap", Settlement: "settled_ok"}, fmt.Sprintf("public-%02d", i), fmt.Sprintf("tree-%d", i))
+		history.Native(contracts.NativeInput{InputID: fmt.Sprint(i), Operation: "act", Settlement: "settled_ok"}, "tap", fmt.Sprintf("public-%02d", i), fmt.Sprintf("tree-%d", i))
 	}
 	for _, outcome := range []string{"interrupted", "running", "accepted", "in_flight"} {
-		history.Native(contracts.NativeInput{InputID: "unknown", Operation: "type", Settlement: outcome}, "not completed", "unknown-evidence")
+		history.Native(contracts.NativeInput{InputID: "unknown", Operation: "act", Settlement: outcome}, "type", "not completed", "unknown-evidence")
 	}
-	history.Native(contracts.NativeInput{Operation: "type", Settlement: "settled_ok"}, "missing input identity")
+	history.Native(contracts.NativeInput{Operation: "act", Settlement: "settled_ok"}, "type", "missing input identity")
 	context := history.Context()
 	if len(context) != publicHistoryLimit {
 		t.Fatal(context)
@@ -40,10 +40,10 @@ func TestPublicHistoryBoundsActualResultsAndKeepsDeviceContextsSeparate(t *testi
 func TestPublicHistoryPreservesOriginalDescriptionsWithoutReusingNativeTargets(t *testing.T) {
 	value := "private-quote\"and\\slash-4826"
 	history := publicActionHistory{}
-	history.Native(contracts.NativeInput{InputID: "actual-input", Operation: "type", Settlement: "settled_ok", Payload: map[string]any{"selector": map[string]any{"nodeId": "old-capture-handle"}, "text": "never include params"}}, "typed "+value, "actual-tree")
+	history.Native(contracts.NativeInput{InputID: "actual-input", Operation: "act", Settlement: "settled_ok", Payload: map[string]any{"selector": map[string]any{"nodeId": "old-capture-handle"}, "text": "never include params"}}, "type", "typed "+value, "actual-tree")
 	context := history.Context()
 	raw, err := json.Marshal(context)
-	if err != nil || context[0].PublicExplanation != "typed "+value || strings.Contains(string(raw), "old-capture-handle") || strings.Contains(string(raw), "never include params") || !strings.Contains(string(raw), "actual-tree") {
+	if err != nil || context[0].Operation != "type" || context[0].PublicExplanation != "typed "+value || strings.Contains(string(raw), "old-capture-handle") || strings.Contains(string(raw), "never include params") || !strings.Contains(string(raw), "actual-tree") {
 		t.Fatal("history lost original context or reused a native target", context, err)
 	}
 	context[0].PublicExplanation, context[0].EvidenceRefs[0] = "changed", "changed"

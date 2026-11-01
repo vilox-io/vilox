@@ -12,6 +12,7 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/workersup"
 )
 
 func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts.APIResponse, code string) {
@@ -81,6 +82,11 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	if errors.As(e, &a) {
 		code = a.Code
 		data = map[string]any{"operationId": a.InputID, "settlement": a.Settlement, "notAdmitted": a.NotAdmitted}
+	}
+	var author *workersup.AuthorError
+	if errors.As(e, &author) {
+		code = author.Code
+		data = map[string]any{"authorError": author}
 	}
 	if errors.Is(e, store.ErrNotFound) {
 		code = "NOT_FOUND"

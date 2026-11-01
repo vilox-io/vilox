@@ -1,10 +1,9 @@
-import { asset, expect, fixture, flowOptions, inlineFlow, parseFlow, test, type TestContext } from '@vilox/test';
+import { expect, fixture, test, type TestContext } from '@vilox/test';
 import { account, type DemoAccount } from './demo-account';
 
-const sessionFlow = asset('flows/complex-session.flow.yaml').toString('utf8');
-const stateFlow = asset('flows/complex-state.flow.yaml').toString('utf8');
-const session = parseFlow(sessionFlow);
-const state = parseFlow(stateFlow);
+import { sessionOptions, sessionScenario } from './session-scenario';
+import { stateOptions, stateScenario } from './state-scenario';
+
 const longResult = '长结果-' + '0123456789Ω🙂汉字'.repeat(70) + '-尾部必须完整-END-4829';
 const unicodeQuery = '中文 Ω🙂 &?=+%/# \'"';
 const unicodeResults = [
@@ -45,14 +44,14 @@ for (const platform of ['android', 'ios', 'harmony'] as const) {
   };
 
   test('复杂业务 · 双账户令牌轮换 · ' + platform, {
-    ...flowOptions(session), platforms: [platform], timeoutMs: 300000,
-    requires: { ...session.requires, backendA: 'backend', backendB: 'backend' },
+    ...sessionOptions, platforms: [platform], timeoutMs: 300000,
+    requires: { ...sessionOptions.requires, backendA: 'backend', backendB: 'backend' },
   }, async context => {
     const a = await context.use(account);
     const b = await context.use(secondAccount);
     try {
       await launch(context, a);
-      await inlineFlow(sessionFlow, {
+      await sessionScenario(context, {
         usernameA: a.username, usernameB: b.username, password: 'fixture-only', ...errors,
       });
       await expect.backend('backendA', '/qa/users/' + a.id + '/state').toEqual({
@@ -70,13 +69,13 @@ for (const platform of ['android', 'ios', 'harmony'] as const) {
   // proving state isolation instead of merely running different rule names.
   for (const round of [1, 2]) {
     test('复杂业务 · 五阶段状态机与长文本 · ' + platform + ' · ' + round, {
-      ...flowOptions(state), platforms: [platform], timeoutMs: 300000,
-      requires: { ...state.requires, backendUntouched: 'backend' },
+      ...stateOptions, platforms: [platform], timeoutMs: 300000,
+      requires: { ...stateOptions.requires, backendUntouched: 'backend' },
     }, async context => {
       const user = await context.use(account);
       try {
         await launch(context, user);
-        await inlineFlow(stateFlow, {
+        await stateScenario(context, {
           username: user.username, password: 'fixture-only', ...errors,
           unicodeQuery, unicodeResults, longQuery: 'super-long', longResult,
         });

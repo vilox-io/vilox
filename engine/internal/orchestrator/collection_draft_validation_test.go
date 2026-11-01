@@ -25,7 +25,7 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 		"embedded-revision":  func(d map[string]any) { d["revision"] = int64(99) },
 	}
 	for name, mutate := range mutations {
-		for _, path := range []string{"try", "freeze-flow", "freeze-typescript", "export", "list"} {
+		for _, path := range []string{"try", "freeze-source", "freeze-typescript", "export", "list"} {
 			t.Run(name+"/"+path, func(t *testing.T) {
 				ctx := context.Background()
 				o, caseID := verificationFixture(t)
@@ -34,7 +34,7 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 					t.Fatal(err)
 				}
 				if path == "freeze-typescript" {
-					draft["sourceKind"], draft["source"] = "typescript", "case.vilox.ts"
+					draft["sourceKind"], draft["source"] = "typescript", generatedUIFlow
 				}
 				// Put advances the actual test document to revision 2. Its payload
 				// is otherwise valid before the intentional mutation below.
@@ -49,7 +49,7 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 				switch path {
 				case "try":
 					_, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil)
-				case "freeze-flow", "freeze-typescript":
+				case "freeze-source", "freeze-typescript":
 					collectionID := ""
 					if path == "freeze-typescript" {
 						collectionID = strings.Repeat("a", 64)
@@ -60,7 +60,7 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 						t.Fatal("rejected snapshot returned a frozen version", version)
 					}
 				case "export":
-					var archive FlowExportArchive
+					var archive CaseExportArchive
 					archive, err = o.ExportDraft(ctx, "w", caseID, revision)
 					if archive.ArchiveBase64 != "" {
 						t.Fatal("rejected snapshot returned a partial archive")

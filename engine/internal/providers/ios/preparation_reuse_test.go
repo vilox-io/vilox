@@ -14,9 +14,8 @@ func preparationProductFixture(t *testing.T) (string, contracts.PreparationRecor
 	t.Helper()
 	root := t.TempDir()
 	for path, contents := range map[string]string{
-		"Runner.app/Runner":                             "runner-v1",
-		"Runner.app/PlugIns/Execution.xctest/Execution": "executor-v1",
-		"Mobile.app/Mobile":                             "mobile-v1",
+		"ViloxAutomation-Runner.app/Runner":                                   "runner-v1",
+		"ViloxAutomation-Runner.app/PlugIns/ViloxAutomation.xctest/Execution": "executor-v1",
 	} {
 		full := filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
@@ -27,9 +26,8 @@ func preparationProductFixture(t *testing.T) (string, contracts.PreparationRecor
 		}
 	}
 	document := map[string]any{"Tests": []any{map[string]any{
-		"TestHostPath":    "__TESTROOT__/Runner.app",
-		"TestBundlePath":  "__TESTHOST__/PlugIns/Execution.xctest",
-		"UITargetAppPath": "__TESTROOT__/Mobile.app",
+		"TestHostPath":   "__TESTROOT__/ViloxAutomation-Runner.app",
+		"TestBundlePath": "__TESTHOST__/PlugIns/ViloxAutomation.xctest",
 	}}}
 	descriptor := filepath.Join(root, "Execution.xctestrun")
 	raw, err := json.Marshal(document)
@@ -73,7 +71,7 @@ func TestPreparationReuseComparesReferencedProductsWithAnUnchangedDescriptor(t *
 			if err != nil {
 				t.Fatal(err)
 			}
-			executor := filepath.Join(filepath.Dir(descriptor), "Runner.app/PlugIns/Execution.xctest/Execution")
+			executor := filepath.Join(filepath.Dir(descriptor), "ViloxAutomation-Runner.app/PlugIns/ViloxAutomation.xctest/Execution")
 			switch mutation {
 			case "executor":
 				err = os.WriteFile(executor, []byte("executor-v2"), 0700)
@@ -128,7 +126,7 @@ func TestPreparationReuseCannotHideUnreadableReferencedProducts(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.RemoveAll(filepath.Join(filepath.Dir(descriptor), "Mobile.app")); err != nil {
+			if err := os.RemoveAll(filepath.Join(filepath.Dir(descriptor), "ViloxAutomation-Runner.app/PlugIns")); err != nil {
 				t.Fatal(err)
 			}
 			if match, err := p.PreparationArtifactsMatch(context.Background(), record, providers.Preparation{Artifact: descriptor}); err == nil || match {

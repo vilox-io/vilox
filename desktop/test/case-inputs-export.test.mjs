@@ -10,34 +10,26 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const require = createRequire(import.meta.url);
-let temporary, parseInputs, flowDraftValues, FlowInputsEditor, caseArchiveBlob, downloadCaseArchive;
+let temporary, CaseEditor, caseSaveParams, caseArchiveBlob, downloadCaseArchive;
 before(async () => {
   temporary = await mkdtemp(join(tmpdir(), "vilox-case-inputs-"));
   const output = join(temporary, "cases.mjs");
   await build({ entryPoints: [resolve("src/features/Cases.tsx")], outfile: output, bundle: true, format: "esm", platform: "node",
     plugins: [{ name: "shared-react", setup(builder) { builder.onResolve({ filter: /^react(?:\/.*)?$/ }, (args) => ({ path: require.resolve(args.path), external: true })); } }] });
-  ({ parseInputs, flowDraftValues, FlowInputsEditor, caseArchiveBlob, downloadCaseArchive } = await import(pathToFileURL(output).href));
+  ({ CaseEditor, caseSaveParams, caseArchiveBlob, downloadCaseArchive } = await import(pathToFileURL(output).href));
 });
 after(async () => { if (temporary) await rm(temporary, { recursive: true }); });
 
 const mock = { search: [{ id: "empty-search", action: "respond", status: 200, body: "[]" }] };
 const archive = { archiveBase64: Buffer.from("PK\x03\x04exact-archive-bytes").toString("base64"), fileName: "search-vilox.zip", contentType: "application/zip" };
 
-test("Flow inputs retain exact strings including blank values and reject other JSON kinds", () => {
-  assert.deepEqual(parseInputs('{"query":"","unicode":" 搜索 ","count":"001"}'), { query: "", unicode: " 搜索 ", count: "001" });
-  assert.deepEqual(parseInputs("{}"), {});
-  for (const source of ["[]", "null", '"query"', '{"count":2}', '{"query":null}', '{"flag":true}', '{"nested":{}}', ""])
-    assert.throws(() => parseInputs(source));
-  assert.deepEqual(flowDraftValues('{"query":""}', JSON.stringify(mock)), { inputs: { query: "" }, mockScopes: mock });
-});
-
-test("the optional Flow parameter editor shows its actual values and becomes read-only offline", () => {
-  const source = '{"query":""}';
-  const html = renderToStaticMarkup(createElement(FlowInputsEditor, { source, online: true, change() {} }));
-  assert.match(html, /Flow 输入参数/); assert.match(html, /空字符串会原样保留/); assert.match(html, /aria-label="Flow 输入参数 JSON"/);
-  assert.ok(html.includes(source.replaceAll('"', "&quot;")));
-  const offline = renderToStaticMarkup(createElement(FlowInputsEditor, { source, online: false, change() {} }));
-  assert.match(offline, /<textarea[^>]*disabled=""/);
+test("the author editor presents real TypeScript and saves exact source with Mock scopes", () => {
+ const source = "import {test} from '@vilox/test';test('new',{requires:{}},async()=>{});";
+ const params = caseSaveParams({caseId:"",title:"New",source,sourceKind:"typescript"},{mockScopes:mock});
+ assert.deepEqual(params,{title:"New",source,sourceKind:"typescript",mockScopes:mock});
+ assert.equal(Object.hasOwn(params,"inputs"),false);
+ const html=renderToStaticMarkup(createElement(CaseEditor,{workspace:"w",devices:[],drafts:[],versions:[],online:true,perform:async fn=>fn(),asOf:"0",openRun(){},openReport(){}}));
+ assert.match(html,/TypeScript 源码/);assert.match(html,/@vilox\/test/);assert.doesNotMatch(html,/Flow 输入参数|Flow 源码/);
 });
 
 test("archive fields preserve exact bytes with application/zip and reject the obsolete source-only response", async () => {

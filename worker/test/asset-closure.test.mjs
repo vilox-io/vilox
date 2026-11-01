@@ -28,22 +28,22 @@ async function freeze(root, config = {}) {
   return JSON.parse(raw);
 }
 function attempt(root, snapshot) {
-  const result = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), snapshot.manifest[0].testId], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), snapshot.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device" } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout.trim()).status, "completed");
 }
 
 test("shared helper and reexport aliases freeze assets before execution and never reread changed cwd bytes", async () => {
   const root = await author({
-    "barrel.ts": "export { data as rows, asset as bytes, flow as runFlow } from '@vilox/test';\n",
-    "helper.ts": "import * as Author from './barrel'; const { rows } = Author; const read = rows.json; const file = 'payload' + '.json'; export function value() { return read(file); } export async function unusedFlow() { await Author.runFlow('login.flow.yaml'); }\n",
+    "barrel.ts": "export { data as rows, asset as bytes, asset as extraBytes } from '@vilox/test';\n",
+    "helper.ts": "import * as Author from './barrel'; const { rows } = Author; const read = rows.json; const file = 'payload' + '.json'; export function value() { return read(file); } export async function unusedAsset() { await Author.extraBytes('second.json'); }\n",
     "case.vilox.ts": "import { test } from '@vilox/test'; import { value } from './helper'; test('helper', {requires:{}}, async()=> { if(value().frozen!=='expected') throw new Error('cwd data escaped snapshot'); });\n",
     "payload.json": '{"frozen":"expected"}',
-    "login.flow.yaml": "case: reusable\nrequires: {}\nsteps: []\n",
+    "second.json": '{"payload":"second"}',
   });
   try {
     const snapshot = await freeze(root);
-    assert.deepEqual(Object.keys(snapshot.assets).sort(), ["login.flow.yaml", "payload.json"]);
+    assert.deepEqual(Object.keys(snapshot.assets).sort(), ["payload.json", "second.json"]);
     assert.ok(Object.keys(snapshot.sourceGraph).includes("helper.ts"));
     await writeFile(join(root, "payload.json"), '{"frozen":"changed"}');
     attempt(root, snapshot);
@@ -51,7 +51,7 @@ test("shared helper and reexport aliases freeze assets before execution and neve
     assert.notEqual(changed.hash, snapshot.hash, "recollection must bind the newly changed asset bytes");
     changed.assets["payload.json"].base64 = Buffer.from('{"frozen":"tampered"}').toString("base64");
     await writeFile(join(root, "snapshot.json"), JSON.stringify(changed));
-    const rejected = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), changed.manifest[0].testId], { encoding: "utf8" });
+    const rejected = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), changed.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device" } });
     assert.equal(rejected.status, 65, rejected.stdout + rejected.stderr);
     assert.equal(JSON.parse(rejected.stdout.trim()).error, "DEFINITION_MISMATCH");
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -59,7 +59,7 @@ test("shared helper and reexport aliases freeze assets before execution and neve
 
 test("ordinary same-name helpers and lexical shadows do not invent asset dependencies", async () => {
   const root = await author({
-    "helper.ts": `import { data, asset, flow } from '@vilox/test';
+    "helper.ts": `import { data, asset } from '@vilox/test';
       export function ordinary() { const data={json:(x)=>x}; const asset=(x)=>x; const flow=(x)=>x; return data.json('missing-data.json')+asset('missing-asset')+flow('missing-flow'); }
       export function parameter(data) { return data.json('missing-parameter.json'); }
       export function hoisted() { if(false) data.json('missing-hoisted.json'); var data={json:(x)=>x}; }

@@ -24,19 +24,21 @@ func TestWorkerRecoveryQueryRetainsExactScopeRevisionAndUnprovenClosures(t *test
 	defer s.Close()
 	want := map[string]string{}
 	for _, row := range []struct{ id, scope, status, proof, kind string }{
-		{"attempt-worker", "w", "pending", "", "worker_process"},
+		{"attempt-worker", "w", "pending", "", "worker_context"},
 		{"author-worker", "", "unresolved", "", "worker_process"},
 		{"closed-without-proof", "other", "closed", "", "worker_process"},
 		{"superseded-without-proof", "w", "superseded", "", "worker_process"},
 		{"closed", "w", "closed", "actual-exit", "worker_process"},
 		{"superseded", "w", "superseded", "actual-exit", "worker_process"},
+		{"closed-context", "w", "closed", "actual-isolate-exit", "worker_context"},
+		{"unproven-context", "w", "closed", "", "worker_context"},
 		{"remote", "w", "pending", "", "backend_effect"},
 	} {
 		closure := contracts.ResourceClosure{ResourceID: row.id, OwnerID: row.id, Kind: row.kind, Status: row.status, ProofRef: row.proof}
 		if err := s.Put(ctx, "closure", row.id, row.scope, closure); err != nil {
 			t.Fatal(err)
 		}
-		if row.kind == "worker_process" && row.proof == "" {
+		if (row.kind == "worker_process" || row.kind == "worker_context") && row.proof == "" {
 			want[row.id] = row.scope
 		}
 	}

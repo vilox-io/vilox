@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -100,7 +101,7 @@ func TestInputResolvesOnlyFirstAdmissionAndNarrowsNativeTarget(t *testing.T) {
 				if !errors.As(err, &failure) || failure.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 					t.Fatal(again, err)
 				}
-			} else if err != nil || again.Execution != input.Execution {
+			} else if err != nil || !reflect.DeepEqual(again.Execution, input.Execution) {
 				t.Fatal(again, err)
 			}
 			if again.PayloadHash != originalHash || len(provider.commands) != 1 {

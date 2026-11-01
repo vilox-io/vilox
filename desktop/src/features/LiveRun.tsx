@@ -45,7 +45,7 @@ export function LiveRun({
       return;
     }
     let active = true;
-    void call<Details>("run.details", workspace, { runId: run.runId })
+    void call("run.details", workspace, { runId: run.runId })
       .then((value) => {
         if (active) {
           setDetails(value);

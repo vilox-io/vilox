@@ -183,6 +183,9 @@ func (n *Netplane) prepareMockStates(ctx context.Context, workspace string, bind
 		} else {
 			head := contracts.NetworkMockState{WorkspaceID: workspace, Scope: "binding", RuleRevision: binding.Info.RuleRevision, ProgramHash: program.hash, OriginBindingID: binding.Info.BindingID, OriginSessionID: binding.Info.SessionID, RuleID: rule.ID}
 			key := []string{workspace, "binding", binding.Info.BindingID, rule.ID}
+			if binding.stateNamespace != "" {
+				key = append(key, binding.stateNamespace)
+			}
 			if rule.State.StateID != "" {
 				head.Scope, head.StateID = "shared", rule.State.StateID
 				head.OriginBindingID, head.OriginSessionID, head.RuleID = "", "", ""

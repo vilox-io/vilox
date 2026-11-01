@@ -129,7 +129,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			} else {
 				execution, cancelExecution := context.WithTimeout(ctx, timeout)
 				o.boundAttemptExecution(a.AttemptID, execution)
-				result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, token, timeout)
+				result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, a.DeviceID, token, timeout)
 				cancelExecution()
 				failures, failureErr := authorFailures(result)
 				a.AuthorFailures = failures
@@ -275,6 +275,16 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	a.Verdict = Verdict(a)
 	if err = o.Store.Batch(context.Background(), []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: r.WorkspaceID, Value: a, Expected: &revision}}, "attempt.sealed", a.AttemptID, nil); err != nil {
 		return failedAttempt(a, "attempt_seal_failed")
+	}
+	for _, resource := range a.Cleanup {
+		if resource.ResourceID == a.AttemptID+":worker" && resource.Kind == "worker_context" && resource.Status == "closed" && resource.ProofRef != "" {
+			if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
+				// Sealing an incomplete attempt does not prove producer closure.
+				// Only this context's retirement receipt permits file removal.
+				slog.Error("Attempt temporary files remain after sealing", "attemptId", a.AttemptID, "error", err)
+			}
+			break
+		}
 	}
 	return a
 }

@@ -69,7 +69,7 @@ func (c *Lifecycle) Begin(closure bool) (func(), error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.finalizing || c.instance.Phase != "ready" && !closure {
-		return nil, errors.New("ENGINE_CLOSING")
+		return nil, ErrEngineClosing
 	}
 	if c.inflight == 0 {
 		c.drained = make(chan struct{})

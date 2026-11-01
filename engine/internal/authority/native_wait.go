@@ -54,7 +54,9 @@ func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt st
 		return nil, err
 	}
 	lane := a.lane(h.DeviceID)
-	lane.Lock()
+	if err := lane.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer lane.Unlock()
 	h, err = a.Hold(ctx, hold, workspace)
 	if err != nil {
@@ -122,6 +124,10 @@ func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (s
 	lane := s.authority.lane(s.device.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
+	return s.candidateStateLocked(ctx, received)
+}
+
+func (s *nativeScope) candidateStateLocked(ctx context.Context, received time.Time) (store.InputState, error) {
 	var current contracts.Device
 	revision, err := s.authority.Store.Get(ctx, "device", s.device.DeviceID, &current)
 	if err != nil {
@@ -215,7 +221,21 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 	if err = providers.ValidateCandidate(candidate, s.device, options); err != nil {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", err}
 	}
-	after, err := s.candidateState(ctx, received)
+	return s.acceptCandidate(ctx, candidate, received, before)
+}
+
+// Validation and frame acceptance share one state-lane generation. No cached
+// identity survives an unlock: Stop, connection and input changes are reread
+// after the device response, before any native facts enter the scope.
+func (s *nativeScope) acceptCandidate(ctx context.Context, candidate contracts.NativeCandidate, received time.Time, before store.InputState) (contracts.Observation, error) {
+	policy, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold)
+	if err != nil {
+		return contracts.Observation{}, err
+	}
+	lane := s.authority.lane(s.device.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	after, err := s.candidateStateLocked(ctx, received)
 	if err != nil {
 		return contracts.Observation{}, err
 	}
@@ -227,7 +247,7 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 		AppContext: candidate.AppContext, Viewport: candidate.Viewport, Tree: candidate.Tree, TreeStructure: candidate.TreeStructure,
 		TreeComplete: &treeComplete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
 		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID), Projection: contracts.ObserveTree}
-	return projected, s.acceptFrame(ctx, projected)
+	return projected, s.acceptFrameContent(ctx, policy.workspace, projected)
 }
 func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Observation) error {
 	if err := ctx.Err(); err != nil {
@@ -261,14 +281,23 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 	if current.Fenced {
 		return &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
+	return s.acceptFrameContent(ctx, policy.workspace, observation)
+}
+
+// Called only after ownership and input generation were checked under the
+// state lane. Keep the frame's identity/sequence contract common to both reads.
+func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.Workspace, observation contracts.Observation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !observation.AfterSettled || observation.InputStateHash != observedInputHash(s.hold.OwnerID, s.device.DeviceID, s.inputs) {
 		return errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
-	if observation.AppContext == "" || observation.AppContext != policy.workspace.Apps[s.device.Platform] && !containsString(policy.workspace.AllowedApps[s.device.Platform], observation.AppContext) {
+	if observation.AppContext == "" || observation.AppContext != policy.Apps[s.device.Platform] && !containsString(policy.AllowedApps[s.device.Platform], observation.AppContext) {
 		if trace := executiontrace.TraceID(ctx); trace != "" {
 			slog.WarnContext(ctx, "native_app_scope_rejected", "traceId", trace, "attemptId", s.attempt,
 				"deviceId", s.device.DeviceID, "captureSeq", observation.CaptureSeq,
-				"observedApp", observation.AppContext, "expectedApp", policy.workspace.Apps[s.device.Platform])
+				"observedApp", observation.AppContext, "expectedApp", policy.Apps[s.device.Platform])
 		}
 		return errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 	}
@@ -307,7 +336,9 @@ func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Co
 	if milliseconds == 0 {
 		milliseconds = fallback
 	}
-	if milliseconds < 1 || milliseconds > 120000 {
+	// time.Duration is nanoseconds; reject representation overflow rather than
+	// imposing a business deadline on long-running operations.
+	if milliseconds < 1 || milliseconds > int64((1<<63-1)/time.Millisecond) {
 		return nil, nil, errors.New("NATIVE_WAIT_BUDGET_INVALID")
 	}
 	bounded, cancel := context.WithTimeout(ctx, time.Duration(milliseconds)*time.Millisecond)
@@ -334,11 +365,10 @@ func waitNativePoll(ctx context.Context, started time.Time) error {
 
 // Geometry stability needs two distinct host samples. The first ready sample
 // seeds the comparison; the next read supplies the final complete frame.
-// Selector-bound actions and condition waits start with a full read for the
-// common already-ready case, then poll transient facts while unsatisfied.
-// An action's executor independently revalidates that retained native target
-// before effect. Required fields select the source before
-// I/O; a failed read never triggers another source as a fallback.
+// Condition waits start with a full read for the common already-ready case,
+// then poll transient facts while unsatisfied. Collect requests stable pages.
+// Required fields select the source before I/O; a failed read never triggers
+// another source as a fallback.
 // A permanent read error never becomes a timeout. Only a proven changing
 // capture permits another read under the original deadline.
 func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativeReadiness, predicate func(contracts.Observation) (string, bool, error)) (contracts.Observation, error) {

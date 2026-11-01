@@ -7,13 +7,11 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
-	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,6 +154,16 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
+	var settleBudget time.Duration
+	var actBudgetErr error
+	if op == "act" {
+		settleBudget, actBudgetErr = actInputBudget(params)
+		if actBudgetErr == nil {
+			bounded, cancel := context.WithTimeout(ctx, settleBudget)
+			defer cancel()
+			ctx = bounded
+		}
+	}
 	// A repeated ID is a query, including when the device or original hold is fenced.
 	identity := map[string]any{"operation": op, "params": params}
 	if webview.IsInput(op) {
@@ -168,11 +176,16 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return contracts.NativeInput{}, e
 	}
 	hash := digest.Hash(b)
-	queryLane := a.lane(h.DeviceID)
-	queryLane.Lock()
 	var prior contracts.NativeInput
-	_, priorErr := a.Store.Get(ctx, "input", id, &prior)
-	queryLane.Unlock()
+	priorErr := func() error {
+		queryLane := a.lane(h.DeviceID)
+		if err := queryLane.LockContext(ctx); err != nil {
+			return err
+		}
+		defer queryLane.Unlock()
+		_, err := a.Store.Get(ctx, "input", id, &prior)
+		return err
+	}()
 	if priorErr == nil {
 		if !sameInputRequest(prior, h, attempt, hash, requestHash) {
 			return prior, errors.New("INPUT_ID_CONFLICT")
@@ -184,6 +197,9 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	if !errors.Is(priorErr, store.ErrNotFound) {
 		return prior, priorErr
+	}
+	if actBudgetErr != nil {
+		return contracts.NativeInput{}, actBudgetErr
 	}
 	if !retiring && h.State != "active" {
 		return contracts.NativeInput{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
@@ -230,8 +246,10 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 			return contracts.NativeInput{}, e
 		}
 	}
-	if err := contracts.Validate("input:"+op, params); err != nil {
-		return contracts.NativeInput{}, errors.New("INVALID_INPUT_PARAMETERS")
+	if op != "act" {
+		if err := contracts.Validate("input:"+op, params); err != nil {
+			return contracts.NativeInput{}, errors.New("INVALID_INPUT_PARAMETERS")
+		}
 	}
 	provider := a.providers[preview.Platform]
 	if provider == nil {
@@ -248,347 +266,59 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		wireParams[k] = v
 	}
 
-	settleBudget, err := a.inputBudget(ctx, h, attempt, op)
-	if err != nil {
-		return contracts.NativeInput{}, err
+	if op != "act" {
+		settleBudget, e = a.inputBudget(ctx, h, attempt, op)
+		if e != nil {
+			return contracts.NativeInput{}, e
+		}
 	}
 	auditPayload := make(map[string]any, len(params))
 	for key, value := range params {
 		auditPayload[key] = value
 	}
-	m := a.lane(h.DeviceID)
-	m.Lock()
-	holdRevision, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
-	if e != nil {
-		m.Unlock()
-		return contracts.NativeInput{}, e
+	admission := &inputAdmission{authority: a, workspace: workspace, attempt: attempt, id: id, operation: op, sourceID: sourceID, requestHash: requestHash, payloadHash: hash, holder: h, preview: preview, scope: scope, params: params, wireParams: wireParams, auditPayload: auditPayload, app: app, provider: provider, budget: settleBudget, retiring: retiring}
+	dispatch, prior, err := admission.admit(ctx)
+	if err != nil || dispatch == nil {
+		return prior, err
 	}
-	var d contracts.Device
-	deviceRevision, e := a.Store.Get(ctx, "device", h.DeviceID, &d)
-	if e != nil {
-		m.Unlock()
-		return contracts.NativeInput{}, e
+	if dispatch.lifecycle != nil {
+		return a.inputLifecycleSource(ctx, workspace, dispatch.holder, dispatch.device, dispatch.input, dispatch.command, dispatch.lifecycle, &admission.scope, settleBudget, settledState)
 	}
-	var old contracts.NativeInput
-	_, e = a.Store.Get(ctx, "input", id, &old)
-	if e == nil {
-		m.Unlock()
-		if !sameInputRequest(old, h, attempt, hash, requestHash) {
-			return old, errors.New("INPUT_ID_CONFLICT")
-		}
-		if pending(old) || old.Settlement == "interrupted" {
-			return old, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: id, Settlement: old.Settlement}
-		}
-		return old, nil
-	}
-	if !errors.Is(e, store.ErrNotFound) {
-		m.Unlock()
-		return old, e
-	}
-	if !retiring && (d.Fenced || h.State != "active" || d.Epoch != h.Epoch) || d.HoldID != h.HoldID {
-		m.Unlock()
-		return old, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
-	}
-	if d.ActiveInputID != "" {
-		m.Unlock()
-		return old, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-	}
-	if !sameControlConnection(preview, d) {
-		m.Unlock()
-		return old, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-	}
-	if e = RequireControl(d); e != nil {
-		m.Unlock()
-		return old, e
-	}
-	capabilityOperation := op
-	if op == "reset" {
-		mode, _ := params["mode"].(string)
-		capabilityOperation = "reset." + mode
-	}
-	cap, ok := d.Capabilities[capabilityOperation]
-	if !ok || cap.Status != "available" || (cap.CertaintyMode != "native_rpc" && cap.CertaintyMode != "verified_tool_receipt") {
-		m.Unlock()
-		return old, errors.New("CAPABILITY_UNAVAILABLE")
-	}
-	if op == "key" && len(cap.SupportedKeys) > 0 && !containsString(cap.SupportedKeys, fmt.Sprint(params["key"])) {
-		m.Unlock()
-		return old, errors.New("KEY_CAPABILITY_UNAVAILABLE")
-	}
-	var obs contracts.Observation
-	var anchor webview.NativeAnchor
-	if webview.IsInput(op) {
-		if sourceID == "" {
-			m.Unlock()
-			return old, &Error{Code: "WEB_NATIVE_ANCHOR_REQUIRED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-		}
-		revision, err := a.Store.GetInWorkspace(ctx, "web_native_anchor", sourceID, workspace, &anchor)
-		if err != nil {
-			m.Unlock()
-			return old, err
-		}
-		inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
-		if err == nil {
-			err = a.webAnchorCurrent(anchor, h, d, inputs)
-		}
-		if err == nil {
-			app, err = authorizeInputAppScope(policy, d.Platform, op, app, anchor.AppContext)
-		}
-		if err != nil {
-			m.Unlock()
-			return old, err
-		}
-		if a.WebViews == nil {
-			m.Unlock()
-			return old, errors.New("WEBVIEW_UNAVAILABLE")
-		}
-		wireParams["app"], auditPayload["app"] = app, app
-		scope.guards = append(scope.guards, store.Doc{Kind: "web_native_anchor", ID: sourceID, Workspace: workspace, Expected: &revision, ReadOnly: true})
-	}
-	if RequiresObservation(op) {
-		if sourceID == "" {
-			m.Unlock()
-			return old, &Error{Code: "OBSERVATION_REQUIRED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-		}
-		if _, e = a.Store.GetInWorkspace(ctx, "observation", sourceID, workspace, &obs); e != nil {
-			m.Unlock()
-			return old, e
-		}
-		end, e := strconv.ParseInt(obs.StudioMonotonicEnd, 10, 64)
-		age := time.Since(a.start) - time.Duration(end)
-		if e != nil || age < 0 || age > 5*time.Second || obs.StudioInstanceID != a.studioInstance || obs.DeviceID != d.DeviceID || obs.SessionID != d.SessionID || !matchesObservationOrigin(obs, d, hold) || !obs.AfterSettled {
-			m.Unlock()
-			return old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-		}
-		inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
-		if err != nil {
-			m.Unlock()
-			return old, err
-		}
-		if obs.InputStateHash == "" || obs.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
-			m.Unlock()
-			return old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-		}
-
-		app, e = authorizeInputAppScope(policy, d.Platform, op, app, obs.AppContext)
-		if e != nil {
-			m.Unlock()
-			return old, e
-		}
-		wireParams["app"] = app
-		auditPayload["app"] = app
-	}
-	// Keep the original author request and hash. Only a first admission resolves
-	// its expression, after both inputId queries and observation identity checks.
-	var targetGuard contracts.NativeTargetGuard
-	if selector, exists := params["selector"]; exists && op != "web.click" && op != "web.fill" && op != "web.scroll" {
-		resolved, resolveErr := uiselect.Resolve(obs, selector)
-		if resolveErr != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
-			code := "LOCATOR_UNAVAILABLE"
-			if resolveErr != nil {
-				code = resolveErr.Error()
-			} else if !resolved.Complete {
-				code = uiselect.ErrFactsUnavailable.Error()
-			} else if len(resolved.Nodes) > 1 {
-				code = "LOCATOR_AMBIGUOUS"
-			}
-			m.Unlock()
-			return old, &Error{Code: code, NotAdmitted: true, Settlement: "not_sent"}
-		}
-		node := resolved.Nodes[0]
-		wireParams["selector"] = map[string]any{"nodeId": node.NodeID}
-		targetGuard, e = uiselect.InputGuard(selector)
-		if e != nil {
-			m.Unlock()
-			return old, e
-		}
-	}
-	if d.NativeSequence >= 1<<53-1 {
-		m.Unlock()
-		return old, errors.New("NATIVE_SEQUENCE_EXHAUSTED")
-	}
-	d.NativeSequence++
-	sequence := strconv.FormatInt(d.NativeSequence, 10)
-	i := contracts.NativeInput{InputID: id, HoldID: h.HoldID, Sequence: sequence, SessionID: d.SessionID, CertaintyMode: cap.CertaintyMode, OwnerID: h.OwnerID, DeviceID: d.DeviceID, AttemptID: attempt, Epoch: h.Epoch, PayloadHash: hash, AuthoredRequestHash: requestHash, Operation: op, Payload: auditPayload, StudioState: "planned", Settlement: "not_sent", CreatedAt: store.Now()}
-	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: hold, Workspace: workspace, Expected: &holdRevision, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &deviceRevision, ReadOnly: true})
-	if source, ok := a.providers[d.Platform].(providers.LifecycleSource); ok && nativeLifecycleOperation(op, params) {
-		command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams}
-		return a.inputLifecycleSource(ctx, workspace, h, d, i, command, source, &scope, settleBudget, settledState)
-	}
-	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i, CreateOnly: true}}, "input.updated", id); e != nil {
-		if errors.Is(e, store.ErrConflict) {
-			var raced contracts.NativeInput
-			if _, readErr := a.Store.Get(ctx, "input", id, &raced); readErr == nil {
-				m.Unlock()
-				if !sameInputRequest(raced, h, attempt, hash, requestHash) {
-					return raced, errors.New("INPUT_ID_CONFLICT")
-				}
-				if pending(raced) || raced.Settlement == "interrupted" {
-					return raced, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: id, Settlement: raced.Settlement}
-				}
-				return raced, nil
-			}
-			m.Unlock()
-			return i, &Error{Code: "INPUT_POLICY_CHANGED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
-		}
-		a.poisoned.Store(true)
-		m.Unlock()
-		return i, e
-	}
-	if e = ctx.Err(); e != nil {
-		m.Unlock()
-		return i, e
-	}
-	dispatch := i
-	dispatch.StudioState = "dispatching"
-	dispatch.Settlement = "running"
-	nextDevice := d
-	nextDevice.ActiveInputID = id
-	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: nextDevice}}, "input.dispatching", id); e != nil {
-		if errors.Is(e, store.ErrConflict) {
-			m.Unlock()
-			return i, &Error{Code: "INPUT_POLICY_CHANGED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
-		}
-		a.poisoned.Store(true)
-		m.Unlock()
-		return dispatch, e
-	}
-	i = dispatch
-	d = nextDevice
-	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams, TargetGuard: targetGuard}
-	if RequiresObservation(op) {
-		command.Observation = contracts.NativeCaptureRef{CaptureSeq: obs.CaptureSeq, SessionID: obs.SessionID, AppContext: obs.AppContext, Viewport: obs.Viewport}
-	}
-
-	deadline := time.Now().Add(settleBudget)
-	if outer, ok := ctx.Deadline(); ok && outer.Before(deadline) {
-		deadline = outer
-	}
-	nativeCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-	call := a.registerCall(d.DeviceID, id, cancel)
-	m.Unlock()
-	defer cancel()
-	defer a.finishCall(d.DeviceID, id, call)
-	var receipt contracts.Receipt
-	var reply contracts.NativeExecutionReply
-	if op == "web.click" || op == "web.fill" || op == "web.scroll" {
-		receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
-	} else if cap.CertaintyMode == "native_rpc" {
-		reply, e = provider.Execute(nativeCtx, d, command)
-	} else {
-		tool, ok := provider.(providers.ToolExecutor)
-		if !ok {
-			e = errors.New("PLATFORM_TOOL_UNAVAILABLE")
-		} else {
-			receipt, e = tool.ExecuteTool(nativeCtx, d, command)
-			if e == nil {
-				receipt.PayloadHash = i.PayloadHash
-			}
-		}
-	}
-	responseAt := store.Now()
-	m.Lock()
-	defer m.Unlock()
-	var recorded contracts.NativeInput
-	if _, err := a.Store.Get(context.Background(), "input", id, &recorded); err != nil {
-		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "persist", Causes: providers.FailureCodes(err)}
-		return a.uncertainLocked(workspace, i)
-	}
-	// Stop may have ended this session while its response was returning. The
-	// interrupted trace is immutable; a late response cannot revive an attempt.
-	if recorded.Settlement != "running" {
-		return recorded, nil
-	}
-	i = recorded
-	i.FinishedAt = responseAt
-	if e != nil {
-		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "dispatch", Causes: providers.FailureCodes(e)}
-		var transport *providers.TransportError
-		if errors.As(e, &transport) && !transport.Written {
-			i.Settlement = "not_sent"
-			i.ErrorCode = "NATIVE_REQUEST_NOT_SENT"
-		} else {
-			return a.uncertainLocked(workspace, i)
-		}
-	} else if cap.CertaintyMode == "native_rpc" {
-		replyError := contracts.Validate("NativeExecutionReply", reply)
-		if reply.RequestID != id || reply.SessionID != d.SessionID {
-			replyError = errors.New("NATIVE_REPLY_IDENTITY_MISMATCH")
-		}
-		if replyError != nil {
-			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: providers.FailureCodes(replyError)}
-			return a.uncertainLocked(workspace, i)
-		}
-		i.Execution = reply
-		i.Partial = reply.Partial
-		i.ErrorCode = reply.Code
-		switch reply.Status {
-		case "completed":
-			i.Settlement = "settled_ok"
-		case "failed":
-			i.Settlement = "settled_error"
-		case "rejected":
-			i.Settlement = "rejected_before_effect"
-		case "interrupted":
-			return a.uncertainLocked(workspace, i)
-		}
-	} else {
-		if !matches(i, receipt) || !terminal(receipt) || receipt.Source != "verified_tool_receipt" {
-			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: []string{"NATIVE_RECEIPT_UNCONFIRMED"}}
-			return a.uncertainLocked(workspace, i)
-		}
-		i.Receipt = receipt
-		i.Partial = receipt.Partial
-		switch receipt.Outcome {
-		case "native_settled_ok":
-			i.Settlement = "settled_ok"
-		case "native_settled_error":
-			i.Settlement = "settled_error"
-		case "rejected_before_effect":
-			i.Settlement = "rejected_before_effect"
-		}
-	}
-	current, loadErr := a.Device(context.Background(), d.DeviceID)
-	if loadErr != nil {
-		a.poisoned.Store(true)
-		return i, loadErr
-	}
-	if current.SessionID != d.SessionID || current.HoldID != h.HoldID {
-		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "state", Causes: []string{"NATIVE_SESSION_OWNER_CHANGED"}}
-		return a.uncertainLocked(workspace, i)
-	}
-	if current.ActiveInputID == id {
-		current.ActiveInputID = ""
-	}
-	if cap.CertaintyMode == "native_rpc" && reply.Status != "rejected" {
-		confirmControl(&current, d, responseAt, "native execution RPC returned")
-	}
-	if cap.CertaintyMode == "native_rpc" && reply.Code == "NATIVE_SESSION_CHANGED" {
-		current.Fenced = true
-		current.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: responseAt, Basis: "executor session changed; this request was rejected before execution", SessionID: d.SessionID}
-	}
-	if err := a.Store.Batch(context.Background(), []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i}, {Kind: "device", ID: d.DeviceID, Value: current}}, "input.settled", id, nil); err != nil {
-		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "persist", Causes: providers.FailureCodes(err)}
-		return a.uncertainLocked(workspace, i)
-	}
-	if settledState != nil {
-		state, err := a.Store.InputState(context.WithoutCancel(ctx), h.OwnerID, d.DeviceID)
-		if err != nil {
-			return i, err
-		}
-		*settledState = state
-	}
-	if i.Settlement == "not_sent" {
-		return i, &Error{Code: i.ErrorCode, InputID: id, Settlement: i.Settlement, NotAdmitted: true}
-	}
-	return i, nil
+	defer dispatch.cancel()
+	defer a.finishCall(dispatch.device.DeviceID, id, dispatch.call)
+	return dispatch.execute(ctx, settledState)
 }
 
 // Native screen inputs require a native Observation. DOM inputs instead bind
 // their own App-context anchor; both use the same ownership/input ledger.
 func RequiresObservation(operation string) bool { return contracts.InputRequiresObservation[operation] }
 
+// Store preserves a successful Commit even when the caller is then cancelled;
+// cancelled admission errors describe failed effect-free transactions. A real
+// store fault remains fatal even if cancellation happened in the same interval.
+func (a *Authority) cancelledAdmission(err error) bool {
+	return (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && a.Store.DispatchError() == nil
+}
+
+// Called under the device lane, only before entering any external producer.
+func (a *Authority) settleUnsentAdmission(ctx context.Context, workspace string, input contracts.NativeInput, device contracts.Device, cause error) (contracts.NativeInput, error) {
+	unsent := input
+	unsent.Settlement, unsent.ErrorCode, unsent.FinishedAt = "not_sent", "NATIVE_REQUEST_NOT_SENT", store.Now()
+	unsent.Diagnostic = contracts.NativeInputDiagnostic{Stage: "dispatch", Causes: providers.FailureCodes(cause)}
+	device.ActiveInputID = ""
+	cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	if err := a.Store.Batch(cleanup, []store.Doc{{Kind: "input", ID: input.InputID, Workspace: workspace, Value: unsent}, {Kind: "device", ID: device.DeviceID, Value: device}}, "input.not_sent", input.InputID, nil); err != nil {
+		// Keep the last confirmed dispatch marker query-only until recovery;
+		// inability to persist this result never authorizes a replay.
+		a.poisoned.Store(true)
+		return input, err
+	}
+	return unsent, &Error{Code: unsent.ErrorCode, InputID: input.InputID, Settlement: unsent.Settlement, NotAdmitted: true, Cause: cause}
+}
+
 func (a *Authority) uncertainLocked(workspace string, i contracts.NativeInput) (contracts.NativeInput, error) {
+	i = actInputMetadata(i)
 	i.Settlement = "interrupted"
 	i.FinishedAt = store.Now()
 	if i.ErrorCode == "" {
@@ -675,7 +405,7 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 			}
 		}
 		if err == nil {
-			d, err = a.beginStopLocked(ctx, d)
+			d, err = a.beginStopLocked(ctx, workspace, d)
 		}
 	}
 	lane.Unlock()

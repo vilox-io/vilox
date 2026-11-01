@@ -17,13 +17,14 @@
 <div id="content" class="hidden">
 <section class="summary" id="overview" aria-label="运行概览"></section>
 <section class="card"><div id="run-meta"></div><div id="notice" class="notice muted"></div><details id="run-records"><summary>运行级清理、输入和证据问题</summary><div id="run-record-body"></div></details></section>
+<section class="card hidden" id="native-reconciliation"><h2>原生 Act 晚到证明</h2><p class="muted">此补充记录封存之后查询到的原生事实。原运行判定与 Unknown 输入保持封存时状态。</p><div id="native-reconciliation-meta"></div><a class="download" href="native-reconciliation.json" download>下载独立补充记录</a><div id="native-reconciliation-body"></div></section>
 <section class="card"><h2>测试矩阵</h2><div class="toolbar"><label>用例<input id="title-filter" type="search" placeholder="搜索标题或 Test ID"></label><label>设备<select id="device-filter"><option value="">全部设备</option></select></label><label>结果<select id="result-filter"><option value="">全部结果</option></select></label></div><p id="matrix-count" class="muted" aria-live="polite"></p><div class="layout"><div><div class="table-wrap"><table><thead><tr><th scope="col">用例</th><th scope="col">设备</th><th scope="col">适用性 / 状态</th><th scope="col">原始判定</th></tr></thead><tbody id="matrix-body"></tbody></table></div><div class="pager"><button id="matrix-prev" type="button">上一页</button><span id="matrix-page" aria-live="polite"></span><button id="matrix-next" type="button">下一页</button></div></div><section id="detail" class="card" aria-label="所选用例详情"><p class="muted">选择一个用例和设备，查看实际执行记录。</p></section></div></section>
 </div>
 </main>
 <script id="report-data" type="application/octet-stream">__VILOX_REPORT_BASE64__</script>
 <script id="files-data" type="application/octet-stream">__VILOX_FILES_BASE64__</script>
 <script>
-(() => {
+(async () => {
   'use strict';
   const byId = id => document.getElementById(id);
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -36,12 +37,30 @@
     if (className) node.className = className;
     return node;
   };
-  const decode = id => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(byId(id).textContent.trim()), char => char.charCodeAt(0))));
-  let report, files;
+  const bytes = encoded => Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+  const parse = raw => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+  const decode = id => parse(bytes(byId(id).textContent.trim()));
+  const hash = async raw => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)), byte => byte.toString(16).padStart(2, '0')).join('');
+  let report, files, supplement;
   try {
     report = decode('report-data');
     files = object(decode('files-data'));
     if (report === null || typeof report !== 'object' || Array.isArray(report)) throw new Error('报告不是 JSON 对象');
+    const envelope = report;
+    if (typeof envelope.sealedPayloadBase64 === 'string') {
+      const original = bytes(envelope.sealedPayloadBase64);
+      if (await hash(original) !== envelope.manifestHash) throw new Error('原封存字节 SHA-256 不匹配');
+      report = parse(original);
+      report.manifestHash = envelope.manifestHash;
+    }
+    if (envelope.nativeReconciliationSupplement !== undefined) {
+      const outer = object(envelope.nativeReconciliationSupplement);
+      const raw = bytes(outer.supplementPayloadBase64);
+      if (await hash(raw) !== outer.supplementHash) throw new Error('补充记录字节 SHA-256 不匹配');
+      supplement = parse(raw);
+      if (supplement.originalManifestHash !== envelope.manifestHash || supplement.workspaceId !== report.workspaceId || supplement.runId !== object(report.run).runId) throw new Error('补充记录与原封存报告不匹配');
+      supplement.supplementHash = outer.supplementHash;
+    }
   } catch (error) {
     const box = byId('error'); box.classList.remove('hidden'); box.textContent = '无法读取离线报告：' + String(error.message || error); return;
   }
@@ -104,10 +123,10 @@
   function section(parent, name, items, draw, pageSize) {
     const node = element('section', undefined, 'detail-section'); node.append(element('h3', name)); parent.append(node); paged(node, items, draw, name, pageSize);
   }
-  function evidence(parent, id) {
-    const metadata = object(evidenceIndex.get(id));
+  function evidence(parent, id, index = evidenceIndex) {
+    const metadata = object(index.get(id));
     const row = element('div', undefined, 'evidence'); row.append(element('strong', id));
-    const facts = [metadata.kind, metadata.availability, metadata.mask].filter(Boolean).join(' · ');
+    const facts = [metadata.kind, metadata.availability, metadata.truncated ? 'truncated' : undefined, metadata.mask].filter(Boolean).join(' · ');
     if (facts) row.append(element('div', facts, 'sub'));
     const path = 'evidence/' + id;
     const hash = Object.prototype.hasOwnProperty.call(files, path) ? files[path] : undefined;
@@ -175,6 +194,20 @@
     section(node, '运行原生输入', records(report.nativeInputs), nativeInput);
     section(node, '证据问题', list(report.evidenceIssues), (parent, issue) => { const row = element('div', undefined, 'record'); rawDetails(row, '查看问题', issue); parent.append(row); });
   });
+  if (supplement) {
+    byId('native-reconciliation').classList.remove('hidden');
+    fields(byId('native-reconciliation-meta'), [['原 Manifest hash', supplement.originalManifestHash], ['补充 SHA-256', supplement.supplementHash], ['SQLite asOf', supplement.asOf], ['读取时间', supplement.checkedAt]]);
+    const supplementalEvidence = new Map(records(supplement.evidenceManifest).map(item => [item.evidenceId, item]));
+    section(byId('native-reconciliation-body'), '原输入对应证明', records(supplement.inputs), (parent, entry) => {
+      const proof = object(entry.proof), result = object(proof.result), row = element('div', undefined, 'record');
+      row.append(element('strong', entry.inputId), document.createTextNode(' '), badge(proof.status));
+      fields(row, [['Hold', entry.holdId], ['设备', entry.deviceId], ['Session', entry.sessionId], ['Action', entry.actionId], ['Payload hash', entry.payloadHash], ['查询时间', proof.checkedAt], ['Effect', result.effect], ['失败类别', result.failure], ['证据采集失败', proof.evidenceFailure]]);
+      rawDetails(row, '独立原生证明', proof);
+      section(row, '晚到证据', evidenceRefs(list(proof.evidenceRefs)), (parent, id) => evidence(parent, id, supplementalEvidence), 5);
+      parent.append(row);
+    });
+    if (list(supplement.missingEvidenceRefs).length) fields(byId('native-reconciliation-body'), [['缺失证据', supplement.missingEvidenceRefs.join(', ')]]);
+  }
   for (const id of [...new Set(matrix.map(cell => cell.deviceId).filter(id => typeof id === 'string'))]) {
     const option = element('option', deviceOf(id)); option.value = id; byId('device-filter').append(option);
   }

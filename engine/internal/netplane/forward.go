@@ -47,6 +47,13 @@ type flowCapture struct {
 	stageRefs                                        []func(*contracts.Flow, string)
 }
 
+func (record *flowCapture) requestComplete() bool {
+	if record.request.ContentLength >= 0 {
+		return record.requestBody.total == record.request.ContentLength
+	}
+	return record.requestBody.eof
+}
+
 func (record *flowCapture) fail(w http.ResponseWriter, status int, code, message string) {
 	record.flow.Status = int64(status)
 	record.flow.Error = code
@@ -126,6 +133,10 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 		}
 		view.StreamEvidenceRefs = current.StreamEvidenceRefs
 		view.StreamChunkCount = current.StreamChunkCount
+		view.RequestComplete = view.RequestComplete || current.RequestComplete
+		if current.RequestBodyRef != "" {
+			view.RequestBodyRef, view.RequestHash, view.RequestSize = current.RequestBodyRef, current.RequestHash, current.RequestSize
+		}
 		if current.MockState != nil {
 			if view.MockState != nil && *view.MockState != *current.MockState {
 				return errors.New("NETWORK_MOCK_ALLOCATION_CHANGED")
@@ -262,10 +273,13 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 		record.flow.Lifecycle = "interrupted"
 	}
 	if requestDone {
+		record.flow.RequestComplete = record.requestComplete()
 		record.flow.RequestHash = record.requestBody.digest()
 		record.flow.RequestSize = strconv.FormatInt(record.requestBody.total, 10)
 		record.flow.Truncated = record.flow.Truncated || record.requestBody.truncated
-		if record.requestBody.prefix.Len() > 0 {
+		if record.requestBody.bodyRef != "" {
+			record.flow.RequestBodyRef = record.requestBody.bodyRef
+		} else if record.requestBody.prefix.Len() > 0 {
 			record.queueEvidence("request_body", record.requestBody.prefix.Bytes(), func(flow *contracts.Flow, id string) { flow.RequestBodyRef = id })
 		}
 		record.flow.RequestTrailers = trailerMap(record.request.Trailer)
@@ -458,10 +472,18 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	stop := context.AfterFunc(r.Context(), cancel)
 	defer stop()
 	var err error
+	rules, releaseRules, err := binding.acquireRules()
+	if err != nil {
+		http.Error(w, "binding sealed", 503)
+		return
+	}
+	defer releaseRules()
 	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
 	r.Header.Del("X-VILOX-Attempt")
 	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
 	flow.RuleRevision = binding.Info.RuleRevision
+	flow.RequestComplete = r.ContentLength == 0
+	flow.RuleSnapshotID, flow.RulesHash = rules.version, rules.hash
 	flow.Grpc = grpcMediaType(flow.RequestContentType)
 	if r.TLS != nil || r.URL.Scheme == "https" {
 		flow.SourceLevel = "L3"
@@ -471,6 +493,10 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	capture := &flowCapture{n: n, l: l, binding: binding, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
 	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
+	capture.requestBody.expected = r.ContentLength
+	if r.ContentLength != 0 {
+		capture.requestBody.complete = capture.publishRequestBody
+	}
 	defer capture.persist(w)
 	// The handler owns this publisher before any body matcher or transport reads.
 	ensureStream := func() *streamCapture {
@@ -479,7 +505,8 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 		return capture.stream
 	}
-	bodyMatched := binding.plan.needsRequestBody(r)
+	match := &requestMatch{request: r, patterns: rules.plan.patterns}
+	bodyMatched := rules.plan.needsRequestBody(match)
 	var rule *Rule
 	if bodyMatched {
 		if err := capture.start(nil); err != nil {
@@ -491,30 +518,43 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		if r.ContentLength < 0 || flow.Grpc {
 			capture.requestBody.live = ensureStream().body("request")
 		}
-		rule, err = capture.matchRequest(ctx, binding.plan, w, r)
+		rule, err = capture.matchRequest(ctx, rules.plan, w, match)
 		if err != nil {
 			capture.flow.Incomplete = true
+			if capture.requestBody.completionError() != nil {
+				capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
+				return
+			}
 			capture.fail(w, 503, "request_match_unavailable", err.Error())
 			return
 		}
 	} else {
-		rule = selectRule(binding.Rules, r)
+		rule = selectRule(rules.plan.rules, match)
 	}
 	var compiled *compiledRule
 	if rule != nil {
-		compiled = binding.plan.compiled[rule.ID]
+		compiled = rules.plan.compiled[rule.ID]
+	}
+	pins := binding.Info.MockStates
+	applicationID := ""
+	if rule != nil {
+		capture.flow.RuleID, capture.flow.SourceLevel = rule.ID, "L4"
+		if origin := rules.origins[rule.ID]; origin != nil {
+			capture.flow.RuleRevision = origin.application.RuleRevision
+			pins, applicationID = origin.application.MockStates, origin.application.MockID
+		}
 	}
 	var allocation *store.MockAllocation
 	if compiled != nil && compiled.state != nil {
 		capture.flow.RuleID = rule.ID
 		var pin contracts.NetworkMockStatePin
-		for _, candidate := range binding.Info.MockStates {
+		for _, candidate := range pins {
 			if candidate.RuleID == rule.ID {
 				pin = candidate
 				break
 			}
 		}
-		allocation = &store.MockAllocation{Workspace: l.workspaceID, FlowID: flow.FlowID, BindingID: binding.Info.BindingID, RuleRevision: binding.Info.RuleRevision, Pin: pin, Counts: compiled.state.counts, Exhaustion: compiled.state.exhaustion}
+		allocation = &store.MockAllocation{Workspace: l.workspaceID, FlowID: flow.FlowID, BindingID: binding.Info.BindingID, RuleRevision: capture.flow.RuleRevision, ApplicationID: applicationID, SnapshotID: rules.version, Pin: pin, Counts: compiled.state.counts, Exhaustion: compiled.state.exhaustion}
 	}
 	if !bodyMatched {
 		if err := capture.start(allocation); err != nil {
@@ -588,6 +628,18 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.fail(w, 502, "injected_error", "Vilox injected network error")
 			return
 		}
+		if rule.Action == "disconnect" {
+			capture.flow.Error, capture.flow.Incomplete = "injected_disconnect", true
+			if r.ProtoMajor == 2 {
+				// net/http2 owns the stream and emits RST_STREAM(INTERNAL_ERROR)
+				// for ErrAbortHandler; no connection or sibling stream is closed.
+				panic(http.ErrAbortHandler)
+			}
+			if err := c.Close(); err != nil {
+				capture.flow.Error = "disconnect_transport_unconfirmed"
+			}
+			return
+		}
 		if rule.Action == "mock" {
 			if rule.Grpc && *rule.GrpcTrailersOnly && r.ProtoMajor != 2 {
 				capture.fail(w, 400, "grpc_trailers_only_requires_http2", "Vilox trailers-only gRPC Mock requires HTTP/2")
@@ -595,6 +647,10 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			}
 			if _, err := io.Copy(io.Discard, capture.requestBody); err != nil {
 				capture.flow.Incomplete = true
+				if capture.requestBody.completionError() != nil {
+					capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
+					return
+				}
 			}
 			for key, values := range rule.Headers {
 				for _, value := range values {
@@ -721,7 +777,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 				input, err = capture.scope.read(ctx, capture.requestBody)
 			}
 			if err == nil {
-				data, err = capture.scope.patch(ctx, *rule, binding.plan.compiled[rule.ID], input.buffer.Bytes(), r.Header.Get("Content-Encoding"), r.Header.Get("Grpc-Encoding"))
+				data, err = capture.scope.patch(ctx, *rule, rules.plan.compiled[rule.ID], input.buffer.Bytes(), r.Header.Get("Content-Encoding"), r.Header.Get("Grpc-Encoding"))
 			}
 		}
 		if err != nil {
@@ -753,6 +809,10 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	capture.trace.returnedFromTransport()
 	if err != nil {
 		capture.flow.Incomplete = true
+		if capture.requestBody.completionError() != nil {
+			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
+			return
+		}
 		capture.fail(w, 502, "upstream_error", "Vilox upstream unavailable")
 		return
 	}
@@ -824,7 +884,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		} else {
 			input, err = capture.scope.read(ctx, capture.responseBody)
 			if err == nil {
-				data, err = capture.scope.patch(ctx, *rule, binding.plan.compiled[rule.ID], input.buffer.Bytes(), response.Header.Get("Content-Encoding"), response.Header.Get("Grpc-Encoding"))
+				data, err = capture.scope.patch(ctx, *rule, rules.plan.compiled[rule.ID], input.buffer.Bytes(), response.Header.Get("Content-Encoding"), response.Header.Get("Grpc-Encoding"))
 			}
 		}
 		if err != nil {

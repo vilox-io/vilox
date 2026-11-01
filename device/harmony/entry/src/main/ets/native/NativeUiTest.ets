@@ -128,6 +128,8 @@ export class NativeUiTest implements UiTestBackend {
   async getDisplaySize(): Promise<Point> { return this.call<Point>('Driver.getDisplaySize', await this.driverRef(), []); }
   async getDisplayRotation(): Promise<number> { return this.call<number>('Driver.getDisplayRotation', await this.driverRef(), []); }
   async click(x: number, y: number): Promise<void> { await this.call<Object>('Driver.click', await this.driverRef(), [x, y]); }
+  async longClick(x: number, y: number, durationMs: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.longClickAt', await this.driverRef(), [point, durationMs]); }
+  async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
   async inputText(point: Point, text: string, mode: NativeInputMode): Promise<void> { await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]); }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
   async triggerKey(code: number): Promise<void> { await this.call<Object>('Driver.triggerKey', await this.driverRef(), [code]); }

@@ -46,16 +46,18 @@ func (e *ApplyError) Error() string { return "NETWORK_APPLY_RECEIPT_NOT_DURABLE"
 func (e *ApplyError) Unwrap() error { return e.Cause }
 
 type runtimeBinding struct {
-	admission sync.Mutex
-	Active    bindingActivity
-	Info      contracts.Binding
-	Rules     []Rule
-	plan      *rulePlan
-	ruleIDs   map[string]bool
-	Ready     chan struct{}
-	Transport *http.Transport
-	ctx       context.Context
-	cancel    context.CancelFunc
+	admission      sync.Mutex
+	Active         bindingActivity
+	Info           contracts.Binding
+	Rules          []Rule
+	plan           *rulePlan
+	dynamic        *attemptRuleRuntime
+	stateNamespace string
+	ruleIDs        map[string]bool
+	Ready          chan struct{}
+	Transport      *http.Transport
+	ctx            context.Context
+	cancel         context.CancelFunc
 }
 
 func (b *runtimeBinding) enter() bool {
@@ -71,6 +73,7 @@ func (b *runtimeBinding) enter() bool {
 func (b *runtimeBinding) stop() {
 	b.admission.Lock()
 	b.cancel()
+	b.stopAttemptRules()
 	b.Active.retire()
 	b.admission.Unlock()
 }
@@ -161,7 +164,7 @@ func validateRuleShapes(rules []Rule) error {
 			return errors.New("rule delay outside budget")
 		}
 		switch r.Action {
-		case "mock", "pass", "error", "patch", "jsonPatch":
+		case "mock", "pass", "error", "disconnect", "patch", "jsonPatch":
 		default:
 			return errors.New("unsupported rule action")
 		}
@@ -931,7 +934,10 @@ func (n *Netplane) RuleExists(ctx context.Context, workspace, bindingID, ruleID 
 			if binding.Info.BindingID != bindingID {
 				continue
 			}
-			return binding.ruleIDs[ruleID], nil
+			binding.admission.Lock()
+			found := binding.ruleIDs[ruleID] || binding.dynamic != nil && binding.dynamic.knownIDs[ruleID]
+			binding.admission.Unlock()
+			return found, nil
 		}
 	}
 	return false, nil

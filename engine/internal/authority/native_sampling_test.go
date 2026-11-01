@@ -23,7 +23,7 @@ func TestNativeSamplingUsesOnlyTheFactsAndFinalFrameNeeded(t *testing.T) {
 		order := samplingOrder(p)
 		result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("retained-target"))
 		requireNativeOutcome(t, result, err, "succeeded")
-		if !reflect.DeepEqual(*order, []string{"full"}) || len(result.ObservationRefs) != 1 || len(p.inputs()) != 1 {
+		if len(*order) != 0 || len(result.ObservationRefs) != 0 || len(p.inputs()) != 1 {
 			t.Fatal("ready action repeated sampling or admitted a transient frame", *order, result)
 		}
 	})
@@ -68,8 +68,8 @@ func TestNativeSamplingNeverChangesSourceOnReadFailure(t *testing.T) {
 			p.fullRead = func(context.Context, int, *providers.RawObservation) error { return failure }
 			if action {
 				result, err := a.ActionNative(context.Background(), "w", hold.HoldID, "", tapRequest("failed-source"))
-				requireNativeOutcome(t, result, err, "failed")
-				if !reflect.DeepEqual(*order, []string{"full"}) {
+				requireNativeOutcome(t, result, err, "succeeded")
+				if len(*order) != 0 {
 					t.Fatal("failed retained capture selected another source", *order)
 				}
 			} else {
@@ -78,7 +78,7 @@ func TestNativeSamplingNeverChangesSourceOnReadFailure(t *testing.T) {
 					t.Fatal("failed complete read selected another source", *order, err)
 				}
 			}
-			if len(p.inputs()) != 0 {
+			if len(p.inputs()) != map[bool]int{false: 0, true: 1}[action] {
 				t.Fatal("read failure admitted input", p.inputs())
 			}
 		})

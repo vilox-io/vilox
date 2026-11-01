@@ -9,21 +9,28 @@ import (
 	"testing"
 )
 
-const iterationFlowSource = `case: Search
-inputs: {expected: string}
-requires: {screen: {source: ui, required: true}}
-steps:
-  - launch
-  - tap: {id: search}
-  - check: {id: screen, ui: {id: title, text: {equalsFrom: expected}}}
-`
-
-func iterationTestDraft(t *testing.T, source string) map[string]any {
-	t.Helper()
-	return map[string]any{"caseId": "case", "workspaceId": "w", "revision": int64(1), "title": "Search", "sourceKind": "flow", "source": source,
-		"draft": true, "updatedAt": store.Now(), "inputs": map[string]string{"expected": "Search"}, "mockScopes": map[string]any{}, "documentRefs": []string{}}
+func iterationPlan() map[string]any {
+	return map[string]any{"options": map[string]any{"requires": map[string]any{"screen": map[string]any{"source": "ui", "required": true}}}, "setup": []any{}, "cleanup": []any{}, "steps": []any{
+		map[string]any{"operation": "launch", "params": map[string]any{}},
+		map[string]any{"operation": "native.action", "params": map[string]any{"action": "tap", "selector": map[string]any{"id": "search"}}},
+		map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "screen", "selector": map[string]any{"id": "title"}, "matcher": "text", "expected": "Search"}},
+	}}
 }
 
+var iterationSource = generatedPlanSource("Search empty result", iterationPlan())
+
+func changedIterationPlan(mutate func(map[string]any)) map[string]any {
+	p := iterationPlan()
+	mutate(p)
+	return p
+}
+func iterationStep(plan map[string]any, index int) map[string]any {
+	return plan["steps"].([]any)[index].(map[string]any)["params"].(map[string]any)
+}
+func iterationTestDraft(t *testing.T, source string) map[string]any {
+	t.Helper()
+	return map[string]any{"caseId": "case", "workspaceId": "w", "revision": int64(1), "title": "Search", "sourceKind": "typescript", "source": source, "draft": true, "updatedAt": store.Now(), "mockScopes": map[string]any{}, "documentRefs": []string{}}
+}
 func iterationCandidate(t *testing.T, baseline map[string]any) map[string]any {
 	t.Helper()
 	candidate, err := iterationObject(baseline)
@@ -35,7 +42,6 @@ func iterationCandidate(t *testing.T, baseline map[string]any) map[string]any {
 	candidate["baseCase"] = contracts.CaseDraftBase{CaseID: baseline["caseId"].(string), Revision: revision}
 	return candidate
 }
-
 func savedIteration(t *testing.T, draft map[string]any) map[string]any {
 	t.Helper()
 	iteration, err := iterationObject(draft["iteration"])
@@ -47,7 +53,6 @@ func savedIteration(t *testing.T, draft map[string]any) map[string]any {
 	}
 	return iteration
 }
-
 func hasIterationChange(t *testing.T, iteration map[string]any, category, operation, id string) bool {
 	t.Helper()
 	for _, raw := range iteration["changes"].([]any) {
@@ -58,67 +63,77 @@ func hasIterationChange(t *testing.T, iteration map[string]any, category, operat
 	}
 	return false
 }
+func requireSourceReview(t *testing.T, iteration map[string]any) {
+	t.Helper()
+	if iteration["state"] != "unavailable" || iteration["error"] != "CASE_ITERATION_TYPESCRIPT_REVIEW_REQUIRED" || len(iteration["changes"].([]any)) != 0 {
+		t.Fatal("changed executable source claimed a proven criterion comparison", iteration)
+	}
+}
 
+func addedIterationPlan() map[string]any {
+	plan := iterationPlan()
+	plan["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
+	plan["steps"] = append(plan["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "visible"}})
+	return plan
+}
 func TestDraftIterationTracksCompleteCriteriaAndActionContext(t *testing.T) {
-	for _, scenario := range []struct {
-		name, source, state, category, operation, id string
-	}{
-		{"format", strings.ReplaceAll(iterationFlowSource, "{id: search}", "{ id: search }"), "unchanged", "", "", ""},
-		{"add-check", strings.Replace(iterationFlowSource, "requires: {screen: {source: ui, required: true}}", "requires: {screen: {source: ui, required: true}, hint: ui}", 1) + "  - check: {id: hint, ui: {id: hint}}\n", "additive", "check", "add", "hint"},
-		{"input-type", strings.Replace(iterationFlowSource, "expected: string", "expected: number", 1), "review_required", "input_declaration", "modify", "expected"},
-		{"remove-input", strings.Replace(iterationFlowSource, "inputs: {expected: string}\n", "", 1), "review_required", "input_declaration", "remove", "expected"},
-		{"optional-obligation", strings.Replace(iterationFlowSource, "required: true", "required: false", 1), "review_required", "obligation", "modify", "screen"},
-		{"remove-obligation", strings.Replace(iterationFlowSource, "requires: {screen: {source: ui, required: true}}", "requires: {}", 1), "review_required", "obligation", "remove", "screen"},
-		{"text-to-visible", strings.Replace(iterationFlowSource, ", text: {equalsFrom: expected}", "", 1), "review_required", "check", "modify", "screen"},
-		{"change-selector", strings.Replace(iterationFlowSource, "id: title", "id: other", 1), "review_required", "check", "modify", "screen"},
-		{"remove-check", strings.Replace(iterationFlowSource, "  - check: {id: screen, ui: {id: title, text: {equalsFrom: expected}}}\n", "", 1), "review_required", "check", "remove", "screen"},
-		{"move-check", strings.Replace(iterationFlowSource, "  - tap: {id: search}\n  - check: {id: screen, ui: {id: title, text: {equalsFrom: expected}}}", "  - check: {id: screen, ui: {id: title, text: {equalsFrom: expected}}}\n  - tap: {id: search}", 1), "review_required", "check_position", "modify", "screen"},
-		{"same-action-count-different-target", strings.Replace(iterationFlowSource, "id: search", "id: other", 1), "review_required", "check_position", "modify", "screen"},
-		{"new-shared-network-environment", strings.Replace(iterationFlowSource, "steps:", "network: {scope: changed}\nsteps:", 1), "review_required", "check_dependency", "modify", "flow.network"},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			baseline := iterationTestDraft(t, iterationFlowSource)
+	// Ordinary TypeScript may hide dependencies. Even a visually additive
+	// check or formatting edit has no proven semantic comparison.
+	moved := iterationPlan()
+	steps := moved["steps"].([]any)
+	steps[1], steps[2] = steps[2], steps[1]
+	removed := iterationPlan()
+	removed["steps"] = removed["steps"].([]any)[:2]
+	environment := iterationPlan()
+	environment["options"].(map[string]any)["network"] = map[string]any{"scope": "changed"}
+	scenarios := map[string]string{
+		"format":                             strings.Replace(iterationSource, "async context", "async  context", 1),
+		"add-check":                          generatedPlanSource("Search empty result", addedIterationPlan()),
+		"fixed-value-type":                   "const expected: number = 1;\n" + iterationSource,
+		"remove-fixed-expected":              strings.Replace(iterationSource, `"expected":"Search",`, "", 1),
+		"optional-obligation":                strings.Replace(iterationSource, `"required":true`, `"required":false`, 1),
+		"remove-obligation":                  strings.Replace(iterationSource, `"requires":{"screen":{"required":true,"source":"ui"}}`, `"requires":{}`, 1),
+		"text-to-visible":                    strings.Replace(iterationSource, `"matcher":"text"`, `"matcher":"visible"`, 1),
+		"change-selector":                    strings.Replace(iterationSource, `"id":"title"`, `"id":"other"`, 1),
+		"remove-check":                       generatedPlanSource("Search empty result", removed),
+		"move-check":                         generatedPlanSource("Search empty result", moved),
+		"same-action-count-different-target": strings.Replace(iterationSource, `"id":"search"`, `"id":"other"`, 1),
+		"new-shared-network-environment":     generatedPlanSource("Search empty result", environment),
+	}
+	for name, source := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			if source == iterationSource {
+				t.Fatal("counterexample did not change source")
+			}
+			baseline := iterationTestDraft(t, iterationSource)
 			candidate := iterationCandidate(t, baseline)
-			candidate["source"] = scenario.source
+			candidate["source"] = source
 			if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
 				t.Fatal(err)
 			}
-			iteration := savedIteration(t, candidate)
-			if iteration["state"] != scenario.state {
-				t.Fatal(iteration)
-			}
-			if scenario.category != "" && !hasIterationChange(t, iteration, scenario.category, scenario.operation, scenario.id) {
-				t.Fatal("missing exact changed criterion", iteration)
+			requireSourceReview(t, savedIteration(t, candidate))
+			if err := validateAutomaticDraft(candidate); err == nil || err.Error() != "CASE_ITERATION_REVIEW_REQUIRED" {
+				t.Fatal("source change bypassed automatic admission", err)
 			}
 		})
 	}
 }
-
 func TestDraftIterationDoesNotMistakeCheckInsertionForActionMovement(t *testing.T) {
-	baseline := iterationTestDraft(t, iterationFlowSource)
-	candidate := iterationCandidate(t, baseline)
-	candidate["source"] = strings.Replace(strings.Replace(iterationFlowSource, "required: true}}", "required: true}, hint: ui}", 1), "  - check: {id: screen", "  - check: {id: hint, ui: {id: hint}}\n  - check: {id: screen", 1)
-	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
-		t.Fatal(err)
-	}
-	iteration := savedIteration(t, candidate)
-	if iteration["state"] != "additive" || hasIterationChange(t, iteration, "check_position", "modify", "screen") {
-		t.Fatal("absolute step indexes caused a false movement", iteration)
-	}
-	baseline["source"] = iterationFlowSource + "  - check: {id: screen, ui: {id: title}}\n"
-	candidate = iterationCandidate(t, baseline)
-	candidate["source"] = iterationFlowSource
-	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
-		t.Fatal(err)
-	}
-	iteration = savedIteration(t, candidate)
-	if !hasIterationChange(t, iteration, "check", "remove", "screen") {
-		t.Fatal("a duplicate obligation occurrence disappeared", iteration)
+	duplicate := iterationPlan()
+	duplicate["steps"] = append(duplicate["steps"].([]any), duplicate["steps"].([]any)[2])
+	for _, pair := range [][2]string{{iterationSource, generatedPlanSource("Search empty result", addedIterationPlan())}, {generatedPlanSource("Search empty result", duplicate), iterationSource}} {
+		baseline := iterationTestDraft(t, pair[0])
+		candidate := iterationCandidate(t, baseline)
+		candidate["source"] = pair[1]
+		if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
+			t.Fatal(err)
+		}
+		requireSourceReview(t, savedIteration(t, candidate))
 	}
 }
 
-func TestDraftIterationRecomputesManualInputsMockAndUnavailableSource(t *testing.T) {
-	baseline := iterationTestDraft(t, iterationFlowSource)
+func TestDraftIterationRecomputesManualValuesMockAndUnavailableSource(t *testing.T) {
+	baseline := iterationTestDraft(t, iterationSource)
 	baseline["mockScopes"] = map[string]any{"scope": []any{map[string]any{"id": "r", "action": "mock", "delayMs": 0, "body": "", "status": 200}}}
 	candidate := iterationCandidate(t, baseline)
 	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
@@ -128,38 +143,46 @@ func TestDraftIterationRecomputesManualInputsMockAndUnavailableSource(t *testing
 	if initial["state"] != "unchanged" {
 		t.Fatal("optional zero Mock values were lost", initial)
 	}
-	for _, scenario := range []string{"inputs", "mock", "invalid-source", "non-flow"} {
+	for _, scenario := range []string{"fixed-value", "mock", "invalid-source", "legacy-flow"} {
 		t.Run(scenario, func(t *testing.T) {
 			edited := iterationCandidate(t, candidate)
 			delete(edited, "iteration")
-			delete(edited, "baseCase") // Manual save's source-change path drops old model context.
+			delete(edited, "baseCase")
 			switch scenario {
-			case "inputs":
-				edited["inputs"] = map[string]string{"expected": "Other"}
+			case "fixed-value":
+				edited["source"] = strings.Replace(iterationSource, `"expected":"Search"`, `"expected":"Other"`, 1)
 			case "mock":
 				edited["mockScopes"] = map[string]any{"scope": []any{map[string]any{"id": "r", "action": "mock", "delayMs": 0, "body": "changed", "status": 200}}}
 			case "invalid-source":
-				edited["source"] = "requires: [\n"
-			case "non-flow":
-				edited["sourceKind"] = "typescript"
+				edited["source"] = "import { test } from '@vilox/test'; test("
+			case "legacy-flow":
+				edited["sourceKind"] = "flow"
 			}
 			if err := recomputeDraftIteration(candidate, edited, acceptedCaseBaseline{}); err != nil {
 				t.Fatal(err)
 			}
-			iteration := savedIteration(t, edited)
-			want := "review_required"
-			if scenario == "invalid-source" || scenario == "non-flow" {
-				want = "unavailable"
+			if scenario == "legacy-flow" {
+				if validateCollectionDraft(edited) == nil {
+					t.Fatal("legacy source kind accepted")
+				}
+				return
 			}
-			if iteration["state"] != want || iteration["baselineHash"] != initial["baselineHash"] || iteration["changesHash"] == initial["changesHash"] || edited["baseCase"] == nil {
-				t.Fatal("manual edit discarded or reused stale comparison", iteration)
+			it := savedIteration(t, edited)
+			if it["baselineHash"] != initial["baselineHash"] || it["changesHash"] == initial["changesHash"] || edited["baseCase"] == nil {
+				t.Fatal("manual edit discarded or reused stale comparison", it)
+			}
+			if scenario == "mock" {
+				if it["state"] != "review_required" || !hasIterationChange(t, it, "check_dependency", "modify", "mockScopes.scope") {
+					t.Fatal(it)
+				}
+			} else {
+				requireSourceReview(t, it)
 			}
 		})
 	}
 }
-
 func TestDraftIterationRejectsDetachedHashesAndUnknownCollectionFields(t *testing.T) {
-	baseline := iterationTestDraft(t, iterationFlowSource)
+	baseline := iterationTestDraft(t, iterationSource)
 	candidate := iterationCandidate(t, baseline)
 	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
 		t.Fatal(err)
@@ -182,7 +205,7 @@ func TestDraftIterationRejectsDetachedHashesAndUnknownCollectionFields(t *testin
 			case "unknown-field":
 				edited["discardedByNarrowProjection"] = true
 			}
-			if err := validateCollectionDraft(edited); err == nil {
+			if validateCollectionDraft(edited) == nil {
 				t.Fatal("invalid complete snapshot accepted", scenario)
 			}
 		})
@@ -192,21 +215,21 @@ func TestDraftIterationRejectsDetachedHashesAndUnknownCollectionFields(t *testin
 func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTry(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	baseline, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+	baseline, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	caseID := baseline["caseId"].(string)
-	revision := baseline["revision"].(int64)
-	weakened := strings.Replace(iterationFlowSource, ", text: {equalsFrom: expected}", "", 1)
-	gateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
+	caseID, revision := baseline["caseId"].(string), baseline["revision"].(int64)
+	weakenedPlan := changedIterationPlan(func(p map[string]any) { q := iterationStep(p, 2); q["matcher"] = "visible"; delete(q, "expected") })
+	gateway, _ := localMockPlanner(t, o, plannerOutput(weakenedPlan, nil))
 	result, err := o.SubmitVerification(ctx, "w", "Change the old requirement", map[string]any{"screen": "Visibility is now sufficient"}, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
 	if err != nil || result["state"] != "review_required" || result["run"] != nil {
 		t.Fatal("changed criteria were rejected or silently dispatched", result, err)
 	}
 	draft := result["draft"].(map[string]any)
 	iteration := savedIteration(t, draft)
-	if draft["caseId"] != caseID || draft["revision"] != revision+1 || iteration["state"] != "review_required" {
+	requireSourceReview(t, iteration)
+	if draft["caseId"] != caseID || draft["revision"] != revision+1 {
 		t.Fatal(draft)
 	}
 	for _, kind := range []string{"run", "run_plan", "hold", "input", "attempt", "network_session", "case_version"} {
@@ -227,67 +250,60 @@ func TestVerificationSavesChangedCriteriaWithoutDispatchAndAllowsExactExplicitTr
 	if err != nil {
 		t.Fatal("explicit exact trial was permanently forbidden", err)
 	}
-	waitVerificationRun(t, o, run.RunID) // Collection fixture: no native provider/input.
-	// A successful trial is not acceptance. Keep this chain unfrozen while
-	// checking that model continuations and manual edits retain its baseline.
-	secondFlow := strings.Replace(weakened, "required: true}}", "required: true}, hint: ui}", 1) + "  - check: {id: hint, ui: {id: hint}}\n"
-	secondGateway, _ := localMockPlanner(t, o, plannerOutput(secondFlow, nil))
+	waitVerificationRun(t, o, run.RunID)
+	secondPlan, _ := iterationObject(weakenedPlan)
+	secondPlan["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
+	secondPlan["steps"] = append(secondPlan["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "visible"}})
+	secondGateway, _ := localMockPlanner(t, o, plannerOutput(secondPlan, nil))
 	second, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: exact}, secondGateway)
 	if err != nil || second["state"] != "review_required" || second["run"] != nil {
-		t.Fatal("second model iteration laundered the changed criterion", second, err)
+		t.Fatal("second model iteration laundered changed source", second, err)
 	}
 	secondIteration := savedIteration(t, second["draft"].(map[string]any))
-	if secondIteration["baselineHash"] != iteration["baselineHash"] || !hasIterationChange(t, secondIteration, "check", "modify", "screen") {
-		t.Fatal("second iteration silently adopted the first proposal", secondIteration)
+	requireSourceReview(t, secondIteration)
+	if secondIteration["baselineHash"] != iteration["baselineHash"] {
+		t.Fatal("second iteration silently adopted first proposal", secondIteration)
 	}
 	secondDraft := second["draft"].(map[string]any)
 	revision = secondDraft["revision"].(int64)
-	manual, err := o.SaveDraft(ctx, "w", caseID, "manual", "requires: [\n", "flow", nil, nil, &revision)
-	if err != nil || savedIteration(t, manual)["state"] != "unavailable" {
-		t.Fatal("temporarily invalid manual edit lost its baseline", manual, err)
+	manual, err := o.SaveDraft(ctx, "w", caseID, "manual", "import { test } from '@vilox/test'; test(", "typescript", nil, &revision)
+	if err != nil {
+		t.Fatal(err)
 	}
+	requireSourceReview(t, savedIteration(t, manual))
 	revision = manual["revision"].(int64)
-	restored, err := o.SaveDraft(ctx, "w", caseID, "manual", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, &revision)
+	restored, err := o.SaveDraft(ctx, "w", caseID, "manual", iterationSource, "typescript", nil, &revision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	restoredIteration := savedIteration(t, restored)
 	if restoredIteration["state"] != "unchanged" || restoredIteration["baselineHash"] != iteration["baselineHash"] || restored["baseCase"] == nil {
-		t.Fatal("manual restoration did not recompute against the real baseline", restored)
+		t.Fatal("restoration did not recompute real baseline", restored)
 	}
 	revision = restored["revision"].(int64)
 	if _, err = o.Freeze(ctx, "w", caseID, "", &revision); err != nil {
-		t.Fatal("explicit new-version publication was forbidden", err)
+		t.Fatal("explicit new-version publication forbidden", err)
 	}
 }
-
-func TestAdditiveVerificationRunsAndAutomaticAdmissionCannotBypassReview(t *testing.T) {
+func TestAddedTypeScriptCheckRequiresReviewAndAutomaticAdmissionCannotBypassIt(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	baseline, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+	baseline, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	caseID, revision := baseline["caseId"].(string), baseline["revision"].(int64)
-	added := strings.Replace(iterationFlowSource, "required: true}}", "required: true}, hint: ui}", 1) + "  - check: {id: hint, ui: {id: hint}}\n"
+	added := iterationPlan()
+	added["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
+	added["steps"] = append(added["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "visible"}})
 	gateway, _ := localMockPlanner(t, o, plannerOutput(added, nil))
 	result, err := o.SubmitVerification(ctx, "w", "Add hint", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway)
-	if err != nil || result["state"] != "running" || result["run"] == nil {
-		t.Fatal("additive planning was blocked unnecessarily", result, err)
+	if err != nil || result["state"] != "review_required" || result["run"] != nil {
+		t.Fatal("executable addition was implicitly accepted", result, err)
 	}
-	run := result["run"].(contracts.Run)
-	waitVerificationRun(t, o, run.RunID)
 	draft := result["draft"].(map[string]any)
-	if savedIteration(t, draft)["state"] != "additive" {
-		t.Fatal(draft)
-	}
-	revision = draft["revision"].(int64)
-	modified, err := o.SaveDraft(ctx, "w", caseID, "changed", strings.Replace(added, ", text: {equalsFrom: expected}", "", 1), "flow", nil, nil, &revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exact := modified["revision"].(int64)
-	collected, err := o.collectDraftDefinition(ctx, "w", caseID, exact)
+	requireSourceReview(t, savedIteration(t, draft))
+	collected, err := o.collectDraftDefinition(ctx, "w", caseID, draft["revision"].(int64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,70 +313,44 @@ func TestAdditiveVerificationRunsAndAutomaticAdmissionCannotBypassReview(t *test
 	}
 	_, err = o.runAdmissionDocuments(ctx, contracts.Run{WorkspaceID: "w", Kind: "draft", DefinitionHash: collected.definition.DefinitionHash, DeviceIDs: []string{"android"}}, runAdmission{request: request, draft: &collected})
 	if err == nil || err.Error() != "CASE_ITERATION_REVIEW_REQUIRED" {
-		t.Fatal("automatic admission trusted request/UI state over criteria", err)
+		t.Fatal("automatic admission trusted UI state", err)
 	}
 }
-
 func TestDraftIterationNetworkConditionsAndIndirectParametersRemainVisible(t *testing.T) {
 	baseline := iterationTestDraft(t, generatedMockFlow)
 	baseline["mockScopes"] = proposedScopes()
-	for _, source := range []string{
-		strings.Replace(generatedMockFlow, "search-response", "other-rule", 1),
-		strings.Replace(generatedMockFlow, "10s", "20s", 1),
-		strings.Replace(generatedMockFlow, "within: \"10s\"", "within: \"10s\", sourceStrength: weak", 1),
-	} {
+	for _, source := range []string{strings.Replace(generatedMockFlow, "search-response", "other-rule", 1), strings.Replace(generatedMockFlow, "10000", "20000", 1), generatedMockFlow + "\nconst sourceStrength = 'weak';\n"} {
+		if source == generatedMockFlow {
+			t.Fatal("network counterexample unchanged")
+		}
 		candidate := iterationCandidate(t, baseline)
 		candidate["source"] = source
 		if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
 			t.Fatal(err)
 		}
-		iteration := savedIteration(t, candidate)
-		if iteration["state"] != "review_required" || !hasIterationChange(t, iteration, "check", "modify", "search-hit") {
-			t.Fatal("a non-text check condition disappeared", iteration)
-		}
+		requireSourceReview(t, savedIteration(t, candidate))
 	}
 }
-
-func TestDraftIterationAddedScopeAlreadySelectedByOldFlowNeedsReview(t *testing.T) {
+func TestDraftIterationAddedScopeAlreadySelectedByExistingSourceNeedsReview(t *testing.T) {
 	baseline := iterationTestDraft(t, generatedMockFlow)
-	baseline["mockScopes"] = map[string]any{}
 	candidate := iterationCandidate(t, baseline)
 	candidate["mockScopes"] = proposedScopes()
 	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
 		t.Fatal(err)
 	}
-	iteration := savedIteration(t, candidate)
-	if iteration["state"] != "review_required" || !hasIterationChange(t, iteration, "check_dependency", "modify", "mockScopes.search-empty") {
-		t.Fatal("supplying a previously selected scope was treated as independent addition", iteration)
+	it := savedIteration(t, candidate)
+	if it["state"] != "review_required" || !hasIterationChange(t, it, "check_dependency", "modify", "mockScopes.search-empty") {
+		t.Fatal("selected scope was treated as independent addition", it)
 	}
 }
-
-func TestDraftIterationDoesNotClaimCrossParserScalarEquivalence(t *testing.T) {
-	for _, value := range []string{".inf", "012", "9007199254740992", "2026-10-21", "!custom value"} {
-		baseline := iterationTestDraft(t, iterationFlowSource)
+func TestDraftIterationDoesNotClaimScalarOrNumericNotationEquivalence(t *testing.T) {
+	for _, value := range []string{"Infinity", "012", "9007199254740992", "'2026-10-21'", "unknownValue", "0.5", "5e-1", "'5e-1'"} {
+		baseline := iterationTestDraft(t, iterationSource)
 		candidate := iterationCandidate(t, baseline)
-		candidate["source"] = strings.Replace(iterationFlowSource, "id: search", "id: search, value: "+value, 1)
+		candidate["source"] = "const threshold = " + value + ";\n" + iterationSource
 		if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
 			t.Fatal(value, err)
 		}
-		if iteration := savedIteration(t, candidate); iteration["state"] != "unavailable" {
-			t.Fatal("unsupported scalar projection claimed an equivalent comparison", value, iteration)
-		}
-	}
-	baseline := iterationTestDraft(t, strings.Replace(iterationFlowSource, "id: search", "id: search, threshold: 0.5", 1))
-	candidate := iterationCandidate(t, baseline)
-	candidate["source"] = strings.Replace(baseline["source"].(string), "threshold: 0.5", "threshold: 5e-1", 1)
-	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
-		t.Fatal(err)
-	}
-	if iteration := savedIteration(t, candidate); iteration["state"] != "unchanged" {
-		t.Fatal("ordinary finite decimals with the same JS numeric value were blocked", iteration)
-	}
-	candidate["source"] = strings.Replace(baseline["source"].(string), "threshold: 0.5", "threshold: 0.6", 1)
-	if err := recomputeDraftIteration(baseline, candidate, acceptedCaseBaseline{}); err != nil {
-		t.Fatal(err)
-	}
-	if iteration := savedIteration(t, candidate); iteration["state"] != "review_required" {
-		t.Fatal("a changed finite decimal disappeared", iteration)
+		requireSourceReview(t, savedIteration(t, candidate))
 	}
 }

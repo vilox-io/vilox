@@ -103,7 +103,7 @@ allowed_imports = {
     'store': {'contracts'},
     'workersup': {'contracts', 'selector', 'store', 'processgroup'},
     'processgroup': set(),
-    'runtimecontrol': {'client', 'contracts', 'localipc', 'payload'},
+    'runtimecontrol': {'client', 'contracts', 'errs', 'localipc', 'payload'},
 }
 forbidden_imports = {
     'authority': {'orchestrator', 'workersup', 'model', 'netplane'},

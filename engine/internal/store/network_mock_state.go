@@ -140,6 +140,7 @@ func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected str
 
 type MockAllocation struct {
 	Workspace, FlowID, BindingID, RuleRevision string
+	ApplicationID, SnapshotID                  string
 	Pin                                        contracts.NetworkMockStatePin
 	Counts                                     []int64
 	Exhaustion                                 string
@@ -161,6 +162,20 @@ func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, reques
 	}
 	if err != nil {
 		return decision, err
+	}
+	if request.ApplicationID != "" {
+		err = tx.QueryRowContext(ctx, `SELECT json_extract(a.body,'$.ruleRevision'),
+ EXISTS(SELECT 1 FROM json_each(a.body,'$.mockStates') p WHERE json_extract(p.value,'$.ruleId')=? AND json_extract(p.value,'$.stateRef')=? AND json_extract(p.value,'$.generation')=? AND json_extract(p.value,'$.programHash')=?)
+ FROM docs a JOIN docs v ON v.kind='network_attempt_rule_snapshot' AND v.id=? AND v.workspace=a.workspace
+ WHERE a.kind='network_rule_application' AND a.id=? AND a.workspace=? AND json_extract(a.body,'$.bindingId')=?
+ AND json_extract(v.body,'$.bindingId')=? AND EXISTS(SELECT 1 FROM json_each(v.body,'$.applications') WHERE value=a.id)`,
+			request.Pin.RuleID, request.Pin.StateRef, request.Pin.Generation, request.Pin.ProgramHash, request.SnapshotID, request.ApplicationID, request.Workspace, request.BindingID, request.BindingID).Scan(&revision, &pinned)
+		if errors.Is(err, sql.ErrNoRows) {
+			return decision, ErrMockState
+		}
+		if err != nil {
+			return decision, err
+		}
 	}
 	if !pinned || !ready || state != "active" || revision != request.RuleRevision || bindingID != request.BindingID {
 		return decision, ErrMockState

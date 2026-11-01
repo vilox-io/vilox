@@ -9,16 +9,16 @@ import (
 	"errors"
 )
 
-type FlowExportArchive struct {
+type CaseExportArchive struct {
 	ArchiveBase64 string `json:"archiveBase64"`
 	FileName      string `json:"fileName"`
 	ContentType   string `json:"contentType"`
 }
 
-const flowExportReadme = `# Vilox Flow export
+const caseExportReadme = `# Vilox TypeScript export
 
 This archive contains case.vilox.ts and its validated mock-scopes.json.
-The TypeScript embeds the saved Flow and its input values. The JSON file
+The TypeScript is the exact reviewed source. The JSON file
 preserves the draft's complete Mock scopes; {} explicitly means this draft
 contains no Mock scopes. Project configuration is supplied by the importing workspace.
 
@@ -31,7 +31,7 @@ this archive does not create an independently configured App environment.
 Merge the JSON into your existing vilox.config.ts. Preserve every existing
 configuration field and Mock scope. Review any same-name scope before merging:
 the imported scope takes precedence in the example below. Rename both the
-scope in the exported Flow and the JSON key if a collision must be avoided.
+scope in the exported TypeScript and the JSON key if a collision must be avoided.
 Move the current default configuration object into existingConfig, retaining
 its full contents. The following is a complete minimal example; keep your
 actual app, assets, run and other fields in existingConfig:
@@ -63,33 +63,24 @@ apply rules to existing capture sessions or assert that the test has passed.
 
 // ExportDraft keeps author code, values and Mock scopes together without
 // writing into the author's project or exporting the workspace's credentials.
-func (o *Orchestrator) ExportDraft(ctx context.Context, workspace, caseID string, expectedRevision int64) (FlowExportArchive, error) {
+func (o *Orchestrator) ExportDraft(ctx context.Context, workspace, caseID string, expectedRevision int64) (CaseExportArchive, error) {
 	if expectedRevision < 1 {
-		return FlowExportArchive{}, errors.New("CASE_DRAFT_REVISION_REQUIRED")
+		return CaseExportArchive{}, errors.New("CASE_DRAFT_REVISION_REQUIRED")
 	}
 	draft, _, _, err := o.readCollectionDraft(ctx, workspace, caseID, expectedRevision)
 	if err != nil {
-		return FlowExportArchive{}, err
-	}
-	if draft.SourceKind != "flow" {
-		return FlowExportArchive{}, errors.New("FLOW_DRAFT_REQUIRED")
+		return CaseExportArchive{}, err
 	}
 	if draft.MockScopes == nil {
 		draft.MockScopes = map[string]any{}
 	}
 	if err := validateMockScopes(ctx, draft.MockScopes); err != nil {
-		return FlowExportArchive{}, err
+		return CaseExportArchive{}, err
 	}
-	if o.Workers == nil {
-		return FlowExportArchive{}, errors.New("WORKER_UNAVAILABLE")
-	}
-	source, err := o.Workers.ExportFlow(ctx, draft.Source, draft.Inputs)
-	if err != nil {
-		return FlowExportArchive{}, err
-	}
+	source := draft.Source
 	rules, err := json.MarshalIndent(draft.MockScopes, "", "  ")
 	if err != nil {
-		return FlowExportArchive{}, err
+		return CaseExportArchive{}, err
 	}
 	rules = append(rules, '\n')
 	var output bytes.Buffer
@@ -97,19 +88,19 @@ func (o *Orchestrator) ExportDraft(ctx context.Context, workspace, caseID string
 	for _, file := range []struct {
 		name string
 		body []byte
-	}{{"case.vilox.ts", []byte(source)}, {"mock-scopes.json", rules}, {"README.md", []byte(flowExportReadme)}} {
+	}{{"case.vilox.ts", []byte(source)}, {"mock-scopes.json", rules}, {"README.md", []byte(caseExportReadme)}} {
 		header := &zip.FileHeader{Name: file.name, Method: zip.Deflate}
 		header.SetMode(0600)
 		entry, err := archive.CreateHeader(header)
 		if err != nil {
-			return FlowExportArchive{}, err
+			return CaseExportArchive{}, err
 		}
 		if _, err = entry.Write(file.body); err != nil {
-			return FlowExportArchive{}, err
+			return CaseExportArchive{}, err
 		}
 	}
 	if err := archive.Close(); err != nil {
-		return FlowExportArchive{}, err
+		return CaseExportArchive{}, err
 	}
-	return FlowExportArchive{ArchiveBase64: base64.StdEncoding.EncodeToString(output.Bytes()), FileName: "vilox-case.zip", ContentType: "application/zip"}, nil
+	return CaseExportArchive{ArchiveBase64: base64.StdEncoding.EncodeToString(output.Bytes()), FileName: "vilox-case.zip", ContentType: "application/zip"}, nil
 }

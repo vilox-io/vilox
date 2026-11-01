@@ -1,20 +1,21 @@
 import SwiftUI
 
-/// Launch arguments (spec.yaml app.launchArguments): `-labServer URL` style
-/// arguments or environment variables of the same name.
+/// Portable app.launch arguments are explicitly injected by the iOS executor
+/// into XCUIApplication.launchEnvironment. Read that one device launch channel.
 enum LabConfig {
     static func value(_ key: String) -> String? {
-        if let v = ProcessInfo.processInfo.environment[key] { return v }
-        if let v = UserDefaults.standard.string(forKey: key) { return v }  // `-key value` launch argument
-        return nil
+        return ProcessInfo.processInfo.environment[key]
     }
     static let server: String = {
-        var s = value("labServer") ?? "http://127.0.0.1:8787"
+        var s = value("labServer") ?? ""
         while s.hasSuffix("/") { s.removeLast() }
         return s
     }()
     static let renderDelay = value("labRenderDelay") ?? "random"
+    static let startup = value("labStartup") == "on"
     static let run = value("labRun") ?? ""
+    static let serverInstance = value("labServerInstance") ?? ""
+    static let processId = "\(ProcessInfo.processInfo.processIdentifier):\(UUID().uuidString)"
 
     static func delayMs() -> Int {
         switch renderDelay {
@@ -30,6 +31,7 @@ let screens: [(id: String, title: String)] = [
     ("login", "Login & Forms"), ("list", "Long List"), ("anim", "Animations"), ("overlay", "Overlays"),
     ("dup", "Duplicates"), ("gesture", "Gestures"), ("keyboard", "Keyboard"), ("hybrid", "Hybrid"),
     ("network", "Network"), ("lifecycle", "Lifecycle"), ("delay", "Random Delay"), ("shop", "Shop"),
+    ("render", "Rendering"), ("components", "Components"), ("media", "Media"), ("startup", "Startup"),
 ]
 
 func titleOf(_ route: String) -> String {
@@ -46,13 +48,16 @@ final class LabState: ObservableObject {
     @Published var deepLink: String?
     @Published var hybridFromWeb: String?
     @Published var resumes = 0
+    var startupPending = LabConfig.startup
     let coldStarts: Int
+    let crashSource = UserDefaults.standard.string(forKey: "labCrashSource") ?? "none"
 
     init() {
         // Persisted counter, incremented once per process start.
         let n = UserDefaults.standard.integer(forKey: "labColdStarts") + 1
         UserDefaults.standard.set(n, forKey: "labColdStarts")
         coldStarts = n
+        if startupPending { path = ["startup"] }
     }
 
     func push(_ route: String) { path.append(route) }
@@ -88,7 +93,7 @@ struct ViloxLabApp: App {
             .environmentObject(shop)
             .onOpenURL { state.open($0) }
         }
-        .onChange(of: phase) { _, now in
+        .onChange(of: phase) { now in
             if now == .background { wasBackground = true }
             if now == .active, wasBackground { wasBackground = false; state.resumes += 1 }
         }
@@ -158,6 +163,10 @@ struct ScreenHost: View {
         case "lifecycle": LifecycleScreen()
         case "delay": DelayScreen()
         case "shop": ShopScreen()
+        case "render": RenderingScreen()
+        case "components": ComponentsScreen()
+        case "media": MediaScreen()
+        case "startup": StartupScreen()
         case "cart": CartScreen()
         case "orders": OrdersScreen()
         default:

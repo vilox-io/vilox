@@ -1,5 +1,6 @@
 // Package extensions manages optional CLI commands and testing assets.
-// Company-specific operations belong to extension executables, never Engine RPC.
+// Company-specific operations belong to extension executables. The Engine may
+// execute only explicit decoder contributions, never arbitrary CLI commands.
 package extensions
 
 import (
@@ -18,14 +19,19 @@ type Command struct {
 	Description string `json:"description"`
 }
 
+type Decoder struct {
+	ID         string `json:"id"`
+	Command    string `json:"command"`
+	SchemaPath string `json:"schemaPath"`
+}
+
 type Template struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	Source      string            `json:"source"`
-	SourceKind  string            `json:"sourceKind"`
-	Inputs      map[string]string `json:"inputs,omitempty"`
-	MockScopes  map[string]any    `json:"mockScopes,omitempty"`
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Source      string         `json:"source"`
+	SourceKind  string         `json:"sourceKind"`
+	MockScopes  map[string]any `json:"mockScopes,omitempty"`
 }
 
 type Asset struct {
@@ -46,6 +52,7 @@ type Manifest struct {
 	Entrypoint    string     `json:"entrypoint,omitempty"`
 	Runtime       string     `json:"runtime,omitempty"`
 	Commands      []Command  `json:"commands,omitempty"`
+	Decoders      []Decoder  `json:"decoders,omitempty"`
 	Templates     []Template `json:"templates,omitempty"`
 	Assets        []Asset    `json:"assets,omitempty"`
 }
@@ -90,13 +97,29 @@ func ReadManifest(directory string) (Manifest, error) {
 		if err = regularFile(directory, m.Entrypoint); err != nil {
 			return m, err
 		}
+		seen := map[string]bool{}
+		for _, decoder := range m.Decoders {
+			declared := 0
+			for _, command := range m.Commands {
+				if command.Name == decoder.Command {
+					declared++
+				}
+			}
+			if !identifier.MatchString(decoder.ID) || seen[decoder.ID] || decoder.Command == "" || declared != 1 || strings.Join(strings.Fields(decoder.Command), " ") != decoder.Command || !RelativePath(decoder.SchemaPath) {
+				return m, errors.New("PLUGIN_DECODER_MANIFEST_INVALID")
+			}
+			seen[decoder.ID] = true
+			if err = regularFile(directory, decoder.SchemaPath); err != nil {
+				return m, err
+			}
+		}
 	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Templates) == 0 && len(m.Assets) == 0 {
+		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.Templates) == 0 && len(m.Assets) == 0 {
 			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
 		}
 		seen := map[string]bool{}
 		for _, t := range m.Templates {
-			if !identifier.MatchString(t.ID) || seen[t.ID] || t.Title == "" || !RelativePath(t.Source) || t.SourceKind != "flow" {
+			if !identifier.MatchString(t.ID) || seen[t.ID] || t.Title == "" || !RelativePath(t.Source) || t.SourceKind != "typescript" {
 				return m, errors.New("PLUGIN_TEMPLATE_INVALID")
 			}
 			seen[t.ID] = true

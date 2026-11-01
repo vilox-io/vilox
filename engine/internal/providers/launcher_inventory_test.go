@@ -2,6 +2,7 @@ package providers
 
 import (
 	"dev.vilox/engine/internal/contracts"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,7 @@ func TestRuntimeCapabilitiesPreserveSupportedKeysWithoutGrantingMissingOperation
 	if capabilities["key"].Status != "available" || len(capabilities["key"].SupportedKeys) != 2 {
 		t.Fatal("native key capability was lost", capabilities["key"])
 	}
-	for _, op := range []string{"tap", "drag", "pinch", "background"} {
+	for _, op := range []string{"tap", "longPress", "doubleTap", "act", "drag", "pinch", "background"} {
 		if capabilities[op].Status != "unsupported" {
 			t.Fatal("unreported operation was granted", op)
 		}
@@ -54,5 +55,23 @@ func TestRuntimeCapabilitiesPreserveSupportedKeysWithoutGrantingMissingOperation
 	native["key"] = contracts.Capability{Operation: "key", Status: "available", CertaintyMode: "tool", ProtocolVersion: contracts.NativeProtocolVersion}
 	if RuntimeCapabilities("ios", native)["key"].Status != "unsupported" {
 		t.Fatal("untrusted native certainty mode was granted")
+	}
+}
+
+func TestRuntimeCapabilitiesPreserveDeclaredAtomicOperations(t *testing.T) {
+	for _, platform := range []string{"android", "ios", "harmony"} {
+		t.Run(platform, func(t *testing.T) {
+			native := map[string]contracts.Capability{}
+			for _, op := range []string{"longPress", "doubleTap", "act"} {
+				native[op] = contracts.Capability{Operation: op, Status: "available", Basis: "native implementation", CertaintyMode: "native_rpc", ProtocolVersion: contracts.NativeProtocolVersion}
+			}
+			actual := RuntimeCapabilities(platform, native)
+			for op, capability := range native {
+				capability.ProbedAt = actual[op].ProbedAt
+				if capability.ProbedAt == "" || !reflect.DeepEqual(actual[op], capability) {
+					t.Fatalf("%s capability lost: %#v", op, actual[op])
+				}
+			}
+		})
 	}
 }

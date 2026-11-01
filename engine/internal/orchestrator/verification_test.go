@@ -50,15 +50,13 @@ func verificationFixture(t *testing.T) (*Orchestrator, string) {
 const hash=v=>createHash('sha256').update(v).digest('hex');
 if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
-// These protocol fixtures contain no UI selectors. Preserve exact Flow bytes
-// even though they never execute an author test or native input.
-const assets={};const flowSelectors=[];
-if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'2.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
-fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
+// This all-skipped protocol fixture retains exact TypeScript closure identity.
+const assets={}; const sourceGraph=input.source?{'__vilox_draft__.vilox.ts':hash(input.source)}:{};
+const data={version:'1.0.0',protocolVersion:'2.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,config:input.config,sourceGraph};
+fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:snapshotHash(data)}));emitResult({});`
 	bootstrap := testworker.Write(t, "export const isolatedCollectionProtocol=true;\n", script)
 	o := New(db, authority.New(db, ev, nil), nil, ev, nil, &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap})
-	draft, err := o.SaveDraft(ctx, "w", "", "planned test", "case: planned\nsteps: []\n", "flow", nil, nil, nil)
+	draft, err := o.SaveDraft(ctx, "w", "", "planned test", generatedUIFlow, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +104,7 @@ func TestGoalVerificationDraftWithoutDevicesPreservesContextAndNeverStartsExecut
 			if err != nil {
 				t.Fatal(err)
 			}
-			gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockFlow, nil))
+			gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockPlan(), nil))
 			expected := map[string]any{"empty": "No results"}
 			result, err := o.SubmitVerification(ctx, "w", "Verify search empty state", expected, "", "", selection.devices,
 				"Open Search and submit", proposedScopes(), []string{"search.md"}, false, nil, false, nil, gateway)
@@ -266,7 +264,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 func TestFrozenVerificationPlanRejectsUnfrozenAndForeignDefinitions(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	definition, err := o.Collect(ctx, "w", nil, nil, "case: draft\nsteps: []\n", nil)
+	definition, err := o.CollectSource(ctx, "w", "import { test } from '@vilox/test'; test('draft', { requires: {} }, async () => {});", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +343,7 @@ func TestPlannerContextIsFrozenByTryAndFreezeAndSurvivesDraftRevision(t *testing
 	if err != nil || !reflect.DeepEqual(snapshot.Config["planningContext"], frozen) {
 		t.Fatal("context did not enter hashed worker snapshot", snapshot.Config, err)
 	}
-	if _, err = o.SaveDraft(ctx, "w", caseID, "changed", "case: replacement\nsteps: []\n", "flow", nil, nil, draftRevision(t, o, "w", caseID)); err != nil {
+	if _, err = o.SaveDraft(ctx, "w", caseID, "changed", generatedMockFlow, "typescript", nil, draftRevision(t, o, "w", caseID)); err != nil {
 		t.Fatal(err)
 	}
 	report, err := o.Report(ctx, "w", run.RunID)

@@ -129,6 +129,11 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return errors.Join(ErrShutdownUnresolved, ctx.Err(), o.shutdownErr)
 	}
+	if o.Workers != nil {
+		if err := o.Workers.Close(ctx); err != nil {
+			return errors.Join(ErrShutdownUnresolved, err, o.shutdownErr)
+		}
+	}
 	var result error
 	for id, run := range runs {
 		current, err := o.Status(ctx, run.workspace, id)

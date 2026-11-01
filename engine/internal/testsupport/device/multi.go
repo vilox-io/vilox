@@ -147,6 +147,13 @@ func (m *Multi) SessionStatus(ctx context.Context, d contracts.Device) (contract
 	}
 	return p.SessionStatus(ctx, d)
 }
+func (m *Multi) QueryAct(ctx context.Context, d contracts.Device, q contracts.NativeActQuery) (contracts.NativeActQueryResult, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeActQueryResult{}, err
+	}
+	return p.QueryAct(ctx, d, q)
+}
 func (m *Multi) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
 	p, err := m.p(d)
 	if err != nil {

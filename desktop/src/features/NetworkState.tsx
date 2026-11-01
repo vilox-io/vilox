@@ -32,13 +32,13 @@ export function MockSequenceEditor({ source, disabled, change }: { source: strin
 
 function StateRow({ session, pin, online, select }: { session: NetworkSession; pin: NetworkMockStatePin; online: boolean; select: (choice: MockStateChoice) => void }) {
   const [view, setView] = useState<NetworkMockStateView | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  useEffect(() => { let active = true; setView(null); setError(""); if (online) void call<NetworkMockStateView>("network.mockState.get", session.workspaceId, { stateRef: pin.stateRef, generation: pin.generation }).then(value => { if (active) setView(value); }).catch(error => { if (active) setError(String(error)); }); return () => { active = false; }; }, [session.workspaceId, session.bindingId, pin.stateRef, pin.generation, online]);
+  useEffect(() => { let active = true; setView(null); setError(""); if (online) void call("network.mockState.get", session.workspaceId, { stateRef: pin.stateRef, generation: pin.generation }).then(value => { if (active) setView(value); }).catch(error => { if (active) setError(String(error)); }); return () => { active = false; }; }, [session.workspaceId, session.bindingId, pin.stateRef, pin.generation, online]);
   async function reset() {
     if (!view || busy) return; setBusy(true); setError("");
-    try { const next = await call<NetworkMockStateView>("network.mockState.reset", session.workspaceId, { stateRef: pin.stateRef, expectedGeneration: view.state.headGeneration }); setView({ state: next.state, generation: view.generation }); }
+    try { const next = await call("network.mockState.reset", session.workspaceId, { stateRef: pin.stateRef, expectedGeneration: view.state.headGeneration }); setView({ state: next.state, generation: view.generation }); }
     catch (error) { setError(String(error)); } finally { setBusy(false); }
   }
-  async function refresh() { if (busy) return; setBusy(true); setError(""); try { setView(await call<NetworkMockStateView>("network.mockState.get", session.workspaceId, { stateRef: pin.stateRef, generation: pin.generation })); } catch (error) { setError(String(error)); } finally { setBusy(false); } }
+  async function refresh() { if (busy) return; setBusy(true); setError(""); try { setView(await call("network.mockState.get", session.workspaceId, { stateRef: pin.stateRef, generation: pin.generation })); } catch (error) { setError(String(error)); } finally { setBusy(false); } }
   return <div className="details-card"><strong>{pin.ruleId}</strong><p>当前绑定代次 {pin.generation} · {!view ? "范围待确认" : view.state.scope === "shared" ? "共享" : "绑定独立"}</p>
     <button disabled={!online || busy} onClick={() => void refresh()}>刷新状态</button>
     {view && <><p>此代次全域已分配 {view.generation.allocated} 次；最新代次 {view.state.headGeneration}。共享计数包含其他绑定。</p>

@@ -23,6 +23,10 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "network.decoders":
+		return s.DecoderCatalog(ctx)
+	case "network.decodeFlow":
+		return s.decodeNetworkFlow(ctx, p, r)
 	case "network.status":
 		sessions, err := s.Net.Sessions(ctx, ws)
 		if err != nil {
@@ -65,7 +69,7 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 				return nil, e
 			}
 		}
-		session, e := s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, DeviceID: device.DeviceID, Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules})
+		session, e := s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, PrincipalID: p.ID, DeviceID: device.DeviceID, Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules})
 		if e != nil || x["route"] == nil {
 			return session, e
 		}

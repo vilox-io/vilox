@@ -3,6 +3,7 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-func (p *Provider) ProxyPorts(ctx context.Context, device contracts.Device) (map[int]bool, error) {
+func (p *Provider) HostRoutePorts(ctx context.Context, device contracts.Device) (map[int]bool, error) {
 	transport, err := p.pinLifecycleTransport(ctx, device)
 	if err != nil {
 		return nil, err
@@ -26,7 +27,7 @@ func (p *Provider) ProxyPorts(ctx context.Context, device contracts.Device) (map
 	return proxyroute.TCPPorts(raw)
 }
 
-func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, hostAddress string, devicePort int64) (map[string]string, error) {
+func (p *Provider) PlanHostRoute(ctx context.Context, device contracts.Device, hostAddress string, devicePort int64) (map[string]string, error) {
 	if devicePort == 0 {
 		return proxyroute.DirectPlan(), nil
 	}
@@ -39,16 +40,16 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 	// route merely because the hardware serial is unchanged.
 	boot, err := transport.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
 	if err != nil || !bootUUID.MatchString(strings.ToLower(strings.TrimSpace(string(boot)))) {
-		return nil, proxyroute.Reject("ANDROID_PROXY_REVERSE_BOOT_UNCONFIRMED")
+		return nil, devicehostroute.Reject("ANDROID_PROXY_REVERSE_BOOT_UNCONFIRMED")
 	}
 	observedBoot := strings.ToLower(strings.TrimSpace(string(boot)))
 	if device.BootIdentity != "" && device.BootIdentity != observedBoot {
-		return nil, proxyroute.Reject("ANDROID_PROXY_REVERSE_BOOT_CHANGED")
+		return nil, devicehostroute.Reject("ANDROID_PROXY_REVERSE_BOOT_CHANGED")
 	}
 	transport.boot = observedBoot
 	host, err := proxyroute.TCPPort(hostAddress)
 	if err != nil || devicePort < 1024 || devicePort > 65535 {
-		return nil, proxyroute.Reject("ANDROID_PROXY_REVERSE_PORT_INVALID")
+		return nil, devicehostroute.Reject("ANDROID_PROXY_REVERSE_PORT_INVALID")
 	}
 	remote := "tcp:" + strconv.FormatInt(devicePort, 10)
 	mappings, err := androidReverseInventory(ctx, transport)
@@ -57,7 +58,7 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 	}
 	found, err := proxyroute.ReverseMatch(mappings, "", remote, host)
 	if err != nil || found {
-		return nil, proxyroute.Reject("ANDROID_PROXY_REVERSE_ALREADY_PRESENT")
+		return nil, devicehostroute.Reject("ANDROID_PROXY_REVERSE_ALREADY_PRESENT")
 	}
 	return map[string]string{"transportId": transport.id, "identity": transport.identity, "boot": transport.boot, "deviceNode": remote, "hostNode": host, "direction": "reverse"}, nil
 }
@@ -75,7 +76,7 @@ func androidReverseInventory(ctx context.Context, transport *lifecycleTransport)
 	return proxyroute.ADBReverseInventory(raw)
 }
 
-func (p *Provider) proxyTransport(ctx context.Context, route proxyroute.Route) (*lifecycleTransport, string, string, error) {
+func (p *Provider) proxyTransport(ctx context.Context, route devicehostroute.Binding) (*lifecycleTransport, string, string, error) {
 	transport, device, host, err := p.proxyBinding(route)
 	if err != nil {
 		return nil, "", "", err
@@ -86,14 +87,14 @@ func (p *Provider) proxyTransport(ctx context.Context, route proxyroute.Route) (
 	return transport, device, host, nil
 }
 
-func (p *Provider) proxyBinding(route proxyroute.Route) (*lifecycleTransport, string, string, error) {
+func (p *Provider) proxyBinding(route devicehostroute.Binding) (*lifecycleTransport, string, string, error) {
 	metadata := route.Metadata
 	id, idErr := strconv.ParseUint(metadata["transportId"], 10, 64)
 	if _, err := identityKind(metadata["identity"]); err != nil {
 		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_OWNER_INVALID")
 	}
 	host, err := proxyroute.TCPPort(route.HostAddress)
-	device, deviceErr := proxyroute.TCPPort(route.ProxyAddress)
+	device, deviceErr := proxyroute.TCPPort(route.DeviceAddress)
 	if err != nil || deviceErr != nil || idErr != nil || id == 0 || strconv.FormatUint(id, 10) != metadata["transportId"] || metadata["hostNode"] != host || metadata["deviceNode"] != device || metadata["direction"] != "reverse" || route.PlatformIdentityRef != metadata["identity"] || !bootUUID.MatchString(metadata["boot"]) || route.BootIdentity != "" && route.BootIdentity != metadata["boot"] {
 		return nil, "", "", errors.New("ANDROID_PROXY_REVERSE_OWNER_INVALID")
 	}
@@ -103,7 +104,7 @@ func (p *Provider) proxyBinding(route proxyroute.Route) (*lifecycleTransport, st
 
 // A replacement carrier may inspect absence, but never inherits the original
 // route's mutation authority. The stored binding remains unchanged.
-func (p *Provider) proxyAbsenceTransport(ctx context.Context, route proxyroute.Route) (*lifecycleTransport, string, string, error) {
+func (p *Provider) proxyAbsenceTransport(ctx context.Context, route devicehostroute.Binding) (*lifecycleTransport, string, string, error) {
 	transport, device, host, err := p.proxyBinding(route)
 	if err != nil {
 		return nil, "", "", err
@@ -145,21 +146,21 @@ func (p *Provider) proxyAbsenceTransport(ctx context.Context, route proxyroute.R
 	return inspection, device, host, nil
 }
 
-func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (string, error) {
+func (p *Provider) OpenHostRoute(ctx context.Context, route devicehostroute.Binding) (string, error) {
 	if route.Kind == "direct" {
-		return proxyroute.Proof("direct-route-declared", route), nil
+		return devicehostroute.Proof("direct-route-declared", route), nil
 	}
 	transport, device, host, err := p.proxyTransport(ctx, route)
 	if err != nil {
-		return "", &proxyroute.Error{Code: "ANDROID_PROXY_REVERSE_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return "", &devicehostroute.Error{Code: "ANDROID_PROXY_REVERSE_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	mappings, err := androidReverseInventory(ctx, transport)
 	if err != nil {
-		return "", &proxyroute.Error{Code: "ANDROID_PROXY_REVERSE_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
+		return "", &devicehostroute.Error{Code: "ANDROID_PROXY_REVERSE_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
 	}
 	found, err := proxyroute.ReverseMatch(mappings, "", device, host)
 	if err != nil || found {
-		return "", proxyroute.Reject("ANDROID_PROXY_REVERSE_ALREADY_PRESENT")
+		return "", devicehostroute.Reject("ANDROID_PROXY_REVERSE_ALREADY_PRESENT")
 	}
 	if _, err := transport.run(ctx, []string{"reverse", "--no-rebind", device, host}, 10*time.Second); err != nil {
 		return "", err
@@ -174,16 +175,22 @@ func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (
 	if found, err := proxyroute.ReverseMatch(mappings, "", device, host); err != nil || !found {
 		return "", errors.New("ANDROID_PROXY_REVERSE_READBACK_UNCONFIRMED")
 	}
-	return proxyroute.Proof("adb-reverse-ready", route), nil
+	return devicehostroute.Proof("adb-reverse-ready", route), nil
 }
 
-func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route) (string, error) {
+func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Binding) (proof string, resultErr error) {
+	dispatched := false
+	defer func() {
+		if resultErr != nil && !dispatched {
+			resultErr = &devicehostroute.Error{Code: "ANDROID_REVERSE_CLOSE_NOT_DISPATCHED", BeforeEffect: true, Cause: resultErr}
+		}
+	}()
 	if route.Kind == "direct" {
-		return proxyroute.Proof("direct-route-descriptor-retired", route), nil
+		return devicehostroute.Proof("direct-route-descriptor-retired", route), nil
 	}
 	transport, device, host, err := p.proxyTransport(ctx, route)
 	if err != nil {
-		return p.ConfirmProxyRouteAbsent(ctx, route)
+		return p.ConfirmHostRouteAbsent(ctx, route)
 	}
 	mappings, err := androidReverseInventory(ctx, transport)
 	if err != nil {
@@ -194,6 +201,7 @@ func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route) 
 		return "", err
 	}
 	if found {
+		dispatched = true
 		_, _ = transport.run(ctx, []string{"reverse", "--remove", device}, 10*time.Second)
 		if err := transport.verify(ctx); err != nil {
 			return "", err
@@ -209,12 +217,12 @@ func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route) 
 	if err := transport.verify(ctx); err != nil {
 		return "", err
 	}
-	return proxyroute.Proof("adb-reverse-absent", route), nil
+	return devicehostroute.Proof("adb-reverse-absent", route), nil
 }
 
-func (p *Provider) ConfirmProxyRouteAbsent(ctx context.Context, route proxyroute.Route) (string, error) {
+func (p *Provider) ConfirmHostRouteAbsent(ctx context.Context, route devicehostroute.Binding) (string, error) {
 	if route.Kind == "direct" {
-		return proxyroute.Proof("direct-route-descriptor-retired", route), nil
+		return devicehostroute.Proof("direct-route-descriptor-retired", route), nil
 	}
 	transport, device, host, err := p.proxyAbsenceTransport(ctx, route)
 	if err != nil {
@@ -232,10 +240,10 @@ func (p *Provider) ConfirmProxyRouteAbsent(ctx context.Context, route proxyroute
 	if err := transport.verify(ctx); err != nil {
 		return "", err
 	}
-	return proxyroute.Proof("adb-reverse-absent-readonly", route), nil
+	return devicehostroute.Proof("adb-reverse-absent-readonly", route), nil
 }
 
-func (p *Provider) VerifyProxyRoute(ctx context.Context, route proxyroute.Route) error {
+func (p *Provider) VerifyHostRoute(ctx context.Context, route devicehostroute.Binding) error {
 	if route.Kind == "direct" {
 		return nil
 	}

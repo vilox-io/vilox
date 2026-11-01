@@ -52,7 +52,7 @@ export function Settings({
               void perform(
                 () =>
                   call("workspace.update", workspace, {
-                    name: f.get("name"),
+                    name: String(f.get("name") ?? ""),
                     apps: workspaceApps(f),
                     backendOrigins: String(f.get("backend") ?? "")
                       .split("\n")

@@ -15,6 +15,12 @@ func (n *Netplane) mockSnapshot(ctx context.Context, workspace, id string, flows
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", id, workspace, &binding); err != nil {
 		return result, err
 	}
+	return n.mockSnapshotProgram(ctx, workspace, binding, flows)
+}
+
+func (n *Netplane) mockSnapshotProgram(ctx context.Context, workspace string, binding contracts.Binding, flows []contracts.Flow) (contracts.NetworkMockSnapshot, error) {
+	id := binding.BindingID
+	result := contracts.NetworkMockSnapshot{BindingID: id, States: []contracts.NetworkMockCounterSnapshot{}}
 	result.RuleRevision = binding.RuleRevision
 	var revision RuleRevision
 	if _, err := n.DB.GetInWorkspace(ctx, "network_rule_revision", binding.RuleRevision, workspace, &revision); err != nil {
@@ -33,7 +39,7 @@ func (n *Netplane) mockSnapshot(ctx context.Context, workspace, id string, flows
 		}
 		count := 0
 		for _, flow := range flows {
-			if flow.MockState == nil || flow.MockState.RuleID != pin.RuleID {
+			if flow.MockState == nil || flow.MockState.RuleID != pin.RuleID || flow.MockState.RuleRevision != binding.RuleRevision {
 				continue
 			}
 			decision := flow.MockState
@@ -70,6 +76,23 @@ func (n *Netplane) FreezeMockSnapshots(ctx context.Context, workspace string, bi
 			}
 			refs[snapshot.RuleRevision] = true
 			snapshots = append(snapshots, snapshot)
+			applications, err := n.DB.NetworkRuleApplications(read, workspace, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, raw := range applications {
+				var application attemptRuleApplication
+				if err := contracts.DecodeJSON(raw, &application); err != nil {
+					return nil, err
+				}
+				program := contracts.Binding{BindingID: id, RuleRevision: application.RuleRevision, ScopeHash: application.RulesHash, MockStates: application.MockStates}
+				version, err := n.mockSnapshotProgram(read, workspace, program, flows)
+				if err != nil {
+					return nil, err
+				}
+				refs[version.RuleRevision] = true
+				snapshots = append(snapshots, version)
+			}
 		}
 		return nil, nil
 	})

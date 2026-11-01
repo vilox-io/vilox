@@ -24,7 +24,51 @@ def name(s):
     acr={'id':'ID','ids':'IDs','ui':'UI','api':'API','rpc':'RPC','url':'URL','ts':'TS','os':'OS'}
     return ''.join(acr.get(w.lower(),w[:1].upper()+w[1:]) for w in words)
 
+def ts_type(s, inherited=None):
+    """Render structural schema facts; numeric/string bounds stay RPC validation.
+
+    Required-only composition branches inherit the enclosing property's type.
+    This preserves the actual params union rather than treating it as a bag of
+    unknown fields. Unsupported predicates never introduce an any escape hatch.
+    """
+    if s is True:return 'unknown'
+    if s is False:return 'never'
+    if '$ref' in s:return s['$ref'].split('/')[-1]
+    if 'const' in s:return json.dumps(s['const'])
+    if 'enum' in s:return ' | '.join(json.dumps(value) for value in s['enum']) or 'never'
+    properties=s.get('properties',inherited or {})
+    def union(values):return '('+' | '.join(values)+')'
+    def negate(value):
+        if 'required' in value:
+            return union(['{ '+json.dumps(key)+'?: never }' for key in value['required']]) if value['required'] else 'never'
+        if 'anyOf' in value:return '('+' & '.join(negate(item) for item in value['anyOf'])+')'
+        return 'unknown'
+    pieces=[];t=s.get('type')
+    if isinstance(t,list):pieces.append(union([ts_type({**s,'type':item}) for item in t]))
+    elif t=='null':pieces.append('null')
+    elif t=='array':pieces.append('Array<'+ts_type(s.get('items',{}))+'>')
+    elif t in ('string','boolean','integer','number'):pieces.append({'integer':'number'}.get(t,t))
+    elif t=='object' or 'properties' in s or 'required' in s:
+        keys=list(s.get('properties',{})) if 'properties' in s else s.get('required',[])
+        fields=[json.dumps(key)+('' if key in s.get('required',[]) else '?')+': '+ts_type(properties.get(key,{})) for key in keys]
+        if fields:pieces.append('{ '+'; '.join(fields)+' }')
+        elif isinstance(s.get('additionalProperties'),dict):pieces.append('Record<string, '+ts_type(s['additionalProperties'])+'>')
+        elif s.get('additionalProperties') is False:pieces.append('Record<string, never>')
+        elif t=='object':pieces.append('Record<string, unknown>')
+    for combinator in ('oneOf','anyOf'):
+        if combinator in s:pieces.append(union([ts_type(item,properties) for item in s[combinator]]))
+    for item in s.get('allOf',[]):pieces.append(ts_type(item,properties))
+    if 'not' in s:pieces.append(negate(s['not']))
+    condition=s.get('if')
+    if condition and set(condition)=={'required'}:
+        yes=ts_type({'allOf':[condition,s.get('then',{})]},properties)
+        no='('+negate(condition)+' & '+ts_type(s.get('else',{}),properties)+')'
+        pieces.append(union([yes,no]))
+    pieces=[piece for piece in pieces if piece!='unknown']
+    return '('+' & '.join(pieces)+')' if len(pieces)>1 else pieces[0] if pieces else 'unknown'
+
 def typ(s,lang):
+    if lang=='ts':return ts_type(s)
     if '$ref' in s:return s['$ref'].split('/')[-1]
     t=s.get('type')
     if isinstance(t,list):
@@ -53,11 +97,8 @@ for key,value in schema.get('x-limits',{}).items():rust.append('pub const '+re.s
 out['desktop/src-tauri/src/generated_limits.rs']=('\n'.join(rust)+'\n').encode()
 def declaration(n, d, lang):
     if 'properties' not in d:
-        refs = [v.get('$ref', '').split('/')[-1] for v in d.get('oneOf', [])]
         primitive = d.get('type') in ('string', 'boolean', 'integer', 'number')
-        empty = d.get('type') == 'object' and d.get('additionalProperties') is False
-        value = typ(d, lang) if primitive or '$ref' in d else {'go': 'any', 'ts': 'Record<string, never>' if empty else 'unknown', 'kt': 'JsonElement', 'swift': 'JSONValue', 'ets': 'Object'}[lang]
-        if lang == 'ts' and refs and all(refs): value = ' | '.join(refs)
+        value = typ(d, lang) if primitive or '$ref' in d or lang == 'ts' else {'go': 'any', 'kt': 'JsonElement', 'swift': 'JSONValue', 'ets': 'Object'}[lang]
         return [{'go': f'type {n} = {value}', 'ts': f'export type {n} = {value};',
                  'kt': f'typealias {n} = {value}', 'swift': f'typealias {n} = {value}',
                  'ets': f'export type {n} = {value};'}[lang]]
@@ -74,8 +115,6 @@ def declaration(n, d, lang):
             value_type = ('*' if optional and value.get('x-preserve-presence') else '') + ('json.RawMessage' if value.get('x-go-raw-json') else value_type)
             lines.append(f'{name(key)} {value_type} `json:"{key}{",omitempty,omitzero" if optional else ""}"`')
         elif lang == 'ts':
-            if 'const' in value: value_type = json.dumps(value['const'])
-            elif 'enum' in value: value_type = ' | '.join(json.dumps(x) for x in value['enum'])
             lines.append(f'  {key}{"?" if optional else ""}: {value_type};')
         elif lang == 'kt': lines.append(f'  val `{key}`: {value_type}{"? = null" if optional else ""},')
         elif lang == 'swift': lines.append(f'  var `{key}`: {value_type}{"?" if optional else ""}')
@@ -89,11 +128,22 @@ for n, d in native_defs.items():
     kt.extend(declaration(n, d, 'kt'))
     sw.extend(declaration(n, d, 'swift'))
     ets.extend(declaration(n, d, 'ets'))
+ts.append('export interface MethodParamsByName {')
+for method,info in schema['x-methods'].items():
+    ts.append('  '+json.dumps(method)+': '+ts_type(info['params'])+';')
+ts.append('}')
+ts.append('export interface MethodResultByName {')
+for method,info in schema['x-methods'].items():
+    ts.append('  '+json.dumps(method)+': '+ts_type(info.get('result',{}))+';')
+ts.extend(['}', 'export type MethodName = keyof MethodParamsByName;',
+           'export type MethodParams<M extends MethodName> = MethodParamsByName[M];',
+           'export type MethodResult<M extends MethodName> = MethodResultByName[M];'])
 ts.append('export const INPUT_OPERATIONS = ' + json.dumps(list(schema['x-input-operations']), separators=(',',':')) + ' as const;')
 g.append('var InputRequiresObservation = map[string]bool{'+','.join(json.dumps(k)+':'+str(v['x-requires-observation']).lower() for k,v in schema['x-input-operations'].items())+'}')
-methodmeta={k:{**{x:v[x] for x in ['scope','mutates','human','workspace','cli','mcp','mcpPolicy','description']}, 'lifetime':v.get('lifetime','rpc')} for k,v in schema['x-methods'].items()}
+methodmeta={k:{**{x:v[x] for x in ['scope','mutates','human','workspace','cli','mcp','mcpPolicy','description']}, 'lifetime':v.get('lifetime','rpc'), 'destructive':v.get('destructive',False)} for k,v in schema['x-methods'].items()}
 if any(v['lifetime'] not in ['rpc','caller'] for v in methodmeta.values()):sys.exit('Invalid method lifetime')
-for field in ['cli','mcp']:
+if any(type(v['destructive']) is not bool or v['destructive'] and not v['mutates'] for v in methodmeta.values()):sys.exit('Invalid destructive method metadata')
+for field in ['cli']:
     values=[v[field] for v in methodmeta.values() if v[field]]
     if len(values)!=len(set(values)):sys.exit('Duplicate public operation '+field)
 if any(v['workspace'] not in ['required','optional'] or v['mcp'] and not re.fullmatch(r'vilox_[a-z0-9_]+',v['mcp']) for v in methodmeta.values()):
@@ -106,8 +156,8 @@ operation_lines = ['# Generated Vilox operation catalog', '', 'Source: `contract
 for method, info in sorted(methodmeta.items()):
     operation_lines.append('| `' + method + '` | ' + ('`vilox ' + info['cli'] + '`' if info['cli'] else '—') + ' | ' + ('`' + info['mcp'] + '`' if info['mcp'] else '—') + ' | ' + (info['mcpPolicy'] or '—') + ' | ' + info['workspace'] + ' | `' + info['scope'] + '` |')
 out['contracts/generated/operations.md'] = ('\n'.join(operation_lines) + '\n').encode()
-g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool; Workspace string; CLI string; MCP string; MCPPolicy string; Description string; Lifetime string }','var Methods = map[string]MethodInfo{']
-for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}, '+', '.join(json.dumps(v[x]) for x in ['workspace','cli','mcp','mcpPolicy','description','lifetime'])+'},')
+g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool; Workspace string; CLI string; MCP string; MCPPolicy string; Description string; Lifetime string; Destructive bool }','var Methods = map[string]MethodInfo{']
+for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}, '+', '.join(json.dumps(v[x]) for x in ['workspace','cli','mcp','mcpPolicy','description','lifetime'])+', '+str(v['destructive']).lower()+'},')
 g.append('}')
 gofmt=subprocess.run(['gofmt'],input='\n'.join(g).encode(),stdout=subprocess.PIPE,check=True).stdout
 out['engine/internal/contracts/generated.go']=gofmt
@@ -118,6 +168,31 @@ out['contracts/generated/native-schema.json']=native_raw
 out['worker/src/generated/protocol.ts']=out['contracts/generated/protocol.ts']
 out['worker/src/generated/schema.json']=raw
 out['desktop/src/generated/protocol.ts']=out['contracts/generated/protocol.ts']
+# The JSON rule editor must narrow parsed unknown values before typed RPC calls.
+# Copy only the authoritative reference closure; fail generation on a predicate
+# the editor's structural validator does not implement.
+structure_keywords={'$ref','type','const','enum','properties','required','additionalProperties','propertyNames','items','allOf','anyOf','oneOf','not','if','then','else','minLength','maxLength','pattern','minimum','maximum','minItems','maxItems','minProperties','maxProperties'}
+structure_defs={}
+def structure_node(node):
+    if isinstance(node,bool):return node
+    result={}
+    for key,value in node.items():
+        if key.startswith('x-') or key in {'description','title','default'}:continue
+        if key not in structure_keywords:sys.exit('Unsupported editor structural predicate: '+key)
+        if key=='$ref':
+            if not value.startswith('#/$defs/'):sys.exit('Unsupported editor reference: '+value)
+            target=value.split('/')[-1]
+            if target not in structure_defs:
+                structure_defs[target]={}
+                structure_defs[target]=structure_node(defs[target])
+        if key=='properties':value={k:structure_node(v) for k,v in value.items()}
+        elif key in {'additionalProperties','propertyNames','items','not','if','then','else'}:value=structure_node(value)
+        elif key in {'allOf','anyOf','oneOf'}:value=[structure_node(v) for v in value]
+        result[key]=value
+    return result
+structure_node({'$ref':'#/$defs/NetworkRule'})
+out['desktop/src/generated/network-rule-schema.ts']=('// Code generated by contracts/generate.py; DO NOT EDIT.\nexport const NETWORK_RULE_STRUCTURE = '+json.dumps(structure_defs,separators=(',',':'),ensure_ascii=False)+' as const;\n').encode()
+
 out['device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt']=('\n'.join(kt)+'\n').encode()
 out['device/android/app/src/main/assets/schema.json']=native_raw
 out['device/ios/Shared/Generated.swift']=('\n'.join(sw)+'\n').encode()
@@ -128,7 +203,7 @@ out['device/harmony/entry/src/main/resources/rawfile/schema.json']=native_raw
 # are excluded from their own digest; generated protocol/schema bytes use this run's outputs.
 native_patterns={
  'android':['engine/internal/providers/android/assets/app-command.sh','device/android/app/src/main/**/*.png','device/android/app/src/main/**/*.kt','device/android/app/src/main/**/*.xml','device/android/app/src/main/**/*.json','device/android/app/build.gradle.kts','device/android/build.gradle.kts','device/android/settings.gradle.kts','device/android/gradle.properties'],
- 'ios':['device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Mobile/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/Mobile/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
+ 'ios':['device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
  'harmony':['device/harmony/uitest/*.cpp','device/harmony/uitest/*.h','scripts/build-harmony.py','device/harmony/AppScope/**/*.png','device/harmony/entry/src/main/resources/**/*.png','device/harmony/AppScope/**/*.json5','device/harmony/AppScope/**/*.json','device/harmony/entry/src/main/**/*.ets','device/harmony/entry/src/main/**/*.json5','device/harmony/entry/src/main/**/*.json','device/harmony/entry/src/ohosTest/**/*.ets','device/harmony/entry/src/ohosTest/module.json5','device/harmony/entry/build-profile.json5','device/harmony/build-profile.json5','device/harmony/entry/oh-package.json5','device/harmony/oh-package.json5','device/harmony/hvigor/hvigor-config.json5']}
 identity_paths={'android':'device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt','ios':'device/ios/Shared/NativeIdentity.swift','harmony':'device/harmony/entry/src/main/ets/native/NativeIdentity.ets'}
 native_hashes={};native_manifest={}
@@ -155,6 +230,6 @@ for p,b in out.items():
     f=ROOT/p
     if '--check' in sys.argv:
         if not f.exists() or f.read_bytes()!=b:bad.append(p)
-    else:f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
+    elif not f.exists() or f.read_bytes()!=b:f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
 if bad:sys.exit('Generated protocol differs: '+', '.join(bad))
 print(('Checked' if '--check' in sys.argv else 'Generated'),len(out),'files;',digest)

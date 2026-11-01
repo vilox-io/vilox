@@ -31,18 +31,18 @@ func TestCaseDraftRevisionCreateAndEdit(t *testing.T) {
 		t.Fatal(*revision)
 	}
 	for _, bad := range []*int64{nil, new(int64)} {
-		if _, err := o.SaveDraft(ctx, "w", caseID, "bad", "case: changed\nsteps: []\n", "flow", nil, nil, bad); err == nil {
+		if _, err := o.SaveDraft(ctx, "w", caseID, "bad", generatedUIFlow+"\n// changed author revision\n", "typescript", nil, bad); err == nil {
 			t.Fatal("edit accepted missing revision")
 		}
 	}
-	if _, err := o.SaveDraft(ctx, "w", "", "bad", "case: new\nsteps: []\n", "flow", nil, nil, revision); err == nil {
+	if _, err := o.SaveDraft(ctx, "w", "", "bad", generatedUIFlow, "typescript", nil, revision); err == nil {
 		t.Fatal("creation accepted a revision")
 	}
-	saved, err := o.SaveDraft(ctx, "w", caseID, "reviewed", "case: changed\nsteps: []\n", "flow", nil, nil, revision)
+	saved, err := o.SaveDraft(ctx, "w", caseID, "reviewed", generatedUIFlow+"\n// changed author revision\n", "typescript", nil, revision)
 	if err != nil || saved["revision"] != int64(2) {
 		t.Fatal(saved, err)
 	}
-	if _, err = o.SaveDraft(ctx, "w", caseID, "lost edit", "case: lost\nsteps: []\n", "flow", nil, nil, revision); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.SaveDraft(ctx, "w", caseID, "lost edit", generatedUIFlow+"\n// stale writer\n", "typescript", nil, revision); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale writer overwrote draft", err)
 	}
 	if _, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil); !errors.Is(err, store.ErrConflict) {
@@ -67,7 +67,7 @@ func TestCaseDraftMissingContextDeclarationsRequiresResave(t *testing.T) {
 	if err := o.Store.Put(ctx, "case_draft", caseID, "w", draft); err != nil {
 		t.Fatal(err)
 	}
-	gateway, prompt := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
+	gateway, prompt := localMockPlanner(t, o, plannerOutput(generatedUIPlan(), nil))
 	revision := *draftRevision(t, o, "w", caseID)
 	if _, err := o.PlanDraftWithContext(ctx, "w", "Continue", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: caseID, Revision: revision}, gateway); err == nil || err.Error() != "CASE_CONTEXT_DECLARATIONS_REQUIRED" {
 		t.Fatal("missing declarations inferred from old text", err)
@@ -75,7 +75,7 @@ func TestCaseDraftMissingContextDeclarationsRequiresResave(t *testing.T) {
 	if prompt() != "" {
 		t.Fatal("invalid baseline reached planner")
 	}
-	if _, err := o.SaveDraft(ctx, "w", caseID, "reviewed", "case: reviewed\nrequires: {}\nsteps: []\n", "flow", nil, nil, &revision); err != nil {
+	if _, err := o.SaveDraft(ctx, "w", caseID, "reviewed", generatedUIFlow, "typescript", nil, &revision); err != nil {
 		t.Fatal(err)
 	}
 	var saved collectionDraft
@@ -87,35 +87,37 @@ func TestCaseDraftMissingContextDeclarationsRequiresResave(t *testing.T) {
 	}
 }
 
-func TestTypeScriptDraftFreezeBindsExactCollectionAndStandaloneCollectionSurvives(t *testing.T) {
+func TestTypeScriptDraftFreezeBindsExactSourceAndStandaloneCollectionSurvives(t *testing.T) {
 	ctx := context.Background()
-	o, root := flowArchiveFixture(t)
-	source, err := o.Workers.ExportFlow(ctx, generatedUIFlow, nil)
+	o, _ := flowArchiveFixture(t)
+	source := generatedUIFlow
+	definition, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "screen.vilox.ts")
-	if err = os.WriteFile(path, []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	definition, err := o.Collect(ctx, "export-workspace", []string{"screen.vilox.ts"}, nil, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Screen", "screen.vilox.ts", "typescript", nil, nil, nil)
+	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Screen", source, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	caseID, revision := draft["caseId"].(string), draft["revision"].(int64)
-	frozen, err := o.Freeze(ctx, "export-workspace", caseID, definition.DefinitionHash, &revision)
-	if err != nil || frozen.DefinitionHash != definition.DefinitionHash {
-		t.Fatal("valid TypeScript collection rejected", frozen, err)
+	if _, err = o.Freeze(ctx, "export-workspace", caseID, definition.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
+		t.Fatal("an external collection bypassed the exact draft source owner", err)
 	}
-	if err = os.WriteFile(path, []byte(strings.ReplaceAll(source, "Open screen", "Changed screen")), 0600); err != nil {
+	frozen, err := o.Freeze(ctx, "export-workspace", caseID, "", &revision)
+	if err != nil || frozen.DefinitionHash != definition.DefinitionHash {
+		t.Fatal("valid exact source rejected", frozen, err)
+	}
+	updated, err := o.SaveDraft(ctx, "export-workspace", caseID, "Changed screen", strings.ReplaceAll(source, "Open screen", "Changed screen"), "typescript", nil, &revision)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = o.Freeze(ctx, "export-workspace", caseID, definition.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_MISMATCH" {
-		t.Fatal("stale collection attached to current author source", err)
+	if _, err = o.Freeze(ctx, "export-workspace", caseID, "", &revision); !errors.Is(err, store.ErrConflict) {
+		t.Fatal("stale source revision frozen", err)
+	}
+	latest := updated["revision"].(int64)
+	next, err := o.Freeze(ctx, "export-workspace", caseID, "", &latest)
+	if err != nil || next.DefinitionHash == definition.DefinitionHash {
+		t.Fatal("source change reused stale collection", next, err)
 	}
 	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil)
 	if err != nil || standalone.CaseID == caseID || standalone.DefinitionHash != definition.DefinitionHash {
@@ -126,72 +128,93 @@ func TestTypeScriptDraftFreezeBindsExactCollectionAndStandaloneCollectionSurvive
 	}
 }
 
-func TestTypeScriptDraftCollectionRejectsRealConfigMockAndAssetChanges(t *testing.T) {
+func TestTypeScriptDraftCollectionCannotBorrowStaleConfigMockOrAssetClosure(t *testing.T) {
 	for _, change := range []string{"config", "mock", "asset", "primitive-type"} {
 		t.Run(change, func(t *testing.T) {
 			ctx := context.Background()
 			o, root := flowArchiveFixture(t)
-			source, err := o.Workers.ExportFlow(ctx, generatedUIFlow, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.WriteFile(filepath.Join(root, "screen.vilox.ts"), []byte(source), 0600); err != nil {
-				t.Fatal(err)
-			}
-			config := `export default { feature: 1, assets: ['data.json'], mockScopes: { search: [{ id: 'search-rule', action: 'mock', method: 'GET', host: 'api.example.test', path: '/search', status: 200, body: 'original' }] } };`
+			source := generatedUIFlow
+			config := `export default {feature:1, assets:['data.json'],mockScopes:{search:[{id:'search-rule',action:'mock',method:'GET',host:'api.example.test',path:'/search',status:200,body:'original'}]}};`
 			configPath := filepath.Join(root, "vilox.config.ts")
-			if err = os.WriteFile(configPath, []byte(config), 0600); err != nil {
+			if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(filepath.Join(root, "data.json"), []byte(`{"value":"original"}`), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "data.json"), []byte(`{"value":"original"}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			original, err := o.Collect(ctx, "export-workspace", []string{"screen.vilox.ts"}, nil, "", nil)
+			original, err := o.CollectSource(ctx, "export-workspace", source, map[string]any{"mockScopes": map[string]any{}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			draft, err := o.SaveDraft(ctx, "export-workspace", "", "Screen", "screen.vilox.ts", "typescript", nil, nil, nil)
+			draft, err := o.SaveDraft(ctx, "export-workspace", "", "Screen", source, "typescript", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			switch change {
 			case "config":
-				config = strings.Replace(config, "feature: 1", "feature: 2", 1)
+				config = strings.Replace(config, "feature:1", "feature:2", 1)
 			case "mock":
-				config = strings.Replace(config, "body: 'original'", "body: 'changed'", 1)
+				config = strings.Replace(config, "body:'original'", "body:'changed'", 1)
 			case "primitive-type":
-				config = strings.Replace(config, "feature: 1", "feature: '1'", 1)
+				config = strings.Replace(config, "feature:1", "feature:'1'", 1)
 			case "asset":
-				if err = os.WriteFile(filepath.Join(root, "data.json"), []byte(`{"value":"changed"}`), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(root, "data.json"), []byte(`{"value":"changed"}`), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err = os.WriteFile(configPath, []byte(config), 0600); err != nil {
+			if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
 			revision := draft["revision"].(int64)
-			if _, err = o.Freeze(ctx, "export-workspace", draft["caseId"].(string), original.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_MISMATCH" {
-				t.Fatal("changed content bound to original collection", change, err)
+			if _, err = o.Freeze(ctx, "export-workspace", draft["caseId"].(string), original.DefinitionHash, &revision); err == nil || err.Error() != "DRAFT_COLLECTION_NOT_ALLOWED" {
+				t.Fatal("stale external closure attached to draft", change, err)
 			}
 			versions, err := o.Store.List(ctx, "case_version", "export-workspace")
 			if err != nil || len(versions) != 0 {
-				t.Fatal("rejected collection published a version", versions, err)
+				t.Fatal("rejected collection published version", versions, err)
+			}
+			frozen, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision)
+			if err != nil || frozen.DefinitionHash == original.DefinitionHash {
+				t.Fatal("fresh source collection lost changed dependency", change, frozen, err)
+			}
+			var definition workersup.Definition
+			if _, err := o.Store.Get(ctx, "definition", frozen.DefinitionHash, &definition); err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "config":
+				if !sameVerificationSnapshot(definition.Config["feature"], 2) {
+					t.Fatal("changed config was not frozen", definition.Config)
+				}
+			case "primitive-type":
+				if definition.Config["feature"] != "1" {
+					t.Fatal("config primitive type was erased", definition.Config)
+				}
+			case "mock":
+				if definition.Config["mockScopes"].(map[string]any)["search"].([]any)[0].(map[string]any)["body"] != "changed" {
+					t.Fatal("changed business Mock was not frozen", definition.Config)
+				}
+			case "asset":
+				raw, err := os.ReadFile(definition.SnapshotPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot, err := workersup.VerifySnapshot(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if snapshot.Assets["data.json"].Hash != workersup.Hash([]byte(`{"value":"changed"}`)) {
+					t.Fatal("changed asset was not in frozen closure", snapshot.Assets)
+				}
 			}
 		})
 	}
 }
 
-func TestCollectedDefinitionComparisonPreservesUnknownFieldsAndExactNumbers(t *testing.T) {
+func TestCollectedDefinitionComparisonPreservesPayloadFieldsAndNumberTokens(t *testing.T) {
 	ctx := context.Background()
-	o, root := flowArchiveFixture(t)
-	source, err := o.Workers.ExportFlow(ctx, generatedUIFlow, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(root, "screen.vilox.ts"), []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	base, err := o.Collect(ctx, "export-workspace", []string{"screen.vilox.ts"}, nil, "", nil)
+	o, _ := flowArchiveFixture(t)
+	base, err := o.CollectSource(ctx, "export-workspace", generatedUIFlow, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +229,7 @@ func TestCollectedDefinitionComparisonPreservesUnknownFieldsAndExactNumbers(t *t
 			t.Fatal(err)
 		}
 		delete(payload, "hash")
-		payload["futureTop"] = map[string]any{"sequence": []any{"first", "second"}, "number": json.Number("9007199254740993"), "token": json.Number("1e0")}
+		payload["futureTop"] = map[string]any{"sequence": []any{"first", "second"}, "number": "9007199254740993", "token": json.Number("1e0")}
 		manifest := payload["manifest"].([]any)[0].(map[string]any)
 		manifest["futureNested"] = "retained"
 		switch change {
@@ -215,7 +238,7 @@ func TestCollectedDefinitionComparisonPreservesUnknownFieldsAndExactNumbers(t *t
 		case "nested-field":
 			manifest["futureNested"] = "changed"
 		case "exact-number":
-			payload["futureTop"].(map[string]any)["number"] = json.Number("9007199254740992")
+			payload["futureTop"].(map[string]any)["number"] = "9007199254740992"
 		case "number-token":
 			payload["futureTop"].(map[string]any)["token"] = json.Number("1.0")
 		case "array-order":
@@ -225,7 +248,15 @@ func TestCollectedDefinitionComparisonPreservesUnknownFieldsAndExactNumbers(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		complete := append(append([]byte{}, prefix[:len(prefix)-1]...), []byte(`,"hash":"`+workersup.Hash(prefix)+`"}`)...)
+		valueHash, hashErr := workersup.SnapshotHash(prefix)
+		if hashErr != nil {
+			t.Fatal(hashErr)
+		}
+		payload["hash"] = valueHash
+		complete, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
 		definition := base
 		definition.SnapshotPath = filepath.Join(t.TempDir(), "snapshot.json")
 		definition.SnapshotHash = workersup.Hash(complete)

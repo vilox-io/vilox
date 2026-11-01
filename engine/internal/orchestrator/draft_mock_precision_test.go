@@ -49,12 +49,12 @@ func TestContinuedDraftPersistsExactMockNumbersAndPlannerCannotChangeSuppliedRul
 			ctx := context.Background()
 			o, _ := verificationFixture(t)
 			original := preciseDraftMock(t, "search-response", "9007199254740993")
-			base, err := o.SaveDraft(ctx, "w", "", "Search", generatedMockFlow, "flow", nil, original, nil)
+			base, err := o.SaveDraft(ctx, "w", "", "Search", generatedMockFlow, "typescript", original, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			caseID := base["caseId"].(string)
-			output := plannerOutput(generatedMockFlow, nil)
+			output := plannerOutput(generatedMockPlan(), nil)
 			if mode == "conflict" {
 				output["mockScopes"] = preciseDraftMock(t, "search-response", "9007199254740992")
 			}
@@ -86,7 +86,7 @@ func TestExactDraftMockExportsUnchangedButCannotFreezeThroughLossyWorkerJSON(t *
 	ctx := context.Background()
 	o, _ := flowArchiveFixture(t)
 	scopes := preciseDraftMock(t, "search-response", "9007199254740993")
-	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Search", generatedMockFlow, "flow", nil, scopes, nil)
+	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Search", generatedMockFlow, "typescript", scopes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

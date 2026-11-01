@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,13 +15,15 @@ func TestMCPRuntimeIsNotInstalledByProtocolDiscovery(t *testing.T) {
 		t.Run(workspace, func(t *testing.T) {
 			missing := filepath.Join(t.TempDir(), "absent-payload")
 			script := mcpMessage(1, "initialize", nil) + mcpMessage(2, "tools/list", nil) + mcpMessage(3, "resources/list", nil)
-			var output bytes.Buffer
-			if code := mcpCommand(strings.NewReader(script), &output, "unused-state", "unused-socket", workspace, []string{"--runtime", missing}); code != 0 {
-				t.Fatal(code, output.String())
+			code, output := mcpTranscript(t, script, func(_ context.Context, input io.Reader, output io.Writer) int {
+				return mcpCommand(input, output, "unused-state", "unused-socket", workspace, []string{"--runtime", missing})
+			})
+			if code != 0 {
+				t.Fatal(code, output)
 			}
-			lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+			lines := strings.Split(strings.TrimSpace(output), "\n")
 			if len(lines) != 3 {
-				t.Fatal(output.String())
+				t.Fatal(output)
 			}
 			for _, line := range lines {
 				var response map[string]any
@@ -29,10 +33,12 @@ func TestMCPRuntimeIsNotInstalledByProtocolDiscovery(t *testing.T) {
 			}
 			// An actual read must surface the missing payload without falling
 			// back to a different installation or starting an arbitrary Engine.
-			output.Reset()
-			script += mcpTool(4, "vilox_workspace_list", map[string]any{"params": map[string]any{}})
-			if code := mcpCommand(strings.NewReader(script), &output, "unused-state", "unused-socket", workspace, []string{"--runtime", missing}); code != 0 || !strings.Contains(output.String(), missing) || !strings.Contains(output.String(), `"isError":true`) {
-				t.Fatal(code, output.String())
+			script += mcpTool(4, "workspace.list", map[string]any{"params": map[string]any{}})
+			code, output = mcpTranscript(t, script, func(_ context.Context, input io.Reader, output io.Writer) int {
+				return mcpCommand(input, output, "unused-state", "unused-socket", workspace, []string{"--runtime", missing})
+			})
+			if code != 0 || !strings.Contains(output, missing) || !strings.Contains(output, `"isError":true`) {
+				t.Fatal(code, output)
 			}
 		})
 	}

@@ -19,7 +19,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error;
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
-+ (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue error:(NSError **)error;
 + (nullable id)recordForOperation:(NSString *)operation

@@ -39,27 +39,17 @@ func newAuthorProcessFixture(t *testing.T) *authorProcessFixture {
 const [kind,id,root]=process.argv.slice(2);
 const log=event=>fs.appendFileSync(path.join(root,'events'),JSON.stringify({event,kind,id,pid:process.pid})+'\n');
 log('start');fs.writeFileSync(path.join(root,'started-'+id),String(process.pid));
-const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);log('exit');console.log(JSON.stringify({ok:true,id}));}},5);`)
+const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);log('exit');writeWorkerResult(JSON.stringify({ok:true,id}));}},5);`)
 	return &authorProcessFixture{s: &Supervisor{Store: db, Node: node, Bootstrap: bootstrap}, root: root, t: t}
 }
 
 func (f *authorProcessFixture) run(ctx context.Context, kind, id string, timeout time.Duration) <-chan error {
 	f.t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
-	attemptID := ""
-	if kind == "attempt" {
-		attemptID = id
-		if err := f.s.Store.Put(context.Background(), "run", "run-"+id, "w", contracts.Run{RunID: "run-" + id, WorkspaceID: "w"}); err != nil {
-			f.t.Fatal(err)
-		}
-		if err := f.s.Store.Put(context.Background(), "attempt", id, "w", contracts.Attempt{AttemptID: id, RunID: "run-" + id, DeviceID: "device-" + id}); err != nil {
-			f.t.Fatal(err)
-		}
-	}
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		_, err := f.s.executeOwned(ctx, attemptID, []string{kind, id, f.root}, nil, timeout)
+		_, err := f.s.execute(ctx, []string{kind, id, f.root}, nil, timeout)
 		done <- err
 	}()
 	f.t.Cleanup(func() {

@@ -86,12 +86,12 @@ func TestCaseDraftCannotOverwriteAnotherWorkspace(t *testing.T) {
 	defer s.Close()
 	o := &Orchestrator{Store: s}
 	ctx := context.Background()
-	draft, err := o.SaveDraft(ctx, "one", "", "original", "{}", "flow", nil, nil, nil)
+	draft, err := o.SaveDraft(ctx, "one", "", "original", "import { test } from '@vilox/test'; test('Example', async () => {});", "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := draft["caseId"].(string)
-	if _, err = o.SaveDraft(ctx, "two", id, "replacement", "{}", "flow", nil, nil, draftRevision(t, o, "one", id)); err == nil {
+	if _, err = o.SaveDraft(ctx, "two", id, "replacement", "import { test } from '@vilox/test'; test('Example', async () => {});", "typescript", nil, draftRevision(t, o, "one", id)); err == nil {
 		t.Fatal("foreign draft overwritten")
 	}
 	var saved struct{ Title string }

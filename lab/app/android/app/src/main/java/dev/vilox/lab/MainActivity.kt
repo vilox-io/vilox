@@ -27,9 +27,10 @@ import kotlin.random.Random
 
 /** Launch arguments (spec.yaml app.launchArguments), delivered as string intent extras. */
 object LabConfig {
-    var server = "http://10.0.2.2:8787"
+    var server = ""
     var renderDelay = "random"
     var run = ""
+    var serverInstance = ""
 
     fun delayMs(): Long = when (renderDelay) {
         "off" -> 0L
@@ -39,7 +40,7 @@ object LabConfig {
 }
 
 /** One navigation entry. A fresh id per push resets all remembered screen state. */
-data class Entry(val route: String, val id: Long)
+data class Entry(val route: String, val id: Long, val startupOnEntry: Boolean = false)
 
 object LabState {
     private var nextId = 0L
@@ -48,11 +49,13 @@ object LabState {
     var resumes by mutableIntStateOf(0)
     var deepLink by mutableStateOf<String?>(null)
     var hybridFromWeb by mutableStateOf<String?>(null)
+    val processId = "${android.os.Process.myPid()}:${java.util.UUID.randomUUID()}"
+    var crashSource = "none"
     var processCounted = false
 
-    fun push(route: String) { stack.add(Entry(route, nextId++)) }
+    fun push(route: String, startupOnEntry: Boolean = false) { stack.add(Entry(route, nextId++, startupOnEntry)) }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-    fun replaceWith(route: String?) { stack.clear(); if (route != null) push(route) }
+    fun replaceWith(route: String?, startupOnEntry: Boolean = false) { stack.clear(); if (route != null) push(route, startupOnEntry) }
 }
 
 /** Screen id -> title, in home-page order. */
@@ -60,6 +63,7 @@ val SCREENS = linkedMapOf(
     "login" to "Login & Forms", "list" to "Long List", "anim" to "Animations", "overlay" to "Overlays",
     "dup" to "Duplicates", "gesture" to "Gestures", "keyboard" to "Keyboard", "hybrid" to "Hybrid",
     "network" to "Network", "lifecycle" to "Lifecycle", "delay" to "Random Delay", "shop" to "Shop",
+    "render" to "Rendering", "components" to "Components", "media" to "Media", "startup" to "Startup",
 )
 
 fun titleOf(route: String): String = SCREENS[route] ?: when {
@@ -90,11 +94,12 @@ class MainActivity : ComponentActivity() {
         if (!LabState.processCounted) {
             LabState.processCounted = true
             val prefs = getSharedPreferences("lab", MODE_PRIVATE)
+            LabState.crashSource = prefs.getString("crashSource", "none") ?: "none"
             val n = prefs.getInt("coldStarts", 0) + 1
             prefs.edit().putInt("coldStarts", n).apply()
             LabState.coldStarts = n
         }
-        if (savedInstanceState == null) intent?.data?.let(::handleDeepLink)
+        if (savedInstanceState == null) applyLaunchNavigation(intent)
         setContent { LabApp() }
     }
 
@@ -102,7 +107,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         readConfig(intent)
-        intent.data?.let(::handleDeepLink)
+        applyLaunchNavigation(intent)
     }
 
     override fun onStart() {
@@ -117,8 +122,21 @@ class MainActivity : ComponentActivity() {
 
     private fun readConfig(i: Intent?) {
         i?.getStringExtra("labServer")?.let { LabConfig.server = it.trimEnd('/') }
+        i?.getStringExtra("labServerInstance")?.let { LabConfig.serverInstance = it }
         i?.getStringExtra("labRenderDelay")?.let { LabConfig.renderDelay = it }
         i?.getStringExtra("labRun")?.let { LabConfig.run = it }
+    }
+
+    private fun applyLaunchNavigation(i: Intent?) {
+        val launch = i ?: return
+        when (launch.getStringExtra("labStartup")) {
+            "on" -> LabState.replaceWith("startup", startupOnEntry = true)
+            "off" -> {
+                LabState.replaceWith(null)
+                launch.data?.let(::handleDeepLink)
+            }
+            else -> launch.data?.let(::handleDeepLink)
+        }
     }
 }
 
@@ -154,7 +172,7 @@ fun Home() {
 /** Chrome shared by every screen, plus the random render delay (spec labRenderDelay). */
 @Composable
 fun ScreenHost(entry: Entry) {
-    val delayMs = remember { LabConfig.delayMs() }
+    val delayMs = remember { if (entry.startupOnEntry) 0L else LabConfig.delayMs() }
     var ready by remember { mutableStateOf(delayMs == 0L) }
     LaunchedEffect(Unit) { if (!ready) { delay(delayMs); ready = true } }
     Column(Modifier.fillMaxSize()) {
@@ -165,13 +183,13 @@ fun ScreenHost(entry: Entry) {
         }
         Box(Modifier.fillMaxSize()) {
             if (!ready) CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("lab-screen-loading"))
-            else ScreenContent(entry.route)
+            else ScreenContent(entry.route, entry.startupOnEntry)
         }
     }
 }
 
 @Composable
-fun ScreenContent(route: String) {
+fun ScreenContent(route: String, startupOnEntry: Boolean = false) {
     when {
         route == "login" -> LoginScreen()
         route == "list" -> ListScreen()
@@ -185,6 +203,10 @@ fun ScreenContent(route: String) {
         route == "lifecycle" -> LifecycleScreen()
         route == "delay" -> DelayScreen()
         route == "shop" -> ShopScreen()
+        route == "render" -> RenderingScreen()
+        route == "components" -> ComponentsScreen()
+        route == "media" -> MediaScreen()
+        route == "startup" -> StartupScreen(startAutomatically = startupOnEntry)
         route.startsWith("detail/") -> DetailScreen(route.removePrefix("detail/"))
         route == "cart" -> CartScreen()
         route == "orders" -> OrdersScreen()

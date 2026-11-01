@@ -8,15 +8,16 @@ import (
 	"testing"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/mcpserver"
 )
 
 func TestCatalogAppCommandAndHelpUseExactCanonicalNames(t *testing.T) {
-	method, params, err := catalogInvocation([]string{"device", "app", "install", "--device", "device", "--file", "./example.apk"})
+	method, params, err := catalogInvocation([]string{"app", "install", "--device", "device", "--file", "./example.apk"})
 	if err != nil || method != "device.app.install" || params["deviceId"] != "device" || !filepath.IsAbs(params["file"].(string)) {
 		t.Fatal(method, params, err)
 	}
 	var out bytes.Buffer
-	if code := catalogHelp(&out, []string{"device", "app", "install"}); code != 0 || !strings.Contains(out.String(), "vilox_device_app_install") || !strings.Contains(out.String(), "--file <string> (required)") {
+	if code := catalogHelp(&out, []string{"app", "install"}); code != 0 || !strings.Contains(out.String(), "--file <string> (required)") {
 		t.Fatal(code, out.String())
 	}
 	seen := map[string]bool{}
@@ -29,12 +30,12 @@ func TestCatalogAppCommandAndHelpUseExactCanonicalNames(t *testing.T) {
 			t.Fatal("ambiguous catalog", method, got)
 		}
 		seen[info.CLI] = true
-		if info.MCP != "" && toolMethod(info.MCP) != method {
+		if info.MCP != "" && mcpserver.Resolve(info.MCP, mcpserver.Action(info.MCP, method)) != method {
 			t.Fatal("MCP name lost identity", method, info.MCP)
 		}
 	}
 	for _, old := range []string{"device_app_install", "device_launch", "create_fix_brief", "case_planDraft"} {
-		if toolMethod(old) != "" {
+		if mcpserver.Resolve(old, "install") != "" {
 			t.Fatal("compatibility tool accepted", old)
 		}
 	}
@@ -42,19 +43,19 @@ func TestCatalogAppCommandAndHelpUseExactCanonicalNames(t *testing.T) {
 
 func TestCatalogRejectsInvalidParametersBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
-		{"device", "app", "install", "--file", "file.apk"},
-		{"device", "app", "install", "--device", "one", "--device", "two", "--file", "file.apk"},
-		{"device", "app", "install", "--device", "one", "--params", `{}`},
-		{"device", "app", "launch", "--device", "one", "--app", "example.app"},
-		{"device", "list", "--refresh", "untrue"},
-		{"device", "app", "launch", "--params", `{"deviceId":"one","appId":"example.app","extra":1}`},
-		{"device", "app", "launch", "--params", `null`},
+		{"app", "install", "--file", "file.apk"},
+		{"app", "install", "--device", "one", "--device", "two", "--file", "file.apk"},
+		{"app", "install", "--device", "one", "--params", `{}`},
+		{"app", "launch", "--device", "one", "--app", "example.app"},
+		{"devices", "--refresh", "untrue"},
+		{"app", "launch", "--params", `{"deviceId":"one","appId":"example.app","extra":1}`},
+		{"app", "launch", "--params", `null`},
 	} {
 		if _, _, err := catalogInvocation(args); err == nil {
 			t.Fatal("invalid parameters admitted", args)
 		}
 	}
-	if method, params, err := catalogInvocation([]string{"device", "app", "launch", "--params", `{"deviceId":"one","appId":"example.app"}`}); err != nil || method != "device.app.launch" || params["appId"] != "example.app" {
+	if method, params, err := catalogInvocation([]string{"app", "launch", "--params", `{"deviceId":"one","appId":"example.app"}`}); err != nil || method != "device.app.launch" || params["appId"] != "example.app" {
 		t.Fatal(method, params, err)
 	}
 }
@@ -96,16 +97,16 @@ func TestAppRecoveryUsesCanonicalCLIAndMCPNames(t *testing.T) {
 	for _, entry := range []struct {
 		words       []string
 		method, mcp string
-	}{{[]string{"device", "app", "recovery", "plan", "--operation-id", "op"}, "device.app.recovery.plan", "vilox_device_app_recovery_plan"}, {[]string{"device", "app", "reconcile", "--operation-id", "op"}, "device.app.reconcile", "vilox_device_app_reconcile"}, {[]string{"device", "app", "recovery", "execute", "--plan-id", "plan"}, "device.app.recovery.execute", ""}, {[]string{"device", "app", "release-unknown", "--operation-id", "op"}, "device.app.releaseUnknown", ""}} {
+	}{{[]string{"app", "recovery", "plan", "--operation-id", "op"}, "device.app.recovery.plan", "vilox_app"}, {[]string{"app", "reconcile", "--operation-id", "op"}, "device.app.reconcile", "vilox_app"}, {[]string{"app", "recovery", "execute", "--plan-id", "plan"}, "device.app.recovery.execute", ""}, {[]string{"app", "release-unknown", "--operation-id", "op"}, "device.app.releaseUnknown", ""}} {
 		method, _, err := catalogInvocation(entry.words)
 		if err != nil || method != entry.method {
 			t.Fatal(entry, method, err)
 		}
 		var out bytes.Buffer
-		if catalogHelp(&out, entry.words[:len(entry.words)-2]) != 0 || !strings.Contains(out.String(), entry.mcp) {
+		if catalogHelp(&out, entry.words[:len(entry.words)-2]) != 0 {
 			t.Fatal(out.String())
 		}
-		if contracts.Methods[method].MCP != entry.mcp || entry.mcp == "" && (!strings.Contains(out.String(), "Requires a human") || toolMethod("vilox_device_app_recovery_execute") != "") {
+		if contracts.Methods[method].MCP != entry.mcp || entry.mcp == "" && (!strings.Contains(out.String(), "Requires a human") || mcpserver.Resolve("vilox_app", "recovery.execute") != "") {
 			t.Fatal("interactive recovery was exposed as an automated tool", out.String())
 		}
 	}

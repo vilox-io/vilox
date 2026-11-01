@@ -42,9 +42,23 @@ func TestNativeSessionContractsExcludeRemovedExecutionProofs(t *testing.T) {
 			t.Fatal("old hello field accepted", field)
 		}
 	}
-	for _, method := range []string{"input.reconcile", "device.recoverBoot", "device.planRuntimeRecovery", "device.recoverRuntime"} {
+	for _, method := range []string{"device.recoverBoot", "device.planRuntimeRecovery", "device.recoverRuntime"} {
 		if MethodSchema(method) != nil {
 			t.Fatal("removed recovery method advertised", method)
+		}
+	}
+}
+
+func TestInputReconcileAcceptsOnlyTheOriginalInputIdentity(t *testing.T) {
+	if err := Validate("method:input.reconcile", map[string]any{"inputId": "original-action", "waitMs": 0}); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []map[string]any{
+		{}, {"inputId": ""}, {"inputId": "original-action", "action": "tap"},
+		{"inputId": "original-action", "replay": true}, {"inputId": "original-action", "waitMs": -1},
+	} {
+		if Validate("method:input.reconcile", value) == nil {
+			t.Fatal("reconciliation accepted a mutation or invalid identity", value)
 		}
 	}
 }

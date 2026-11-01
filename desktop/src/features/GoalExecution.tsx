@@ -55,7 +55,7 @@ export function GoalExecution({ workspace, devices, online, perform, openRun }: 
     if (busy || !pending) return;
     setBusy(true); setError("");
     const run = await perform(async () => {
-      const record = await call<{ status: string; result?: APIResponse }>("request.status", workspace, { method: pending.method, requestId: pending.requestId });
+      const record = await call("request.status", workspace, { method: pending.method, requestId: pending.requestId });
       if (record.status !== "complete" || !record.result) { setError("原提交尚无完整回执；保留该提交并等待服务恢复，不会重复发起。"); return; }
       if (record.result.error) { remember(); throw new Error(`${record.result.error.code}: ${record.result.error.message}`); }
       return adopt(record.result.result);

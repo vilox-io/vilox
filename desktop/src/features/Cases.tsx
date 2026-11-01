@@ -14,9 +14,10 @@ import type {
   UINode,
   Attempt,
   CaseVersion,
-  Flow,
   EvidenceItem,
   CaseDraftBase,
+  MethodParams,
+  CollectedManifestTest,
 } from "../generated/protocol";
 import {
   Badge,
@@ -36,33 +37,24 @@ function parseMockScopes(source: string): NonNullable<Draft["mockScopes"]> {
       throw new Error("每个 Mock scope 必须命名，并包含非空规则数组。");
   return value as NonNullable<Draft["mockScopes"]>;
 }
-export function parseInputs(source: string): Record<string, string> {
-  const value: unknown = JSON.parse(source);
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.values(value).some((item) => typeof item !== "string"))
-    throw new Error("Flow 输入参数必须是 JSON 字符串 map；空字符串有效，使用 {} 明确清空。");
-  return value as Record<string, string>;
-}
-export function flowDraftValues(inputsSource: string, mockSource: string) {
-  return { inputs: parseInputs(inputsSource), mockScopes: parseMockScopes(mockSource) };
-}
 type CaseArchive = { archiveBase64: string; fileName: string; contentType: "application/zip" };
-type CaseInvoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
+type CaseInvoke = (method: "case.get", workspace: string, params: {caseId: string}) => Promise<Draft>;
 export type CaseDraftOpenRequest = CaseDraftBase & { workspaceId: string; request: number };
 export async function readDraftReference(workspace: string, reference: CaseDraftBase, invoke: CaseInvoke = call): Promise<Draft | undefined> {
   if (!reference.caseId || !Number.isSafeInteger(reference.revision) || reference.revision < 1)
     throw new Error("来源草稿缺少精确身份与版本。");
   let draft: Draft;
-  try { draft = await invoke<Draft>("case.get", workspace, { caseId: reference.caseId }); }
+  try { draft = await invoke("case.get", workspace, { caseId: reference.caseId }); }
   catch (error) { if (error && typeof error === "object" && "code" in error && error.code === "NOT_FOUND") return undefined; throw error; }
   if (!draft || draft.caseId !== reference.caseId || draft.workspaceId !== workspace || !Number.isSafeInteger(draft.revision) || draft.revision < 1)
     throw new Error("草稿身份与当前工作区不一致，未载入任何用例。");
   return draft;
 }
-export function caseSaveParams(edited: { caseId: string; revision?: number; title: string; source: string; sourceKind: "flow" | "typescript" }, values: Record<string, unknown> = {}) {
+export function caseSaveParams(edited: { caseId: string; revision?: number; title: string; source: string; sourceKind: "typescript" }, values: Pick<MethodParams<"case.save">, "mockScopes"> = {}): MethodParams<"case.save"> {
   const { caseId, revision, ...content } = edited;
   if (caseId && (!Number.isSafeInteger(revision) || revision! < 1)) throw new Error("请重新读取当前草稿版本；无法覆盖未知版本。");
-  return { ...content, ...values, ...(caseId ? { caseId, expectedRevision: revision } : {}) };
+  if (caseId) return { ...content, ...values, caseId, expectedRevision: revision! };
+  return { ...content, ...values };
 }
 export function caseArchiveBlob(archive: CaseArchive): Blob {
   if (!archive || archive.contentType !== "application/zip" || typeof archive.fileName !== "string" ||
@@ -86,16 +78,14 @@ export async function downloadCaseArchive(archive: CaseArchive) {
     await new Promise<void>((resolve) => setTimeout(() => { URL.revokeObjectURL(url); resolve(); }, 0));
   }
 }
-export function FlowInputsEditor({ source, online, change }: { source: string; online: boolean; change: (source: string) => void }) {
-  return <details>
-    <summary>Flow 输入参数</summary>
-    <p className="muted">按 Flow 声明的参数名填写字符串 map；空字符串会原样保留，使用 {"{}"} 明确清空。</p>
-    <textarea className="code-editor" aria-label="Flow 输入参数 JSON" spellCheck={false} value={source}
-      onChange={(event) => change(event.target.value)} disabled={!online} />
-  </details>;
-}
-const initialFlow =
-  'case: 登录后首页\nrequires:\n  首页姓名: ui\nsteps:\n  - launch\n  - check:\n      id: 首页姓名\n      ui: {id: greeting, text: {equals: "你好，林同学"}}\n';
+const initialSource = `import { test, expect } from '@vilox/test';
+
+test.beforeEach(async context => { await context.app.launch(); });
+test.afterEach(async context => { await context.app.terminate(); });
+test('登录后首页', { requires: { 首页姓名: 'ui' } }, async context => {
+  await expect(context.ui.getByTestId('greeting'), '首页姓名').toHaveText('你好，林同学');
+});
+`;
 export function CaseEditor({
   workspace,
   workspaceRoot = "",
@@ -137,19 +127,17 @@ export function CaseEditor({
   const reviewPending = useRef(false);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [title, setTitle] = useState("登录后首页");
-  const [source, setSource] = useState(initialFlow);
-  const [kind, setKind] = useState<"flow" | "typescript">("flow");
-  const [tab, setTab] = useState("flow");
+  const [source, setSource] = useState(initialSource);
+  const [tab, setTab] = useState("source");
   const [collection, setCollection] = useState("");
   const [collecting, setCollecting] = useState(false);
   const collectionRequest = useRef(0);
   const [entries, setEntries] = useState("");
   const [matrix, setMatrix] = useState<
-    Array<{ testId: string; title: string; row?: Record<string, string> }>
+    Array<Pick<CollectedManifestTest, "testId" | "title" | "row">>
   >([]);
   const [review, setReview] = useState<{ action: "trial" | "freeze" | "qualify"; draft: Draft; visit: number; edit: number; collectionId?: string }>();
   const [mockSource, setMockSource] = useState("{}");
-  const [inputsSource, setInputsSource] = useState("{}");
   const [explanation, setExplanation] = useState("");
   function invalidateCollection() {
     collectionRequest.current++;
@@ -171,9 +159,9 @@ export function CaseEditor({
     editSequence.current++;
     draftOpenRequest.current++;
     setId(""); setRevision(undefined); setVerificationBase(undefined);
-    setTitle("登录后首页"); setSource(initialFlow); setKind("flow"); setTab("flow");
+    setTitle("登录后首页"); setSource(initialSource); setTab("source");
     setEntries(""); invalidateCollection(); setReview(undefined);
-    setMockSource("{}"); setInputsSource("{}"); setExplanation("");
+    setMockSource("{}"); setExplanation("");
     setSavedDraft(undefined); setDirty(true); setDraftOpening(undefined);
     return () => { editorVisit.current++; collectionRequest.current++; draftOpenRequest.current++; };
   }, [workspace]);
@@ -189,13 +177,11 @@ export function CaseEditor({
     setRevision(draft.revision);
     setVerificationBase(undefined);
     setMockSource(JSON.stringify(draft.mockScopes ?? {}, null, 2));
-    setInputsSource(JSON.stringify(draft.inputs ?? {}, null, 2));
     setExplanation(draft.publicExplanation ?? "");
     setTitle(draft.title);
     setSource(draft.source);
-    setEntries(draft.sourceKind === "typescript" ? draft.source : "");
-    setKind(draft.sourceKind);
-    setTab(draft.sourceKind === "flow" ? "flow" : "code");
+    setEntries("");
+    setTab("source");
     setSavedDraft(draft); setDirty(false); setReview(undefined); setDraftOpening(undefined);
     invalidateCollection();
   }
@@ -232,8 +218,8 @@ export function CaseEditor({
     const visit = editorVisit.current, edit = editSequence.current;
     savePending.current = true; setSaving(true);
     try {
-      const saved = await call<Draft>("case.save", workspace, caseSaveParams({ caseId: id, revision, title,
-        source: kind === "flow" ? source : entries, sourceKind: kind }, kind === "flow" ? flowDraftValues(inputsSource, mockSource) : {}));
+      const saved = await call("case.save", workspace, caseSaveParams({ caseId: id, revision, title,
+        source, sourceKind: "typescript" }, {mockScopes: parseMockScopes(mockSource)}));
       if (saved.workspaceId !== workspace || !saved.caseId || (id && saved.caseId !== id) ||
           !Number.isSafeInteger(saved.revision) || saved.revision <= (revision ?? 0))
         throw new Error("保存回执的草稿身份或版本不一致，请重新核对服务端草稿；未覆盖本地编辑。");
@@ -241,9 +227,7 @@ export function CaseEditor({
       setId(saved.caseId); setRevision(saved.revision); setSavedDraft(saved);
       if (edit !== editSequence.current) return { saved, current: false };
       setDirty(false);
-      setTitle(saved.title); setSource(saved.source); setKind(saved.sourceKind);
-      setEntries(saved.sourceKind === "typescript" ? saved.source : "");
-      setInputsSource(JSON.stringify(saved.inputs ?? {}, null, 2));
+      setTitle(saved.title); setSource(saved.source);
       setMockSource(JSON.stringify(saved.mockScopes ?? {}, null, 2));
       setExplanation(saved.publicExplanation ?? "");
       return { saved, current: true };
@@ -255,11 +239,10 @@ export function CaseEditor({
   async function reviewCurrent(action: "trial" | "freeze" | "qualify") {
     const result = await saveCurrent();
     if (!result.current) throw new Error("该版本已保存，但编辑器已有后续修改或已切换用例；请重新保存并审阅。");
-    setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current,
-      ...(kind === "typescript" ? { collectionId: collection } : {}) });
+    setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current });
   }
-  const flowReady = tab === "flow" && kind === "flow";
-  const typescriptReady = tab === "code" && kind === "typescript" && !!collection;
+  const sourceReady = tab === "source";
+
   return (
     <div className="editor-layout">
       <section className="panel case-list">
@@ -275,12 +258,10 @@ export function CaseEditor({
             setRevision(undefined);
             setVerificationBase(undefined);
             setMockSource("{}");
-            setInputsSource("{}");
             setExplanation("");
             setTitle("新用例");
-            setSource(initialFlow);
-            setKind("flow");
-            setTab("flow");
+            setSource(initialSource);
+            setTab("source");
             setEntries("");
             setSavedDraft(undefined); setDirty(true); setReview(undefined); setDraftOpening(undefined);
             invalidateCollection();
@@ -333,23 +314,22 @@ export function CaseEditor({
           <button onClick={() => openReport(savedDraft.explorationOrigin!.runId)}>查看来源探索报告</button>
         </section>}
         <div className="tabs">
-          <button aria-selected={tab === "flow"} onClick={() => setTab("flow")}>
-            Flow
+          <button aria-selected={tab === "source"} onClick={() => setTab("source")}>
+            TypeScript 草稿
           </button>
           <button aria-selected={tab === "code"} onClick={() => setTab("code")}>
-            代码
+            项目文件
           </button>
         </div>
-        {tab === "flow" ? (
+        {tab === "source" ? (
           <textarea
             className="code-editor"
-            aria-label="Flow 源码"
+            aria-label="TypeScript 源码"
             spellCheck={false}
             value={source}
             onChange={(e) => {
               setSource(e.target.value);
-              setKind("flow");
-              markEdited();
+                markEdited();
             }}
             disabled={!online}
           />
@@ -357,7 +337,7 @@ export function CaseEditor({
           <>
             <p className="muted">
               TS 作者文件保存在你的项目中。收集会冻结模块图、数据与
-              runtime；任意 TS 不承诺反向转为 Flow。
+              runtime。文件收集与当前草稿源码分别冻结。
             </p>
             <form
               onSubmit={(e) => {
@@ -373,24 +353,14 @@ export function CaseEditor({
                 setMatrix([]);
                 void perform(async () => {
                   try {
-                    const def = await call<{
-                      definitionHash: string;
-                      manifest: Array<{
-                        testId: string;
-                        title: string;
-                        row?: Record<string, string>;
-                      }>;
-                    }>("case.collect", workspace, {
+                    const def = await call("case.collect", workspace, {
                       entryPoints,
                       config: {},
                     });
                     if (visit === editorVisit.current && request === collectionRequest.current) {
                       setCollection(def.definitionHash);
                       setMatrix(def.manifest);
-                      if (kind !== "typescript") {
-                        editSequence.current++; setDirty(true); setReview(undefined); setVerificationBase(undefined);
-                      }
-                      setKind("typescript");
+
                     }
                   } finally {
                     if (visit === editorVisit.current && request === collectionRequest.current)
@@ -419,7 +389,9 @@ export function CaseEditor({
               <p className="muted">文件须已在 Engine 工作区内；选择只填写入口路径，不会自动收集或执行。</p>
               <button disabled={!online || collecting}>{collecting ? "正在收集 TypeScript 用例…" : "收集 TypeScript 用例"}</button>
             </form>
-            {collection && <code className="hash">{collection}</code>}
+            {collection && <><code className="hash">{collection}</code><button disabled={!online || collecting} onClick={() => void perform(async () => {
+              await call("case.freeze", workspace, { collectionId: collection });
+            }, "已冻结收集时的项目源码与数据；当前草稿保持原内容。")}>冻结此项目收集</button></>}
             {matrix.length > 0 && (
               <div className="matrix-preview">
                 <h3>收集矩阵 · {matrix.length} 个用例/数据行 × 所选设备</h3>
@@ -445,14 +417,11 @@ export function CaseEditor({
             )}
           </>
         )}
-        {flowReady && <FlowInputsEditor source={inputsSource} online={online} change={(value) => {
-          setInputsSource(value); markEdited();
-        }} />}
-        {flowReady && (
+        {sourceReady && (
           <details>
             <summary>草稿 Mock scopes</summary>
             <p className="muted">
-              规则是待验证提案。请核对接口、响应和 Flow 的 network.scope /
+              规则是待验证提案。请核对接口、响应和 TypeScript 的 network.scope /
               network.rule 检查；保存不会应用到手工抓包会话。使用 {"{}"}{" "}
               明确清空。
             </p>
@@ -472,16 +441,16 @@ export function CaseEditor({
         )}
         <div className="editor-footer">
           <button
-            disabled={!online || saving || !flowReady || !id}
+            disabled={!online || saving || !sourceReady || !id}
             onClick={() => void perform(() => reviewCurrent("trial"))}
           >
             在设备上试跑草稿
           </button>
-          <button disabled={!online || saving || dirty || !flowReady || !id} onClick={() => void perform(() => reviewCurrent("qualify"))}>
+          <button disabled={!online || saving || dirty || !sourceReady || !id} onClick={() => void perform(() => reviewCurrent("qualify"))}>
             验证无需模型复跑
           </button>
           <button
-            disabled={!online || saving || !flowReady}
+            disabled={!online || saving || !sourceReady}
             onClick={() =>
               void perform(async () => {
                 await saveCurrent();
@@ -490,14 +459,14 @@ export function CaseEditor({
           >
             保存草稿
           </button>
-          {kind === "flow" && id && (
+          {id && sourceReady && (
             <button
-              disabled={!online || saving || !flowReady}
+              disabled={!online || saving || !sourceReady}
               onClick={() =>
                 void perform(async () => {
                   const { saved, current } = await saveCurrent();
                   if (!current) throw new Error("已保存版本与当前编辑不同，请重新保存后导出。");
-                  const archive = await call<CaseArchive>("case.exportTS", workspace, { caseId: saved.caseId, expectedRevision: saved.revision });
+                  const archive = await call("case.exportTS", workspace, { caseId: saved.caseId, expectedRevision: saved.revision });
                   await downloadCaseArchive(archive);
                 }, "TypeScript 与 Mock 导出包已生成并开始下载。")
               }
@@ -507,13 +476,13 @@ export function CaseEditor({
           )}
           <button
             className="primary"
-            disabled={!online || saving || collecting || ((!flowReady || !id) && !typescriptReady)}
+            disabled={!online || saving || collecting || !sourceReady}
             onClick={() => void perform(() => reviewCurrent("freeze"))}
           >
             冻结为新版本
           </button>
-          <button disabled={!online || saving || !id || !flowReady}
-            title={kind !== "flow" ? "TypeScript 底稿由作者源码迭代，不自动转换为 Flow。" : "先保存当前编辑，再以该精确版本继续生成待审草稿。"}
+          <button disabled={!online || saving || !id || !sourceReady}
+            title="先保存当前编辑，再以该精确版本继续生成待审草稿。"
             onClick={() => void perform(async () => {
               const { saved, current } = await saveCurrent();
               if (!current) throw new Error("该版本已保存，但编辑器已有后续修改或已切换用例；请重新保存后继续需求。");
@@ -539,11 +508,13 @@ export function CaseEditor({
                     throw new Error("审阅后内容已变化，请重新保存并查看差异。");
                   const params = { caseId: selected.draft.caseId, expectedRevision: selected.draft.revision };
                   if (selected.action === "freeze") {
-                    await call("case.freeze", workspace, { ...params, ...(selected.collectionId ? { collectionId: selected.collectionId } : {}) });
+                    await call("case.freeze", workspace, params);
                     if (visit === editorVisit.current) setReview(undefined);
                     return;
                   }
-                  const run = await call<Run>(selected.action === "qualify" ? "case.qualify" : "case.tryDraft", workspace, { ...params, deviceIds: form.getAll("devices") });
+                  const run = selected.action === "qualify"
+                    ? await call("case.qualify", workspace, { ...params, deviceIds: form.getAll("devices").map(String) })
+                    : await call("case.tryDraft", workspace, { ...params, deviceIds: form.getAll("devices").map(String) });
                   if (visit === editorVisit.current) {
                     setReview(undefined);
                     openRun(run);
@@ -571,10 +542,10 @@ export function CaseEditor({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              const goal = new FormData(event.currentTarget).get("goal");
+              const goal = String(new FormData(event.currentTarget).get("goal") ?? "");
               const visit = editorVisit.current, edit = editSequence.current;
               void perform(async () => {
-                const draft = await call<Draft>("case.planDraft", workspace, {
+                const draft = await call("case.planDraft", workspace, {
                   goal,
                 });
                 if (visit !== editorVisit.current || edit !== editSequence.current)

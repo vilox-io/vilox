@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Own Lab routes and one exact Engine run through its final settlement.
+
+The output journals actual preparation and run ownership. Collection freezes the
+route receipts; cancellation settles that exact run before retiring its routes.
+The Engine owns every carrier mutation; this program never invokes ADB or HDC.
+"""
+import argparse
+import http.client
+import ipaddress
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import socket
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+import uuid
+
+
+# The RPC envelope can fail after dispatch, or report an existing pending intent.
+# These responses do not establish that a mutation was rejected before effect.
+UNKNOWN_RPC_CODES = frozenset(('MUTATION_RESULT_ENCODING_FAILED',
+                               'MUTATION_RESULT_NOT_DURABLE',
+                               'REQUEST_PENDING_RECONCILIATION'))
+
+
+class RPCError(RuntimeError):
+    def __init__(self, code, method, request_id, unknown=False):
+        super().__init__(code)
+        self.code, self.method, self.request_id, self.unknown = code, method, request_id, unknown
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__('localhost', timeout=120)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+class Engine:
+    def __init__(self, path, workspace):
+        if not os.path.isabs(path) or not workspace:
+            raise ValueError('explicit Engine operator socket and workspace are required')
+        self.path, self.workspace = path, workspace
+
+    def call(self, method, params, request_id=None):
+        request_id = request_id or f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}'
+        body = json.dumps({'method': method, 'workspaceId': self.workspace,
+                           'requestId': request_id, 'params': params}).encode()
+        connection = UnixHTTPConnection(self.path)
+        try:
+            connection.request('POST', '/rpc', body, {'Content-Type': 'application/json'})
+            response = connection.getresponse()
+            value = json.loads(response.read())
+            if not isinstance(value, dict):
+                raise ValueError('Engine response is not an object')
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # An interrupted create/close is queried by its original routeId.
+            # No transport exception authorizes resending the mutation.
+            raise RPCError('LAB_ENGINE_RPC_UNCONFIRMED', method, request_id, True) from error
+        finally:
+            connection.close()
+        if value.get('error'):
+            failure = value['error']
+            if not isinstance(failure, dict) or not isinstance(failure.get('code'), str) or not failure['code']:
+                raise RPCError('LAB_ENGINE_RESPONSE_INVALID', method, request_id, True)
+            raise RPCError(failure['code'], method, request_id,
+                           failure['code'] in UNKNOWN_RPC_CODES)
+        if not 200 <= response.status < 300 or 'result' not in value:
+            raise RPCError('LAB_ENGINE_RESPONSE_INVALID', method, request_id, True)
+        return value['result']
+
+
+def origin(value):
+    if not isinstance(value, str):
+        raise ValueError('origin must be a string')
+    parsed = urlsplit(value)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.path or parsed.query or parsed.fragment
+            or value.endswith(('?', '#'))):
+        raise ValueError('expected an explicit HTTP(S) origin without credentials or path')
+    try:
+        ipaddress.ip_address(parsed.hostname)
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError('route origin requires an explicit IP and valid port') from error
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError('route origin port is invalid')
+    return value
+
+
+def server_instance(address):
+    # Preserve normal system TLS verification and do not inherit a proxy route.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, fp, code, message, headers, new_url):
+            return None
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        response = client.open(address + '/qa/preparation', timeout=10)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise
+    with response:
+        value = json.load(response)
+    instance = value.get('instance') if isinstance(value, dict) else None
+    if not isinstance(instance, str) or not instance:
+        raise ValueError('Lab server did not return a process instance')
+    return instance
+
+
+def write_receipt(path, receipt):
+    temporary = path.with_name(path.name + '.next')
+    with temporary.open('w', encoding='utf-8') as output:
+        json.dump(receipt, output, indent=2)
+        output.write('\n')
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, path)
+
+
+def prepared(engine, host_origin, devices, lan_origins, device_ports, output, consumer,
+             read_instance=server_instance, settle_timeout=30):
+    host_origin = origin(host_origin)
+    if not devices or len(set(devices)) != len(devices):
+        raise ValueError('each selected device must occur exactly once')
+    if set(lan_origins) - set(devices) or set(device_ports) - set(devices):
+        raise ValueError('per-device route settings must name selected devices')
+    instance = read_instance(host_origin)
+    receipt = {'collectionConfig': {'labPreparation': {'hostOrigin': host_origin,
+               'serverInstance': instance, 'devices': {}}}, 'lifecycle': {'workspaceId': engine.workspace,
+               'state': 'preparing', 'routes': []}}
+    if output.exists():
+        raise ValueError('preparation output already exists; retain the previous ownership receipt')
+    write_receipt(output, receipt)
+    cleanup_errors = []
+    try:
+        for device_id in devices:
+            device = engine.call('device.readiness', {'deviceId': device_id})
+            if not isinstance(device, dict) or device.get('deviceId') != device_id:
+                raise ValueError('Engine did not return the selected device identity')
+            platform, kind = device.get('platform'), device.get('kind')
+            selected_origin = host_origin
+            request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
+            if platform in ('android', 'harmony'):
+                if device_id in lan_origins:
+                    raise ValueError('Android/Harmony use the owned reverse carrier, not a LAN override')
+                request['kind'] = 'reverse'
+                request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
+                                                       (443 if host_origin.startswith('https:') else 80))
+                if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
+                    raise ValueError('reverse device port must be explicitly selected in 1025..65535')
+            elif platform == 'ios' and kind in ('simulator', 'physical'):
+                if device_id in device_ports:
+                    raise ValueError('iOS direct routes do not take a reverse port')
+                request['kind'] = 'direct'
+                if kind == 'physical':
+                    if device_id not in lan_origins:
+                        raise ValueError('iOS physical requires an explicit LAN origin')
+                    selected_origin = origin(lan_origins[device_id])
+                    if ipaddress.ip_address(urlsplit(selected_origin).hostname).is_loopback:
+                        raise ValueError('iOS physical LAN origin cannot be loopback')
+                    if read_instance(selected_origin) != instance:
+                        raise ValueError('the explicit LAN origin is a different Lab server process')
+                elif device_id in lan_origins:
+                    raise ValueError('iOS simulator uses the host loopback origin')
+            else:
+                raise ValueError('selected device platform/runtime cannot express the route')
+            request['hostOrigin'] = selected_origin
+            intent = {'routeId': request['routeId'], 'deviceId': device_id,
+                      'createRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'create': 'pending'}
+            receipt['lifecycle']['routes'].append(intent)
+            write_receipt(output, receipt)
+            try:
+                route = engine.call('device.route.create', request, intent['createRequestId'])
+                intent['create'] = 'response_received'
+            except RPCError as error:
+                intent['create'] = 'unknown' if error.unknown else 'failed'
+                intent['createError'] = error.code
+                write_receipt(output, receipt)
+                raise
+            if (not isinstance(route, dict) or route.get('routeId') != request['routeId']
+                    or route.get('workspaceId') != engine.workspace or route.get('deviceId') != device_id
+                    or route.get('hostOrigin') != selected_origin or route.get('kind') != request['kind']
+                    or route.get('state') != 'ready' or not route.get('proofRef')):
+                raise ValueError('Engine did not return the exact ready route owner')
+            endpoint = origin(route['deviceOrigin'])
+            if urlsplit(endpoint).scheme != urlsplit(selected_origin).scheme:
+                raise ValueError('Engine route changed the service TLS scheme')
+            intent['route'] = route
+            receipt['collectionConfig']['labPreparation']['devices'][device_id] = {
+                'routeId': route['routeId'], 'deviceOrigin': endpoint, 'hostOrigin': selected_origin,
+                'transport': 'tls' if endpoint.startswith('https:') else 'h2c',
+                'kind': route['kind'], 'proofRef': route['proofRef']}
+            write_receipt(output, receipt)
+        receipt['lifecycle']['state'] = 'ready'
+        for address in {host_origin, *(device['hostOrigin'] for device in
+                                      receipt['collectionConfig']['labPreparation']['devices'].values())}:
+            if read_instance(address) != instance:
+                raise ValueError('Lab server process changed during route preparation')
+        write_receipt(output, receipt)
+        return consumer(output, receipt['collectionConfig'], receipt)
+    finally:
+        def save_cleanup():
+            try:
+                write_receipt(output, receipt)
+            except OSError:
+                cleanup_errors.append('receipt-persistence')
+        try:
+            start_rejection = settle_run(engine, output, receipt, settle_timeout)
+        except (RPCError, ValueError, RuntimeError, OSError) as error:
+            receipt['lifecycle']['state'] = 'unresolved'
+            receipt['lifecycle']['runError'] = str(error)
+            save_cleanup()
+            raise RuntimeError('LAB_RUN_UNSETTLED: routes retained; ' + str(error)) from error
+        # Close only this invocation's immutable route IDs, including unknown
+        # creates. Engine close serializes with that original create and proves
+        # exact ownership/absence. A lost close is queried, never re-dispatched.
+        for intent in reversed(receipt['lifecycle']['routes']):
+            close_id = f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}'
+            intent['closeRequestId'], intent['close'] = close_id, 'pending'
+            save_cleanup()
+            try:
+                route = engine.call('device.route.close', {'routeId': intent['routeId']}, close_id)
+                intent['route'], intent['close'] = route, 'response_received'
+                if not isinstance(route, dict) or route.get('state') != 'closed' or not route.get('proofRef'):
+                    cleanup_errors.append(intent['routeId'])
+            except RPCError as error:
+                intent['close'], intent['closeError'] = ('unknown' if error.unknown else 'failed'), error.code
+                if error.code == 'NOT_FOUND':
+                    intent['close'] = 'not_created'
+                else:
+                    try:
+                        route = engine.call('device.route.get', {'routeId': intent['routeId']})
+                        intent['route'] = route
+                        if isinstance(route, dict) and route.get('state') == 'closed' and route.get('proofRef'):
+                            intent['close'] = 'confirmed_closed_readonly'
+                        else:
+                            cleanup_errors.append(intent['routeId'])
+                    except RPCError:
+                        cleanup_errors.append(intent['routeId'])
+            save_cleanup()
+        receipt['lifecycle']['state'] = 'unresolved' if cleanup_errors else 'closed'
+        save_cleanup()
+        if cleanup_errors:
+            raise RuntimeError('LAB_ROUTE_CLOSURE_UNCONFIRMED: ' + ','.join(cleanup_errors))
+        if start_rejection:
+            run = receipt['lifecycle']['run']
+            raise RPCError(start_rejection, 'run.start', run['startRequestId'])
+
+
+def read_run(value, engine, intent):
+    if (not isinstance(value, dict) or not isinstance(value.get('runId'), str) or not value['runId']
+            or value.get('workspaceId') != engine.workspace
+            or value.get('definitionHash') != intent['definitionHash']
+            or value.get('deviceIds') != intent['deviceIds']
+            or intent.get('runId') and value['runId'] != intent['runId']):
+        raise ValueError('Engine did not return the exact owned run')
+    intent['runId'], intent['run'] = value['runId'], value
+    intent['state'] = 'sealed' if value.get('sealedAt') else 'running'
+    return value
+
+
+def settle_run(engine, output, receipt, timeout):
+    intent = receipt['lifecycle'].get('run')
+    if not intent or intent['state'] in ('not_started', 'start_rejected', 'sealed'):
+        return
+    if not intent.get('runId'):
+        # Read the original RPC intent; an unknown start never authorizes replay.
+        status = engine.call('request.status', {'method': 'run.start', 'requestId': intent['startRequestId']})
+        result = status.get('result') if isinstance(status, dict) and status.get('status') == 'complete' else None
+        failure = result.get('error') if isinstance(result, dict) else None
+        if (isinstance(failure, dict) and isinstance(failure.get('code'), str)
+                and failure['code'] and failure['code'] not in UNKNOWN_RPC_CODES):
+            intent['state'], intent['startError'] = 'start_rejected', failure['code']
+            write_receipt(output, receipt)
+            return failure['code']
+        if not isinstance(result, dict) or 'result' not in result or result.get('error'):
+            raise RuntimeError('LAB_RUN_START_UNCONFIRMED: ' + intent['startRequestId'])
+        read_run(result['result'], engine, intent)
+        write_receipt(output, receipt)
+    if intent['state'] == 'sealed':
+        return
+    # One cancellation attempt. Even a lost/error response is followed only by
+    # status reads; it never admits another start or cancel mutation.
+    if not intent.get('cancelRequestId'):
+        intent['cancelRequestId'] = f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}'
+        intent['state'] = 'cancel_pending'
+        write_receipt(output, receipt)
+        try:
+            engine.call('run.cancel', {'runId': intent['runId']}, intent['cancelRequestId'])
+        except RPCError as error:
+            intent['cancelError'] = error.code
+    deadline = time.monotonic() + timeout
+    while True:
+        value = read_run(engine.call('run.status', {'runId': intent['runId']}), engine, intent)
+        write_receipt(output, receipt)
+        if value.get('sealedAt'):
+            return
+        intent['state'] = 'cancel_pending'
+        if time.monotonic() >= deadline:
+            raise RuntimeError('LAB_RUN_CANCEL_UNCONFIRMED: ' + intent['runId'])
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+
+
+def collect_and_run(engine, entries, devices, output, config, receipt):
+    collected = engine.call('case.collect', {'entryPoints': entries, 'config': config})
+    if not isinstance(collected, dict) or not isinstance(collected.get('definitionHash'), str) or not collected['definitionHash']:
+        raise ValueError('Engine did not return the collected Lab definition')
+    definition = collected['definitionHash']
+    frozen = engine.call('case.freeze', {'collectionId': definition})
+    if not isinstance(frozen, dict) or frozen.get('definitionHash') != definition:
+        raise ValueError('Engine did not freeze the exact prepared Lab definition')
+    intent = {'definitionHash': definition, 'deviceIds': devices,
+              'startRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'state': 'starting'}
+    receipt['lifecycle']['run'] = intent
+    try:
+        write_receipt(output, receipt)
+    except OSError:
+        intent['state'] = 'not_started'
+        raise
+    try:
+        value = engine.call('run.start', {'definitionHash': definition, 'deviceIds': devices}, intent['startRequestId'])
+    except RPCError as error:
+        intent['startError'] = error.code
+        if not error.unknown:
+            intent['state'] = 'start_rejected'
+        write_receipt(output, receipt)
+        raise
+    value = read_run(value, engine, intent)
+    write_receipt(output, receipt)
+    while not value.get('sealedAt'):
+        time.sleep(0.2)
+        value = read_run(engine.call('run.status', {'runId': intent['runId']}), engine, intent)
+        write_receipt(output, receipt)
+    verdict = value.get('verdict')
+    if not isinstance(verdict, dict) or not isinstance(verdict.get('exitCode'), int) or isinstance(verdict['exitCode'], bool):
+        raise ValueError('Engine did not return the sealed run verdict')
+    return 0 if verdict['exitCode'] == 0 else 1
+
+
+def assignments(values, convert):
+    result = {}
+    for value in values:
+        key, separator, data = value.partition('=')
+        if not separator or not key or key in result:
+            raise ValueError('each per-device setting needs one unique DEVICE_ID=VALUE')
+        result[key] = convert(data)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--engine-socket', required=True)
+    parser.add_argument('--workspace', required=True)
+    parser.add_argument('--host-origin', required=True)
+    parser.add_argument('--device', required=True, action='append')
+    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN')
+    parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--entry-point', required=True, action='append')
+    parser.add_argument('--settle-timeout', type=float, default=30, help='seconds to observe cancellation settlement before retaining routes')
+    args = parser.parse_args()
+    if not math.isfinite(args.settle_timeout) or args.settle_timeout <= 0:
+        parser.error('--settle-timeout must be positive')
+    def interrupted(_signum, _frame):
+        raise InterruptedError('LAB_PREPARATION_CANCELLED')
+    previous_signal = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        output = args.output.resolve()
+        engine = Engine(args.engine_socket, args.workspace)
+        return prepared(engine, args.host_origin, args.device,
+                        assignments(args.lan_origin, origin), assignments(args.device_port, int), output,
+                        lambda path, config, receipt: collect_and_run(engine, args.entry_point, args.device, path, config, receipt),
+                        settle_timeout=args.settle_timeout)
+    except (ValueError, RPCError, RuntimeError, OSError) as error:
+        parser.exit(1, str(error) + '\n')
+    finally:
+        signal.signal(signal.SIGTERM, previous_signal)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

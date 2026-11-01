@@ -14,7 +14,7 @@ device ownership, native input, Network/Mock, evidence and verdict persistence.
 谓词和间隔，观察请求收到该期限的取消信号；等待不执行输入，也不代表业务检查通过。
 
 The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
-`flow`, `Agent`, `plan`, `explore`, `replay`, `report` and the typed
+`Agent`, `plan`, `explore`, `replay`, `report` and the typed
 `EnginePort`. `Agent` can observe, wait and watch without bypassing the Engine;
 actions still enter through the same `attempt.op` admission path. Planning and
 reporting use an explicit Engine port and never create a second runner.
@@ -46,63 +46,18 @@ Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发�
 
 用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有自动原生输入重试。`ctx.ui.tap/type` 和 `Locator` 只等待树观察，不重发已经写入输入日志的原生动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。
 
-Flow 支持 `check` 的 UI 与 network 两种 matcher。网络 matcher 使用 `network.scope` 中已冻结的 Mock rule ID；规划器收到 `verification.submit` 的 Mock 和路径时生成同一结构，运行准入会拒绝缺失 scope 或 rule 的快照。
+TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项目收集冻结模块图、数据、配置与 runtime，冻结和导出均保留该源码。模型只生成经过校验的结构化计划，由宿主一次编译为 SDK 调用；Worker 不解释步骤计划。
 
-Flow 的 `type: {id: username, value: "alice"}` 默认替换输入框内容；`replace: false` 明确表示追加，`replace: true` 明确表示替换。录制和探索会保留原操作的追加/替换参数，冻结和导出不会改变它们。`Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换；两者共享当前树的唯一定位、可操作性检查和一次原生输入派发。
-
-目标可能在屏幕外时，Flow 使用 `scrollIntoView: {selector: {id: submit}}`，可显式指定 `direction: up/down/left/right`。它调用与 `Locator.scrollIntoViewIfNeeded()` 相同的 Engine 定位滚动操作：已可见时不滑动，需要滚动时保留原生输入与回执；失败或中断不会继续点击。`scroll` 仍表示对指定容器滑动一次，二者不互相回退。
-
-输入、附件、报告和模型上下文保留原始内容。Flow 使用 `value`、`text` 或声明的 `valueFrom` 参数提供输入，不使用凭据引用。
-
-作者模块以当前用户身份执行，是本地可信代码，不是文件或网络沙箱。直接绕过 SDK 的文件、网络或工具操作不属于宿主设备控制保证。
-
-Flow 是声明语言，可以单向导出 TS；任意 TS 不保证可逆为步骤图。探索和录制只生成待复核草稿。
-
-`test.beforeEach(fn)` / `test.afterEach(fn)`（也可直接导入 `beforeEach` /
-`afterEach`）只作用于同一作者文件中的测试，包括写在 hook 声明之前的测试。
-同阶段按声明顺序执行；每个选中测试在自己的 attempt 进程中执行
-beforeEach → 测试体 → 全部 afterEach → fixture 逆序清理。beforeEach 失败会
-跳过测试体，afterEach 与已建立的 fixture 仍清理；某个清理失败不会跳过其余清理。
-同一 fixture 在本次 attempt 只建立一次，可供 hook 与测试体共享，不跨进程共享
-可变值；hook 顺序及源码进入冻结注册 hash，执行期间不能再注册测试或 hook。
-阶段切换先等待本次已发起的 SDK 操作结算；取消后允许本地及后端清理，禁止新原生
-输入。无法结束的用户回调仍受 Engine 的 attempt 超时和进程终止约束，进程终止
-不代表外部资源已清理。结果保留全部阶段错误的固定代码，不输出异常中的私密值。
-
-`agent.check(expectation, obligationId)` 对冻结的 visual 检查项发起独立只读模型复核，
-保留 `model_review` 来源；它不能单独产生确定性业务通过。像素基线比较使用
-`expect.visual(id, baseline).toMatch()`。两类检查不共用含义。
-
-```ts
-test('标题布局', {
-  requires: { summary: { source: 'visual', sourceStrength: 'model-review' } },
-}, async ({ agent }) => {
-  await agent.check('标题完整可见且未被导航栏遮挡', 'summary');
-});
-```
-
-此模型检查可以提供复核证据；业务通过还需独立确定性检查。
-RPC 数值读取使用 Node 24 的原始 JSON token 核对；超出安全整数范围明确返回
-`UNSAFE_JSON_INTEGER`，不会把舍入值、BigInt 或静默转换的字符串交给作者代码。
-同一校验覆盖收集输入、项目配置和 MockSet，逐个检查后再合并 scope；不能安全表示的
-整数或非有限数会拒绝收集，不会冻结舍入值或 `null`。普通有限小数与字符串按 JS 语义处理。
-Engine 的 JSON 抓包、规则存储、草稿续写和 Mock ZIP 导出保留原始 JSON 数值；
-这不代表任意 JSON 数值都能进入 JavaScript 作者运行时。不要为通过校验改变业务字段类型；
-ProtoJSON 的 int64／uint64 字符串遵守其自身协议。
-
-WebView 的 `WebLocator.click()` / `fill()` 会在目标位于视口外时先调用 Engine
-的 `web.scroll`，读回新的 DOM 与原生观察后才发送点击或输入；滚动有独立输入 ID
-和回执，未知或取消时不会继续激活目标。`scrollIntoViewIfNeeded()` 可显式调用同一
-链路。`read`、`waitFor` 和断言只读取，不会隐式滚动。
+`Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换。录制和探索保留追加/替换语义，只生成待复核的 TypeScript 草稿。目标可能在屏幕外时使用 `scrollIntoViewIfNeeded()`，需要滚动时保留真实原生输入与回执，失败或中断不会继续点击。
 
 
 ## Goal execution
 
 `agent.act(goal, { inputs, until, allowVision })` advances a complete goal through the Engine's shared goal loop. Named inputs require exact `text` and `replace` values. Completion conditions use a portable selector, `visible`/`text`/`checked`, and an explicit expected value. A result contains actual child inputs and recorded steps; completing an operation is not a business verdict. The author runtime creates one `operationId` before submission. The obsolete `hints` and single-input result shape are not accepted.
 
-Set `decisionSource: "host"` to let an external host answer the same Engine-issued finite questions using `goal.get`/`goal.decide`; Engine retains ordering, input and cancellation ownership. This mode does not require a configured decider and does not qualify the initial run as AI-free. Optional `web: {url, rootPath, until}` binds App-owned DOM targets through the existing WebView Manager. Fixed `web` Flow actions and `check.web` preserve that scope and named input data; capture-local IDs are not reusable selectors. Model-dependent `act` steps remain ineligible for zero-model qualification, including host-guided steps.
+Set `decisionSource: "host"` to let an external host answer the same Engine-issued finite questions using `goal.get`/`goal.decide`; Engine retains ordering, input and cancellation ownership. This mode does not require a configured decider and does not qualify the initial run as AI-free. Optional `web: {url, rootPath, until}` binds App-owned DOM targets through the existing WebView Manager. Generated WebView SDK calls preserve that scope and explicit input data; capture-local IDs are not reusable selectors. Model-dependent `agent.act` calls remain ineligible for zero-model qualification, including host-guided steps.
 
-Flow supports `setup`, `steps`, and `cleanup` arrays using the same interpreter. Typed steps retain `valueFrom` references; `until` records explicit conditions; `scroll` records a portable container and direction. An `act` step remains model-dependent. `vilox case qualify` runs controlled Flow through fresh attempts with inference forbidden; arbitrary TypeScript is not automatically certified model-free.
+Qualification uses the immutable collector's static dependency proof for a deliberately narrow SDK call graph. Each test needs actual setup and cleanup hooks, declared obligations and checks. Model calls, ambient Node capabilities, dynamic calls and opaque helpers cannot gain model-free qualification. Eligible sources run twice in fresh attempts with inference forbidden; ordinary TypeScript execution does not imply qualification.
 
 
 ### 按用途读取界面
@@ -120,3 +75,21 @@ reader配置身份和来源证据。结果是普通只读事实，不提供click
 `agent.act`的有限候选决策继续使用Decision／Jev协议；传图不会把决策
 改为通用视觉生成。Jev图像资产需显式开启experimentalImages，否则
 明确失败。普通selector操作、确定性网络检查、固定图像基线无需模型。
+
+Locator 的原子动作接受 `NativeActionOptions`：`app`、`verify`、`capture` 和
+`timeoutMs`。显式 `app` 必须在冻结授权与当前授权的交集中；省略时由 Engine 选择当前
+授权的前台 App。动作和复合滚动的验证、截图由同一原生 Act 执行；Worker 不补读或重放。
+
+`ctx.net.mock(rules)` 注册当前 attempt 的规则并返回带 `mockId`、`ruleRevision`、
+`rulesHash` 的句柄；`await handle.stop()` 移除注册，未显式移除的注册在测试清理时回收。
+`ctx.net.request(match)` 创建请求期望，`.wait({times,timeoutMs,signal})` 等待 Engine
+请求事件并返回计数、完整性和原始证据。`expect(request, obligationId).toHaveBeenCalled()`
+与 `.toHaveBeenCalledWith({query,headers,body}, options)` 由 Engine 匹配并写入 network
+检查项。省略 `times` 表示至少一次，显式次数是精确计数，`times:0` 或 `timeoutMs:0`
+只读取当前范围；不完整的捕获不能证明请求不存在。取消只关闭当前等待 RPC。
+`ctx.net.capture(match,{decode,timeoutMs,signal})` 返回第一条完整匹配请求及其证据；
+它不创建录制会话，也不改变网络请求原始内容。
+
+作者编译、模块注册和执行错误保留阶段、原始消息与堆栈。消息最多 4000 字符、堆栈
+最多 16000 字符，截断明确标记 `diagnosticsTruncated:true`；固定公开错误码与详细诊断
+分开传输。进程启动、IPC 与内部产物写入失败仍属于 Worker 基础设施失败。

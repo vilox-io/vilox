@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ func freezeAcceptedDraft(t *testing.T, o *Orchestrator, workspace string, draft 
 func editAcceptedDraft(t *testing.T, o *Orchestrator, workspace string, draft map[string]any, source string) map[string]any {
 	t.Helper()
 	revision, _ := contracts.JSONInteger(draft["revision"])
-	edited, err := o.SaveDraft(context.Background(), workspace, draft["caseId"].(string), "updated", source, "flow", nil, nil, &revision)
+	edited, err := o.SaveDraft(context.Background(), workspace, draft["caseId"].(string), "updated", source, "typescript", nil, &revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +48,7 @@ func TestAcceptedBaselineFreezeRetainsExactAuthorValuesWithRealWorker(t *testing
 	scopes := proposedScopes()
 	rule := scopes["search-empty"].([]any)[0].(map[string]any)
 	rule["delayMs"], rule["grpc"], rule["body"] = 0, false, ""
-	inputs := map[string]string{"username": "", "expected": "quoted \"名字\"\nsecond line"}
-	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Source values", exportedMockFlow, "flow", inputs, scopes, nil)
+	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Source values", exportedMockSource, "typescript", scopes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,28 +86,28 @@ func TestAcceptedBaselineFreezeRetainsExactAuthorValuesWithRealWorker(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, _ := base64.StdEncoding.DecodeString(snapshot.Assets["case.flow.yaml"].Base64)
-	if string(source) != baseline["source"] {
-		t.Fatal("accepted source disagrees with immutable Worker asset")
+	if snapshot.SourceGraph["__vilox_draft__.vilox.ts"] != workersup.Hash([]byte(baseline["source"].(string))) {
+		t.Fatal("accepted TypeScript source disagrees with immutable Worker closure", snapshot.SourceGraph)
 	}
 }
 
 func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	original, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+	original, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	weakened := strings.Replace(iterationFlowSource, ", text: {equalsFrom: expected}", "", 1)
-	firstGateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
+	weakenedPlan := changedIterationPlan(func(p map[string]any) { iterationStep(p, 2)["matcher"] = "visible" })
+	weakened := generatedPlanSource("Search empty result", weakenedPlan)
+	firstGateway, _ := localMockPlanner(t, o, plannerOutput(weakenedPlan, nil))
 	planned, err := o.PlanDraftWithContext(ctx, "w", "Change old requirement", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: original["caseId"].(string), Revision: 1}, firstGateway)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r2 := planned.(map[string]any)
 	initial := savedIteration(t, r2)
-	if initial["state"] != "review_required" {
+	if initial["state"] != "unavailable" {
 		t.Fatal(initial)
 	}
 	// The successful protocol-fixture draft run is not acceptance of its oracle.
@@ -119,7 +117,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 	}
 	waitVerificationRun(t, o, run.RunID)
 	r3 := editAcceptedDraft(t, o, "w", r2, weakened)
-	if it := savedIteration(t, r3); it["baselineHash"] != initial["baselineHash"] || it["state"] != "review_required" || it["baselineVersion"] != nil {
+	if it := savedIteration(t, r3); it["baselineHash"] != initial["baselineHash"] || it["state"] != "unavailable" || it["baselineVersion"] != nil {
 		t.Fatal("unaccepted manual save or draft run laundered criteria", it)
 	}
 	freezeAcceptedDraft(t, o, "w", r3)
@@ -129,7 +127,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 		t.Fatal(err)
 	}
 	assertSameJSON(t, saved["iteration"], r3["iteration"])
-	secondGateway, _ := localMockPlanner(t, o, plannerOutput(weakened, nil))
+	secondGateway, _ := localMockPlanner(t, o, plannerOutput(weakenedPlan, nil))
 	next, err := o.PlanDraftWithContext(ctx, "w", "Continue accepted requirement", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: r3["caseId"].(string), Revision: 3}, secondGateway)
 	if err != nil {
 		t.Fatal(err)
@@ -140,14 +138,16 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 	if it["state"] != "unchanged" || !sameVerificationSnapshot(it["baselineVersion"], 1) {
 		t.Fatal("explicitly accepted change kept requiring old review", it)
 	}
-	r5 := editAcceptedDraft(t, o, "w", r4, strings.Replace(weakened, "id: title", "id: another", 1))
-	thirdGateway, _ := localMockPlanner(t, o, plannerOutput(r5["source"].(string), nil))
+	r5 := editAcceptedDraft(t, o, "w", r4, strings.Replace(weakened, `"id":"title"`, `"id":"another"`, 1))
+	thirdPlan, _ := iterationObject(weakenedPlan)
+	iterationStep(thirdPlan, 2)["selector"] = map[string]any{"id": "another"}
+	thirdGateway, _ := localMockPlanner(t, o, plannerOutput(thirdPlan, nil))
 	third, err := o.PlanDraftWithContext(ctx, "w", "Continue unaccepted change", nil, nil, "", nil, &contracts.CaseDraftBase{CaseID: r5["caseId"].(string), Revision: 5}, thirdGateway)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r6 := third.(map[string]any)
-	if it := savedIteration(t, r6); it["state"] != "review_required" || !sameVerificationSnapshot(it["baselineVersion"], 1) || !sameVerificationSnapshot(it["baseline"], mustSourceDraft(t, r3)) {
+	if it := savedIteration(t, r6); it["state"] != "unavailable" || !sameVerificationSnapshot(it["baselineVersion"], 1) || !sameVerificationSnapshot(it["baseline"], mustSourceDraft(t, r3)) {
 		t.Fatal("manual and AI continuation replaced accepted baseline", it)
 	}
 	v2 := freezeAcceptedDraft(t, o, "w", r6)
@@ -171,7 +171,7 @@ func TestAcceptedBaselineFreezeDuringPlanningUsesFinalLockedSave(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	o, _ := verificationFixture(t)
-	draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+	draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestAcceptedBaselineFreezeDuringPlanningUsesFinalLockedSave(t *testing.T) {
 		case <-r.Context().Done():
 			return
 		}
-		content, _ := json.Marshal(plannerOutput(iterationFlowSource, nil))
+		content, _ := json.Marshal(plannerOutput(iterationPlan(), nil))
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 	}))
 	t.Cleanup(func() {
@@ -260,12 +260,12 @@ func TestAcceptedBaselineReferenceCorruptionBlocksReadsAndSaves(t *testing.T) {
 		t.Run(mutation, func(t *testing.T) {
 			ctx := context.Background()
 			o, _ := verificationFixture(t)
-			draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+			draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			freezeAcceptedDraft(t, o, "w", draft)
-			candidate := editAcceptedDraft(t, o, "w", draft, iterationFlowSource)
+			candidate := editAcceptedDraft(t, o, "w", draft, iterationSource)
 			versionID := draft["caseId"].(string) + ":1"
 			var version map[string]any
 			if _, err := o.Store.Get(ctx, "case_version", versionID, &version); err != nil {
@@ -287,7 +287,7 @@ func TestAcceptedBaselineReferenceCorruptionBlocksReadsAndSaves(t *testing.T) {
 				case "draft":
 					version["draft"] = true
 				case "kind":
-					version["sourceKind"] = "typescript"
+					version["sourceKind"] = "flow"
 				case "source":
 					version["sourceDraft"].(map[string]any)["source"] = generatedUIFlow
 				case "unknown":
@@ -304,7 +304,7 @@ func TestAcceptedBaselineReferenceCorruptionBlocksReadsAndSaves(t *testing.T) {
 				t.Fatal("damaged accepted source read as valid", mutation)
 			}
 			revision := int64(2)
-			if _, err := o.SaveDraft(ctx, "w", draft["caseId"].(string), "bad", iterationFlowSource, "flow", nil, nil, &revision); err == nil {
+			if _, err := o.SaveDraft(ctx, "w", draft["caseId"].(string), "bad", iterationSource, "typescript", nil, &revision); err == nil {
 				t.Fatal("save laundered damaged accepted reference", mutation, candidate)
 			}
 		})
@@ -314,7 +314,7 @@ func TestAcceptedBaselineReferenceCorruptionBlocksReadsAndSaves(t *testing.T) {
 func TestAcceptedBaselineRejectsConflictingSameRevisionSources(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationFlowSource, "flow", map[string]string{"expected": "Search"}, nil, nil)
+	draft, err := o.SaveDraft(ctx, "w", "", "Search", iterationSource, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestAcceptedBaselineRejectsConflictingSameRevisionSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := int64(1)
-	if _, err := o.SaveDraft(ctx, "w", version.CaseID, "bad", iterationFlowSource, "flow", nil, nil, &revision); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
+	if _, err := o.SaveDraft(ctx, "w", version.CaseID, "bad", iterationSource, "typescript", nil, &revision); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
 		t.Fatal("save chose a convenient conflicting version", err)
 	}
 	if _, err := o.Freeze(ctx, "w", version.CaseID, "", &revision); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
@@ -337,36 +337,36 @@ func TestAcceptedBaselineRejectsConflictingSameRevisionSources(t *testing.T) {
 	}
 }
 
-func TestAcceptedBaselineDoesNotInventSourceForStandaloneOrTypeScript(t *testing.T) {
+func TestAcceptedBaselineRetainsExactTypeScriptDraftButDoesNotInventStandaloneSource(t *testing.T) {
 	ctx := context.Background()
-	o, root := flowArchiveFixture(t)
-	source, err := o.Workers.ExportFlow(ctx, generatedUIFlow, nil)
+	o, _ := flowArchiveFixture(t)
+	source := generatedUIFlow
+	definition, err := o.CollectSource(ctx, "export-workspace", source, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "case.vilox.ts"), []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	definition, err := o.Collect(ctx, "export-workspace", []string{"case.vilox.ts"}, nil, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	draft, err := o.SaveDraft(ctx, "export-workspace", "", "TS", "case.vilox.ts", "typescript", nil, nil, nil)
+	draft, err := o.SaveDraft(ctx, "export-workspace", "", "TS", source, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	revision := int64(1)
-	ts, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), definition.DefinitionHash, &revision)
-	if err != nil || len(ts.SourceDraft) != 0 {
-		t.Fatal("invented TS Flow source", ts, err)
+	typed, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var baseline map[string]any
+	if err := contracts.DecodeJSON(typed.SourceDraft, &baseline); err != nil {
+		t.Fatal(err)
+	}
+	assertSameJSON(t, baseline, mustSourceDraft(t, draft))
 	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil)
 	if err != nil || len(standalone.SourceDraft) != 0 {
 		t.Fatal("invented standalone draft source", standalone, err)
 	}
-	flow := editAcceptedDraft(t, o, "export-workspace", draft, generatedUIFlow)
-	if flow["iteration"] != nil {
-		t.Fatal("TS version became an inferred Flow baseline", flow)
+	edited := editAcceptedDraft(t, o, "export-workspace", draft, source)
+	iteration := savedIteration(t, edited)
+	if iteration["state"] != "unchanged" || !sameVerificationSnapshot(iteration["baselineVersion"], typed.Version) {
+		t.Fatal("exact accepted TypeScript was not the saved baseline", iteration)
 	}
 }
 
@@ -376,7 +376,7 @@ func TestAcceptedBaselinePreservesExplorationReportAndOriginalRevision(t *testin
 	workerFixture, _ := verificationFixture(t)
 	o.Workers = &workersup.Supervisor{Store: o.Store, Node: workerFixture.Workers.Node, Bootstrap: workerFixture.Workers.Bootstrap}
 	a := completedProvenanceAttempt(t, o, run, "android-a")
-	a, err := o.sealExplorationAttempt(ctx, run, a, "Search", recordedExplorationSource, nil, nil)
+	a, err := o.sealExplorationAttempt(ctx, run, a, "Search", recordedExplorationSource, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

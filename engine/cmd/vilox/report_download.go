@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
-	"syscall"
 	"time"
 )
 
@@ -26,12 +24,6 @@ var reportArchiveName = regexp.MustCompile(`^vilox-report-archive_[a-f0-9]{32}\.
 // The CLI consumes the same opaque, bounded download as Studio. It never
 // interprets an Engine-local path, overwrites an existing file, or reports
 // success before every byte and the complete archive digest are verified.
-func downloadReport(c reportCaller, workspace string, raw json.RawMessage, output string) (string, error) {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	return downloadReportContext(ctx, c, workspace, raw, output)
-}
-
 func downloadReportContext(ctx context.Context, c reportCaller, workspace string, raw json.RawMessage, output string) (path string, result error) {
 	var archive contracts.ReportArchive
 	if err := contracts.DecodeJSON(raw, &archive); err != nil || contracts.Validate("ReportArchive", archive) != nil ||

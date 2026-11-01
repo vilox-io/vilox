@@ -127,6 +127,10 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = s.installNetworkRuleReportIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.installEndpointIndexes(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -494,6 +498,7 @@ func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
 }
 
 func (s *Store) writeResult(ctx context.Context, err error) error {
+	err = DeviceRoutePortError(err)
 	// database/sql rolls back a transaction when its BeginTx context ends.
 	// If that rollback wins the race with Commit, Commit returns ErrTxDone
 	// rather than the context error. SQLite can also return SQLITE_INTERRUPT
@@ -506,7 +511,7 @@ func (s *Store) writeResult(ctx context.Context, err error) error {
 			err = canceled
 		}
 	}
-	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrDeviceRoutePortBusy) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		s.QuarantineWrites(err)
 	}
 	return err

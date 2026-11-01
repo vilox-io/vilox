@@ -101,7 +101,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			}
 			var result map[string]any
 			if mode == "draft" {
-				gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
+				gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIPlan(), nil))
 				result, err = o.SubmitVerification(ctx, "w", "Generate and verify Search", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, nil, gateway)
 			} else {
 				version, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID))
@@ -175,7 +175,7 @@ func TestVerificationAdmissionFailureRollsBackEveryRunFactAndNeverDispatches(t *
 				var result map[string]any
 				var err error
 				if draft {
-					gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
+					gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIPlan(), nil))
 					result, err = o.SubmitVerification(ctx, "w", "Generate and verify", nil, "", "", []string{"android"}, "", nil, nil, true, nil, false, nil, gateway)
 				} else {
 					if _, freezeErr := o.Freeze(ctx, "w", caseID, "", draftRevision(t, o, "w", caseID)); freezeErr != nil {
@@ -211,7 +211,7 @@ func TestVerificationAdmissionRejectsChangedDraftAndTransactionalRevisionRaces(t
 				t.Fatal(err)
 			}
 			if mutation == "before-collection" {
-				if _, err := o.SaveDraft(ctx, "w", caseID, "changed after planning", "case: replacement\nsteps: []\n", "flow", nil, nil, draftRevision(t, o, "w", caseID)); err != nil {
+				if _, err := o.SaveDraft(ctx, "w", caseID, "changed after planning", draft["source"].(string)+"\n// changed after planning\n", "typescript", nil, draftRevision(t, o, "w", caseID)); err != nil {
 					t.Fatal(err)
 				}
 			}

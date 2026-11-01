@@ -12,15 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gopkg.in/yaml.v3"
-	"io"
 	"path/filepath"
 	"strings"
 )
 
 type collectionDraft struct {
 	WorkspaceID, Title, Source, SourceKind string
-	Inputs                                 map[string]string
 	MockScopes                             map[string]any
 	Expected                               map[string]any
 	UserPath, ContextDigest                string
@@ -117,14 +114,11 @@ func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, ca
 	if err != nil {
 		return collectedDraftDefinition{}, err
 	}
-	if draft.SourceKind != "flow" {
-		return collectedDraftDefinition{}, errors.New("COLLECT_TYPESCRIPT_DRAFT_FROM_ENTRY_MODULE")
-	}
 	config, e := draftCollectionConfig(draft)
 	if e != nil {
 		return collectedDraftDefinition{}, e
 	}
-	definition, e := o.Collect(ctx, workspace, []string{}, config, draft.Source, draft.Inputs)
+	definition, e := o.CollectSource(ctx, workspace, draft.Source, config)
 	if e != nil {
 		return collectedDraftDefinition{}, e
 	}
@@ -134,35 +128,6 @@ func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, ca
 func (o *Orchestrator) PlanDraft(ctx context.Context, workspace, goal string, gateway *model.Gateway) (any, error) {
 	return o.PlanDraftWithContext(ctx, workspace, goal, nil, nil, "", nil, nil, gateway)
 }
-
-// The planner authors the same language compiled by the Worker. Keep the
-// example executable in the cross-language planning test, rather than asking
-// each caller to supply syntax alongside its business requirements.
-const flowPlanningExample = `case: Input submission
-requires: {result: ui}
-inputs: {value: string, expected: string}
-platforms: [android, ios, harmony]
-runtimeKinds: [physical, simulator]
-recovery: {max: 0, baseline: beforeEach}
-setup:
-  - terminate
-  - launch
-steps:
-  - scrollIntoView: {selector: {id: input}}
-  - type: {id: input, valueFrom: value, replace: true}
-  - key: Enter
-  - scrollIntoView: {selector: {id: submit}}
-  - tap: {id: submit}
-  - check: {id: result, ui: {id: output, text: {equalsFrom: expected}}}
-cleanup:
-  - terminate
-`
-
-const flowPlanningReference = `Flow details: scrollIntoView: {selector: <portable selector>, direction: up} brings a target into view through the existing Locator operation; direction is optional and can be up/down/left/right. Use it when a field or button may be offscreen, rather than guessing coordinates or making an AI decision just to scroll. scroll: {selector: <container selector>, direction: up} instead scrolls that container once.
-Network rules: exactly one rule is selected per request, by the most specific matching method/host/path, request headers, query and request-body fields; declaration order breaks ties. Rules are alternatives, not a pipeline: a mock response is not subsequently processed by a separate jsonPatch rule. For a fully mocked response, put the final expected JSON directly in the mock body. Use response jsonPatch to modify a real upstream response. Identical matching predicates make the later rule unreachable; represent sequential responses in one rule's state.sequence instead.
-UI check: {id: <declared obligation>, ui: {selector: <selector>, text: {equals: <string>}}}; equalsFrom refers to a declared string input. visible or checked is a boolean and must not be combined with text in one check. An empty text expectation requires an actual readable element; absence is not an empty text value.
-act: {goal: <string>, decisionSource: model, allowVision: false, until: [{selector: <selector>, condition: visible, expected: true}]}. until uses selector/condition/expected, with condition visible/text/checked. Model actions need business assertions afterwards and cannot certify success themselves.
-`
 
 // PlanDraftWithContext is the only model planning path. It receives the
 // supplied Mock, user path and explicit requirement document snapshot instead of
@@ -187,9 +152,6 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 		previous, baseline, actual, err = o.readCollectionDraft(ctx, workspace, base.CaseID, base.Revision)
 		if err != nil {
 			return nil, err
-		}
-		if previous.SourceKind != "flow" {
-			return nil, errors.New("CASE_BASE_REQUIRES_FLOW")
 		}
 		if _, err := draftCollectionConfig(previous); err != nil {
 			return nil, err
@@ -233,14 +195,14 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if e != nil {
 		return nil, errors.New("CASE_PLAN_CONTEXT_INVALID")
 	}
-	prompt := "根据目标和显式上下文生成可审阅 Flow 草稿；Mock 规则和步骤都是待验证提案，不执行、不冻结、不产生通过结论。Flow 的 case 必须是标题字符串，不能嵌套 name/app/device。App 由工作区配置提供；launch 和 terminate 是字符串步骤，不带 App ID。platforms、runtimeKinds、requires、inputs、network、steps、setup、cleanup、reset、recovery 都是根字段；只写需求需要的字段。runtimeKinds 只能是 physical/simulator 数组。inputs 是参数名到 string 类型声明的映射，valueFrom/equalsFrom 引用它；固定文本用 value/equals 并给 YAML 字符串加引号。recovery 如需声明，必须同时提供 max 和 baseline（beforeEach 或 reset），max: 0 禁用用例恢复。操作使用 launch/terminate/tap/type/key/wait/until/scroll/scrollIntoView/swipe/gesture/check/act/web，不要编造其他步骤或把示例操作添加到需求之外。下面是可编译的语法示例，仅说明格式，不代表业务要求或实际元素：\n" + flowPlanningExample + flowPlanningReference + "\n网络检查使用 check: {id: <network obligation>, network: {rule: <mock rule id>, within: \"10s\"}}，network.scope 必须引用 mockScopes 中存在的 scope，rule 必须属于该 scope，并在 requires 中声明 network 检查。本次 suppliedMock 是明确给定的规则，必须原样保留。新建时已有 Mock 不得替换、增删。续写时 baseDraft 是指定历史 revision 的完整底稿（其中需求上下文是当时事实，不是本次重新读取的文件）；默认保留其 inputs 声明、requires 义务及全部检查条件和触发位置，按新需求生成同一用例的完整 Flow，不只输出新增片段。明确的新需求可以提议修改或删除既有判据，系统会保存可审阅差异并停止自动执行；自由文本 expected 只是需求上下文，不证明新判据正确，也不授权静默改变旧检查。续写可提议修改或增加原 Mock 规则，未提及的旧 scope/规则由系统保留，不能静默删除；suppliedMock 同名规则不得改写。本次 documents 是显式提供的需求与测试说明。Test 不读取被测 App 源码或研发知识库。没有已有 Mock 时，可以基于目标、expected、userPath 和显式 documentRefs 需求/协议说明中的接口依据，在同一次输出的可选 mockScopes 中提议规范 NetworkRule；缺乏接口依据则生成 UI-only 草稿，不能捏造接口已真实存在或流量已捕获。不要把当前观察值自动当成业务预期。实际 Mock 命中和业务结果必须后续运行验证，不能直接应用到手工网络会话。\n目标：" + goal + "\n上下文：" + string(contextPayload)
+	const reference = "Network rules: exactly one rule is selected per request, by the most specific matching method/host/path, request headers, query and request-body fields; declaration order breaks ties. Rules are alternatives, not a pipeline: a mock response is not subsequently processed by a separate jsonPatch rule. For a fully mocked response, put the final expected JSON directly in the mock body. Use response jsonPatch to modify a real upstream response. Identical predicates make the later rule unreachable; represent sequential responses in one rule state.sequence. Native scroll uses a portable target and optional direction through native.scroll; native.action with action scroll moves one explicit container. UI text, visible and checked are separate matchers; an empty text check still requires an actual readable element. "
+	prompt := reference + "根据目标和显式上下文返回 PlannedCase 的 AuthorPlan 结构化草稿。不能输出 JavaScript、TypeScript、imports 或字符串程序。系统只把声明的 AuthorPlanStep 静态编译成真实 @vilox/test TypeScript API 调用，不解释运行计划。App 由工作区授权，原生动作使用 native.action/scroll/collect 与 portable selector；禁止捕获局部 nodeId/坐标冒充稳定目标。options.requires 必须声明检查来源，setup/cleanup 是完整前后置步骤，模型操作只用 agent.act 且不能代替业务检查。固定输入直接放 params.text，固定期望放 expected，不使用 inputs/valueFrom。用户提供的 Mock 必须原样保留；可以基于显式协议资料提议缺失规则，不能捏造接口已存在或捕获已发生。续写必须保留完整底稿的既有检查与触发位置；修改旧判据会产生待审差异，不能自动通过。只读取本次显式文档和上下文，不读取被测 App 源码或研发知识库，不把观察值变成业务预期。\n目标：" + goal + "\n上下文：" + string(contextPayload)
 	value, e := gateway.Generate(ctx, workspace, workspace, config, session, "PlannedCase", nil, prompt)
 	if e != nil {
 		return nil, e
 	}
 	title, _ := value["title"].(string)
-	source, _ := value["source"].(string)
-	if title == "" || source == "" {
+	if title == "" || value["plan"] == nil {
 		return nil, errors.New("CASE_PLAN_UNVERIFIED")
 	}
 	if proposed, present := value["mockScopes"]; present {
@@ -272,7 +234,7 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if err := validateMockScopes(ctx, mock); err != nil {
 		return nil, err
 	}
-	if err := validatePlannedMockReferences(source, mock); err != nil {
+	if err := validatePlannedMockReferences(value["plan"], mock); err != nil {
 		return nil, err
 	}
 	if expected == nil {
@@ -282,7 +244,11 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if base != nil {
 		metadata["baseCase"] = *base
 	}
-	return o.saveDraft(ctx, workspace, caseID, title, source, "flow", previous.Inputs, mock, revision, metadata)
+	source, e := compileAuthorPlan(title, value["plan"])
+	if e != nil {
+		return nil, e
+	}
+	return o.saveDraft(ctx, workspace, caseID, title, source, "typescript", mock, revision, metadata)
 }
 
 func mergeDraftMockScopes(original, proposed map[string]any) (map[string]any, error) {
@@ -348,7 +314,7 @@ func validateMockScopes(ctx context.Context, mock map[string]any) error {
 	if mock == nil {
 		return nil
 	}
-	if err := contracts.Validate("method:case.save", map[string]any{"title": "draft", "source": "draft", "sourceKind": "flow", "mockScopes": mock}); err != nil {
+	if err := contracts.Validate("method:case.save", map[string]any{"title": "draft", "source": "draft", "sourceKind": "typescript", "mockScopes": mock}); err != nil {
 		return fmt.Errorf("MOCK_SCOPE_INVALID: %w", err)
 	}
 	for scope, raw := range mock {
@@ -370,88 +336,61 @@ func validateMockScopes(ctx context.Context, mock map[string]any) error {
 	return nil
 }
 
-// This only checks Mock references in the structured Flow. The Worker remains
-// the full Flow compiler. Text, comments and rules in another scope cannot
-// satisfy the required network check.
-func validatePlannedMockReferences(source string, mock map[string]any) error {
-	decoder := yaml.NewDecoder(strings.NewReader(source))
-	var document yaml.Node
-	if err := decoder.Decode(&document); err != nil {
-		return errors.New("CASE_PLAN_FLOW_INVALID")
+// Validate the controlled model plan before any TypeScript is generated.
+func validatePlannedMockReferences(value any, mock map[string]any) error {
+	if err := contracts.Validate("AuthorPlan", value); err != nil {
+		return errors.New("CASE_PLAN_INVALID")
 	}
-	var noAliases func(*yaml.Node) bool
-	noAliases = func(n *yaml.Node) bool {
-		if n.Kind == yaml.AliasNode {
-			return false
-		}
-		for _, child := range n.Content {
-			if !noAliases(child) {
-				return false
-			}
-		}
-		return true
+	raw, _ := json.Marshal(value)
+	var plan authorPlan
+	if contracts.DecodeJSON(raw, &plan) != nil {
+		return errors.New("CASE_PLAN_INVALID")
 	}
-	var extra yaml.Node
-	if !noAliases(&document) || decoder.Decode(&extra) != io.EOF {
-		return errors.New("CASE_PLAN_FLOW_INVALID")
-	}
-	var flow map[string]any
-	if err := document.Decode(&flow); err != nil {
-		return errors.New("CASE_PLAN_FLOW_INVALID")
-	}
-	title, _ := flow["case"].(string)
-	steps, stepsOK := flow["steps"].([]any)
-	requires, requiresOK := flow["requires"].(map[string]any)
-	if title == "" || !stepsOK || !requiresOK {
-		return errors.New("CASE_PLAN_FLOW_INVALID")
-	}
-	network, _ := flow["network"].(map[string]any)
+	network, _ := plan.Options["network"].(map[string]any)
 	scope, _ := network["scope"].(string)
 	if len(mock) > 0 && scope == "" {
 		return errors.New("CASE_PLAN_MISSING_NETWORK_SCOPE")
 	}
 	rules := map[string]bool{}
 	if scope != "" {
-		raw, ok := mock[scope]
-		if !ok {
-			return errors.New("CASE_PLAN_NETWORK_SCOPE_MISSING")
-		}
-		encoded, _ := json.Marshal(raw)
+		encoded, _ := json.Marshal(mock[scope])
 		var list []netplane.Rule
-		if json.Unmarshal(encoded, &list) != nil {
-			return errors.New("CASE_PLAN_MOCK_SCOPE_INVALID")
+		if mock[scope] == nil || contracts.DecodeJSON(encoded, &list) != nil {
+			return errors.New("CASE_PLAN_NETWORK_SCOPE_MISSING")
 		}
 		for _, rule := range list {
 			rules[rule.ID] = true
 		}
 	}
 	checked := false
-	for _, raw := range steps {
-		step, _ := raw.(map[string]any)
-		check, _ := step["check"].(map[string]any)
-		match, present := check["network"]
-		if !present {
+	requires, _ := plan.Options["requires"].(map[string]any)
+	for _, step := range plan.Steps {
+		if step.Operation != "check.network" && step.Operation != "net.request" {
 			continue
 		}
-		matcher, _ := match.(map[string]any)
-		rule, _ := matcher["rule"].(string)
-		id, _ := check["id"].(string)
-		obligation := requires[id]
-		source, _ := obligation.(string)
+		id, _ := step.Params["obligationId"].(string)
+		if id == "" {
+			continue
+		}
+		source, _ := requires[id].(string)
 		required := true
-		if detail, ok := obligation.(map[string]any); ok {
+		if detail, ok := requires[id].(map[string]any); ok {
 			source, _ = detail["source"].(string)
 			required = detail["required"] != false
 		}
-		if len(step) != 1 || check["ui"] != nil || source != "network" || !rules[rule] || scope == "" {
-			return errors.New("CASE_PLAN_NETWORK_RULE_MISSING")
+		if source != "network" || !required {
+			return errors.New("CASE_PLAN_NETWORK_CHECK_INVALID")
 		}
-		if required {
-			checked = true
+		if step.Operation == "check.network" {
+			rule, _ := step.Params["rule"].(string)
+			if !rules[rule] {
+				return errors.New("CASE_PLAN_NETWORK_RULE_MISSING")
+			}
 		}
+		checked = true
 	}
 	if len(mock) > 0 && !checked {
-		return errors.New("CASE_PLAN_NETWORK_RULE_MISSING")
+		return errors.New("CASE_PLAN_MISSING_NETWORK_CHECK")
 	}
 	return nil
 }

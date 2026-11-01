@@ -9,6 +9,7 @@ import (
 	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -61,7 +62,7 @@ func TestNativeTraceQueriesDoNotReplayAndRejectPayloadConflicts(t *testing.T) {
 		t.Fatal(first, e)
 	}
 	again, e := a.Input(ctx, "w", h.HoldID, "", "one", "launch", params, "")
-	if e != nil || again.Execution != first.Execution {
+	if e != nil || !reflect.DeepEqual(again.Execution, first.Execution) {
 		t.Fatal(again, e)
 	}
 	if len(p.Commands()) != 1 {

@@ -90,6 +90,11 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return nil, e
 	}
 	switch operation {
+	case "net.mock", "net.unmock", "net.request", "net.capture":
+		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		return o.networkRuntime(ctx, w, a, operation, params)
 	case "net.flows", "net.fields":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
@@ -128,7 +133,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			return nil, err
 		}
 		return o.runGoal(ctx, workspace, a, request)
-	case "launch", "terminate", "background", "tap", "type", "swipe", "key", "gesture", "drag", "pinch", "web.click", "web.fill", "web.scroll":
+	case "launch", "terminate", "background", "tap", "longPress", "doubleTap", "type", "swipe", "key", "gesture", "drag", "pinch", "web.click", "web.fill", "web.scroll":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, &authority.Error{Code: "INPUT_FENCED", NotAdmitted: true}
 		}
@@ -620,6 +625,8 @@ func captureExecutedAssertion(check contracts.CheckResult, requests ...executedC
 		branch, schema, source = "ui", "AttemptCheckUIParams", "ui"
 	case "check.network":
 		branch, schema, source = "network", "AttemptCheckNetworkParams", "network"
+	case "net.request":
+		branch, schema, source = "networkRequest", "AttemptNetRequestParams", "network"
 	case "check.backend":
 		branch, schema, source = "backend", "AttemptCheckBackendParams", "backend"
 	case "check.value":
@@ -653,7 +660,7 @@ func captureExecutedAssertion(check contracts.CheckResult, requests ...executedC
 	if contracts.Validate(schema, authored) != nil {
 		return unavailable("request_unavailable")
 	}
-	if branch == "network" {
+	if branch == "network" || branch == "networkRequest" {
 		params["sourceStrength"] = check.SourceStrength
 		if check.SourceStrength == "" {
 			params["sourceStrength"] = defaultStrength("network")
@@ -943,9 +950,41 @@ func (o *Orchestrator) backend(ctx context.Context, w contracts.Workspace, a con
 }
 
 type backendExchange struct {
+	origin string
 	public any
 	raw    any
 	rawRef string
+}
+
+// The selected origin is an exact member of the frozen authorization list.
+// Requiring a bare origin makes every request path relative to that authority.
+func selectBackendOrigin(origins []string, params map[string]any) (string, *url.URL, error) {
+	origin, specified := params["origin"]
+	if !specified {
+		if len(origins) != 1 {
+			return "", nil, errors.New("BACKEND_ORIGIN_REQUIRED")
+		}
+		origin = origins[0]
+	}
+	selected, ok := origin.(string)
+	if !ok || selected == "" {
+		return "", nil, errors.New("BACKEND_ORIGIN_INVALID")
+	}
+	allowed := false
+	for _, candidate := range origins {
+		if candidate == selected {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return "", nil, errors.New("BACKEND_ORIGIN_NOT_ALLOWED")
+	}
+	base, err := url.Parse(selected)
+	if err != nil || base.Scheme != "http" && base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.Opaque != "" || base.Path != "" || base.RawPath != "" || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.RawFragment != "" || base.String() != selected {
+		return "", nil, errors.New("BACKEND_ORIGIN_INVALID")
+	}
+	return selected, base, nil
 }
 
 func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any, captureRaw bool) (exchange *backendExchange, resultErr error) {
@@ -953,12 +992,9 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if method != "GET" && method != "POST" && method != "DELETE" && method != "PUT" {
 		return nil, errors.New("BACKEND_METHOD_NOT_ALLOWED")
 	}
-	if len(w.BackendOrigins) != 1 {
-		return nil, errors.New("declare one explicit test backend origin")
-	}
-	base, e := url.Parse(w.BackendOrigins[0])
-	if e != nil || base.Host == "" || base.User != nil {
-		return nil, errors.New("invalid backend origin")
+	origin, base, e := selectBackendOrigin(w.BackendOrigins, p)
+	if e != nil {
+		return nil, e
 	}
 	rel, e := url.Parse(getString(p, "path"))
 	if e != nil || rel.IsAbs() || rel.Host != "" || !strings.HasPrefix(rel.Path, "/") || strings.HasPrefix(rel.Path, "//") {
@@ -1046,7 +1082,7 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if e != nil {
 		return withhold(e)
 	}
-	receipt := map[string]any{"method": method, "path": rel.String(), "requestHash": workersup.Hash(bytesBody), "responseHash": workersup.Hash(b), "status": resp.StatusCode}
+	receipt := map[string]any{"method": method, "origin": origin, "path": rel.String(), "requestHash": workersup.Hash(bytesBody), "responseHash": workersup.Hash(b), "status": resp.StatusCode}
 	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.receipt", a.AttemptID, receipt); e != nil {
 		return withhold(e)
 	}
@@ -1087,5 +1123,5 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if responseErr != nil {
 		return nil, responseErr
 	}
-	return &backendExchange{public: public, raw: rawValue, rawRef: rawRef}, nil
+	return &backendExchange{origin: origin, public: public, raw: rawValue, rawRef: rawRef}, nil
 }

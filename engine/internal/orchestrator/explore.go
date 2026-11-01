@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/model"
-	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
@@ -168,7 +167,6 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 		o.modelSessions.Store(a.AttemptID+":decide", agentModelSession{config: config, session: &model.Session{Started: time.Now()}})
 	}
 	draftSource := ""
-	draftInputs := map[string]string{}
 	draftMocks := map[string]any{}
 	var preparationStage string
 	var preparationError error
@@ -232,14 +230,17 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 				}
 			} else {
 				a.Lifecycle = "completed"
-				draftSource, draftInputs, err = compileGoalFlow(goal, result)
-				if err == nil && a.BindingID != "" {
+				scope := ""
+				if a.BindingID != "" {
 					rules, copyErr := o.Net.BindingRules(ctx, r.WorkspaceID, a.BindingID)
 					err = copyErr
 					if err == nil && len(rules) > 0 {
 						draftMocks["recorded-network"] = rules
-						draftSource, err = goalFlowNetwork(draftSource)
+						scope = "recorded-network"
 					}
+				}
+				if err == nil {
+					draftSource, err = compileGoalTypeScript(goal, result, scope)
 				}
 				if err != nil {
 					a.Lifecycle = "draft_recording_failed"
@@ -274,7 +275,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			a.Cleanup = append(a.Cleanup, resource)
 		}
 	}
-	sealed, err := o.sealExplorationAttempt(context.Background(), r, a, definition.Goal, draftSource, draftInputs, draftMocks)
+	sealed, err := o.sealExplorationAttempt(context.Background(), r, a, definition.Goal, draftSource, draftMocks)
 	if err != nil {
 		return failedAttempt(a, "exploration_seal_failed")
 	}
@@ -283,7 +284,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 
 // The recorded source and its producing Attempt become visible together only
 // after the exploration's actual inputs, evidence and cleanup facts are final.
-func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string, inputs map[string]string, mockScopes map[string]any) (contracts.Attempt, error) {
+func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string, mockScopes map[string]any) (contracts.Attempt, error) {
 	failure := func(err error) (contracts.Attempt, error) {
 		a.GeneratedDraft = contracts.CaseDraftBase{}
 		return failedAttempt(a, "exploration_seal_failed"), err
@@ -338,7 +339,7 @@ func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.R
 	docs := []store.Doc{}
 	if source != "" {
 		origin := contracts.ExplorationOrigin{RunID: r.RunID, AttemptID: a.AttemptID, DeviceID: a.DeviceID, DefinitionHash: a.DefinitionHash, RecordedRevision: 1, EvidenceRefs: append([]string{}, refs...)}
-		draft, err := o.buildDraftLocked(ctx, r.WorkspaceID, "", goal+" · 探索草稿", source, "flow", inputs, mockScopes, nil, map[string]any{"explorationOrigin": origin})
+		draft, err := o.buildDraftLocked(ctx, r.WorkspaceID, "", goal+" · 探索草稿", source, "typescript", mockScopes, nil, map[string]any{"explorationOrigin": origin})
 		if err != nil {
 			return failure(err)
 		}
@@ -356,85 +357,6 @@ func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.R
 	return a, nil
 }
 
-func stableExplorationParams(kind string, value any, observation, current contracts.Observation, admitted map[string]any) map[string]any {
-	params, _ := value.(map[string]any)
-	result := map[string]any{}
-	for key, v := range params {
-		result[key] = v
-	}
-	if kind != "tap" && kind != "type" {
-		return result
-	}
-	resolved, err := uiselect.Resolve(observation, object(params, "selector"))
-	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
-		return nil
-	}
-	// The portable source must select the successful input's actual target.
-	// An older model capture alone cannot prove that a relation or filtered row
-	// kept its meaning while inference was running.
-	target, err := uiselect.Resolve(current, admitted["selector"])
-	if err != nil || !target.Complete || len(target.Nodes) != 1 {
-		return nil
-	}
-	node := resolved.Nodes[0]
-	candidates := []map[string]any{}
-	if node.ID != "" {
-		candidates = append(candidates, map[string]any{"id": node.ID})
-	}
-	// Prefer a unique declared ID. Otherwise preserve the already-verified
-	// portable expression before replacing its relation/filter with mutable text.
-	original := object(params, "selector")
-	if uiselect.ValidatePortable(original) == nil {
-		raw, err := json.Marshal(original)
-		var portable map[string]any
-		if err != nil || json.Unmarshal(raw, &portable) != nil {
-			return nil
-		}
-		candidates = append(candidates, portable)
-	}
-	if node.Text != "" {
-		candidates = append(candidates, map[string]any{"text": node.Text})
-		if node.ID != "" {
-			candidates = append(candidates, map[string]any{"id": node.ID, "text": node.Text})
-		}
-	}
-	for _, candidate := range candidates {
-		resolved, err := uiselect.Resolve(observation, candidate)
-		if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
-			continue
-		}
-		replay, err := uiselect.Resolve(current, candidate)
-		if err == nil && replay.Complete && len(replay.Nodes) == 1 && replay.Nodes[0].NodeID == target.Nodes[0].NodeID {
-			result["selector"] = candidate
-			return result
-		}
-	}
-	return nil
-}
-
-func explorationStep(kind string, params map[string]any) any {
-	if params == nil {
-		return nil
-	}
-	selector, _ := params["selector"].(map[string]any)
-	switch kind {
-	case "tap":
-		if selector != nil {
-			return map[string]any{"tap": selector}
-		}
-	case "type":
-		text, ok := params["text"].(string)
-		if ok && selector != nil {
-			replace, _ := params["replace"].(bool)
-			return map[string]any{"type": map[string]any{"selector": selector, "value": text, "replace": replace}}
-		}
-	case "key":
-		return map[string]any{"key": params["key"]}
-	case "swipe":
-		return map[string]any{"swipe": map[string]any{"from": params["from"], "to": params["to"]}}
-	}
-	return nil
-}
 func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, obligationID string, gateway *model.Gateway) (any, error) {
 	var a contracts.Attempt
 	if _, e := o.Store.GetInWorkspace(ctx, "attempt", attemptID, workspace, &a); e != nil {
@@ -464,7 +386,7 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if check.Status == "not_run" || check.Status == "skip" || assertion == nil || assertion.State != "available" || contracts.Validate("ExecutedCheckAssertion", assertion) != nil {
 		return nil, errors.New("REVIEW_ASSERTION_UNAVAILABLE")
 	}
-	if assertion.Value != nil || assertion.Web != nil {
+	if assertion.Value != nil || assertion.Web != nil || assertion.NetworkRequest != nil {
 		return nil, errors.New("REVIEW_SOURCE_UNSUPPORTED")
 	}
 	_, guard, e := o.workspaceBoundary(ctx, workspace)

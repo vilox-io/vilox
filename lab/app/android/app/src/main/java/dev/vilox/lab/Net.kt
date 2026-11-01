@@ -30,6 +30,7 @@ object Net {
                     chain.request().newBuilder()
                         .header("X-Lab-Client", "android")
                         .header("X-Lab-Run", LabConfig.run)
+                        .header("X-Lab-Server-Instance", LabConfig.serverInstance)
                         .build()
                 )
             }
@@ -39,10 +40,13 @@ object Net {
     /** HTTP/2 cleartext with prior knowledge (lab/server serves h2c on the same port). */
     private val h2: OkHttpClient by lazy { base.newBuilder().protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE)).build() }
 
-    private fun url(path: String) = LabConfig.server + path
+    private fun url(path: String): String {
+        check(LabConfig.server.isNotEmpty()) { "LAB_PREPARATION_REQUIRED: labServer" }
+        return LabConfig.server + path
+    }
 
     suspend fun get(path: String, http2: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val client = if (http2) h2 else base
+        val client = if (http2 && LabConfig.server.startsWith("http://")) h2 else base
         client.newCall(Request.Builder().url(url(path)).build()).execute().use { it.code to (it.body?.string() ?: "") }
     }
 
@@ -63,11 +67,14 @@ object Net {
             .header("TE", "trailers")
             .post(frame.toRequestBody(GRPC))
             .build()
-        h2.newCall(request).execute().use { res ->
+        (if (LabConfig.server.startsWith("http://")) h2 else base).newCall(request).execute().use { res ->
+            if (res.code != 200 || res.protocol != Protocol.HTTP_2) throw IOException("gRPC requires successful HTTP/2")
             val bytes = res.body?.bytes() ?: ByteArray(0)
             val status = res.trailers()["grpc-status"] ?: res.header("grpc-status")
             if (status != "0") throw IOException("grpc-status $status")
             if (bytes.size < 5) throw IOException("empty gRPC reply")
+            val size = java.nio.ByteBuffer.wrap(bytes, 1, 4).int
+            if (bytes[0].toInt() != 0 || size != bytes.size - 5) throw IOException("invalid gRPC response frame")
             decodeStringField1(bytes.copyOfRange(5, bytes.size))
         }
     }

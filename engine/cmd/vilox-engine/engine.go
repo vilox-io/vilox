@@ -16,6 +16,7 @@ import (
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -109,11 +110,30 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	n.Routes = proxyroute.New(db, routeAdapters, registry.InstanceID, n.ClaimProxyRoute, n.VerifyProxyListener)
+	hostAdapters := map[string]devicehostroute.Adapter{}
+	for _, provider := range ps {
+		if adapter, ok := provider.(devicehostroute.Adapter); ok {
+			hostAdapters[provider.Platform()] = adapter
+		}
+	}
+	hostRoutes, err := devicehostroute.New(db, hostAdapters, registry.InstanceID)
+	if err != nil {
+		return err
+	}
+	if err := hostRoutes.Recover(ctx); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, hostRoutes.CloseOwned(context.Background())) }()
 	defer func() { result = errors.Join(result, n.Close()) }()
 	if e = n.Recover(ctx); e != nil {
 		return e
 	}
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
+		defer cancel()
+		result = errors.Join(result, supervisor.Close(cleanup))
+	}()
 	if e = supervisor.Recover(ctx); e != nil {
 		return e
 	}
@@ -143,7 +163,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	server := &api.Server{Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
 		manifest, err := payload.Load(c.payloadManifest)
@@ -160,7 +180,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		return shutdownEngine(ctx, orch, a, n, registry.Processes, db)
+		return errors.Join(shutdownEngine(ctx, orch, a, n, registry.Processes, db), hostRoutes.CloseOwned(ctx))
 	}, cancel)
 	var background sync.WaitGroup
 	for _, task := range []func(){

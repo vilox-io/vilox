@@ -12,7 +12,7 @@ test("recording canvas selects a control before dispatch through XCTest's overla
   const before = structuredClone(tree);
   const operation = recordingTap(tree, 643, 1441);
   assert.deepEqual(operation, { selector: { nodeId: "8:20" } });
-  assert.deepEqual(recordStep("tap", operation, tree), { tap: { id: "vilox-counter" } });
+  assert.deepEqual(recordStep("tap", operation, tree), {operation:'tap',params:{selector:{ id: "vilox-counter" }}});
   assert.equal(recordStep("tap", { x: 643, y: 1441 }, tree), null,
     "an already executed coordinate tap must never acquire an invented target");
   assert.deepEqual(tree, before);
@@ -34,24 +34,24 @@ test("recording control selection rejects ambiguous, nonportable or unrecognized
   assert.deepEqual(recordingTap([target], 0, 0), { selector: { nodeId: "control" } });
 });
 
-test("recorded keys are restricted to the Flow compiler's supported keys", () => {
+test("recorded keys are restricted to the author API's supported keys", () => {
   for (const key of ["Enter", "Backspace", "Escape", "Back", "Home"])
-    assert.deepEqual(recordStep("key", { key }, []), { key });
+    assert.deepEqual(recordStep("key", { key }, []), {operation:'key',params:{key:key}});
   for (const key of ["", "a", "Tab", 1, null, undefined, {}])
     assert.equal(recordStep("key", { key }, []), null);
 });
 
-test("recorded movements retain exact Flow-representable points and duration and reject every incompatible field or value", () => {
+test("recorded movements retain exact canonical points and duration and reject every incompatible field or value", () => {
   for (const operation of ["swipe", "gesture"]) {
-    for (const durationMs of [undefined, 100, 3000]) {
+    for (const durationMs of [undefined, 10, 10000]) {
       const params = { from: [0, 0.5], to: [8191, 8191], ...(durationMs === undefined ? {} : { durationMs }) };
-      assert.deepEqual(recordStep(operation, params, []), { [operation]: params });
+      assert.deepEqual(recordStep(operation, params, []), {operation:'swipe',params:params});
     }
     const valid = { from: [0, 1], to: [2, 3] };
     for (const patch of [{ app: "demo" }, { inputId: "old" }, { observationId: "old" }, { extra: true },
       { from: null }, { from: [] }, { from: [0] }, { from: [0, 1, 2] }, { from: [-1, 0] }, { from: [0, NaN] },
       { to: [Infinity, 0] }, { to: [8192, 0] }, { to: ["1", 0] }, { to: {} },
-      { durationMs: 10 }, { durationMs: 99 }, { durationMs: 3001 }, { durationMs: 10000 },
+      { durationMs: 0 }, { durationMs: 9 }, { durationMs: 10001 },
       { durationMs: 100.5 }, { durationMs: NaN }, { durationMs: "100" }, { durationMs: null }]) {
       const params = { ...valid, ...patch }, before = structuredClone(params);
       assert.equal(recordStep(operation, params, []), null);
@@ -62,26 +62,26 @@ test("recorded movements retain exact Flow-representable points and duration and
 
 test("recording resolves all incoming selector fields and only freezes a unique portable target", () => {
   const nodes = [node("first", "row", "shared"), node("second", "row", "other"), node("third", "other", "shared")];
-  assert.deepEqual(recordStep("tap", { selector: { nodeId: "first" } }, nodes), { tap: { id: "row", text: "shared" } });
+  assert.deepEqual(recordStep("tap", { selector: { nodeId: "first" } }, nodes), {operation:'tap',params:{selector:{ id: "row", text: "shared" }}});
   assert.equal(recordStep("tap", { selector: { id: "row" } }, nodes), null);
   assert.equal(recordStep("tap", { selector: { nodeId: "first", id: "other" } }, nodes), null);
   nodes[1].text = "shared";
   assert.equal(recordStep("tap", { selector: { nodeId: "first" } }, nodes), null);
   assert.equal(recordStep("tap", { selector: { nodeId: "missing" } }, nodes), null);
-  assert.deepEqual(recordStep("tap", { selector: { nodeId: "third" } }, nodes), { tap: { id: "other" } });
+  assert.deepEqual(recordStep("tap", { selector: { nodeId: "third" } }, nodes), {operation:'tap',params:{selector:{ id: "other" }}});
 });
 
 test("coordinate recording selects the deepest actionable target only along real children edges", () => {
   const child = node("child", "child", "", { bounds: [20, 20, 50, 50] });
   const parent = node("parent", "parent", "", { children: [child] });
-  assert.deepEqual(recordStep("tap", { x: 30, y: 30 }, [parent]), { tap: { id: "child" } });
-  assert.deepEqual(recordStep("tap", { x: 70, y: 70 }, [parent]), { tap: { id: "parent" } });
+  assert.deepEqual(recordStep("tap", { x: 30, y: 30 }, [parent]), {operation:'tap',params:{selector:{ id: "child" }}});
+  assert.deepEqual(recordStep("tap", { x: 70, y: 70 }, [parent]), {operation:'tap',params:{selector:{ id: "parent" }}});
   assert.equal(recordStep("tap", { x: 100, y: 30 }, [parent]), null);
   assert.equal(recordStep("tap", { x: NaN, y: 30 }, [parent]), null);
   assert.deepEqual(recordStep("tap", { x: 30, y: 30 }, [{ ...parent, bounds: [20, 20, 50, 50],
-    children: [{ ...child, bounds: [0, 0, 100, 100] }] }]), { tap: { id: "child" } }, "area cannot determine the target");
+    children: [{ ...child, bounds: [0, 0, 100, 100] }] }]), {operation:'tap',params:{selector:{ id: "child" }}}, "area cannot determine the target");
   assert.deepEqual(recordStep("tap", { selector: { nodeId: "parent" }, x: 30, y: 30 }, [parent]),
-    { tap: { id: "parent" } }, "explicit selectors still select their exact target");
+    {operation:'tap',params:{selector:{ id: "parent" }}}, "explicit selectors still select their exact target");
 });
 
 test("iOS-style multi-layer ancestry records the unique counter even through noncandidate nodes and identical bounds", () => {
@@ -90,7 +90,7 @@ test("iOS-style multi-layer ancestry records the unique counter even through non
     node("other", "", "", { clickable: false, children: [node("container", "", "", { children: [counter] })] }),
   ] })] })];
   const before = structuredClone(nodes);
-  assert.deepEqual(recordStep("tap", { x: 50, y: 50 }, nodes), { tap: { id: "vilox-counter" } });
+  assert.deepEqual(recordStep("tap", { x: 50, y: 50 }, nodes), {operation:'tap',params:{selector:{ id: "vilox-counter" }}});
   assert.deepEqual(nodes, before, "recording must preserve the captured tree");
 });
 
@@ -115,15 +115,15 @@ test("a deepest coordinate target without a unique portable selector stops recor
     node("duplicate", "vilox-counter", "Tap count: 0", { bounds: [200, 200, 300, 300] })]), null);
   const input = node("input", "field", "original-value");
   assert.deepEqual(recordStep("type", { x: 30, y: 30, text: "password=unaltered" }, [parent(input)]),
-    { type: { selector: { id: "field" }, value: "password=unaltered", replace: false } });
+    {operation:'type',params:{ selector: { id: "field" }, text: "password=unaltered", replace: false }});
   assert.deepEqual(recordStep("type", { x: 30, y: 30, text: "safe-input", replace: true }, [parent(node("field", "field", ""))]),
-    { type: { selector: { id: "field" }, value: "safe-input", replace: true } });
+    {operation:'type',params:{ selector: { id: "field" }, text: "safe-input", replace: true }});
 });
 
 test("coordinate recording keeps half-open boundaries and rejects missing, nonfinite or invalid geometry", () => {
   const target = node("target", "target", "");
   for (const [x, y] of [[0, 0], [99.9, 99.9]])
-    assert.deepEqual(recordStep("tap", { x, y }, [target]), { tap: { id: "target" } });
+    assert.deepEqual(recordStep("tap", { x, y }, [target]), {operation:'tap',params:{selector:{ id: "target" }}});
   for (const [x, y] of [[100, 0], [0, 100], [-1, 0], [0, -1], [NaN, 30], [30, NaN], [Infinity, 30], [30, -Infinity], ["30", 30]])
     assert.equal(recordStep("tap", { x, y }, [target]), null);
   for (const bounds of [[0, 0, NaN, 100], [0, 0, 100, Infinity], [0, 0, 100], [0, 0, 0, 100], [100, 0, 0, 100]])
@@ -139,11 +139,11 @@ test("coordinate recording keeps half-open boundaries and rejects missing, nonfi
 test("recorded typing explicitly retains original values, append and fill", () => {
   const field = node("capture-field", "username", "");
   const params = { selector: { nodeId: field.nodeId }, text: "a" };
-  assert.deepEqual(recordStep("type", params, [field]), { type: { selector: { id: "username" }, value: "a", replace: false } });
-  assert.deepEqual(recordStep("type", { ...params, text: "", replace: true }, [field]), { type: { selector: { id: "username" }, value: "", replace: true } });
+  assert.deepEqual(recordStep("type", params, [field]), {operation:'type',params:{ selector: { id: "username" }, text: "a", replace: false }});
+  assert.deepEqual(recordStep("type", { ...params, text: "", replace: true }, [field]), {operation:'type',params:{ selector: { id: "username" }, text: "", replace: true }});
   assert.equal(recordStep("type", { ...params, replace: "false" }, [field]), null);
-  assert.deepEqual(recordStep("type", { ...params, text: "Token=original" }, [field]), { type: { selector: { id: "username" }, value: "Token=original", replace: false } });
-  assert.deepEqual(recordStep("tap", params, [{ ...field, id: "", text: "original" }]), { tap: { text: "original" } });
+  assert.deepEqual(recordStep("type", { ...params, text: "Token=original" }, [field]), {operation:'type',params:{ selector: { id: "username" }, text: "Token=original", replace: false }});
+  assert.deepEqual(recordStep("tap", params, [{ ...field, id: "", text: "original" }]), {operation:'tap',params:{selector:{ text: "original" }}});
 });
 
 test("continuous recorded typing uses each current capture while preserving every append and replacement", () => {
@@ -164,18 +164,14 @@ test("continuous recorded typing uses each current capture while preserving ever
     if (index > 0)
       assert.equal(recordStep("type", { ...params, selector: { nodeId: observations[index - 1].tree[0].nodeId } }, observation.tree), null);
   }
-  assert.deepEqual(steps, [
-    { type: { selector: { id: "username" }, value: "a", replace: false } },
-    { type: { selector: { id: "username" }, value: "b", replace: false } },
-    { type: { selector: { id: "username" }, value: "", replace: true } },
-  ]);
+  assert.deepEqual(steps, [{operation:'type',params:{ selector: { id: "username" }, text: "a", replace: false }},{operation:'type',params:{ selector: { id: "username" }, text: "b", replace: false }},{operation:'type',params:{ selector: { id: "username" }, text: "", replace: true }}]);
 });
 
 test("a fixed text intent is recorded unchanged even when the fresh target gains a unique ID", () => {
   const field = node("fresh:field", "new-id", "original text");
-  assert.deepEqual(recordStep("tap", { selector: { text: "original text" } }, [field]), { tap: { text: "original text" } });
+  assert.deepEqual(recordStep("tap", { selector: { text: "original text" } }, [field]), {operation:'tap',params:{selector:{ text: "original text" }}});
   assert.deepEqual(recordStep("type", { selector: { text: "original text" }, text: "submitted", replace: true }, [field]),
-    { type: { selector: { text: "original text" }, value: "submitted", replace: true } });
+    {operation:'type',params:{ selector: { text: "original text" }, text: "submitted", replace: true }});
   assert.equal(recordStep("tap", { selector: { id: "new-id" } },
     [field, node("unknown", "", "", { unavailableFields: ["id"] })]), null);
 });

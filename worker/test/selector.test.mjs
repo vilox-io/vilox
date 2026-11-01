@@ -30,7 +30,7 @@ async function host(run, answers = () => ({ nodeIds: ["chosen"], complete: true,
     });
   });
   await new Promise(resolve => server.listen(socket, resolve));
-  installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "selectors.vilox.ts", signal: new AbortController().signal, projectConfig: { run: { timeouts: { actionability: "1s" } } }, fenced: false, frozen: false, token: "test", socket, workspaceId: "workspace", attemptId: "attempt" });
+  installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "selectors.vilox.ts", signal: new AbortController().signal, projectConfig: { run: { timeouts: { actionability: "1s" } } }, fenced: false, frozen: false, token: "test", socket, workspaceId: "workspace", attemptId: "attempt" });
   const { context, cleanup } = await makeContext({ options: { requires: {} } });
   try { await run(context, calls); } finally { await cleanup(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); }
 }
@@ -114,7 +114,7 @@ test("a cancelled multi-batch resolution never starts another batch", async () =
 test("unavailable capture fields never turn into known sanitized readback values", async () => {
   const capture = frame(1); Object.assign(capture.tree[0], { text: "", checked: false, unavailableFields: ["text", "checked"] });
   const context = { ui: { read: async ({ property }) => ({ readId: "read-unavailable", property, available: false, code: "ATTRIBUTE_UNAVAILABLE", evidenceRefs: [] }) } };
-  installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root: "/isolated", tests: [], assets: {}, currentFile: "read.vilox.ts", signal: new AbortController().signal, fenced: false, frozen: true });
+  installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root: "/isolated", tests: [], assets: {}, currentFile: "read.vilox.ts", signal: new AbortController().signal, fenced: false, frozen: true });
   const target = new Locator(context, { id: "anything" });
   assert.equal(await target.textContent(), undefined); assert.equal(await target.isChecked(), undefined);
   await assert.rejects(target.inputValue(), /INPUT_VALUE_UNAVAILABLE/);

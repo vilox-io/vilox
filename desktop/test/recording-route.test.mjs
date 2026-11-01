@@ -38,6 +38,12 @@ before(async () => {
            export const useState=value=>globalThis.__recordingRouteHooks.state(value);
            export const useRef=value=>globalThis.__recordingRouteHooks.ref(value);
            export const useEffect=(fn,deps)=>globalThis.__recordingRouteHooks.effect(fn,deps);
+           export const useSyncExternalStore=(subscribe,read)=>{
+             const [value,setValue]=globalThis.__recordingRouteHooks.state(read);
+             globalThis.__recordingRouteHooks.effect(()=>{
+               const changed=()=>setValue(read());const close=subscribe(changed);changed();return close;
+             },[subscribe,read]);return value;
+           };
            export const useMemo=(fn,deps)=>globalThis.__recordingRouteHooks.memo(fn,deps);
            export const useCallback=(fn,deps)=>globalThis.__recordingRouteHooks.memo(()=>fn,deps);` }));
     } }] });
@@ -89,14 +95,16 @@ const device = { deviceId: "phone", platform: "android", model: "Demo", kind: "s
   readiness: { program: { status: "ready" } }, control: { status: "connected", sessionId: "native-session" } };
 function savedDraft(workspace, params) {
   return { caseId: params.caseId ?? "recorded-exact", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
-    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "now", inputs: {}, mockScopes: {}, documentRefs: [] };
+    title: params.title, source: params.source, sourceKind: "typescript", draft: true, updatedAt: "now", mockScopes: {}, documentRefs: [] };
 }
 function environment(override = async () => undefined, options = {}) {
   const previousGlobals = ["window", "localStorage", "indexedDB", "ResizeObserver"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const storage = new Map([["vilox:selected-workspace", "w"]]);
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const listeners = new Map(), resizeObservers = new Set();
-  const eventWindow = { localStorage,
+  const location = { hash: "#/overview" };
+  const eventWindow = { localStorage, location,
+    history: { pushState(_state, _unused, hash) { location.hash = hash; }, replaceState(_state, _unused, hash) { location.hash = hash; } },
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); } };
   class ResizeFixture {
@@ -243,8 +251,8 @@ test("DeviceCard swipe records exactly the submitted coordinates and duration af
     assert.deepEqual(inputs[0].params.params, { from: [10, 80], to: [70, 10], durationMs: 636 });
     const saves = env.requests.filter(item => item.method === "case.save");
     assert.equal(saves.length, 2); assert.equal(saves[1].params.expectedRevision, 1);
-    const steps = saves[1].params.source.split("\n").filter(line => line.startsWith("  - ")).map(line => JSON.parse(line.slice(4)));
-    assert.deepEqual(steps, [{ swipe: inputs[0].params.params }]);
+    assert.ok(saves[1].params.source.includes(`await context.ui.swipe(${JSON.stringify(inputs[0].params.params)});`));
+    assert.equal(saves[1].params.sourceKind, "typescript");
     assert.equal(canvas.captures.size, 0);
   } finally { env.close(); }
 });
@@ -559,7 +567,7 @@ test("App rejects stale routes after leaving and returning to a workspace or goi
 });
 
 test("iteration displays only the server-provided frozen baseline version alongside its exact source revision", () => {
-  const iteration = { baseline: { caseId: "baseline-case", revision: 7, source: "case: accepted", inputs: {}, mockScopes: {} },
+  const iteration = { baseline: { caseId: "baseline-case", revision: 7, source: "case: accepted", mockScopes: {} },
     baselineVersion: 3, baselineHash: "server-baseline", candidateHash: "server-candidate", changesHash: "server-changes", state: "unchanged", changes: [] };
   const draft = { caseId: "candidate-case", revision: 12, iteration };
   const html = renderToStaticMarkup(createElement(CaseIterationDiff, { draft }));

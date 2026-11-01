@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestAuthoredInputIdentityQueriesBeforeObservationAndCannotChangeRequest(t *
 	// A repeated authored request returns its original dispatch, even if a
 	// caller has since lost the old frame. It never needs another model call.
 	again, exists, err := a.PriorInputForRequest(ctx, "w", hold.HoldID, "", "model-once", request)
-	if err != nil || !exists || again.Execution != first.Execution {
+	if err != nil || !exists || !reflect.DeepEqual(again.Execution, first.Execution) {
 		t.Fatal(again, exists, err)
 	}
 	again, err = a.InputForRequest(ctx, "w", hold.HoldID, "", "model-once", "tap", params, "not-a-current-observation", request)

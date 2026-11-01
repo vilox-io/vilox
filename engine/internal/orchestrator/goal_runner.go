@@ -209,7 +209,7 @@ func (o *Orchestrator) runGoal(ctx context.Context, workspace string, a contract
 		step.EvidenceRefs = appendUnique(step.EvidenceRefs, refs...)
 		for _, input := range inputs {
 			step.InputRefs = append(step.InputRefs, input.InputID)
-			public.history.Native(input, candidate.Description, step.EvidenceRefs...)
+			public.history.Native(input, candidate.Operation, candidate.Description, step.EvidenceRefs...)
 		}
 		if candidate.Operation == "wait" && err == nil {
 			public.history.Wait("explicit completion condition", step.EvidenceRefs...)

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -89,7 +88,11 @@ func frozenScopeDefinition(t *testing.T, config map[string]any, scope string) wo
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot.Hash = workersup.Hash([]byte(strings.TrimSuffix(string(raw), `,"hash":""}`) + "}"))
+	valueHash, hashErr := workersup.SnapshotHash(raw)
+	if hashErr != nil {
+		t.Fatal(hashErr)
+	}
+	snapshot.Hash = valueHash
 	raw, err = json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)

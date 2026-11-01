@@ -801,7 +801,7 @@ func TestLateToolMaterialClosureCannotReopenExplicitStop(t *testing.T) {
 	lane.Lock()
 	d, err := a.Device(context.Background(), h.DeviceID)
 	if err == nil {
-		_, err = a.beginStopLocked(context.Background(), d)
+		_, err = a.beginStopLocked(context.Background(), "w", d)
 	}
 	lane.Unlock()
 	once.Do(func() { close(release) })

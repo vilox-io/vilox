@@ -1,4 +1,4 @@
-import type { APIResponse, Event } from "./generated/protocol";
+import type { APIResponse, Event, MethodName, MethodParams, MethodResult } from "./generated/protocol";
 import { createNativeEventSubscriptions } from "./event-subscriptions";
 const snapshotCursors = new Map<string, string>();
 const subscribeNative = createNativeEventSubscriptions(async () => {
@@ -28,12 +28,17 @@ export function requestReference(method: string, workspaceId: string): StudioReq
 function native() {
   return "__TAURI_INTERNALS__" in window;
 }
-export async function call<T>(
-  method: string,
-  workspaceId = "",
-  params: Record<string, unknown> = {},
-  requestId = requestReference(method, workspaceId).requestId,
-): Promise<T> {
+// Keep each method paired with its own params, including when a caller has a
+// union of methods. The generic describes the method, never a claimed result.
+export type MethodCall<M extends MethodName = MethodName> = {
+  [K in M]: {} extends MethodParams<K>
+    ? [method: K, workspaceId?: string, params?: MethodParams<K>, requestId?: string]
+    : [method: K, workspaceId: string, params: MethodParams<K>, requestId?: string]
+}[M];
+export async function call<M extends MethodName>(
+  ...args: [method: M, ...args: unknown[]] & MethodCall<M>
+): Promise<MethodResult<M>> {
+  const [method, workspaceId = "", params = {}, requestId = requestReference(method, workspaceId).requestId] = args;
   const request = {
     method,
     workspaceId,
@@ -68,7 +73,7 @@ export async function call<T>(
     throw new StudioError(response.error.code, response.error.message, response.error.data, reference);
   if (method === "studio.snapshot" && response.asOf)
     snapshotCursors.set(workspaceId, response.asOf);
-  return response.result as T;
+  return response.result as MethodResult<M>;
 }
 export async function subscribe(
   workspaceId: string,

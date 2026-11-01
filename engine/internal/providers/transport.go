@@ -136,7 +136,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if method == "session/status" || method == "session/stop" {
 		budget = 3 * time.Second
 	}
-	if method != "execute" {
+	if method != "execute" && method != "act" && method != "act/query" {
 		// An action/condition owns its read deadline. Only unbounded reads
 		// need the transport default; short control operations keep their cap.
 		if _, bounded := ctx.Deadline(); !read || !bounded {
@@ -176,7 +176,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		}
 	}, GotFirstResponseByte: firstByte}))
 	client := a.Control
-	if method == "execute" {
+	if method == "execute" || method == "act" {
 		client = a.InputClient
 	} else if read {
 		client = a.Read
@@ -208,6 +208,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	shape := map[string]string{
 		"hello": "NativeHello", "session/open": "NativeHello", "session/status": "NativeExecutionStatus",
 		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
+		"act": "NativeActResult", "act/query": "NativeActQueryResult",
 		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
 	}[method]
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
@@ -412,6 +413,9 @@ func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *
 	return nil
 }
 func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	if command.Operation == "act" {
+		return r.executeAct(ctx, d, command)
+	}
 	agent, err := r.Get(d)
 	if err != nil {
 		return contracts.NativeExecutionReply{}, &TransportError{Cause: err}

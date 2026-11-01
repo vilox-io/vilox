@@ -29,7 +29,7 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 		_, err = a.Hold(ctx, current.HoldID, workspace)
 	}
 	if err == nil {
-		current, err = a.beginStopLocked(ctx, current)
+		current, err = a.beginStopLocked(ctx, workspace, current)
 	}
 	lane.Unlock()
 	if err != nil {
@@ -40,7 +40,7 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 
 // Admission closes before native I/O. Status and stop use the control channel,
 // so a blocked SDK call cannot keep this request behind the UI task it stops.
-func (a *Authority) beginStopLocked(ctx context.Context, d contracts.Device) (contracts.Device, error) {
+func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d contracts.Device) (contracts.Device, error) {
 	// A manual owner may exist before native preparation. There is no native
 	// producer to fence or stop in that state; changing Fenced here would make
 	// the hold impossible to release and strand an otherwise unprepared device.
@@ -51,6 +51,10 @@ func (a *Authority) beginStopLocked(ctx context.Context, d contracts.Device) (co
 	docs, err := a.interruptPreparation(ctx, d)
 	if err != nil {
 		return d, err
+	}
+	if d.SessionID != "" {
+		closing := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID, Status: "closing"}
+		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
 	}
 	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err := a.Store.Batch(ctx, docs, "device.execution_stopping", d.DeviceID, nil); err != nil {
@@ -159,6 +163,9 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 }
 
 func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
+	if input.Settlement == "interrupted" && a.actReleaseResolved(ctx, input) {
+		return true
+	}
 	if input.CertaintyMode == "verified_tool_receipt" {
 		return !pending(input) && input.Settlement != "interrupted" || a.lifecycleReleaseResolved(ctx, input) || a.webReleaseResolved(ctx, input)
 	}

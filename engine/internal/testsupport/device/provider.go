@@ -28,16 +28,18 @@ type Provider struct {
 	inputDelays             map[string]time.Duration
 	defaultDelay            time.Duration
 	taskDone                chan struct{}
+	acts                    map[string]*actEntry
 }
 type state struct {
-	Seq    uint64
-	Page   string
-	Values map[string]string
+	Seq     uint64
+	Page    string
+	Values  map[string]string
+	Focused string
 }
 
 func New(root string) (*Provider, error) { return NewDevice(root, "fake-device") }
 func NewDevice(_ string, id string) (*Provider, error) {
-	return &Provider{id: id, session: store.ID("session"), status: "idle", state: state{Page: "login", Values: map[string]string{}}, inputFaults: map[string]string{}, inputDelays: map[string]time.Duration{}}, nil
+	return &Provider{id: id, session: store.ID("session"), status: "idle", state: state{Page: "login", Values: map[string]string{}}, inputFaults: map[string]string{}, inputDelays: map[string]time.Duration{}, acts: map[string]*actEntry{}}, nil
 }
 func (p *Provider) Close() error {
 	p.mu.Lock()
@@ -92,6 +94,7 @@ func (p *Provider) device() contracts.Device {
 			caps[op] = capability
 		}
 	}
+	caps["act"] = contracts.Capability{Operation: "act", Status: "available", Basis: "isolated in-memory UI state machine, not device acceptance", ProtocolVersion: contracts.NativeProtocolVersion, CertaintyMode: "native_rpc", ActSupport: isolatedActSupport()}
 	ready := map[string]contracts.Readiness{}
 	for _, channel := range []string{"debug", "program", "native", "proxy"} {
 		ready[channel] = contracts.Readiness{Status: "ready", Basis: "isolated SDK fixture"}
@@ -132,6 +135,7 @@ func (p *Provider) ExecutePreparation(_ context.Context, r contracts.Preparation
 	defer p.mu.Unlock()
 	if p.status == "stopped" || p.status == "restart_required" {
 		p.session, p.status, p.active, p.sequence = store.ID("session"), "idle", "", 0
+		p.acts = map[string]*actEntry{}
 	}
 	d := p.device()
 	d.PreparationID = r.PreparationID
@@ -147,19 +151,10 @@ func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (pr
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.Seq++
-	texts := map[string]string{"login": "登录", "username": p.state.Values["username"], "password": "", "greeting": "你好，林同学", "badge": "普通会员", "save": "保存"}
-	readNodes := func() []contracts.UINode {
-		nodes := []contracts.UINode{}
-		for i, id := range []string{"login", "username", "password", "greeting", "badge", "save"} {
-			editable := id == "username" || id == "password"
-			nodes = append(nodes, contracts.UINode{Editable: &editable, NodeID: id, ID: id, Text: texts[id], Package: "dev.vilox.fixture", Bounds: []int64{20, int64(40 + i*60), 300, int64(90 + i*60)}, Enabled: true, Clickable: true, Visible: func() *bool { v := true; return &v }(), Children: []contracts.UINode{}})
-		}
-		return nodes
-	}
 	// Independent materializations of the isolated fixture state, never device
 	// acceptance or a production fallback for missing native bookends.
-	nodes := readNodes()
-	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"sessionId": d.SessionID}, "peerTree": readNodes()})
+	nodes := p.nodes()
+	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"sessionId": d.SessionID}, "peerTree": p.nodes()})
 	if err != nil {
 		return providers.RawObservation{}, err
 	}
@@ -186,6 +181,11 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	if !contracts.ObservationHasPixels(projection) {
 		return facts, nil
 	}
+	facts.Screenshot = fixtureScreenshot()
+	return facts, nil
+}
+
+func fixtureScreenshot() []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 360, 640))
 	for y := 0; y < 640; y++ {
 		for x := 0; x < 360; x++ {
@@ -194,8 +194,7 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	}
 	var b bytes.Buffer
 	png.Encode(&b, img)
-	facts.Screenshot = b.Bytes()
-	return facts, nil
+	return b.Bytes()
 }
 func (p *Provider) AppContext(ctx context.Context, d contracts.Device) (string, error) {
 	if err := ctx.Err(); err != nil {
@@ -215,6 +214,9 @@ func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, opt
 }
 
 func (p *Provider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	if c.Operation == "act" {
+		return p.executeAct(ctx, d, c)
+	}
 	reply := contracts.NativeExecutionReply{RequestID: c.RequestID, SessionID: c.SessionID, Status: "rejected"}
 	p.mu.Lock()
 	sequence, err := strconv.ParseUint(c.Sequence, 10, 64)
@@ -330,6 +332,7 @@ func (p *Provider) OpenSession(_ context.Context, d contracts.Device) (contracts
 		return contracts.NativeHello{}, errors.New("SESSION_NOT_STOPPED")
 	}
 	p.session, p.status, p.sequence = store.ID("session"), "idle", 0
+	p.acts = map[string]*actEntry{}
 	return contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: p.id, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: p.session, State: p.status}, Capabilities: p.device().Capabilities}, nil
 }
 func (p *Provider) Reset(context.Context, contracts.Device, providers.ResetRequest) (string, error) {

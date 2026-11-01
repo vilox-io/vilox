@@ -25,12 +25,14 @@ capture += section('static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static 
 capture += section('static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts', '// requestSnapshot sanitizes its transport attributes itself')
 geometry = section('+ (NSDictionary *)geometryForApplication:', '+ (NSDictionary *)screenshotForApplication:')
 text_state = section('+ (NSNumber *)keyboardFocusForElement:', '+ (id)recordForOperation:')
+target_state = section('+ (NSDictionary *)targetStateForElement:', '+ (NSNumber *)keyboardFocusForElement:')
 
 with tempfile.TemporaryDirectory(prefix='vilox-native-wire-booleans-') as directory:
     path = Path(directory)
     (path / 'NativeWireHelpers.inc').write_text(declarations + requirements + capture)
     (path / 'NativeWireGeometry.inc').write_text(geometry)
     (path / 'NativeWireTextState.inc').write_text(text_state)
+    (path / 'NativeWireTargetState.inc').write_text(target_state)
     binary = path / 'check'
     subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
                     '-framework', 'Foundation', '-framework', 'CoreGraphics',

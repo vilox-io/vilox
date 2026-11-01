@@ -20,10 +20,13 @@ func (s *Store) ReadNetworkFlowFacts(ctx context.Context, workspace, binding str
 	// Parse each potentially large flow document once; do not copy headers or
 	// stream manifests to Go merely to select the case's matching requests.
 	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT (
-	 WITH projection(v) AS MATERIALIZED (SELECT json_extract(d.body,'$.method','$.url','$.status','$.ruleId','$.lifecycle','$.incomplete','$.truncated','$.error'))
+	 WITH projection(v) AS MATERIALIZED (SELECT json_extract(d.body,'$.method','$.url','$.status','$.ruleId','$.lifecycle','$.incomplete','$.truncated','$.error','$.ruleRevision','$.ruleSnapshotId','$.rulesHash','$.requestComplete','$.sourceLevel','$.appIdentity'))
 	 SELECT CAST(json_object('flowId',i.id,'method',json_extract(v,'$[0]'),'url',json_extract(v,'$[1]'),'status',COALESCE(json_extract(v,'$[2]'),0),'ruleId',COALESCE(json_extract(v,'$[3]'),''),'lifecycle',json_extract(v,'$[4]'),
 	 'incomplete',json(CASE WHEN json_extract(v,'$[5]') THEN 'true' ELSE 'false' END),
-	 'truncated',json(CASE WHEN json_extract(v,'$[6]') THEN 'true' ELSE 'false' END),'error',COALESCE(json_extract(v,'$[7]'),'')) AS BLOB) FROM projection
+	 'truncated',json(CASE WHEN json_extract(v,'$[6]') THEN 'true' ELSE 'false' END),'error',COALESCE(json_extract(v,'$[7]'),''),
+	 'ruleRevision',COALESCE(json_extract(v,'$[8]'),''),'ruleSnapshotId',COALESCE(json_extract(v,'$[9]'),''),'rulesHash',COALESCE(json_extract(v,'$[10]'),''),
+	 'requestComplete',json(CASE WHEN json_extract(v,'$[11]') THEN 'true' ELSE 'false' END),
+	 'sourceLevel',COALESCE(json_extract(v,'$[12]'),''),'appIdentity',COALESCE(json_extract(v,'$[13]'),'')) AS BLOB) FROM projection
 	) FROM network_index i JOIN docs d ON d.kind=i.kind AND d.id=i.id AND d.workspace=i.workspace
 	 WHERE i.kind='flow' AND i.workspace=? AND i.binding_id=? ORDER BY i.seq`, workspace, binding)
 	if err != nil {

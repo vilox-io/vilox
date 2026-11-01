@@ -18,8 +18,8 @@ func TestCaseExportTSReturnsOneDownloadContainingSavedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Orchestrator.Workers.Bootstrap = bootstrap
-	source := "case: Search\nrequires: {hit: network}\nnetwork: {scope: search}\nsteps:\n  - launch\n  - check: {id: hit, network: {rule: search-empty}}\n"
-	draft, err := s.Orchestrator.SaveDraft(context.Background(), "w", "", "Search", source, "flow", nil, savedScopeRules(), nil)
+	source := "import {test,op} from '@vilox/test';test('Search',{requires:{hit:'network'},network:{scope:'search'}},async context=>{await context.app.launch();await op('check.network',{obligationId:'hit',rule:'search-empty'});});"
+	draft, err := s.Orchestrator.SaveDraft(context.Background(), "w", "", "Search", source, "typescript", savedScopeRules(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

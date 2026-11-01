@@ -31,7 +31,7 @@ func TestInterruptedWebFinalizerRetiresFrozenAppWithoutRewritingOrReplayingInput
 			if err := o.Store.Put(ctx, "input", original.InputID, "w", original); err != nil {
 				t.Fatal(err)
 			}
-			for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
+			for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
 				c := contracts.ResourceClosure{ResourceID: original.AttemptID + ":" + kind.suffix, Kind: kind.kind, OwnerScope: "attempt", OwnerID: original.AttemptID, DeviceID: h.DeviceID, Critical: true, Status: "closed", ProofRef: "fixture-source-ended"}
 				if err := o.Store.Put(ctx, "closure", c.ResourceID, "w", c); err != nil {
 					t.Fatal(err)

@@ -22,7 +22,11 @@ app:
   launchArguments:
     labServer:
       description: Base URL of lab/server.
-      default: { android: "http://10.0.2.2:8787", ios: "http://127.0.0.1:8787", harmony: "http://127.0.0.1:8787" }
+      required: true
+      source: "Frozen labPreparation.devices[deviceId].deviceOrigin, paired with workspace backendOrigins."
+    labServerInstance:
+      description: "Opaque instance from host GET /qa/preparation; sent on every native request."
+      required: true
     labRenderDelay:
       description: >
         "random" (default): every screen shows lab-screen-loading for a uniform
@@ -32,7 +36,11 @@ app:
     labRun:
       description: Opaque run id sent as X-Lab-Run on every request so tests can filter backend state.
       default: ""
+    labStartup:
+      description: "Explicit on enters the in-app startup splash from a cold launch; off leaves startup as an interactive preview screen. This is not the OS launch window."
+      default: "off"
   requestHeaders:
+    X-Lab-Server-Instance: "value of labServerInstance"
     X-Lab-Client: "android | ios | harmony"
     X-Lab-Run: "value of labRun"
 
@@ -59,6 +67,63 @@ screens:
       - { id: lab-nav-lifecycle, kind: button, text: "Lifecycle" }
       - { id: lab-nav-delay, kind: button, text: "Random Delay" }
       - { id: lab-nav-shop, kind: button, text: "Shop" }
+      - { id: lab-nav-render, kind: button, text: "Rendering" }
+      - { id: lab-nav-components, kind: button, text: "Components" }
+      - { id: lab-nav-media, kind: button, text: "Media" }
+      - { id: lab-nav-startup, kind: button, text: "Startup" }
+
+  render:
+    title: Rendering
+    elements:
+      - { id: lab-render-surface, kind: custom-drawing, behaviour: "A real native drawing surface inside the declarative UI. A center tap changes its drawing and increments the external result. Only the surface has identity; drawn shapes are not fake accessibility children." }
+      - { id: lab-render-taps, kind: text, text: "Custom taps: {n}" }
+      - { id: lab-render-reset, kind: button, behaviour: Resets taps and the actual drawing. }
+    traps:
+      - "Android View in Compose, UIKit UIView in SwiftUI, ArkUI Canvas; tree and pixels carry different facts."
+      - "Counter checks prove interaction only. Pixel content requires separately identified visual evidence and a verdict."
+
+  components:
+    title: Components
+    elements:
+      - { id: "lab-components-tab-{n}", kind: tab, behaviour: "n=0,1; switches a real tab implementation." }
+      - { id: lab-components-tab-result, kind: text, text: "Tab: {n}" }
+      - { id: lab-banner-next, kind: button, behaviour: "Advances an actual image carousel of three pages, wrapping after page 2." }
+      - { id: lab-banner-result, kind: text, text: "Banner: {n}" }
+      - { id: lab-components-load, kind: button, behaviour: Adds three list items asynchronously; pending work cancels on leave. }
+      - { id: lab-components-items, kind: text, text: "Items: {n}", behaviour: Initially 3; one load gives 6. }
+      - { id: lab-components-open-sheet, kind: button, behaviour: Opens a native modal BottomSheet. }
+      - { id: "lab-components-sheet-option-{n}", kind: button, text: "Option {n}", behaviour: "n=0,1,2; choosing closes the sheet." }
+      - { id: lab-components-sheet-result, kind: text, text: "Sheet: none | Sheet: Option {n}" }
+    traps:
+      - "Sheet presentation/dismissal, tab and carousel selection, and dynamic list state share one lifecycle. Selection and loaded data survive the sheet and tab switches."
+      - "All three native screens place load/count and sheet controls before the growing list, so subsequent content has the same scroll order on a small viewport."
+
+  media:
+    title: Media
+    elements:
+      - { id: lab-media-image, kind: image, behaviour: Decodes the owned lab-poster.png; ready requires successful native decode. }
+      - { id: lab-media-image-load, kind: button, behaviour: Loads the valid PNG. }
+      - { id: lab-media-image-break, kind: button, behaviour: Submits invalid source data to the real decoder; no simulated error flag. }
+      - { id: lab-media-image-state, kind: text, text: "Image: loading | Image: ready | Image: error" }
+      - { id: lab-media-play, kind: button, behaviour: Plays owned local H264 lab-clip.mp4 using the platform player. }
+      - { id: lab-media-pause, kind: button, behaviour: Pauses the actual player. }
+      - { id: lab-media-video-state, kind: text, text: "Video: loading | Video: ready | Video: playing | Video: paused | Video: ended | Video: error" }
+      - { id: lab-media-progress, kind: text, text: "Video progress: zero | Video progress: started", behaviour: Started requires actual native playback time greater than zero. }
+    traps:
+      - "Image decode errors, real player preparation/completion, local media Surface/Layer composition, leave/background resource cleanup."
+      - "Playback time is not proof that every frame was visibly rendered; retain screenshot evidence separately."
+
+  startup:
+    title: Startup
+    elements:
+      - { id: lab-startup-start, kind: button, behaviour: Previews the same in-app startup flow used by labStartup=on on cold launch. }
+      - { id: lab-startup-overlay, kind: overlay, behaviour: Visible during the 2000ms application startup scenario. }
+      - { id: lab-startup-skip, kind: button, behaviour: Cancels pending completion and dismisses the overlay. }
+      - { id: lab-startup-state, kind: text, text: "Startup: ready | Startup: showing | Startup: skipped | Startup: completed" }
+      - { id: lab-startup-content, kind: container, behaviour: Visible after the startup overlay closes. }
+    traps:
+      - "Real cold-launch routing versus preview, transient content, explicit skip versus timer completion, timer cancellation on leave."
+      - "OS-owned launch windows, lock screen and platform permission popups are separate acceptance families, not simulated as application UI."
 
   login:
     title: Login & Forms
@@ -244,6 +309,8 @@ screens:
       - { id: lab-life-cold, kind: text, text: "Cold starts: {n}", behaviour: Persisted counter incremented once per process start. }
       - { id: lab-life-resumes, kind: text, text: "Resumes: {n}", behaviour: Increments when the app returns from background in this process. }
       - { id: lab-life-deeplink, kind: text, text: "Deep link: none | Deep link: {uri}", behaviour: Last deep link received in this process. }
+      - { id: lab-life-process, kind: text, text: "Process: {pid}:{uuid}", behaviour: "OS process id plus random identity initialized exactly once in a process." }
+      - { id: lab-life-crash-source, kind: text, text: "Crash source: {pid}:{uuid} | Crash source: none", behaviour: "Persisted identity of the process that committed the crash marker immediately before raising the deliberate fatal error." }
       - { id: lab-life-crash, kind: button, text: "崩溃", behaviour: "Crashes the process immediately (uncaught exception / fatalError)." }
     traps:
       - Deep link while running and on cold start

@@ -20,6 +20,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -199,6 +201,8 @@ func (b *boundListener) Accept() (net.Conn, error) {
 	}
 }
 
+type captureFailure struct{ err error }
+
 type capture struct {
 	reader          io.Reader
 	hash            hash.Hash
@@ -207,16 +211,25 @@ type capture struct {
 	limit           int
 	truncated       bool
 	memoryExhausted bool
+	eof             bool
+	expected        int64
+	completed       bool
+	complete        func(*capture) error
+	completionErr   atomic.Pointer[captureFailure]
+	bodyRef         string
 	live            func([]byte)
 }
 
 const maxCapturedBody = contracts.MaxCapturedBodyBytes
 
 func newCapture(r io.Reader, memory *captureMemory, workspace string) *capture {
-	return &capture{reader: r, hash: sha256.New(), limit: maxCapturedBody, prefix: captureBuffer{pool: memory, workspace: workspace}}
+	return &capture{reader: r, hash: sha256.New(), limit: maxCapturedBody, expected: -1, prefix: captureBuffer{pool: memory, workspace: workspace}}
 }
 func (c *capture) Read(b []byte) (int, error) {
 	n, e := c.reader.Read(b)
+	if e == io.EOF {
+		c.eof = true
+	}
 	if n > 0 {
 		if c.live != nil {
 			c.live(b[:n])
@@ -235,7 +248,20 @@ func (c *capture) Read(b []byte) (int, error) {
 		}
 		c.truncated = c.truncated || c.total > int64(c.limit)
 	}
+	if c.complete != nil && !c.completed && (c.eof || c.expected >= 0 && c.total == c.expected) {
+		c.completed = true
+		if err := c.complete(c); err != nil {
+			c.completionErr.Store(&captureFailure{err: err})
+			return n, err
+		}
+	}
 	return n, e
+}
+func (c *capture) completionError() error {
+	if failure := c.completionErr.Load(); failure != nil {
+		return failure.err
+	}
+	return nil
 }
 func (c *capture) digest() string { return hex.EncodeToString(c.hash.Sum(nil)) }
 
@@ -359,10 +385,19 @@ func trailerMap(h http.Header) map[string]string {
 	return headerMap(h)
 }
 
+// Request metadata is shared by body admission and final rule selection. Query
+// parsing stays lazy for requests whose candidate rules do not use it.
+type requestMatch struct {
+	request  *http.Request
+	query    url.Values
+	patterns map[string]*regexp.Regexp
+}
+
 // ruleMatch applies the most specific matching rule. This makes a broad
 // fallback safe to place before or after a narrow request and keeps equal
 // specificity deterministic by retaining declaration order.
-func ruleMatch(rule Rule, r *http.Request) (bool, int) {
+func ruleMatch(rule Rule, match *requestMatch) (bool, int) {
+	r := match.request
 	host := r.URL.Hostname()
 	if host == "" {
 		host = r.Host
@@ -376,13 +411,19 @@ func ruleMatch(rule Rule, r *http.Request) (bool, int) {
 	if rule.Path != "" && rule.Path != r.URL.Path {
 		return false, 0
 	}
+	if rule.PathRegex != "" && !match.patterns[rule.PathRegex].MatchString(r.URL.Path) {
+		return false, 0
+	}
 	for key, expected := range rule.RequestHeaders {
-		if r.Header.Get(key) != expected {
+		if len(r.Header.Values(key)) == 0 || r.Header.Get(key) != expected {
 			return false, 0
 		}
 	}
+	if len(rule.Query) > 0 && match.query == nil {
+		match.query = r.URL.Query()
+	}
 	for key, expected := range rule.Query {
-		if r.URL.Query().Get(key) != expected {
+		if _, present := match.query[key]; !present || match.query.Get(key) != expected {
 			return false, 0
 		}
 	}
@@ -396,16 +437,19 @@ func ruleMatch(rule Rule, r *http.Request) (bool, int) {
 	if rule.Path != "" {
 		score += 4
 	}
+	if rule.PathRegex != "" {
+		score += 2
+	}
 	score += len(rule.RequestHeaders) * 2
 	score += len(rule.Query) * 2
 	return true, score
 }
 
-func selectRule(rules []Rule, r *http.Request) *Rule {
+func selectRule(rules []Rule, match *requestMatch) *Rule {
 	var selected *Rule
 	best := -1
 	for i := range rules {
-		matched, score := ruleMatch(rules[i], r)
+		matched, score := ruleMatch(rules[i], match)
 		if matched && score > best {
 			selected = &rules[i]
 			best = score
@@ -485,12 +529,19 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	source := net.Conn(&bufferedConn{Conn: raw, reader: rw.Reader})
 	tlsConn := tls.Server(source, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"h2", "http/1.1"}})
-	tlsConn.SetDeadline(time.Now().Add(10 * time.Second))
+	if e = tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
+		return
+	}
 	if e = tlsConn.HandshakeContext(r.Context()); e != nil {
 		return
 	}
-	tlsConn.SetDeadline(time.Time{})
-	n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true})
+	if e = tlsConn.SetDeadline(time.Time{}); e != nil {
+		return
+	}
+	if e = n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true}); e != nil {
+		c.binding.stop()
+		return
+	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme = "https"
 		in.URL.Host = r.Host
@@ -502,7 +553,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
 		locked := &writeConn{Conn: tlsConn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20}
+		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second}
 		if e = http2.ConfigureServer(base, h2); e != nil {
 			return
 		}
@@ -585,21 +636,6 @@ func (c *notifyConn) Close() error {
 		}
 	})
 	return e
-}
-func decodeBody(b []byte, encoding string) ([]byte, error) {
-	if encoding == "" || encoding == "identity" {
-		return b, nil
-	}
-	r, e := contentReader(b, encoding)
-	if e != nil {
-		return nil, e
-	}
-	defer r.Close()
-	out, e := io.ReadAll(io.LimitReader(r, maxCapturedBody+1))
-	if len(out) > maxCapturedBody {
-		return nil, errors.New("decoded body exceeds limit")
-	}
-	return out, e
 }
 func contentReader(b []byte, encoding string) (io.ReadCloser, error) {
 	var r io.ReadCloser
@@ -763,10 +799,4 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 			return nil
 		}
 	}
-}
-
-// Capture uses a fresh workspace context at both admission and persistence.
-// The revision guard prevents a policy update from racing the recorded headers.
-func (n *Netplane) persistFlow(workspace string, flow contracts.Flow) error {
-	return n.DB.Put(context.Background(), "flow", flow.FlowID, workspace, flow)
 }

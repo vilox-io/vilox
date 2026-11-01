@@ -1,0 +1,336 @@
+{
+  "description": "Shared portable selector semantics for Engine and all native Act backends. No regex or capture-local IDs; unavailable facts stay unknown.",
+  "tree": [
+    {
+      "nodeId": "root",
+      "id": "panel",
+      "text": "Settings",
+      "enabled": true,
+      "visible": true,
+      "bounds": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "children": [
+        {
+          "nodeId": "a",
+          "id": "row",
+          "text": "WiFi",
+          "enabled": true,
+          "visible": true,
+          "bounds": [
+            0,
+            0,
+            100,
+            100
+          ],
+          "children": [
+            {
+              "nodeId": "av",
+              "id": "value",
+              "text": "Alpha",
+              "enabled": true,
+              "visible": true,
+              "bounds": [
+                0,
+                0,
+                100,
+                100
+              ],
+              "children": []
+            }
+          ],
+          "checked": false
+        },
+        {
+          "nodeId": "b",
+          "id": "row",
+          "text": "Bluetooth",
+          "enabled": true,
+          "visible": true,
+          "bounds": [
+            0,
+            0,
+            100,
+            100
+          ],
+          "children": [
+            {
+              "nodeId": "bv",
+              "id": "value",
+              "text": "Beta",
+              "enabled": true,
+              "visible": true,
+              "bounds": [
+                0,
+                0,
+                100,
+                100
+              ],
+              "children": []
+            }
+          ],
+          "checked": true
+        },
+        {
+          "nodeId": "secret",
+          "id": "secret",
+          "text": "",
+          "enabled": true,
+          "visible": true,
+          "bounds": [
+            0,
+            0,
+            100,
+            100
+          ],
+          "children": [],
+          "unavailableFields": [
+            "text"
+          ]
+        },
+        {
+          "nodeId": "unicode",
+          "id": "unicode",
+          "text": "é",
+          "enabled": true,
+          "visible": true,
+          "bounds": [
+            0,
+            0,
+            100,
+            100
+          ],
+          "children": []
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "exact identity",
+      "selector": {
+        "id": "row"
+      },
+      "matches": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "literal is not contains",
+      "selector": {
+        "id": "row",
+        "text": "Wi"
+      },
+      "matches": []
+    },
+    {
+      "name": "contains",
+      "selector": {
+        "id": "row",
+        "text": {
+          "mode": "contains",
+          "value": "Wi"
+        }
+      },
+      "matches": [
+        "a"
+      ]
+    },
+    {
+      "name": "known false is available",
+      "selector": {
+        "id": "row",
+        "checked": false
+      },
+      "matches": [
+        "a"
+      ]
+    },
+    {
+      "name": "and with nested or",
+      "selector": {
+        "kind": "and",
+        "locators": [
+          {
+            "id": "row"
+          },
+          {
+            "kind": "or",
+            "locators": [
+              {
+                "checked": true
+              },
+              {
+                "text": "WiFi"
+              }
+            ]
+          }
+        ]
+      },
+      "matches": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "negative nth",
+      "selector": {
+        "kind": "nth",
+        "locator": {
+          "id": "row"
+        },
+        "index": -1
+      },
+      "matches": [
+        "b"
+      ]
+    },
+    {
+      "name": "descendants",
+      "selector": {
+        "kind": "descendant",
+        "ancestor": {
+          "id": "row"
+        },
+        "locator": {
+          "id": "value"
+        }
+      },
+      "matches": [
+        "av",
+        "bv"
+      ]
+    },
+    {
+      "name": "has relative subtree",
+      "selector": {
+        "kind": "filter",
+        "locator": {
+          "id": "row"
+        },
+        "has": {
+          "text": "Alpha"
+        }
+      },
+      "matches": [
+        "a"
+      ]
+    },
+    {
+      "name": "hasNot relative subtree",
+      "selector": {
+        "kind": "filter",
+        "locator": {
+          "id": "row"
+        },
+        "hasNot": {
+          "text": "Beta"
+        }
+      },
+      "matches": [
+        "a"
+      ]
+    },
+    {
+      "name": "hasText combines actual children",
+      "selector": {
+        "kind": "filter",
+        "locator": {
+          "id": "row"
+        },
+        "hasText": "WiFi Alpha"
+      },
+      "matches": [
+        "a"
+      ]
+    },
+    {
+      "name": "marked text is unknown despite placeholder",
+      "selector": {
+        "id": "secret",
+        "text": ""
+      },
+      "unavailable": true
+    },
+    {
+      "name": "hasNotText preserves unknown",
+      "selector": {
+        "kind": "filter",
+        "locator": {
+          "id": "panel"
+        },
+        "hasNotText": "absent"
+      },
+      "unavailable": true
+    },
+    {
+      "name": "empty hasText preserves unknown",
+      "selector": {
+        "kind": "filter",
+        "locator": {
+          "id": "secret"
+        },
+        "hasText": ""
+      },
+      "unavailable": true
+    },
+    {
+      "name": "known no dominates unknown",
+      "selector": {
+        "id": "absent",
+        "text": ""
+      },
+      "matches": []
+    },
+    {
+      "name": "known yes dominates unknown",
+      "selector": {
+        "kind": "or",
+        "locators": [
+          {
+            "id": "secret"
+          },
+          {
+            "text": "unmatched"
+          }
+        ]
+      },
+      "matches": [
+        "secret"
+      ]
+    },
+    {
+      "name": "nth cannot choose among unknown",
+      "selector": {
+        "kind": "nth",
+        "locator": {
+          "text": ""
+        },
+        "index": 0
+      },
+      "unavailable": true
+    },
+    {
+      "name": "unicode literals are not normalized",
+      "selector": {
+        "id": "unicode",
+        "text": "é"
+      },
+      "matches": []
+    },
+    {
+      "name": "unicode exact actual units",
+      "selector": {
+        "id": "unicode",
+        "text": "é"
+      },
+      "matches": [
+        "unicode"
+      ]
+    }
+  ]
+}

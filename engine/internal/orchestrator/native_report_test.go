@@ -167,12 +167,12 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:process.env.VILOX_ATTEMPT_ID,operation:'check.ui',params:{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'}})});if(!response.ok)throw Error('host rejected operation');await response.json();console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`
+	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:process.env.VILOX_ATTEMPT_ID,operation:'check.ui',params:{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'}})});if(!response.ok)throw Error('host rejected operation');await response.json();emitResult({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false});`
 	if options.interruptTap {
 		script = `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const id=process.env.VILOX_ATTEMPT_ID;
  const call=async(operation,params)=>{const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:id,operation,params})});const body=await response.json();if(!response.ok)throw Error(body.error.code);return body};
  const failures=[];try{await call('launch',{inputId:id+':launch'});await call('tap',{inputId:id+':tap',selector:{id:'login'}});await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'})}catch(error){failures.push({stage:'body',index:0,code:error.message})}
- console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures}));`
+ emitResult({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures});`
 	}
 	if options.firstFailure != "" {
 		script = `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const id=process.env.VILOX_ATTEMPT_ID;
@@ -187,10 +187,15 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
  }
  await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:t.testId==='login'?'wrong':'登录'});
  }catch(error){failures.push({stage:'body',index:0,code:error.message})}
- console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures}));`
+ emitResult({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures});`
 	}
 	bootstrap := testworker.Write(t, "export const isolated=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
+	t.Cleanup(func() {
+		if err := sup.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	test := workersup.ManifestTest{TestID: "login", Title: "login after reset", Hash: "native-report-fixture"}
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 5000
@@ -225,13 +230,13 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 		next.Options.TimeoutMs = 5000
 		manifest = append(manifest, next)
 	}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: manifest, Config: config}
+	snapshot := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: manifest, Config: config}
 	raw, _ := json.Marshal(snapshot)
-	suffix := `,"hash":""}`
-	if string(raw[len(raw)-len(suffix):]) != suffix {
-		t.Fatal("snapshot hash suffix changed")
+	valueHash, hashErr := workersup.SnapshotHash(raw)
+	if hashErr != nil {
+		t.Fatal(hashErr)
 	}
-	snapshot.Hash = workersup.Hash(append(raw[:len(raw)-len(suffix)], '}'))
+	snapshot.Hash = valueHash
 	raw, _ = json.Marshal(snapshot)
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	if err = os.WriteFile(path, raw, 0400); err != nil {

@@ -17,14 +17,28 @@ import java.lang.reflect.InvocationTargetException
 import org.json.JSONObject
 import dev.vilox.mobile.protocol.NativeExecutionReply
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
+import dev.vilox.mobile.protocol.NativeActAction
+import dev.vilox.mobile.protocol.NativeActRequest
+import dev.vilox.mobile.protocol.NativeActResult
 
 internal data class NativeOperationSupport(val status: String, val basis: String)
 
 internal fun nativeOperationSupport(operation: String, sdk: Int): NativeOperationSupport {
-    if (sdk < 30 && operation in listOf("tap", "swipe", "gesture", "drag", "pinch"))
+    if (sdk < 30 && operation in listOf("tap", "longPress", "doubleTap", "swipe", "gesture", "drag", "pinch"))
         return NativeOperationSupport("unsupported", "Android API $sdk does not expose the exact owned window touch region required for pointer input")
     return NativeOperationSupport("available", "UiAutomation exposes this operation; completion is returned by the current RPC")
 }
+
+internal fun nativeActSupport(sdk: Int): JSONObject = JSONObject()
+    .put("actions", org.json.JSONArray(if (sdk >= 30) listOf("tap", "longPress", "doubleTap", "type", "key", "swipe", "drag", "scrollUntil", "pinch", "setChecked") else listOf("type", "key")))
+    .put("selectorFields", org.json.JSONArray(listOf("id", "class", "package", "role", "text", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable")))
+    .put("selectorOperators", org.json.JSONArray(listOf("identity", "and", "or", "descendant", "filter", "nth")))
+    .put("textMatches", org.json.JSONArray(listOf("exact", "contains")))
+    .put("regexDialect", "none").put("regexFlags", org.json.JSONArray())
+    .put("typeModes", org.json.JSONArray(listOf("replace", "append", "keys")))
+    .put("keys", org.json.JSONArray(listOf("Enter", "Backspace", "Escape", "Back", "Home", "Tab")))
+    .put("verifyKinds", org.json.JSONArray(listOf("none", "valueEquals", "gone", "appears")))
+    .put("captureKinds", org.json.JSONArray(listOf("none", "afterScreenshot", "afterTreeDiff")))
 
 /** Operation selection is separate from capture and from the owned event sequence. */
 internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val allowed: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
@@ -56,9 +70,224 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     }
     fun close() = capture.close()
 
+    fun act(request: NativeActRequest, task: ExecutionSession.Task, callerCurrent: () -> Unit): NativeActResult {
+        val check = { session.checkCurrent(task); callerCurrent() }
+        if (request.app !in allowed) return NativeActResult(request.actionId, request.sessionId, "not_applied", "APP_OUT_OF_SCOPE",
+            timing = dev.vilox.mobile.protocol.NativeActTiming(0, 0, 0, 0))
+        val scoped = object : ActDriver by actDriver {
+            override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
+                val scopedCurrent = {
+                    current()
+                    ui.withActiveAccessibilityRoot { root ->
+                        if (root?.packageName?.toString() != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
+                    }
+                }
+                scopedCurrent()
+                return actDriver.input(action, target, destination, scopedCurrent)
+            }
+        }
+        return NativeAct(scoped).run(request, check)
+    }
+
+    private val actDriver: ActDriver = object : ActDriver {
+        private val nativeFrames = java.util.IdentityHashMap<ActFrame, NativeCapture.ActFrame>()
+        override fun sample(pointer: Boolean, deadline: Long, current: () -> Unit): ActFrame {
+            if (pointer && Build.VERSION.SDK_INT < 30) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            val source = capture.actFrame(deadline, pointer, current)
+            lateinit var frame: ActFrame
+            frame = ActFrame(source.app, source.width, source.height, source.windowId, source.nodes,
+                source.targets, source.presentation, source.generation, source::geometry,
+                { nativeFrames.remove(frame); source.close() }, source.captureSeq)
+            nativeFrames[frame] = source
+            return frame
+        }
+        override fun check(target: ActTarget, current: () -> Unit) {
+            val source = checkNotNull(nativeFrames[target.frame])
+            capture.validateActFrame(source, target.point != null, current)
+            val node = target.ref?.let { source.targets[it] }
+            if (node != null) {
+                if (!node.refresh()) throw NativeActAbort("TARGET_NOT_FOUND")
+                if (!node.isVisibleToUser) throw NativeActAbort("TARGET_NOT_VISIBLE")
+                if (!node.isEnabled) throw NativeActAbort("TARGET_NOT_ENABLED")
+                val live = capture.temporaryTree(node, source.width, source.height, "act", source.targets.values).getJSONObject(0)
+                val old = target.node!!
+                val fields = listOf("id", "class", "package", "role", "text", "label", "placeholder", "hint", "bounds", "enabled", "visible", "clickable", "editable", "inputProtection", "checked", "selected", "focused", "scrollable")
+                if (NativeNodeFacts.unavailable(old, fields) || NativeNodeFacts.unavailable(live, fields)) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                for (field in fields) {
+                    if (NativeNodeFacts.value(old, field)?.toString() != NativeNodeFacts.value(live, field)?.toString()) throw NativeActAbort("TARGET_NOT_STABLE")
+                }
+                target.point?.let { point -> requireNodeHit(target, source, point) }
+            }
+            current()
+        }
+        override fun value(target: ActTarget, current: () -> Unit): Pair<String, Boolean>? {
+            current()
+            val captured = target.node ?: return null
+            val required = listOf("package", "editable", "text", "inputProtection")
+            if (NativeNodeFacts.unavailable(captured, required)) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            val node = nativeFrames[target.frame]?.targets?.get(target.ref) ?: return null
+            if (!node.refresh() || node.packageName?.toString() != target.frame.app || !node.isEditable) return null
+            return TextEdit.exposedValue(node.text?.toString(), node.isEditable, AccessibilityNodeInfoCompat.wrap(node).isShowingHintText) to node.isPassword
+        }
+        override fun awaitChange(generation: Long, deadline: Long, current: () -> Unit) = capture.waitActChange(generation, deadline, current)
+        override fun screenshot(current: () -> Unit) = capture.actScreenshot(current)
+        override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
+            fun wait(duration: Long) {
+                val start = SystemClock.uptimeMillis()
+                while (SystemClock.uptimeMillis() - start < duration) {
+                    current()
+                    SystemClock.sleep(minOf(10, duration - (SystemClock.uptimeMillis() - start)).coerceAtLeast(1))
+                }
+                current()
+            }
+            val body: (InputSequence) -> Boolean = when (action.kind) {
+                "tap", "longPress", "doubleTap", "setChecked" -> {
+                    val point = requireNotNull(target?.point)
+                    val execute: (InputSequence) -> Boolean = { sequence -> pointerPress(sequence, point.first, point.second, action.kind == "doubleTap",
+                        if (action.kind == "longPress") action.durationMs!! else 0, SystemClock::uptimeMillis, ::wait) }
+                    execute
+                }
+                "key" -> {
+                    val code = when (action.key) {
+                        "Enter" -> KeyEvent.KEYCODE_ENTER; "Backspace" -> KeyEvent.KEYCODE_DEL
+                        "Escape" -> KeyEvent.KEYCODE_ESCAPE; "Back" -> KeyEvent.KEYCODE_BACK
+                        "Home" -> KeyEvent.KEYCODE_HOME; "Tab" -> KeyEvent.KEYCODE_TAB
+                        else -> throw NativeActAbort("INVALID_REQUEST")
+                    }
+                    val node = target?.let { nativeFrames[it.frame]?.targets?.get(it.ref) }
+                    if (target != null && (node == null || !node.isFocused && !node.isFocusable)) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                    val execute: (InputSequence) -> Boolean = { sequence ->
+                        (node == null || (node.isFocused || sequence.perform { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }) &&
+                            sequence.verify { node.refresh() && node.isFocused }) &&
+                            sequence.send(NativeEvent("key", "down", code = code)) && sequence.send(NativeEvent("key", "up", code = code))
+                    }
+                    execute
+                }
+                "type" -> {
+                    val node = nativeFrames[target!!.frame]?.targets?.get(target.ref) ?: throw NativeActAbort("TARGET_NOT_FOUND")
+                    if (!node.isEditable) throw NativeActAbort("TARGET_NOT_EDITABLE")
+                    val semantics = AccessibilityNodeInfoCompat.wrap(node)
+                    val original = TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText)
+                    val text = if (action.mode == "keys") null else try {
+                        TextEdit.value(action.mode == "replace", original, action.text!!, node.isPassword)
+                    } catch (_: Exception) { throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") }
+                    if (action.mode != "keys" && node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT })
+                        throw NativeActAbort("TEXT_ACTION_UNSUPPORTED")
+                    val keys = if (action.mode == "keys") android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
+                        .getEvents(action.text!!.toCharArray()) ?: throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") else null
+                    { sequence ->
+                        sequence.verify { node.refresh() && node.isEditable && node.isEnabled && node.isVisibleToUser &&
+                            (node.isPassword || TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText) == original) } &&
+                            (node.isFocused || sequence.perform { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }) &&
+                            sequence.verify { node.refresh() && node.isFocused } &&
+                            if (keys != null) keys.all { event -> sequence.send(NativeEvent("key", if (event.action == KeyEvent.ACTION_DOWN) "down" else "up",
+                                code = event.keyCode, down = event.downTime, time = event.eventTime, metaState = event.metaState,
+                                scanCode = event.scanCode, repeatCount = event.repeatCount, flags = event.flags, deviceId = event.deviceId, source = event.source)) }
+                            else sequence.perform { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) } &&
+                                sequence.verify { node.refresh() && if (node.isPassword) !node.text.isNullOrEmpty() == !text.isNullOrEmpty()
+                                    else TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText) == text }
+                    }
+                }
+                "swipe", "drag" -> {
+                    val box = requireNotNull(target!!.bounds)
+                    if (!box.nonempty) throw NativeActAbort("TARGET_NOT_VISIBLE")
+                    val center = target.point!!
+                    val from: Pair<Float, Float>
+                    val to: Pair<Float, Float>
+                    if (destination != null) { from = center; to = destination.point!! }
+                    else {
+                        val horizontal = action.direction == "left" || action.direction == "right"
+                        val low = if (horizontal) box.left + (box.right - box.left) * .2f else box.top + (box.bottom - box.top) * .2f
+                        val high = if (horizontal) box.left + (box.right - box.left) * .8f else box.top + (box.bottom - box.top) * .8f
+                        val forward = action.direction == "down" || action.direction == "right"
+                        from = if (horizontal) (if (forward) low else high) to center.second else center.first to (if (forward) low else high)
+                        to = if (horizontal) (if (forward) high else low) to center.second else center.first to (if (forward) high else low)
+                    }
+                    target.frame.geometry().requirePath(from, to)
+                    if (destination == null) {
+                        val source = checkNotNull(nativeFrames[target.frame])
+                        for (i in 0..10) requireNodeHit(target, source,
+                            from.first + (to.first - from.first) * i / 10 to from.second + (to.second - from.second) * i / 10)
+                    }
+                    val duration = action.durationMs ?: NativeIdentity.gestureDurationMs
+                    { sequence ->
+                        val down = SystemClock.uptimeMillis()
+                        var success = sequence.send(NativeEvent("touch", "down", x = from.first, y = from.second, down = down))
+                        if (success && action.kind == "drag") wait(ViewConfiguration.getLongPressTimeout().toLong())
+                        for (i in 1..10) {
+                            if (!success) break
+                            wait(duration / 10)
+                            success = sequence.send(NativeEvent("touch", "move", x = from.first + (to.first - from.first) * i / 10,
+                                y = from.second + (to.second - from.second) * i / 10, down = down))
+                        }
+                        success && sequence.send(NativeEvent("touch", "up", x = to.first, y = to.second, down = down))
+                    }
+                }
+                "pinch" -> {
+                    val box = requireNotNull(target!!.bounds)
+                    val center = target.point!!
+                    val scale = action.scale!!.toFloat()
+                    val radius = minOf(center.first - box.left - 1, box.right - center.first - 1,
+                        center.second - box.top - 1, box.bottom - center.second - 1) / maxOf(1f, scale)
+                    if (radius < 2) throw NativeActAbort("TARGET_NOT_VISIBLE")
+                    fun points(fraction: Float): List<TouchPoint> {
+                        val r = radius * (1 + (scale - 1) * fraction)
+                        return listOf(TouchPoint(0, center.first - r, center.second), TouchPoint(1, center.first + r, center.second))
+                    }
+                    val source = checkNotNull(nativeFrames[target.frame])
+                    for (i in 0..10) for (point in points(i / 10f)) {
+                        target.frame.geometry().at(point.x.toDouble(), point.y.toDouble())
+                        requireNodeHit(target, source, point.x to point.y)
+                    }
+                    val duration = action.durationMs!!
+                    { sequence ->
+                        val down = SystemClock.uptimeMillis()
+                        var success = sequence.send(NativeEvent("touch", "down", down = down, pointers = points(0f).take(1))) &&
+                            sequence.send(NativeEvent("touch", "pointerDown", down = down, pointers = points(0f), actionIndex = 1))
+                        for (i in 1..10) {
+                            if (!success) break
+                            wait(duration / 10)
+                            success = sequence.send(NativeEvent("touch", "move", down = down, pointers = points(i / 10f)))
+                        }
+                        success && sequence.send(NativeEvent("touch", "pointerUp", down = down, pointers = points(1f), actionIndex = 1)) &&
+                            sequence.send(NativeEvent("touch", "up", down = down, pointers = points(1f).take(1)))
+                    }
+                }
+                else -> throw NativeActAbort("INVALID_REQUEST")
+            }
+            val completion = InputSequence(sink, current).run(body)
+            return if (action.kind == "type" && completion.effect == "applied" && completion.code == "SDK_OR_READBACK_FAILED")
+                completion.copy(code = "VERIFY_FAILED") else completion
+        }
+    }
+
+    private fun requireNodeHit(target: ActTarget, frame: NativeCapture.ActFrame, point: Pair<Float, Float>) {
+        val ref = target.ref ?: return
+        val path = ref.substringAfter(':').split('/')
+        for ((otherRef, node) in frame.targets) {
+            if (otherRef == ref || !node.isClickable || !node.isVisibleToUser) continue
+            val other = otherRef.substringAfter(':').split('/')
+            var common = 0
+            while (common < minOf(path.size, other.size) && path[common] == other[common]) common++
+            if (common == other.size) continue // An ancestor receives its own descendant's tap.
+            val box = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+            if (!box.contains(point.first.toInt(), point.second.toInt())) continue
+            // A directional swipe belongs to its declared native scroll
+            // container; a clickable descendant is normal scroll content.
+            if (common == path.size) {
+                if (target.allowDescendantHit) continue
+                throw NativeActAbort("TARGET_COVERED")
+            }
+            val selectedBranch = frame.targets["act:" + path.take(common + 1).joinToString("/")] ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            val otherBranch = frame.targets["act:" + other.take(common + 1).joinToString("/")] ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            if (otherBranch.drawingOrder >= selectedBranch.drawingOrder) throw NativeActAbort("TARGET_COVERED")
+        }
+    }
+
     fun capabilities(): JSONObject {
         val result = JSONObject()
-        for (operation in listOf("observe", "tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate")) {
+        for (operation in listOf("observe", "tap", "longPress", "doubleTap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate")) {
             val support = nativeOperationSupport(operation, Build.VERSION.SDK_INT)
             val capability = JSONObject().put("operation", operation).put("status", support.status)
                 .put("protocolVersion", PROTOCOL_VERSION).put("certaintyMode", "native_rpc")
@@ -66,6 +295,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             if (operation == "key") capability.put("supportedKeys", org.json.JSONArray(listOf("Enter", "Backspace", "Escape", "Back")))
             result.put(operation, capability)
         }
+        result.put("act", JSONObject().put("operation", "act").put("status", "available")
+            .put("protocolVersion", PROTOCOL_VERSION).put("certaintyMode", "native_rpc")
+            .put("basis", "Device-side portable exact/contains selectors; capture-local nodeId and RE2 regex unsupported. Pointer actions require API 30, completed window frame statistics and current native hit facts. Text keys require native KeyCharacterMap encoding. Outcomes retained until session replacement or process exit.")
+            .put("actSupport", nativeActSupport(Build.VERSION.SDK_INT)))
         return result
     }
     // Pointer admission has already synchronized and validated the target.
@@ -160,12 +393,19 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 capture.validate(command, allowed) { session.checkCurrent(admitted) }
             }
             body = when (operation) {
-                "tap" -> {
+                "tap", "longPress", "doubleTap" -> {
                     val point = NativePreflight.stage(NativePreflight.Code.TARGET_POINT) { capture.point(params, command) }
+                    val hold = if (operation == "longPress") params.getLong("durationMs") else 0L
                     val execute: (InputSequence) -> Boolean = { sequence ->
-                        val down = SystemClock.uptimeMillis()
-                        sequence.send(NativeEvent("touch", "down", x = point.first, y = point.second, down = down)) &&
-                        sequence.send(NativeEvent("touch", "up", x = point.first, y = point.second, down = down))
+                        pointerPress(sequence, point.first, point.second, operation == "doubleTap", hold,
+                            SystemClock::uptimeMillis) { duration ->
+                            val start = SystemClock.uptimeMillis()
+                            while (SystemClock.uptimeMillis() - start < duration) {
+                                session.checkCurrent(admitted)
+                                SystemClock.sleep(minOf(10, duration - (SystemClock.uptimeMillis() - start)).coerceAtLeast(1))
+                            }
+                            session.checkCurrent(admitted)
+                        }
                     }
                     execute
                 }

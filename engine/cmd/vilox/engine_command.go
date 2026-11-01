@@ -12,73 +12,21 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/payload"
 	"dev.vilox/engine/internal/runtimecontrol"
 )
 
-func connectEngine(root, socket string, start bool) (*client.Client, error) {
+func connectEngineContext(ctx context.Context, root, socket string, start bool) (*client.Client, error) {
 	launch, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := runtimecontrol.StartupContext(context.Background())
+	startup, cancel := runtimecontrol.StartupContext(ctx)
 	defer cancel()
-	return connectEngineLaunch(ctx, launch, start)
-}
-
-func connectEngineLaunch(ctx context.Context, launch runtimecontrol.Launch, start bool) (*client.Client, error) {
-	var status runtimecontrol.Status
-	var err error
-	if start {
-		status, err = launch.EnsureStarted(ctx)
-	} else {
-		status, err = launch.ReadStatus(ctx)
+	c, err := runtimecontrol.Connect(startup, launch, start)
+	if err != nil && ctx.Err() != nil {
+		return nil, errors.Join(err, ctx.Err())
 	}
-	if err != nil {
-		// Connecting does not reopen admission. A verified live instance still
-		// owns its resources while closing; the server decides which RPCs enter.
-		if !start || err.Error() != "ENGINE_CLOSING" || status.Phase != "closing" && status.Phase != "needs_attention" {
-			return nil, err
-		}
-		// EnsureStarted returns before checking the active payload in this phase.
-		manifestPath := launch.Payload
-		if manifestPath == "" && launch.Binary == "" {
-			var installed runtimecontrol.Installed
-			if err = launch.Paths.Read("active", &installed); err == nil {
-				manifestPath = installed.Manifest
-			} else if !os.IsNotExist(err) {
-				return nil, err
-			}
-		}
-		if manifestPath != "" {
-			manifest, err := payload.Load(manifestPath)
-			if err != nil {
-				return nil, err
-			}
-			if manifest.InstallationID == "" || manifest.InstallationID != status.PayloadID {
-				return nil, errors.New("RUNTIME_PAYLOAD_CONFLICT")
-			}
-		}
-	}
-	if status.Phase == "stopped" {
-		return nil, errors.New("ENGINE_STOPPED")
-	}
-	if status.Phase != "ready" && status.Phase != "closing" && status.Phase != "needs_attention" {
-		return nil, errors.New("ENGINE_CLOSING")
-	}
-	var record runtimecontrol.Instance
-	if err := launch.Paths.Read("instance", &record); err != nil {
-		return nil, err
-	}
-	if record.RuntimeID != status.RuntimeID || record.StoreID != status.StoreID || record.StateRoot != status.StateRoot || record.Socket != status.Socket || record.OperatorSocket != status.OperatorSocket || record.PID != status.PID || record.PayloadID != status.PayloadID || record.ProtocolVersion != status.ProtocolVersion || record.SchemaHash != status.SchemaHash {
-		return nil, errors.New("RUNTIME_IDENTITY_MISMATCH")
-	}
-	if launch.Socket != "" && launch.Socket != status.Socket {
-		return nil, errors.New("RUNTIME_SOCKET_CONFLICT")
-	}
-	c := client.New(status.OperatorSocket, "")
-	c.RestrictedSocket = status.Socket
-	return c, nil
+	return c, err
 }
 
 func engineCommand(root, socket string, args []string) int {
@@ -86,12 +34,12 @@ func engineCommand(root, socket string, args []string) int {
 		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] | recover --runtime-id ID [--runtime DIR] | status | stop [--drain] [--wait]")
 		return 64
 	}
-	paths, err := runtimecontrol.DefaultPaths()
+	l, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
-		return 69
+		return cliErrorExit(err)
 	}
-	l := runtimecontrol.Launch{Paths: paths, State: root, Socket: socket}
+	paths := l.Paths
 	operation, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := runtimecontrol.StartupContext(operation)
@@ -152,7 +100,12 @@ func engineCommand(root, socket string, args []string) int {
 			result = status
 			break
 		}
-		result, err = client.New(status.OperatorSocket, "").Call(ctx, "engine.stop", "", map[string]any{"expectedRuntimeId": status.RuntimeID, "drain": *drain})
+		var c *client.Client
+		c, err = runtimecontrol.Connect(ctx, l, false)
+		if err != nil {
+			break
+		}
+		result, err = c.Call(ctx, "engine.stop", "", map[string]any{"expectedRuntimeId": status.RuntimeID, "drain": *drain})
 		if err != nil || !*wait {
 			break
 		}
@@ -189,7 +142,7 @@ func engineCommand(root, socket string, args []string) int {
 	}
 	if err != nil {
 		writeCLIError(os.Stderr, err)
-		return 69
+		return cliErrorExit(err)
 	}
 	if raw, ok := result.(json.RawMessage); ok {
 		fmt.Println(string(raw))

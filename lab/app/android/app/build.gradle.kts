@@ -3,7 +3,7 @@ android {
     namespace = "dev.vilox.lab"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { applicationId = "dev.vilox.lab"; minSdk = 24; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
+    defaultConfig { applicationId = "dev.vilox.lab"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.1.1" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
@@ -19,3 +19,9 @@ dependencies {
     // H2 prior knowledge (gRPC, HTTP/2 screens), WebSocket and streaming SSE.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
+
+// Fail a build whose Lab metadata drifted from the single product release source.
+val verifyLabRelease by tasks.registering(Exec::class) {
+    commandLine("python3", rootProject.file("../../../scripts/sync-lab.py"), "--check")
+}
+tasks.named("preBuild").configure { dependsOn(verifyLabRelease) }

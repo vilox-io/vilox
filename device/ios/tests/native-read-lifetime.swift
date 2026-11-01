@@ -85,7 +85,10 @@ private enum Harness {
 final class NativeExecutor {
     private let session: ExecutionSession
     init(session: ExecutionSession, config: [String: Any]) throws { self.session = session }
-    func capabilities() -> [String: Any] { [:] }
+    func capabilities() -> [String: Any] {
+        dispatchPrecondition(condition: .onQueue(.main))
+        return [:]
+    }
     func observe(projection: String) throws -> [String: Any] {
         Harness.read("observe")
         return ["tree": [], "captureSeq": "1", "sessionId": session.id]
@@ -103,6 +106,27 @@ final class NativeExecutor {
     func close() {
         precondition(session.status().state == "stopped")
         Harness.lock.lock(); Harness.closed += 1; Harness.lock.unlock()
+    }
+    func act(_ request: NativeActRequest, task: ExecutionSession.Task, started: UInt64) {
+        Harness.lock.lock()
+        Harness.inputs += 1
+        let gate = Harness.inputGate
+        let uncertain = Harness.uncertainNextInput
+        Harness.uncertainNextInput = false
+        Harness.lock.unlock()
+        Harness.emit("input-start", ["requestId": request.actionId])
+        DispatchQueue.global().async {
+            gate?.wait()
+            DispatchQueue.main.async {
+                var result = NativeActResult(actionId: request.actionId, sessionId: request.sessionId,
+                    effect: uncertain ? "unknown" : "applied", timing: NativeActTiming(resolve: 0, wait: 0, act: 0, verify: 0))
+                if uncertain { result.failure = "INJECTION_UNCONFIRMED" }
+                else if self.session.status().state == "stopping" { result.failure = "CANCELLED" }
+                else if (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000 >= UInt64(clamping: request.timeoutMs) { result.failure = "TIMEOUT" }
+                self.session.finishAct(task, result: result)
+                Harness.emit("input-settled", ["requestId": request.actionId])
+            }
+        }
     }
     func execute(_ command: [String: Any], task: ExecutionSession.Task,
                  completion: @escaping (NativeExecutionReply) -> Void) {
@@ -133,6 +157,29 @@ final class NativeExecutor {
 @main
 struct NativeReadLifetimeChecks {
     static func main() throws {
+        if CommandLine.arguments[1] == "lifecycle" {
+            Task { @MainActor in
+                do {
+                    let config: [String: Any] = ["deviceId": "device", "preparationId": "lifecycle-fixture",
+                        "allowedApps": ["dev.vilox.demo"], "listenHost": "127.0.0.1", "port": 0]
+                    let schema = URL(fileURLWithPath: CommandLine.arguments[2])
+                    let alreadyStopped = try NativeServer(config: config, schema: schema)
+                    alreadyStopped.stop()
+                    await alreadyStopped.waitUntilStopped()
+                    let cancelled = try NativeServer(config: config, schema: schema)
+                    let waiter = Task { await cancelled.waitUntilStopped() }
+                    waiter.cancel()
+                    await waiter.value
+                    cancelled.stop()
+                    Harness.emit("lifecycle-passed")
+                    exit(0)
+                } catch {
+                    Harness.emit("lifecycle-failed")
+                    exit(1)
+                }
+            }
+            dispatchMain()
+        }
         let port = Int(CommandLine.arguments[1])!
         let server = try NativeServer(config: ["deviceId": "device", "preparationId": "test-preparation",
             "allowedApps": ["dev.vilox.demo"], "listenHost": "127.0.0.1", "port": port],

@@ -84,12 +84,13 @@ class ViloxInstrumentation : Instrumentation() {
                 val frame = NativeHttp.read(input) ?: return@use
                 val payload = JSONObject(frame.body.toString(Charsets.UTF_8))
                 val read = frame.path in setOf("/v2/observe", "/v2/candidate", "/v2/app-context")
-                val close = frame.close || read
+                val ownedConnection = read || frame.path == "/v2/act"
+                val close = frame.close || ownedConnection
                 connection.soTimeout = 0
                 // A read has one response per socket. Detect peer EOF while the
                 // UI read runs; abandonment cannot free its UI slot early.
                 val abandoned = AtomicBoolean()
-                val watcher = if (read) Thread({
+                val watcher = if (ownedConnection) Thread({
                     try {
                         val extra = input.read()
                         // FIN is a legal HTTP half-close unless this caller
@@ -108,6 +109,9 @@ class ViloxInstrumentation : Instrumentation() {
                         else -> 500
                     }
                     respond(connection, JSONObject().put("code", error.code).put("method", frame.path.substringAfterLast('/')), status, true)
+                    return@use
+                } catch (_: NativeActionRunning) {
+                    respond(connection, JSONObject().put("code", "NATIVE_ACTION_RUNNING").put("method", "act"), 409, true)
                     return@use
                 } catch (_: Exception) {
                     respond(connection, JSONObject().put("code", "NATIVE_REQUEST_INVALID").put("method", frame.path.substringAfterLast('/')), 400, true)

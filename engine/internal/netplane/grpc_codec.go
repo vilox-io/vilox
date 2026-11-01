@@ -1,0 +1,187 @@
+package netplane
+
+import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+)
+
+// GRPCMessage is one decoded length-prefixed message. Compressed preserves the
+// frame's own flag; a stream may mix compressed and uncompressed messages.
+type GRPCMessage struct {
+	Compressed bool
+	Body       []byte
+}
+
+var errGRPCSize = errors.New("GRPC_BODY_BUDGET_EXCEEDED")
+
+// ErrGRPCCompression lets protocol adapters report their own public error code
+// without parsing the unsupported encoding's diagnostic text.
+var ErrGRPCCompression = errors.New("GRPC_COMPRESSION_UNSUPPORTED")
+
+func splitGRPCFrame(raw []byte) (payload, remaining []byte, compressed bool, err error) {
+	if len(raw) < 5 {
+		return nil, nil, false, errors.New("truncated gRPC frame")
+	}
+	if raw[0] > 1 {
+		return nil, nil, false, errors.New("invalid gRPC compression flag")
+	}
+	length := uint64(binary.BigEndian.Uint32(raw[1:5]))
+	if length > uint64(len(raw)-5) {
+		return nil, nil, false, errors.New("truncated gRPC frame payload")
+	}
+	end := 5 + int(length)
+	return raw[5:end], raw[end:], raw[0] == 1, nil
+}
+
+type grpcDecompressor struct {
+	io.ReadCloser
+	source *bytes.Reader
+}
+
+func (r *grpcDecompressor) Read(body []byte) (int, error) {
+	n, err := r.ReadCloser.Read(body)
+	if err == io.EOF && r.source.Len() != 0 {
+		return n, errors.New("trailing gRPC compressed payload")
+	}
+	return n, err
+}
+
+func grpcCompressionReader(raw []byte, encoding string) (io.ReadCloser, error) {
+	source := bytes.NewReader(raw)
+	var reader io.ReadCloser
+	var err error
+	switch encoding {
+	case "gzip":
+		reader, err = gzip.NewReader(source)
+	case "deflate":
+		reader, err = zlib.NewReader(source)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrGRPCCompression, encoding)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &grpcDecompressor{ReadCloser: reader, source: source}, nil
+}
+
+func grpcCompressionWriter(out io.Writer, encoding string) (io.WriteCloser, error) {
+	switch encoding {
+	case "gzip":
+		return gzip.NewWriter(out), nil
+	case "deflate":
+		return zlib.NewWriter(out), nil
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrGRPCCompression, encoding)
+	}
+}
+
+func decodeGRPCMessage(payload []byte, compressed bool, encoding string, limit int) ([]byte, error) {
+	if !compressed {
+		if len(payload) > limit {
+			return nil, errGRPCSize
+		}
+		return payload, nil
+	}
+	reader, err := grpcCompressionReader(payload, encoding)
+	if err != nil {
+		return nil, err
+	}
+	body, readErr := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	closeErr := reader.Close()
+	if len(body) > limit {
+		return nil, errGRPCSize
+	}
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// DecodeGRPC accepts only explicitly framed gRPC bytes, including a zero-frame
+// body. Wire and aggregate decoded bodies share the capture body's 32 MiB limit.
+// Uncompressed bodies alias raw; compressed bodies are newly allocated.
+func DecodeGRPC(raw []byte, encoding string) ([]GRPCMessage, error) {
+	if len(raw) > maxCapturedBody {
+		return nil, errGRPCSize
+	}
+	messages := []GRPCMessage{}
+	decoded := 0
+	for len(raw) > 0 {
+		payload, remaining, compressed, err := splitGRPCFrame(raw)
+		if err != nil {
+			return nil, err
+		}
+		body, err := decodeGRPCMessage(payload, compressed, encoding, maxCapturedBody-decoded)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, GRPCMessage{Compressed: compressed, Body: body})
+		decoded += len(body)
+		raw = remaining
+	}
+	return messages, nil
+}
+
+type grpcWireBuffer struct{ bytes.Buffer }
+
+func (buffer *grpcWireBuffer) Write(body []byte) (int, error) {
+	if len(body) > maxCapturedBody-buffer.Len() {
+		return 0, errGRPCSize
+	}
+	return buffer.Buffer.Write(body)
+}
+
+// EncodeGRPC preserves every message's explicit compression flag. Compression
+// requires gzip or zlib-wrapped deflate; no encoding or framing is inferred.
+func EncodeGRPC(messages []GRPCMessage, encoding string) ([]byte, error) {
+	var out grpcWireBuffer
+	decoded := 0
+	for _, message := range messages {
+		if len(message.Body) > maxCapturedBody-decoded {
+			return nil, errGRPCSize
+		}
+		decoded += len(message.Body)
+		start := out.Len()
+		if _, err := out.Write([]byte{0, 0, 0, 0, 0}); err != nil {
+			return nil, err
+		}
+		if message.Compressed {
+			writer, err := grpcCompressionWriter(&out, encoding)
+			if err != nil {
+				return nil, err
+			}
+			_, writeErr := writer.Write(message.Body)
+			if err := errors.Join(writeErr, writer.Close()); err != nil {
+				return nil, err
+			}
+			out.Bytes()[start] = 1
+		} else if _, err := out.Write(message.Body); err != nil {
+			return nil, err
+		}
+		binary.BigEndian.PutUint32(out.Bytes()[start+1:start+5], uint32(out.Len()-start-5))
+	}
+	return out.Bytes(), nil
+}
+
+func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
+	if len(raw) > maxCapturedBody {
+		return nil, errGRPCSize
+	}
+	payload, remaining, compressed, err := splitGRPCFrame(raw)
+	if err != nil {
+		return nil, err
+	}
+	if len(remaining) != 0 {
+		return nil, errors.New("streaming/multiple gRPC frames cannot be rewritten as unary")
+	}
+	return decodeGRPCMessage(payload, compressed, encoding, maxCapturedBody)
+}
+
+func EncodeUnary(body []byte, encoding string) ([]byte, error) {
+	return EncodeGRPC([]GRPCMessage{{Compressed: encoding != "" && encoding != "identity", Body: body}}, encoding)
+}

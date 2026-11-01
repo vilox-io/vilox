@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, requestReference, StudioError, type StudioRequestReference } from "../bridge";
 import { DeviceChoices, names } from "../components/ui";
-import type { APIResponse, CaseDraftBase, Device, Run } from "../generated/protocol";
+import type { CaseDraftBase, Device, Run, MethodParams } from "../generated/protocol";
 import type { Draft, Perform } from "../types";
 import { appendPickedPaths, PathPicker } from "../native-picker";
 import { CaseIterationDiff } from "./CaseIterationDiff";
@@ -27,7 +27,7 @@ export type VerificationView = {
   error: string;
 };
 type Context = { workspace: string; online: boolean };
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>, requestId?: string) => Promise<T>;
+type Invoke = typeof call;
 const verificationID = (value: unknown): value is string => typeof value === "string" && /^verification_[a-f0-9]{32}$/.test(value);
 
 export function verificationLocator(value: unknown, workspace: string): VerificationLocator | undefined {
@@ -44,7 +44,7 @@ function objectJSON(source: string, label: string): Record<string, unknown> | un
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} 必须是 JSON 对象。`);
   return value as Record<string, unknown>;
 }
-export function verificationParams(form: FormData, baseCase?: CaseDraftBase): Record<string, unknown> {
+export function verificationParams(form: FormData, baseCase?: CaseDraftBase): MethodParams<"verification.submit"> {
   const goal = String(form.get("goal") ?? "").trim();
   const deviceIds = form.getAll("devices").map(String);
   const execute = form.get("execute") !== "draft";
@@ -59,9 +59,10 @@ export function verificationParams(form: FormData, baseCase?: CaseDraftBase): Re
   const lines = (key: string) => [...new Set(String(form.get(key) ?? "").split("\n").map((s) => s.trim()).filter(Boolean))];
   const documentRefs = lines("documentRefs");
   if (baseCase && (!baseCase.caseId || !Number.isSafeInteger(baseCase.revision) || baseCase.revision < 1)) throw new Error("续写需要当前用例的精确草稿版本。");
-  return { goal, deviceIds, execute, ...(baseCase ? { baseCase: { caseId: baseCase.caseId, revision: baseCase.revision } } : {}),
+  const params = { goal, deviceIds, execute,
     ...(expected ? { expected } : {}), ...(mock ? { mock } : {}), ...(userPath ? { userPath } : {}),
     ...(documentRefs.length || baseCase && form.get("clearDocumentRefs") === "on" ? { documentRefs } : {}) };
+  return baseCase ? { ...params, baseCase: { caseId: baseCase.caseId, revision: baseCase.revision } } : params;
 }
 
 // Engine owns task facts. This controller stores only their scoped locator and
@@ -98,7 +99,7 @@ export function createVerification(
     try {
       if ("request" in view.locator!) {
         const reference = view.locator!.request;
-        const record = await invoke<{ status: string; result?: APIResponse }>("request.status", owner.workspace, {
+        const record = await invoke("request.status", owner.workspace, {
           method: reference.method, requestId: reference.requestId,
         });
         if (!current()) return;
@@ -124,14 +125,14 @@ export function createVerification(
       }
       if (!("verificationId" in view.locator!)) return;
       const id = view.locator!.verificationId;
-      const status = await invoke<VerificationStatus>("verification.status", owner.workspace, { verificationId: id });
+      const status = await invoke("verification.status", owner.workspace, { verificationId: id });
       if (!current()) return;
       if (status.verificationId !== id || status.workspaceId !== owner.workspace || typeof status.state !== "string" ||
           (status.run && (status.run.workspaceId !== owner.workspace || typeof status.run.runId !== "string" || !status.run.runId)))
         throw new Error("验证状态与当前任务或工作区不匹配。");
       update({ status, report: undefined, error: submissionError });
       if (status.run?.sealedAt) {
-        const report = await invoke<VerificationReport>("verification.report", owner.workspace, { verificationId: id });
+        const report = await invoke("verification.report", owner.workspace, { verificationId: id });
         if (!current()) return;
         if (report.verificationId !== id || typeof report.reportAvailable !== "boolean" || (report.reportAvailable &&
             (report.report?.run.runId !== status.run.runId || report.report.run.workspaceId !== owner.workspace || !report.report.run.sealedAt)))
@@ -147,7 +148,7 @@ export function createVerification(
       }
     }
   }
-  async function submit(params: Record<string, unknown>): Promise<Draft | undefined> {
+  async function submit(params: MethodParams<"verification.submit">): Promise<Draft | undefined> {
     if (!context().online || view.busy || (view.locator && "request" in view.locator && view.requestState !== "complete")) return;
     const owner = { ...context() }, scope = selected(), request = ++revision;
     const current = () => request === revision && scope === selected() && context().online;
@@ -160,7 +161,7 @@ export function createVerification(
     update({ locator, busy: true, status: undefined, report: undefined, requestState: undefined, error: "" });
     let draft: Draft | undefined;
     try {
-      const result = await invoke<VerificationStatus>("verification.submit", owner.workspace, params, reference.requestId);
+      const result = await invoke("verification.submit", owner.workspace, params, reference.requestId);
       if (!current()) return;
       draft = adopt(result);
     } catch (error) {

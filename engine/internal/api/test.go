@@ -53,10 +53,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		versions, e := s.Store.List(ctx, "case_version", ws)
 		return map[string]any{"drafts": drafts, "versions": versions}, e
 	case "case.save":
-		inputs, e := decodeParams[map[string]string](x["inputs"])
-		if e != nil {
-			return nil, e
-		}
+		var e error
 		var expected *int64
 		if value, exists := x["expectedRevision"]; exists {
 			var revision int64
@@ -65,9 +62,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			expected = &revision
 		}
-		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), inputs, object(x, "mockScopes"), expected)
+		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), object(x, "mockScopes"), expected)
 	case "case.collect":
-		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"), "", nil)
+		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"))
 	case "case.freeze":
 		var expected *int64
 		if value, exists := x["expectedRevision"]; exists {

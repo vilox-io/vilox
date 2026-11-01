@@ -156,9 +156,18 @@ func (h *blackBoxHost) workspace(t *testing.T, name string) string {
 }
 func (h *blackBoxHost) definition(t *testing.T, workspace string) string {
 	t.Helper()
-	draft := rpcValue[map[string]any](t, h.desktop, "case.save", workspace, map[string]any{"title": "visible greeting", "sourceKind": "flow", "source": "case: visible greeting\nrequires: {greeting: ui}\nsteps:\n  - launch\n  - check: {id: greeting, ui: {id: greeting, text: {equals: \"你好，林同学\"}}}\n"})
-	frozen := rpcValue[contracts.CaseVersion](t, h.desktop, "case.freeze", workspace, map[string]any{"caseId": draft["caseId"], "expectedRevision": draft["revision"]})
-	recollected := rpcValue[contracts.CaseVersion](t, h.desktop, "case.freeze", workspace, map[string]any{"caseId": draft["caseId"], "expectedRevision": draft["revision"]})
+	source := `import {test,expect} from '@vilox/test';
+ test('visible greeting',{requires:{greeting:'ui'}},async context=>{
+  await context.app.launch();
+  await expect(context.ui.getByTestId('greeting'),'greeting').toHaveText('你好，林同学');
+ });`
+	if err := os.WriteFile(filepath.Join(h.root, "visible-greeting.vilox.ts"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	definition := rpcValue[map[string]any](t, h.desktop, "case.collect", workspace, map[string]any{"entryPoints": []string{"visible-greeting.vilox.ts"}})
+	frozen := rpcValue[contracts.CaseVersion](t, h.desktop, "case.freeze", workspace, map[string]any{"collectionId": definition["definitionHash"]})
+	recollected := rpcValue[contracts.CaseVersion](t, h.desktop, "case.freeze", workspace, map[string]any{"collectionId": definition["definitionHash"]})
+
 	if frozen.DefinitionHash != recollected.DefinitionHash {
 		t.Fatal("identical collection changed definition identity")
 	}
@@ -233,8 +242,8 @@ func TestBlackBoxEngineWorkerAndFencing(t *testing.T) {
 	if !strings.Contains(brief.Path, ".vilox/briefs/") {
 		t.Fatal("brief escaped its project directory")
 	}
-	checks, _, _ := mcpReplies(t, mcpMessage(1, "initialize", nil)+mcpMessage(2, "tools/list", nil)+mcpTool(3, "vilox_run_list", map[string]any{"params": map[string]any{}})+mcpMessage(4, "tools/list", nil), w, func() (*client.Client, error) { return h.mcp, nil })
-	if !toolNames(t, checks[4])["vilox_report_brief"] || toolNames(t, checks[4])["vilox_policy_update"] || hasText(checks[3], "isError\":true") {
+	checks, _, _ := mcpReplies(t, mcpMessage(1, "initialize", nil)+mcpMessage(2, "tools/list", nil)+mcpTool(3, "run.list", map[string]any{"params": map[string]any{}})+mcpMessage(4, "tools/list", nil), w, func() (*client.Client, error) { return h.mcp, nil })
+	if !toolNames(t, checks[4])["report.brief"] || toolNames(t, checks[4])["vilox_policy_update"] || hasText(checks[3], "isError\":true") {
 		t.Fatal("MCP scope contract failed")
 	}
 	manual := rpcValue[contracts.Hold](t, h.desktop, "manual.open", w, map[string]any{"deviceId": ids[0]})
@@ -410,7 +419,7 @@ func TestProgramExecUsesScopedRevocableCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := runProgramCommand(h.cli, w, program); code != 0 {
+	if code := runProgramCommand(context.Background(), h.cli, w, program); code != 0 {
 		t.Fatal("Program command failed", code)
 	}
 	raw, err := os.ReadFile(proof)

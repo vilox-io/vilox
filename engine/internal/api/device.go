@@ -13,12 +13,18 @@ import (
 )
 
 func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	if strings.HasPrefix(r.Method, "device.route.") {
+		return s.deviceRouteOperation(ctx, r)
+	}
 	if strings.HasPrefix(r.Method, "device.app.") {
 		return s.appOperation(ctx, p, r)
 	}
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "input.reconcile":
+		waitMs, _ := contracts.JSONInteger(x["waitMs"])
+		return s.Authority.ReconcileInput(ctx, ws, p.ID, str(x, "inputId"), waitMs)
 	case "device.candidates":
 		return s.Store.List(ctx, "discovery_candidate", "")
 	case "media.open":
@@ -111,7 +117,7 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 				}
 				outcome, err = s.Authority.CollectNative(ctx, ws, hold, "", request)
 			}
-			if outcome.Status == "interrupted" {
+			if outcome.Status == "interrupted" && outcome.Act == nil {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = s.Authority.StopManual(stopCtx, ws, h.DeviceID, h.HoldID, p.ID)
 				cancel()
@@ -162,12 +168,14 @@ func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, 
 	if target == "" {
 		return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 	}
-	params["app"] = target
 	op := str(x, "operation")
+	if op != "act" {
+		params["app"] = target
+	}
 	obsID := str(x, "observationId")
 
 	result, e := s.Authority.Input(ctx, ws, h.HoldID, "", str(x, "operationId"), op, params, obsID)
-	if e != nil {
+	if e != nil && op != "act" {
 		var unknown *authority.Error
 		if errors.As(e, &unknown) && unknown.Code == "NATIVE_EXECUTION_INTERRUPTED" {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)

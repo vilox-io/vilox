@@ -15,7 +15,13 @@ type WorkspaceSnapshot struct {
 	BackendOrigins []string            `json:"backendOrigins"`
 }
 
-func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any, flow string, inputs map[string]string) (workersup.Definition, error) {
+func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any) (workersup.Definition, error) {
+	return o.collectTypeScript(ctx, workspace, entries, nil, config)
+}
+func (o *Orchestrator) CollectSource(ctx context.Context, workspace, source string, config map[string]any) (workersup.Definition, error) {
+	return o.collectTypeScript(ctx, workspace, nil, &source, config)
+}
+func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, entries []string, source *string, config map[string]any) (workersup.Definition, error) {
 	w, e := o.Workspace(ctx, workspace)
 	if e != nil {
 		return workersup.Definition{}, e
@@ -32,14 +38,7 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 	}
 	snapshot := WorkspaceSnapshot{Apps: w.Apps, AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins}
 	copyConfig["workspaceSnapshot"] = snapshot
-	authoringKind := "typescript"
-	if flow != "" {
-		authoringKind = "flow"
-		if len(entries) > 0 {
-			authoringKind = "mixed"
-		}
-	}
-	copyConfig["authoring"] = map[string]any{"kind": authoringKind, "flowSource": flow, "entryPoints": append([]string{}, entries...)}
+	copyConfig["authoring"] = map[string]any{"kind": "typescript", "entryPoints": append([]string{}, entries...)}
 	baselines, e := o.Store.List(ctx, "baseline", workspace)
 	if e != nil {
 		return workersup.Definition{}, e
@@ -54,7 +53,13 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 		frozenBaselines[name] = baseline
 	}
 	copyConfig["frozenBaselines"] = frozenBaselines
-	d, e := o.Workers.Collect(ctx, workspace, w.Root, entries, copyConfig, flow, inputs)
+	var d workersup.Definition
+	if source == nil {
+		d, e = o.Workers.Collect(ctx, workspace, w.Root, entries, copyConfig)
+	} else {
+		copyConfig["authoring"] = map[string]any{"kind": "typescript", "sourceHash": workersup.Hash([]byte(*source))}
+		d, e = o.Workers.CollectSource(ctx, workspace, w.Root, *source, copyConfig)
+	}
 	if e != nil {
 		return d, e
 	}

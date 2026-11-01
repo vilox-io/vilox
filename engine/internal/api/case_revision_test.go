@@ -23,7 +23,7 @@ func revisionRequest(t *testing.T, s *Server, token, method string, params map[s
 }
 func TestCaseRevisionAPIRejectsMissingAndStaleRevisionAndListsCurrent(t *testing.T) {
 	s, token := mockDraftAPI(t)
-	create := map[string]any{"title": "Original", "source": "case: Original\nrequires: {}\nsteps: [launch]\n", "sourceKind": "flow"}
+	create := map[string]any{"title": "Original", "source": "import {test} from '@vilox/test';test(\"Original\",{requires:{}},async context=>{await context.app.launch()});", "sourceKind": "typescript"}
 	_, saved := revisionRequest(t, s, token, "case.save", create)
 	if saved.Error.Code != "" {
 		t.Fatal(saved.Error)
@@ -33,7 +33,7 @@ func TestCaseRevisionAPIRejectsMissingAndStaleRevisionAndListsCurrent(t *testing
 	if err := contracts.Validate("CaseDraft", draft); err != nil {
 		t.Fatal(err)
 	}
-	edits := map[string]any{"caseId": caseID, "title": "Edit", "source": "case: Edit\nrequires: {}\nsteps: [launch]\n", "sourceKind": "flow"}
+	edits := map[string]any{"caseId": caseID, "title": "Edit", "source": "import {test} from '@vilox/test';test(\"Edit\",{requires:{}},async context=>{await context.app.launch()});", "sourceKind": "typescript"}
 	_, rejected := revisionRequest(t, s, token, "case.save", edits)
 	if rejected.Error.Code != "INVALID_METHOD_PARAMETERS" {
 		t.Fatal("missing revision accepted", rejected)
@@ -99,7 +99,9 @@ func TestVerificationContinuationAPIPreservesOmittedContextAndClearsExplicitArra
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		prompts = append(prompts, string(raw))
-		content, _ := json.Marshal(map[string]any{"title": "UI requirement", "source": "case: UI requirement\nrequires: {screen: ui}\nsteps:\n - launch\n - check: {id: screen, ui: {id: title, text: {equals: Search}}}\n", "publicExplanation": "Reviewable proposal; no device validation."})
+		content, _ := json.Marshal(map[string]any{"title": "UI requirement", "plan": map[string]any{"options": map[string]any{"requires": map[string]any{"screen": "ui"}}, "setup": []any{}, "cleanup": []any{}, "steps": []any{
+			map[string]any{"operation": "launch", "params": map[string]any{}}, map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "screen", "selector": map[string]any{"id": "title"}, "matcher": "text", "expected": "Search"}},
+		}}, "publicExplanation": "Reviewable proposal; no device validation."})
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 	}))
 	defer server.Close()

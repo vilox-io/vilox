@@ -101,8 +101,9 @@ func (n *Netplane) Review(ctx context.Context, workspace, principal string, rule
 			return contracts.NetworkReview{}, errors.New("NETWORK_REVIEW_EXCHANGE_INVALID")
 		}
 		request.Header = http.Header(exchange.Request.Headers)
-		chosen := selectRule(rules, request)
-		if plan.needsRequestBody(request) {
+		match := &requestMatch{request: request, patterns: plan.patterns}
+		chosen := selectRule(rules, match)
+		if plan.needsRequestBody(match) {
 			if flow.RequestBodyRef == "" {
 				loss("REQUEST_BODY_UNAVAILABLE", "", id)
 				review.Samples = append(review.Samples, sample)
@@ -113,7 +114,7 @@ func (n *Netplane) Review(ctx context.Context, workspace, principal string, rule
 				return contracts.NetworkReview{}, err
 			}
 			scope := &rewriteScope{pool: n.captureMemory, workspace: workspace}
-			chosen, err = plan.selectBody(ctx, request, scope, raw)
+			chosen, err = plan.selectBody(ctx, match, scope, raw)
 			scope.close()
 			release()
 			if err != nil {

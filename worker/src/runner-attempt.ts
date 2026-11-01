@@ -1,0 +1,62 @@
+import {AuthorRuntimeError,DefinitionMismatchError} from "./author-error.js";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+import { finalizeRegistrations, installRuntime, hash, executeRegistration, type Runtime } from "./index.js";
+import { PROTOCOL_VERSION } from "./generated/protocol.js";
+import { snapshotHash } from "./snapshot.js";
+import { parseJSON } from "./json.js";
+import type { Snapshot } from "./runner-types.js";
+import "./author-loader.js";
+async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
+export async function attempt(snapshotPath: string, testId: string, signal: AbortSignal) {
+  const deviceId = process.env.VILOX_DEVICE_ID;
+  if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
+  const s = (await readJSON(snapshotPath)) as Snapshot;
+  const { hash: claimed, ...rest } = s;
+  if (
+    snapshotHash(rest) !== claimed ||
+    hash(Buffer.from(s.bundle, "base64")) !== s.bundleHash ||
+    s.protocolVersion !== PROTOCOL_VERSION
+  )
+    throw new DefinitionMismatchError();
+  const r: Runtime = {
+    mode: "attempt",
+    root: dirname(snapshotPath),
+    tests: [],
+    assets: s.assets,
+    currentFile: "",
+    token: process.env.VILOX_ATTEMPT_TOKEN,
+    socket: process.env.VILOX_SOCKET,
+    workspaceId: process.env.VILOX_WORKSPACE,
+    attemptId: process.env.VILOX_ATTEMPT_ID,
+    deviceId,
+    signal,
+    fenced: false,
+    frozen: true,
+  };
+  installRuntime(r);
+  const bundlePath = snapshotPath + ".attempt.mjs";
+  await writeFile(bundlePath, Buffer.from(s.bundle, "base64"), { mode: 0o600 });
+  try {
+    await import(pathToFileURL(bundlePath).href);
+    finalizeRegistrations(s.config);
+  } catch (error) {
+    if (error instanceof DefinitionMismatchError) throw error;
+    throw new AuthorRuntimeError("registration", "AUTHOR_REGISTRATION_ERROR", error);
+  }
+  const reg = r.tests.find((t) => t.id === testId);
+  const expected = s.manifest.find((t) => t.testId === testId);
+  if (!reg || !expected || reg.hash !== expected.hash)
+    throw new DefinitionMismatchError();
+  const failures = await executeRegistration(reg);
+  const error = failures[0]?.code ?? "";
+  return {
+      testId,
+      hash: reg.hash,
+      status: error ? "error" : "completed",
+      error: error.slice(0, 200),
+      fenced: r.fenced,
+      failures,
+  };
+}

@@ -24,16 +24,19 @@ func parameterFlag(key string, schema map[string]any) string {
 }
 
 func catalogMethod(args []string) (string, int) {
+	best, count := "", 0
 	for method, info := range contracts.Methods {
 		if info.CLI == "" {
 			continue
 		}
 		parts := strings.Fields(info.CLI)
 		if len(args) >= len(parts) && strings.Join(args[:len(parts)], " ") == info.CLI {
-			return method, len(parts)
+			if len(parts) > count {
+				best, count = method, len(parts)
+			}
 		}
 	}
-	return "", 0
+	return best, count
 }
 
 func catalogInvocation(args []string) (string, map[string]any, error) {
@@ -102,6 +105,21 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 // by the Engine/MCP. It never connects to the Engine or reads device state.
 func catalogHelp(output io.Writer, args []string) int {
 	query := strings.Join(args, " ")
+	if query == "" || query == "trace" || query == "trace open" {
+		fmt.Fprintln(output, "vilox trace open RUN --workspace ID\n  Export and open the actual offline report with its captured evidence.")
+	}
+	if query == "trace open" {
+		return 0
+	}
+	if query == "" || query == "test" {
+		fmt.Fprintln(output, "vilox test [files] --device ID | --project NAME [--shard i/n] [--timeout duration]\n  Collect, freeze and run tests; project selects a configured workspace.devices binding. Waits for the verdict; interruption retains the run ID.")
+	}
+	if query == "" || query == "doctor" {
+		fmt.Fprintln(output, "vilox doctor\n  Inspect Engine status, refresh device discovery and read agent preparation facts.")
+	}
+	if query == "doctor" {
+		return 0
+	}
 	names := []string{}
 	for method, info := range contracts.Methods {
 		if info.CLI != "" && (info.CLI == query || query == "" || strings.HasPrefix(info.CLI, query+" ")) {
@@ -115,7 +133,7 @@ func catalogHelp(output io.Writer, args []string) int {
 	sort.Slice(names, func(i, j int) bool { return contracts.Methods[names[i]].CLI < contracts.Methods[names[j]].CLI })
 	for _, method := range names {
 		info := contracts.Methods[method]
-		fmt.Fprintf(output, "vilox %s\n  %s\n  Engine: %s; MCP: %s; scope: %s; workspace: %s\n", info.CLI, info.Description, method, info.MCP, info.Scope, info.Workspace)
+		fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, info.Description)
 		if info.CLI != query {
 			continue
 		}

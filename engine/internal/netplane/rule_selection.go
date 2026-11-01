@@ -34,7 +34,7 @@ func rulePredicateKey(rule Rule) (string, error) {
 		headers[http.CanonicalHeaderKey(name)] = value
 	}
 	predicate := Rule{Method: strings.ToUpper(rule.Method), Host: strings.ToLower(rule.Host),
-		Path: rule.Path, RequestHeaders: headers, Query: rule.Query, RequestBody: rule.RequestBody}
+		Path: rule.Path, PathRegex: rule.PathRegex, RequestHeaders: headers, Query: rule.Query, RequestBody: rule.RequestBody}
 	if rule.RequestBody != nil {
 		var fields any
 		decoder := json.NewDecoder(strings.NewReader(string(rule.RequestBody.Fields)))

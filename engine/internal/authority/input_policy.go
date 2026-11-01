@@ -17,7 +17,13 @@ func inputUsesCapturedApp(operation string) bool {
 // duplicate input IDs must keep querying the original request and result.
 func authorizeInputAppScope(policy contracts.Workspace, platform, operation, requested string, capturedApp string) (string, error) {
 	app := requested
-	if inputUsesCapturedApp(operation) {
+	if operation == "act" {
+		// Act explicitly names the already-authorized App. It does not borrow
+		// the primary App's authority for another foreground application.
+		if capturedApp != "" && capturedApp != app {
+			return "", errors.New("APP_CONTEXT_MISMATCH")
+		}
+	} else if inputUsesCapturedApp(operation) {
 		app = capturedApp
 	} else {
 		if app == "" || app != policy.Apps[platform] {

@@ -33,7 +33,7 @@ struct LoginScreen: View {
                     .border(Color.secondary)
                     .accessibilityLabel("Bio")
                     .accessibilityIdentifier("lab-login-bio")
-                    .onChange(of: bio) { _, value in
+                    .onChange(of: bio) { value in
                         if value.utf16.count > 2000 { bio = truncateUTF16(value, 2000) }
                     }
                 Text("Bio: \(bio.utf16.count)/2000").accessibilityIdentifier("lab-login-bio-count")

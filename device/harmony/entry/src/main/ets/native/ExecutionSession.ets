@@ -1,4 +1,5 @@
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult } from '../protocol/Generated';
+import systemDateTime from '@ohos.systemDateTime';
 
 export class ExecutionStopped extends Error {
   constructor() { super('native session stopping'); }
@@ -9,9 +10,12 @@ export class ExecutionAdmissionFailure extends Error {
 }
 export class ExecutionTask {
   readonly requestId?: string;
+  readonly sequence?: string;
   inFlight: boolean = false;
   completedEffects: number = 0;
-  constructor(requestId?: string) { this.requestId = requestId; }
+  deadline?: number;
+  resourceUncertain: boolean = false;
+  constructor(requestId?: string, sequence?: string) { this.requestId = requestId; this.sequence = sequence; }
 }
 
 // The only owner of native UI admission. A stop request closes admission; the
@@ -36,11 +40,11 @@ export class ExecutionSession {
   requireSession(id: string): void {
     if (id !== this.id) { throw new ExecutionAdmissionFailure('NATIVE_SESSION_CHANGED'); }
   }
-  private reserve(requestId?: string): ExecutionTask {
+  private reserve(requestId?: string, sequence?: string): ExecutionTask {
     if (this.restartRequired) { throw new ExecutionAdmissionFailure('NATIVE_SESSION_RESTART_REQUIRED'); }
     if (this.stopping) { throw new ExecutionAdmissionFailure('NATIVE_SESSION_STOPPING'); }
     if (this.active !== undefined) { throw new ExecutionAdmissionFailure('NATIVE_SESSION_BUSY'); }
-    const task = new ExecutionTask(requestId); this.active = task; return task;
+    const task = new ExecutionTask(requestId, sequence); this.active = task; return task;
   }
   begin(command: NativeCommand): ExecutionTask {
     this.requireSession(command.sessionId);
@@ -52,11 +56,14 @@ export class ExecutionSession {
     // Consume sequence before busy rejection: a refused request can never be
     // replayed later when the lane becomes free. No prior result is retained.
     this.sequence = value;
-    return this.reserve(command.requestId);
+    return this.reserve(command.requestId, command.sequence);
   }
   beginRead(id: string): ExecutionTask { this.requireSession(id); return this.reserve(); }
   check(task: ExecutionTask): void {
     if (task !== this.active || this.stopping || this.restartRequired) { throw new ExecutionStopped(); }
+    if (task.deadline !== undefined && systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false) >= task.deadline) {
+      throw new ExecutionAdmissionFailure('TIMEOUT');
+    }
   }
   async step(task: ExecutionTask, action: () => Promise<void>): Promise<void> {
     this.check(task); task.inFlight = true;

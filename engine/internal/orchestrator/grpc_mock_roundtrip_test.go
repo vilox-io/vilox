@@ -10,11 +10,10 @@ import (
 	"testing"
 )
 
-const grpcMockRoundtripFlow = `case: gRPC error roundtrip
-requires: {rpc-error: network}
-network: {scope: rpc-errors}
-steps:
-  - check: {id: rpc-error, network: {rule: rpc-error, within: "1s"}}
+const grpcMockRoundtripSource = `import { test, op } from '@vilox/test';
+test('gRPC error roundtrip', { requires: { 'rpc-error': 'network' }, network: { scope: 'rpc-errors' } }, async () => {
+  await op('check.network', { obligationId: 'rpc-error', rule: 'rpc-error', timeoutMs: 1000 });
+});
 `
 
 // This runs the real author save/freeze/export/collect path and resolves the
@@ -43,7 +42,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 				rule["bodyBase64"] = "AAAAAAA="
 			}
 			scopes := map[string]any{"rpc-errors": []any{rule}}
-			draft, err := o.SaveDraft(ctx, "export-workspace", "", "gRPC error roundtrip", grpcMockRoundtripFlow, "flow", nil, scopes, nil)
+			draft, err := o.SaveDraft(ctx, "export-workspace", "", "gRPC error roundtrip", grpcMockRoundtripSource, "typescript", scopes, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,7 +55,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 			assertSameJSON(t, saved["mockScopes"], scopes)
 			version, err := o.Freeze(ctx, "export-workspace", caseID, "", revision)
 			if err != nil {
-				t.Fatal("freeze actual Flow with explicit gRPC terminal metadata", err)
+				t.Fatal("freeze actual TypeScript with explicit gRPC terminal metadata", err)
 			}
 			var frozen workersup.Definition
 			if _, err = o.Store.GetInWorkspace(ctx, "definition", version.DefinitionHash, "export-workspace", &frozen); err != nil {
@@ -115,7 +114,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 			if err = os.WriteFile(filepath.Join(project, "vilox.config.ts"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			recollected, err := o.Workers.Collect(ctx, "export-workspace", project, []string{"case.vilox.ts"}, nil, "", nil)
+			recollected, err := o.Workers.Collect(ctx, "export-workspace", project, []string{"case.vilox.ts"}, nil)
 			if err != nil {
 				t.Fatal("collect exported real author code", err)
 			}
@@ -127,7 +126,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 			terminal := rule["trailers"].(map[string]any)
 			terminal["grpc-status"] = []any{"7"}
 			terminal["grpc-status-details-bin"] = []any{"CAc="}
-			if _, err = o.SaveDraft(ctx, "export-workspace", caseID, "updated error", grpcMockRoundtripFlow, "flow", nil, scopes, revision); err != nil {
+			if _, err = o.SaveDraft(ctx, "export-workspace", caseID, "updated error", grpcMockRoundtripSource, "typescript", scopes, revision); err != nil {
 				t.Fatal(err)
 			}
 			var unchanged workersup.Definition

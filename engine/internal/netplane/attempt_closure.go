@@ -105,8 +105,8 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 }
 
 // ReclaimRunEndpoints consumes proof published by the run finalizer. Each
-// producer is independently closed and every worker closure is a real Wait
-// receipt. App termination proof is an exact native-ledger input id.
+// producer is independently closed, including the attempt's isolated worker
+// context. App termination proof is an exact native-ledger input id.
 func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, device, inputID string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -145,7 +145,7 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 		if e.Delivered {
 			var worker contracts.ResourceClosure
 			wr, err := n.DB.GetInWorkspace(ctx, "closure", e.AttemptID+":worker", workspace, &worker)
-			if err != nil || worker.OwnerScope != "attempt" || worker.DeviceID != device || worker.OwnerID != e.AttemptID || worker.Kind != "worker_process" || worker.Status != "closed" || worker.ProofRef == "" {
+			if err != nil || worker.OwnerScope != "attempt" || worker.DeviceID != device || worker.OwnerID != e.AttemptID || worker.Kind != "worker_context" || worker.Status != "closed" || worker.ProofRef == "" {
 				return errors.New("NETWORK_WORKER_RETIREMENT_UNCONFIRMED")
 			}
 			var gate contracts.ResourceClosure

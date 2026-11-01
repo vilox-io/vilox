@@ -104,7 +104,7 @@ func (a *Authority) appRetirementGrant(ctx context.Context, workspace, attempt, 
 			return inputScope{}, deny
 		}
 		guards = append(guards, store.Doc{Kind: "input", ID: id, Workspace: workspace, Expected: &ir, ReadOnly: true})
-		for _, producer := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
+		for _, producer := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
 			var closure contracts.ResourceClosure
 			id := input.AttemptID + ":" + producer.suffix
 			cr, err := a.Store.GetInWorkspace(ctx, "closure", id, workspace, &closure)
@@ -129,7 +129,7 @@ func (a *Authority) appRetirementGrant(ctx context.Context, workspace, attempt, 
 			return inputScope{}, deny
 		}
 		guards = append(guards, store.Doc{Kind: "network_endpoint", ID: current.EndpointID, Workspace: workspace, Expected: &er, ReadOnly: true})
-		for _, proof := range []struct{ id, kind string }{{current.EndpointID, "network_endpoint"}, {current.AttemptID + ":worker", "worker_process"}, {current.AttemptID + ":operations", "attempt_operations"}} {
+		for _, proof := range []struct{ id, kind string }{{current.EndpointID, "network_endpoint"}, {current.AttemptID + ":worker", "worker_context"}, {current.AttemptID + ":operations", "attempt_operations"}} {
 			var closure contracts.ResourceClosure
 			cr, err := a.Store.GetInWorkspace(ctx, "closure", proof.id, workspace, &closure)
 			if err != nil || closure.ResourceID != proof.id || closure.OwnerScope != "attempt" || closure.OwnerID != current.AttemptID || closure.DeviceID != device.DeviceID || closure.Kind != proof.kind || !closure.Critical || closure.Status != "closed" || closure.ProofRef == "" {

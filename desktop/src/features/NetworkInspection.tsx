@@ -113,7 +113,7 @@ export function StreamInspector({ flow, workspace, online, snapshotId = "" }: { 
     const request = ++reading.current;
     setSelected(null); setError("");
     try {
-      const payload = await call<FlowEvidence>("evidence.read", workspace, { evidenceId: chunk.evidenceId });
+      const payload = await call("evidence.read", workspace, { evidenceId: chunk.evidenceId });
       if (version === owner.current && request === reading.current) {
         await savedStreamBytes(payload, workspace, flow, chunk);
         if (version !== owner.current || request !== reading.current) return;
@@ -232,7 +232,7 @@ export function ProtoInspector({ flow, workspace, online }: { flow: Flow; worksp
       void (async () => {
         try {
           const params = protoDecodeParams(flow, evidenceId, sources, roots, messageType, encoding, framed);
-          const value = await call<{ json: string; evidenceId: string; messageType: string }>("network.decodeProto", workspace, params);
+          const value = await call("network.decodeProto", workspace, params);
           if (!mounted.current || generation.current !== version) return;
           if (value.evidenceId !== evidenceId || value.messageType !== params.messageType || typeof value.json !== "string")
             throw new Error("解析结果与选择的消息体或类型不一致。");

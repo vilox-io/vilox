@@ -5,6 +5,7 @@ import Foundation
 final class ExecutionSession {
     final class Task {
         let requestId: String?
+        fileprivate var actionId: String?
         fileprivate init(requestId: String? = nil) { self.requestId = requestId }
     }
 
@@ -21,12 +22,25 @@ final class ExecutionSession {
     private var active: Task?
     private var stopHandler: (() -> Void)?
     private var highWater: UInt64 = 0
+    private final class Action {
+        let fingerprint: Data
+        var result: NativeActResult?
+        var waiters: [UUID: (NativeActResult) -> Void] = [:]
+        init(_ fingerprint: Data) { self.fingerprint = fingerprint }
+    }
+    // Session lifetime is the deduplication boundary. Count-based eviction
+    // could make an acknowledged ID executable again after a reconnect.
+    private var actions: [String: Action] = [:]
 
     init(id: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")) { self.id = id }
 
     func begin(requestId: String, sessionId: String, sequence: String) -> Admission {
         lock.lock()
         defer { lock.unlock() }
+        return admit(requestId: requestId, sessionId: sessionId, sequence: sequence)
+    }
+
+    private func admit(requestId: String, sessionId: String, sequence: String) -> Admission {
         func reject(_ code: String) -> Admission {
             .rejected(NativeExecutionReply(requestId: requestId, sessionId: sessionId,
                 status: "rejected", code: code, partial: nil))
@@ -44,6 +58,84 @@ final class ExecutionSession {
         active = task
         state = "running"
         return .accepted(task)
+    }
+
+    func beginAct(_ request: NativeActRequest, fingerprint: Data,
+                  completion: @escaping (NativeActResult) -> Void) -> Task? {
+        lock.lock()
+        func rejected(_ failure: String) -> NativeActResult {
+            NativeActResult(actionId: request.actionId, sessionId: request.sessionId,
+                effect: "not_applied", failure: failure, timing: NativeActTiming(resolve: 0, wait: 0, act: 0, verify: 0))
+        }
+        guard request.sessionId == id else { lock.unlock(); completion(rejected("SESSION_CHANGED")); return nil }
+        if let prior = actions[request.actionId] {
+            guard prior.fingerprint == fingerprint else { lock.unlock(); completion(rejected("INVALID_REQUEST")); return nil }
+            if let result = prior.result { lock.unlock(); completion(result) }
+            else { prior.waiters[UUID()] = completion; lock.unlock() }
+            return nil
+        }
+        let record = Action(fingerprint)
+        actions[request.actionId] = record
+        switch admit(requestId: request.actionId, sessionId: request.sessionId, sequence: request.sequence) {
+        case .accepted(let task):
+            task.actionId = request.actionId
+            record.waiters[UUID()] = completion
+            lock.unlock()
+            return task
+        case .rejected(let reply):
+            let code: String
+            switch reply.code {
+            case "NATIVE_SESSION_CHANGED": code = "SESSION_CHANGED"
+            case "NATIVE_SESSION_STOPPING": code = "SESSION_STOPPING"
+            case "NATIVE_EXECUTOR_BUSY": code = "SESSION_BUSY"
+            default: code = "SEQUENCE_CONSUMED"
+            }
+            let result = rejected(code)
+            record.result = result
+            lock.unlock()
+            completion(result)
+            return nil
+        }
+    }
+
+    func finishAct(_ task: Task, result: NativeActResult) {
+        lock.lock()
+        guard active === task, let actionId = task.actionId, actionId == result.actionId,
+              result.sessionId == id, let record = actions[actionId], record.result == nil else { lock.unlock(); return }
+        record.result = result
+        let waiters = Array(record.waiters.values)
+        record.waiters.removeAll()
+        active = nil
+        stopHandler = nil
+        state = result.effect == "unknown" ? "restart_required" : state == "stopping" ? "stopped" : "idle"
+        lock.unlock()
+        for waiter in waiters { waiter(result) }
+    }
+
+    func queryAct(sessionId: String, actionId: String, waitMs: Int64,
+                  completion: @escaping (NativeActQueryResult) -> Void) throws {
+        lock.lock()
+        guard sessionId == id else { lock.unlock(); throw Failure.changed }
+        guard let record = actions[actionId] else {
+            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "unknown")); return
+        }
+        if let result = record.result {
+            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "finished", result: result)); return
+        }
+        guard waitMs > 0 else {
+            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "running")); return
+        }
+        let waiter = UUID()
+        record.waiters[waiter] = { result in
+            completion(NativeActQueryResult(actionId: actionId, status: "finished", result: result))
+        }
+        lock.unlock()
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(waitMs))) {
+            self.lock.lock()
+            let pending = record.waiters.removeValue(forKey: waiter) != nil
+            self.lock.unlock()
+            if pending { completion(NativeActQueryResult(actionId: actionId, status: "running")) }
+        }
     }
 
     func beginRead(sessionId: String) throws -> Task {

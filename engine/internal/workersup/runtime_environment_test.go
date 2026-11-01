@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +34,7 @@ func TestWorkerEnvironmentClosesInheritedRuntimeOverrides(t *testing.T) {
 	t.Setenv("DYLD_INSERT_LIBRARIES", filepath.Join(root, "external-library"))
 	t.Setenv("OPENSSL_CONF", filepath.Join(root, "external-openssl.conf"))
 	t.Setenv("VILOX_ATTEMPT_TOKEN", "inherited-token")
+	t.Setenv("VILOX_DEVICE_ID", "forged-inherited-device")
 	t.Setenv("HTTPS_PROXY", "http://unused.invalid:8080")
 	t.Setenv("NODE_ENV", "test-business-mode")
 	t.Setenv("VILOX_BUSINESS_INPUT_TEST", "inherited-vilox-value")
@@ -41,10 +43,27 @@ func TestWorkerEnvironmentClosesInheritedRuntimeOverrides(t *testing.T) {
 	// external-only resolvable from this child process.
 	isolated := t.TempDir()
 	bootstrap := filepath.Join(isolated, "worker.mjs")
-	runtimeTestFile(t, isolated, "worker.mjs", `import {createRequire} from 'node:module';const require=createRequire(import.meta.url);let external=false;try{require('external-only');external=true}catch{};console.log(JSON.stringify({external,overrides:Object.keys(process.env).filter(k=>/^(NODE_OPTIONS|NODE_PATH|NODE_ICU_DATA|NODE_EXTRA_CA_CERTS|NODE_COMPILE_CACHE|ESBUILD_|LD_PRELOAD|DYLD_|OPENSSL_CONF)/i.test(k)),nodeEnv:process.env.NODE_ENV,business:process.env.BUSINESS_INPUT_TEST,token:process.env.VILOX_ATTEMPT_TOKEN,proxy:process.env.HTTPS_PROXY,inheritedVilox:process.env.VILOX_BUSINESS_INPUT_TEST}));`)
+	runtimeTestFile(t, isolated, "worker.mjs", `import {createRequire} from 'node:module';const require=createRequire(import.meta.url);let external=false;try{require('external-only');external=true}catch{};writeWorkerResult(JSON.stringify({external,overrides:Object.keys(process.env).filter(k=>/^(NODE_OPTIONS|NODE_PATH|NODE_ICU_DATA|NODE_EXTRA_CA_CERTS|NODE_COMPILE_CACHE|ESBUILD_|LD_PRELOAD|DYLD_|OPENSSL_CONF)/i.test(k)),nodeEnv:process.env.NODE_ENV,business:process.env.BUSINESS_INPUT_TEST,token:process.env.VILOX_ATTEMPT_TOKEN,device:process.env.VILOX_DEVICE_ID,proxy:process.env.HTTPS_PROXY,inheritedVilox:process.env.VILOX_BUSINESS_INPUT_TEST}));`)
 	s := &Supervisor{Node: node, Bootstrap: bootstrap}
-	result, err := s.execute(context.Background(), nil, []string{"VILOX_ATTEMPT_TOKEN=owned-token", "NODE_PATH=" + filepath.Join(root, "node_modules")}, time.Second)
-	if err != nil || result["external"] != false || result["nodeEnv"] != "test-business-mode" || result["business"] != "preserved" || result["token"] != "owned-token" || result["proxy"] != nil || result["inheritedVilox"] != nil || len(result["overrides"].([]any)) != 0 {
+	for _, value := range workerEnvironment(nil) {
+		if strings.HasPrefix(value, "VILOX_DEVICE_ID=") {
+			t.Fatal("inherited device identity reached worker", value)
+		}
+	}
+	deviceValues := 0
+	for _, value := range workerEnvironment([]string{"VILOX_DEVICE_ID=owned-device"}) {
+		if strings.HasPrefix(value, "VILOX_DEVICE_ID=") {
+			deviceValues++
+			if value != "VILOX_DEVICE_ID=owned-device" {
+				t.Fatal("worker received forged device identity", value)
+			}
+		}
+	}
+	if deviceValues != 1 {
+		t.Fatal("worker does not have exactly one owned device identity", deviceValues)
+	}
+	result, err := s.execute(context.Background(), nil, []string{"VILOX_ATTEMPT_TOKEN=owned-token", "VILOX_DEVICE_ID=owned-device", "NODE_PATH=" + filepath.Join(root, "node_modules")}, time.Second)
+	if err != nil || result["external"] != false || result["nodeEnv"] != "test-business-mode" || result["business"] != "preserved" || result["token"] != "owned-token" || result["device"] != "owned-device" || result["proxy"] != nil || result["inheritedVilox"] != nil || len(result["overrides"].([]any)) != 0 {
 		t.Fatalf("runtime environment escaped boundary: %#v %v", result, err)
 	}
 	if _, err = os.Stat(marker); !os.IsNotExist(err) {

@@ -18,10 +18,10 @@ const validateReview = ajv.compile({ $ref: schema.$id + "#/x-methods/network.rev
 const validateApply = ajv.compile({ $ref: schema.$id + "#/x-methods/network.apply/params" });
 
 test("network rule editor preserves ProtoJSON large integer strings and rejects rounded Numbers", () => {
-  const exact = '[{"id":"big","patches":[{"path":["id"],"op":"set","value":"9007199254740993"}]}]';
+  const exact = '[{"id":"big","action":"patch","patches":[{"path":["id"],"op":"set","value":"9007199254740993"}]}]';
   assert.equal(parseNetworkRules(exact)[0].patches[0].value, "9007199254740993");
   assert.throws(() => parseNetworkRules(exact.replace('"9007199254740993"', '9007199254740993')), /十进制字符串/);
-  assert.equal(parseNetworkRules('[{"status":200}]')[0].status, 200);
+  assert.equal(parseNetworkRules('[{"id":"ok","action":"mock","status":200}]')[0].status, 200);
   assert.throws(() => parseNetworkRules('{}'), /数组/);
 });
 
@@ -138,7 +138,7 @@ test("gRPC terminal editor preserves initial headers and message unless the expl
 
 test("legal metadata names do not become JavaScript prototype setters", async () => {
   const { editGRPCMockTerminal } = await import("../src/network-rules.ts");
-  const source = JSON.stringify([{id:"rpc",action:"mock",grpc:true,bodyBase64:"AAAAAAA=",trailers:{"grpc-status":["0"]},grpcTrailersOnly:false}]);
+  const source = JSON.stringify([{id:"rpc",action:"mock",status:200,grpc:true,bodyBase64:"AAAAAAA=",trailers:{"grpc-status":["0"]},grpcTrailersOnly:false}]);
   const rule = parseNetworkRules(editGRPCMockTerminal(source,"rpc","7","",'{"__proto__":["metadata"],"constructor":["value"]}',false))[0];
   assert.equal(Object.hasOwn(rule.trailers,"__proto__"),true);
   assert.deepEqual(rule.trailers.__proto__,["metadata"]);

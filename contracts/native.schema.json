@@ -161,6 +161,8 @@
               "operation": {
                 "enum": [
                   "tap",
+                  "longPress",
+                  "doubleTap",
                   "type",
                   "pinch"
                 ]
@@ -366,6 +368,11 @@
         },
         "partial": {
           "type": "boolean"
+        },
+        "act": {
+          "$ref": "#/$defs/NativeActResult",
+          "description": "Complete device-local Act outcome. Its effect is independent of verification or capture failure; session/action IDs must match this reply.",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -651,7 +658,9 @@
             "key",
             "swipe",
             "drag",
-            "scrollUntil"
+            "scrollUntil",
+            "pinch",
+            "setChecked"
           ]
         },
         "text": {
@@ -694,72 +703,51 @@
         },
         "durationMs": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 10000
+          "minimum": 1
         },
         "maxSwipes": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 50
+          "minimum": 0,
+          "description": "Optional caller-declared swipe limit. Omit to use only the request deadline; zero checks the current view without scrolling."
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 5
+        },
+        "checked": {
+          "type": "boolean",
+          "x-preserve-presence": true
         }
       },
       "required": [
         "kind"
       ],
       "additionalProperties": false,
-      "allOf": [
+      "oneOf": [
         {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "type"
-              }
+          "properties": {
+            "kind": {
+              "const": "tap"
             }
           },
-          "then": {
-            "required": [
-              "text"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "key"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "key"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "drag"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "to"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "swipe"
-              }
-            }
-          },
-          "then": {
+          "not": {
             "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
               {
                 "required": [
                   "direction"
@@ -769,26 +757,557 @@
                 "required": [
                   "to"
                 ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
               }
             ]
           }
         },
         {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "scrollUntil"
-              }
+          "properties": {
+            "kind": {
+              "const": "longPress"
+            },
+            "durationMs": {
+              "default": 1500
             }
           },
-          "then": {
-            "required": [
-              "until",
-              "direction"
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "doubleTap"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "type"
+            }
+          },
+          "required": [
+            "text",
+            "mode"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "key"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "swipe"
+            },
+            "durationMs": {
+              "maximum": 10000
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "direction"
+              ]
+            },
+            {
+              "required": [
+                "to"
+              ]
+            }
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "drag"
+            },
+            "durationMs": {
+              "minimum": 100,
+              "maximum": 3000
+            }
+          },
+          "required": [
+            "to"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "scrollUntil"
+            }
+          },
+          "required": [
+            "until",
+            "direction"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "pinch"
+            },
+            "durationMs": {
+              "minimum": 100,
+              "maximum": 2000
+            }
+          },
+          "required": [
+            "scale"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "setChecked"
+            }
+          },
+          "required": [
+            "checked"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "mode"
+                ]
+              },
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "direction"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "until"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              },
+              {
+                "required": [
+                  "maxSwipes"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              }
             ]
           }
         }
-      ]
+      ],
+      "description": "Exactly one semantic action. Fields from other action kinds are rejected. setChecked ensures the requested checked state and verifies it; pinch uses the existing scale and duration units."
     },
     "NativeActVerify": {
       "type": "object",
@@ -870,7 +1389,10 @@
         "INJECTION_UNCONFIRMED",
         "VERIFY_FAILED",
         "SCROLL_EXHAUSTED",
-        "CAPTURE_FAILED"
+        "CAPTURE_FAILED",
+        "CANCELLED",
+        "TIMEOUT",
+        "TARGET_FACT_UNAVAILABLE"
       ]
     },
     "NativeActRequest": {
@@ -909,7 +1431,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "description": "Explicit total action deadline in milliseconds, including resolve, wait, injection, verification and requested capture. Earlier caller cancellation/deadline takes precedence; uncertain injected input is never replayed."
         },
         "verify": {
           "$ref": "#/$defs/NativeActVerify"
@@ -1082,9 +1604,56 @@
             "$ref": "#/$defs/NativeActDiffEntry"
           },
           "maxItems": 500
+        },
+        "captureSeq": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appContext": {
+          "type": "string",
+          "minLength": 1
+        },
+        "treeDiffTruncated": {
+          "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "screenshot"
+                ]
+              },
+              {
+                "required": [
+                  "treeDiff"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "captureSeq",
+              "appContext"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "treeDiffTruncated"
+            ]
+          },
+          "then": {
+            "required": [
+              "treeDiff"
+            ]
+          }
+        }
+      ]
     },
     "NativeActResult": {
       "type": "object",
@@ -1185,7 +1754,35 @@
         "actionId",
         "status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A result is present exactly when finished. Finished means a complete recorded outcome, including an explicit input effect; unknown is never permission to replay. The receiver must compare request session/action IDs with the recorded result.",
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "finished"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "running"
+              ]
+            }
+          },
+          "not": {
+            "required": [
+              "result"
+            ]
+          }
+        }
+      ]
     }
   },
   "x-input-operations": {
@@ -1719,8 +2316,7 @@
         },
         "timeoutMs": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 60000
+          "minimum": 1
         },
         "verify": {
           "$ref": "#/$defs/NativeActVerify"
@@ -1741,6 +2337,183 @@
       ],
       "additionalProperties": false,
       "x-requires-observation": false
+    },
+    "longPress": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 8191
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 8191
+        },
+        "inputId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "visualGuard": {
+          "type": "object",
+          "properties": {
+            "bounds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16384
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          },
+          "required": [
+            "bounds"
+          ],
+          "additionalProperties": false
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "app",
+        "durationMs"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "selector"
+          ]
+        },
+        {
+          "required": [
+            "x",
+            "y"
+          ]
+        }
+      ],
+      "x-requires-observation": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "visualGuard"
+            ]
+          },
+          "then": {
+            "required": [
+              "x",
+              "y"
+            ],
+            "not": {
+              "required": [
+                "selector"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "One atomic device-owned longPress input; never replay after an uncertain effect."
+    },
+    "doubleTap": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "selector": {
+          "$ref": "shared.schema.json#/$defs/Selector"
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 8191
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 8191
+        },
+        "inputId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "visualGuard": {
+          "type": "object",
+          "properties": {
+            "bounds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16384
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          },
+          "required": [
+            "bounds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "selector"
+          ]
+        },
+        {
+          "required": [
+            "x",
+            "y"
+          ]
+        }
+      ],
+      "x-requires-observation": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "visualGuard"
+            ]
+          },
+          "then": {
+            "required": [
+              "x",
+              "y"
+            ],
+            "not": {
+              "required": [
+                "selector"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "One atomic device-owned doubleTap input; never replay after an uncertain effect."
     }
   },
   "x-platform-input-defaults": {

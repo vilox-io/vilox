@@ -1,10 +1,10 @@
 import { expect, test } from '@vilox/test';
-import { id, open, recovery } from './lab';
+import { id, open } from './lab';
 
 // List, animation, overlay, duplicate, gesture, keyboard and delay traps.
 
 test('长列表：虚拟列表无限加载到第 999 行', {
-  recovery, timeoutMs: 240000, requires: { last: 'ui', selected: 'ui', footer: 'ui' },
+  timeoutMs: 240000, requires: { last: 'ui', selected: 'ui', footer: 'ui' },
 }, async context => {
   await open(context, 'list');
   const list = id(context, 'lab-list');
@@ -19,7 +19,7 @@ test('长列表：虚拟列表无限加载到第 999 行', {
 });
 
 test('长列表：横向嵌套滚动不影响纵向位置', {
-  recovery, requires: { card: 'ui', rowZero: 'ui' },
+  requires: { card: 'ui', rowZero: 'ui' },
 }, async context => {
   await open(context, 'list');
   const carousel = id(context, 'lab-carousel');
@@ -30,7 +30,7 @@ test('长列表：横向嵌套滚动不影响纵向位置', {
 });
 
 test('长列表：下拉刷新重置并计数', {
-  recovery, requires: { refreshed: 'ui' },
+  requires: { refreshed: 'ui' },
 }, async context => {
   await open(context, 'list');
   const box = await id(context, 'lab-list').boundingBox();
@@ -41,7 +41,7 @@ test('长列表：下拉刷新重置并计数', {
 });
 
 test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
-  recovery, requires: { tapped: 'ui', confirmed: 'ui' },
+  requires: { tapped: 'ui', confirmed: 'ui' },
 }, async context => {
   await open(context, 'anim');
   await id(context, 'lab-anim-enter').click();
@@ -52,7 +52,7 @@ test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
 });
 
 test('遮挡：半透明遮罩下的按钮不可点，移除后可点', {
-  recovery, requires: { refused: 'value', untouched: 'ui', counted: 'ui' },
+  requires: { refused: 'value', untouched: 'ui', counted: 'ui' },
 }, async context => {
   await open(context, 'overlay');
   const masked = id(context, 'lab-overlay-masked');
@@ -67,7 +67,7 @@ test('遮挡：半透明遮罩下的按钮不可点，移除后可点', {
 });
 
 test('弹层：对话框、底部弹层与自动消失的 Toast', {
-  recovery, requires: { dialog: 'ui', sheet: 'ui', toast: 'ui' },
+  requires: { dialog: 'ui', sheet: 'ui', toast: 'ui' },
 }, async context => {
   await open(context, 'overlay');
   await id(context, 'lab-overlay-open-dialog').click();
@@ -81,7 +81,7 @@ test('弹层：对话框、底部弹层与自动消失的 Toast', {
 });
 
 test('重名：10 个“删除”按作用域定位，动态 id 不可依赖', {
-  recovery, requires: { ambiguous: 'value', deleted: 'ui', remaining: 'ui' },
+  requires: { ambiguous: 'value', deleted: 'ui', remaining: 'ui' },
 }, async context => {
   await open(context, 'dup');
   await expect(await context.ui.getByText('删除').count(), 'ambiguous').toEqual(10);
@@ -93,7 +93,7 @@ test('重名：10 个“删除”按作用域定位，动态 id 不可依赖', {
 });
 
 test('手势：拖拽排序把 A 放到 C 的位置', {
-  recovery, requires: { order: 'ui' },
+  requires: { order: 'ui' },
 }, async context => {
   await open(context, 'gesture');
   await id(context, 'lab-reorder-A').dragTo(id(context, 'lab-reorder-C'), { durationMs: 1000 });
@@ -101,7 +101,7 @@ test('手势：拖拽排序把 A 放到 C 的位置', {
 });
 
 test('手势：捏合放大到 2.0', {
-  recovery, requires: { scale: 'ui' },
+  requires: { scale: 'ui' },
 }, async context => {
   await open(context, 'gesture');
   await id(context, 'lab-gesture-image').pinch(2);
@@ -109,27 +109,19 @@ test('手势：捏合放大到 2.0', {
 });
 
 test('手势：长按菜单与双击不被拆成两次单击', {
-  recovery, requires: { menu: 'ui', doubles: 'ui', singles: 'ui' },
+  requires: { menu: 'ui', doubles: 'ui', singles: 'ui' },
 }, async context => {
   await open(context, 'gesture');
-  // Long press = zero-distance gesture held past the platform threshold.
-  const box = await id(context, 'lab-gesture-press').boundingBox();
-  if (!box) throw new Error('LAB_PRESS_BOUNDS_UNAVAILABLE');
-  const point = [box.x + box.width / 2, box.y + box.height / 2];
-  await context.ui.drag({ from: point, to: point, durationMs: 1200 });
+  await id(context, 'lab-gesture-press').longPress({ durationMs: 1500 });
   await id(context, 'lab-menu-share').click();
   await expect(id(context, 'lab-gesture-menu-result'), 'menu').toHaveText('Menu: 分享');
-  // Double tap is not yet a first-class Vilox action; two taps in one observation
-  // is the closest the current API offers (see report gaps).
-  const double = id(context, 'lab-gesture-double');
-  await double.click();
-  await double.click();
+  await id(context, 'lab-gesture-double').doubleTap();
   await expect(id(context, 'lab-gesture-double-count'), 'doubles').toHaveText('Double taps: 1');
   await expect(id(context, 'lab-gesture-single-count'), 'singles').toHaveText('Single taps: 0');
 });
 
 test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘', {
-  recovery, requires: { keyboard: 'value', sent: 'ui', hidden: 'value', focus: 'ui' },
+  requires: { keyboard: 'value', sent: 'ui', hidden: 'value', focus: 'ui' },
 }, async context => {
   await open(context, 'keyboard');
   const input = id(context, 'lab-kb-input');
@@ -144,7 +136,7 @@ test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘',
 });
 
 test('随机延迟：每次 0–2 秒随机渲染，靠状态等待而非睡眠', {
-  recovery, requires: { first: 'ui', second: 'ui', third: 'ui' },
+  requires: { first: 'ui', second: 'ui', third: 'ui' },
 }, async context => {
   await open(context, 'delay');
   const content = id(context, 'lab-delay-content');

@@ -11,6 +11,7 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `protocolVersion`: String? = null,
   val `certaintyMode`: String,
   val `supportedKeys`: List<String>? = null,
+  val `actSupport`: NativeActSupport? = null,
 )
 @Serializable data class NativeActAction(
   val `kind`: String,
@@ -22,10 +23,15 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `until`: Selector? = null,
   val `durationMs`: Long? = null,
   val `maxSwipes`: Long? = null,
+  val `scale`: Double? = null,
+  val `checked`: Boolean? = null,
 )
 @Serializable data class NativeActAfter(
   val `screenshot`: String? = null,
   val `treeDiff`: List<NativeActDiffEntry>? = null,
+  val `captureSeq`: String? = null,
+  val `appContext`: String? = null,
+  val `treeDiffTruncated`: Boolean? = null,
 )
 @Serializable data class NativeActCandidate(
   val `bounds`: List<Long>,
@@ -75,6 +81,18 @@ typealias NativeActFailure = String
   val `candidates`: List<NativeActCandidate>? = null,
   val `timing`: NativeActTiming,
   val `after`: NativeActAfter? = null,
+)
+@Serializable data class NativeActSupport(
+  val `actions`: List<String>,
+  val `selectorFields`: List<String>,
+  val `selectorOperators`: List<String>,
+  val `textMatches`: List<String>,
+  val `regexFlags`: List<String>,
+  val `typeModes`: List<String>,
+  val `keys`: List<String>,
+  val `verifyKinds`: List<String>,
+  val `captureKinds`: List<String>,
+  val `regexDialect`: String,
 )
 @Serializable data class NativeActTarget(
   val `selector`: Selector? = null,
@@ -146,6 +164,7 @@ typealias NativeActFailure = String
   val `status`: String,
   val `code`: String? = null,
   val `partial`: Boolean? = null,
+  val `act`: NativeActResult? = null,
 )
 @Serializable data class NativeExecutionStatus(
   val `sessionId`: String,

@@ -3,21 +3,35 @@ name: ViloxLab
 options:
   bundleIdPrefix: dev.vilox
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "16.0"
+packages:
+  LabNetworking:
+    path: Networking
 targets:
   ViloxLab:
     type: application
     platform: iOS
+    dependencies:
+      - package: LabNetworking
+        product: LabNetworking
     sources:
       - path: ViloxLab
       - path: ../web/hybrid.html
         buildPhase: resources
+      - path: ../web/lab-poster.png
+        buildPhase: resources
+      - path: ../web/lab-clip.mp4
+        buildPhase: resources
+    preBuildScripts:
+      - name: Verify Lab product release
+        script: 'python3 "$SRCROOT/../../../scripts/sync-lab.py" --check'
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.vilox.lab
         PRODUCT_NAME: ViloxLab
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: "NO"

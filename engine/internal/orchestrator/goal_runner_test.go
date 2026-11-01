@@ -75,13 +75,18 @@ func TestGoalUsesExactSuppliedInputAndIndependentConditionWithTreeOnlyEvidence(t
 			break
 		}
 	}
-	if command.RequestID == "" || command.Observation.CaptureSeq != actual.CaptureSeq {
-		t.Fatal("trace refers to a different capture than the actual native command", command, actual)
+	var act contracts.NativeActRequest
+	encoded, marshalErr := json.Marshal(command.Params)
+	if marshalErr != nil || contracts.DecodeJSON(encoded, &act) != nil || command.Operation != "act" ||
+		command.RequestID != result.Inputs[0].InputID || command.SessionID != result.Inputs[0].SessionID || command.Sequence != result.Inputs[0].Sequence ||
+		act.App != actual.AppContext || act.Action.Kind != "type" || act.Action.Mode != "replace" || act.Action.Text != "9007199254740993" {
+		t.Fatal("the recorded intent differs from the executor request", command, actual, marshalErr)
 	}
-	source, values, err := compileGoalFlow(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs, Until: request.Until}, result)
-	if err != nil || values["account"] != "9007199254740993" || !strings.Contains(source, "valueFrom") || !strings.Contains(source, "goal-check-1") || strings.Contains(source, "nodeId") || strings.Contains(source, "\"act\"") {
+	source, err := compileGoalTypeScript(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs, Until: request.Until}, result, "")
+	if err != nil || !strings.Contains(source, `"9007199254740993"`) || !strings.Contains(source, `"replace":true`) || !strings.Contains(source, "goal-check-1") || strings.Contains(source, "nodeId") || strings.Contains(source, "\"act\"") {
 		t.Fatal(source, err)
 	}
+	collectGoalTestSource(t, o, "w", source)
 	var stored contracts.Attempt
 	if _, err := o.Store.Get(ctx, "attempt", attempt.AttemptID, &stored); err != nil {
 		t.Fatal(err)

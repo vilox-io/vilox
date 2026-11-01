@@ -40,12 +40,9 @@ func mockDraftAPI(t *testing.T) (*Server, string) {
 const hash=v=>createHash('sha256').update(v).digest('hex');
 if(process.argv[2]!=='collect')throw Error('unexpected worker execution');
 const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
-// These protocol fixtures contain no UI selectors. Preserve exact Flow bytes
-// even though they never execute an author test or native input.
-const assets={};const flowSelectors=[];
-if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'PROTOCOL_VERSION',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
-fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
+const assets={};const sourceGraph=input.source?{'__vilox_draft__.vilox.ts':hash(input.source)}:{};
+const data={version:'1.0.0',protocolVersion:'PROTOCOL_VERSION',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,config:input.config,sourceGraph};
+fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:snapshotHash(data)}));emitResult({});`
 	bootstrap := testworker.Write(t, "export const collectionProtocolFixture=true;\n", strings.ReplaceAll(script, "PROTOCOL_VERSION", contracts.ProtocolVersion))
 	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, &workersup.Supervisor{Store: s.Store, Node: node, Bootstrap: bootstrap})
 	if err = s.Store.Batch(context.Background(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Evidence: map[string]any{}}}, {Kind: "device", ID: "android", Value: contracts.Device{DeviceID: "android", Platform: "android", Kind: "simulator"}}}, "fixture", "mock-draft", nil); err != nil {
@@ -73,7 +70,7 @@ func jsonEqual(t *testing.T, got, want any) {
 func TestCaseSaveMockEditFreezeTryAndClearViaAPI(t *testing.T) {
 	s, token := mockDraftAPI(t)
 	ctx := context.Background()
-	source := "case: Search\nrequires: {hit: network}\nnetwork: {scope: search}\nsteps:\n  - launch\n  - check: {id: hit, network: {rule: search-empty}}\n"
+	source := "import {test,op} from '@vilox/test';test('Search',{requires:{hit:'network'},network:{scope:'search'}},async context=>{await context.app.launch();await op('check.network',{obligationId:'hit',rule:'search-empty'});});"
 	save := func(params map[string]any) map[string]any {
 		t.Helper()
 		status, response := request(t, s, token, "case.save", "w", fmt.Sprintf("%d:%s", time.Now().UnixMilli(), store.ID("mock")), params)
@@ -82,9 +79,9 @@ func TestCaseSaveMockEditFreezeTryAndClearViaAPI(t *testing.T) {
 		}
 		return response.Result.(map[string]any)
 	}
-	draft := save(map[string]any{"title": "Search", "source": source, "sourceKind": "flow", "mockScopes": savedScopeRules(), "inputs": map[string]string{"credentials": "test/data.json"}})
+	draft := save(map[string]any{"title": "Search", "source": source, "sourceKind": "typescript", "mockScopes": savedScopeRules()})
 	caseID := draft["caseId"].(string)
-	// Editing source must preserve omitted Mock and inputs, but cannot carry
+	// Editing source must preserve omitted Mock and exact TypeScript source, but cannot carry
 	// stale planning context forward or reread code implicitly.
 	var stored map[string]any
 	if _, err := s.Store.Get(ctx, "case_draft", caseID, &stored); err != nil {
@@ -99,9 +96,11 @@ func TestCaseSaveMockEditFreezeTryAndClearViaAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft = save(map[string]any{"caseId": caseID, "expectedRevision": revision, "title": "Search edited", "source": source + "# reviewed\n", "sourceKind": "flow"})
+	draft = save(map[string]any{"caseId": caseID, "expectedRevision": revision, "title": "Search edited", "source": source + "// reviewed\n", "sourceKind": "typescript"})
 	jsonEqual(t, draft["mockScopes"], savedScopeRules())
-	jsonEqual(t, draft["inputs"], map[string]string{"credentials": "test/data.json"})
+	if draft["inputs"] != nil {
+		t.Fatal("removed input map persisted", draft)
+	}
 	if draft["contextDigest"] != nil || draft["contextRefs"] != nil {
 		t.Fatal("source edit retained stale planning context", draft)
 	}
@@ -142,9 +141,11 @@ func TestCaseSaveMockEditFreezeTryAndClearViaAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonEqual(t, snapshot.Config["mockScopes"], savedScopeRules())
-	draft = save(map[string]any{"caseId": caseID, "expectedRevision": draft["revision"], "title": "UI only", "source": "case: UI only\nrequires: {}\nsteps: [launch]\n", "sourceKind": "flow", "mockScopes": map[string]any{}, "inputs": map[string]string{}})
+	draft = save(map[string]any{"caseId": caseID, "expectedRevision": draft["revision"], "title": "UI only", "source": "import {test} from '@vilox/test';test(\"UI only\",{requires:{}},async context=>{await context.app.launch()});", "sourceKind": "typescript", "mockScopes": map[string]any{}})
 	jsonEqual(t, draft["mockScopes"], map[string]any{})
-	jsonEqual(t, draft["inputs"], map[string]string{})
+	if draft["inputs"] != nil {
+		t.Fatal("removed input map persisted", draft)
+	}
 	if _, err = s.Store.Get(ctx, "definition", definitionHash, &def); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestCaseSaveMockEditFreezeTryAndClearViaAPI(t *testing.T) {
 }
 func TestCaseSaveRejectsInvalidRulesAndJSONWithoutUpdatingDraft(t *testing.T) {
 	s, token := mockDraftAPI(t)
-	valid := map[string]any{"title": "Search", "source": "case: Search\nrequires: {}\nsteps: [launch]\n", "sourceKind": "flow", "mockScopes": savedScopeRules()}
+	valid := map[string]any{"title": "Search", "source": "import {test} from '@vilox/test';test(\"Search\",{requires:{}},async context=>{await context.app.launch()});", "sourceKind": "typescript", "mockScopes": savedScopeRules()}
 	status, saved := request(t, s, token, "case.save", "w", fmt.Sprintf("%d:%s", time.Now().UnixMilli(), store.ID("mock")), valid)
 	if status != 200 || saved.Error.Code != "" {
 		t.Fatal(status, saved.Error)
@@ -171,7 +172,7 @@ func TestCaseSaveRejectsInvalidRulesAndJSONWithoutUpdatingDraft(t *testing.T) {
 		nil, "not-an-object",
 	}
 	for _, bad := range invalid {
-		params := map[string]any{"caseId": caseID, "expectedRevision": saved.Result.(map[string]any)["revision"], "title": "changed", "source": "changed", "sourceKind": "flow", "mockScopes": bad}
+		params := map[string]any{"caseId": caseID, "expectedRevision": saved.Result.(map[string]any)["revision"], "title": "changed", "source": "changed", "sourceKind": "typescript", "mockScopes": bad}
 		_, response := request(t, s, token, "case.save", "w", fmt.Sprintf("%d:%s", time.Now().UnixMilli(), store.ID("mock")), params)
 		if response.Error.Code == "" {
 			t.Fatal("invalid Mock accepted", bad)

@@ -12,6 +12,9 @@ import (
 // owner. Its monotonic sequence prevents a deleted SQLite rowid from admitting
 // newly inserted traffic into an already captured page boundary.
 const networkIndexSchema = `
+CREATE INDEX IF NOT EXISTS network_flow_events ON events(workspace,kind,subject,seq);
+CREATE INDEX IF NOT EXISTS network_flow_events_cursor ON events(workspace,kind,seq,subject);
+CREATE INDEX IF NOT EXISTS network_rule_application_binding ON docs(kind,workspace,json_extract(body,'$.bindingId')) WHERE kind='network_rule_application';
 CREATE TABLE IF NOT EXISTS network_index(seq INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,session_id TEXT NOT NULL,binding_id TEXT NOT NULL,flow_id TEXT NOT NULL,UNIQUE(kind,id));
 CREATE INDEX IF NOT EXISTS network_session_page ON network_index(kind,workspace,session_id,seq);
 CREATE INDEX IF NOT EXISTS network_binding_page ON network_index(kind,workspace,binding_id,seq);
