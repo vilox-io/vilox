@@ -89,7 +89,7 @@ def render(data, source_hash):
         '唯一产品定义：[PRODUCT-PLAN.md](PRODUCT-PLAN.md)。本文是唯一进度与交接入口；[requirements.json](requirements.json)只是它的机器源。', '',
         '## 当前结论', '',
         delivery['overall'], '', delivery['mode'], '',
-        f"审计基线：分支 {delivery['branch']}，HEAD {delivery['head']}；main {delivery['main']}。更新时间 {delivery['updatedAt']}。工作区另有大量未提交内容，HEAD 不代表全部待交付代码。", '',
+        f"源码接续基线：分支 {delivery['branch']}，快照 {delivery['head']}；main {delivery['main']}。更新时间 {delivery['updatedAt']}。{delivery['snapshotNote']}", '',
         '设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。', '',
         '### 当前边界', '',
     ]
@@ -108,7 +108,26 @@ def render(data, source_hash):
     lines.extend(['', '批次不是互相等待全部完成的瀑布。优先使用已有实现，数据准备和独立界面工作可并行；同一条设备调用链与公共 schema 由明确 owner 集成。', '',
                   '## 后续实现模型的接手约定', ''])
     lines.extend(f"{i}. {line}" for i, line in enumerate(delivery['handoff'], 1))
-    lines.extend(['', delivery['completeRule'], '',
+    lines.extend(['', delivery['completeRule'], '', '## 下一轮 Goal 启动配置', ''])
+    launch = delivery['goalLaunch']
+    lines.extend([launch['status'], '', launch['recommendation'], '',
+                  '| 执行角色 | 模型 | 推理程度 | 职责 |', '|---|---|---|---|'])
+    for row in launch['models']:
+        lines.append(f"| {text(row['role'])} | {text(row['model'])} | {text(row['effort'])} | {text(row['purpose'])} |")
+    lines.extend(['', launch['rationale'], '', '依据：' + '；'.join(
+        f"[{reference['title']}]({reference['url']})" for reference in launch['references']) + '。', '',
+        '### 主线程与八个编码席位', '', launch['ownershipRule'], ''])
+    lines.extend('- ' + line for line in launch['mainResponsibilities'])
+    lines.extend(['', '| 席位 | 负责结果与任务卡 | 推理 | 写入边界 | 首批可审查交付 |', '|---|---|---|---|---|'])
+    for row in launch['workers']:
+        lines.append(f"| {row['slot']} · {text(row['role'])} | {text(row['tasks'])} | {row['effort']} | {text(row['files'])} | {text(row['deliverable'])} |")
+    lines.extend(['', '后续席位复用及边界：', ''])
+    lines.extend('- ' + line for line in launch['laterAssignments'])
+    lines.extend(['', '### 启动与集成顺序', ''])
+    lines.extend(f"{i}. {line}" for i, line in enumerate(launch['schedule'], 1))
+    lines.extend(['', '### 完成判据', ''])
+    lines.extend('- ' + line for line in launch['acceptanceRules'])
+    lines.extend(['', '### 可直接交给主线程的 Goal 文本', '', '~~~text', launch['goalPrompt'], '~~~', '',
                   '## 任务总表', '',
                   '“部分实现”表示已有相关源码，不代表本卡每项已实现；“待当前版本验证”表示尚无完整当前交付证据。每次更新必须写明实际改动、验收范围和剩余项。', '',
                   '| ID | 交付结果 | 源码状态 | 验收状态 | 依赖 |', '|---|---|---|---|---|'])
