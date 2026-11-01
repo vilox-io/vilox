@@ -11,6 +11,7 @@ import (
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
@@ -27,6 +28,7 @@ type Server struct {
 	Authority      *authority.Authority
 	Orchestrator   *orchestrator.Orchestrator
 	Net            *netplane.Netplane
+	HostRoutes     *devicehostroute.Manager
 	Evidence       *evidence.Store
 	Model          *model.Gateway
 	Socket         string
@@ -115,5 +117,10 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if s.Orchestrator != nil {
 		runErr = s.Orchestrator.Close(ctx)
 	}
-	return errors.Join(runErr, <-httpDone)
+	httpErr := <-httpDone
+	var routeErr error
+	if s.HostRoutes != nil {
+		routeErr = s.HostRoutes.CloseOwned(ctx)
+	}
+	return errors.Join(runErr, httpErr, routeErr)
 }

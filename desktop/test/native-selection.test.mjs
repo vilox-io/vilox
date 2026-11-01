@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captureNativeSelection, portableNativeSelector, prepareNativeSelection, rebindNativeSelection, selectedNativeNode } from "../src/native-selection.ts";
+import { captureNativeSelection, portableNativeSelector, prepareNativeSelection, rebindNativeSelection, selectedNativeNode, uniqueNativeTarget } from "../src/native-selection.ts";
 
 const node = (nodeId, id, text = "", extra = {}) => ({
   nodeId, id, text, enabled: true, visible: true, clickable: true,
@@ -178,4 +178,37 @@ test("portable uniqueness covers all descendants rather than only adjacent sibli
   assert.deepEqual(selected.selector, { text: "first" });
   const second = capture("obs-two", node("two:parent", "parent", "", { children: [node("two:child", "row", "first")] }), node("two:other", "elsewhere", "first"));
   assert.equal(rebindNativeSelection(selected, "session", second), null);
+});
+
+
+test("combined portable predicates exclude proven mismatches but reject unknown competitors", () => {
+  const target = node("target", "row", "selected");
+  const selector = { id: "row", text: "selected" };
+  assert.equal(uniqueNativeTarget([target,
+    node("different-text", "", "different", { unavailableFields: ["id"] })], selector), target);
+  assert.equal(uniqueNativeTarget([target,
+    node("different-id", "other", "", { unavailableFields: ["text"] })], selector), target);
+  assert.equal(uniqueNativeTarget([target,
+    node("unknown-id", "", "selected", { unavailableFields: ["id"] })], selector), null);
+  assert.equal(uniqueNativeTarget([target,
+    node("unknown-text", "row", "", { unavailableFields: ["text"] })], selector), null);
+});
+
+test("semantic preparation compares optional input protection directly and preserves class/role uncertainty", () => {
+  for (const inputProtection of [undefined, "unknown", "public", "protected"]) {
+    const before = capture("before", node("before:field", "username", "", { inputProtection, class: "Input", role: "textField" }));
+    const intent = captureNativeSelection("session", before, "before:field");
+    const after = capture("after", node("after:field", "username", "", { inputProtection, class: "Input", role: "textField" }));
+    assert.ok(prepareNativeSelection(intent, "session", before, after));
+    for (const changedProtection of [undefined, "unknown", "public", "protected"])
+      if (changedProtection !== inputProtection)
+        assert.equal(prepareNativeSelection(intent, "session", before,
+          { ...after, tree: [{ ...after.tree[0], inputProtection: changedProtection }] }), null);
+    for (const field of ["class", "role"]) {
+      assert.equal(prepareNativeSelection(intent, "session", before,
+        { ...after, tree: [{ ...after.tree[0], unavailableFields: [field] }] }), null);
+      assert.equal(prepareNativeSelection(intent, "session",
+        { ...before, tree: [{ ...before.tree[0], unavailableFields: [field] }] }, after), null);
+    }
+  }
 });

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/webview"
+	"dev.vilox/engine/internal/workersup"
 )
 
 // A local protocol double exercises the shared Manager and real Authority
@@ -70,13 +73,45 @@ func TestGoalDOMUsesOneBoundContextAndCompilesPortableCaseWithExplicitCheck(t *t
 	if len(result.Steps) != 1 || result.Steps[0].NativeAnchorID == "" || result.Steps[0].ObservationID != "" {
 		t.Fatal("DOM input lost its own source identity", result.Steps)
 	}
-	source, inputs, err := compileGoalFlow(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs, Web: request.Web}, result)
-	if err != nil || inputs["account"] != browser.value || !strings.Contains(source, "goal-web-check-1") || strings.Contains(source, "contextId") || strings.Contains(source, "captureId") || strings.Contains(source, "nodeId") || strings.Contains(source, "\"act\"") {
+	source, err := compileGoalTypeScript(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs, Web: request.Web}, result, "")
+	if err != nil || !strings.Contains(source, `"`+browser.value+`"`) || !strings.Contains(source, "goal-web-check-1") || strings.Contains(source, "contextId") || strings.Contains(source, "captureId") || strings.Contains(source, "nodeId") || strings.Contains(source, "\"act\"") {
 		t.Fatal(source, err)
 	}
-	if err := qualificationSource(source); err != nil {
+	definition := collectGoalTestSource(t, o, workspace.WorkspaceID, source)
+	if err := workersup.ValidateQualification(definition); err != nil {
 		t.Fatal("controlled DOM case lost its dependency proof", err)
 	}
+}
+
+// Collect the actual generated TypeScript through the production supervisor.
+// Qualification must use its source-graph-bound AST proof, never text matching.
+func collectGoalTestSource(t *testing.T, o *Orchestrator, workspace, source string) workersup.Definition {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := filepath.Abs("../../../worker/dist/runner.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := &workersup.Supervisor{Store: o.Store, Node: node, Bootstrap: bootstrap}
+	before := o.Workers
+	o.Workers = supervisor
+	t.Cleanup(func() {
+		if err := supervisor.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+		o.Workers = before
+	})
+	definition, err := o.CollectSource(context.Background(), workspace, source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(definition.Manifest) != 1 {
+		t.Fatal("generated source registered unexpected tests", definition.Manifest)
+	}
+	return definition
 }
 func TestGoalDOMSelectorsNeverUseAnAmbiguousIDOrCaptureIndex(t *testing.T) {
 	view := contracts.WebInspection{Complete: true, Elements: []contracts.WebElement{

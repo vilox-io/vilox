@@ -16,6 +16,7 @@ export {NativeExecutor} from './NativeExecutor'; export {parseNativeLayout} from
 export {abilityLaunchCommand,abilityCommandCompletion} from './AbilityLaunch';
 export {awaitAbilityForeground,awaitAbilityBackground} from './AbilityFocus';
 export {nativeEditable} from './NativeSemantics'; export {visualGuardBounds} from './VisualGuard';
+export {resolveNativeSelector,NativeSelectorUnavailable} from './NativeSelector';
 export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCode} from './NativeReadError';`,resolveDir:path.resolve(here,'../entry/src/main/ets/native'),loader:'ts'},
  bundle:true,platform:'node',format:'esm',write:false,loader:{'.ets':'ts'},resolveExtensions:['.ets'],
  plugins:[{name:'official-sdk-boundary',setup(builder){
@@ -26,7 +27,7 @@ export {NativeObservationFailure,ObservationFailureCode,CaptureStage,nativeSDKCo
    args.path==='@ohos.util'?'export default globalThis.harmonyUtil;':
    args.path==='@ohos.net.socket'?'export default {constructTCPSocketServerInstance:()=>globalThis.harmonyFixture.socketServer};':
    args.path==='@kit.TestKit'?'export const abilityDelegatorRegistry={getAbilityDelegator:()=>globalThis.harmonyFixture.delegator};':
-   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_HOME:1,KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070}};':
+   args.path==='@ohos.multimodalInput.keyCode'?'export default {KeyCode:{KEYCODE_HOME:1,KEYCODE_CTRL_LEFT:2072,KEYCODE_A:2017,KEYCODE_DEL:2055,KEYCODE_ENTER:2054,KEYCODE_ESCAPE:2070,KEYCODE_TAB:2049}};':
    args.path==='@ohos.systemDateTime'?'export default {TimeType:{STARTUP:0},getUptime:()=>globalThis.harmonyFixture.now()};':
    'export default {};'}));
  }}]});
@@ -48,6 +49,7 @@ export function harness(){
  const state={text:'',focused:false,selected:false,app,width:400,height:800,rotation:0,id:'vilox-input',hash:'7:42',bounds:'[20,100][380,160]',enabled:true,visible:true,masked:false};
  const fixture=globalThis.harmonyFixture={socketServer:{},now:()=>Date.now(),hook:async()=>{},after:async()=>{},
   delegator:{async executeShellCommand(shell,timeout){return call('shell',[shell,timeout],()=>{state.app=shell.startsWith('aa force-stop')?'com.ohos.sceneboard':app;return{exitCode:0,stdResult:shell.startsWith('aa force-stop')?'force stop process successfully.\n':'start ability successfully.\n'};},true);}}};
+ fixture.layout=()=>nativeLayout(state);
  async function call(name,args,action,mutation=false,current){
   if(current)current();calls.push({name,args});await fixture.hook(name,args);
   const result=await action();if(mutation)mutations.push(name);
@@ -61,7 +63,7 @@ export function harness(){
   component.click=()=>call('component.click',[],()=>{state.focused=true;},true,current);
   return{accessibilityScope:()=> 'all_windows',forObservation:check=>driverView(check),
    cleanup:drain=>call('cleanup',[drain],()=>{}),
-   layout:()=>call('layout',[],()=>JSON.stringify(nativeLayout(state)),false,current),
+   layout:()=>call('layout',[],()=>JSON.stringify(fixture.layout()),false,current),
    screenshot:()=>call('screenshot',[],()=>new ArrayBuffer(24),false,current),
    findWindow:filter=>call('findWindow',[filter],()=>filter.bundleName&&filter.bundleName!==state.app?null:{
     getBundleName:()=>call('window.getBundleName',[],()=>state.app,false,current),
@@ -70,6 +72,8 @@ export function harness(){
    getDisplaySize:()=>call('getDisplaySize',[],()=>({x:state.width,y:state.height}),false,current),
    getDisplayRotation:()=>call('getDisplayRotation',[],()=>state.rotation,false,current),
    click:(...args)=>call('click',args,()=>{},true,current),
+   longClick:(...args)=>call('longClick',args,()=>{},true,current),
+   doubleClick:(...args)=>call('doubleClick',args,()=>{},true,current),
    inputText:(point,text,mode)=>call('inputText',[point,text,mode],()=>{state.text+=text;},true,current),
    triggerCombineKeys:(...args)=>call('triggerCombineKeys',args,()=>{state.selected=true;},true,current),
    triggerKey:code=>call('triggerKey',[code],()=>{if(code===1)state.app='com.ohos.sceneboard';if(code===2055&&state.selected){state.text='';state.selected=false;}},true,current),

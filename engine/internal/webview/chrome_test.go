@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -74,6 +75,33 @@ func chromeFixture(t *testing.T, url string) string {
 	return ""
 }
 
+// A debugger endpoint and target URL can be published while Chrome is still
+// replacing its initial about:blank Document. Tests of an already loaded page
+// wait for that page's load event, never retry the product binding operation.
+func chromeDocumentFixture(t *testing.T, html string) (base, pageURL string) {
+	t.Helper()
+	loaded := make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fixture-ready" {
+			once.Do(func() { close(loaded) })
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, html+`<script>addEventListener('load',()=>fetch('/fixture-ready'),{once:true});</script>`)
+	}))
+	t.Cleanup(server.Close)
+	pageURL = server.URL + "/"
+	base = chromeFixture(t, pageURL)
+	select {
+	case <-loaded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("isolated fixture document did not finish loading")
+	}
+	return base, pageURL
+}
+
 type liveCDPAdapter struct {
 	base    string
 	app     string
@@ -96,29 +124,10 @@ func (a *liveCDPAdapter) Open(_ context.Context, _ contracts.Device, app string,
 }
 
 func TestDOMInputRevalidatesLiveStateAcrossSlowDebuggerReads(t *testing.T) {
-	ready := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/fixture-ready" {
-			ready <- struct{}{}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, `<button data-testid="action" onclick="this.textContent='Done'">Action</button><script>addEventListener('load',()=>fetch('/fixture-ready'),{once:true});</script>`)
-	}))
-	defer server.Close()
-	url := server.URL + "/"
+	base, url := chromeDocumentFixture(t, `<button data-testid="action" onclick="this.textContent='Done'">Action</button>`)
 	m, db, s, d, anchor, _ := managerFixture(t)
-	adapter := &liveCDPAdapter{base: chromeFixture(t, url), app: s.App}
+	adapter := &liveCDPAdapter{base: base, app: s.App}
 	m.adapters[d.Platform] = adapter
-	// DevToolsActivePort proves debugger availability, not that the initial
-	// navigation has committed. Test slow reads on this loaded document; an
-	// initial about:blank context may otherwise disappear between Bind calls.
-	select {
-	case <-ready:
-	case <-time.After(10 * time.Second):
-		t.Fatal("isolated fixture page did not finish loading")
-	}
 	binding, err := m.Bind(context.Background(), s, d, anchor, BindRequest{URL: url})
 	if err != nil {
 		t.Fatal(err)
@@ -219,26 +228,11 @@ document.querySelector('[data-testid="web-navigate"]').onclick=()=>location.hash
 </script></body></html>`
 	// srcdoc is HTML-escaped rather than relying on JavaScript escapes in HTML.
 	pageHTML = strings.ReplaceAll(pageHTML, `\"Frame done\"`, `&quot;Frame done&quot;`)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(pageHTML))
-	}))
-	defer server.Close()
-	pageURL := server.URL + "/"
-	base := chromeFixture(t, pageURL)
+	base, pageURL := chromeDocumentFixture(t, pageHTML)
 	m, db, s, d, obs, _ := managerFixture(t)
 	adapter := &liveCDPAdapter{base: base, app: s.App}
 	m.adapters[d.Platform] = adapter
-	var binding Binding
-	var err error
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		binding, err = m.Bind(context.Background(), s, d, obs, BindRequest{URL: pageURL})
-		if err == nil {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
+	binding, err := m.Bind(context.Background(), s, d, obs, BindRequest{URL: pageURL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,24 +376,10 @@ func TestDOMScrollKeepsFrameAndShadowIdentityAndDoesNotTurnReadsIntoInputs(t *te
 </body></html>`
 	// Keep the fixture deliberately outside the viewport. No special product
 	// page layout, larger window or test-side scrolling may expose its targets.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(pageHTML))
-	}))
-	defer server.Close()
-	pageURL := server.URL + "/"
-	base := chromeFixture(t, pageURL)
+	base, pageURL := chromeDocumentFixture(t, pageHTML)
 	m, db, s, d, obs, _ := managerFixture(t)
 	m.adapters[d.Platform] = &liveCDPAdapter{base: base, app: s.App}
-	var binding Binding
-	var err error
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		binding, err = m.Bind(context.Background(), s, d, obs, BindRequest{URL: pageURL})
-		if err == nil {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
+	binding, err := m.Bind(context.Background(), s, d, obs, BindRequest{URL: pageURL})
 	if err != nil {
 		t.Fatal(err)
 	}

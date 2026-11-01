@@ -1,7 +1,12 @@
 import type { UINode } from "./generated/protocol";
 import { nativeNodes, nativeSelectorMatches, portableNativeSelector, uniqueNativeTarget, type PortableSelector } from "./native-selection.ts";
 
-export type RecordedStep = string | Record<string, unknown>;
+export type RecordedStep =
+ | { operation: "launch" | "terminate"; params: Record<string, unknown> }
+ | { operation: "key"; params: { key: string } }
+ | { operation: "swipe"; params: { from: [number, number]; to: [number, number]; durationMs?: number } }
+ | { operation: "tap"; params: { selector: PortableSelector } }
+ | { operation: "type"; params: { selector: PortableSelector; text: string; replace: boolean } };
 
 type NodePath = { node: UINode; parent: NodePath | null };
 
@@ -57,10 +62,13 @@ export function recordingTap(nodes: UINode[], x: number, y: number): { selector:
 // A missing or ambiguous target stops recording. A draft must never quietly
 // choose the first list item or turn a capture-local handle into a stable ID.
 export function recordStep(operation: string, params: Record<string, unknown>, nodes: UINode[]): RecordedStep | null {
-  if (operation === "launch" || operation === "terminate") return operation;
-  if (operation === "key") return ["Enter", "Backspace", "Escape", "Back", "Home"].includes(params.key as string) ? { key: params.key } : null;
+  if (operation === "launch" || operation === "terminate") {
+    const options = Object.fromEntries(Object.entries(params).filter(([key]) => ["app", "abilityName", "arguments"].includes(key)));
+    return { operation, params: options };
+  }
+  if (operation === "key") return ["Enter", "Backspace", "Escape", "Back", "Home"].includes(params.key as string) ? { operation: "key", params: { key: String(params.key) } } : null;
   if (operation === "swipe" || operation === "gesture") {
-    // Flow supports a narrower movement range than direct native execution.
+    // Recording accepts only movements representable by the author API.
     // An unrepresentable action must stop recording rather than save a broken
     // draft or silently change the native action's duration or coordinates.
     const point = (value: unknown) => Array.isArray(value) && value.length === 2 &&
@@ -68,8 +76,8 @@ export function recordStep(operation: string, params: Record<string, unknown>, n
     if (Object.keys(params).some((key) => !["from", "to", "durationMs"].includes(key)) ||
         !point(params.from) || !point(params.to) ||
         (params.durationMs !== undefined && (typeof params.durationMs !== "number" ||
-          !Number.isInteger(params.durationMs) || params.durationMs < 100 || params.durationMs > 3000))) return null;
-    return { [operation]: params };
+          !Number.isInteger(params.durationMs) || params.durationMs < 10 || params.durationMs > 10000))) return null;
+    return { operation: "swipe", params: { from: params.from as [number, number], to: params.to as [number, number], ...(params.durationMs !== undefined ? { durationMs: params.durationMs as number } : {}) } };
   }
   if (operation !== "tap" && operation !== "type") return null;
   const flat = nativeNodes(nodes);
@@ -91,8 +99,8 @@ export function recordStep(operation: string, params: Record<string, unknown>, n
     ? uniqueNativeTarget(flat, authored as PortableSelector) === node ? authored : null
     : portableNativeSelector(node, flat);
   if (!selector) return null;
-  if (operation === "tap") return { tap: selector };
+  if (operation === "tap") return { operation: "tap", params: { selector: selector as PortableSelector } };
   if (typeof params.text !== "string" ||
       (params.replace !== undefined && typeof params.replace !== "boolean")) return null;
-  return { type: { selector, value: params.text, replace: params.replace ?? false } };
+  return { operation: "type", params: { selector: selector as PortableSelector, text: params.text, replace: params.replace ?? false } };
 }

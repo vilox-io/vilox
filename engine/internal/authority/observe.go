@@ -92,9 +92,6 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 		item.CaptureSeq = native.CaptureSeq
 		item.StudioStart = start
 		item.StudioEnd = store.Now()
-		if err := a.Store.Put(ctx, "evidence", item.EvidenceID, workspace, *item); err != nil {
-			return contracts.Observation{}, err
-		}
 	}
 	lock.Lock()
 	var current contracts.Device
@@ -122,7 +119,25 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	// The observation and retention-reference revision commit before the
 	// publication pins release. Its live hold now retains both captures until
 	// the attempt receives the references or the manual session closes.
-	return o, a.Store.Put(ctx, "observation", o.ObsID, workspace, o)
+	docs := make([]store.Doc, 0, len(items)+1)
+	events := make([]store.EventData, 0, len(items)+1)
+	for _, item := range items {
+		docs = append(docs, store.Doc{Kind: "evidence", ID: item.EvidenceID, Workspace: workspace, Value: *item})
+		events = append(events, store.EventData{Workspace: workspace, Kind: "evidence.updated", Subject: item.EvidenceID})
+	}
+	docs = append(docs, store.Doc{Kind: "observation", ID: o.ObsID, Workspace: workspace, Value: o})
+	events = append(events, store.EventData{Workspace: workspace, Kind: "observation.updated", Subject: o.ObsID})
+	// Captured objects/provenance are already durable and pinned. Seal their
+	// timing metadata, retained observation and existing notifications in one
+	// synchronous transaction under the same evidence/retention gate as Put.
+	gate := &a.Store.EvidenceState().Gate
+	gate.Lock()
+	defer gate.Unlock()
+	results, err := a.Store.CommitEvidenceGroups(ctx, []store.EvidenceCommit{{Docs: docs, Events: events, Guard: store.EvidenceGuard{Workspace: workspace}}})
+	if err != nil {
+		return o, err
+	}
+	return o, results[0].Err
 }
 
 // The durable generation changes with every input document mutation in the

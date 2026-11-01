@@ -16,29 +16,37 @@ import (
 	"testing"
 )
 
-const generatedMockFlow = `case: Search empty result
-requires:
-  search-hit: network
-  empty-state: ui
-network: {scope: search-empty}
-steps:
-  - launch
-  - tap: {id: search}
-  - check: {id: search-hit, network: {rule: search-response, within: "10s"}}
-  - check: {id: empty-state, ui: {id: empty, text: {equals: "No results"}}}
-`
-const generatedUIFlow = `case: Open screen
-requires: {screen: ui}
-steps:
-  - launch
-  - check: {id: screen, ui: {id: title, text: {equals: "Search"}}}
-`
+var generatedMockFlow = generatedPlanSource("Search empty result", generatedMockPlan())
+var generatedUIFlow = generatedPlanSource("Open screen", generatedUIPlan())
+
+func generatedPlanSource(title string, plan any) string {
+	source, err := compileAuthorPlan(title, plan)
+	if err != nil {
+		panic(err)
+	}
+	return source
+}
+
+func generatedMockPlan() map[string]any {
+	return map[string]any{"options": map[string]any{"requires": map[string]any{"search-hit": "network", "empty-state": "ui"}, "network": map[string]any{"scope": "search-empty"}}, "setup": []any{}, "cleanup": []any{}, "steps": []any{
+		map[string]any{"operation": "launch", "params": map[string]any{}},
+		map[string]any{"operation": "native.action", "params": map[string]any{"action": "tap", "selector": map[string]any{"id": "search"}}},
+		map[string]any{"operation": "check.network", "params": map[string]any{"obligationId": "search-hit", "rule": "search-response", "timeoutMs": 10000}},
+		map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "empty-state", "selector": map[string]any{"id": "empty"}, "matcher": "text", "expected": "No results"}},
+	}}
+}
+func generatedUIPlan() map[string]any {
+	return map[string]any{"options": map[string]any{"requires": map[string]any{"screen": "ui"}}, "setup": []any{}, "cleanup": []any{}, "steps": []any{
+		map[string]any{"operation": "launch", "params": map[string]any{}},
+		map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "screen", "selector": map[string]any{"id": "title"}, "matcher": "text", "expected": "Search"}},
+	}}
+}
 
 func proposedScopes() map[string]any {
 	return map[string]any{"search-empty": []any{map[string]any{"id": "search-response", "action": "mock", "method": "GET", "host": "api.example.test", "path": "/search", "status": 200, "body": `{"items":[]}`}}}
 }
-func plannerOutput(source string, scopes map[string]any) map[string]any {
-	result := map[string]any{"title": "Search empty result", "source": source, "publicExplanation": "Draft proposal from the supplied search interface; traffic and UI are not yet verified."}
+func plannerOutput(plan any, scopes map[string]any) map[string]any {
+	result := map[string]any{"title": "Search empty result", "plan": plan, "publicExplanation": "Draft proposal from the supplied search interface; traffic and UI are not yet verified."}
 	if scopes != nil {
 		result["mockScopes"] = scopes
 	}
@@ -89,56 +97,29 @@ func assertSameJSON(t *testing.T, got, want any) {
 	}
 }
 
-func TestPlannerReceivesFlowSyntaxAcceptedByTheWorker(t *testing.T) {
+func TestPlannerReceivesControlledPlanSchemaAndCompilesActualAuthorCalls(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
-	definition, err := o.Collect(ctx, "w", nil, nil, flowPlanningExample, map[string]string{"value": "sample", "expected": "Submitted: sample"})
-	if err != nil || len(definition.Manifest) != 1 {
-		t.Fatalf("planner syntax example did not compile: %v", err)
-	}
-	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
-	if _, err = o.PlanDraft(ctx, "w", "Verify the supplied input requirement", gateway); err != nil {
+	source, err := compileAuthorPlan("Search", generatedMockPlan())
+	if err != nil {
 		t.Fatal(err)
 	}
-	var request struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
+	definition := actualQualificationDefinition(t, source)
+	if len(definition.Manifest) != 1 {
+		t.Fatal("controlled plan did not collect", definition)
 	}
-	if err = json.Unmarshal([]byte(requestBody()), &request); err != nil {
+	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedUIPlan(), nil))
+	if _, err = o.PlanDraft(ctx, "w", "Verify supplied requirement", gateway); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(requestBody(), "Authoritative output JSON Schema") ||
-		!strings.Contains(requestBody(), "NetworkMockStateSpec") ||
-		!strings.Contains(requestBody(), "exactly one rule is selected per request") ||
-		!strings.Contains(requestBody(), "scrollIntoView") {
-		t.Fatal("planner did not receive the canonical Mock schema and target-scroll syntax")
-	}
-	for _, message := range request.Messages {
-		if message.Role != "user" {
-			continue
-		}
-		var parts []struct {
-			Text string `json:"text"`
-		}
-		if err = json.Unmarshal(message.Content, &parts); err != nil {
-			t.Fatal(err)
-		}
-		for _, part := range parts {
-			var content []struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal([]byte(part.Text), &content) == nil {
-				for _, item := range content {
-					if strings.Contains(item.Text, flowPlanningExample) {
-						return
-					}
-				}
-			}
+	for _, want := range []string{"Authoritative output JSON Schema", "AuthorPlan", "NetworkMockStateSpec", "exactly one rule is selected per request"} {
+		if !strings.Contains(requestBody(), want) {
+			t.Fatal("missing canonical planning contract", want)
 		}
 	}
-	t.Fatal("planner request omitted the executable Flow syntax reference")
+	if strings.Contains(source, "inlineFlow") || strings.Contains(source, "eval(") || !strings.Contains(source, "context.ui.locator") {
+		t.Fatal("plan was not compiled to ordinary SDK calls", source)
+	}
 }
 
 func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
@@ -156,7 +137,7 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockFlow, proposedScopes()))
+	gateway, requestBody := localMockPlanner(t, o, plannerOutput(generatedMockPlan(), proposedScopes()))
 	planned, err := o.PlanDraftWithContext(ctx, "w", "Verify search empty state", map[string]any{"empty": "No results"}, nil, "Open Search and submit", []string{"search.md"}, nil, gateway)
 	if err != nil {
 		t.Fatal(err)
@@ -214,41 +195,47 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 	}
 }
 func TestPlannerMockReferenceAndRuleRejections(t *testing.T) {
+	mutate := func(change func(map[string]any)) map[string]any { p := generatedMockPlan(); change(p); return p }
 	cases := []struct {
-		name, source string
-		scopes       map[string]any
-		want         string
+		name   string
+		plan   any
+		scopes map[string]any
+		want   string
 	}{
-		{"missing-scope", generatedUIFlow, proposedScopes(), "CASE_PLAN_MISSING_NETWORK_SCOPE"},
-		{"unknown-scope", strings.Replace(generatedMockFlow, "scope: search-empty", "scope: another", 1), proposedScopes(), "CASE_PLAN_NETWORK_SCOPE_MISSING"},
-		{"missing-rule", strings.Replace(generatedMockFlow, "rule: search-response", "rule: absent", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"rule-only-in-other-scope", strings.Replace(generatedMockFlow, "rule: search-response", "rule: other-response", 1), map[string]any{"search-empty": proposedScopes()["search-empty"], "other-scope": []any{map[string]any{"id": "other-response", "action": "pass"}}}, "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"comment-only-rule", "case: Search\nrequires: {hit: network}\nnetwork: {scope: search-empty}\nsteps: [launch]\n# rule: search-response\n", proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"comment-only-scope", generatedUIFlow + "# network: {scope: search-empty, rule: search-response}\n", proposedScopes(), "CASE_PLAN_MISSING_NETWORK_SCOPE"},
-		{"ui-obligation", strings.Replace(generatedMockFlow, "search-hit: network", "search-hit: ui", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"ui-takes-precedence", strings.Replace(generatedMockFlow, "network: {rule: search-response, within: \"10s\"}", "ui: {id: title}, network: {rule: search-response}", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"optional-only-check", strings.Replace(generatedMockFlow, "search-hit: network", "search-hit: {source: network, required: false}", 1), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
-		{"no-mock-for-reference", generatedMockFlow, nil, "CASE_PLAN_NETWORK_SCOPE_MISSING"},
-		{"empty-scope", generatedMockFlow, map[string]any{" ": []any{map[string]any{"id": "r", "action": "pass"}}}, "MODEL_OUTPUT_INVALID"},
-		{"empty-rule-list", generatedMockFlow, map[string]any{"search-empty": []any{}}, "MODEL_OUTPUT_INVALID"},
-		{"unknown-rule-field", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass", "unknown": true}}}, "MODEL_OUTPUT_INVALID"},
-		{"duplicate-rule-id", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass"}, map[string]any{"id": "r", "action": "pass"}}}, "MOCK_SCOPE_INVALID"},
-		{"unreachable-rule", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "search-response", "action": "mock", "method": "GET", "path": "/search", "status": 200, "body": "{}"}, map[string]any{"id": "never-selected", "action": "pass", "method": "GET", "path": "/search"}}}, "NETWORK_RULE_UNREACHABLE"},
-		{"mock-without-status", generatedMockFlow, map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "mock"}}}, "MOCK_SCOPE_INVALID"},
-		{"duplicate-yaml-key", generatedMockFlow + "network: {scope: search-empty}\n", proposedScopes(), "CASE_PLAN_FLOW_INVALID"},
-		{"multiple-yaml-documents", generatedMockFlow + "---\ncase: second\n", proposedScopes(), "CASE_PLAN_FLOW_INVALID"},
+		{"missing-scope", generatedUIPlan(), proposedScopes(), "CASE_PLAN_MISSING_NETWORK_SCOPE"},
+		{"unknown-scope", mutate(func(p map[string]any) { p["options"].(map[string]any)["network"] = map[string]any{"scope": "another"} }), proposedScopes(), "CASE_PLAN_NETWORK_SCOPE_MISSING"},
+		{"missing-rule", mutate(func(p map[string]any) {
+			p["steps"].([]any)[2].(map[string]any)["params"].(map[string]any)["rule"] = "absent"
+		}), proposedScopes(), "CASE_PLAN_NETWORK_RULE_MISSING"},
+		{"ui-obligation", mutate(func(p map[string]any) {
+			p["options"].(map[string]any)["requires"].(map[string]any)["search-hit"] = "ui"
+		}), proposedScopes(), "CASE_PLAN_NETWORK_CHECK_INVALID"},
+		{"optional-only", mutate(func(p map[string]any) {
+			p["options"].(map[string]any)["requires"].(map[string]any)["search-hit"] = map[string]any{"source": "network", "required": false}
+		}), proposedScopes(), "CASE_PLAN_NETWORK_CHECK_INVALID"},
+		{"no-mock", generatedMockPlan(), nil, "CASE_PLAN_NETWORK_SCOPE_MISSING"},
+		{"raw-source", generatedMockFlow, proposedScopes(), "MODEL_OUTPUT_INVALID"},
+		{"arbitrary-import", map[string]any{"source": "import 'node:fs'"}, nil, "MODEL_OUTPUT_INVALID"},
+		{"arbitrary-call", mutate(func(p map[string]any) {
+			p["steps"] = []any{map[string]any{"operation": "eval", "params": map[string]any{"source": "process.exit()"}}}
+		}), proposedScopes(), "MODEL_OUTPUT_INVALID"},
+		{"empty-scope", generatedMockPlan(), map[string]any{" ": []any{map[string]any{"id": "r", "action": "pass"}}}, "MODEL_OUTPUT_INVALID"},
+		{"empty-rule-list", generatedMockPlan(), map[string]any{"search-empty": []any{}}, "MODEL_OUTPUT_INVALID"},
+		{"unknown-rule-field", generatedMockPlan(), map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass", "unknown": true}}}, "MODEL_OUTPUT_INVALID"},
+		{"duplicate-rule-id", generatedMockPlan(), map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "pass"}, map[string]any{"id": "r", "action": "pass"}}}, "MOCK_SCOPE_INVALID"},
+		{"mock-without-status", generatedMockPlan(), map[string]any{"search-empty": []any{map[string]any{"id": "r", "action": "mock"}}}, "MOCK_SCOPE_INVALID"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := verificationFixture(t)
-			gateway, _ := localMockPlanner(t, o, plannerOutput(tc.source, tc.scopes))
+			gateway, _ := localMockPlanner(t, o, plannerOutput(tc.plan, tc.scopes))
 			_, err := o.PlanDraft(context.Background(), "w", "Search", gateway)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v want %s", err, tc.want)
 			}
 			rows, e := o.Store.List(context.Background(), "case_draft", "w")
 			if e != nil || len(rows) != 1 {
-				t.Fatal("rejected proposal persisted a draft", e, len(rows))
+				t.Fatal("rejected plan persisted draft", e, len(rows))
 			}
 		})
 	}
@@ -261,15 +248,15 @@ func TestPlannerPreservesSuppliedMocksAndRejectsConflicts(t *testing.T) {
 			var output map[string]any
 			switch mode {
 			case "omitted":
-				output = plannerOutput(generatedMockFlow, nil)
+				output = plannerOutput(generatedMockPlan(), nil)
 			case "identical":
-				output = plannerOutput(generatedMockFlow, proposedScopes())
+				output = plannerOutput(generatedMockPlan(), proposedScopes())
 			case "removed":
-				output = plannerOutput(generatedMockFlow, map[string]any{})
+				output = plannerOutput(generatedMockPlan(), map[string]any{})
 			default:
 				changed := proposedScopes()
 				changed["search-empty"].([]any)[0].(map[string]any)["body"] = `{"items":["changed"]}`
-				output = plannerOutput(generatedMockFlow, changed)
+				output = plannerOutput(generatedMockPlan(), changed)
 			}
 			gateway, _ := localMockPlanner(t, o, output)
 			result, err := o.PlanDraftWithContext(context.Background(), "w", "Search", nil, supplied, "", nil, nil, gateway)
@@ -288,7 +275,7 @@ func TestPlannerPreservesSuppliedMocksAndRejectsConflicts(t *testing.T) {
 }
 func TestPlannerAllowsUIOnlyAndDoesNotInventMissingModel(t *testing.T) {
 	o, _ := verificationFixture(t)
-	gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIFlow, nil))
+	gateway, _ := localMockPlanner(t, o, plannerOutput(generatedUIPlan(), nil))
 	result, err := o.PlanDraft(context.Background(), "w", "Open screen", gateway)
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +306,7 @@ func TestMockScopeContractHasSameBoundsForPlanAndSave(t *testing.T) {
 	}
 	invalid = append(invalid, map[string]any{"s": rules})
 	for _, scopes := range invalid {
-		if contracts.Validate("PlannedCase", plannerOutput(generatedMockFlow, scopes)) == nil || validateMockScopes(context.Background(), scopes) == nil {
+		if contracts.Validate("PlannedCase", plannerOutput(generatedMockPlan(), scopes)) == nil || validateMockScopes(context.Background(), scopes) == nil {
 			t.Fatal("planner/save accepted unbounded or empty scopes", scopes)
 		}
 	}

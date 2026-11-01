@@ -6,7 +6,7 @@ import type { Perform } from "../types";
 export const MODEL_CAPABILITIES = ["generate", "decide", "vision", "readText"] as const;
 type Capability = typeof MODEL_CAPABILITIES[number];
 type Context = { workspace: string; online: boolean };
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
+type Invoke = typeof call;
 export type SettingsUpdate = { expectedRevision: number; connections: ModelConnection[]; bindings: ModelBindings };
 export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string };
 const protocols = ["openai-responses", "chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
@@ -87,7 +87,7 @@ export function createModelSettings(context: () => Context, notify: (view: Model
   const current = (at: number, owner: Context) => at === revision && context().online && context().workspace === owner.workspace;
   const publish = (next: ModelSettingsView) => { view = next; notify(next); };
   async function read(owner: Context, at: number) {
-    const value = await invoke<Settings>("model.get", owner.workspace, {});
+    const value = await invoke("model.get", owner.workspace, {});
     if (!current(at, owner)) return;
     const result = configurationResult(value, owner.workspace);
     publish({ ...owner, loading: false, saving: false, revision: at, result, error: "" });

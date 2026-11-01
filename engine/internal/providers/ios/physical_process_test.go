@@ -88,7 +88,7 @@ touch "$4-seen"
 	}
 	products := filepath.Join(root, "products", "Debug-iphonesimulator")
 	runner := filepath.Join(products, "ViloxAutomation-Runner.app")
-	for bundle, id := range map[string]string{runner: runnerBundleID, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"): "dev.vilox.automation", filepath.Join(products, "ViloxMobile.app"): "dev.vilox.mobile"} {
+	for bundle, id := range map[string]string{runner: runnerBundleID, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"): "dev.vilox.automation"} {
 		writeBundle(t, bundle, id, "iPhoneOS", 2, macho.CpuArm64)
 		if strings.HasSuffix(bundle, ".app") {
 			if err := os.WriteFile(filepath.Join(bundle, "embedded.mobileprovision"), []byte("metadata-only profile fixture"), 0600); err != nil {

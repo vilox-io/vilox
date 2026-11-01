@@ -208,7 +208,7 @@ func TestSimulatorLifecycleAndProxyPinFullAVDIdentity(t *testing.T) {
 		t.Fatal("proxy collapsed AVD to image serial", metadata)
 	}
 	route := proxyroute.Route{PlatformIdentityRef: d.PlatformIdentityRef, HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: metadata}
-	if _, _, _, err := p.proxyTransport(context.Background(), route); err != nil {
+	if _, _, _, err := p.proxyTransport(context.Background(), proxyroute.HostBinding(route)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte("/tmp/another.avd\nOK\n"), 0600); err != nil {
@@ -217,7 +217,7 @@ func TestSimulatorLifecycleAndProxyPinFullAVDIdentity(t *testing.T) {
 	if err := transport.verify(context.Background()); err == nil {
 		t.Fatal("pinned transport crossed AVDs")
 	}
-	if _, _, _, err := p.proxyTransport(context.Background(), route); err == nil {
+	if _, _, _, err := p.proxyTransport(context.Background(), proxyroute.HostBinding(route)); err == nil {
 		t.Fatal("proxy crossed AVDs")
 	}
 	if _, err := p.pinLifecycleTransport(context.Background(), d); err == nil {

@@ -181,7 +181,7 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 		resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", endpoint.AttemptID, true
 	}
 	if err := m.claim(ctx, session, route, resource); err != nil {
-		return route, err
+		return route, store.DeviceRoutePortError(err)
 	}
 	if err := m.verifyListener(ctx, route.WorkspaceID, route.SessionID, route.DeviceID, route.HostAddress); err != nil {
 		route.State, route.ErrorCode, route.ProofRef = "closed", "PROXY_ROUTE_LISTENER_UNAVAILABLE", "proxy-route-not-dispatched:"+id
@@ -282,7 +282,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	proof := ""
 	if adapter == nil {
 		err = errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
-	} else if route.Kind == "reverse" && route.StudioInstance != m.studio {
+	} else if route.Kind == "reverse" && (route.StudioInstance != m.studio || route.State == "unresolved" && route.ErrorCode == "PROXY_ROUTE_CLOSE_UNCONFIRMED") {
 		proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
 	} else {
 		proof, err = adapter.CloseProxyRoute(ctx, route)
@@ -300,6 +300,10 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	}
 	if err != nil || proof == "" {
 		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_CLOSE_UNCONFIRMED"
+		var rejected *Error
+		if errors.As(err, &rejected) && rejected.BeforeEffect {
+			route.ErrorCode = "PROXY_ROUTE_CLOSE_NOT_DISPATCHED"
+		}
 		resource.Status, resource.Reason = "unresolved", "proxy route closure or ownership unconfirmed"
 		return route, errors.Join(err, errors.New(route.ErrorCode), persist())
 	}

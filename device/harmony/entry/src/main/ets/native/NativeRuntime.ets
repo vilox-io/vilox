@@ -1,10 +1,20 @@
 import util from '@ohos.util';
-import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext } from '../protocol/Generated';
+import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
+  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage } from './NativeReadError';
+import { actNow } from './NativeAct';
+
+interface ActRecord { fingerprint: string; promise?: Promise<NativeActResult>; result?: NativeActResult; }
+function canonical(value: Object): string {
+  if (value === null || typeof value !== 'object') { return JSON.stringify(value); }
+  if (Array.isArray(value)) { return '[' + (value as Array<Object>).map((item: Object): string => canonical(item)).join(',') + ']'; }
+  const object = value as Record<string, Object>;
+  return '{' + Object.keys(object).sort().map((key: string): string => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
+}
 
 // Owns one execution session and one SDK lane for its entire lifetime. HTTP
 // connections own no mutable UI state and cannot turn EOF into cancellation.
@@ -14,6 +24,10 @@ export class NativeRuntime {
   private config: Bootstrap;
   private driver: UiTestBackend;
   private opening: boolean = false;
+  // Receipts live for this entire session. Opening a new session discards the
+  // ledger atomically with replacing the executor; no count-based eviction can
+  // make an accepted action eligible for a second injection.
+  private actions: Map<string, ActRecord> = new Map();
   constructor(config: Bootstrap, driver: UiTestBackend) {
     this.config = config; this.driver = driver;
     this.session = new ExecutionSession(util.generateRandomUUID(true));
@@ -36,6 +50,7 @@ export class NativeRuntime {
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
       this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver);
+      this.actions.clear();
       return this.hello(this.config.deviceId);
     } catch (error) {
       // Failed cleanup cannot open admission to resources whose lifetime is
@@ -43,6 +58,70 @@ export class NativeRuntime {
       this.session.requireRestart();
       throw error as Error;
     } finally { this.opening = false; }
+  }
+  private actResult(request: NativeActRequest, failure: string): NativeActResult {
+    return { actionId: request.actionId, sessionId: request.sessionId, effect: 'not_applied', failure: failure,
+      timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
+  }
+  async act(request: NativeActRequest): Promise<NativeActResult> {
+    if (request.sessionId !== this.session.id) { return this.actResult(request, 'SESSION_CHANGED'); }
+    const fingerprint = canonical(JSON.parse(JSON.stringify(request)) as Object);
+    const prior = this.actions.get(request.actionId);
+    if (prior !== undefined) {
+      if (prior.fingerprint !== fingerprint) { return this.actResult(request, 'INVALID_REQUEST'); }
+      return prior.promise!;
+    }
+    const record: ActRecord = { fingerprint: fingerprint };
+    this.actions.set(request.actionId, record);
+    record.promise = this.runAct(request).then((result: NativeActResult): NativeActResult => { record.result = result; return result; });
+    return record.promise;
+  }
+  private async runAct(request: NativeActRequest): Promise<NativeActResult> {
+    let task: ExecutionTask;
+    try {
+      const params: Record<string, Object> = {};
+      const command: NativeCommand = { protocolVersion: request.protocolVersion, requestId: request.actionId,
+        sessionId: request.sessionId, sequence: request.sequence, operation: 'act', params: params };
+      task = this.session.begin(command);
+      task.deadline = actNow() + request.timeoutMs;
+    } catch (error) {
+      const code = error instanceof ExecutionAdmissionFailure ? error.code : '';
+      return this.actResult(request, code === 'NATIVE_SESSION_CHANGED' ? 'SESSION_CHANGED' : code === 'NATIVE_SESSION_BUSY' ?
+        'SESSION_BUSY' : code === 'NATIVE_SEQUENCE_REJECTED' ? 'SEQUENCE_CONSUMED' : 'SESSION_STOPPING');
+    }
+    let result: NativeActResult;
+    try { result = await this.executor.act(request, task); }
+    catch (error) {
+      result = this.actResult(request, task.inFlight ? 'INJECTION_UNCONFIRMED' : 'INJECTION_FAILED');
+      result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
+    }
+    let uncertain = task.inFlight || task.resourceUncertain;
+    if (!uncertain) {
+      try { await this.driver.cleanup(true); }
+      catch (error) {
+        uncertain = true;
+        // Resource closure uncertainty closes admission, but cannot erase a
+        // settled SDK input completion from the receipt.
+        if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
+      }
+    }
+    if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
+    if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
+    this.session.finish(task, uncertain);
+    return result;
+  }
+  async queryAct(request: NativeActQuery): Promise<NativeActQueryResult> {
+    this.session.requireSession(request.sessionId);
+    const record = this.actions.get(request.actionId);
+    if (record === undefined) { return { actionId: request.actionId, status: 'unknown' }; }
+    if (record.result === undefined && request.waitMs !== undefined && request.waitMs > 0) {
+      let timer: number = -1;
+      try {
+        await Promise.race([record.promise!, new Promise<void>((resolve: () => void): void => { timer = setTimeout(resolve, request.waitMs!); })]);
+      } finally { clearTimeout(timer); }
+    }
+    return record.result === undefined ? { actionId: request.actionId, status: 'running' } :
+      { actionId: request.actionId, status: 'finished', result: record.result };
   }
   async execute(command: NativeCommand): Promise<NativeExecutionReply> {
     let task: ExecutionTask;

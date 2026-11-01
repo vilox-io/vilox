@@ -12,8 +12,8 @@ import (
 	"dev.vilox/engine/internal/extensions"
 )
 
-// Test Studio accepts only testing contributions. Platform CLI code is never
-// executed by the Engine, including when it shares the same plugin directory.
+// These plugin operations accept only testing contributions. Explicit decoder
+// contributions use the separate network catalog and invocation boundary.
 func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
 	m := extensions.Manager{Root: s.Store.Root, Kind: "testing"}
 	x := r.Params
@@ -105,28 +105,11 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 			if err != nil {
 				return nil, err
 			}
-			inputs := map[string]string{}
-			for k, v := range template.Inputs {
-				inputs[k] = v
-			}
-			if x["inputs"] != nil {
-				selected, err := decodeParams[map[string]string](x["inputs"])
-				if err != nil {
-					return nil, err
-				}
-				for k, v := range selected {
-					inputs[k] = v
-				}
-			}
 			title := str(x, "title")
 			if title == "" {
 				title = template.Title
 			}
-			data, err = extensions.Render(data, inputs)
-			if err != nil {
-				return nil, err
-			}
-			return s.Orchestrator.SaveDraft(ctx, r.WorkspaceID, "", title, string(data), template.SourceKind, inputs, template.MockScopes, nil)
+			return s.Orchestrator.SaveDraft(ctx, r.WorkspaceID, "", title, string(data), template.SourceKind, template.MockScopes, nil)
 		}
 		return nil, errors.New("PLUGIN_TEMPLATE_NOT_FOUND")
 	}

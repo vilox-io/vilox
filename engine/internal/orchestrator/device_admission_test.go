@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,7 +60,7 @@ func independentRunFixture(t *testing.T, withNetwork bool) (*Orchestrator, *test
 	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const id=process.env.VILOX_ATTEMPT_ID;
 const call=async(operation,params)=>{const r=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:id,operation,params})});const v=await r.json();if(!r.ok)throw Error(v.error.code);return v};
 await call('launch',{inputId:id+':launch'});await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'});
-console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`
+emitResult({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false});`
 	o.Workers.Bootstrap = testworker.Write(t, "export const independentLanes=true;\n", script)
 	first := workersup.ManifestTest{TestID: "first", Title: "first independent case", Hash: "first"}
 	first.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
@@ -73,13 +72,17 @@ console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error
 		first.Options.Network.Scope = "capture"
 	}
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "mockScopes": map[string]any{"capture": []any{}}}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion,
+	snapshot := workersup.Snapshot{SourceGraph: map[string]string{}, Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion,
 		BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{first, next}, Config: config}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot.Hash = workersup.Hash([]byte(strings.TrimSuffix(string(raw), `,"hash":""}`) + "}"))
+	valueHash, hashErr := workersup.SnapshotHash(raw)
+	if hashErr != nil {
+		t.Fatal(hashErr)
+	}
+	snapshot.Hash = valueHash
 	raw, err = json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)

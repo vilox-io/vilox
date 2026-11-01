@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -55,6 +56,7 @@ type Order struct {
 // are requests, and POST /qa/reset returns to the initial state.
 type Lab struct {
 	mux      *http.ServeMux
+	instance string
 	products []Product
 
 	mu         sync.Mutex
@@ -70,16 +72,21 @@ type Lab struct {
 }
 
 func NewLab() *Lab {
-	l := &Lab{mux: http.NewServeMux()}
+	l := &Lab{mux: http.NewServeMux(), instance: rand.Text()}
 	for i := 1; i <= 20; i++ {
 		l.products = append(l.products, Product{ID: fmt.Sprintf("p%02d", i), Name: fmt.Sprintf("Product %d", i), PriceCents: 990 + 100*(i-1)})
 	}
 	l.reset()
 	m := l.mux
+	m.HandleFunc("GET /qa/preparation", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]string{"instance": l.instance})
+	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("POST /api/login", l.login)
 	m.HandleFunc("GET /api/items", l.items)
-	m.HandleFunc("GET /api/products", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"products": l.products}) })
+	m.HandleFunc("GET /api/products", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]any{"products": l.products})
+	})
 	m.HandleFunc("GET /api/products/{id}", l.product)
 	m.HandleFunc("POST /api/orders", l.createOrder)
 	m.HandleFunc("GET /api/orders", l.listOrders)
@@ -92,7 +99,10 @@ func NewLab() *Lab {
 	m.HandleFunc("POST /vilox.lab.v1.Lab/Echo", l.grpcEcho)
 	m.HandleFunc("GET /web/frame", frame)
 	m.HandleFunc("GET /qa/state", l.state)
-	m.HandleFunc("POST /qa/reset", func(w http.ResponseWriter, _ *http.Request) { l.reset(); writeJSON(w, 200, map[string]bool{"ok": true}) })
+	m.HandleFunc("POST /qa/reset", func(w http.ResponseWriter, _ *http.Request) {
+		l.reset()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	m.HandleFunc("POST /qa/faults", l.addFault)
 	m.HandleFunc("DELETE /qa/faults", func(w http.ResponseWriter, _ *http.Request) {
 		l.mu.Lock()
@@ -115,6 +125,11 @@ func (l *Lab) reset() {
 // ServeHTTP records every non-/qa request, applies fault injection to /api
 // paths, then dispatches.
 func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// App requests must reach the same instance the host preparation inspected.
+	if r.Header.Get("X-Lab-Client") != "" && r.Header.Get("X-Lab-Server-Instance") != l.instance {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "LAB_PREPARATION_SERVER_MISMATCH"})
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/qa/") || r.URL.Path == "/healthz" {
 		l.mux.ServeHTTP(w, r)
 		return

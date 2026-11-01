@@ -1,0 +1,44 @@
+// Wire schema from the local bapis reference; language generator options omitted.
+syntax = "proto3";
+
+// `buf.bilibili.co:"bapis/bapis-gen,prefergogo"`
+
+package bilibili.metadata.device;
+
+
+// 设备信息
+message Device {
+    // 产品编号
+    // 数据平台分配：粉=1、白=2、蓝=3、直播姬=4、HD=5、海外=6、OTT=7、漫画=8、TV野版=9、小视频=10、网易漫画=11、网易漫画lite=12、网易漫画HD=13、国际版=14
+    int32 app_id = 1;
+    // 版本号(version_code)
+    int32 build = 2;
+    // 设备id
+    string buvid = 3;
+    // 包类型
+    string mobi_app = 4;
+    // 平台：ios/android
+    string platform = 5;
+    // 运行设备
+    string device = 6;
+    // 渠道
+    string channel = 7;
+    // 手机品牌
+    string brand = 8;
+    // 手机型号
+    string model = 9;
+    // 系统版本
+    string osver = 10;
+    // 本地设备指纹
+    string fp_local = 11;
+    // 远程设备指纹
+    string fp_remote = 12;
+    // 版本号(version_name)
+    string version_name = 13;
+    // 设备指纹, 不区分本地或远程设备指纹，作为推送目标的索引.
+    string fp = 14;
+    // 设备新装/重装app后第一次打开的时间
+    int64 fts = 15;
+    // 游客id
+    string guest_id = 16;
+}

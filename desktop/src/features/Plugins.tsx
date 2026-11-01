@@ -1,31 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
-import type { CaseDraftBase } from "../generated/protocol";
+import type { CaseDraftBase, NetworkDecoder, TestingPlugin as Plugin, TestingPluginTemplate as Template, TestingPluginAsset as Asset, MethodParams } from "../generated/protocol";
 import { PathPicker } from "../native-picker";
 
-type Template = {
-  id: string;
-  title: string;
-  description: string;
-  inputs?: Record<string, string>;
-};
-type Asset = {
-  id: string;
-  name: string;
-  kind: "fixture" | "protocol" | "recipe";
-  path: string;
-};
-type Plugin = {
-  id: string;
-  name: string;
-  version: string;
-  kind: "testing";
-  description: string;
-  enabled: boolean;
-  problem?: string;
-  templates?: Template[];
-  assets?: Asset[];
-};
+type ManageMethod = "plugin.install" | "plugin.enable" | "plugin.remove";
+type ManageRequest = { [M in ManageMethod]: [method: M, params: MethodParams<M>] }[ManageMethod];
 
 export function PluginCenter({
   workspace,
@@ -37,6 +16,7 @@ export function PluginCenter({
   created: (reference: CaseDraftBase) => void;
 }) {
   const [plugins, setPlugins] = useState<Plugin[]>([]);
+  const [decoders, setDecoders] = useState<NetworkDecoder[]>([]);
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,8 +36,20 @@ export function PluginCenter({
   async function refresh() {
     const visit = ++owner.current.visit;
     try {
-      const value = await call<Plugin[]>("plugin.list", "", {});
+      const [testing, decoding] = await Promise.allSettled([
+        call("plugin.list", "", {}),
+        workspace ? call("network.decoders", workspace, {}) : Promise.resolve<NetworkDecoder[]>([]),
+      ]);
       if (!owner.current.online || visit !== owner.current.visit) return;
+      const failures: string[] = [];
+      if (decoding.status === "fulfilled") setDecoders(decoding.value);
+      else failures.push("解码器目录读取失败：" + String(decoding.reason));
+      if (testing.status === "rejected") {
+        failures.push("测试插件目录读取失败：" + String(testing.reason));
+        setError(failures.join("；"));
+        return;
+      }
+      const value = testing.value;
       if (
         !Array.isArray(value) ||
         value.some(
@@ -69,6 +61,7 @@ export function PluginCenter({
       )
         throw new Error("测试插件目录无效。");
       setPlugins(value);
+      setError(failures.join("；"));
     } catch (e) {
       if (visit === owner.current.visit)
         setError(e instanceof Error ? e.message : "插件目录读取失败。");
@@ -86,14 +79,18 @@ export function PluginCenter({
       operation.current++;
     };
   }, [online, workspace]);
-  async function manage(method: string, params: Record<string, unknown>) {
+  async function manage(...request: ManageRequest) {
     const visit = ++operation.current;
     setAsset(undefined);
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await call(method, "", params);
+      switch (request[0]) {
+        case "plugin.install": await call(request[0], "", request[1]); break;
+        case "plugin.enable": await call(request[0], "", request[1]); break;
+        case "plugin.remove": await call(request[0], "", request[1]); break;
+      }
       if (visit !== operation.current || !owner.current.online) return;
       await refresh();
       if (visit === operation.current)
@@ -105,24 +102,17 @@ export function PluginCenter({
       if (visit === operation.current) setBusy(false);
     }
   }
-  async function create(p: Plugin, t: Template, form: FormData) {
+  async function create(p: Plugin, t: Template) {
     const visit = ++operation.current;
     const selected = workspace;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const inputs = Object.fromEntries(
-        Object.keys(t.inputs ?? {}).map((key) => [
-          key,
-          String(form.get(key) ?? ""),
-        ]),
-      );
-      const result = await call<CaseDraftBase>("plugin.createCase", selected, {
+      const result = await call("plugin.createCase", selected, {
         id: p.id,
         version: p.version,
         template: t.id,
-        inputs,
       });
       if (
         visit !== operation.current ||
@@ -147,7 +137,7 @@ export function PluginCenter({
     setAsset({ plugin: p.id, version: p.version, item });
     setTarget("fixtures/" + p.id + "/" + item.path.split("/").at(-1));
     try {
-      const result = await call<{ content: string }>("plugin.readAsset", "", {
+      const result = await call("plugin.readAsset", "", {
         id: p.id,
         version: p.version,
         asset: item.id,
@@ -180,7 +170,7 @@ export function PluginCenter({
     setError("");
     setNotice("");
     try {
-      const result = await call<{ path: string }>(
+      const result = await call(
         "plugin.copyAsset",
         selected,
         {
@@ -219,7 +209,7 @@ export function PluginCenter({
             value={source}
             onChange={(e) => setSource(e.target.value)}
             required
-            placeholder="/path/to/bilibili-test.vilox-plugin"
+            placeholder="/path/to/business-tests.vilox-plugin"
           />
         </label>
         <PathPicker
@@ -257,8 +247,7 @@ export function PluginCenter({
       )}
       {online && !plugins.length && (
         <p>
-          尚未安装业务测试插件。通用测试和 Vilox Demo 可独立使用；Bilibili
-          测试插件从你的私有来源导入。
+          尚未安装业务测试插件。通用测试和 Vilox Demo 可独立使用。
         </p>
       )}
       {plugins.map((p) => (
@@ -295,15 +284,10 @@ export function PluginCenter({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void create(p, t, new FormData(e.currentTarget));
+                    void create(p, t);
                   }}
                 >
-                  {Object.entries(t.inputs ?? {}).map(([key, value]) => (
-                    <label key={key}>
-                      {key}
-                      <input name={key} defaultValue={value} />
-                    </label>
-                  ))}
+                  <p>创建可编辑的 TypeScript 用例副本，模板常量可在用例编辑器修改。</p>
                   <button
                     className="primary"
                     disabled={!online || busy || !workspace}
@@ -341,6 +325,19 @@ export function PluginCenter({
           )}
         </article>
       ))}
+      <section className="panel">
+        <h3>CLI 业务解码扩展</h3>
+        <p>由本机 CLI 安装与管理，在网络请求详情中显式选择解码器。测试资产插件与 CLI 扩展各自独立。</p>
+        <pre>vilox plugin install --source /path/to/decoder.vilox-plugin</pre>
+        {online && !workspace && <p>选择项目后查看可用解码器。</p>}
+        {online && workspace && !decoders.length && <p>尚无声明业务解码器的 CLI 扩展。</p>}
+        {decoders.map((decoder) => <article key={`${decoder.pluginId}:${decoder.pluginVersion}:${decoder.decoderId}`}>
+          <h4>{decoder.pluginName} <small>{decoder.pluginVersion}</small></h4>
+          <p>{decoder.title}</p>
+          <p><code>{decoder.pluginId}</code> · <code>{decoder.decoderId}</code> · {decoder.enabled ? "已启用" : "已停用"}</p>
+          {decoder.problem && <p className="warning-text">{decoder.problem}</p>}
+        </article>)}
+      </section>
       {asset && (
         <section className="panel">
           <h3>{asset.item.name}</h3>

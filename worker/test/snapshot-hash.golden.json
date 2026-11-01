@@ -1,0 +1,25 @@
+{
+  "value": {
+    "z": null,
+    "nested": {
+      "2": "numeric key",
+      "10": "ten",
+      "𐀀": "astral",
+      "": "bmp",
+      "text": "中文<>&  \\u2028\n\t\""
+    },
+    "array": [
+      true,
+      false,
+      null,
+      0,
+      1e-7,
+      0.000001,
+      12.345,
+      9007199254740991
+    ],
+    "hash": "excluded"
+  },
+  "canonical": "{\"array\":[true,false,null,0,1e-7,0.000001,12.345,9007199254740991],\"nested\":{\"10\":\"ten\",\"2\":\"numeric key\",\"text\":\"中文<>&  \\\\u2028\\n\\t\\\"\",\"𐀀\":\"astral\",\"\":\"bmp\"},\"z\":null}",
+  "hash": "2fe3fed042664a435b9a976ca9fcab1d78768d61db2242b1c3df6c201ac4e1c8"
+}

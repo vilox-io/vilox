@@ -1,6 +1,6 @@
 import type { Session } from "./types";
 import { StudioError, type StudioRequestReference } from "./bridge";
-import type { NetworkMockStateSelection } from "./generated/protocol";
+import type { NetworkMockStateSelection, MethodParams } from "./generated/protocol";
 
 export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "ruleRevision" | "mockStates" | "state" | "borrowedBy" | "rulesOmitted">;
 export type NetworkApplyResult = {
@@ -33,7 +33,7 @@ export function networkTargetChanged(target: NetworkTarget, sessions: Session[],
   return !session || !!networkTargetReason(session, workspace) ||
     JSON.stringify(selectNetworkTarget(session, workspace)) !== JSON.stringify(target);
 }
-export function networkApplyParams(workspace: string, selected: readonly NetworkTarget[], sessions: Session[], revision: string): Record<string, unknown> {
+export function networkApplyParams(workspace: string, selected: readonly NetworkTarget[], sessions: Session[], revision: string): MethodParams<"network.apply"> {
   if (typeof revision !== "string" || !revision) throw new Error("请先保存当前规则版本，再明确应用。");
   if (!selected.length) throw new Error("请明确选择要应用 Mock 的会话；未选择的设备保持原规则。");
   const ids = selected.map((target) => target.sessionId);
@@ -45,11 +45,11 @@ export function networkApplyParams(workspace: string, selected: readonly Network
 }
 export async function applyNetworkTargets(
   workspace: string, selected: readonly NetworkTarget[], sessions: Session[], revision: string,
-  invoke: (method: string, workspace: string, params: Record<string, unknown>) => Promise<NetworkApplyResult>,
+  invoke: (method: "network.apply", workspace: string, params: MethodParams<"network.apply">) => Promise<NetworkApplyResult>,
   stateSelections: readonly NetworkMockStateSelection[] = [],
 ): Promise<NetworkApplyResult> {
   const params = networkApplyParams(workspace, selected, sessions, revision);
-  if (stateSelections.length) params.stateSelections = stateSelections;
+  if (stateSelections.length) params.stateSelections = [...stateSelections];
   let result: unknown;
   let uncertain: StudioError | undefined;
   try {

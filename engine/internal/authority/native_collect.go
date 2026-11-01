@@ -327,6 +327,9 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 			}
 			return finish(reason, false, err)
 		}
+		if request.App != "" && request.App != page.observation.AppContext {
+			return finish("interrupted", false, errors.New("APP_CONTEXT_MISMATCH"))
+		}
 		if origin != "" && origin != page.context {
 			return finish("context_changed", false, nil)
 		}
@@ -437,7 +440,12 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 		if err = operation.save(ctx); err != nil {
 			return operation.journal.Outcome, err
 		}
-		if err = operation.input(bounded, "swipe", swipePoints(page.surface.Bounds, direction), page.observation); err != nil {
+		timeout := request.TimeoutMs
+		if timeout == 0 {
+			timeout = 30000
+		}
+		params := map[string]any{"app": page.observation.AppContext, "target": map[string]any{"selector": map[string]any{"kind": "and", "locators": []any{request.Container, map[string]any{"scrollable": true}}}}, "action": map[string]any{"kind": "swipe", "direction": direction, "durationMs": int64(400)}, "timeoutMs": timeout}
+		if _, err = operation.act(bounded, params); err != nil {
 			return finish("interrupted", false, err)
 		}
 		previous = &page

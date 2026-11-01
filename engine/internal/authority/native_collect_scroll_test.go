@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 )
 
 func nativeList(keys []string, start, end, target bool) []contracts.UINode {
@@ -41,7 +44,6 @@ func nativeList(keys []string, start, end, target bool) []contracts.UINode {
 }
 func nativePages(t *testing.T, pages []func() []contracts.UINode) (*Authority, *compoundProvider, contracts.Hold, *atomic.Int32) {
 	t.Helper()
-	a, p, h := compoundFixture(t)
 	page := &atomic.Int32{}
 	tree := func() []contracts.UINode {
 		index := int(page.Load())
@@ -50,173 +52,112 @@ func nativePages(t *testing.T, pages []func() []contracts.UINode) (*Authority, *
 		}
 		return pages[index]()
 	}
+	var p *compoundProvider
+	var ledgerMu sync.Mutex
+	results := map[string]contracts.NativeActResult{}
+	payloads := map[string]string{}
+	// Only this list fixture owns a scripted scrolling SDK endpoint. Its real
+	// Registry/JSON/HTTP path never sends a swipe to the static six-node device.
+	a, executor, h := rawActFixture(t, func(w http.ResponseWriter, r *http.Request, request contracts.NativeActRequest) {
+		ledgerMu.Lock()
+		defer ledgerMu.Unlock()
+		payload, err := json.Marshal(request)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		result, exists := results[request.ActionID]
+		if exists {
+			if payloads[request.ActionID] != string(payload) {
+				result = rawActReply(request, "not_applied", "INVALID_REQUEST")
+			}
+		} else {
+			result = scriptedListSwipe(request, tree())
+			if result.Failure == "" {
+				if p.actResponse != nil {
+					result = p.actResponse(result)
+				} else {
+					page.Add(1)
+					result.Effect = "applied"
+				}
+			}
+			results[request.ActionID], payloads[request.ActionID] = result, string(payload)
+		}
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			t.Error(err)
+		}
+	})
+	p = &compoundProvider{Provider: executor.Provider.(*testdevice.Provider), actExecutor: executor}
+	executor.query = func(w http.ResponseWriter, _ *http.Request, query contracts.NativeActQuery) {
+		ledgerMu.Lock()
+		defer ledgerMu.Unlock()
+		response := contracts.NativeActQueryResult{ActionID: query.ActionID, Status: "unknown"}
+		if result, ok := results[query.ActionID]; ok && result.SessionID == query.SessionID {
+			response.Status, response.Result = "finished", result
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
+	}
+	a.providers[p.Platform()] = p
+	d := capturedDevice(t, a, context.Background(), h.DeviceID)
+	support := fullActSupport()
+	support.Actions, support.TypeModes, support.Keys = []string{"swipe"}, []string{}, []string{}
+	support.VerifyKinds, support.CaptureKinds = []string{"none"}, []string{"none"}
+	d.Capabilities["act"] = contracts.Capability{Operation: "act", Status: "available", ProtocolVersion: contracts.NativeProtocolVersion, CertaintyMode: "native_rpc", Basis: "isolated scripted list SDK, not device acceptance", ActSupport: support}
+	if err := a.Store.Put(context.Background(), "device", d.DeviceID, "", d); err != nil {
+		t.Fatal(err)
+	}
 	p.candidate = func(_ context.Context, _ int, c *contracts.NativeCandidate) error { c.Tree = tree(); return nil }
 	p.capture = func(_ int, c *providers.RawObservation) { c.Tree = tree() }
-	p.input = func(c contracts.NativeCommand) error {
-		if c.Operation == "swipe" {
-			page.Add(1)
-		}
-		return nil
-	}
 	return a, p, h, page
+}
+
+func scriptedListSwipe(request contracts.NativeActRequest, tree []contracts.UINode) contracts.NativeActResult {
+	result := contracts.NativeActResult{ActionID: request.ActionID, SessionID: request.SessionID, Effect: "not_applied"}
+	if request.App != inputScopePrimary {
+		result.Failure = "APP_NOT_FOREGROUND"
+		return result
+	}
+	if request.Action.Kind != "swipe" || request.Target.Selector == nil || len(request.Target.Point) != 0 || request.Verify.Kind != "" && request.Verify.Kind != "none" || request.Capture != "" && request.Capture != "none" {
+		result.Failure = "INVALID_REQUEST"
+		return result
+	}
+	complete := true
+	resolved, err := uiselect.Resolve(contracts.Observation{Tree: tree, TreeStructure: "hierarchical", TreeComplete: &complete}, request.Target.Selector)
+	if err != nil || !resolved.Complete {
+		result.Failure = "TARGET_FACT_UNAVAILABLE"
+		return result
+	}
+	if len(resolved.Nodes) != 1 {
+		result.Failure = "TARGET_NOT_FOUND"
+		if len(resolved.Nodes) > 1 {
+			result.Failure = "AMBIGUOUS"
+		}
+		return result
+	}
+	node := resolved.Nodes[0]
+	for _, field := range []string{"scrollable", "visible", "enabled"} {
+		value, known := uiselect.Attribute(node, field)
+		if !known {
+			result.Failure = "TARGET_FACT_UNAVAILABLE"
+			return result
+		}
+		if !value.(bool) {
+			result.Failure = map[string]string{"scrollable": "TARGET_NOT_FOUND", "visible": "TARGET_NOT_VISIBLE", "enabled": "TARGET_NOT_ENABLED"}[field]
+			return result
+		}
+	}
+	if _, known := uiselect.Attribute(node, "bounds"); !known || !uiselect.ValidBounds(node.Bounds) {
+		result.Failure = "TARGET_FACT_UNAVAILABLE"
+		return result
+	}
+	result.Target = contracts.NativeActTargetInfo{NodeRef: node.NodeID, MatchCount: 1, Bounds: node.Bounds, Point: []float64{float64(node.Bounds[0]+node.Bounds[2]) / 2, float64(node.Bounds[1]+node.Bounds[3]) / 2}}
+	return result
 }
 func collectRequest(id string) contracts.NativeCollectRequest {
 	return contracts.NativeCollectRequest{OperationID: id, RowSelector: map[string]any{"id": "row"}, Container: map[string]any{"id": "list"}, Start: map[string]any{"id": "start"}, End: map[string]any{"id": "end"}, Fields: map[string]contracts.NativeCollectField{"key": {Attribute: "text"}}, StableKey: "key", TimeoutMs: 2500}
-}
-func TestNativeScrollUsesSettledChildrenAndNoopIsAQuery(t *testing.T) {
-	for _, mode := range []string{"visible", "revealed", "zero", "unknown"} {
-		t.Run(mode, func(t *testing.T) {
-			a, p, h, _ := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(nil, false, false, mode == "visible") }, func() []contracts.UINode { return nativeList(nil, false, false, true) }})
-			request := contracts.NativeScrollRequest{OperationID: "scroll", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, TimeoutMs: 2000}
-			expected := "succeeded"
-			if mode == "visible" {
-				expected = "noop"
-			}
-			if mode == "zero" {
-				zero := int64(0)
-				request.MaxSwipes = &zero
-				expected = "partial"
-			}
-			if mode == "unknown" {
-				expected = "interrupted"
-				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.RequestID, "disconnect") }
-			}
-			result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
-			requireNativeOutcome(t, result, err, expected)
-			inputs := p.inputs()
-			if mode == "revealed" || mode == "unknown" {
-				if len(inputs) != 1 || len(result.InputRefs) != 1 {
-					t.Fatal(inputs, result)
-				}
-				if inputs[0].Operation != "swipe" {
-					t.Fatal(inputs)
-				}
-				from := inputs[0].Params["from"].([]int64)
-				if from[0] != 170 {
-					t.Fatal("swipe left explicit pane", inputs[0])
-				}
-			} else if len(inputs) != 0 {
-				t.Fatal(inputs)
-			}
-			if mode == "zero" && result.Code != "LOCATOR_SCROLL_LIMIT" {
-				t.Fatal(result)
-			}
-			before := p.full.Load()
-			again, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
-			requireNativeOutcome(t, again, err, expected)
-			if !reflect.DeepEqual(result, again) || p.full.Load() != before {
-				t.Fatal("scroll query resumed", again)
-			}
-		})
-	}
-}
-
-func TestNativeScrollResolvesUnexecutedStaleTargetWithoutSpendingASwipe(t *testing.T) {
-	a, p, h, page := nativePages(t, []func() []contracts.UINode{
-		func() []contracts.UINode { return nativeList(nil, false, false, false) },
-		func() []contracts.UINode { return nativeList(nil, false, false, true) },
-	})
-	p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
-		if len(p.inputs()) == 1 {
-			return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: "rejected", Code: "NATIVE_TARGET_CHANGED"}
-		}
-		return nil
-	}
-	one := int64(1)
-	request := contracts.NativeScrollRequest{OperationID: "stale-scroll", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, MaxSwipes: &one, TimeoutMs: 3000}
-	result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
-	requireNativeOutcome(t, result, err, "succeeded")
-	commands := p.inputs()
-	if page.Load() != 1 || len(p.Provider.Commands()) != 1 || len(commands) != 2 || len(result.InputRefs) != 2 || commands[0].RequestID == commands[1].RequestID || commands[0].Observation.CaptureSeq == commands[1].Observation.CaptureSeq {
-		t.Fatal("stale scroll spent its swipe or reused the rejected child/capture", result, commands)
-	}
-	for index, expected := range []string{"rejected_before_effect", "settled_ok"} {
-		var input contracts.NativeInput
-		if _, err := a.Store.Get(context.Background(), "input", result.InputRefs[index], &input); err != nil || input.Settlement != expected {
-			t.Fatal("original scroll input history changed", input, err)
-		}
-	}
-	before := p.full.Load()
-	again, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
-	requireNativeOutcome(t, again, err, "succeeded")
-	if !reflect.DeepEqual(result, again) || p.full.Load() != before || len(p.inputs()) != 2 {
-		t.Fatal("completed scroll query repeated work", again)
-	}
-}
-
-func TestNativeScrollWaitsForCrossAxisVisibilityBeforeSwiping(t *testing.T) {
-	for _, direction := range []string{"up", "down", "left", "right"} {
-		t.Run(direction, func(t *testing.T) {
-			a, p, h, _ := nativePages(t, []func() []contracts.UINode{
-				func() []contracts.UINode { return nativeList(nil, false, false, true) },
-			})
-			var samples atomic.Int32
-			frame := func() []contracts.UINode {
-				nodes := nativeList(nil, false, false, true)
-				if samples.Add(1) <= 2 {
-					target := &nodes[0].Children[0]
-					target.Visible = boolRef(false)
-					if direction == "up" || direction == "down" {
-						nodes[0].Bounds = []int64{300, 20, 320, 610}
-						target.Bounds = []int64{320, 100, 320, 150}
-					} else {
-						nodes[0].Bounds = []int64{20, 590, 320, 610}
-						target.Bounds = []int64{100, 610, 150, 610}
-					}
-				}
-				return nodes
-			}
-			p.candidate = func(_ context.Context, _ int, c *contracts.NativeCandidate) error { c.Tree = frame(); return nil }
-			p.capture = func(_ int, c *providers.RawObservation) { c.Tree = frame() }
-			result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", contracts.NativeScrollRequest{
-				OperationID: "moving-window", Selector: map[string]any{"id": "target"}, Direction: direction, TimeoutMs: 2500,
-			})
-			requireNativeOutcome(t, result, err, "noop")
-			if len(p.inputs()) != 0 || len(result.InputRefs) != 0 {
-				t.Fatal("swiped while target was clipped only along the other axis", p.inputs(), result)
-			}
-		})
-	}
-}
-
-func TestNativeScrollStaleTargetsKeepTheirOriginalDeadline(t *testing.T) {
-	a, p, h, _ := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(nil, false, false, false) }})
-	var deadline time.Time
-	p.fullRead = func(ctx context.Context, _ int, _ *providers.RawObservation) error {
-		current, ok := ctx.Deadline()
-		if !ok || !deadline.IsZero() && current.After(deadline) {
-			t.Fatal("stale scroll renewed or lost its deadline")
-		}
-		deadline = current
-		return nil
-	}
-	p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
-		return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: "rejected", Code: "NATIVE_TARGET_CHANGED"}
-	}
-	one := int64(1)
-	result, _ := a.ScrollNative(context.Background(), "w", h.HoldID, "", contracts.NativeScrollRequest{OperationID: "moving-scroll", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, MaxSwipes: &one, TimeoutMs: 650})
-	if result.Code != "NATIVE_OPERATION_TIMEOUT" || len(p.inputs()) == 0 || len(p.Provider.Commands()) != 0 {
-		t.Fatal("rejected scroll escaped its deadline or consumed an SDK swipe", result, p.inputs())
-	}
-}
-
-func TestNativeScrollNeverRepeatsFailedOrInterruptedSDKCalls(t *testing.T) {
-	for _, status := range []string{"failed", "interrupted", "rejected"} {
-		t.Run(status, func(t *testing.T) {
-			a, p, h, _ := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(nil, false, false, false) }})
-			p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
-				code := "NATIVE_TARGET_CHANGED"
-				if status == "rejected" {
-					code = "OPERATION_UNSUPPORTED"
-				}
-				return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: status, Code: code}
-			}
-			result, _ := a.ScrollNative(context.Background(), "w", h.HoldID, "", contracts.NativeScrollRequest{OperationID: "no-repeat-scroll", Selector: map[string]any{"id": "target"}, Container: map[string]any{"id": "list"}, TimeoutMs: 2000})
-			if result.Status == "succeeded" || len(p.inputs()) != 1 {
-				t.Fatal("uncertain or unsupported scroll was repeated", result, p.inputs())
-			}
-		})
-	}
 }
 func TestNativeCollectPreservesBoundariesOverlapAndOriginalRows(t *testing.T) {
 	for _, backward := range []bool{false, true} {
@@ -225,7 +166,7 @@ func TestNativeCollectPreservesBoundariesOverlapAndOriginalRows(t *testing.T) {
 			if backward {
 				first, last = []string{"b", "c"}, []string{"a", "b"}
 			}
-			a, p, h, _ := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(first, true, false, false) }, func() []contracts.UINode { return nativeList(last, false, true, false) }})
+			a, p, h, page := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(first, true, false, false) }, func() []contracts.UINode { return nativeList(last, false, true, false) }})
 			request := collectRequest("collect")
 			if backward {
 				request.Direction = "down"
@@ -242,6 +183,16 @@ func TestNativeCollectPreservesBoundariesOverlapAndOriginalRows(t *testing.T) {
 			if len(data.Rows[1].ObservationIDs) != 2 || len(result.InputRefs) != 1 || p.candidates.Load() != 2 || p.full.Load() != 2 {
 				t.Fatal(result, p.candidates.Load(), p.full.Load())
 			}
+			command := p.inputs()[0]
+			wire := *p.actExecutor.wire.Load()
+			if command.Operation != "act" || command.Params["app"] != inputScopePrimary || command.Params["action"].(map[string]any)["kind"] != "swipe" || wire["actionId"] != result.InputRefs[0] || wire["sequence"] != command.Sequence || wire["sessionId"] != command.SessionID || page.Load() != 1 || p.actExecutor.requests.Load() != 1 {
+				t.Fatal("list did not advance through one admitted Act", command, wire, page.Load())
+			}
+			device := capturedDevice(t, a, context.Background(), h.DeviceID)
+			proof, err := p.QueryAct(context.Background(), device, contracts.NativeActQuery{SessionID: command.SessionID, ActionID: command.RequestID})
+			if err != nil || proof.Status != "finished" || proof.Result.Effect != "applied" || proof.Result.Target.NodeRef != "list" || !reflect.DeepEqual(proof.Result.Target.Bounds, []int64{20, 20, 320, 610}) {
+				t.Fatal("list action ledger lost the actual container", proof, err)
+			}
 			for _, row := range data.Rows {
 				if row.Values["key"] != row.Key {
 					t.Fatal("original value changed", row)
@@ -250,7 +201,7 @@ func TestNativeCollectPreservesBoundariesOverlapAndOriginalRows(t *testing.T) {
 			before := p.full.Load()
 			again, err := a.CollectNative(context.Background(), "w", h.HoldID, "", request)
 			requireNativeOutcome(t, again, err, "succeeded")
-			if p.full.Load() != before || !reflect.DeepEqual(again, result) {
+			if p.full.Load() != before || !reflect.DeepEqual(again, result) || page.Load() != 1 || p.actExecutor.requests.Load() != 1 {
 				t.Fatal("collect resumed", again)
 			}
 		})
@@ -269,7 +220,7 @@ func TestNativeCollectPartialCannotClaimComplete(t *testing.T) {
 			case "duplicate":
 				firstKeys = []string{"a", "a"}
 			}
-			a, p, h, _ := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(firstKeys, firstStart, false, false) }, func() []contracts.UINode { return nativeList(secondKeys, false, mode != "no-progress", false) }})
+			a, p, h, page := nativePages(t, []func() []contracts.UINode{func() []contracts.UINode { return nativeList(firstKeys, firstStart, false, false) }, func() []contracts.UINode { return nativeList(secondKeys, false, mode != "no-progress", false) }})
 			request := collectRequest("partial")
 			expected := "partial"
 			reason := map[string]string{"start": "start_unconfirmed", "overlap": "ordered_overlap_unconfirmed", "no-progress": "no_progress", "conflict": "stable_key_conflict", "duplicate": "stable_key_not_unique", "items": "max_items", "pages": "max_pages", "unknown": "interrupted", "field": "interrupted", "incomplete": "interrupted"}[mode]
@@ -280,7 +231,10 @@ func TestNativeCollectPartialCannotClaimComplete(t *testing.T) {
 				request.MaxPages = 1
 			case "unknown":
 				expected = "interrupted"
-				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.RequestID, "disconnect") }
+				p.actResponse = func(result contracts.NativeActResult) contracts.NativeActResult {
+					result.Effect, result.Failure = "unknown", "INJECTION_UNCONFIRMED"
+					return result
+				}
 			case "field":
 				request.Fields["key"] = contracts.NativeCollectField{Attribute: "role"}
 			case "incomplete":
@@ -326,8 +280,17 @@ func TestNativeCollectPartialCannotClaimComplete(t *testing.T) {
 				t.Fatal(result)
 			}
 			if mode == "unknown" {
-				if len(p.inputs()) != 1 || len(result.InputRefs) != 1 || p.candidates.Load() != 1 || p.full.Load() != 1 || len(result.Collect.Rows) != 2 {
+				if len(p.inputs()) != 1 || len(result.InputRefs) != 1 || p.candidates.Load() != 1 || p.full.Load() != 1 || len(result.Collect.Rows) != 2 || page.Load() != 0 || p.actExecutor.requests.Load() != 1 {
 					t.Fatal("UNKNOWN continued or lost partial", result)
+				}
+				device := capturedDevice(t, a, context.Background(), h.DeviceID)
+				proof, err := p.QueryAct(context.Background(), device, contracts.NativeActQuery{SessionID: device.SessionID, ActionID: result.InputRefs[0]})
+				if err != nil || proof.Status != "finished" || proof.Result.Effect != "unknown" || proof.Result.Failure != "INJECTION_UNCONFIRMED" {
+					t.Fatal("unknown became a fabricated no-op", proof, err)
+				}
+				again, err := a.CollectNative(context.Background(), "w", h.HoldID, "", request)
+				if err != nil || !reflect.DeepEqual(again, result) || page.Load() != 0 || len(p.inputs()) != 1 || p.actExecutor.requests.Load() != 1 || p.candidates.Load() != 1 || p.full.Load() != 1 {
+					t.Fatal("unknown query replayed or resumed collection", again, err)
 				}
 			}
 			if mode == "field" || mode == "incomplete" {

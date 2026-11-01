@@ -112,6 +112,9 @@ func TestAttemptEndpointReclaimRequiresExactProducerAndInputProofs(t *testing.T)
 					bad.OwnerID = "foreign"
 				case "kind":
 					bad.Kind = "foreign"
+					if id == "attempt:worker" {
+						bad.Kind = "worker_process"
+					}
 				case "deviceId":
 					bad.DeviceID = "foreign"
 				case "status":

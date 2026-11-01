@@ -21,7 +21,8 @@ func TestDefinitionSchemaMatchesMockValidationAndOwnsItsBytes(t *testing.T) {
 		t.Fatal("unrelated product schema was copied into the model contract")
 	}
 	value := map[string]any{
-		"title": "Stateful search", "source": "case: search\nrequires: {}\nsteps: []", "publicExplanation": "Draft only.",
+		"title": "Stateful search", "publicExplanation": "Draft only.",
+		"plan": map[string]any{"options": map[string]any{"requires": map[string]any{}}, "setup": []any{}, "steps": []any{}, "cleanup": []any{}},
 		"mockScopes": map[string]any{"search": []any{
 			map[string]any{"id": "login", "action": "pass", "method": "POST", "path": "/login"},
 			map[string]any{"id": "search", "action": "mock", "method": "GET", "path": "/search", "state": map[string]any{

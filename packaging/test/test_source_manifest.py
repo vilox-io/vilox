@@ -83,6 +83,27 @@ class SourceManifestTests(unittest.TestCase):
         self.write('device/android/app/src/main/NativeExecutor.kt', b'changed author source')
         self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], baseline['sourceTreeSha256'])
 
+    def test_lab_and_extension_sources_are_bound_without_native_build_caches(self):
+        for name in [
+            'lab/prepare.py', 'lab/tests/flows.vilox.ts',
+            'lab/app/ios/Networking/Package.resolved', 'lab/app/web/lab-clip.mp4',
+            'extensions/bilibili/manifest.json',
+        ]:
+            with self.subTest(path=name):
+                before = source_manifest.manifest()['sourceTreeSha256']
+                path = self.write(name, b'author source or locked material')
+                created = source_manifest.manifest()['sourceTreeSha256']
+                self.assertNotEqual(created, before)
+                path.write_bytes(b'changed material')
+                self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], created)
+        baseline = source_manifest.manifest()
+        for name in [
+            'lab/app/ios/Networking/.build/checkouts/nio/Source.swift',
+            'lab/app/harmony/entry/.cxx/default/lib.o',
+        ]:
+            self.write(name, b'rebuildable compiler output')
+            self.assertEqual(source_manifest.manifest(), baseline)
+
     def test_only_exact_runtime_directory_is_excluded(self):
         for name in [
             'fixtures/cases/.vilox.ts',

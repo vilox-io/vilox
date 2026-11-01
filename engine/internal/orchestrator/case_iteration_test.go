@@ -17,7 +17,7 @@ import (
 	"testing"
 )
 
-func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing.T) {
+func TestCaseIterationPreservesIdentityValuesMockObligationsAndOldRun(t *testing.T) {
 	ctx := context.Background()
 	o, _ := verificationFixture(t)
 	workspace, err := o.Workspace(ctx, "w")
@@ -28,15 +28,17 @@ func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing
 	if err = os.WriteFile(sourcePath, []byte("search uses GET /search, original implementation"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	originalFlow := strings.Replace(generatedMockFlow, "steps:", "inputs: {query: string}\nsteps:", 1)
-	gateway, _ := localMockPlanner(t, o, plannerOutput(originalFlow, proposedScopes()))
+	originalPlan := generatedMockPlan()
+	originalPlan["steps"] = append(originalPlan["steps"].([]any), map[string]any{"operation": "native.action", "params": map[string]any{"action": "type", "selector": map[string]any{"id": "query"}, "text": "fixture query", "replace": true}})
+	originalSource := generatedPlanSource("Search empty result", originalPlan)
+	gateway, _ := localMockPlanner(t, o, plannerOutput(originalPlan, proposedScopes()))
 	original, err := o.PlanDraftWithContext(ctx, "w", "Search empty results", map[string]any{"empty": "No results"}, nil, "Search → Submit", []string{"search.md"}, nil, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
 	draft := original.(map[string]any)
 	caseID := draft["caseId"].(string)
-	draft, err = o.SaveDraft(ctx, "w", caseID, draft["title"].(string), originalFlow, "flow", map[string]string{"query": ""}, nil, draftRevision(t, o, "w", caseID))
+	draft, err = o.SaveDraft(ctx, "w", caseID, draft["title"].(string), originalSource, "typescript", nil, draftRevision(t, o, "w", caseID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +62,13 @@ func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing
 	if err = os.WriteFile(sourcePath, []byte("search now returns an optional hint field, updated implementation"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	updatedFlow := strings.Replace(originalFlow, "  empty-state: ui", "  empty-state: ui\n  hint: ui", 1) + "  - check: {id: hint, ui: {id: hint, text: {equals: Search again}}}\n"
+	updatedPlan, _ := iterationObject(originalPlan)
+	updatedPlan["options"].(map[string]any)["requires"].(map[string]any)["hint"] = "ui"
+	updatedPlan["steps"] = append(updatedPlan["steps"].([]any), map[string]any{"operation": "check.ui", "params": map[string]any{"obligationId": "hint", "selector": map[string]any{"id": "hint"}, "matcher": "text", "expected": "Search again"}})
 	scopes := proposedScopes()
 	scopes["search-empty"].([]any)[0].(map[string]any)["body"] = `{"items":[],"hint":"Search again"}`
 	scopes["new-scope"] = []any{map[string]any{"id": "new-rule", "action": "pass", "host": "api.example.test", "path": "/hints"}}
-	gateway, prompt := localMockPlanner(t, o, plannerOutput(updatedFlow, scopes))
+	gateway, prompt := localMockPlanner(t, o, plannerOutput(updatedPlan, scopes))
 	result, err := o.SubmitVerification(ctx, "w", "Add the hint requirement", map[string]any{"hint": "Search again"}, "", "", nil, "", nil, nil, false, nil, false, &contracts.CaseDraftBase{CaseID: caseID, Revision: originalRevision}, gateway)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +77,12 @@ func TestCaseIterationPreservesIdentityInputsMockObligationsAndOldRun(t *testing
 	if revised["caseId"] != caseID || revised["revision"] != originalRevision+1 {
 		t.Fatal("iteration forked or used wrong revision", revised)
 	}
-	assertSameJSON(t, revised["inputs"], map[string]string{"query": ""})
+	if _, present := revised["inputs"]; present {
+		t.Fatal("legacy input expansion returned", revised)
+	}
+	if !strings.Contains(revised["source"].(string), `.type("fixture query",`) {
+		t.Fatal("fixed author value was lost in continuation", revised)
+	}
 	assertSameJSON(t, revised["expected"], map[string]any{"empty": "No results", "hint": "Search again"})
 	assertSameJSON(t, revised["mockScopes"], scopes)
 	if revised["userPath"] != "Search → Submit" || revised["contextDigest"] == draft["contextDigest"] {
@@ -126,7 +135,7 @@ func TestCaseIterationConcurrentEditDoesNotOverwriteOrAttachMetadata(t *testing.
 		_, _ = io.Copy(io.Discard, r.Body)
 		close(entered)
 		<-release
-		content, _ := json.Marshal(plannerOutput("case: planner\nrequires: {}\nsteps: []\n", nil))
+		content, _ := json.Marshal(plannerOutput(generatedUIPlan(), nil))
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 	}))
 	defer server.Close()
@@ -141,7 +150,7 @@ func TestCaseIterationConcurrentEditDoesNotOverwriteOrAttachMetadata(t *testing.
 		done <- err
 	}()
 	<-entered
-	saved, err := o.SaveDraft(ctx, "w", caseID, "human edit", "case: Human edit\nsteps: []\n", "flow", map[string]string{"exact": "kept"}, nil, &revision)
+	saved, err := o.SaveDraft(ctx, "w", caseID, "human edit", generatedUIFlow+"\n// human edit\n", "typescript", nil, &revision)
 	if err != nil {
 		close(release)
 		t.Fatal(err)
@@ -170,31 +179,31 @@ func TestCaseIterationConcurrentEditDoesNotOverwriteOrAttachMetadata(t *testing.
 	}
 }
 
-func TestCaseIterationRejectsForeignStaleTypeScriptAndMockConflict(t *testing.T) {
-	for _, scenario := range []string{"foreign", "stale", "typescript", "explicit-mock-conflict"} {
+func TestCaseIterationRejectsForeignStaleLegacySourceAndMockConflict(t *testing.T) {
+	for _, scenario := range []string{"foreign", "stale", "legacy-flow", "explicit-mock-conflict"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			o, _ := verificationFixture(t)
-			source := strings.Replace(generatedMockFlow, "steps:", "inputs: {query: string}\nsteps:", 1)
-			kind := "flow"
-			if scenario == "typescript" {
-				kind = "typescript"
-				source = "search.vilox.ts"
-			}
-			draft, err := o.SaveDraft(ctx, "w", "", "base", source, kind, map[string]string{"query": "q"}, proposedScopes(), nil)
+			draft, err := o.SaveDraft(ctx, "w", "", "base", generatedMockFlow, "typescript", proposedScopes(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			caseID := draft["caseId"].(string)
 			revision := draft["revision"].(int64)
-			outputSource := source
+			if scenario == "legacy-flow" {
+				draft["sourceKind"], draft["revision"] = "flow", int64(2)
+				if err := o.Store.Put(ctx, "case_draft", caseID, "w", draft); err != nil {
+					t.Fatal(err)
+				}
+				revision = 2
+			}
 			scopes := proposedScopes()
 			var supplied map[string]any
 			if scenario == "explicit-mock-conflict" {
 				supplied = proposedScopes()
 				scopes["search-empty"].([]any)[0].(map[string]any)["body"] = `{"items":["changed"]}`
 			}
-			gateway, prompt := localMockPlanner(t, o, plannerOutput(outputSource, scopes))
+			gateway, prompt := localMockPlanner(t, o, plannerOutput(generatedMockPlan(), scopes))
 			workspace := "w"
 			if scenario == "foreign" {
 				workspace = "another"
@@ -206,7 +215,7 @@ func TestCaseIterationRejectsForeignStaleTypeScriptAndMockConflict(t *testing.T)
 			if err == nil {
 				t.Fatal("invalid baseline proposal accepted", scenario)
 			}
-			if scenario == "foreign" || scenario == "stale" || scenario == "typescript" {
+			if scenario == "foreign" || scenario == "stale" || scenario == "legacy-flow" {
 				if prompt() != "" {
 					t.Fatal("invalid baseline reached model")
 				}

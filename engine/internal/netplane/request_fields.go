@@ -244,13 +244,13 @@ func (m *requestMatcher) matches(decoded any) (bool, error) {
 	return true, nil
 }
 
-func (p *rulePlan) needsRequestBody(r *http.Request) bool {
+func (p *rulePlan) needsRequestBody(match *requestMatch) bool {
 	if !p.requestBody {
 		return false
 	}
 	for _, rule := range p.rules {
 		if rule.RequestBody != nil {
-			if match, _ := ruleMatch(rule, r); match {
+			if matched, _ := ruleMatch(rule, match); matched {
 				return true
 			}
 		}
@@ -265,7 +265,7 @@ func (record *flowCapture) originalRequest() io.Reader {
 	return record.requestBody
 }
 
-func (record *flowCapture) matchRequest(ctx context.Context, plan *rulePlan, w http.ResponseWriter, r *http.Request) (*Rule, error) {
+func (record *flowCapture) matchRequest(ctx context.Context, plan *rulePlan, w http.ResponseWriter, match *requestMatch) (*Rule, error) {
 	controller := http.NewResponseController(w)
 	if err := controller.SetReadDeadline(time.Time{}); err != nil {
 		return nil, err
@@ -283,10 +283,11 @@ func (record *flowCapture) matchRequest(ctx context.Context, plan *rulePlan, w h
 	if err != nil {
 		return nil, err
 	}
-	return plan.selectBody(ctx, r, record.scope, input.buffer.Bytes())
+	return plan.selectBody(ctx, match, record.scope, input.buffer.Bytes())
 }
 
-func (p *rulePlan) selectBody(ctx context.Context, r *http.Request, scope *rewriteScope, raw []byte) (*Rule, error) {
+func (p *rulePlan) selectBody(ctx context.Context, match *requestMatch, scope *rewriteScope, raw []byte) (*Rule, error) {
+	r := match.request
 	body, err := scope.decode(ctx, raw, r.Header.Get("Content-Encoding"))
 	if err != nil {
 		return nil, err
@@ -302,7 +303,7 @@ func (p *rulePlan) selectBody(ctx context.Context, r *http.Request, scope *rewri
 	best := -1
 	for i := range p.rules {
 		rule := &p.rules[i]
-		matched, score := ruleMatch(*rule, r)
+		matched, score := ruleMatch(*rule, match)
 		if !matched {
 			continue
 		}

@@ -17,7 +17,7 @@ type WorkerRecoverySource struct {
 // Startup must not load sealed worker history or borrow a UI inventory limit.
 func (s *Store) WorkerSourcesForRecovery(ctx context.Context) ([]WorkerRecoverySource, error) {
 	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT workspace,body,revision FROM docs
- WHERE kind='closure' AND json_extract(body,'$.kind')='worker_process'
+ WHERE kind='closure' AND json_extract(body,'$.kind') IN ('worker_process','worker_context')
  AND NOT (coalesce(json_extract(body,'$.status'),'') IN ('closed','superseded')
  AND coalesce(json_extract(body,'$.proofRef'),'')!='') ORDER BY created,id`)
 	if err != nil {

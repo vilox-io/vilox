@@ -16,6 +16,7 @@ import { nativeOutcome } from "./native-host.mjs";
 import { collect } from "../dist/runner.js";
 import { installRuntime, finalizeRegistrations, test as authorTest, executeRegistration, fixture } from "../dist/index.js";
 
+const failureCodes = failures => failures.map(({stage,index,code})=>({stage,index,code}));
 const sdk = fileURLToPath(new URL("../", import.meta.url));
 async function project(files, handler = () => ({ result: {} })) {
   const root = await mkdtemp(join(tmpdir(), "vilox-lifecycle-"));
@@ -51,7 +52,7 @@ async function project(files, handler = () => ({ result: {} })) {
     const selected = snapshot.manifest.find(entry => entry.title === title);
     assert.ok(selected, title);
     const child = spawn(process.execPath, [join(sdk, "dist/runner.js"), "attempt", path, selected.testId], {
-      env: { ...process.env, VILOX_SOCKET: socket, VILOX_ATTEMPT_TOKEN: "test-token", VILOX_ATTEMPT_ID: id, VILOX_WORKSPACE: "workspace" },
+      env: { ...process.env, VILOX_SOCKET: socket, VILOX_ATTEMPT_TOKEN: "test-token", VILOX_DEVICE_ID: "fixture-device", VILOX_ATTEMPT_ID: id, VILOX_WORKSPACE: "workspace" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "", stderr = "";
@@ -163,7 +164,7 @@ test("config and plain-helper hooks cannot inherit the last test file", async ()
   }
 });
 
-test("a failed before hook skips body, attempts every after hook, and preserves sanitised failures and fixture cleanup", async () => {
+test("a failed before hook skips body, attempts every after hook, and preserves bounded diagnostics and fixture cleanup", async () => {
   const p = await project({ "case.vilox.ts": `import {test,fixture,OpError} from '@vilox/test';${resources}
     test.beforeEach(async ctx=>{await ctx.use(resource);await ctx.backend.post('/events',{label:'before'});throw new Error('private-setup-secret')});
     test.beforeEach(async ctx=>{await ctx.backend.post('/events',{label:'unreached-before'})});
@@ -174,11 +175,12 @@ test("a failed before hook skips body, attempts every after hook, and preserves 
     const outcome = await p.run(await p.freeze(), "broken");
     assert.equal(outcome.code, 1);
     assert.deepEqual(labels(p.calls), ["fixture-setup", "before", "after-one", "after-two", "fixture-teardown"]);
-    assert.deepEqual(outcome.result.failures, [
+    assert.deepEqual(failureCodes(outcome.result.failures), [
       { stage: "beforeEach", index: 0, code: "AUTHOR_EXECUTION_ERROR" },
       { stage: "afterEach", index: 0, code: "OPERATION_FAILED" },
     ]);
-    assert.doesNotMatch(outcome.output, /private-/);
+    assert.equal(outcome.result.failures[0].message,"private-setup-secret");
+    assert.match(outcome.result.failures[0].stack,/private-setup-secret/);
   } finally { await p.close(); }
 });
 
@@ -194,8 +196,8 @@ test("every fixture is cleaned in reverse order even if an earlier fixture teard
     assert.deepEqual(p.calls.filter(call => call.params.operation === "fixture.close").map(call => call.params.params), [
       { name: "second", status: "unresolved" }, { name: "first", status: "closed" },
     ]);
-    assert.deepEqual(outcome.result.failures, [{ stage: "fixture", index: 0, code: "FIXTURE_CLEANUP_UNRESOLVED" }]);
-    assert.doesNotMatch(outcome.output, /private-fixture-secret/);
+    assert.deepEqual(failureCodes(outcome.result.failures), [{ stage: "fixture", index: 0, code: "FIXTURE_CLEANUP_UNRESOLVED" }]);
+    assert.equal(outcome.result.failures[0].message,"private-fixture-secret");
   } finally { await p.close(); }
 });
 
@@ -238,7 +240,7 @@ test("pending SDK work settles before cleanup and its floated failure cannot pro
     assert.equal(outcome.result.fenced, true);
     assert.deepEqual(labels(p.calls), ["fixture-setup", "after", "fixture-teardown"]);
     assert.ok(outcome.result.failures.some(failure => failure.stage === "operation" && failure.code === "NATIVE_EXECUTION_INTERRUPTED"));
-    assert.doesNotMatch(outcome.output, /private-input-secret/);
+    assert.ok(outcome.result.failures.some(failure=>failure.message?.includes("private-input-secret")));
   } finally { await p.close(); }
 });
 
@@ -256,7 +258,7 @@ test("explicitly handled rejections support negative cases without poisoning the
   try {
     const outcome = await p.run(await p.freeze(), "handled");
     assert.equal(outcome.code, 0, outcome.output);
-    assert.deepEqual(outcome.result.failures, []);
+    assert.deepEqual(failureCodes(outcome.result.failures), []);
     assert.equal(p.calls.length, 3);
   } finally { await p.close(); }
 });
@@ -271,7 +273,7 @@ test("catching an uncertain input cannot clear its fence or dispatch another inp
     const outcome = await p.run(await p.freeze(), "caught-uncertain");
     // A handled author rejection is not the business verdict. Engine admission
     // still receives this fence and the original durable unknown input.
-    assert.deepEqual(outcome.result.failures, []);
+    assert.deepEqual(failureCodes(outcome.result.failures), []);
     assert.equal(outcome.result.fenced, true);
     assert.equal(p.calls.length, 1);
     assert.equal(p.calls[0].params.params.inputId, "uncertain");
@@ -287,14 +289,14 @@ test("a failed chained operation still fails the body unless its rejection is ha
     const snapshot = await p.freeze();
     const failure = await p.run(snapshot, "propagated");
     assert.equal(failure.code, 1, failure.output);
-    assert.deepEqual(failure.result.failures, [{ stage: "body", index: 0, code: "READ_EXPECTED" }]);
+    assert.deepEqual(failureCodes(failure.result.failures), [{ stage: "body", index: 0, code: "READ_EXPECTED" }]);
     const handled = await p.run(snapshot, "handled-chain", "handled-chain");
     assert.equal(handled.code, 0, handled.output);
     assert.deepEqual(handled.result.failures, []);
   } finally { await p.close(); }
 });
 
-test("fixed WebView validation failures retain their code without exposing arbitrary error messages", async () => {
+test("fixed WebView validation failures retain their code with their original diagnostics", async () => {
   const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';
     test('web-local',{requires:{}},async ctx=>{await ctx.web.page({url:'https://example.test/'})});
     test('web-caught',{requires:{}},async ctx=>{try{await ctx.web.page({url:'https://example.test/'})}catch(error){if(error.message!=='WEB_BINDING_INVALID')throw error}});`
@@ -303,7 +305,7 @@ test("fixed WebView validation failures retain their code without exposing arbit
     const snapshot = await p.freeze();
     const invalid = await p.run(snapshot, "web-local");
     assert.equal(invalid.code, 1, invalid.output);
-    assert.deepEqual(invalid.result.failures, [{ stage: "body", index: 0, code: "WEB_BINDING_INVALID" }]);
+    assert.deepEqual(failureCodes(invalid.result.failures), [{ stage: "body", index: 0, code: "WEB_BINDING_INVALID" }]);
     const caught = await p.run(snapshot, "web-caught", "web-caught");
     assert.equal(caught.code, 0, caught.output);
     assert.deepEqual(caught.result.failures, []);
@@ -412,7 +414,7 @@ test("concurrent requests for one fixture are deduplicated and a finished contex
   try {
     let captured, setups = 0;
     const value = fixture("shared", async (_, use) => { setups++; await use({ count: 0 }); });
-    const r = { mode: "attempt", root: p.root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "test-token", socket: join(p.root, "engine.sock"), attemptId: "local", workspaceId: "workspace", signal: new AbortController().signal, fenced: false, frozen: true };
+    const r = { mode: "attempt", deviceId: "fixture-device", root: p.root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "test-token", socket: join(p.root, "engine.sock"), attemptId: "local", workspaceId: "workspace", signal: new AbortController().signal, fenced: false, frozen: true };
     installRuntime(r);
     authorTest("dedupe", { requires: {} }, async ctx => {
       captured = ctx;
@@ -443,4 +445,13 @@ test("a floated direct selector input owns Engine resolution through settlement 
     assert.deepEqual(p.calls[2].params.params.selector, { nodeId: "node-1" });
     assert.equal(p.calls[2].params.params.observationId, "obs-1");
   } finally { await p.close(); }
+});
+
+test("author diagnostics preserve thrown values and mark all truncation explicitly", async () => {
+ const p=await project({"case.vilox.ts":`import {test} from '@vilox/test';test('large',{requires:{}},async()=>{const error=new Error('m'.repeat(5000),{cause:{code:'c'.repeat(100)}});error.stack='s'.repeat(17000);throw error});test('forged-definition',{requires:{}},async()=>{throw new Error('DEFINITION_MISMATCH: authored message')});`});
+ try{
+  const snapshot=await p.freeze();const large=await p.run(snapshot,"large");const failure=large.result.failures[0];
+  assert.equal(failure.code,"AUTHOR_EXECUTION_ERROR");assert.equal(failure.message.length,4000);assert.equal(failure.stack.length,16000);assert.equal(failure.causeCode.length,80);assert.equal(failure.diagnosticsTruncated,true);
+  const authored=await p.run(snapshot,"forged-definition","forged-definition");assert.equal(authored.result.failures[0].code,"AUTHOR_EXECUTION_ERROR");assert.equal(authored.result.failures[0].message,"DEFINITION_MISMATCH: authored message");
+ }finally{await p.close();}
 });

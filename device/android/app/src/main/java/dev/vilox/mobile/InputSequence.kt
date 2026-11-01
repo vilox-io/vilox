@@ -5,7 +5,8 @@ data class TouchPoint(val id: Int, val x: Float, val y: Float)
 data class NativeEvent(val kind: String, val action: String, val code: Int = 0, val x: Float = 0f, val y: Float = 0f, val down: Long = 0, val time: Long = 0, val metaState: Int = 0, val scanCode: Int = 0, val repeatCount: Int = 0, val flags: Int = 0, val deviceId: Int = -1, val source: Int = 257, val pointers: List<TouchPoint> = emptyList(), val actionIndex: Int = 0)
 interface InputSink { fun inject(event: NativeEvent): Boolean }
 /** One operation's temporary event ownership; nothing is written to disk. */
-internal data class InputCompletion(val status: String, val code: String, val partial: Boolean)
+internal data class InputCompletion(val status: String, val code: String, val partial: Boolean,
+    val effect: String = if (partial) "unknown" else if (status == "completed") "applied" else "not_applied")
 
 class InputSequence(private val sink: InputSink, private val checkActive: () -> Unit) {
     private var contact: NativeEvent? = null
@@ -13,13 +14,15 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     private var events = 0
     private var mutationsStarted = 0
     private var completionUnavailable = false
+    private var rejectedMutation = false
     private var failed = false
     private var closed = false
 
     fun verify(read: () -> Boolean): Boolean {
         check(!closed && contact == null && keys.isEmpty()) { "readback requires closed contacts" }
         checkActive()
-        val matches = try { read() } catch (stopped: ExecutionSession.Stopped) { throw stopped } catch (_: Exception) { false }
+        val matches = try { read() } catch (stopped: ExecutionSession.Stopped) { throw stopped }
+            catch (aborted: NativeActAbort) { throw aborted } catch (_: Exception) { false }
         if (!matches) failed = true
         return matches
     }
@@ -30,7 +33,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         mutationsStarted++
         val accepted = try { action() } catch (error: Exception) { completionUnavailable = true; throw error }
         events++
-        if (!accepted) failed = true
+        if (!accepted) { failed = true; rejectedMutation = true }
         return accepted
     }
 
@@ -47,7 +50,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             if (event.kind == "touch" && event.action == "pointerUp")
                 contact = event.copy(action = "move", pointers = event.pointers.filterIndexed { index, _ -> index != event.actionIndex }, actionIndex = 0)
             if (event.kind == "key" && event.action == "up") keys.remove(event.code)
-        } else failed = true
+        } else { failed = true; rejectedMutation = true }
         return accepted
     }
 
@@ -74,8 +77,10 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         check(!closed)
         var returned = false
         var stopped = false
+        var aborted: String? = null
         try { returned = body(this) }
         catch (_: ExecutionSession.Stopped) { stopped = true }
+        catch (error: NativeActAbort) { aborted = error.code }
         catch (_: Exception) { completionUnavailable = true }
         finally {
             if (!closeContacts()) completionUnavailable = true
@@ -84,15 +89,22 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         val status = when {
             completionUnavailable -> "interrupted"
             stopped && mutationsStarted == 0 -> "rejected"
-            stopped || !returned || failed -> "failed"
+            stopped || aborted != null || !returned || failed -> "failed"
             else -> "completed"
         }
         val code = when {
             completionUnavailable -> "SDK_COMPLETION_UNAVAILABLE"
             stopped -> "EXECUTION_SESSION_STOPPING"
+            aborted != null -> aborted!!
             status == "completed" -> "SDK_COMPLETED"
             else -> "SDK_OR_READBACK_FAILED"
         }
-        return InputCompletion(status, code, status != "completed" && mutationsStarted > 0)
+        val effect = when {
+            mutationsStarted == 0 -> "not_applied"
+            completionUnavailable || rejectedMutation -> "unknown"
+            events > 0 -> "applied"
+            else -> "unknown"
+        }
+        return InputCompletion(status, code, status != "completed" && mutationsStarted > 0, effect)
     }
 }

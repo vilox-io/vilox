@@ -43,7 +43,7 @@ async function engine(t, handle = () => {}) {
     await rm(root, { recursive: true, force: true });
   });
   const state = (attemptId = "attempt", controller = new AbortController()) => ({
-    mode: "attempt", root, tests: [], assets: {}, currentFile: "read.vilox.ts",
+    mode: "attempt", deviceId: "fixture-device", root, tests: [], assets: {}, currentFile: "read.vilox.ts",
     execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] },
     signal: controller.signal, fenced: false, frozen: true, token: "test-token", socket,
     workspaceId: "workspace", attemptId,
@@ -182,7 +182,7 @@ test("an Engine timeout drains before lifecycle cleanup",async t=>{
   const state=host.state();delete state.execution;installRuntime(state);
   let after=false;
   const failures=await bounded(executeRegistration({options:{requires:{}},hooks:[{stage:"afterEach",fn:async()=>{after=true}}],fn:context=>context.ui.getByTestId("button").click()}));
-  assert.deepEqual(failures,[{stage:"body",index:0,code:"NATIVE_OPERATION_TIMEOUT"}]);
+  assert.deepEqual(failures.map(({stage,index,code})=>({stage,index,code})),[{stage:"body",index:0,code:"NATIVE_OPERATION_TIMEOUT"}]);
   assert.equal(after,true);await bounded(host.calls[0].closed);await noPending(state);
   assert.equal(host.calls.length,1);assert.equal(host.calls[0].payload.params.operation,"native.action");
   assert.equal(state.execution.phase,"closed");

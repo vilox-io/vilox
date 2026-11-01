@@ -15,6 +15,7 @@ import type {
   CaseVersion,
   Flow,
   EvidenceItem,
+  MethodParams,
 } from "../generated/protocol";
 import {
   Badge,
@@ -28,7 +29,7 @@ import {
 export function WorkspaceForm({
   submit,
 }: {
-  submit: (v: Record<string, unknown>) => Promise<void>;
+  submit: (v: MethodParams<"workspace.create">) => Promise<void>;
 }) {
   const [root, setRoot] = useState("");
   return (
@@ -37,8 +38,8 @@ export function WorkspaceForm({
         e.preventDefault();
         const f = new FormData(e.currentTarget);
         void submit({
-          name: f.get("name"),
-          root: f.get("root"),
+          name: String(f.get("name") ?? ""),
+          root: String(f.get("root") ?? ""),
           apps: workspaceApps(f),
           backendOrigins: [],
         });
@@ -79,7 +80,7 @@ export function RunForm({
   devices: Device[];
   versions: CaseVersion[];
   sessions: Session[];
-  submit: (v: Record<string, unknown>) => Promise<void>;
+  submit: (v: MethodParams<"run.start">) => Promise<void>;
 }) {
   return (
     <form
@@ -95,7 +96,7 @@ export function RunForm({
           "借用明确选定的手工网络会话；结束后只在相关关键资源闭合时恢复。未选择的会话保持开启。",
         )) return;
         void submit({
-          definitionHash: f.get("definition"),
+          definitionHash: String(f.get("definition") ?? ""),
           deviceIds,
           kind: "regression",
           allowFlaky: f.get("flaky") === "on",

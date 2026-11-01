@@ -71,7 +71,7 @@ func TestObservationReferenceQueryFollowsOnlyRealLiveHold(t *testing.T) {
 }
 
 func TestObservationAndHoldChangesInvalidateRetentionGuardAtomically(t *testing.T) {
-	for _, kind := range []string{"observation", "hold"} {
+	for _, kind := range []string{"observation", "hold", "input_act_evidence"} {
 		t.Run(kind, func(t *testing.T) {
 			s, err := Open(t.TempDir())
 			if err != nil {

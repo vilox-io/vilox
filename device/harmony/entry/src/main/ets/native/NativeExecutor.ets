@@ -5,7 +5,8 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import image from '@ohos.multimedia.image';
-import { Capability, NativeCandidate, NativeCaptureEvidence, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
+import { Capability, NativeActRequest, NativeActResult, NativeCandidate, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
+import { NativeAct, ActFrame, ActPort, ActFailure, NativeTargetChanged } from './NativeAct';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { awaitAbilityForeground, awaitAbilityBackground } from './AbilityFocus';
@@ -23,15 +24,17 @@ enum TextInputReadPurpose { Focus, Edit, Readback }
 interface TextInputState { text: string; bounds: Array<number>; focused: boolean; }
 interface OperationCompletion { status: string; code: string; }
 interface TextInputProgress { completed: boolean; lastCompletedStep: TextInputStep; }
-export class NativeExecutor {
+export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private seq: number = 0;
+  private actCaptureSeq: number = 0;
   private frames: Array<NodeFrame> = [];
   private frameBytes: number = 0;
   private session: ExecutionSession;
   private allowed: Array<string>;
   private pendingCapture?: PendingCapture;
   private pendingCandidate?: NativeCandidate;
+  private actFrame?: ActFrame;
   constructor(session: ExecutionSession, allowed: Array<string>, driver: UiTestBackend) {
     this.session = session; this.allowed = allowed; this.driver = driver;
   }
@@ -47,12 +50,81 @@ export class NativeExecutor {
   }
   capabilities(): Record<string, Capability> {
     const result: Record<string, Capability> = {};
-    for (const operation of ['observe', 'tap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch', 'terminate']) {
+    for (const operation of ['observe', 'tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch', 'terminate']) {
       const capability: Capability = { operation: operation, status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc', basis: 'Initialized official UiTest executor; completion is reported by the current SDK call' };
-      if (operation === 'key') { capability.supportedKeys = ['Enter', 'Backspace', 'Escape', 'Back']; }
+      if (operation === 'key') { capability.supportedKeys = ['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab']; }
       result[operation] = capability;
     }
+    result['act'] = { operation: 'act', status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc',
+      basis: 'Local portable selectors and UiTest window/hash revalidation; SDK completion is input evidence, not a render-frame or transparent-overlay guarantee. Minimum longPress is 1500ms; doubleTap uses the SDK interval; swipe/drag/pinch durations map to integer 200..40000px/s and reject outside that range. Directional swipe requires a selector container. Regex accepts a linear RE2 subset; plaintext valueEquals and keys text mode are unavailable.',
+      actSupport: {
+        actions: ['tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'drag', 'scrollUntil', 'pinch', 'setChecked'],
+        selectorFields: ['id', 'class', 'package', 'role', 'text', 'label', 'hint', 'enabled', 'visible', 'clickable', 'checked', 'focused', 'scrollable', 'selected', 'editable'],
+        selectorOperators: ['identity', 'and', 'or', 'descendant', 'filter', 'nth'],
+        textMatches: ['exact', 'contains', 'regex'], regexDialect: 're2-linear', regexFlags: ['i', 's'],
+        typeModes: ['replace', 'append'], keys: ['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab'],
+        verifyKinds: ['none', 'gone', 'appears'], captureKinds: ['none', 'afterScreenshot', 'afterTreeDiff']
+      } };
     return result;
+  }
+  async act(request: NativeActRequest, task: ExecutionTask): Promise<NativeActResult> {
+    const action = new NativeAct(this.session, this.allowed, this);
+    return action.execute(request, task);
+  }
+  async readActFrame(app: string, current: () => void, task: ExecutionTask, pixels: boolean = false): Promise<ActFrame> {
+    current();
+    const sequence = 'act:' + String(++this.actCaptureSeq);
+    try {
+      const window = await this.driver.findWindow({ bundleName: app, focused: true }); current();
+      if (window === null) { throw new ActFailure('APP_NOT_FOREGROUND'); }
+      const size = await this.driver.getDisplaySize(); current();
+      const rotation = await this.driver.getDisplayRotation(); current();
+      if (!Number.isSafeInteger(size.x) || !Number.isSafeInteger(size.y) || size.x < 1 || size.y < 1 ||
+          !Number.isInteger(rotation) || rotation < 0 || rotation > 3) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      let layout: LayoutCapture;
+      try { layout = await this.layout(app, sequence, size.x, size.y); }
+      catch (error) { current(); throw new ActFailure('CAPTURE_FAILED'); }
+      current();
+      const png = pixels ? await this.screenshot() : new ArrayBuffer(0); current();
+      const finalSize = await this.driver.getDisplaySize(); current();
+      const finalRotation = await this.driver.getDisplayRotation(); current();
+      const focused = await this.driver.findWindow({ bundleName: app, focused: true }); current();
+      if (focused === null) { throw new ActFailure('APP_NOT_FOREGROUND'); }
+      if (finalSize.x !== size.x || finalSize.y !== size.y || finalRotation !== rotation) { throw new NativeTargetChanged('local display changed'); }
+      return { app: app, sequence: sequence, sessionId: this.session.id, width: size.x, height: size.y,
+        rotation: rotation, tree: layout.tree, nodes: layout.nodes, identities: layout.identities, png: png };
+    } finally {
+      // A frame contains copied facts, never SDK window handles. Release those
+      // handles before another local sample, including a long missing-target wait.
+      try { await this.driver.cleanup(true); }
+      catch (error) { task.resourceUncertain = true; throw new ActFailure('CAPTURE_FAILED'); }
+    }
+  }
+  async performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
+    admit: Array<UINode>): Promise<NativeExecutionReply> {
+    params['app'] = frame.app;
+    const viewport: Viewport = { physicalSize: [frame.width, frame.height], logicalSize: [frame.width, frame.height],
+      orientation: frame.width > frame.height ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
+    const observation: NativeCaptureRef = { captureSeq: frame.sequence, sessionId: frame.sessionId, appContext: frame.app, viewport: viewport };
+    const guard: NativeTargetGuard = { kind: 'snapshot' };
+    const command: NativeCommand = { protocolVersion: '2.0.0', requestId: task.requestId!, sessionId: this.session.id,
+      sequence: task.sequence!, operation: operation, params: params, targetGuard: guard, observation: observation };
+    this.actFrame = frame;
+    try {
+      // Coordinate primitives still consume the same original native identity
+      // checks. Component tap, text and pinch already perform them internally.
+      if (params['selector'] === undefined) {
+        for (const node of admit) { this.session.check(task); await this.find({ nodeId: node.nodeId }, command); }
+      }
+      this.session.check(task);
+      return await this.execute(command, task);
+    } finally {
+      this.actFrame = undefined;
+      if (!task.inFlight) {
+        try { await this.driver.cleanup(true); }
+        catch (error) { task.resourceUncertain = true; throw new ActFailure('CAPTURE_FAILED'); }
+      }
+    }
   }
   // Candidate facts guide a later full observation. They grant no input
   // authority and never enter the retained capture frames.
@@ -224,13 +296,17 @@ export class NativeExecutor {
     if (before.length !== after.length || !before.every((value: number, index: number) => value === after[index])) { throw new Error('visual guard pixels changed'); }
   }
   private async find(selector: Selector | undefined, command: NativeCommand): Promise<NativeComponentHandle> {
-    const source = this.frames.find((frame: NodeFrame) => frame.sequence === command.observation?.captureSeq && frame.app === command.observation?.appContext && frame.sessionId === command.sessionId);
+    const source = this.actFrame !== undefined && this.actFrame.sequence === command.observation?.captureSeq ? this.actFrame :
+      this.frames.find((frame: NodeFrame) => frame.sequence === command.observation?.captureSeq && frame.app === command.observation?.appContext && frame.sessionId === command.sessionId);
     if (!source || !selector || !selector.nodeId || Object.keys(selector).length !== 1) { throw new Error('capture-local selector required'); }
     const matches = source.nodes.filter((node: UINode) => node.nodeId === selector.nodeId);
     if (matches.length !== 1 || !matches[0].enabled || !matches[0].visible) { throw new Error('selector must match one visible enabled node'); }
     const expected = matches[0];
     const identity = source.identities[source.nodes.indexOf(expected)];
-    if (source.identities.filter((value: LayoutIdentity) => sameLayoutIdentity(identity, value)).length !== 1) { throw new Error('captured native target identity ambiguous'); }
+    if (source.identities.filter((value: LayoutIdentity) => sameLayoutIdentity(identity, value)).length !== 1) {
+      if (this.actFrame !== undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      throw new Error('captured native target identity ambiguous');
+    }
     const before = await this.layout(source.app, source.sequence, source.width, source.height);
     this.currentTarget(before, identity, expected, command.targetGuard);
     // This selector is the captured numeric accessibility ID. UiTest
@@ -239,9 +315,10 @@ export class NativeExecutor {
     const targets = await this.driver.findComponents(identity.accessibilityId, source.app, () => {
       if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { throw new Error('native sessionId changed during lookup'); }
     });
-    if (targets.length !== 1) { throw new Error('native accessibility binding is absent or ambiguous'); }
+    if (this.actFrame !== undefined && targets.length > 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    if (targets.length !== 1) { throw new NativeTargetChanged('native accessibility binding is absent or ambiguous'); }
     const target = targets[0];
-    if (String(await target.getId()) !== identity.accessibilityId) { throw new Error('bound native target changed'); }
+    if (String(await target.getId()) !== identity.accessibilityId) { throw new NativeTargetChanged('bound native target changed'); }
     // The SDK handle is bound to this numeric ID and its native window/hash.
     // The complete layout pair below verifies all captured target facts;
     // per-field getters would refresh that inventory repeatedly.
@@ -258,7 +335,9 @@ export class NativeExecutor {
     for (let index = 0; index < layout.identities.length; index++) {
       if (sameLayoutIdentity(identity, layout.identities[index])) { indices.push(index); }
     }
-    if (indices.length !== 1 || this.accessibilityCount(layout, identity.accessibilityId) !== 1) { throw new Error('captured native identity disappeared or became ambiguous'); }
+    const count = this.accessibilityCount(layout, identity.accessibilityId);
+    if (this.actFrame !== undefined && (indices.length > 1 || count > 1)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    if (indices.length !== 1 || count !== 1) { throw new NativeTargetChanged('captured native identity disappeared or became ambiguous'); }
     this.currentTargetFacts(layout.nodes[indices[0]], expected, plan);
   }
   private currentTargetFacts(actual: UINode, expected: UINode, plan: NativeTargetGuard | undefined): void {
@@ -270,7 +349,7 @@ export class NativeExecutor {
     }
     for (const field of fields) {
       if (expected.unavailableFields?.includes(field) === true || actual.unavailableFields?.includes(field) === true ||
-        this.targetFact(actual, field) !== this.targetFact(expected, field)) { throw new Error('captured native target facts changed'); }
+        this.targetFact(actual, field) !== this.targetFact(expected, field)) { throw new NativeTargetChanged('captured native target facts changed'); }
     }
   }
   private targetFact(node: UINode, field: string): string | undefined {
@@ -315,8 +394,8 @@ export class NativeExecutor {
     // geometry reads and immediately before dispatch. A getter on an older
     // window handle would refresh the same inventory again.
     const window = await this.driver.findWindow({ bundleName: frame.app, focused: true });
-    if (!window) { throw new Error('focused native window unavailable before dispatch'); }
-    if (frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new Error('native context changed before dispatch'); }
+    if (!window) { throw new NativeTargetChanged('focused native window unavailable before dispatch'); }
+    if (frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new NativeTargetChanged('native context changed before dispatch'); }
     await this.session.step(task, action);
   }
   private async textInputRead<T>(read: Promise<T>, sessionId: string, guard: TextInputGuard): Promise<T> {
@@ -428,7 +507,10 @@ export class NativeExecutor {
       guard.reading(TextInputCheck.NativeBinding, TextInputReadAPI.NativeBinding);
       target = await this.find((command.params as Params).selector, command);
       await this.textInputContext(command, frame, guard);
-    } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
+    } catch (error) {
+      if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
+      return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error));
+    }
     return this.textInputEffect(task, progress, TextInputStep.Focus, guard, () => target.click());
   }
   private async textInputStep(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
@@ -510,7 +592,10 @@ export class NativeExecutor {
     const speed = Math.round(distance * 1000 / durationMs);
     // UiTest silently substitutes 600 outside this range. Reject before input
     // instead of accepting a caller duration the platform cannot represent.
-    if (!Number.isInteger(durationMs) || durationMs < 10 || durationMs > 10000 || speed < 200 || speed > 40000) { throw new Error('requested gesture duration unsupported by UiTest'); }
+    if (!Number.isInteger(durationMs) || durationMs < 10 || durationMs > 10000 || speed < 200 || speed > 40000) {
+      if (this.actFrame !== undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      throw new Error('requested gesture duration unsupported by UiTest');
+    }
     return speed;
   }
   private async launchAbility(command: NativeCommand, task: ExecutionTask, app: string, shell: string, backgroundCompleted: boolean = false): Promise<OperationCompletion> {
@@ -543,7 +628,7 @@ export class NativeExecutor {
   }
   private async executeOwned(command: NativeCommand, task: ExecutionTask): Promise<OperationCompletion> {
     const p = command.params as Params;
-    if (p.visualGuard !== undefined && (command.operation !== 'tap' || p.selector !== undefined)) { return this.completion( 'rejected', 'visual_guard_invalid'); }
+    if (p.visualGuard !== undefined && (!['tap', 'longPress', 'doubleTap'].includes(command.operation) || p.selector !== undefined)) { return this.completion( 'rejected', 'visual_guard_invalid'); }
     if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { return this.completion( 'rejected', 'sessionId changed before execution'); }
     if (this.allowed.indexOf(p.app) < 0) { return this.completion( 'rejected', 'App outside explicit bootstrap scope'); }
     if (command.operation === 'terminate') {
@@ -566,7 +651,8 @@ export class NativeExecutor {
       const shell = abilityLaunchCommand(p.app, p.abilityName, p.arguments);
       return this.launchAbility(command, task, p.app, shell);
     }
-    const frame = this.frames.find((source: NodeFrame) => source.sequence === command.observation?.captureSeq && source.app === p.app && source.sessionId === command.sessionId);
+    const frame = this.actFrame !== undefined && this.actFrame.sequence === command.observation?.captureSeq ? this.actFrame :
+      this.frames.find((source: NodeFrame) => source.sequence === command.observation?.captureSeq && source.app === p.app && source.sessionId === command.sessionId);
     if (!frame || command.observation?.appContext !== frame.app) { return this.completion( 'rejected', 'capture identity unavailable'); }
     const window = await this.driver.findWindow({ bundleName: p.app, focused: true });
     if (!window || command.observation?.sessionId !== this.session.id) { return this.completion( 'rejected', 'stale App context'); }
@@ -578,13 +664,34 @@ export class NativeExecutor {
           if (p.x !== undefined && p.y !== undefined) { if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x >= frame.width || p.y >= frame.height) { return this.completion( 'rejected', 'coordinates outside capture'); } await this.dispatchCurrent(command, task, frame, () => this.driver.click(Math.floor(p.x!), Math.floor(p.y!))); }
           else { const component = await this.find(p.selector, command); await this.dispatchCurrent(command, task, frame, () => component.click()); }
           break;
+        case 'longPress': case 'doubleTap': {
+          // UiTest documents 1500ms as the minimum longClickAt duration.
+          // Reject unrepresentable caller timing; never silently stretch it.
+          if (command.operation === 'longPress' && (p.durationMs === undefined || !Number.isSafeInteger(p.durationMs) || p.durationMs < 1500)) {
+            return this.completion('rejected', 'LONG_PRESS_DURATION_UNSUPPORTED');
+          }
+          let x = p.x; let y = p.y;
+          if (p.selector !== undefined) {
+            await this.find(p.selector, command);
+            const target = frame.nodes.find((node: UINode) => node.nodeId === p.selector!.nodeId)!;
+            x = (target.bounds[0] + target.bounds[2]) / 2;
+            y = (target.bounds[1] + target.bounds[3]) / 2;
+          }
+          if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= frame.width || y >= frame.height) {
+            return this.completion('rejected', 'coordinates outside capture');
+          }
+          const px = Math.floor(x); const py = Math.floor(y);
+          await this.dispatchCurrent(command, task, frame, () => command.operation === 'longPress'
+            ? this.driver.longClick(px, py, p.durationMs!) : this.driver.doubleClick(px, py));
+          break;
+        }
         case 'type': {
           if (p.text === undefined) { return this.completion( 'rejected', 'text missing'); }
           const selected = frame.nodes.filter((node: UINode) => node.nodeId === p.selector?.nodeId);
           if (selected.length !== 1 || selected[0].editable !== true) { return this.completion( 'rejected', 'native_editable_target_unverified'); }
           return this.inputText(command, task, frame);
         }
-        case 'key': if (p.key === 'Back') { await this.dispatchCurrent(command, task, frame, () => this.driver.pressBack()); } else if (p.key === 'Escape') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ESCAPE)); } else if (p.key === 'Enter') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER)); } else if (p.key === 'Backspace') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL)); } else { return this.completion( 'rejected', 'key unsupported'); } break;
+        case 'key': if (p.key === 'Back') { await this.dispatchCurrent(command, task, frame, () => this.driver.pressBack()); } else if (p.key === 'Escape') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ESCAPE)); } else if (p.key === 'Enter') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER)); } else if (p.key === 'Backspace') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL)); } else if (p.key === 'Home') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_HOME)); } else if (p.key === 'Tab') { await this.dispatchCurrent(command, task, frame, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_TAB)); } else { return this.completion( 'rejected', 'key unsupported'); } break;
         case 'swipe': case 'gesture': case 'drag': {
           if (!p.from || !p.to || p.from.length !== 2 || p.to.length !== 2 || !p.from.concat(p.to).every((n: number) => Number.isFinite(n)) || p.from[0] < 0 || p.from[0] >= currentSize.x || p.to[0] < 0 || p.to[0] >= currentSize.x || p.from[1] < 0 || p.from[1] >= currentSize.y || p.to[1] < 0 || p.to[1] >= currentSize.y) { return this.completion( 'rejected', 'gesture malformed'); }
           // UiTest's message API requires nonnegative integer pixels. Use the

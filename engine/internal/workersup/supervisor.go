@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -56,10 +57,10 @@ type Snapshot struct {
 		Hash   string `json:"hash"`
 		Base64 string `json:"base64"`
 	} `json:"assets"`
-	Config        map[string]any    `json:"config"`
-	SourceGraph   map[string]string `json:"sourceGraph"`
-	FlowSelectors json.RawMessage   `json:"flowSelectors"`
-	Hash          string            `json:"hash"`
+	Config         map[string]any    `json:"config"`
+	SourceGraph    map[string]string `json:"sourceGraph"`
+	AuthorAnalysis *AuthorAnalysis   `json:"authorAnalysis,omitempty"`
+	Hash           string            `json:"hash"`
 }
 type Definition struct {
 	DefinitionHash string         `json:"definitionHash"`
@@ -71,17 +72,25 @@ type Definition struct {
 	CreatedAt      string         `json:"createdAt"`
 }
 type Supervisor struct {
-	Store     *store.Store
-	Node      string
-	Bootstrap string
-	Socket    string
-	admission workerAdmission
-	recovery  workerRecovery
+	Store      *store.Store
+	Node       string
+	Bootstrap  string
+	Socket     string
+	admission  workerAdmission
+	recovery   workerRecovery
+	poolMu     sync.Mutex
+	lanes      map[string]*laneSlot
+	poolClosed bool
 }
 
 // Collection errors are an explicit protocol allowlist, never arbitrary author
 // exceptions or stderr. The API can present the same fixed public explanation.
-type CollectionError struct{ code string }
+type CollectionError struct {
+	code  string
+	cause error
+}
+
+func (e *CollectionError) Unwrap() error { return e.cause }
 
 func (e *CollectionError) Error() string { return e.code }
 func (e *CollectionError) PublicMessage() string {
@@ -108,23 +117,49 @@ func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
 	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
-		return &CollectionError{code: code}
+		author, err := authorEnvelope(result, "collect")
+		if err != nil {
+			return err
+		}
+		failure := &CollectionError{code: code}
+		if author != nil {
+			failure.cause = author
+		}
+		return failure
 	}
 	return nil
 }
 
 func Hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
-func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entries []string, config map[string]any, flow string, inputs map[string]string) (Definition, error) {
+func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entries []string, config map[string]any) (Definition, error) {
+	request := map[string]any{"root": root, "entryPoints": entries}
+	if config != nil {
+		request["config"] = config
+	}
+	return s.collect(ctx, workspace, root, request)
+}
+
+func (s *Supervisor) CollectSource(ctx context.Context, workspace, root, source string, config map[string]any) (Definition, error) {
+	request := map[string]any{"root": root, "entryPoints": []string{}, "source": source}
+	if config != nil {
+		request["config"] = config
+	}
+	return s.collect(ctx, workspace, root, request)
+}
+
+func (s *Supervisor) collect(ctx context.Context, workspace, root string, request map[string]any) (definition Definition, resultErr error) {
 	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
 	}
+	cleanupAllowed := true
+	defer func() {
+		if cleanupAllowed {
+			resultErr = errors.Join(resultErr, os.RemoveAll(dir))
+		}
+	}()
 	input := filepath.Join(dir, "input.json")
 	snapshot := filepath.Join(dir, "snapshot.json")
-	request := map[string]any{"root": root, "entryPoints": entries, "flowSource": flow, "flowInputs": inputs}
-	if config != nil {
-		request["config"] = config
-	}
 	body, e := json.Marshal(request)
 	if e != nil {
 		return Definition{}, e
@@ -134,6 +169,7 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	}
 	_, e = s.execute(ctx, []string{"collect", input, snapshot}, nil, 2*time.Minute)
 	if e != nil {
+		cleanupAllowed = !errors.Is(e, ErrWorkerGroupUnconfirmed)
 		return Definition{}, e
 	}
 	raw, e := os.ReadFile(snapshot)
@@ -142,9 +178,6 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	}
 	snap, e := VerifySnapshot(raw)
 	if e != nil {
-		return Definition{}, e
-	}
-	if e = validateFlowSelectors(snap, flow); e != nil {
 		return Definition{}, e
 	}
 	artifacts, e := s.freezeArtifacts(ctx, root, snap.Config)
@@ -236,12 +269,11 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	if e := json.Unmarshal(raw, &s); e != nil {
 		return s, e
 	}
-	needle := []byte(`,"hash":"` + s.Hash + `"}`)
-	if !bytes.HasSuffix(raw, needle) {
-		return s, errors.New("snapshot serialization mismatch")
+	claimed, err := SnapshotHash(raw)
+	if err != nil {
+		return s, err
 	}
-	prefix := append(append([]byte{}, raw[:len(raw)-len(needle)]...), '}')
-	if Hash(prefix) != s.Hash {
+	if claimed != s.Hash {
 		return s, errors.New("DEFINITION_MISMATCH")
 	}
 	if s.ProtocolVersion != contracts.ProtocolVersion {
@@ -252,7 +284,10 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	}
 	return s, nil
 }
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, token string, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID, token string, timeout time.Duration) (map[string]any, error) {
+	if strings.TrimSpace(deviceID) == "" {
+		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
+	}
 	raw, e := os.ReadFile(d.SnapshotPath)
 	if e != nil {
 		return nil, e
@@ -281,25 +316,11 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeOwned(ctx, attemptID, []string{"attempt", snapshot, testID}, []string{"VILOX_SOCKET=" + s.Socket, "VILOX_ATTEMPT_TOKEN=" + token, "VILOX_ATTEMPT_ID=" + attemptID, "VILOX_WORKSPACE=" + d.WorkspaceID}, timeout)
+	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, d.WorkspaceID, token, timeout)
 	if err != nil {
 		return result, err
 	}
 	return result, validateAttemptOutcome(result, expected)
-}
-
-type limited struct{ bytes.Buffer }
-
-func (b *limited) Write(p []byte) (int, error) {
-	n := len(p)
-	if b.Len() < 1<<20 {
-		left := (1 << 20) - b.Len()
-		if left > n {
-			left = n
-		}
-		b.Buffer.Write(p[:left])
-	}
-	return n, nil
 }
 
 func runtimeOverrideEnvironment(key string) bool {
@@ -335,9 +356,6 @@ func workerEnvironment(explicit []string) []string {
 }
 
 func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
-	return s.executeOwned(ctx, "", args, env, timeout)
-}
-func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, env []string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := s.recovery.check(ctx, s.Store); err != nil {
@@ -359,22 +377,13 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 			release()
 		}
 	}()
-	// Resolve configured paths before changing the child's cwd. A relative
-	// --worker or --node is relative to the Engine's startup directory.
-	bootstrap, err := filepath.Abs(s.Bootstrap)
-	if err != nil || s.Bootstrap == "" {
-		return nil, errors.New("RUNTIME_BOOTSTRAP_UNAVAILABLE")
-	}
-	node, err := exec.LookPath(s.Node)
-	if err == nil {
-		node, err = filepath.Abs(node)
-	}
+	node, bootstrap, err := s.runtimePaths()
 	if err != nil {
-		return nil, errors.New("NODE_RUNTIME_UNAVAILABLE")
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, node, append([]string{bootstrap}, args...)...)
 	cmd.Dir = filepath.Dir(bootstrap)
-	cmd.Env = workerEnvironment(env)
+	cmd.Env = workerEnvironment(append(env, "VILOX_WORKER_IPC=1"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -393,22 +402,25 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 	}
 	defer output.Close()
 	defer writer.Close()
-	var stdout limited
+	resultReader, resultWriter, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer resultReader.Close()
+	defer resultWriter.Close()
+	control, err := os.Open(os.DevNull)
+	if err != nil {
+		return nil, err
+	}
+	defer control.Close()
+	cmd.ExtraFiles = []*os.File{control, resultWriter}
 	cmd.Stdout = writer
+	var result map[string]any
+	var resultErr error
+	resultDone := make(chan error, 1)
+
 	var worker contracts.ResourceClosure
-	workspace := ""
-	if attemptID != "" {
-		var attempt contracts.Attempt
-		if _, err := s.Store.Get(ctx, "attempt", attemptID, &attempt); err != nil {
-			return nil, err
-		}
-		var run contracts.Run
-		if _, err := s.Store.Get(ctx, "run", attempt.RunID, &run); err != nil {
-			return nil, err
-		}
-		workspace = run.WorkspaceID
-		worker = contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_process", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: attempt.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
-	} else if s.Store != nil {
+	if s.Store != nil {
 		id := store.ID("worker")
 		worker = contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, Critical: true, Status: "pending"}
 	}
@@ -417,7 +429,7 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		if len(args) > 0 {
 			worker.Metadata["operation"] = args[0]
 		}
-		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker, CreateOnly: true}}, "worker.start_planned", attemptID, nil); err != nil {
+		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker, CreateOnly: true}}, "worker.start_planned", worker.OwnerID, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -427,13 +439,22 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 	if startErr == nil {
 		retired = false
 		_ = writer.Close()
+		_ = resultWriter.Close()
+		go func() {
+			result, resultErr = readWorkerFrame(resultReader)
+			extra, err := io.Copy(io.Discard, resultReader)
+			if extra != 0 {
+				resultErr = errors.New("WORKER_INVALID_RESULT")
+			}
+			resultDone <- errors.Join(resultErr, err)
+		}()
 		copied := make(chan error, 1)
-		go func() { _, err := io.Copy(&stdout, output); copied <- err }()
+		go func() { _, err := io.Copy(io.Discard, output); copied <- err }()
 		if s.Store != nil {
 			worker.Metadata["processGroupId"] = cmd.Process.Pid
 			// A failed source publication cannot leave the newly started group
 			// running. Cancellation reaches the same group-close path as callers.
-			e = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker}}, "worker.started", worker.OwnerID, nil)
+			e = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker}}, "worker.started", worker.OwnerID, nil)
 			if e != nil {
 				cancel()
 			}
@@ -447,7 +468,9 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		}
 		copyErr, drainErr := drainWorkerOutput(output, copied)
 		e = errors.Join(e, copyErr)
-		groupErr = errors.Join(groupErr, drainErr)
+		resultCopyErr, resultDrainErr := drainWorkerOutput(resultReader, resultDone)
+		e = errors.Join(e, resultCopyErr)
+		groupErr = errors.Join(groupErr, drainErr, resultDrainErr)
 		e = errors.Join(e, groupErr)
 		retired = groupErr == nil
 	}
@@ -456,17 +479,12 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		worker, retirementErr = workerRetirementClosure(worker, startErr, cmd.ProcessState, groupErr)
 		e = errors.Join(e, retirementErr)
 		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker}}, "worker.retired", attemptID, nil)
+		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker}}, "worker.retired", worker.OwnerID, nil)
 		cancel()
 		if writeErr != nil {
 			retired = startErr != nil
 			return nil, errors.Join(e, writeErr)
 		}
-	}
-	lines := bytes.Split(bytes.TrimSpace(stdout.Bytes()), []byte("\n"))
-	var result map[string]any
-	if len(lines) > 0 {
-		json.Unmarshal(lines[len(lines)-1], &result)
 	}
 	if e != nil {
 		if groupErr != nil {
@@ -481,6 +499,13 @@ func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, e
 		if len(args) > 0 && args[0] == "collect" {
 			if failure := collectionFailure(result); failure != nil {
 				return result, failure
+			}
+			author, envelopeErr := authorEnvelope(result, "collect")
+			if envelopeErr != nil {
+				return result, envelopeErr
+			}
+			if author != nil && author.Phase == "collect" {
+				return result, author
 			}
 		}
 		return result, fmt.Errorf("WORKER_EXECUTION_FAILED: %T", e)
@@ -506,31 +531,4 @@ func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, s
 		return worker, errors.Join(ErrWorkerGroupUnconfirmed, groupErr)
 	}
 	return worker, nil
-}
-func (s *Supervisor) ExportFlow(ctx context.Context, source string, inputs map[string]string) (string, error) {
-	if inputs == nil {
-		inputs = map[string]string{}
-	}
-	dir, e := os.MkdirTemp(s.Store.Root, "flow-export-")
-	if e != nil {
-		return "", e
-	}
-	defer os.RemoveAll(dir)
-	input := filepath.Join(dir, "input.json")
-	raw, e := json.Marshal(map[string]any{"source": source, "inputs": inputs})
-	if e != nil {
-		return "", e
-	}
-	if e = os.WriteFile(input, raw, 0600); e != nil {
-		return "", e
-	}
-	result, e := s.execute(ctx, []string{"export-flow", input}, nil, 15*time.Second)
-	if e != nil {
-		return "", e
-	}
-	text, ok := result["source"].(string)
-	if !ok {
-		return "", errors.New("FLOW_EXPORT_INVALID")
-	}
-	return text, nil
 }

@@ -1,3 +1,4 @@
+import type { MethodParams } from "./generated/protocol";
 import { RUNTIME_LIMITS, type Flow, type WebSocketFrame, type NetworkStreamChunk, type NetworkStreamPage, type NetworkFlowSummary, type NetworkFlowRead } from "./generated/protocol.ts";
 import type { FlowEvidence } from "./network-flow-mock";
 
@@ -82,7 +83,7 @@ export async function savedStreamBytes(payload: FlowEvidence, workspace: string,
 }
 
 export async function readCommittedStreamPage(flow: Flow, workspace: string, cursor: string, current: () => boolean,
-  invoke: (method: string, workspace: string, params: Record<string, unknown>) => Promise<NetworkStreamPage>, snapshotId = ""): Promise<NetworkStreamPage | null> {
+  invoke: (method: "network.streamChunks", workspace: string, params: MethodParams<"network.streamChunks">) => Promise<NetworkStreamPage>, snapshotId = ""): Promise<NetworkStreamPage | null> {
   if (!current()) return null;
   const page = await invoke("network.streamChunks", workspace, { flowId: flow.flowId, cursor, limit: 50, ...(snapshotId ? { snapshotId } : {}) });
   if (!current()) return null;
@@ -115,11 +116,11 @@ export function createSavedByteDownload() {
 // would create another large allocation and would not preserve saved bytes.
 // An explicit raw-scope action; a summary is never a complete Flow.
 export async function readSavedFlowMetadata(summary: NetworkFlowSummary, workspace: string, snapshotId: string,
-  current: () => boolean, invoke: (method: string, workspace: string, params: Record<string, unknown>) => Promise<NetworkFlowRead>,
+  current: () => boolean, invoke: (method: "network.flowRead", workspace: string, params: MethodParams<"network.flowRead">) => Promise<NetworkFlowRead>,
   progress: (loaded: number, total: number) => void = () => {}, signal?: AbortSignal): Promise<SavedFlowMetadata | null> {
   let bytes: Uint8Array | null = null, offset = 0, total = 0, revision = "", cursor = "";
   const decimal = (value: unknown) => typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value) && value.length <= 16 && Number.isSafeInteger(Number(value));
-  const readChunk = (params: Record<string, unknown>): Promise<NetworkFlowRead | null> => {
+  const readChunk = (params: MethodParams<"network.flowRead">): Promise<NetworkFlowRead | null> => {
     if (!signal) return invoke("network.flowRead", workspace, params);
     return new Promise((resolve, reject) => {
       // Release the potentially 128 MiB assembly immediately, even if the

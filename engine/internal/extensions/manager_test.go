@@ -14,8 +14,8 @@ func testPackage(t *testing.T, kind, id, command string) string {
 	dir := t.TempDir()
 	m := Manifest{SchemaVersion: 1, ID: id, Name: id, Version: "0.1.0", Kind: kind, Description: "Example"}
 	if kind == "testing" {
-		m.Templates = []Template{{ID: "example", Title: "Example", Source: "case.yaml", SourceKind: "flow"}}
-		if err := os.WriteFile(filepath.Join(dir, "case.yaml"), []byte("case: Example\nrequires: {}\nsteps: []\n"), 0600); err != nil {
+		m.Templates = []Template{{ID: "example", Title: "Example", Source: "case.vilox.ts", SourceKind: "typescript"}}
+		if err := os.WriteFile(filepath.Join(dir, "case.vilox.ts"), []byte("import { test } from '@vilox/test';\ntest('Example', async () => {});\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	} else {
@@ -58,7 +58,7 @@ func TestConcurrentAcquireAndRemoveKeepTheSelectedPackageAlive(t *testing.T) {
 			release()
 			t.Fatal("uninstall crossed a live lease", removeErr)
 		}
-		_, readErr := os.ReadFile(filepath.Join(selected.Directory, "case.yaml"))
+		_, readErr := os.ReadFile(filepath.Join(selected.Directory, "case.vilox.ts"))
 		release()
 		if readErr != nil {
 			t.Fatal("leased source disappeared", readErr)
@@ -89,15 +89,14 @@ func TestAcquireRechecksStateAfterCatalogSelection(t *testing.T) {
 	}
 }
 
-func TestTemplateRequiresExecutableFlowContract(t *testing.T) {
+func TestTemplateRequiresTypeScriptSource(t *testing.T) {
 	dir := testPackage(t, "testing", "sample-tests", "")
 	m, err := ReadManifest(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Case TypeScript collection consumes actual project entry modules. Raw
-	// code must not be silently saved as that entry-point list by a template.
-	m.Templates[0].SourceKind = "typescript"
+	// Legacy Flow documents are not an authoring language.
+	m.Templates[0].SourceKind = "flow"
 	data, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -119,14 +118,14 @@ func TestInstallationIsolationAndProjectAssetsSurviveRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := t.TempDir()
-	owned := filepath.Join(project, "my-case.yaml")
+	owned := filepath.Join(project, "my-case.vilox.ts")
 	if err = os.WriteFile(owned, []byte("user edited case"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(source, "case.yaml"), []byte("source directory changed"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(source, "case.vilox.ts"), []byte("source directory changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	installed, err := os.ReadFile(filepath.Join(p.Directory, "case.yaml"))
+	installed, err := os.ReadFile(filepath.Join(p.Directory, "case.vilox.ts"))
 	if err != nil || string(installed) == "source directory changed" {
 		t.Fatal("installed bytes changed with source", err)
 	}
@@ -212,7 +211,7 @@ func TestBrokenPluginDoesNotHideOtherExtensionsAndCanBeRemoved(t *testing.T) {
 	if _, err = m.Install(ctx, testPackage(t, "testing", "working", ""), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(filepath.Join(broken.Directory, "case.yaml")); err != nil {
+	if err = os.Remove(filepath.Join(broken.Directory, "case.vilox.ts")); err != nil {
 		t.Fatal(err)
 	}
 	all, err := m.List()

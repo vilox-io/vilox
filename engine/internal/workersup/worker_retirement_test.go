@@ -67,7 +67,7 @@ func TestWorkerRetirementRequiresActualWaitAfterCancellation(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := s.executeOwned(runCtx, attempt.AttemptID, nil, nil, 10*time.Second); done <- err }()
+	go func() { _, err := s.execute(runCtx, nil, nil, 10*time.Second); done <- err }()
 	waitFile := func(path string) {
 		t.Helper()
 		deadline := time.After(3 * time.Second)
@@ -87,8 +87,9 @@ func TestWorkerRetirementRequiresActualWaitAfterCancellation(t *testing.T) {
 	cancel()
 	waitFile(stopping)
 	var pending contracts.ResourceClosure
-	if _, err := db.Get(ctx, "closure", "attempt:worker", &pending); err != nil || pending.Status != "pending" || pending.ProofRef != "" {
-		t.Fatal("cancellation was mistaken for Wait", pending, err)
+	pending = processFixtureClosure(t, db, 0)
+	if pending.Status != "pending" || pending.ProofRef != "" {
+		t.Fatal("cancellation was mistaken for Wait", pending)
 	}
 	select {
 	case err := <-done:
@@ -104,7 +105,8 @@ func TestWorkerRetirementRequiresActualWaitAfterCancellation(t *testing.T) {
 		t.Fatal("Wait did not finish")
 	}
 	var closed contracts.ResourceClosure
-	if _, err := db.Get(ctx, "closure", "attempt:worker", &closed); err != nil || closed.Status != "closed" || closed.ProofRef != "worker-group-retired:attempt" {
-		t.Fatal(closed, err)
+	closed = processFixtureClosure(t, db, 0)
+	if closed.Status != "closed" || closed.ProofRef != "worker-group-retired:"+closed.OwnerID {
+		t.Fatal(closed)
 	}
 }

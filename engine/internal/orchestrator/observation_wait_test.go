@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -366,13 +367,23 @@ func TestUIObservationCheckDoesNotReuseFrameAfterCaptureChanges(t *testing.T) {
 
 func TestNativeAttemptOperationRecordsActualEvidenceOnRejectedPostcondition(t *testing.T) {
 	o, p, attempt := waitingAttempt(t)
-	value, err := waitingOp(context.Background(), o, attempt, "native.action", map[string]any{"operationId": "native-no-checked-fact", "action": "setChecked", "selector": map[string]any{"id": "outside"}, "checked": true, "timeoutMs": 1000})
+	params := map[string]any{"operationId": "native-postcondition", "action": "type", "selector": map[string]any{"id": "username"}, "text": "actual value", "replace": true, "timeoutMs": 1000,
+		"verify": map[string]any{"kind": "valueEquals", "value": "a different value"}, "capture": "afterTreeDiff"}
+	value, err := waitingOp(context.Background(), o, attempt, "native.action", params)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, ok := value.(contracts.NativeOperationOutcome)
-	if !ok || result.Status != "failed" || result.Code != "CHECKED_STATE_UNAVAILABLE" || len(result.ObservationRefs) != 1 || len(result.EvidenceRefs) != 1 || len(result.InputRefs) != 0 || p.inputs.Load() != 0 {
+	if !ok || result.Status != "partial" || result.Code != "VERIFY_FAILED" || result.Act == nil || result.Act.Effect != "applied" || len(result.EvidenceRefs) != 1 || len(result.InputRefs) != 1 || p.inputs.Load() != 1 {
 		t.Fatal(value)
+	}
+	body, item, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceRefs[0], "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if item.Kind != "act_tree_diff" || item.AfterInput != result.InputRefs[0] || item.CaptureSeq == "" || !strings.Contains(string(body), "actual value") {
+		t.Fatal("failed verification lost its actual executor capture", item, string(body))
 	}
 	var stored contracts.Attempt
 	if _, err = o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &stored); err != nil {
@@ -389,9 +400,9 @@ func TestNativeAttemptOperationRecordsActualEvidenceOnRejectedPostcondition(t *t
 			t.Fatal("failed native operation lost actual evidence", stored, result)
 		}
 	}
-	before := p.reads.Load()
-	again, err := waitingOp(context.Background(), o, attempt, "native.action", map[string]any{"operationId": "native-no-checked-fact", "action": "setChecked", "selector": map[string]any{"id": "outside"}, "checked": true, "timeoutMs": 1000})
-	if err != nil || p.reads.Load() != before {
+	before, inputs := p.reads.Load(), p.inputs.Load()
+	again, err := waitingOp(context.Background(), o, attempt, "native.action", params)
+	if err != nil || p.reads.Load() != before || p.inputs.Load() != inputs {
 		t.Fatal("attempt duplicate resumed", again, err)
 	}
 }

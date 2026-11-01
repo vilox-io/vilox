@@ -26,6 +26,225 @@
   --blue: #1f5fbf;
   --danger: #b84a00;
 }
+
+/* The task workbench shares product tokens with the existing device and run views. */
+.workbench {
+  display: grid;
+  gap: 24px;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+.workbench > .page-description {
+  margin: -12px 0 0;
+}
+.workbench-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(270px, 0.85fr);
+  gap: 22px;
+  align-items: start;
+}
+.workbench .panel {
+  margin: 0;
+  min-width: 0;
+}
+.workbench-launch {
+  border-top: 3px solid var(--accent);
+}
+.workbench-step {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.workbench-field {
+  display: grid;
+  gap: 9px;
+  margin: 20px 0;
+}
+.workbench-field > span {
+  font-weight: 600;
+}
+.workbench-field select {
+  width: 100%;
+  height: 40px;
+}
+.workbench-definition {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 7px;
+  background: var(--surface);
+}
+.workbench-definition > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.workbench-device-choices {
+  display: grid;
+  gap: 9px;
+  border: 0;
+  padding: 0;
+  margin: 23px 0;
+}
+.workbench-device-choices legend {
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.workbench-device-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.workbench-device-choice.is-selected {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.workbench-device-choice > input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.workbench-device-choice > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.workbench-device-choice small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.workbench-device-choice > .badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.workbench-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workbench-launch-actions button.primary {
+  height: 38px;
+  padding-inline: 20px;
+}
+.workbench-library {
+  display: grid;
+  gap: 14px;
+  background: var(--surface);
+}
+.workbench-library h2,
+.workbench-library p {
+  margin: 0;
+}
+.workbench-draft {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: auto;
+  min-height: 44px;
+  text-align: left;
+  gap: 10px;
+  white-space: normal;
+  padding: 12px;
+}
+.workbench-draft small {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.workbench-attention {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px;
+  border: 1px solid var(--amber);
+  background: var(--amberbg);
+  border-radius: 8px;
+}
+.workbench-attention p {
+  margin: 6px 0 0;
+}
+.workbench-current {
+  display: grid;
+  gap: 14px;
+}
+.workbench-current > .panel-heading {
+  margin: 0;
+}
+.workbench-task-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+.workbench-task-summary > div {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+  min-width: 180px;
+}
+.workbench-task-summary small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.workbench-task-summary dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  margin: 0;
+}
+.workbench-task-summary dt {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.workbench-task-summary dd {
+  margin: 0;
+}
+.workbench-device-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.workbench-device-panel > .device-card {
+  max-width: 500px;
+}
+.workbench-recovery {
+  border-block: 1px solid var(--border);
+  padding-block: 12px;
+  margin-block: 16px;
+}
+@media (max-width: 1050px) {
+  .workbench-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-attention {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+@media (max-width: 560px) {
+  .workbench {
+    gap: 18px;
+  }
+  .workbench-step {
+    display: none;
+  }
+  .workbench-device-choice {
+    flex-wrap: wrap;
+  }
+  .workbench-task-summary dl {
+    gap: 16px;
+  }
+}
+
 * {
   box-sizing: border-box;
 }

@@ -19,7 +19,7 @@ func TestWorkerRelativeConfiguredPathsSurviveChildWorkingDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 	bootstrap := filepath.Join(t.TempDir(), "worker.mjs")
-	if err = os.WriteFile(bootstrap, []byte(`console.log(JSON.stringify({cwd:process.cwd(),executed:true}));`), 0600); err != nil {
+	if err = os.WriteFile(bootstrap, []byte(framedWorkerFixture(`writeWorkerResult(JSON.stringify({cwd:process.cwd(),executed:true}));`)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	expectedDirectory, err := filepath.EvalSymlinks(filepath.Dir(bootstrap))

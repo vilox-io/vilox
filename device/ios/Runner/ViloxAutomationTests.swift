@@ -1,8 +1,10 @@
 import XCTest
 
 final class ViloxAutomationTests: XCTestCase {
-    func testRunNativeServer() throws {
+    @MainActor
+    func testRunNativeServer() async throws {
         continueAfterFailure = false
+        NSLog("Vilox native Runner sourceHash=%@ schemaHash=%@", NativeIdentity.sourceHash, NativeIdentity.schemaHash)
         let environment = ProcessInfo.processInfo.environment
         guard let encoded = environment["VILOX_CONNECTION_BASE64"],
               let bytes = Data(base64Encoded: encoded) else {
@@ -16,8 +18,6 @@ final class ViloxAutomationTests: XCTestCase {
         let server = try NativeServer(config: config, schema: schema)
         defer { server.stop() }
         _ = try server.start()
-        while !Task.isCancelled {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
+        await server.waitUntilStopped()
     }
 }

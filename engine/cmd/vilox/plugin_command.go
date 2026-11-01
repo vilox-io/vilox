@@ -31,7 +31,7 @@ func pluginCommand(root string, args []string) int {
 	case "plugin.list":
 		result, err = m.List()
 	case "plugin.install":
-		result, err = m.Install(context.Background(), params["source"].(string), contracts.CommandNamespaces())
+		result, err = m.Install(context.Background(), params["source"].(string), append(contracts.CommandNamespaces(), "test", "doctor", "record", "inspect"))
 	case "plugin.enable":
 		result, err = m.Enable(params["id"].(string), params["enabled"].(bool))
 	case "plugin.remove":

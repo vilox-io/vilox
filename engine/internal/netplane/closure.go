@@ -251,10 +251,25 @@ wait:
 		case <-ticker.C:
 		}
 	}
+	// Closing facts survive cancellation of the original caller.
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	docs := []store.Doc{}
 	var result contracts.Binding
+	for _, b := range bindings {
+		if b.dynamic != nil {
+			var head attemptRuleHead
+			revision, err := n.DB.GetInWorkspace(persist, "network_attempt_rule_head", b.Info.BindingID, l.workspaceID, &head)
+			if err != nil {
+				closureErr = errors.Join(closureErr, err)
+			} else {
+				head.ClosedAt = store.Now()
+				docs = append(docs, store.Doc{Kind: "network_attempt_rule_head", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: head, Expected: &revision})
+			}
+		}
+	}
 	for _, b := range bindings {
 		b.Info.Ready = false
 		resource := bindingResource(b.Info)
@@ -271,9 +286,6 @@ wait:
 		result = b.Info
 		docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.session.WorkspaceID, Value: b.Info}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: l.session.WorkspaceID, Value: resource})
 	}
-	// Closing facts survive cancellation of the original caller.
-	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
 	writeErr := n.DB.Batch(persist, docs, "network.bindings_retired", result.BindingID, map[string]any{"ownerId": owner, "closed": closureErr == nil})
 	if closureErr == nil && writeErr == nil {
 		// Stopped is not durably closed. Keep these exact producer pointers

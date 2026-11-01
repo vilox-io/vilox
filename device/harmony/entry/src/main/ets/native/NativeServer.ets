@@ -1,7 +1,7 @@
 import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import { BusinessError } from '@ohos.base';
-import { NativeCommand } from '../protocol/Generated';
+import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -23,6 +23,8 @@ function requestMethod(path: string): string {
     case '/v2/candidate': return 'candidate';
     case '/v2/app-context': return 'app-context';
     case '/v2/execute': return 'execute';
+    case '/v2/act': return 'act';
+    case '/v2/act/query': return 'act_query';
     default: return 'unknown';
   }
 }
@@ -166,6 +168,16 @@ export class NativeServer {
       this.validator.validate('NativeCommand', command);
       this.validator.validate('input:' + command.operation, command.params);
       return this.runtime.execute(command);
+    }
+    if (path === '/v2/act') {
+      const action = JSON.parse(body) as NativeActRequest;
+      this.validator.validate('NativeActRequest', action);
+      return this.runtime.act(action);
+    }
+    if (path === '/v2/act/query') {
+      const query = JSON.parse(body) as NativeActQuery;
+      this.validator.validate('NativeActQuery', query);
+      return this.runtime.queryAct(query);
     }
     this.validator.validate(path === '/v2/observe' ? 'NativeObservationRequest' : path === '/v2/candidate' ? 'NativeCandidateRequest' : 'NativeSessionRequest', request);
     if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }

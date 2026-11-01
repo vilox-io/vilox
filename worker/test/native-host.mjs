@@ -19,7 +19,7 @@ export async function nativeHost(run,handle=(request)=>nativeOutcome(request)) {
  });});
  await new Promise(resolve=>server.listen(socket,resolve));
  const controller=new AbortController();
- const runtime={mode:"attempt",execution:{phase:"body",index:0,operation:0,pending:new Set(),rejectedOperations:[],failures:[]},root,tests:[],assets:{},currentFile:"native.vilox.ts",signal:controller.signal,projectConfig:{run:{timeouts:{actionability:"2s"}}},fenced:false,frozen:false,token:"test",socket,workspaceId:"workspace",attemptId:"attempt"};
+ const runtime={mode:"attempt",deviceId:"fixture-device",execution:{phase:"body",index:0,operation:0,pending:new Set(),rejectedOperations:[],failures:[]},root,tests:[],assets:{},currentFile:"native.vilox.ts",signal:controller.signal,projectConfig:{run:{timeouts:{actionability:"2s"}}},fenced:false,frozen:false,token:"test",socket,workspaceId:"workspace",attemptId:"attempt"};
  installRuntime(runtime);const {context,cleanup}=await makeContext({options:{requires:{}}});
  try {await run(context,calls,runtime,controller);assert.deepEqual(invalid,[],"facade violated canonical Engine operation schema");}
  finally {await cleanup();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}

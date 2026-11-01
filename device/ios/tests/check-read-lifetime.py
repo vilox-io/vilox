@@ -311,6 +311,9 @@ def build_server(directory):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='vilox-native-read-lifetime-') as directory:
         binary = build_server(Path(directory))
+        stopped = subprocess.run([str(binary), 'lifecycle', str(ROOT / 'contracts/generated/native-schema.json')],
+                                 capture_output=True, text=True, timeout=WAIT, check=True)
+        assert json.loads(stopped.stdout)['event'] == 'lifecycle-passed', stopped.stdout
         server = Server(binary)
         try:
             total = checks(server)

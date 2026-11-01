@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestActualCollectionPreservesOptionalConfigPresence(t *testing.T) {
-	workerRoot, node, bootstrap := actualFlowSelectorWorker(t)
+	workerRoot, node, bootstrap := actualWorkerRuntime(t)
 	for _, tc := range []struct {
 		name   string
 		config map[string]any
@@ -36,16 +37,21 @@ func TestActualCollectionPreservesOptionalConfigPresence(t *testing.T) {
 				t.Fatal(err)
 			}
 			runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/test';test('optional config',{requires:{}},async()=>{});")
-			s := &Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
-			definition, err := s.Collect(context.Background(), "workspace", root, []string{"case.vilox.ts"}, tc.config, "", nil)
+			capture := filepath.Join(root, "captured-input.json")
+			captureBootstrap := filepath.Join(root, "capture.mjs")
+			moduleURL := "file://" + filepath.ToSlash(bootstrap)
+			source := fmt.Sprintf(`import {collect} from %q;import {readFileSync,writeFileSync} from 'node:fs';writeFileSync(%q,readFileSync(process.argv[3]));writeWorkerResult(JSON.stringify(await collect(process.argv[3],process.argv[4])));`, moduleURL, capture)
+			runtimeTestFile(t, root, "capture.mjs", source)
+			s := &Supervisor{Store: db, Node: node, Bootstrap: captureBootstrap}
+			definition, err := s.Collect(context.Background(), "workspace", root, []string{"case.vilox.ts"}, tc.config)
 			if err != nil || len(definition.Manifest) != 1 {
 				t.Fatal("actual Worker failed to collect optional configuration", definition, err)
 			}
 			jobs, err := os.ReadDir(filepath.Join(db.Root, "jobs"))
-			if err != nil || len(jobs) != 1 {
-				t.Fatal("collection did not produce exactly one job", jobs, err)
+			if err != nil || len(jobs) != 0 {
+				t.Fatal("collection left disposable job files", jobs, err)
 			}
-			raw, err := os.ReadFile(filepath.Join(db.Root, "jobs", jobs[0].Name(), "input.json"))
+			raw, err := os.ReadFile(capture)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +79,7 @@ func TestActualCollectionPreservesOptionalConfigPresence(t *testing.T) {
 }
 
 func TestActualCollectionStillRejectsExplicitNullConfig(t *testing.T) {
-	workerRoot, node, bootstrap := actualFlowSelectorWorker(t)
+	workerRoot, node, bootstrap := actualWorkerRuntime(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "node_modules", "@vilox"), 0700); err != nil {
 		t.Fatal(err)

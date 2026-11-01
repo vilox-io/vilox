@@ -18,15 +18,14 @@ import (
 	"testing"
 )
 
-const exportedMockFlow = `case: Search export
-requires: {search-hit: network, greeting: ui}
-inputs: {username: string, expected: string}
-network: {scope: search-empty}
-steps:
-  - launch
-  - type: {id: username, valueFrom: username, replace: false}
-  - check: {id: search-hit, network: {rule: search-response, within: "10s"}}
-  - check: {id: greeting, ui: {id: greeting, text: {equalsFrom: expected}}}
+const exportedMockSource = `import { test, expect } from '@vilox/test';
+const values = {username: "quoted \"名字\"\nsecond line", expected: "你好"};
+test('Search export', {requires: {'search-hit':'network', greeting:'ui'}, network:{scope:'search-empty'}}, async context => {
+  await context.app.launch();
+  await context.ui.byId('username').type(values.username, {replace:false});
+  await expect(context.net.request({ruleId:'search-response'}), 'search-hit').toHaveBeenCalled({timeoutMs:10000});
+  await expect(context.ui.byId('greeting'), 'greeting').toHaveText(values.expected);
+});
 `
 
 func flowArchiveFixture(t *testing.T) (*Orchestrator, string) {
@@ -68,7 +67,7 @@ func flowArchiveProject(t *testing.T, sdk string) string {
 	return root
 }
 
-func readFlowArchive(t *testing.T, exported FlowExportArchive) map[string][]byte {
+func readFlowArchive(t *testing.T, exported CaseExportArchive) map[string][]byte {
 	t.Helper()
 	if exported.FileName != "vilox-case.zip" || exported.ContentType != "application/zip" {
 		t.Fatal("archive download metadata missing", exported.FileName, exported.ContentType)
@@ -103,12 +102,11 @@ func readFlowArchive(t *testing.T, exported FlowExportArchive) map[string][]byte
 	return files
 }
 
-// This executes the existing Worker exporter and collector, without a device,
+// This executes the existing Worker collector, without a device,
 // model or regenerated Worker build. It is author-snapshot acceptance only.
-func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
+func TestTypeScriptArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 	ctx := context.Background()
 	o, root := flowArchiveFixture(t)
-	values := map[string]string{"username": "quoted \"名字\"\nsecond line", "expected": "你好"}
 	scopes := proposedScopes()
 	existing := map[string]any{"app": map[string]any{"android": map[string]any{"id": "example.app"}}, "run": map[string]any{"retry": map[string]any{"max": 0}}, "mockScopes": map[string]any{"unrelated": []any{map[string]any{"id": "unrelated-pass", "action": "pass", "host": "other.example.test"}}}}
 	existingJSON, _ := json.Marshal(existing)
@@ -116,12 +114,12 @@ func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "vilox.config.ts"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Search export", exportedMockFlow, "flow", values, scopes, nil)
+	draft, err := o.SaveDraft(ctx, "export-workspace", "", "Search export", exportedMockSource, "typescript", scopes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	caseID := draft["caseId"].(string)
-	original, err := o.Collect(ctx, "export-workspace", []string{}, map[string]any{"mockScopes": scopes}, exportedMockFlow, values)
+	original, err := o.CollectSource(ctx, "export-workspace", exportedMockSource, map[string]any{"mockScopes": scopes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +133,8 @@ func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSameJSON(t, rules, scopes)
-	flowLiteral, _ := json.Marshal(exportedMockFlow)
-	inputJSON, _ := json.Marshal(values)
-	inputLiteral, _ := json.Marshal(string(inputJSON))
-	if !bytes.Contains(files["case.vilox.ts"], flowLiteral) || !bytes.Contains(files["case.vilox.ts"], append(append([]byte("JSON.parse("), inputLiteral...), ')')) {
-		t.Fatal("export changed the embedded Flow or exact input values")
+	if string(files["case.vilox.ts"]) != exportedMockSource || !strings.Contains(string(files["case.vilox.ts"]), `quoted \"名字\"\nsecond line`) || !strings.Contains(string(files["case.vilox.ts"]), "你好") {
+		t.Fatal("export changed exact TypeScript or fixed author values")
 	}
 	unchanged, err := os.ReadFile(filepath.Join(root, "vilox.config.ts"))
 	if err != nil || string(unchanged) != config {
@@ -165,14 +160,14 @@ func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(project, "vilox.config.ts"), []byte(mergedConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	recollected, err := o.Workers.Collect(ctx, "export-workspace", project, []string{"case.vilox.ts"}, nil, "", nil)
+	recollected, err := o.Workers.Collect(ctx, "export-workspace", project, []string{"case.vilox.ts"}, nil)
 	if err != nil {
 		t.Fatal("exported README configuration did not collect", err)
 	}
 	assertSameJSON(t, recollected.Config["mockScopes"], original.Config["mockScopes"])
 	assertSameJSON(t, recollected.Config["app"], original.Config["app"])
 	if len(original.Manifest) != 1 || len(recollected.Manifest) != 1 || original.Manifest[0].Title != recollected.Manifest[0].Title || !reflect.DeepEqual(original.Manifest[0].Options, recollected.Manifest[0].Options) {
-		t.Fatal("export changed frozen required obligations or Flow options", original.Manifest, recollected.Manifest)
+		t.Fatal("export changed frozen required obligations or TypeScript options", original.Manifest, recollected.Manifest)
 	}
 	assertSameJSON(t, recollected.Manifest[0].Options.Requires, map[string]any{"search-hit": "network", "greeting": "ui"})
 	resolved, err := networkRules(ctx, recollected, recollected.Manifest[0])
@@ -181,9 +176,9 @@ func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 	}
 }
 
-func TestFlowArchiveIncludesExplicitEmptyMockScopes(t *testing.T) {
+func TestTypeScriptArchiveIncludesExplicitEmptyMockScopes(t *testing.T) {
 	o, _ := flowArchiveFixture(t)
-	draft, err := o.SaveDraft(context.Background(), "export-workspace", "", "UI-only", generatedUIFlow, "flow", nil, nil, nil)
+	draft, err := o.SaveDraft(context.Background(), "export-workspace", "", "UI-only", generatedUIFlow, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +191,12 @@ func TestFlowArchiveIncludesExplicitEmptyMockScopes(t *testing.T) {
 	}
 }
 
-func TestFlowArchiveRejectsInvalidDraftsWithoutPartialDownload(t *testing.T) {
-	for _, scenario := range []string{"foreign-workspace", "typescript", "invalid-mock", "invalid-flow", "missing-input", "worker-failure"} {
+func TestTypeScriptArchiveRejectsInvalidDraftsWithoutPartialDownload(t *testing.T) {
+	for _, scenario := range []string{"foreign-workspace", "legacy-flow", "invalid-mock", "invalid-source-type", "missing-source", "detached-iteration"} {
 		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
 			o, _ := flowArchiveFixture(t)
-			draft, err := o.SaveDraft(context.Background(), "export-workspace", "", "Export errors", generatedUIFlow, "flow", nil, nil, nil)
+			draft, err := o.SaveDraft(ctx, "export-workspace", "", "Export errors", generatedUIFlow, "typescript", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,36 +206,46 @@ func TestFlowArchiveRejectsInvalidDraftsWithoutPartialDownload(t *testing.T) {
 			switch scenario {
 			case "foreign-workspace":
 				workspace = "another-workspace"
-			case "typescript":
-				draft["sourceKind"] = "typescript"
+			case "legacy-flow":
+				draft["sourceKind"] = "flow"
 			case "invalid-mock":
 				draft["mockScopes"] = map[string]any{"bad": []any{map[string]any{"id": "bad", "action": "mock", "status": 100}}}
-			case "invalid-flow":
-				draft["source"] = "not: a valid Flow"
-			case "missing-input":
-				draft["source"] = exportedMockFlow
-			case "worker-failure":
-				o.Workers.Bootstrap = filepath.Join(t.TempDir(), "missing-worker.js")
+			case "invalid-source-type":
+				draft["source"] = map[string]any{"program": "invented"}
+			case "missing-source":
+				delete(draft, "source")
+			case "detached-iteration":
+				draft["iteration"] = map[string]any{"state": "unchanged"}
 			}
-			if err := o.Store.Put(context.Background(), "case_draft", caseID, "export-workspace", draft); err != nil {
+			if err := o.Store.Put(ctx, "case_draft", caseID, "export-workspace", draft); err != nil {
 				t.Fatal(err)
 			}
-			exported, err := o.ExportDraft(context.Background(), workspace, caseID, 2)
-			if err == nil || exported != (FlowExportArchive{}) {
+			exported, err := o.ExportDraft(ctx, workspace, caseID, 2)
+			if err == nil || exported != (CaseExportArchive{}) {
 				t.Fatal("invalid export returned a partial download", scenario, err)
 			}
-			if scenario != "invalid-mock" && err.Error() == "DRAFT_SNAPSHOT_INVALID" || err.Error() == "CASE_CONTEXT_DECLARATIONS_REQUIRED" || err.Error() == "DRAFT_SNAPSHOT_IDENTITY_MISMATCH" {
-				t.Fatal("export scenario failed before reaching the intended invalid data", scenario, err)
-			}
-			files, err := os.ReadDir(o.Store.Root)
+			entries, err := os.ReadDir(o.Store.Root)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range files {
-				if strings.HasPrefix(file.Name(), "flow-export-") {
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), "flow-export-") {
 					t.Fatal("private temporary input survived failed export")
 				}
 			}
 		})
+	}
+	// Export preserves the reviewed author bytes; it is not collection or a
+	// claim that those bytes compile. No Worker is needed to download them.
+	o, _ := flowArchiveFixture(t)
+	source := "import { test } from '@vilox/test'; test("
+	draft, err := o.SaveDraft(context.Background(), "export-workspace", "", "Unfinished author edit", source, "typescript", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Workers = nil
+	exported, err := o.ExportDraft(context.Background(), "export-workspace", draft["caseId"].(string), 1)
+	if err != nil || string(readFlowArchive(t, exported)["case.vilox.ts"]) != source {
+		t.Fatal("export recompiled or rewrote the author source", err)
 	}
 }

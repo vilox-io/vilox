@@ -71,8 +71,13 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	if e != nil {
 		t.Fatal(e)
 	}
-	bootstrap := testworker.Write(t, "export const audit=true;\n", `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);await new Promise(r=>setTimeout(r,120));console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`)
+	bootstrap := testworker.Write(t, "export const audit=true;\n", `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);await new Promise(r=>setTimeout(r,120));emitResult({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false});`)
 	sup := &workersup.Supervisor{Store: s, Node: node, Bootstrap: bootstrap}
+	defer func() {
+		if err := sup.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
 	one := workersup.ManifestTest{TestID: "one", Title: "first", Hash: "first"}
 	one.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	one.Options.TimeoutMs = 3000
@@ -83,13 +88,13 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	excluded := one
 	excluded.TestID, excluded.Title, excluded.Hash = "already-passed", "not selected", "not-selected"
 	config := map[string]any{"run": map[string]any{"testIds": []string{"one", "two"}}, "workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
+	snap := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
 	raw, _ := json.Marshal(snap)
-	suffix := `,"hash":""}`
-	if string(raw[len(raw)-len(suffix):]) != suffix {
-		t.Fatal(string(raw))
+	valueHash, hashErr := workersup.SnapshotHash(raw)
+	if hashErr != nil {
+		t.Fatal(hashErr)
 	}
-	snap.Hash = workersup.Hash(append(raw[:len(raw)-len(suffix)], '}'))
+	snap.Hash = valueHash
 	raw, _ = json.Marshal(snap)
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	if e = os.WriteFile(path, raw, 0400); e != nil {

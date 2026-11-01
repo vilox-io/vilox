@@ -4,7 +4,7 @@
     {
       "id": "WR01",
       "area": "worker",
-      "requirement": "内置 @vilox/test 提供作者 API；Codex 可直接通过 MCP 保存／试跑／运行，亦可使用 verification.*；TS / Flow 使用同一 Engine 管线",
+      "requirement": "内置 @vilox/test 提供唯一 TypeScript 作者 API；Codex 经 MCP 或 verification.* 保存、试跑与运行同一冻结定义",
       "sources": [
         "worker/src/index.ts",
         "worker/src/runner.ts",
@@ -1296,7 +1296,7 @@
     {
       "id": "W05",
       "area": "worker",
-      "requirement": "Flow interpreted via same ops; one-way TS export; draft temporary snapshot",
+      "requirement": "TypeScript sourceGraph is the sole author format; model plans compile once to SDK source; draft collection and attempts use the same frozen snapshot",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -1330,7 +1330,15 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "worker/src/runner.ts",
+        "worker/src/author-analysis.ts",
+        "engine/internal/orchestrator/typescript_generator.go",
+        "engine/internal/orchestrator/collect.go",
+        "engine/internal/workersup/supervisor.go"
+      ],
+      "checks": "No Flow interpreter or second runtime. Collector executes real module registration; sdk-only qualification binds the full sourceGraph and registered tests. Arbitrary TypeScript cannot claim controlled qualification without proof."
     },
     {
       "id": "W06",
@@ -2077,7 +2085,7 @@
     {
       "id": "M04",
       "area": "model",
-      "requirement": "explicit requirement/context to reviewable Flow and canonical Mock scopes; supplied Mock remains authoritative; editing, trial and freeze preserve the same rules",
+      "requirement": "explicit requirements/context compile to reviewable TypeScript and canonical Mock scopes; supplied Mock remains authoritative; editing, trial and freeze preserve the same assets",
       "sources": [
         "engine/internal/orchestrator/draft.go",
         "engine/internal/model/gateway.go",
@@ -2091,7 +2099,7 @@
         "engine/internal/orchestrator/flow_export.go",
         "engine/internal/orchestrator/flow_export_test.go"
       ],
-      "checks": "Canonical verification.submit permits device-free generation only for a new execute:false goal; execution and frozen matrix planning require devices. Given Mock, path, inputs and source/knowledge documents remain in the draft snapshot; edited Flow exports TypeScript and complete Mock scopes together. Local protocol checks do not establish model quality, actual client downloads or device acceptance.",
+      "checks": "Canonical verification.submit separates device-free draft generation from execution. The model returns a schema-checked data plan compiled to SDK source; supplied paths, values, documents and Mock scopes remain frozen assets. Local protocol checks do not establish model quality or device acceptance.",
       "review": "pending_current_verification",
       "evidence": [],
       "implementationState": "source_mapped",
@@ -2315,7 +2323,7 @@
     {
       "id": "U04",
       "area": "desktop",
-      "requirement": "Flow/code authoring+checks+freeze+matrix+real mutation errors",
+      "requirement": "TypeScript authoring, recording, checks, freeze, matrix execution and actual mutation errors",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -2996,10 +3004,11 @@
         "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
         "device/ios/Runner/NativeEvents.m",
         "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "engine/internal/workersup/flow_selectors.go",
-        "worker/test/flow-selectors.test.mjs"
+        "worker/src/author-analysis.ts",
+        "worker/test/selector.test.mjs",
+        "worker/test/author-analysis.test.mjs"
       ],
-      "checks": "RE2/组合/后代/相对过滤/nth与三值未知、预算、RPC数字和首次输入窄化已有源码与本地检查；Flow静态声明绑定实际资产/原文并在发布前由同一Engine编译器校验，动态Flow在运行处校验。scope[]已删除。Harmony flat不制造层级；真实三端当前候选仍待验证。",
+      "checks": "Selectors use the canonical Engine grammar and declared executor capabilities. Static SDK qualification binds actual registered TypeScript and sourceGraph; runtime device admission rechecks supported selector fields and operators. Flat Harmony captures do not invent hierarchy. Local fixtures/builds do not establish device acceptance.",
       "review": "pending_current_verification",
       "evidence": [],
       "implementationState": "source_mapped",

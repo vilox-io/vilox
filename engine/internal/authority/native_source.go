@@ -172,63 +172,32 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 	return s, nil
 }
 
-// Called with the original device lane held; all exits release it. Registration
-// precedes unlock so Stop/shutdown see preparation as well as effect dispatch.
+// Lifecycle preparation registers its live call before releasing the state
+// lane. Its effect-free reservation still checks the common admission's CAS
+// guards; a Stop or connection change between phases cannot grant a permit.
+type lifecycleAdmission struct {
+	input     contracts.NativeInput
+	device    contracts.Device
+	source    nativeLifecycleSource
+	nativeCtx context.Context
+	cancel    context.CancelFunc
+	call      *liveCall
+}
+
 func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, p providers.LifecycleSource, scope *inputScope, budget time.Duration, settledState *store.InputState) (contracts.NativeInput, error) {
-	lane := a.lane(d.DeviceID)
-	sourceID := store.ID("native_source")
-	destination, err := a.appArtifactPath(sourceID, d.Platform)
+	reservation, err := a.admitLifecycleSource(ctx, workspace, h, d, i, command, scope, budget)
+	if reservation == nil {
+		return i, err
+	}
+	defer reservation.cancel()
+	defer a.finishCall(d.DeviceID, i.InputID, reservation.call)
+	i, d, s, nativeCtx := reservation.input, reservation.device, reservation.source, reservation.nativeCtx
 	if err != nil {
-		lane.Unlock()
+		if a.cancelledAdmission(err) && i.Settlement == "not_sent" {
+			return a.completeReservedLifecycle(i, s, err)
+		}
 		return i, err
 	}
-	command.Params = maps.Clone(command.Params)
-	original, _ := command.Params["artifact"].(string)
-	command.Params["artifact"] = destination
-	operationDeadline := time.Now().Add(budget)
-	if outer, ok := ctx.Deadline(); ok && outer.Before(operationDeadline) {
-		operationDeadline = outer
-	}
-	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
-	s.Spec = copyLifecycleSpec(s.Spec)
-	s.Binding.Spec = copyLifecycleSpec(s.Spec)
-	if err = a.nativeLifecycleArtifactOrigin(ctx, &s, h); err != nil {
-		lane.Unlock()
-		return i, err
-	}
-	if err = contracts.Validate("ResourceClosure", s.closure()); err != nil {
-		lane.Unlock()
-		return i, err
-	}
-	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i, CreateOnly: true}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s, CreateOnly: true}, {Kind: "closure", ID: lifecycleClosureID(i.InputID), Workspace: workspace, Value: s.closure(), CreateOnly: true}}
-	if err = a.commitInputAdmission(ctx, scope, d.DeviceID, docs, "input.lifecycle_reserved", i.InputID); err != nil {
-		lane.Unlock()
-		return i, err
-	}
-	deadline, _ := time.Parse(time.RFC3339Nano, s.Spec.Deadline)
-	nativeCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-	call := a.registerCall(d.DeviceID, i.InputID, cancel)
-	a.mu.Lock()
-	call.Lifecycle = true
-	a.mu.Unlock()
-	defer cancel()
-	defer a.finishCall(d.DeviceID, i.InputID, call)
-	if err = ctx.Err(); err != nil {
-		lane.Unlock()
-		return a.completeReservedLifecycle(i, s, err)
-	}
-	dispatch := i
-	dispatch.StudioState, dispatch.Settlement = "dispatching", "running"
-	next := d
-	next.ActiveInputID = i.InputID
-	s.Phase = "preparing"
-	s.Artifact.State = "creating"
-	if err = a.commitInputAdmission(nativeCtx, scope, d.DeviceID, []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: next}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s}}, "input.lifecycle_preparing", i.InputID); err != nil {
-		lane.Unlock()
-		return i, err
-	}
-	i, d = dispatch, next
-	lane.Unlock()
 
 	// The durable reservation owns the deterministic destination even if the
 	// host dies during its single copy. Recovery never reopens the author path.
@@ -319,6 +288,70 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 		*settledState = state
 	}
 	return result, nil
+}
+
+func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, scope *inputScope, budget time.Duration) (reservation *lifecycleAdmission, err error) {
+	lane := a.lane(d.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	sourceID := store.ID("native_source")
+	destination, err := a.appArtifactPath(sourceID, d.Platform)
+	if err != nil {
+		return reservation, err
+	}
+	command.Params = maps.Clone(command.Params)
+	original, _ := command.Params["artifact"].(string)
+	command.Params["artifact"] = destination
+	operationDeadline := time.Now().Add(budget)
+	if outer, ok := ctx.Deadline(); ok && outer.Before(operationDeadline) {
+		operationDeadline = outer
+	}
+	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
+	s.Spec = copyLifecycleSpec(s.Spec)
+	s.Binding.Spec = copyLifecycleSpec(s.Spec)
+	if err = a.nativeLifecycleArtifactOrigin(ctx, &s, h); err != nil {
+		return reservation, err
+	}
+	if err = contracts.Validate("ResourceClosure", s.closure()); err != nil {
+		return reservation, err
+	}
+	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i, CreateOnly: true}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s, CreateOnly: true}, {Kind: "closure", ID: lifecycleClosureID(i.InputID), Workspace: workspace, Value: s.closure(), CreateOnly: true}}
+	if err = a.commitInputAdmission(ctx, scope, d.DeviceID, docs, "input.lifecycle_reserved", i.InputID); err != nil {
+		return reservation, err
+	}
+	deadline, _ := time.Parse(time.RFC3339Nano, s.Spec.Deadline)
+	nativeCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	call := a.registerCall(d.DeviceID, i.InputID, cancel)
+	a.mu.Lock()
+	call.Lifecycle = true
+	a.mu.Unlock()
+	reservation = &lifecycleAdmission{input: i, device: d, source: s, nativeCtx: nativeCtx, cancel: cancel, call: call}
+	if err = ctx.Err(); err != nil {
+		return reservation, err
+	}
+	dispatch := i
+	dispatch.StudioState, dispatch.Settlement = "dispatching", "running"
+	next := d
+	next.ActiveInputID = i.InputID
+	s.Phase = "preparing"
+	s.Artifact.State = "creating"
+	// Cancellation still closes admission before local materialization or the
+	// external lifecycle producer starts. Once admitted, nativeCtx owns settlement.
+	admissionCtx, admissionDone := context.WithDeadline(ctx, deadline)
+	err = a.commitInputAdmission(admissionCtx, scope, d.DeviceID, []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: next}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s}}, "input.lifecycle_preparing", i.InputID)
+	cancelled := admissionCtx.Err()
+	admissionDone()
+	if err != nil {
+		return reservation, err
+	}
+	i, d = dispatch, next
+	if cancelled != nil {
+		result, cancelErr := a.settleUnsentAdmission(ctx, workspace, i, d, cancelled)
+		reservation.input, reservation.device, reservation.source = result, d, s
+		return reservation, cancelErr
+	}
+	reservation.input, reservation.device, reservation.source = i, d, s
+	return reservation, nil
 }
 
 func validateLifecycleBinding(s nativeLifecycleSource, b providers.LifecycleSourceBinding) error {

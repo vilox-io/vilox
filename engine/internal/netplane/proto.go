@@ -1,11 +1,8 @@
 package netplane
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -201,53 +198,6 @@ func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (pro
 		}
 	}
 	return m, nil
-}
-func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
-	if len(raw) < 5 {
-		return nil, errors.New("truncated gRPC frame")
-	}
-	n := int(binary.BigEndian.Uint32(raw[1:5]))
-	if n != len(raw)-5 {
-		return nil, errors.New("streaming/multiple/truncated gRPC frames cannot be rewritten")
-	}
-	if raw[0] == 0 {
-		return raw[5:], nil
-	}
-	if raw[0] != 1 || encoding != "gzip" {
-		return nil, errors.New("unsupported gRPC compression")
-	}
-	r, e := gzip.NewReader(bytes.NewReader(raw[5:]))
-	if e != nil {
-		return nil, e
-	}
-	defer r.Close()
-	b, e := io.ReadAll(io.LimitReader(r, 32<<20+1))
-	if len(b) > 32<<20 {
-		return nil, errors.New("decoded gRPC body too large")
-	}
-	return b, e
-}
-func EncodeUnary(b []byte, encoding string) ([]byte, error) {
-	flag := byte(0)
-	if encoding != "" && encoding != "identity" {
-		if encoding != "gzip" {
-			return nil, errors.New("unsupported gRPC compression")
-		}
-		var z bytes.Buffer
-		w := gzip.NewWriter(&z)
-		if _, e := w.Write(b); e != nil {
-			return nil, e
-		}
-		if e := w.Close(); e != nil {
-			return nil, e
-		}
-		b = z.Bytes()
-		flag = 1
-	}
-	out := make([]byte, 5, len(b)+5)
-	out[0] = flag
-	binary.BigEndian.PutUint32(out[1:], uint32(len(b)))
-	return append(out, b...), nil
 }
 
 func (s *Schemas) FromJSON(message string, body []byte) ([]byte, error) {

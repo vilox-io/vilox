@@ -1,8 +1,12 @@
+import notificationManager from '@ohos.notificationManager';
+import common from '@ohos.app.ability.common';
+import { BusinessError } from '@ohos.base';
 import { labGet, labPost, labServer, labWsEcho, labSse, labGrpcEcho, NetResult } from './LabNet';
 import {
   AnimScreen, DupScreen, GestureScreen, KeyboardScreen, HybridScreen, LifecycleScreen, DelayScreen,
   ShopScreen, DetailScreen, CartScreen, OrdersScreen,
 } from './Screens2';
+import { RenderScreen, ComponentsScreen, MediaScreen, StartupScreen } from './Screens3';
 
 // Vilox Lab for HarmonyOS. Element ids follow lab/spec.yaml via .id(...).
 // This file: home, chrome, render delay, login, list, overlays, network.
@@ -20,6 +24,8 @@ const SCREENS: ScreenDef[] = [
   { id: 'keyboard', title: 'Keyboard' }, { id: 'hybrid', title: 'Hybrid' },
   { id: 'network', title: 'Network' }, { id: 'lifecycle', title: 'Lifecycle' },
   { id: 'delay', title: 'Random Delay' }, { id: 'shop', title: 'Shop' },
+  { id: 'render', title: 'Rendering' }, { id: 'components', title: 'Components' },
+  { id: 'media', title: 'Media' }, { id: 'startup', title: 'Startup' },
 ];
 
 function titleOf(route: string): string {
@@ -58,14 +64,24 @@ function range(n: number): number[] {
 struct Index {
   @State stack: string[] = [];
   @State entry: number = 0;
+  @State autoStartStartup: boolean = false;
   @StorageProp('labDeepLink') deepLink: string = '';
   // Watch the sequence, not the uri, so the same link twice still navigates.
   @StorageProp('labDeepLinkSeq') @Watch('onDeepLink') deepLinkSeq: number = 0;
 
-  aboutToAppear(): void { this.onDeepLink(); }
+  aboutToAppear(): void {
+    if (AppStorage.get<boolean>('labStartup') === true) {
+      this.autoStartStartup = true;
+      this.stack = ['startup'];
+      this.entry++;
+      return;
+    }
+    this.onDeepLink();
+  }
 
   onDeepLink(): void {
     if (this.deepLink.length === 0) { return; }
+    this.autoStartStartup = false;
     const s = screenFromLink(this.deepLink);
     this.stack = s.length > 0 ? [s] : [];
     this.entry++;
@@ -77,9 +93,17 @@ struct Index {
     return true;
   }
 
-  push(route: string): void { this.stack = this.stack.concat([route]); this.entry++; }
+  push(route: string): void {
+    this.autoStartStartup = false;
+    this.stack = this.stack.concat([route]);
+    this.entry++;
+  }
 
-  pop(): void { this.stack = this.stack.slice(0, this.stack.length - 1); this.entry++; }
+  pop(): void {
+    this.autoStartStartup = false;
+    this.stack = this.stack.slice(0, this.stack.length - 1);
+    this.entry++;
+  }
 
   build() {
     Column() {
@@ -97,6 +121,7 @@ struct Index {
         ForEach([this.entry], (_: number) => {
           ScreenHost({
             route: this.stack[this.stack.length - 1],
+            autoStartStartup: this.autoStartStartup,
             onBack: () => { this.pop(); },
             onPush: (route: string) => { this.push(route); },
           })
@@ -109,6 +134,7 @@ struct Index {
 @Component
 struct ScreenHost {
   route: string = '';
+  autoStartStartup: boolean = false;
   onBack: () => void = () => {};
   onPush: (route: string) => void = (_: string) => {};
   @State ready: boolean = false;
@@ -155,6 +181,14 @@ struct ScreenHost {
           DelayScreen()
         } else if (this.route === 'shop') {
           ShopScreen({ onPush: this.onPush })
+        } else if (this.route === 'render') {
+          RenderScreen()
+        } else if (this.route === 'components') {
+          ComponentsScreen()
+        } else if (this.route === 'media') {
+          MediaScreen()
+        } else if (this.route === 'startup') {
+          StartupScreen({ autoStart: this.autoStartStartup })
         } else if (this.route === 'cart') {
           CartScreen()
         } else if (this.route === 'orders') {
@@ -330,11 +364,23 @@ struct OverlayScreen {
   @State sheet: boolean = false;
   @State sheetResult: string = 'none';
   @State toast: boolean = false;
-  @State mask: boolean = true;
+  @State overlayVisible: boolean = true;
   @State maskedTaps: number = 0;
   @State permission: string = 'unknown';
   private toastTimer: number = -1;
   private options: number[] = [0, 1, 2];
+
+  async requestPermission(): Promise<void> {
+    this.permission = 'requesting';
+    try {
+      await notificationManager.requestEnableNotification(getContext(this) as common.UIAbilityContext);
+      this.permission = await notificationManager.isNotificationEnabled() ? 'granted' : 'denied';
+    } catch (error) {
+      const failure = error as BusinessError;
+      // A user rejection is a platform result; service/parameter failures are errors.
+      this.permission = failure.code === 1600004 ? 'denied' : 'error:' + failure.code;
+    }
+  }
 
   @Builder sheetContent() {
     Column({ space: 8 }) {
@@ -365,7 +411,7 @@ struct OverlayScreen {
           Button('Show toast').id('lab-overlay-show-toast').onClick(() => { this.showToast(); })
           Stack() {
             Button('Masked action').id('lab-overlay-masked').onClick(() => { this.maskedTaps++; })
-            if (this.mask) {
+            if (this.overlayVisible) {
               // Translucent layer that swallows taps aimed at the button below.
               Column().width('100%').height('100%').backgroundColor('#66000000')
                 .id('lab-overlay-mask')
@@ -374,9 +420,8 @@ struct OverlayScreen {
             }
           }
           Text('Masked taps: ' + this.maskedTaps).id('lab-overlay-masked-count')
-          Button('Remove mask').id('lab-overlay-unmask').onClick(() => { this.mask = false; })
-          // System notification permission request is not wired yet on HarmonyOS.
-          Button('Request permission').id('lab-overlay-permission').onClick(() => { this.permission = 'unknown'; })
+          Button('Remove mask').id('lab-overlay-unmask').onClick(() => { this.overlayVisible = false; })
+          Button('Request permission').id('lab-overlay-permission').onClick(() => { this.requestPermission(); })
           Text('Permission: ' + this.permission).id('lab-overlay-permission-result')
         }.padding(16).alignItems(HorizontalAlign.Start).width('100%')
       }.height('100%')

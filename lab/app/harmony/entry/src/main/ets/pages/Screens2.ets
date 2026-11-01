@@ -1,4 +1,6 @@
 import webview from '@ohos.web.webview';
+import preferences from '@ohos.data.preferences';
+import common from '@ohos.app.ability.common';
 import { labGet, labPost, labServer, NetResult } from './LabNet';
 import { openDeepLink } from './LabState';
 
@@ -107,7 +109,7 @@ export struct GestureScreen {
   @State order: string[] = ['A', 'B', 'C', 'D', 'E'];
   @State dragging: string = '';
   @State dragOffset: number = 0;
-  @State scale: number = 1;
+  @State gestureScale: number = 1;
   private baseScale: number = 1;
   @State menuResult: string = 'none';
   @State doubles: number = 0;
@@ -153,15 +155,15 @@ export struct GestureScreen {
           }, (letter: string) => letter)
         }.width('100%')
         Stack() {
-          Column().width(80).height(80).backgroundColor('#F97316').scale({ x: this.scale, y: this.scale })
+          Column().width(80).height(80).backgroundColor('#F97316').scale({ x: this.gestureScale, y: this.gestureScale })
         }
         .width('100%').height(200).backgroundColor('#FFF7ED').id('lab-gesture-image')
         .gesture(
           PinchGesture()
-            .onActionStart(() => { this.baseScale = this.scale; })
-            .onActionUpdate((e: GestureEvent) => { this.scale = Math.min(Math.max(this.baseScale * e.scale, 0.5), 4); })
+            .onActionStart(() => { this.baseScale = this.gestureScale; })
+            .onActionUpdate((e: GestureEvent) => { this.gestureScale = Math.min(Math.max(this.baseScale * e.scale, 0.5), 4); })
         )
-        Text('Scale: ' + this.scale.toFixed(1)).id('lab-gesture-scale')
+        Text('Scale: ' + this.gestureScale.toFixed(1)).id('lab-gesture-scale')
         Text('Long press me').padding(16).backgroundColor('#DBEAFE').borderRadius(8)
           .id('lab-gesture-press')
           .bindContextMenu(this.pressMenu, ResponseType.LongPress)
@@ -259,13 +261,21 @@ export struct LifecycleScreen {
   @StorageProp('labColdStarts') coldStarts: number = 0;
   @StorageProp('labResumes') resumes: number = 0;
   @StorageProp('labDeepLink') deepLink: string = '';
+  @StorageProp('labProcessId') processId: string = '';
+  @StorageProp('labCrashSource') crashSource: string = 'none';
 
   build() {
     Column({ space: 8 }) {
       Text('Cold starts: ' + this.coldStarts).id('lab-life-cold')
       Text('Resumes: ' + this.resumes).id('lab-life-resumes')
       Text('Deep link: ' + (this.deepLink.length > 0 ? this.deepLink : 'none')).id('lab-life-deeplink')
+      Text('Process: ' + this.processId).id('lab-life-process')
+      Text('Crash source: ' + this.crashSource).id('lab-life-crash-source')
       Button('崩溃').id('lab-life-crash').backgroundColor(Color.Red).onClick(() => {
+        const context = getContext(this) as common.UIAbilityContext;
+        const prefs = preferences.getPreferencesSync(context, { name: 'lab' });
+        prefs.putSync('crashSource', this.processId);
+        prefs.flushSync();
         throw new Error('Vilox Lab crash button');
       })
     }.padding(16).alignItems(HorizontalAlign.Start).width('100%').height('100%')

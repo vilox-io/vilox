@@ -1,0 +1,12 @@
+{
+  "flow": {
+    "flowId": "example-flow-1",
+    "method": "POST",
+    "url": "https://cm.bilibili.com/cm/api/fees/wise",
+    "lifecycle": "closed",
+    "requestBodyRef": "example-evidence-1"
+  },
+  "payloads": {
+    "example-evidence-1": "eyJ1cGxvYWRzIjpbeyJjcmVhdGl2ZV9pZCI6Im9uZSJ9LHsiY3JlYXRpdmVfaWQiOiJ0d28ifV19"
+  }
+}

@@ -5,8 +5,23 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
+import dev.vilox.mobile.protocol.NativeActResult
+import dev.vilox.mobile.protocol.NativeActTiming
 
 class ExecutionSessionTest {
+    @Test fun actionResultsHaveSessionLifetimeAndAreNotEvictedAfter256Actions() {
+        val session = ExecutionSession("device")
+        for (i in 1..300) {
+            val action = session.beginAction("act-$i", session.id, i.toString(), "request-$i") as ExecutionSession.ActionAdmission.Accepted
+            session.finishAction(action.task, NativeActResult("act-$i", session.id, "applied", timing = NativeActTiming(0, 0, 1, 0)))
+        }
+        assertEquals("finished", session.queryAction(session.id, "act-1", 0).status)
+        assertEquals("applied", session.queryAction(session.id, "act-1", 0).result!!.effect)
+        assertTrue(session.beginAction("act-1", session.id, "1", "request-1") is ExecutionSession.ActionAdmission.Existing)
+        assertEquals("unknown", session.queryAction("old-session", "act-1", 0).status)
+        val replacement = ExecutionSession("device")
+        assertEquals("unknown", replacement.queryAction(replacement.id, "act-1", 0).status)
+    }
     private fun begin(session: ExecutionSession, sequence: Long) = session.begin("request-$sequence", session.id, sequence.toString())
     private fun accept(session: ExecutionSession, sequence: Long) =
         (begin(session, sequence) as ExecutionSession.Admission.Accepted).task

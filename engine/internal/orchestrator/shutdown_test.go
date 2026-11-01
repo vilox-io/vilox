@@ -73,17 +73,25 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	script := fmt.Sprintf(`import fs from 'node:fs';process.on('SIGTERM',()=>{fs.writeFileSync(%q,'stopped');process.exit(0)});fs.writeFileSync(%q,String(process.pid));setInterval(()=>{},1000);`, stopped, started)
 	bootstrap := testworker.Write(t, "export const isolatedShutdown=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
+	t.Cleanup(func() {
+		if err := sup.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	test := workersup.ManifestTest{TestID: "shutdown", Title: "shutdown", Hash: "isolated-shutdown"}
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 20000
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	snapshot := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded := strings.TrimSuffix(string(raw), `,"hash":""}`) + "}"
-	snapshot.Hash = workersup.Hash([]byte(encoded))
+	valueHash, hashErr := workersup.SnapshotHash(raw)
+	if hashErr != nil {
+		t.Fatal(hashErr)
+	}
+	snapshot.Hash = valueHash
 	raw, err = json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)

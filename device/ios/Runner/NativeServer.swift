@@ -108,15 +108,20 @@ final class NativeServer {
   private let runtimeLock = NSLock()
   private var runtime: Runtime
   private var opening = false
+  private let lifetimeLock = NSLock()
+  private var stopped = false
+  private var stopWaiter: CheckedContinuation<Void, Never>?
 
   init(config: [String: Any], schema: URL) throws {
+    // XCTest owns its main run loop. The async test entry starts us there;
+    // synchronously hopping to it can deadlock behind XCTest's own waiter.
+    dispatchPrecondition(condition: .onQueue(.main))
     deviceId = try required(config, "deviceId")
     _ = try required(config, "preparationId")
     self.config = config
     let session = ExecutionSession()
     let executor = try NativeExecutor(session: session, config: config)
-    let capabilities = Thread.isMainThread ? executor.capabilities()
-      : DispatchQueue.main.sync { executor.capabilities() }
+    let capabilities = executor.capabilities()
     runtime = Runtime(session: session, executor: executor, capabilities: capabilities)
     validator = try SchemaValidator(url: schema)
     let params = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
@@ -168,6 +173,29 @@ final class NativeServer {
     let current = runtime
     runtimeLock.unlock()
     _ = current.session.stop()
+    lifetimeLock.lock()
+    stopped = true
+    let waiter = stopWaiter
+    stopWaiter = nil
+    lifetimeLock.unlock()
+    waiter?.resume()
+  }
+
+  // Keep the single XCTest method alive without polling or occupying its
+  // main run loop. Cancellation closes admission and releases this waiter.
+  func waitUntilStopped() async {
+    await withTaskCancellationHandler(operation: {
+      await withCheckedContinuation { continuation in
+        lifetimeLock.lock()
+        if stopped {
+          lifetimeLock.unlock()
+          continuation.resume()
+        } else {
+          stopWaiter = continuation
+          lifetimeLock.unlock()
+        }
+      }
+    }, onCancel: { self.stop() })
   }
 
   private final class Session {
@@ -316,6 +344,29 @@ final class NativeServer {
         try open(connection, replacing: required(request.params, "sessionId"))
       case "/v2/execute":
         try execute(connection, request: request)
+      case "/v2/act":
+        try validator.validate("NativeActRequest", request.params)
+        let action = try JSONDecoder().decode(NativeActRequest.self, from: jsonBytes(request.params))
+        let fingerprint = try jsonBytes(request.params)
+        let started = DispatchTime.now().uptimeNanoseconds
+        runtimeLock.lock()
+        let current = runtime
+        runtimeLock.unlock()
+        DispatchQueue.main.async {
+          let task = current.session.beginAct(action, fingerprint: fingerprint) { result in
+            do { self.respond(connection, value: try self.object(result)) }
+            catch { connection.connection.cancel() }
+          }
+          if let task { current.executor.act(action, task: task, started: started) }
+        }
+      case "/v2/act/query":
+        try validator.validate("NativeActQuery", request.params)
+        let query = try JSONDecoder().decode(NativeActQuery.self, from: jsonBytes(request.params))
+        let current = try currentRuntime(query.sessionId)
+        try current.session.queryAct(sessionId: query.sessionId, actionId: query.actionId, waitMs: query.waitMs ?? 0) { result in
+          do { self.respond(connection, value: try self.object(result)) }
+          catch { connection.connection.cancel() }
+        }
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
         try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : request.path == "/v2/candidate" ? "NativeCandidateRequest" : "NativeSessionRequest", request.params)
         let current = try currentRuntime(required(request.params, "sessionId"))

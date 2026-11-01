@@ -112,7 +112,7 @@ func (s *Store) installEvidenceIndex(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, evidenceIndexSchema); err != nil {
+	if _, err = tx.ExecContext(ctx, evidenceIndexSchema+actEvidenceRefsSchema); err != nil {
 		return err
 	}
 	return tx.Commit()

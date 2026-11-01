@@ -1,7 +1,6 @@
 package netplane
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -41,27 +40,31 @@ func (s *rewriteScope) decodeUnary(ctx context.Context, raw []byte, encoding str
 	if raw[0] == 0 {
 		return raw[5:], nil
 	}
-	if encoding != "gzip" {
-		return nil, errors.New("GRPC_COMPRESSION_UNSUPPORTED")
+	reader, err := grpcCompressionReader(raw[5:], encoding)
+	if err != nil {
+		return nil, err
 	}
-	return s.decode(ctx, raw[5:], "gzip")
+	decoded, readErr := s.read(ctx, reader)
+	if err = errors.Join(readErr, reader.Close()); err != nil {
+		return nil, err
+	}
+	return decoded.buffer.Bytes(), nil
 }
 func (s *rewriteScope) encodeUnary(raw []byte, encoding string) ([]byte, error) {
 	payload := raw
 	flag := byte(0)
-	if encoding == "gzip" {
+	if encoding != "" && encoding != "identity" {
 		compressed := s.buffer()
-		writer := gzip.NewWriter(rewriteWriter{buffer: compressed})
-		if _, err := writer.Write(raw); err != nil {
+		writer, err := grpcCompressionWriter(rewriteWriter{buffer: compressed}, encoding)
+		if err != nil {
 			return nil, err
 		}
-		if err := writer.Close(); err != nil {
+		_, writeErr := writer.Write(raw)
+		if err := errors.Join(writeErr, writer.Close()); err != nil {
 			return nil, err
 		}
 		payload = compressed.Bytes()
 		flag = 1
-	} else if encoding != "" && encoding != "identity" {
-		return nil, errors.New("GRPC_COMPRESSION_UNSUPPORTED")
 	}
 	if len(payload) > maxCapturedBody-5 {
 		return nil, errRewriteSize

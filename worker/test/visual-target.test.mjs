@@ -26,7 +26,7 @@ async function fixture(handler) {
     });
   });
   await new Promise(resolve => server.listen(socket, resolve));
-  installRuntime({ mode: 'attempt', root, tests: [], assets: {}, currentFile: 'visual.vilox.ts', projectConfig: {},
+  installRuntime({ mode: 'attempt', deviceId: "fixture-device", root, tests: [], assets: {}, currentFile: 'visual.vilox.ts', projectConfig: {},
     signal: controller.signal, fenced: false, frozen: true, token: 'test', socket, workspaceId: 'workspace', attemptId: 'attempt',
     execution: { phase: 'body', index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] } });
   const pending = new Set();

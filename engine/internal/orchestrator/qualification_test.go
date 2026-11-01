@@ -22,26 +22,54 @@ import (
 	"time"
 )
 
-const qualificationFlow = `case: fixed requirement
-requires: {shown: ui}
-setup: [terminate, launch]
-steps:
- - check: {id: shown, ui: {id: greeting, text: {equals: "你好，林同学"}}}
-cleanup: [terminate]
+const qualificationSourceTS = `import {test,expect} from '@vilox/test';
+test.beforeEach(async context => { await context.app.terminate(); await context.app.launch(); });
+test.afterEach(async context => { await context.app.terminate(); });
+test('fixed requirement',{requires:{shown:'ui'}},async context=>{
+ await expect(context.ui.getByTestId('greeting'),'shown').toHaveText('你好，林同学');
+});
 `
+
+func actualQualificationDefinition(t *testing.T, source string) workersup.Definition {
+	t.Helper()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := filepath.Abs("../../../worker/dist/runner.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
+	t.Cleanup(func() {
+		if err := sup.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	definition, err := sup.CollectSource(context.Background(), "w", t.TempDir(), source, map[string]any{"qualification": map[string]any{"caseId": "case", "revision": 1, "mode": "zero-model", "modelPolicy": "forbidden"}, "authoring": map[string]any{"kind": "typescript"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return definition
+}
 
 func TestQualificationRejectsModelDependentAndUnspecifiedLifecycle(t *testing.T) {
 	for _, source := range []string{
-		"case: a\nrequires: {x: ui}\nsteps: []\n",
-		"case: a\nrequires: {x: ui}\nsetup: [launch]\nsteps: []\n",
-		"case: a\nrequires: {}\nsetup: [launch]\nsteps: []\ncleanup: [terminate]\n",
-		"case: a\nrequires: {x: ui}\nsetup: [launch]\nsteps: [{act: {goal: inspect}}]\ncleanup: [terminate]\n",
+		`import {test,expect} from '@vilox/test';test('a',{requires:{x:'ui'}},async context=>{await expect(context.ui.getByTestId('a'),'x').toBeVisible()});`,
+		`import {test,expect} from '@vilox/test';test.beforeEach(async c=>{await c.app.launch()});test('a',{requires:{x:'ui'}},async context=>{await expect(context.ui.getByTestId('a'),'x').toBeVisible()});`,
+		`import {test} from '@vilox/test';test.beforeEach(async c=>{await c.app.launch()});test.afterEach(async c=>{await c.app.terminate()});test('a',{requires:{}},async context=>{});`,
+		`import {test} from '@vilox/test';test.beforeEach(async c=>{await c.app.launch()});test.afterEach(async c=>{await c.app.terminate()});test('a',{requires:{x:'ui'}},async context=>{await context.agent.act('inspect')});`,
 	} {
-		if err := qualificationSource(source); err == nil {
+		if err := validateQualificationDefinition(actualQualificationDefinition(t, source)); err == nil {
 			t.Fatal("unproven source became eligible", source)
 		}
 	}
-	if err := qualificationSource(qualificationFlow); err != nil {
+	if err := validateQualificationDefinition(actualQualificationDefinition(t, qualificationSourceTS)); err != nil {
 		t.Fatal(err)
 	}
 	o, _, a := liveAgentAttempt(t)
@@ -103,6 +131,11 @@ func TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage(t *testing.
 	defer os.RemoveAll(socketDir)
 	socket := filepath.Join(socketDir, "rpc.sock")
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap, Socket: socket}
+	defer func() {
+		if err := sup.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
 	o := New(db, a, auth, ev, network, sup)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -129,7 +162,7 @@ func TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage(t *testing.
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	draft, err := o.SaveDraft(ctx, "w", "", "fixed requirement", qualificationFlow, "flow", nil, nil, nil)
+	draft, err := o.SaveDraft(ctx, "w", "", "fixed requirement", qualificationSourceTS, "typescript", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,10 +211,7 @@ func TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage(t *testing.
 }
 
 func TestQualificationCoverageSkipsInapplicableCellsButCannotQualifyAnEmptySelection(t *testing.T) {
-	definition := workersup.Definition{Config: map[string]any{
-		"qualification": map[string]any{"caseId": "case", "revision": int64(1), "mode": "zero-model", "modelPolicy": "forbidden"},
-		"authoring":     map[string]any{"kind": "flow", "flowSource": qualificationFlow},
-	}}
+	definition := actualQualificationDefinition(t, qualificationSourceTS)
 	run := contracts.Run{Verdict: contracts.Verdict{Headline: "pass"}}
 	attempts := []contracts.Attempt{
 		{TestID: "test", DeviceID: "android", Lifecycle: "completed", Verdict: contracts.Verdict{Headline: "pass"}},

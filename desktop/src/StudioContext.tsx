@@ -1,0 +1,704 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { call, StudioError, subscribe, startEngine } from "./bridge";
+import { cachedReports } from "./cache";
+import { SCHEMA_HASH } from "./generated/protocol";
+import type { CaseDraftBase } from "./generated/protocol";
+import {
+  retainDownloadFeedback,
+  subscribeNativeDownloads,
+} from "./native-download";
+import {
+  createSnapshotRefreshCoordinator,
+  snapshotCollectionsForEvent,
+  STUDIO_COLLECTIONS,
+  type SnapshotRefreshCoordinator,
+  type StudioCollection,
+} from "./snapshot-refresh";
+import { createNavigation, type Page } from "./navigation";
+import {
+  createStudioStore,
+  openCurrentReport,
+  type StudioState,
+  type StudioSnapshot,
+  type StudioHistoryPage,
+  type HistoryState,
+} from "./studio-state";
+
+export function useStudioController() {
+  const [store] = useState(() =>
+    createStudioStore(
+      localStorage.getItem("vilox:selected-workspace") ?? "",
+      !("__TAURI_INTERNALS__" in window),
+    ),
+  );
+  const state = useSyncExternalStore(store.subscribe, store.read);
+  const binding = <K extends keyof StudioState>(key: K) =>
+    [state[key], store.setter(key)] as const;
+  const [navigation] = useState(() => createNavigation(window));
+  const page = useSyncExternalStore(navigation.subscribe, navigation.read);
+  const setPage = navigation.navigate;
+  const [workspaces, setWorkspaces] = binding("workspaces");
+  const [workspace, setWorkspace] = binding("workspace");
+  const [devices, setDevices] = binding("devices");
+  const [candidates, setCandidates] = binding("candidates");
+  const [manualHolds, setManualHolds] = binding("manualHolds");
+  const [preparations, setPreparations] = binding("preparations");
+  const [runs, setRuns] = binding("runs");
+  const [drafts, setDrafts] = binding("drafts");
+  const [draftOpenRequest, setDraftOpenRequest] = binding("draftOpenRequest");
+  const draftOpenSequence = useRef(0);
+  const [versions, setVersions] = binding("versions");
+  const [sessions, setSessions] = binding("sessions");
+  const [history, setHistory] = binding("history");
+  const historyCurrent = useRef<HistoryState>({});
+  const [loadingPages, setLoadingPages] = binding("loadingPages");
+  const [historyError, setHistoryError] = binding("historyError");
+  const [online, setOnline] = binding("online");
+  const connectionOnline = useRef(online);
+  connectionOnline.current = online;
+  const [snapshotAsOf, setSnapshotAsOf] = binding("snapshotAsOf");
+  const [busy, setBusy] = binding("busy");
+  const [error, setError] = binding("error");
+  const [reportCacheWarning, setReportCacheWarning] =
+    binding("reportCacheWarning");
+  const [notice, setNotice] = binding("notice");
+  const [downloads, setDownloads] = binding("downloads");
+  useEffect(
+    () =>
+      subscribeNativeDownloads("__TAURI_INTERNALS__" in window, (feedback) => {
+        setDownloads((current) => retainDownloadFeedback(current, feedback));
+      }),
+    [],
+  );
+  const [dialog, setDialog] = binding("dialog");
+  const [report, setReport] = binding("report");
+  useEffect(() => {
+    if (page !== "runs") setReport(null);
+  }, [page]);
+
+  const [exploreDevices, setExploreDevices] = binding("exploreDevices");
+  const [selectedRun, setSelectedRun] = binding("selectedRun");
+  const [attention, setAttention] = binding("attention");
+
+  useEffect(() => {
+    if (!attention) return;
+    const current = devices.find(
+      (device) => device.deviceId === attention.deviceId,
+    );
+    if (current !== attention) setAttention(current ?? null);
+  }, [devices, attention]);
+  const [search, setSearch] = binding("search");
+  const [connectionRevision, setConnectionRevision] =
+    binding("connectionRevision");
+  const [runActivity, setRunActivity] = binding("runActivity");
+  const [startupComplete, setStartupComplete] = binding("startupComplete");
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let disposed = false;
+    void startEngine()
+      .catch((reason) => {
+        if (!disposed)
+          setError(
+            reason instanceof Error ? reason.message : "执行引擎启动结果未确认",
+          );
+      })
+      .finally(() => {
+        if (!disposed) setStartupComplete(true);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+  const selectedWorkspace = useRef(workspace);
+  selectedWorkspace.current = workspace;
+  const mounted = useRef(true);
+  const workspaceVisit = useRef(0);
+  const refreshOwner = useRef<{
+    key: string;
+    coordinator: SnapshotRefreshCoordinator;
+  } | null>(null);
+  const reportRequest = useRef(0);
+  const visit = workspaceVisit.current;
+  const operations = useRef(new Map<number, number>());
+  function openDraft(sourceWorkspace: string, reference: CaseDraftBase) {
+    if (
+      !mounted.current ||
+      selectedWorkspace.current !== workspace ||
+      workspaceVisit.current !== visit
+    )
+      return;
+    if (
+      sourceWorkspace !== workspace ||
+      !reference ||
+      typeof reference.caseId !== "string" ||
+      !reference.caseId ||
+      !Number.isSafeInteger(reference.revision) ||
+      reference.revision < 1
+    ) {
+      setError("草稿来源身份与当前工作区不一致，未打开草稿。");
+      return;
+    }
+    if (!connectionOnline.current) {
+      setError("执行引擎离线，暂时无法核对并打开当前草稿。");
+      return;
+    }
+    setDraftOpenRequest({
+      caseId: reference.caseId,
+      revision: reference.revision,
+      workspaceId: sourceWorkspace,
+      request: ++draftOpenSequence.current,
+    });
+    setReport(null);
+    setPage("cases");
+  }
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      refreshOwner.current?.coordinator.dispose();
+      refreshOwner.current = null;
+    };
+  }, []);
+  const chooseWorkspace = useCallback(
+    (next: string) =>
+      store.transaction(() => {
+        if (selectedWorkspace.current !== next) {
+          workspaceVisit.current++;
+          refreshOwner.current?.coordinator.dispose();
+          refreshOwner.current = null;
+        }
+        selectedWorkspace.current = next;
+        setWorkspace(next);
+        store.set("workbenchDefinition", "");
+        store.set("workbenchDevices", []);
+        setManualHolds([]);
+        setDevices([]);
+        setPreparations([]);
+        setCandidates([]);
+        setReport(null);
+        setSelectedRun(null);
+        setAttention(null);
+        setDialog(null);
+        setExploreDevices([]);
+        setDraftOpenRequest(undefined);
+        historyCurrent.current = {};
+        setHistory({});
+        setLoadingPages([]);
+        setHistoryError("");
+        setRuns([]);
+        setDrafts([]);
+        setVersions([]);
+        setSessions([]);
+        setSnapshotAsOf("0");
+        setError("");
+        setNotice("");
+        setReportCacheWarning("");
+        setBusy((operations.current.get(workspaceVisit.current) ?? 0) > 0);
+        if (next) localStorage.setItem("vilox:selected-workspace", next);
+        else localStorage.removeItem("vilox:selected-workspace");
+      }),
+    [store],
+  );
+  const refresh = useCallback(
+    (
+      collections: StudioCollection[] = [...STUDIO_COLLECTIONS],
+    ): Promise<boolean> => {
+      const current = () =>
+        mounted.current &&
+        selectedWorkspace.current === workspace &&
+        workspaceVisit.current === visit;
+      if (!current()) return Promise.resolve(false);
+      const key = visit + ":" + workspace;
+      if (refreshOwner.current?.key !== key) {
+        refreshOwner.current?.coordinator.dispose();
+        historyCurrent.current = {};
+        setHistory({});
+        function publishPage(
+          value: StudioHistoryPage,
+          append: boolean,
+          cursor?: string,
+        ) {
+          if (
+            !value ||
+            !STUDIO_COLLECTIONS.includes(value.collection) ||
+            !/^(0|[1-9][0-9]*)$/.test(value.revision) ||
+            typeof value.asOf !== "string" ||
+            typeof value.unchanged !== "boolean"
+          )
+            throw new StudioError(
+              "STUDIO_SNAPSHOT_INVALID",
+              "历史列表响应无效。",
+            );
+          const previous = historyCurrent.current[value.collection];
+          if (value.unchanged) {
+            if (append || !previous || previous.revision !== value.revision)
+              throw new StudioError(
+                "STUDIO_SNAPSHOT_INVALID",
+                "历史列表缺少可核对的版本。",
+              );
+            return;
+          }
+          if (
+            !Array.isArray(value.items) ||
+            (value.nextCursor !== undefined &&
+              (typeof value.nextCursor !== "string" || !value.nextCursor))
+          )
+            throw new StudioError(
+              "STUDIO_SNAPSHOT_INVALID",
+              "历史列表分页响应不完整。",
+            );
+          if (
+            append &&
+            (!previous ||
+              previous.revision !== value.revision ||
+              previous.nextCursor !== cursor)
+          )
+            throw new StudioError(
+              "STUDIO_PAGE_STALE",
+              "列表已变化，请重新读取该列表。",
+            );
+          switch (value.collection) {
+            case "runs": {
+              const items = value.items;
+              setRuns((before) => (append ? [...before, ...items] : items));
+              break;
+            }
+            case "drafts": {
+              const items = value.items;
+              setDrafts((before) => (append ? [...before, ...items] : items));
+              break;
+            }
+            case "versions": {
+              const items = value.items;
+              setVersions((before) => (append ? [...before, ...items] : items));
+              break;
+            }
+            case "sessions": {
+              const items = value.items;
+              setSessions((before) => (append ? [...before, ...items] : items));
+              break;
+            }
+          }
+          historyCurrent.current = {
+            ...historyCurrent.current,
+            [value.collection]: {
+              revision: value.revision,
+              nextCursor: value.nextCursor,
+              count: (append ? previous!.count : 0) + value.items.length,
+            },
+          };
+          setHistory(historyCurrent.current);
+        }
+        const coordinator = createSnapshotRefreshCoordinator<
+          StudioSnapshot | StudioHistoryPage
+        >({
+          current,
+          read: (job) => {
+            if (job.kind === "page") {
+              if (
+                historyCurrent.current[job.collection]?.nextCursor !==
+                job.cursor
+              )
+                return Promise.reject(
+                  new StudioError(
+                    "STUDIO_PAGE_SUPERSEDED",
+                    "该列表已被较新的读取替换。",
+                  ),
+                );
+              return call("studio.page", workspace, {
+                collection: job.collection,
+                cursor: job.cursor,
+              });
+            }
+            return call("studio.snapshot", workspace, {
+              collections: job.collections,
+              knownRevisions: Object.fromEntries(
+                Object.entries(historyCurrent.current).map(([name, state]) => [
+                  name,
+                  state!.revision,
+                ]),
+              ),
+            });
+          },
+          publish(value, job) {
+            return store.transaction(() => {
+              if (job.kind === "page") {
+                publishPage(value as StudioHistoryPage, true, job.cursor);
+                setHistoryError("");
+                return true;
+              }
+              const snapshot = value as StudioSnapshot;
+              if (snapshot.schemaHash !== SCHEMA_HASH)
+                throw new StudioError(
+                  "PROTOCOL_SCHEMA_MISMATCH",
+                  "执行引擎与客户端版本不一致，请启动与当前客户端匹配的执行引擎。",
+                );
+              if (
+                typeof snapshot.asOf !== "string" ||
+                !snapshot.pages ||
+                !snapshot.revisions ||
+                [
+                  snapshot.workspaces,
+                  snapshot.devices,
+                  snapshot.candidates,
+                  snapshot.manualHolds,
+                  snapshot.preparations,
+                ].some((value) => !Array.isArray(value))
+              )
+                throw new StudioError(
+                  "STUDIO_SNAPSHOT_INVALID",
+                  "执行引擎的工作区事实不完整，请启动当前版本执行引擎。",
+                );
+              if (!workspace && snapshot.workspaces.length) {
+                chooseWorkspace(snapshot.workspaces[0].workspaceId);
+                return false;
+              }
+              // Validate every prerequisite before advancing the editor/verification boundary.
+              for (const collection of job.collections) {
+                const page = snapshot.pages[collection];
+                if (
+                  workspace &&
+                  (!page ||
+                    page.collection !== collection ||
+                    page.asOf !== snapshot.asOf ||
+                    page.revision !== snapshot.revisions[collection])
+                )
+                  throw new StudioError(
+                    "STUDIO_SNAPSHOT_INVALID",
+                    "执行引擎缺少请求的历史集合版本。",
+                  );
+                if (
+                  page &&
+                  (!/^(0|[1-9][0-9]*)$/.test(page.revision) ||
+                    typeof page.unchanged !== "boolean" ||
+                    (page.unchanged
+                      ? historyCurrent.current[collection]?.revision !==
+                        page.revision
+                      : !Array.isArray(page.items)) ||
+                    (page.nextCursor !== undefined &&
+                      (typeof page.nextCursor !== "string" ||
+                        !page.nextCursor)))
+                )
+                  throw new StudioError(
+                    "STUDIO_SNAPSHOT_INVALID",
+                    "执行引擎的历史集合内容不完整。",
+                  );
+              }
+              for (const collection of job.collections)
+                if (snapshot.pages[collection])
+                  publishPage(snapshot.pages[collection]!, false);
+              setOnline(true);
+              setWorkspaces(snapshot.workspaces);
+              setDevices(snapshot.devices);
+              setCandidates(snapshot.candidates);
+              setManualHolds(snapshot.manualHolds);
+              setPreparations(snapshot.preparations);
+              setHistoryError("");
+              if (
+                job.collections.includes("drafts") &&
+                job.collections.includes("versions")
+              )
+                setSnapshotAsOf(snapshot.asOf);
+              return true;
+            });
+          },
+          async failed(e, job) {
+            if (job.kind === "page") {
+              const code = e instanceof StudioError ? e.code : "";
+              if (code === "STUDIO_PAGE_SUPERSEDED") return;
+              setHistoryError(
+                code === "STUDIO_PAGE_ITEM_TOO_LARGE"
+                  ? "单条历史记录无法放入 8 MiB 页面预算（含必要元数据），请缩小该用例或记录后重新载入；内容未截断。"
+                  : e instanceof Error
+                    ? e.message
+                    : "加载更多失败。",
+              );
+              if (code === "STUDIO_PAGE_STALE") {
+                const next = { ...historyCurrent.current };
+                delete next[job.collection];
+                historyCurrent.current = next;
+                setHistory(next);
+                // This collection changed; do not discard other page chains.
+                coordinator.invalidate([job.collection]);
+              }
+              return;
+            }
+            if (
+              e instanceof StudioError &&
+              ["PROTOCOL_SCHEMA_MISMATCH", "STUDIO_SNAPSHOT_INVALID"].includes(
+                e.code,
+              )
+            )
+              setError(e.message);
+            if (
+              e instanceof StudioError &&
+              e.code === "STUDIO_SNAPSHOT_LIVE_TOO_LARGE"
+            )
+              setError(
+                "当前设备与工作区事实超过 8 MiB 预算，请缩小当前设备清单或工作区配置后重新连接；内容未截断。",
+              );
+            if (
+              e instanceof StudioError &&
+              e.code === "NOT_FOUND" &&
+              workspace
+            ) {
+              chooseWorkspace("");
+              setOnline(true);
+              return;
+            }
+            if (
+              e instanceof StudioError &&
+              e.code === "STUDIO_PAGE_ITEM_TOO_LARGE"
+            ) {
+              setHistoryError(
+                "单条历史记录无法放入 8 MiB 页面预算（含必要元数据），请缩小该用例或记录后重新载入；内容未截断。",
+              );
+              return;
+            }
+            setOnline(false);
+            setDevices([]);
+            setManualHolds([]);
+            setPreparations([]);
+            setCandidates([]);
+            if (!job.collections.length) return;
+            const saved = await cachedReports(workspace || undefined).catch(
+              () => [],
+            );
+            if (current() && refreshOwner.current?.coordinator === coordinator)
+              setRuns(saved.map((r) => r.run).reverse());
+          },
+        });
+        refreshOwner.current = { key, coordinator };
+      }
+      return refreshOwner.current.coordinator.request(collections);
+    },
+    [workspace, visit, chooseWorkspace],
+  );
+  async function loadMore(collection: StudioCollection) {
+    const cursor = historyCurrent.current[collection]?.nextCursor;
+    const owner = refreshOwner.current;
+    if (
+      !cursor ||
+      !owner ||
+      !connectionOnline.current ||
+      loadingPages.includes(collection)
+    )
+      return;
+    const ownVisit = workspaceVisit.current;
+    setLoadingPages((before) => [...before, collection]);
+    try {
+      await owner.coordinator.page(collection, cursor);
+    } finally {
+      if (ownVisit === workspaceVisit.current)
+        setLoadingPages((before) =>
+          before.filter((value) => value !== collection),
+        );
+    }
+  }
+  useEffect(() => {
+    if (!startupComplete) return;
+    setRunActivity({});
+    let disposed = false;
+    let disconnected = false;
+    let stop: (() => void) | undefined;
+    const current = () =>
+      !disposed &&
+      mounted.current &&
+      selectedWorkspace.current === workspace &&
+      workspaceVisit.current === visit;
+    function offline() {
+      if (!current() || disconnected) return;
+      disconnected = true;
+      refreshOwner.current?.coordinator.dispose();
+      refreshOwner.current = null;
+      stop?.();
+      stop = undefined;
+      setOnline(false);
+      setDevices([]);
+      setManualHolds([]);
+      setPreparations([]);
+      setCandidates([]);
+      void cachedReports(workspace || undefined)
+        .then((saved) => {
+          // A new refresh owns any later result. Do not let an older offline
+          // cache read replace the history it has just published.
+          if (current() && !refreshOwner.current)
+            setRuns(saved.map((r) => r.run).reverse());
+        })
+        .catch(() => {});
+    }
+    void (async () => {
+      const ready = await refresh();
+      if (disposed || !ready) return;
+      const dispose = await subscribe(
+        workspace,
+        (event) => {
+          if (!current() || disconnected) return;
+          if (
+            event.kind.startsWith("goal.") &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const runId = (event.data as Record<string, unknown>).runId;
+            if (typeof runId === "string")
+              setRunActivity((previous) =>
+                previous[runId] === event.seq
+                  ? previous
+                  : { ...previous, [runId]: event.seq },
+              );
+          }
+          // Every subscription starts after a bounded read establishes this owner.
+          void refreshOwner.current?.coordinator.invalidate(
+            snapshotCollectionsForEvent(event?.kind),
+          );
+        },
+        offline,
+      );
+      if (disposed || disconnected) dispose();
+      else stop = dispose;
+    })().catch(offline);
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [refresh, workspace, visit, connectionRevision, startupComplete]);
+  const perform = useCallback(
+    async <T,>(
+      fn: () => Promise<T>,
+      message?: string,
+    ): Promise<T | undefined> => {
+      const current = () =>
+        mounted.current &&
+        selectedWorkspace.current === workspace &&
+        workspaceVisit.current === visit;
+      if (!current()) return undefined;
+      operations.current.set(visit, (operations.current.get(visit) ?? 0) + 1);
+      setBusy(true);
+      setError("");
+      try {
+        const value = await fn();
+        if (!current()) return undefined;
+        const refreshed = await refresh();
+        if (!refreshed || !current()) return undefined;
+        if (message) setNotice(message);
+        return value;
+      } catch (error) {
+        if (current()) {
+          setError(error instanceof Error ? error.message : "操作失败");
+          // A failed input can have changed durable fence/ownership facts.
+          await refresh();
+        }
+        return undefined;
+      } finally {
+        const remaining = Math.max(0, (operations.current.get(visit) ?? 1) - 1);
+        if (remaining) operations.current.set(visit, remaining);
+        else operations.current.delete(visit);
+        if (current()) setBusy(remaining > 0);
+      }
+    },
+    [refresh, workspace, visit],
+  );
+  async function openReport(id: string) {
+    const request = ++reportRequest.current;
+    await openCurrentReport({
+      workspace,
+      runId: id,
+      online,
+      current: () =>
+        mounted.current &&
+        selectedWorkspace.current === workspace &&
+        workspaceVisit.current === visit &&
+        reportRequest.current === request,
+      opened: (value) => {
+        setError("");
+        setReportCacheWarning("");
+        setReport(value);
+        setPage("runs");
+      },
+      unavailable: setError,
+      cacheUnavailable: setReportCacheWarning,
+    });
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const stopRun = selectedRun
+        ? (runs.find((run) => run.runId === selectedRun.runId) ?? selectedRun)
+        : page === "overview"
+          ? runs.find((run) => !run.sealedAt)
+          : null;
+      if (e.metaKey && e.key === "k") {
+        e.preventDefault();
+        setSearch(true);
+      }
+      if (e.metaKey && /^[1-5]$/.test(e.key)) {
+        e.preventDefault();
+        setPage(
+          (["overview", "devices", "cases", "runs", "network"] as Page[])[
+            Number(e.key) - 1
+          ],
+        );
+      }
+      if (e.key === "Escape") {
+        setDialog(null);
+        setAttention(null);
+        setSearch(false);
+      }
+      if (
+        e.metaKey &&
+        e.key === "." &&
+        stopRun &&
+        !stopRun.sealedAt &&
+        online
+      ) {
+        e.preventDefault();
+        void perform(
+          () => call("run.cancel", workspace, { runId: stopRun.runId }),
+          "停止请求已登记；设备停止另行确认。",
+        );
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [selectedRun, runs, page, online, workspace, perform]);
+
+  return {
+    ...state,
+    page,
+    setPage,
+    chooseWorkspace,
+    refresh,
+    loadMore,
+    perform,
+    openReport,
+    openDraft,
+    setError,
+    setReportCacheWarning,
+    setNotice,
+    setDownloads,
+    setDialog,
+    setReport,
+    setExploreDevices,
+    setSelectedRun,
+    setAttention,
+    setSearch,
+    setConnectionRevision,
+    setWorkbenchDefinition: store.setter("workbenchDefinition"),
+    setWorkbenchDevices: store.setter("workbenchDevices"),
+  };
+}
+
+export type StudioController = ReturnType<typeof useStudioController>;
+export const StudioContext = createContext<StudioController | null>(null);
+export function useStudio() {
+  const studio = useContext(StudioContext);
+  if (!studio) throw new Error("Studio workspace context is missing");
+  return studio;
+}

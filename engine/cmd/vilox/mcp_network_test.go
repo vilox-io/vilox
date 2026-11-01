@@ -64,7 +64,7 @@ func TestMCPNetworkCaptureMockAndCloseThroughActualToolCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if name == "vilox_workspace_select" {
+		if name == "workspace.select" {
 			for range 2 {
 				var notification map[string]any
 				if err := decoder.Decode(&notification); err != nil || notification["id"] != nil || notification["method"] == nil {
@@ -73,13 +73,13 @@ func TestMCPNetworkCaptureMockAndCloseThroughActualToolCalls(t *testing.T) {
 			}
 		}
 	}
-	call("vilox_workspace_select", map[string]any{"workspaceId": "one"}, nil)
+	call("workspace.select", map[string]any{"workspaceId": "one"}, nil)
 	tool := func(name string, params map[string]any, target any) {
 		t.Helper()
 		call(name, map[string]any{"params": params}, target)
 	}
 	var session contracts.NetworkSession
-	tool("vilox_network_open", map[string]any{"listenAddress": "127.0.0.1:0", "sourceAddress": "127.0.0.1"}, &session)
+	tool("network.open", map[string]any{"listenAddress": "127.0.0.1:0", "sourceAddress": "127.0.0.1"}, &session)
 	proxyURL, err := url.Parse("http://" + session.Address)
 	if err != nil || session.SessionID == "" || session.DeviceID != "" {
 		t.Fatal(session, err)
@@ -103,24 +103,24 @@ func TestMCPNetworkCaptureMockAndCloseThroughActualToolCalls(t *testing.T) {
 	}
 	get("origin:/probe")
 	var revision map[string]any
-	tool("vilox_network_rules_save", map[string]any{"rules": []any{map[string]any{"id": "mock", "action": "mock", "state": map[string]any{"sequence": []any{map[string]any{"count": 1, "response": map[string]any{"status": 200, "body": "mock through MCP"}}}, "exhaustion": "repeatLast"}}}}, &revision)
-	tool("vilox_network_apply", map[string]any{"revision": revision["revision"], "sessionIds": []string{session.SessionID}, "expectedGenerations": map[string]string{session.SessionID: session.Generation}}, nil)
+	tool("network.rules.save", map[string]any{"rules": []any{map[string]any{"id": "mock", "action": "mock", "state": map[string]any{"sequence": []any{map[string]any{"count": 1, "response": map[string]any{"status": 200, "body": "mock through MCP"}}}, "exhaustion": "repeatLast"}}}}, &revision)
+	tool("network.apply", map[string]any{"revision": revision["revision"], "sessionIds": []string{session.SessionID}, "expectedGenerations": map[string]string{session.SessionID: session.Generation}}, nil)
 	get("mock through MCP")
 	var beforeReset []contracts.NetworkSession
-	tool("vilox_network_status", map[string]any{}, &beforeReset)
+	tool("network.status", map[string]any{}, &beforeReset)
 	pin := beforeReset[0].MockStates[0]
 	var state contracts.NetworkMockStateView
-	tool("vilox_network_state_reset", map[string]any{"stateRef": pin.StateRef, "expectedGeneration": "1"}, &state)
+	tool("network.mockState.reset", map[string]any{"stateRef": pin.StateRef, "expectedGeneration": "1"}, &state)
 	if state.State.HeadGeneration != "2" {
 		t.Fatal(state)
 	}
-	tool("vilox_network_state_get", map[string]any{"stateRef": pin.StateRef, "generation": pin.Generation}, &state)
+	tool("network.mockState.get", map[string]any{"stateRef": pin.StateRef, "generation": pin.Generation}, &state)
 	if state.Generation.Generation != "1" || state.Generation.Allocated != "1" {
 		t.Fatal("reset overwrote original allocation", state)
 	}
-	tool("vilox_network_close", map[string]any{"sessionId": session.SessionID}, nil)
+	tool("network.close", map[string]any{"sessionId": session.SessionID}, nil)
 	var sessions []contracts.NetworkSession
-	tool("vilox_network_status", map[string]any{}, &sessions)
+	tool("network.status", map[string]any{}, &sessions)
 	if len(sessions) != 1 || sessions[0].SessionID != session.SessionID || sessions[0].State != "ended" {
 		t.Fatal(sessions)
 	}

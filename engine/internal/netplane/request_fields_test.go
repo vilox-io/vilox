@@ -138,7 +138,7 @@ func TestGRPCRequestFieldsUseDescriptorDefaultsAndInt64StringsOverHTTP2(t *testi
 	n := setupNet(t)
 	s := matchedSession(t, n, []Rule{rule, selected})
 	client := tunnelClient(t, n, s, true)
-	for _, encoding := range []string{"identity", "gzip"} {
+	for _, encoding := range []string{"identity", "gzip", "deflate"} {
 		payload, err := schemas.FromJSON("fixture.Search", []byte(`{"keyword":"x","pagination":{"pageSize":10},"sessionId":"9007199254740993","tags":{"1":"keep"}}`))
 		if err != nil {
 			t.Fatal(err)

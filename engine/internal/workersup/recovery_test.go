@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -39,7 +40,11 @@ func TestStartupRecoveryClosesOnlyActuallyRetiredWorkerGroups(t *testing.T) {
 		{Kind: "input", ID: "unknown-native", Workspace: "w", Value: contracts.NativeInput{InputID: "unknown-native", OwnerID: "old-run", AttemptID: "old-attempt", DeviceID: "original-device", Settlement: "interrupted"}},
 		{Kind: "closure", ID: "remote-effect", Workspace: "w", Value: contracts.ResourceClosure{ResourceID: "remote-effect", OwnerScope: "attempt", OwnerID: "old-attempt", Kind: "backend_effect", Critical: true, Status: "unresolved"}},
 	}
-	docs := append(append([]store.Doc{}, history...), store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: "w", Value: worker})
+	contextSource := worker
+	contextSource.ResourceID = "old-context:worker"
+	contextSource.Kind = "worker_context"
+	contextSource.OwnerID = "old-context"
+	docs := append(append([]store.Doc{}, history...), store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: "w", Value: worker}, store.Doc{Kind: "closure", ID: contextSource.ResourceID, Workspace: "w", Value: contextSource})
 	if err := f.s.Store.Batch(ctx, docs, "fixture", "old-run", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +82,10 @@ func TestStartupRecoveryClosesOnlyActuallyRetiredWorkerGroups(t *testing.T) {
 	if _, err := f.s.Store.GetInWorkspace(ctx, "closure", worker.ResourceID, "w", &retained); err != nil || retained.Status != "closed" || retained.ProofRef == "" || retained.OwnerID != worker.OwnerID || retained.DeviceID != worker.DeviceID {
 		t.Fatal("actual retirement did not preserve the closure scope", retained, err)
 	}
+	var recoveredContext contracts.ResourceClosure
+	if _, err := f.s.Store.Get(ctx, "closure", contextSource.ResourceID, &recoveredContext); err != nil || recoveredContext.Status != "closed" || !strings.HasPrefix(recoveredContext.ProofRef, "worker-context-group-absent:") {
+		t.Fatal("context was not proven retired with its group", recoveredContext, err)
+	}
 	for index, doc := range history {
 		var after json.RawMessage
 		if _, err := f.s.Store.Get(ctx, doc.Kind, doc.ID, &after); err != nil || !reflect.DeepEqual(after, before[index]) {
@@ -102,9 +111,11 @@ func TestStartupRecoveryClosesOnlyActuallyRetiredWorkerGroups(t *testing.T) {
 func TestStartupRecoveryDoesNotInferMissingOrInvalidGroupIdentity(t *testing.T) {
 	f := newAuthorProcessFixture(t)
 	ctx := context.Background()
-	for _, value := range []any{nil, 0, -1, 1.5, "123", int64(1) << 32} {
-		worker := contracts.ResourceClosure{ResourceID: store.ID("unproven-worker"), Kind: "worker_process", OwnerScope: "studio", OwnerID: "earlier-engine", Critical: true, Status: "pending", Metadata: map[string]any{"processGroupId": value}}
-		putWorkerRecoveryClosure(t, f.s.Store, worker)
+	for _, kind := range []string{"worker_process", "worker_context"} {
+		for _, value := range []any{nil, 0, -1, 1.5, "123", int64(1) << 32} {
+			worker := contracts.ResourceClosure{ResourceID: store.ID("unproven-worker"), Kind: kind, OwnerScope: "studio", OwnerID: "earlier-engine", Critical: true, Status: "pending", Metadata: map[string]any{"processGroupId": value}}
+			putWorkerRecoveryClosure(t, f.s.Store, worker)
+		}
 	}
 	before, err := f.s.Store.Seq(ctx)
 	if err != nil {
@@ -141,7 +152,7 @@ func TestWorkerRecoveryConcurrentFirstCallsDoNotStartAuthorSources(t *testing.T)
 		go func() {
 			defer joined.Done()
 			<-start
-			_, err := f.s.executeOwned(context.Background(), "", []string{"collect", "blocked", f.root}, nil, time.Second)
+			_, err := f.s.execute(context.Background(), []string{"collect", "blocked", f.root}, nil, time.Second)
 			results <- err
 		}()
 	}

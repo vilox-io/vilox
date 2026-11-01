@@ -35,5 +35,12 @@ func (s *Store) LiveObservationEvidenceRefs(ctx context.Context, workspace strin
 		}
 		out = append(out, tree, shot)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	actRefs, err := s.liveActEvidenceRefs(ctx, workspace)
+	return append(out, actRefs...), err
 }

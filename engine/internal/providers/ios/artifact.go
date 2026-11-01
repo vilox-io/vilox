@@ -179,6 +179,7 @@ func (p *Provider) validateBundle(ctx context.Context, d contracts.Device, bundl
 func (p *Provider) validateTestProducts(ctx context.Context, d contracts.Device, descriptor string, entries []providers.ProductEntry) (string, error) {
 	seen := map[string]bool{}
 	runnerHash := ""
+	runnerPath, testPath := "", ""
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Path, "/Info.plist") {
 			continue
@@ -189,11 +190,12 @@ func (p *Provider) validateTestProducts(ctx context.Context, d contracts.Device,
 		switch name {
 		case "ViloxAutomation-Runner.app":
 			expected = runnerBundleID
-		case "ViloxMobile.app":
-			expected = "dev.vilox.mobile"
 		case "ViloxAutomation.xctest":
 			expected = "dev.vilox.automation"
 		default:
+			if strings.HasSuffix(name, ".app") || strings.HasSuffix(name, ".xctest") {
+				return "", errors.New("IOS_RUNNER_ONLY_TEST_PRODUCT_REQUIRED")
+			}
 			continue
 		}
 		if seen[name] {
@@ -204,16 +206,22 @@ func (p *Provider) validateTestProducts(ctx context.Context, d contracts.Device,
 			return "", err
 		}
 		if name == "ViloxAutomation-Runner.app" {
+			runnerPath = bundle
 			info, _ := p.bundleInfo(ctx, bundle)
 			var err error
 			runnerHash, err = providers.ArtifactHash(filepath.Join(bundle, info.Executable))
 			if err != nil {
 				return "", err
 			}
+		} else {
+			testPath = bundle
 		}
 	}
-	if len(seen) != 3 || runnerHash == "" {
+	if len(seen) != 2 || runnerHash == "" {
 		return "", errors.New("IOS_TEST_PRODUCT_GRAPH_INCOMPLETE")
+	}
+	if testPath != filepath.Join(runnerPath, "PlugIns", "ViloxAutomation.xctest") {
+		return "", errors.New("IOS_RUNNER_EMBEDDED_TEST_REQUIRED")
 	}
 	return runnerHash, nil
 }

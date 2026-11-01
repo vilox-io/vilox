@@ -5,7 +5,7 @@ export type ReportDownloadProgress = {
   phase: "preparing" | "reading" | "started" | "completed" | "cancelled";
   received: number; byteLength?: number; fileName?: string; sha256?: string; path?: string;
 };
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
+type Invoke = typeof call;
 export type NativeReportSave = { downloadId: string; path: string; fileName: string; byteLength: number };
 type Save = (request: { workspace: string; runId: string; downloadId: string; archive: ReportArchive },
   progress: (value: { downloadId: string; received: number; byteLength: number; fileName: string }) => void,
@@ -65,7 +65,7 @@ export async function downloadReport(workspace: string, runId: string,
   changed({ phase: "preparing", received: 0 });
   let archive: ReportArchive | undefined, ownedArchive = "", transferred = false;
   try {
-    archive = await io.invoke<ReportArchive>("report.export", workspace, { runId });
+    archive = await io.invoke("report.export", workspace, { runId });
     if (id(archive?.archiveId) && archive.runId === runId) ownedArchive = archive.archiveId;
     if (!active()) { if (current() && signal?.aborted) changed({ phase: "cancelled", received: 0 }); return; }
     validate(archive, runId);
@@ -99,7 +99,7 @@ export async function downloadReport(workspace: string, runId: string,
     return archive;
   } finally {
     if (ownedArchive && !transferred) {
-      const closed = await io.invoke<{ closed: boolean }>("report.exportClose", workspace, { archiveId: ownedArchive });
+      const closed = await io.invoke("report.exportClose", workspace, { archiveId: ownedArchive });
       if (!closed?.closed) throw new Error("报告暂存归档清理未确认；没有开始下载。");
     }
   }

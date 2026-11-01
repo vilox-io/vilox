@@ -35,7 +35,7 @@ func runtimeMethod(method string) bool {
 }
 func closureMethod(method string) bool {
 	switch method {
-	case "run.cancel", "run.cancelDevice", "network.close", "manual.close", "manual.stop", "device.closePreparationResources", "device.app.releaseUnknown":
+	case "auth.closeMcp", "run.cancel", "run.cancelDevice", "network.close", "manual.close", "manual.stop", "device.closePreparationResources", "device.app.releaseUnknown", "device.route.close":
 		return true
 	}
 	return false

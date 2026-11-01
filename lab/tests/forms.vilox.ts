@@ -1,14 +1,14 @@
 import { expect, test } from '@vilox/test';
-import { backendState, id, open, recovery } from './lab';
+import { backendState, id, open } from './lab';
 
 // Login & Forms traps: CJK/emoji/combining text, 2000-char limit, password, IME punctuation.
 
 test('表单：中文、emoji 与组合字符原样回显并按 UTF-16 计数', {
-  recovery, requires: { echo: 'ui', length: 'ui', readback: 'value' },
+  requires: { echo: 'ui', length: 'ui', readback: 'value' },
 }, async context => {
   await open(context, 'login');
-  // 👩‍💻 is a ZWJ sequence (5 UTF-16 units), é is e + U+0301 (2 units).
-  const value = '小明 👩‍💻 café';
+  // 👩‍💻 is a ZWJ sequence (5 UTF-16 units), e\u0301 is e + U+0301 (2 units).
+  const value = '小明 👩‍💻 cafe\u0301';
   const input = id(context, 'lab-login-nickname');
   await input.fill(value);
   await expect(id(context, 'lab-login-nickname-echo'), 'echo').toHaveText('Nickname: ' + value);
@@ -17,7 +17,7 @@ test('表单：中文、emoji 与组合字符原样回显并按 UTF-16 计数', 
 });
 
 test('表单：2000 字上限丢弃第 2001 个字符', {
-  recovery, timeoutMs: 120000, requires: { full: 'ui', capped: 'ui' },
+  timeoutMs: 120000, requires: { full: 'ui', capped: 'ui' },
 }, async context => {
   await open(context, 'login');
   const bio = id(context, 'lab-login-bio');
@@ -28,7 +28,7 @@ test('表单：2000 字上限丢弃第 2001 个字符', {
 });
 
 test('表单：输入法改写标点时回显实际收到的值', {
-  recovery, requires: { punct: 'ui' },
+  requires: { punct: 'ui' },
 }, async context => {
   await open(context, 'login');
   const input = id(context, 'lab-login-punct');
@@ -39,7 +39,7 @@ test('表单：输入法改写标点时回显实际收到的值', {
 });
 
 test('登录：校验失败不发请求，正确密码登录且后端收到一次', {
-  recovery, requires: { emptyUser: 'ui', shortPassword: 'ui', welcome: 'ui', backendLogin: 'value' },
+  requires: { emptyUser: 'ui', shortPassword: 'ui', welcome: 'ui', backendLogin: 'value' },
 }, async context => {
   const run = await open(context, 'login');
   const submit = id(context, 'lab-login-submit');
@@ -57,7 +57,7 @@ test('登录：校验失败不发请求，正确密码登录且后端收到一�
 });
 
 test('登录：密码错误显示服务端错误', {
-  recovery, requires: { wrong: 'ui' },
+  requires: { wrong: 'ui' },
 }, async context => {
   await open(context, 'login');
   await id(context, 'lab-login-username').fill('lab');

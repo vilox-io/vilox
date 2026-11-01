@@ -106,7 +106,7 @@ func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, e
 	}
 	if recoveryID == "" && statusErr == nil && status.Phase != "stopped" {
 		if status.Phase != "ready" {
-			return status, errors.New("ENGINE_CLOSING")
+			return status, ErrEngineClosing
 		}
 		if l.Payload != "" {
 			manifest, e := payload.Load(l.Payload)

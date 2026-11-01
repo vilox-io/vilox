@@ -20,6 +20,8 @@ func (s *Server) systemOperation(ctx context.Context, p authz.Principal, r contr
 		record := status.(map[string]any)
 
 		return record, nil
+	case "auth.closeMcp":
+		return s.closeMCP(ctx, p)
 	case "auth.delegateMcp":
 		return s.Auth.DelegateMCP(ctx, p, ws)
 	case "auth.delegateDevice":

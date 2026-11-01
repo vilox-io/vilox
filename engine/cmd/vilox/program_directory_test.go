@@ -71,7 +71,7 @@ func TestProgramDirectoryAndNetworkGrantReachRealChildAndRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := runProgramCommand(h.cli, w, program); code != 0 {
+	if code := runProgramCommand(context.Background(), h.cli, w, program); code != 0 {
 		t.Fatal("child program failed", code)
 	}
 	raw, err := os.ReadFile(proof)

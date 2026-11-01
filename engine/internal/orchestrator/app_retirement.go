@@ -151,7 +151,7 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		attempts[input.AttemptID] = true
 	}
 	for attempt := range attempts {
-		for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
+		for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
 			var closed contracts.ResourceClosure
 			if _, err := o.Store.GetInWorkspace(ctx, "closure", attempt+":"+kind.suffix, r.WorkspaceID, &closed); err != nil || closed.OwnerScope != "attempt" || closed.OwnerID != attempt || closed.Kind != kind.kind || closed.DeviceID != device || closed.Status != "closed" || closed.ProofRef == "" {
 				return finish(errors.New("APP_RETIREMENT_PRODUCER_NOT_RETIRED"))

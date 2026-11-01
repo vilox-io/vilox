@@ -153,7 +153,7 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 	// xcodebuild supports both its original target dictionary and FormatVersion2 TestConfigurations.
 	var configure func(map[string]any)
 	configure = func(target map[string]any) {
-		if path, ok := target["TestBundlePath"].(string); ok && strings.Contains(path, "ViloxAutomation") {
+		if path, ok := target["TestBundlePath"].(string); ok && filepath.Base(path) == "ViloxAutomation.xctest" {
 			env, _ := target["EnvironmentVariables"].(map[string]any)
 			if env == nil {
 				env = map[string]any{}
@@ -178,6 +178,32 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 	configure(testRun)
 	if targets != 1 {
 		return errors.New("IOS_EXACT_VILOXRUNNER_TARGET_REQUIRED")
+	}
+	// The Runner drives explicitly allowed Apps through XCUIApplication. An
+	// xctestrun target App would silently restore the removed host dependency.
+	var hostless func(map[string]any) bool
+	hostless = func(object map[string]any) bool {
+		for key, value := range object {
+			if (key == "UITargetAppPath" || key == "UITargetAppBundleIdentifier") && value != "" {
+				return false
+			}
+			switch child := value.(type) {
+			case map[string]any:
+				if !hostless(child) {
+					return false
+				}
+			case []any:
+				for _, item := range child {
+					if nested, ok := item.(map[string]any); ok && !hostless(nested) {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}
+	if !hostless(testRun) {
+		return errors.New("IOS_RUNNER_TARGET_APP_NOT_ALLOWED")
 	}
 	return nil
 }

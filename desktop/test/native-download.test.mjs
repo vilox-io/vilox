@@ -94,7 +94,9 @@ test("registration failures are visible only while the App listener is active", 
 
 test("App owns native download feedback independently of generic operation success messages", async () => {
   const source = await readFile(resolve("src/App.tsx"), "utf8");
-  assert.match(source, /useEffect\(\(\) => subscribeNativeDownloads\("__TAURI_INTERNALS__" in window/);
+  const controller = await readFile(resolve("src/StudioContext.tsx"), "utf8");
+  assert.match(source, /useStudioController\(\)/);
+  assert.match(controller, /useEffect\(\s*\(\) =>\s*subscribeNativeDownloads\(\s*"__TAURI_INTERNALS__" in window/);
   assert.match(source, /downloads\.map\(\(download\) =>/);
   assert.match(source, /downloadMessage\(download\)/);
   assert.match(source, /download\.status === "failed" \|\| download\.status === "rejected" \? "alert" : "status"/);

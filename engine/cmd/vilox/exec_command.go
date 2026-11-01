@@ -10,10 +10,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -63,9 +61,7 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 	return programCommand{scopes: scopes, cwd: directory, args: f.Args()}, nil
 }
 
-func runProgramCommand(c *client.Client, workspace string, program programCommand) (code int) {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+func runProgramCommand(ctx context.Context, c *client.Client, workspace string, program programCommand) (code int) {
 	body, err := c.Call(ctx, "studio.status", "", map[string]any{})
 	var status struct{ ProtocolVersion, SchemaHash string }
 	if err != nil || json.Unmarshal(body, &status) != nil || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
@@ -74,12 +70,15 @@ func runProgramCommand(c *client.Client, workspace string, program programComman
 		} else {
 			fmt.Fprintln(os.Stderr, "ENGINE_HANDSHAKE_FAILED")
 		}
+		if err != nil {
+			return cliErrorExit(err)
+		}
 		return 69
 	}
 	body, err = c.Call(ctx, "auth.delegateProgram", workspace, map[string]any{"scopes": program.scopes})
 	if err != nil {
 		writeCLIError(os.Stderr, err)
-		return 69
+		return cliErrorExit(err)
 	}
 	var grant struct {
 		PrincipalID, Token, WorkspaceID string
@@ -114,12 +113,12 @@ func runProgramCommand(c *client.Client, workspace string, program programComman
 	scopes, _ := json.Marshal(grant.Scopes)
 	command.Env = append(command.Env, "VILOX_ENGINE_SOCKET="+socket, "VILOX_ENGINE_TOKEN="+grant.Token, "VILOX_WORKSPACE_ID="+workspace, "VILOX_ENGINE_SCOPES="+string(scopes))
 	if err := command.Run(); err != nil {
+		if ctx.Err() != nil {
+			return cliErrorExit(ctx.Err())
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() >= 0 {
 			return exit.ExitCode()
-		}
-		if ctx.Err() != nil {
-			return 130
 		}
 		fmt.Fprintln(os.Stderr, "PROGRAM_COMMAND_UNAVAILABLE")
 		return 69

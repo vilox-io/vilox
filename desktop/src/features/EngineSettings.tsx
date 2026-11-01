@@ -11,7 +11,7 @@ export interface EngineStatus {
   pendingResources?: Array<{ kind: string; id: string; workspaceId?: string }>;
   pendingResourcesTruncated?: boolean;
 }
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
+type Invoke = typeof call;
 
 function status(value: EngineStatus, expected?: string) {
   const validResources = (resources: EngineStatus["resources"]) => Array.isArray(resources) && resources.every(resource =>
@@ -31,16 +31,16 @@ export function createEngineSettings(invoke: Invoke = call, readExisting?: () =>
   let selected: EngineStatus | undefined;
   return {
     async read() {
-      const method = selected?.shutdownId ? "engine.shutdownStatus" : "engine.status";
-      const params = selected?.shutdownId ? { shutdownId: selected.shutdownId } : {};
-      const value = status(readExisting ? await readExisting() : await invoke<EngineStatus>(method, "", params), selected?.runtimeId);
+      const value = status(readExisting ? await readExisting() : selected?.shutdownId
+        ? await invoke("engine.shutdownStatus", "", { shutdownId: selected.shutdownId })
+        : await invoke("engine.status", "", {}), selected?.runtimeId);
       if (selected?.shutdownId && value.shutdownId !== selected.shutdownId) throw new Error("关闭状态不属于原引擎关闭任务。");
       selected = value;
       return value;
     },
     async stop(drain: boolean) {
       if (!selected) throw new Error("请先查询要停止的引擎。");
-      const value = status(await invoke<EngineStatus>("engine.stop", "", {
+      const value = status(await invoke("engine.stop", "", {
         expectedRuntimeId: selected.runtimeId, drain,
       }), selected.runtimeId);
       selected = value;

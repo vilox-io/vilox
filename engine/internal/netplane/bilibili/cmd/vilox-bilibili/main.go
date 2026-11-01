@@ -1,0 +1,328 @@
+// vilox-bilibili is an optional, offline CLI extension. It never opens a device,
+// starts an Engine, contacts an internal service, or mutates captured evidence.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"dev.vilox/engine/internal/netplane"
+	"dev.vilox/engine/internal/netplane/bilibili"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+)
+
+const maxInput = 64 << 20
+
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+
+func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
+	flags := flag.NewFlagSet("bilibili", flag.ContinueOnError)
+	flags.SetOutput(diagnostics)
+	descriptor := flags.String("descriptor", "", "optional local FileDescriptorSet (.desc)")
+	flags.Usage = func() {
+		fmt.Fprintln(diagnostics, "vilox bilibili [--descriptor file.desc] <command> <operation>")
+		fmt.Fprintln(diagnostics, "Commands: flow decode, environment plan, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite")
+		fmt.Fprintln(diagnostics, "Each command reads one JSON object from stdin and writes one JSON result.")
+		flags.PrintDefaults()
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 64
+	}
+	command := strings.Join(flags.Args(), " ")
+	if command == "" {
+		flags.Usage()
+		return 64
+	}
+	data, err := io.ReadAll(io.LimitReader(input, maxInput+1))
+	if err != nil || len(data) > maxInput {
+		fmt.Fprintln(diagnostics, "BILIBILI_INPUT_TOO_LARGE_OR_UNREADABLE")
+		return 65
+	}
+	result, err := execute(context.Background(), command, data, *descriptor)
+	if err != nil {
+		if errors.Is(err, netplane.ErrGRPCCompression) {
+			err = fmt.Errorf("UNSUPPORTED_ENCODING: %w", err)
+		}
+		fmt.Fprintln(diagnostics, err)
+		return 65
+	}
+	if err := json.NewEncoder(output).Encode(result); err != nil {
+		fmt.Fprintln(diagnostics, err)
+		return 74
+	}
+	return 0
+}
+
+func parse(data []byte, target any) error {
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("BILIBILI_INPUT_REQUIRES_ONE_OBJECT")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("BILIBILI_INPUT_INVALID: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("BILIBILI_INPUT_REQUIRES_ONE_OBJECT")
+	}
+	return nil
+}
+
+func registry(ctx context.Context, descriptor string) (*netplane.Schemas, error) {
+	return registryWithBytes(ctx, descriptor, nil)
+}
+
+func registryWithBytes(ctx context.Context, descriptor string, data []byte) (*netplane.Schemas, error) {
+	if descriptor != "" && data != nil {
+		return nil, errors.New("BILIBILI_DESCRIPTOR_SOURCE_CONFLICT")
+	}
+	sources, roots, err := bilibili.ProtocolSchemas()
+	if err != nil {
+		return nil, err
+	}
+	builtin, err := netplane.CompileProto(ctx, sources, roots)
+	if err != nil || descriptor == "" && data == nil {
+		return builtin, err
+	}
+	if descriptor != "" {
+		file, openErr := os.Open(descriptor)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer file.Close()
+		data, err = io.ReadAll(io.LimitReader(file, 16<<20+1))
+	}
+	if err != nil || len(data) > 16<<20 {
+		return nil, errors.New("BILIBILI_DESCRIPTOR_UNREADABLE_OR_TOO_LARGE")
+	}
+	imported, err := netplane.DescriptorSet(data)
+	if err != nil {
+		return nil, err
+	}
+	files := new(protoregistry.Files)
+	imported.Files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
+		err = files.RegisterFile(file)
+		return err == nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	builtin.Files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
+		if _, exists := files.FindFileByPath(file.Path()); exists == nil {
+			return true
+		}
+		err = files.RegisterFile(file)
+		return err == nil
+	})
+	return &netplane.Schemas{Files: files}, err
+}
+
+func execute(ctx context.Context, command string, data []byte, descriptor string) (any, error) {
+	if command == "flow decode" {
+		return flowDecode(ctx, data, descriptor)
+	}
+	if command == "environment plan" {
+		var input bilibili.EnvironmentInput
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.PlanEnvironment(input)
+	}
+	if command == "hassan fetch" || command == "bsr fetch" {
+		return nil, errors.New("UNSUPPORTED_REMOTE_ACCESS: this package does not contact Hassan or BSR; supply an exported hosts snapshot or descriptor")
+	}
+	if command == "schema compile" {
+		var input struct {
+			Sources map[string]string `json:"sources"`
+			Roots   []string          `json:"roots"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		schemas, err := netplane.CompileProto(ctx, input.Sources, input.Roots)
+		if err != nil {
+			return nil, err
+		}
+		set := &descriptorpb.FileDescriptorSet{}
+		schemas.Files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
+			set.File = append(set.File, protodesc.ToFileDescriptorProto(file))
+			return true
+		})
+		sort.Slice(set.File, func(i, j int) bool { return set.File[i].GetName() < set.File[j].GetName() })
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(set)
+		return map[string]any{"descriptorBase64": encoded}, err
+	}
+	schemas, err := registry(ctx, descriptor)
+	if err != nil {
+		return nil, err
+	}
+	protocol, err := bilibili.NewProtocol(schemas.Files)
+	if err != nil {
+		return nil, err
+	}
+	switch command {
+	case "method resolve":
+		var input struct {
+			Path      string `json:"path"`
+			Direction string `json:"direction"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		message, err := protocol.MethodMessage(input.Path, input.Direction)
+		return map[string]any{"messageType": message}, err
+	case "grpc decode", "grpc encode":
+		return grpcCommand(protocol, command, data)
+	case "headers decode":
+		var input struct {
+			Headers  map[string][]string `json:"headers"`
+			Trailers map[string][]string `json:"trailers"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return protocol.DecodeHeaders(input.Headers, input.Trailers)
+	case "mock error":
+		var input struct {
+			Code int32 `json:"code"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return protocol.ErrorMock(input.Code)
+	case "neuron decode", "neuron query":
+		var input struct {
+			Body  []byte               `json:"bodyBase64"`
+			Query bilibili.NeuronQuery `json:"query"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		decoder, err := bilibili.NewNeuronDecoder(schemas.Files)
+		if err != nil {
+			return nil, err
+		}
+		if command == "neuron query" {
+			return decoder.QueryRecordIO(input.Body, input.Query)
+		}
+		return decoder.DecodeRecordIO(input.Body), nil
+	case "moss decode", "moss rewrite":
+		var input struct {
+			Body        []byte          `json:"bodyBase64"`
+			Replacement json.RawMessage `json:"replacement"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		if command == "moss decode" {
+			return protocol.DecodeMoss(input.Body)
+		}
+		body, err := protocol.RewriteMoss(input.Body, input.Replacement)
+		return map[string]any{"bodyBase64": body}, err
+	default:
+		return nil, errors.New("BILIBILI_COMMAND_UNKNOWN")
+	}
+}
+
+func grpcCommand(protocol *bilibili.Protocol, command string, data []byte) (any, error) {
+	type message struct {
+		Compressed bool            `json:"compressed"`
+		Message    json.RawMessage `json:"message"`
+	}
+	var input struct {
+		Body        []byte          `json:"bodyBase64"`
+		MessageType string          `json:"messageType"`
+		Path        string          `json:"path"`
+		Direction   string          `json:"direction"`
+		Framed      *bool           `json:"framed"`
+		Encoding    string          `json:"encoding"`
+		Message     json.RawMessage `json:"message"`
+		Messages    []message       `json:"messages"`
+	}
+	if err := parse(data, &input); err != nil {
+		return nil, err
+	}
+	messageType := input.MessageType
+	if input.Path != "" {
+		var err error
+		messageType, err = protocol.MethodMessage(input.Path, input.Direction)
+		if err != nil {
+			return nil, err
+		}
+		if input.MessageType != "" && messageType != input.MessageType {
+			return nil, errors.New("BILIBILI_MESSAGE_TYPE_CONFLICT")
+		}
+	}
+	if messageType == "" {
+		return nil, errors.New("BILIBILI_MESSAGE_TYPE_REQUIRED")
+	}
+	if input.Framed == nil {
+		return nil, errors.New("BILIBILI_FRAMED_MODE_REQUIRED")
+	}
+	framed := *input.Framed
+	if command == "grpc decode" {
+		frames := []netplane.GRPCMessage{{Body: input.Body}}
+		if framed {
+			var err error
+			frames, err = netplane.DecodeGRPC(input.Body, input.Encoding)
+			if err != nil {
+				return nil, err
+			}
+		} else if input.Encoding != "" && input.Encoding != "identity" {
+			return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
+		}
+		messages := []message{}
+		for _, frame := range frames {
+			decoded, err := protocol.Decode(messageType, frame.Body)
+			if err != nil {
+				return nil, err
+			}
+			messages = append(messages, message{Compressed: frame.Compressed, Message: decoded})
+		}
+		return map[string]any{"messageType": messageType, "messages": messages, "framed": framed}, nil
+	}
+	if input.Messages != nil && input.Message != nil {
+		return nil, errors.New("BILIBILI_MESSAGE_INPUT_CONFLICT")
+	}
+	messages := input.Messages
+	if input.Message != nil {
+		messages = []message{{Compressed: input.Encoding != "" && input.Encoding != "identity", Message: input.Message}}
+	}
+	if len(messages) == 0 || !framed && len(messages) != 1 {
+		return nil, errors.New("BILIBILI_MESSAGE_COUNT_INVALID")
+	}
+	frames := []netplane.GRPCMessage{}
+	for _, message := range messages {
+		body, err := protocol.Encode(messageType, message.Message)
+		if err != nil {
+			return nil, err
+		}
+		if !framed && message.Compressed {
+			return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
+		}
+		frames = append(frames, netplane.GRPCMessage{Compressed: message.Compressed, Body: body})
+	}
+	body := frames[0].Body
+	var err error
+	if framed {
+		body, err = netplane.EncodeGRPC(frames, input.Encoding)
+	} else if input.Encoding != "" && input.Encoding != "identity" {
+		return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
+	}
+	return map[string]any{"bodyBase64": body, "messageType": messageType, "framed": framed}, err
+}

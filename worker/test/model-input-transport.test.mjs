@@ -23,7 +23,7 @@ for (const operation of ["agent.act", "agent.targetInput"]) {
       });
       try {
         await new Promise(resolve => server.listen(socket, resolve));
-        const runtime = { mode: "attempt", root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "test-token", socket,
+        const runtime = { mode: "attempt", deviceId: "fixture-device", root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "test-token", socket,
           attemptId: "a", workspaceId: "w", signal: new AbortController().signal, fenced: false, frozen: true };
         installRuntime(runtime);
         authorTest("model input", { requires: {} }, async () => {

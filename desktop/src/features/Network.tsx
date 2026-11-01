@@ -10,6 +10,7 @@ import { flowMockRule } from "../network-flow-mock";
 import { flowLifecycleLabel, readSavedFlowMetadata, savedStreamEncoding, type SavedFlowMetadata } from "../network-inspection";
 import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectNetworkTarget, type NetworkApplyResult, type NetworkTarget } from "../network-targets";
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
+import { NetworkDecoderPanel } from "./NetworkDecoder";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -21,7 +22,7 @@ import type {
   Attempt,
   CaseVersion,
   Flow,
-  EvidenceItem,
+  EvidencePayload,
   JSONPatchOperation,
   ProxyRoute,
   ProxyRouteRequest,
@@ -29,7 +30,6 @@ import type {
   NetworkFlowPage,
   NetworkFlowSummary,
   NetworkSnapshotSummary,
-  NetworkSnapshotPage,
 } from "../generated/protocol";
 import {
   Badge,
@@ -41,10 +41,6 @@ import {
   names,
 } from "../components/ui";
 export type NetworkSnapshot = NetworkSnapshotSummary;
-interface EvidencePayload {
-  item: EvidenceItem;
-  base64: string;
-}
 const snapshotState = {
   captured: "时点记录",
   sealing: "正在封存",
@@ -300,7 +296,7 @@ export function NetworkPage({
     setEvidenceError("");
     setEvidence({}); setEvidenceLoading(reference);
     try {
-      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
+      const value = await call("evidence.read", workspace, { evidenceId: reference });
       if (active()) setEvidence({ [reference]: value });
     } catch (error) {
       if (active()) setEvidenceError(error instanceof Error ? error.message : "证据读取失败");
@@ -317,7 +313,7 @@ export function NetworkPage({
     try {
       const rule = await flowMockRule(flow, workspace, async (reference) => {
         if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 Mock 读取。");
-        const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
+        const value = await call("evidence.read", workspace, { evidenceId: reference });
         if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 Mock 读取。");
         return value;
       });
@@ -338,7 +334,7 @@ export function NetworkPage({
     const active = () => current(version) && generation === detailGeneration.current && detailId.current === flow.flowId && rawAvailable.current;
     const rule = await flowJSONPatchRule(flow, workspace, async (reference) => {
       if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 JSON 编辑读取。");
-      const value = await call<EvidencePayload>("evidence.read", workspace, { evidenceId: reference });
+      const value = await call("evidence.read", workspace, { evidenceId: reference });
       if (!active()) throw new Error("流量或读取权限已变化，已丢弃旧的 JSON 编辑读取。");
       return value;
     }, direction, patches);
@@ -376,7 +372,7 @@ export function NetworkPage({
     let active = true;
     setRoute(null); setRouteError("");
     if (!online || !currentSession?.routeId || currentSession.workspaceId !== workspace) return;
-    void call<ProxyRoute>("network.route", workspace, { routeId: currentSession.routeId }).then(value => {
+    void call("network.route", workspace, { routeId: currentSession.routeId }).then(value => {
       if (active) setRoute(value);
     }).catch(error => {
       if (active) setRouteError(error instanceof Error ? error.message : "代理连接记录读取失败");
@@ -389,9 +385,10 @@ export function NetworkPage({
     const version = scope.current.version;
     const request = ++flowRequest.current;
     setLoadError("");
-    const method = snapshotId ? "network.snapshotFlows" : "network.flows";
-    const params = snapshotId ? { snapshotId, limit: 50 } : { sessionId: session!.sessionId, limit: 50 };
-    void call<NetworkFlowPage>(method, workspace, params).then((value) => {
+    const page = snapshotId
+      ? call("network.snapshotFlows", workspace, { snapshotId, limit: 50 })
+      : call("network.flows", workspace, { sessionId: session!.sessionId, limit: 50 });
+    void page.then((value) => {
       if (active && current(version) && request === flowRequest.current) setFlowResult({ key: viewKey, ...value });
     }).catch((error) => {
       if (active && current(version) && request === flowRequest.current) setLoadError(error instanceof Error ? error.message : "流量读取失败");
@@ -404,7 +401,7 @@ export function NetworkPage({
     setHistoryError("");
     const request = ++historyRequest.current;
     setHistoryCursor("");
-    void call<NetworkSnapshotPage>("network.snapshots", workspace, { limit: 50 }).then((value) => {
+    void call("network.snapshots", workspace, { limit: 50 }).then((value) => {
       if (active && mounted.current && request === historyRequest.current) { setSnapshots(value.snapshots.filter((item) => item.workspaceId === workspace)); setHistoryCursor(value.nextCursor); }
     }).catch((error) => {
       if (active && mounted.current && request === historyRequest.current) setHistoryError(error instanceof Error ? error.message : "历史快照读取失败");
@@ -415,7 +412,7 @@ export function NetworkPage({
     if (!snapshotId || !online) return;
     let active = true;
     const version = scope.current.version;
-    void call<NetworkSnapshot>("network.snapshotInfo", workspace, { snapshotId }).then(value => {
+    void call("network.snapshotInfo", workspace, { snapshotId }).then(value => {
       if (active && current(version) && value.snapshotId === snapshotId && value.workspaceId === workspace) setSelectedSnapshot(value);
     }).catch(error => { if (active && current(version)) setHistoryError(error instanceof Error ? error.message : "快照摘要读取失败"); });
     return () => { active = false; };
@@ -428,9 +425,9 @@ export function NetworkPage({
     if (more && !cursor) return;
     setPageBusy(true);
     try {
-      const method = snapshotId ? "network.snapshotFlows" : "network.flows";
-      const params = snapshotId ? { snapshotId, cursor, limit: 50 } : { sessionId: session!.sessionId, cursor, limit: 50 };
-      const value = await call<NetworkFlowPage>(method, workspace, params);
+      const value = await (snapshotId
+        ? call("network.snapshotFlows", workspace, { snapshotId, cursor, limit: 50 })
+        : call("network.flows", workspace, { sessionId: session!.sessionId, cursor, limit: 50 }));
       if (current(version) && request === flowRequest.current) {
         setFlowResult(previous => ({ key: viewKey, ...value, flows: more && previous.key === viewKey ? [...previous.flows, ...value.flows] : value.flows }));
         setLoadError("");
@@ -443,7 +440,7 @@ export function NetworkPage({
     const request = ++historyRequest.current;
     setPageBusy(true);
     try {
-      const value = await call<NetworkSnapshotPage>("network.snapshots", workspace, { cursor: historyCursor, limit: 50 });
+      const value = await call("network.snapshots", workspace, { cursor: historyCursor, limit: 50 });
       if (current(version) && request === historyRequest.current) { setSnapshots(previous => [...previous, ...value.snapshots]); setHistoryCursor(value.nextCursor); }
     } finally { if (mounted.current) setPageBusy(false); }
   }
@@ -451,10 +448,11 @@ export function NetworkPage({
     if (!currentSession || !online || !rawAvailable.current) throw new Error(rulesUnavailable);
     if (savingRulesRef.current) throw new Error("规则正在保存，请等待此请求完成。");
     const owner = applyScope.current;
-    const canonical = JSON.stringify(parseNetworkRules(rules));
+    const parsed = parseNetworkRules(rules);
+    const canonical = JSON.stringify(parsed);
     savingRulesRef.current = true; setSavingRules(true);
     try {
-      const saved = await call<{ revision: string; workspaceId: string }>("network.rules.save", workspace, { rules: JSON.parse(canonical) });
+      const saved = await call("network.rules.save", workspace, { rules: parsed });
       if (saved.workspaceId !== workspace || !saved.revision) throw new Error("规则版本身份不一致。");
       if (mounted.current && applyScope.current === owner) setSavedDraft({ workspace, sessionId: currentSession.sessionId, canonical, revision: saved.revision });
       return saved.revision;
@@ -506,7 +504,7 @@ export function NetworkPage({
     const version = scope.current.version;
     setCapturing(true);
     try {
-      const value = await call<NetworkSnapshot>("network.snapshot", workspace, { sessionId: session.sessionId });
+      const value = await call("network.snapshot", workspace, { sessionId: session.sessionId });
       if (current(version) && value.workspaceId === workspace) {
         setSnapshots((previous) => [value, ...previous.filter((item) => item.snapshotId !== value.snapshotId)]);
         setSelectedSnapshot(value);
@@ -562,14 +560,16 @@ export function NetworkPage({
                 const routeRequest: ProxyRouteRequest | undefined = routeKind === "reverse"
                   ? { kind: "reverse", devicePort: Number(f.get("devicePort")) }
                   : routeKind === "direct" ? { kind: "direct", ...(f.get("advertiseHost") ? { advertiseHost: String(f.get("advertiseHost")) } : {}) } : undefined;
-                if (routeRequest && !f.get("device")) throw new Error("设备连接方式需要明确选择关联设备；电脑客户端请选择只开启代理。");
-                const value = await call<Session>("network.open", workspace, {
-                  ...(f.get("device") ? { deviceId: f.get("device") } : {}),
-                  listenAddress: f.get("listen"),
-                  sourceAddress: f.get("source"),
+                const deviceId = String(f.get("device") ?? "");
+                if (routeRequest && !deviceId) throw new Error("设备连接方式需要明确选择关联设备；电脑客户端请选择只开启代理。");
+                const params = {
+                  listenAddress: String(f.get("listen") ?? ""),
+                  sourceAddress: String(f.get("source") ?? ""),
                   rules: [],
-                  ...(routeRequest ? { route: routeRequest } : {}),
-                });
+                };
+                const value = routeRequest
+                  ? await call("network.open", workspace, { ...params, deviceId, route: routeRequest })
+                  : await call("network.open", workspace, { ...params, ...(deviceId ? { deviceId } : {}) });
                 if (current(version)) {
                   setSession(value);
                   setSnapshotId("");
@@ -631,7 +631,7 @@ export function NetworkPage({
           disabled={!online}
           onClick={() =>
             void perform(async () => {
-              const result = await call<{ pem: string }>(
+              const result = await call(
                 "network.ca",
                 workspace,
               );
@@ -757,6 +757,7 @@ export function NetworkPage({
             {metadataError && <p role="alert" className="warning-text">{metadataError}</p>}
             {!detail && <dl className="flow-facts"><dt>状态</dt><dd>{flowLifecycleLabel(selectedFlow)}</dd><dt>方法／地址摘要</dt><dd>{selectedFlow.methodPreview}{selectedFlow.methodTruncated ? "…" : ""} {selectedFlow.urlPreview}{selectedFlow.urlTruncated ? "…（地址已截断）" : ""}</dd><dt>内容编码</dt><dd>{savedStreamEncoding(null, "response")}</dd></dl>}
             {detail && <>
+            {!snapshotId && !rulesOmitted && <NetworkDecoderPanel key={workspace + ":" + detail.flowId} workspace={workspace} flowId={detail.flowId} online={online} />}
             {!snapshotId && <FlowMockDraftAction flow={detail} rulesOmitted={rulesOmitted} online={online} loading={mockLoading === detail.flowId} create={() => void copyFlowAsRule(detail)} />}
             {evidenceError && <p className="warning-text" role="status">{evidenceError}</p>}
             {evidenceLoading && <button onClick={() => { evidenceRequest.current++; setEvidenceLoading(null); setEvidence({}); }}>取消证据读取并丢弃返回结果</button>}
@@ -823,15 +824,14 @@ export function NetworkPage({
             <button
               className="danger"
               disabled={!online || !session || session.state === "ended" || !!session.borrowedBy}
-              onClick={() =>
+              onClick={() => {
+                if (!session) return;
+                const sessionId = session.sessionId;
                 void perform(
-                  () =>
-                    call("network.close", workspace, {
-                      sessionId: session?.sessionId,
-                    }),
+                  () => call("network.close", workspace, { sessionId }),
                   "手工网络会话已显式结束。",
-                )
-              }
+                );
+              }}
             >
               结束此会话
             </button>

@@ -99,6 +99,12 @@ before(async () => {
            export const useState=value=>globalThis.__snapshotRefreshHooks.state(value);
            export const useRef=value=>globalThis.__snapshotRefreshHooks.ref(value);
            export const useEffect=(fn,deps)=>globalThis.__snapshotRefreshHooks.effect(fn,deps);
+           export const useSyncExternalStore=(subscribe,read)=>{
+             const [value,setValue]=globalThis.__snapshotRefreshHooks.state(read);
+             globalThis.__snapshotRefreshHooks.effect(()=>{
+               const changed=()=>setValue(read());const close=subscribe(changed);changed();return close;
+             },[subscribe,read]);return value;
+           };
            export const useCallback=(fn,deps)=>globalThis.__snapshotRefreshHooks.memo(()=>fn,deps);` }));
     } }] });
   ({ App, CaseEditor, DeviceCard, RunTable, NetworkPage, SCHEMA_HASH, StudioError, RunForm } = await import(pathToFileURL(output).href));
@@ -118,7 +124,9 @@ function appEnvironment(read) {
   const previous = ["window", "localStorage", "indexedDB"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   const storage = new Map([["vilox:selected-workspace", "w"]]);
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
-  for (const [name, value] of [["localStorage", localStorage], ["window", { localStorage, addEventListener() {}, removeEventListener() {} }], ["indexedDB", new IDBFactory()]])
+  const location = { hash: "" };
+  const history = { pushState(_state, _unused, hash) { location.hash=hash; }, replaceState(_state, _unused, hash) { location.hash=hash; } };
+  for (const [name, value] of [["localStorage", localStorage], ["window", { localStorage, location, history, addEventListener() {}, removeEventListener() {} }], ["indexedDB", new IDBFactory()]])
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   const requests = [], subscriptions = [], cursors = new Map();
   globalThis.__snapshotRefresh = {

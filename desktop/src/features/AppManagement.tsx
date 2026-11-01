@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, requestReference, StudioError, type StudioRequestReference } from "../bridge";
-import type { APIResponse, AppInventory, AppOperation, DeviceOperation, Device } from "../generated/protocol";
+import type { AppInventory, AppOperation, Device, MethodParams } from "../generated/protocol";
 import { Modal } from "../components/ui";
 
 type Action = AppOperation["action"];
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>, requestId?: string) => Promise<T>;
+type Invoke = typeof call;
+type ActionArgs = { [A in Action]: [action: A, params: Omit<MethodParams<`device.app.${A}`>, "deviceId">, confirmedUninstall?: boolean] }[Action];
 type Context = { deviceId: string; online: boolean };
 export interface AppLocator {
   deviceId: string; action: Action; appId?: string;
@@ -82,7 +83,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
     if (!context().online || !context().deviceId || view.busy) return;
     const { selected, current } = owner(); update({ busy: true, error: "" });
     try {
-      const value = await invoke<AppInventory>("device.app.list", "", { deviceId: selected.deviceId });
+      const value = await invoke("device.app.list", "", { deviceId: selected.deviceId });
       if (!current()) return;
       if (!value || value.deviceId !== selected.deviceId || !Array.isArray(value.apps) ||
           typeof value.complete !== "boolean" || !text(value.scope) || !text(value.source) || !text(value.observedAt) ||
@@ -96,7 +97,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
     persist(saved); update({ locator: saved, operation: result, error: "" });
     return result;
   }
-  async function execute(action: Action, params: Record<string, unknown>, confirmedUninstall = false) {
+  async function execute(...[action, params, confirmedUninstall = false]: ActionArgs) {
     if (!context().online || !context().deviceId || view.busy) return;
     if (view.storageUnconfirmed) throw new Error("本机原操作记录尚未核对，不能覆盖或派发新操作。");
     if (view.locator && !terminalLocator(view.locator, view.operation)) throw new Error("原 App 操作尚未确认结束，请先查询原操作；不会重新派发。");
@@ -104,13 +105,18 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
     if (action === "install" ? !text(params.file) || !params.file.startsWith("/") || !/\.(apk|ipa|hap)$/i.test(params.file)
         : !text(params.appId)) throw new Error(action === "install" ? "请输入这台 Mac 上 APK、IPA 或 HAP 的绝对路径。" : "请输入准确的 App ID。");
     const { selected, current } = owner();
-    const original: AppLocator = { deviceId: selected.deviceId, action, ...(typeof params.appId === "string" ? { appId: params.appId } : {}),
+    const original: AppLocator = { deviceId: selected.deviceId, action, ...("appId" in params ? { appId: params.appId } : {}),
       request: requestReference("device.app." + action, "") };
     // Persist before dispatch. An unavailable local store cannot erase the only
     // request locator if the UI or its transport disappears during an effect.
     persist(original); update({ busy: true, locator: original, operation: undefined, error: "" });
     try {
-      const value = await invoke<AppOperation>(original.request.method, "", { ...params, deviceId: original.deviceId }, original.request.requestId);
+      const deviceId = original.deviceId, requestId = original.request.requestId;
+      const value = action === "install" ? await invoke("device.app.install", "", { ...params, deviceId }, requestId)
+        : action === "launch" ? await invoke("device.app.launch", "", { ...params, deviceId }, requestId)
+        : action === "terminate" ? await invoke("device.app.terminate", "", { ...params, deviceId }, requestId)
+        : action === "uninstall" ? await invoke("device.app.uninstall", "", { ...params, deviceId }, requestId)
+        : await invoke("device.app.open-url", "", { ...params, deviceId }, requestId);
       if (current()) adopt(value, original);
     } catch (error) {
       if (!current()) return;
@@ -128,7 +134,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
     try {
       let saved = original;
       if (!saved.operationId) {
-        const receipt = await invoke<{ status: string; result?: APIResponse }>("request.status", "", {
+        const receipt = await invoke("request.status", "", {
           method: saved.request.method, requestId: saved.request.requestId,
         });
         if (!current()) return;
@@ -143,7 +149,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
         if (!saved.operationId) throw new Error(`${result.error.code}: ${result.error.message}；原请求未返回可核查的 App 操作身份。`);
         persist(saved); update({ locator: saved });
       }
-      const value = await invoke<DeviceOperation>("device.operation.get", "", { operationId: saved.operationId });
+      const value = await invoke("device.operation.get", "", { operationId: saved.operationId });
       if (current()) adopt(value.result as AppOperation, saved);
     } catch (error) { if (current()) update({ error: message(error) }); }
     finally { if (current()) update({ busy: false }); }
@@ -155,7 +161,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
       throw new Error("待释放的原操作已变化，请重新查询；没有释放占用。");
     const { current } = owner(); update({ busy: true, error: "" });
     try {
-      const value = await invoke<AppOperation>("device.app.releaseUnknown", "", { operationId: confirmedOperationId });
+      const value = await invoke("device.app.releaseUnknown", "", { operationId: confirmedOperationId });
       if (current()) adopt(value, original);
     } catch (error) { if (current()) update({ error: message(error) + " 请查询原操作，释放请求不会自动重试。" }); }
     finally { if (current()) update({ busy: false }); }

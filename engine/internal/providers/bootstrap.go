@@ -136,7 +136,7 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 // and its official platform adapter. Availability never records a test verdict.
 func RuntimeCapabilities(platform string, native map[string]contracts.Capability) map[string]contracts.Capability {
 	out := map[string]contracts.Capability{}
-	for _, op := range []string{"observe", "tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate"} {
+	for _, op := range []string{"observe", "tap", "longPress", "doubleTap", "type", "key", "swipe", "gesture", "drag", "pinch", "act", "background", "launch", "terminate"} {
 		cap := contracts.Capability{Operation: op, Status: "unsupported", Basis: "operation is not exposed by the current native SDK runtime", CertaintyMode: "native_rpc", ProtocolVersion: contracts.NativeProtocolVersion}
 		if reported, ok := native[op]; ok && reported.Operation == op && reported.ProtocolVersion == contracts.NativeProtocolVersion && reported.CertaintyMode == "native_rpc" && (reported.Status == "available" || reported.Status == "needs_setup" || reported.Status == "unsupported") {
 			cap = reported

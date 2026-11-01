@@ -10,6 +10,7 @@
 - (id)initForTextInput;
 - (void)moveToPoint:(CGPoint)point atOffset:(double)offset;
 - (void)liftUpAtOffset:(double)offset;
+- (void)pressDownAtOffset:(double)offset;
 - (void)typeText:(NSString *)text atOffset:(double)offset typingSpeed:(unsigned long long)speed shouldRedact:(BOOL)redact;
 - (void)typeKey:(NSString *)key modifiers:(unsigned long long)modifiers atOffset:(double)offset;
 - (void)setModifiers:(unsigned long long)modifiers mergeWithCurrentModifierFlags:(BOOL)flags atOffset:(double)offset;
@@ -1117,7 +1118,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         ViloxCaptureComplete(&timing);
     }
 }
-+ (NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error {
++ (NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
     @try {
         if (app.state != XCUIApplicationStateRunningForeground) {
             if (error) *error = ViloxEventError(@"Captured target application is no longer foreground");
@@ -1133,13 +1134,15 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         // Input needs this element's current attributes, not its descendants,
         // other controls, a screenshot, or a second whole-application capture.
         id<XCUIElementSnapshot> snapshot = visibility ? ViloxVisibleSnapshot(nativeElement, visibility, source, app, 0, error) : nil;
-        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, YES, nil, error) : nil;
+        // The selector guard owns its consumed fields. An ID-only tap on an
+        // editor must not resolve or complete the editor's unrelated value.
+        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, YES, fields, error) : nil;
         if (!facts || ![identity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
             if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");
             return nil;
         }
         NSString *text = nil;
-        if (ViloxEditableType([facts[@"type"] unsignedIntegerValue])) {
+        if (ViloxEditableType([facts[@"type"] unsignedIntegerValue]) && ViloxWantsField(fields, @"text")) {
             NSDictionary *full = ViloxCompleteEditableFacts(element, facts, YES, error);
             if (!full || !ViloxSameCapturedElement(facts, full)) return nil;
             text = ViloxCanonicalValue(facts, full, full, facts);
@@ -1275,7 +1278,16 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             double hold = [operation isEqualToString:@"drag"] ? 0.55 : 0;
             if (hold > 0) [path moveToPoint:point atOffset:hold];
             if ([operation isEqualToString:@"swipe"] || [operation isEqualToString:@"drag"]) [path moveToPoint:end atOffset:hold + duration];
-            [path liftUpAtOffset:hold + duration + 0.025];
+            [path liftUpAtOffset:[operation isEqualToString:@"longPress"] ? duration : hold + duration + 0.025];
+            if ([operation isEqualToString:@"doubleTap"]) {
+                if (!ViloxRequires(path, @[@"pressDownAtOffset:"])) {
+                    if (error) *error = ViloxEventError(@"XCTest double tap primitive unavailable");
+                    return nil;
+                }
+                // One synthesized record and native completion own both taps.
+                [path pressDownAtOffset:duration + 0.125];
+                [path liftUpAtOffset:duration + 0.175];
+            }
         }
         if (!path) {
             if (error) *error = ViloxEventError(@"XCTest event path creation failed");

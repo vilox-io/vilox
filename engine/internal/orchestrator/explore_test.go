@@ -12,10 +12,12 @@ import (
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
+	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,7 +47,7 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}}); err != nil {
+	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
 	n := netplane.New(s, ev)
@@ -115,12 +117,10 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	if origin.RunID != run.RunID || origin.AttemptID != attempt.AttemptID || origin.DeviceID != attempt.DeviceID || origin.DefinitionHash != run.DefinitionHash || origin.RecordedRevision != 1 || !sameVerificationSnapshot(origin.EvidenceRefs, attempt.EvidenceRefs) {
 		t.Fatal("draft origin differs from its sealed producing Attempt", origin, attempt)
 	}
-	var flow map[string]any
-	if err := json.Unmarshal([]byte(draft.Source), &flow); err != nil {
-		t.Fatal("exploration fabricated business expectations", draft.Source, err)
-	}
-	if requires, ok := flow["requires"].(map[string]any); !ok || len(requires) != 0 {
-		t.Fatal("recorded exploration lost its explicitly empty requirements", flow)
+	definition := collectGoalTestSource(t, o, "w", draft.Source)
+	registered := definition.Manifest[0]
+	if draft.SourceKind != "typescript" || registered.Title != "tap fixture then finish" || registered.Options.Requires == nil || len(registered.Options.Requires) != 0 {
+		t.Fatal("recorded exploration changed its goal or fabricated business requirements", draft, registered)
 	}
 	report, err := o.Report(ctx, "w", run.RunID)
 	if err != nil {
@@ -162,98 +162,169 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 }
 
 func TestExplorationDraftKeepsUniqueSelectorsAndInputMode(t *testing.T) {
-	complete := true
-	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
-		{NodeID: "first", ID: "row", Text: "shared"},
-		{NodeID: "second", ID: "row", Text: "other"},
-		{NodeID: "third", ID: "other-row", Text: "shared"},
-	}, Projection: "combined"}
-	params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": "a"}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}})
-	resolved, err := uiselect.Resolve(observation, object(params, "selector"))
-	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || getString(object(params, "selector"), "nodeId") != "" {
-		t.Fatal(params)
+	yes := true
+	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &yes, Projection: contracts.ObserveTree,
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}}, Tree: []contracts.UINode{
+			{NodeID: "first", ID: "field", Text: "unique", Bounds: []int64{0, 0, 400, 100}, Enabled: true, Visible: &yes, Editable: &yes},
+			{NodeID: "second", ID: "field", Text: "other", Bounds: []int64{0, 100, 400, 200}, Enabled: true, Visible: &yes, Editable: &yes},
+		}}
+	text := boundarySecret + strings.Repeat("完整 Ω🙂", 100)
+	request := contracts.GoalRequest{Goal: "Use the supplied exact input", Inputs: map[string]contracts.GoalInput{
+		"append": {Text: text, Replace: false}, "replace": {Text: text, Replace: true},
+	}}
+	candidates, err := goalCandidates(observation, request, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	step := explorationStep("type", params).(map[string]any)
-	if object(step, "type")["replace"] != false || object(step, "type")["value"] != "a" {
-		t.Fatal(step)
+	steps := []contracts.GoalTraceStep{}
+	for _, action := range goalActions(candidates, request) {
+		if action.Operation != "type" || object(action.Params, "selector")["text"] != "unique" {
+			continue
+		}
+		resolved, err := uiselect.Resolve(observation, action.Selector)
+		input := request.Inputs[getString(action.Params, "inputRef")]
+		if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || resolved.Nodes[0].NodeID != "first" || !action.Portable || action.Params["text"] != text || action.Params["replace"] != input.Replace {
+			t.Fatal("candidate lost its unique target or exact supplied input", action, resolved, err)
+		}
+		steps = append(steps, contracts.GoalTraceStep{Operation: action.Operation, Params: action.Params, Portable: action.Portable})
 	}
-	params["replace"] = true
-	step = explorationStep("type", params).(map[string]any)
-	if object(step, "type")["replace"] != true {
-		t.Fatal(step)
+	if len(steps) != 2 {
+		t.Fatal("append and replace must remain separate complete choices", steps)
 	}
-	observation.Tree[1].Text = "shared"
-	if params := stableExplorationParams("tap", map[string]any{"selector": map[string]any{"nodeId": "first"}}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}}); params != nil {
-		t.Fatal("ambiguous replay selector was frozen", params)
+	source, err := compileGoalTypeScript(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs}, contracts.GoalResult{Status: "explored", Steps: steps}, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	observation.Tree[1].Text = "other"
-	if params := stableExplorationParams("type", map[string]any{"selector": map[string]any{"nodeId": "first"}, "text": boundarySecret}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "first"}}); params == nil || params["text"] != boundarySecret {
-		t.Fatal("original input literal lost", params)
+	encodedText, _ := json.Marshal(text)
+	if strings.Count(source, string(encodedText)) != 2 || !strings.Contains(source, `"replace":false`) || !strings.Contains(source, `"replace":true`) || strings.Contains(source, "nodeId") {
+		t.Fatal("compiled input was truncated, changed mode or retained a capture handle", source)
+	}
+	o, workspace, _ := liveAgentAttempt(t)
+	definition := collectGoalTestSource(t, o, workspace.WorkspaceID, source)
+	if err := workersup.ValidateQualification(definition); err == nil || err.Error() != "QUALIFICATION_CHECK_REQUIRED" {
+		t.Fatal("input-only exploration acquired a business verdict or lost its source-bound proof", err)
 	}
 
+	for _, state := range []string{"ambiguous", "incomplete"} {
+		t.Run(state, func(t *testing.T) {
+			observation.Tree[1].Text = "unique"
+			if state == "incomplete" {
+				observation.Tree[1].Text = "other"
+				observation.TreeComplete = nil
+			}
+			candidates, err := goalCandidates(observation, request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range candidates {
+				if candidate.Operation != "type" || candidate.Selector["nodeId"] != "first" {
+					continue
+				}
+				if candidate.Portable {
+					t.Fatal("unverified match set was promoted into a portable trace", candidate)
+				}
+				source, err := compileGoalTypeScript(contracts.GoalSpec{Goal: request.Goal, Inputs: request.Inputs}, contracts.GoalResult{Status: "explored", Steps: []contracts.GoalTraceStep{{Operation: "type", Params: map[string]any{"selector": candidate.Selector}, Portable: false}}}, "")
+				if err != nil || strings.Contains(source, "nodeId") {
+					t.Fatal("capture-local target was frozen", source, err)
+				}
+				calls := runCompiledAuthor(t, source, false)
+				for _, call := range calls {
+					if call.Params["operation"] == "agent.act" {
+						params := call.Params["params"].(map[string]any)
+						raw, _ := json.Marshal(request.Inputs)
+						var expected any
+						if err := json.Unmarshal(raw, &expected); err != nil || !reflect.DeepEqual(params["inputs"], expected) || params["goal"] != request.Goal {
+							t.Fatal("model-dependent replay changed its actual goal or exact inputs", params, err)
+						}
+						return
+					}
+				}
+				t.Fatal("nonportable trace was not rerun as a model-dependent goal", calls)
+			}
+			t.Fatal("current capture lost its nonportable live input candidate", candidates)
+		})
+	}
 }
 
 func TestExplorationDraftPreservesValidatedPortableRelations(t *testing.T) {
-	complete := true
-	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
-		{NodeID: "capture:root", ID: "list", Children: []contracts.UINode{
-			{NodeID: "capture:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "capture:first-key", ID: "sku", Text: "SKU-A"}}},
-			{NodeID: "capture:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "capture:second-key", ID: "sku", Text: "SKU-B"}}},
-		}},
-	}, Projection: "combined"}
-	selector := map[string]any{"kind": "filter", "locator": map[string]any{"id": "row"}, "has": map[string]any{"id": "sku", "text": "SKU-A"}}
-	params := stableExplorationParams("tap", map[string]any{"selector": selector}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "capture:first"}})
-	if params == nil {
-		t.Fatal("successfully resolved portable relation was discarded")
+	yes := true
+	observation := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &yes, Projection: contracts.ObserveTree,
+		Viewport: map[string]any{"physicalSize": []int64{400, 800}}, Tree: []contracts.UINode{
+			{NodeID: "capture:section-a", ID: "section-a", Bounds: []int64{0, 0, 400, 400}, Enabled: true, Visible: &yes, Children: []contracts.UINode{
+				{NodeID: "capture:first", ID: "row", Text: "same", Bounds: []int64{0, 0, 400, 100}, Enabled: true, Visible: &yes, Clickable: true},
+			}},
+			{NodeID: "capture:section-b", ID: "section-b", Bounds: []int64{0, 400, 400, 800}, Enabled: true, Visible: &yes, Children: []contracts.UINode{
+				{NodeID: "capture:second", ID: "row", Text: "same", Bounds: []int64{0, 400, 400, 500}, Enabled: true, Visible: &yes, Clickable: true},
+			}},
+		}}
+	candidates, err := goalCandidates(observation, contracts.GoalRequest{}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	want, _ := json.Marshal(selector)
-	saved, _ := json.Marshal(params["selector"])
-	if string(want) != string(saved) {
-		t.Fatal("relation changed during recording", string(saved))
+	var candidate goalCandidate
+	for _, current := range candidates {
+		if current.Operation == "tap" && object(current.Selector, "ancestor")["id"] == "section-a" {
+			candidate = current
+			break
+		}
 	}
-	// Recording never keeps a live caller-owned selector object.
-	selector["has"].(map[string]any)["text"] = "SKU-B"
-	// The same source must resolve the next actual capture's retained identity,
-	// without carrying the previous node ID or widening into the other row.
-	observation.Tree[0].NodeID = "next:root"
-	for index := range observation.Tree[0].Children {
-		observation.Tree[0].Children[index].NodeID = fmt.Sprintf("next:row:%d", index)
-		observation.Tree[0].Children[index].Children[0].NodeID = fmt.Sprintf("next:key:%d", index)
+	if !candidate.Portable || candidate.Selector["kind"] != "descendant" || uiselect.ValidatePortable(candidate.Selector) != nil {
+		t.Fatal("unique relationship was discarded or replaced by a capture handle", candidates)
 	}
-	resolved, err := uiselect.Resolve(observation, params["selector"])
-	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || resolved.Nodes[0].NodeID != "next:row:0" {
-		t.Fatal(resolved, err)
+	// Candidates own their portable expression, independently of later captures.
+	observation.Tree[0].ID = "changed"
+	if object(candidate.Selector, "ancestor")["id"] != "section-a" {
+		t.Fatal("candidate retained mutable capture state", candidate)
 	}
-	selector["has"].(map[string]any)["text"] = "SKU-A"
-	selector["locator"] = map[string]any{"kind": "descendant", "ancestor": map[string]any{"nodeId": "next:root"}, "locator": map[string]any{"id": "row"}}
-	if params := stableExplorationParams("tap", map[string]any{"selector": selector}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "next:row:0"}}); params != nil {
-		t.Fatal("nested capture reference was frozen", params)
+	observation.Tree[0].ID = "section-a"
+	observation.Tree[0].NodeID, observation.Tree[0].Children[0].NodeID = "next:section-a", "next:first"
+	observation.Tree[1].NodeID, observation.Tree[1].Children[0].NodeID = "next:section-b", "next:second"
+	resolved, err := uiselect.Resolve(observation, candidate.Selector)
+	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || resolved.Nodes[0].NodeID != "next:first" {
+		t.Fatal("portable relationship changed target when capture identities changed", candidate, resolved, err)
 	}
-	observation.TreeComplete = nil
-	if params := stableExplorationParams("tap", map[string]any{"selector": map[string]any{"id": "row"}}, observation, observation, map[string]any{"selector": map[string]any{"nodeId": "next:row:0"}}); params != nil {
-		t.Fatal("unverified match set was recorded", params)
+	source, err := compileGoalTypeScript(contracts.GoalSpec{Goal: "Open the row in section A"}, contracts.GoalResult{Status: "explored", Steps: []contracts.GoalTraceStep{{Operation: "tap", Params: map[string]any{"selector": candidate.Selector}, Portable: true}}}, "")
+	if err != nil || strings.Contains(source, "nodeId") || !strings.Contains(source, `"kind":"descendant"`) || !strings.Contains(source, `"id":"section-a"`) {
+		t.Fatal("compiler lost the validated relationship", source, err)
+	}
+	o, workspace, _ := liveAgentAttempt(t)
+	definition := collectGoalTestSource(t, o, workspace.WorkspaceID, source)
+	if err := workersup.ValidateQualification(definition); err == nil || err.Error() != "QUALIFICATION_CHECK_REQUIRED" {
+		t.Fatal("action-only relationship acquired a business verdict or lost its source-bound proof", err)
 	}
 }
 
-func TestExplorationDraftMustMatchActualFreshTarget(t *testing.T) {
-	complete := true
-	original := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
-		{NodeID: "old:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "old:sku-a", ID: "sku", Text: "SKU-A"}}},
-		{NodeID: "old:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "old:sku-b", ID: "sku", Text: "SKU-B"}}},
-	}, Projection: "combined"}
-	current := contracts.Observation{TreeStructure: "hierarchical", TreeComplete: &complete, Tree: []contracts.UINode{
-		{NodeID: "new:first", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "new:sku-b", ID: "sku", Text: "SKU-B"}}},
-		{NodeID: "new:second", ID: "row", Text: "", Children: []contracts.UINode{{NodeID: "new:sku-a", ID: "sku", Text: "SKU-A"}}},
-	}, Projection: "combined"}
-	source := map[string]any{"selector": map[string]any{"kind": "filter", "locator": map[string]any{"id": "row"}, "has": map[string]any{"id": "sku", "text": "SKU-A"}}}
-	if params := stableExplorationParams("tap", source, original, current, map[string]any{"selector": map[string]any{"nodeId": "new:first"}}); params != nil {
-		t.Fatal("relation now selects a different row from the actual successful input", params)
+// Only the next capture's completeness changes; target identity and all known
+// selector facts stay equal. Missing facts cannot authorize a portable replay.
+type explorationIncompleteProvider struct {
+	providers.Provider
+	incomplete bool
+}
+
+func (p *explorationIncompleteProvider) Observe(ctx context.Context, device contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
+	observation, err := p.Provider.Observe(ctx, device, projection, options)
+	if p.incomplete {
+		no := false
+		observation.TreeComplete = &no
 	}
-	if params := stableExplorationParams("tap", source, original, current, map[string]any{"selector": map[string]any{"nodeId": "new:second"}}); params == nil {
-		t.Fatal("validated relation was rejected despite matching the current actual target")
+	return observation, err
+}
+
+func TestExplorationDraftRejectsIncompleteFreshTarget(t *testing.T) {
+	o, base, attempt := scopedAttempt(t, "hierarchical")
+	provider := &explorationIncompleteProvider{Provider: base}
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{provider})
+	ctx := context.Background()
+	original, err := o.agentObservation(ctx, "w", attempt, contracts.ObserveTree)
+	if err != nil {
+		t.Fatal(err)
 	}
-	current.TreeComplete = nil
-	if params := stableExplorationParams("tap", source, original, current, map[string]any{"selector": map[string]any{"nodeId": "new:second"}}); params != nil {
-		t.Fatal("incomplete current capture was promoted into a replayable selector", params)
+	provider.incomplete = true
+	_, _, err = o.refreshGoalTarget(ctx, "w", attempt, original, "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "empty"}})
+	if err == nil || err.Error() != "MODEL_TARGET_CHANGED" {
+		t.Fatal("incomplete fresh capture was promoted into a verified replay target", err)
+	}
+	if inputs, err := o.Authority.Inputs(ctx, attempt.RunID); err != nil || len(inputs) != 0 || base.inputs.Load() != 0 {
+		t.Fatal("unverified fresh target dispatched input", inputs, err)
 	}
 }

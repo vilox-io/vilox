@@ -1,20 +1,23 @@
 import Foundation
+import LabNetworking
 
 /// Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
 ///
-/// Known gap: URLSession negotiates HTTP/2 only over TLS, so the cleartext
-/// lab/server cannot be reached over h2c from iOS. The HTTP/2 screen shows the
-/// protocol the server actually saw and gRPC reports an error until the Lab
-/// server gains a TLS listener.
+/// gRPC uses NIO HTTP/2 because URLSession does not expose trailing HEADERS.
+/// TLS keeps the system certificate and hostname checks for every transport.
 enum Net {
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run]
+        c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
+                                  "X-Lab-Server-Instance": LabConfig.serverInstance]
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: c)
     }()
 
-    static func url(_ path: String) -> URL { URL(string: LabConfig.server + path)! }
+    static func url(_ path: String) -> URL {
+        precondition(!LabConfig.server.isEmpty, "LAB_PREPARATION_REQUIRED: labServer")
+        return URL(string: LabConfig.server + path)!
+    }
 
     static func get(_ path: String) async throws -> (Int, Data) {
         let (data, res) = try await session.data(from: url(path))
@@ -34,45 +37,11 @@ enum Net {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    /// Unary /vilox.lab.v1.Lab/Echo, hand-framed EchoRequest{string message = 1}.
     static func grpcEcho(_ message: String) async throws -> String {
-        let text = Array(message.utf8)
-        var msg: [UInt8] = [0x0A]
-        var n = text.count
-        while n >= 0x80 { msg.append(UInt8(n & 0x7F) | 0x80); n >>= 7 }
-        msg.append(UInt8(n)); msg += text
-        let len = UInt32(msg.count)
-        var frame: [UInt8] = [0, UInt8(len >> 24 & 0xFF), UInt8(len >> 16 & 0xFF), UInt8(len >> 8 & 0xFF), UInt8(len & 0xFF)]
-        frame += msg
-        var req = URLRequest(url: url("/vilox.lab.v1.Lab/Echo"))
-        req.httpMethod = "POST"
-        req.setValue("application/grpc", forHTTPHeaderField: "Content-Type")
-        req.setValue("trailers", forHTTPHeaderField: "TE")
-        req.httpBody = Data(frame)
-        let (data, res) = try await session.data(for: req)
-        let status = (res as? HTTPURLResponse)?.value(forHTTPHeaderField: "grpc-status")
-        guard status == "0", data.count > 5 else { throw URLError(.badServerResponse) }
-        return decodeStringField1(Array(data.dropFirst(5)))
-    }
-
-    static func decodeStringField1(_ b: [UInt8]) -> String {
-        var i = 0, out = ""
-        func varint() -> Int { var shift = 0, r = 0; while i < b.count { let c = Int(b[i]); i += 1; r |= (c & 0x7F) << shift; if c < 0x80 { break }; shift += 7 }; return r }
-        while i < b.count {
-            let tag = varint()
-            switch tag & 7 {
-            case 0: _ = varint()
-            case 1: i += 8
-            case 5: i += 4
-            case 2:
-                let l = varint()
-                guard i + l <= b.count else { return out }
-                if tag >> 3 == 1 { out = String(decoding: b[i..<i + l], as: UTF8.self) }
-                i += l
-            default: return out
-            }
-        }
-        return out
+        let response = try await LabGRPC.echo(url: url("/vilox.lab.v1.Lab/Echo"), message: message,
+            headers: ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
+                      "X-Lab-Server-Instance": LabConfig.serverInstance])
+        return try response.echoMessage()
     }
 
     static func wsEcho(_ text: String) async throws -> String {

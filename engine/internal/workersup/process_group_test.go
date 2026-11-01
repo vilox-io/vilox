@@ -4,6 +4,8 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/processgroup"
+	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,9 +27,9 @@ func TestWorkerProcessGroupClosesChildrenAfterParentExitAndCancellation(t *testi
 			script := fmt.Sprintf(`import fs from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';
 const [kind,id,root]=process.argv.slice(2);const childFile=path.join(root,'child-'+id);
 spawn(process.execPath,['-e',%q,childFile,id],{stdio:'inherit'});
-process.on('SIGTERM',()=>{console.log(JSON.stringify({ok:true,id}));process.exit(0)});
+process.on('SIGTERM',()=>{writeWorkerResult(JSON.stringify({ok:true,id}));process.exit(0)});
 let published=false;const startedFile=path.join(root,'started-'+id);
-const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;if(!published){fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);published=true}if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);console.log(JSON.stringify({ok:true,id}));process.exit(0)}},5);`, child)
+const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;if(!published){fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);published=true}if(fs.existsSync(path.join(root,'release-'+id))){clearInterval(timer);writeWorkerResult(JSON.stringify({ok:true,id}));process.exit(0)}},5);`, child)
 			runtimeTestFile(t, f.root, "worker.mjs", script)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -61,9 +63,9 @@ const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;if(!published){
 				t.Fatal("parent Wait left its actual child group alive", parentPID, childPID, gone, err)
 			}
 			var closure contracts.ResourceClosure
-			_, err = f.s.Store.Get(context.Background(), "closure", mode+":worker", &closure)
+			closure = processFixtureClosure(t, f.s.Store, parentPID)
 			groupID, validID := contracts.JSONInteger(closure.Metadata["processGroupId"])
-			if err != nil || closure.Status != "closed" || closure.ProofRef != "worker-group-retired:"+mode || !validID || groupID != int64(parentPID) {
+			if err != nil || closure.Status != "closed" || closure.ProofRef != "worker-group-retired:"+closure.OwnerID || !validID || groupID != int64(parentPID) {
 				t.Fatal("missing actual group retirement receipt", closure, err)
 			}
 			f.s.admission.mu.Lock()
@@ -180,7 +182,7 @@ func TestWorkerProcessGroupUnconfirmedOutputRetainsActualAdmission(t *testing.T)
 	script := fmt.Sprintf(`import fs from 'node:fs';import path from 'node:path';import {spawn} from 'node:child_process';
 const [kind,id,root]=process.argv.slice(2);const childFile=%q;
 const child=spawn(process.execPath,['-e',%q,childFile],{stdio:'inherit',detached:true});child.unref();
-const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(timer);const startedFile=path.join(root,'started-'+id);fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);console.log(JSON.stringify({ok:true,id}));process.exit(0)},5);`, childFile, child)
+const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(timer);const startedFile=path.join(root,'started-'+id);fs.writeFileSync(startedFile+'.tmp',String(process.pid));fs.renameSync(startedFile+'.tmp',startedFile);writeWorkerResult(JSON.stringify({ok:true,id}));process.exit(0)},5);`, childFile, child)
 	runtimeTestFile(t, f.root, "worker.mjs", script)
 	t.Cleanup(func() {
 		data, err := os.ReadFile(childFile)
@@ -217,8 +219,11 @@ const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(t
 	}
 	authorResult(t, done, ErrWorkerOutputUnconfirmed)
 	var closure contracts.ResourceClosure
-	if _, err := f.s.Store.Get(context.Background(), "closure", "unconfirmed:worker", &closure); err != nil || closure.Status != "unresolved" || closure.ProofRef != "" || closure.Reason != ErrWorkerOutputUnconfirmed.Error() {
-		t.Fatal("unconfirmed output source received a retirement receipt", closure, err)
+	parentData, _ := os.ReadFile(filepath.Join(f.root, "started-unconfirmed"))
+	parentPID, _ := strconv.Atoi(string(parentData))
+	closure = processFixtureClosure(t, f.s.Store, parentPID)
+	if closure.Status != "unresolved" || closure.ProofRef != "" || closure.Reason != ErrWorkerOutputUnconfirmed.Error() {
+		t.Fatal("unconfirmed output source received a retirement receipt", closure)
 	}
 	f.s.admission.mu.Lock()
 	active := f.s.admission.active
@@ -241,11 +246,32 @@ const timer=setInterval(()=>{if(!fs.existsSync(childFile))return;clearInterval(t
 	f.release("independent-third")
 	authorResult(t, third, nil)
 	var originalClosure contracts.ResourceClosure
-	if _, err := f.s.Store.Get(context.Background(), "closure", "unconfirmed:worker", &originalClosure); err != nil || originalClosure.Status != "unresolved" || originalClosure.ProofRef != "" {
+	originalClosure = processFixtureClosure(t, f.s.Store, parentPID)
+	if originalClosure.Status != "unresolved" || originalClosure.ProofRef != "" {
 		t.Fatal("independent work fabricated retirement of an unknown group")
 	}
 	f.release("remaining-one")
 	f.release("remaining-two")
 	authorResult(t, one, nil)
 	authorResult(t, two, nil)
+}
+
+func processFixtureClosure(t *testing.T, db *store.Store, pid int) contracts.ResourceClosure {
+	t.Helper()
+	rows, err := db.List(context.Background(), "closure", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range rows {
+		var c contracts.ResourceClosure
+		if err = json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		group, valid := contracts.JSONInteger(c.Metadata["processGroupId"])
+		if c.Kind == "worker_process" && ((pid == 0 && len(rows) == 1) || (valid && group == int64(pid))) {
+			return c
+		}
+	}
+	t.Fatal("process fixture closure not found", pid, len(rows))
+	return contracts.ResourceClosure{}
 }

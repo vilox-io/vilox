@@ -1,12 +1,14 @@
 import type { Flow, JSONPatchOperation, NetworkRule } from "./generated/protocol";
 import { exchangeIsGRPC, exchangeIsWebSocket, flowRequestMatcher, readFlowExchange, type ReadFlowEvidence } from "./network-flow-mock.ts";
+import { NETWORK_RULE_STRUCTURE } from "./generated/network-rule-schema.ts";
+import { matchesSchemaStructure } from "./schema-structure.ts";
 import { parseEditorJSON } from "./editor-json.ts";
 export const JSON_PATCH_OPERATIONS = ["add", "remove", "replace", "test", "move", "copy"] as const satisfies readonly JSONPatchOperation["op"][];
 
 function exactJSON(source: string): unknown {
   return parseEditorJSON(source, "整数超出 JavaScript 精确范围，当前编辑器拒绝舍入；ProtoJSON int64／uint64 值请用十进制字符串填写。");
 }
-export function parseNetworkRules(source: string): unknown[] {
+export function parseNetworkRules(source: string): NetworkRule[] {
   const rules = exactJSON(source);
   if (!Array.isArray(rules)) throw new Error("Mock 规则必须是数组。");
   for (const rule of rules) {
@@ -18,11 +20,13 @@ export function parseNetworkRules(source: string): unknown[] {
         throw new Error(`响应 ${field} 的每个值必须是非空字符串数组，单值也必须写成 ["value"]；不接受 scalar metadata。`);
     }
   }
+  if (!rules.every((rule): rule is NetworkRule => matchesSchemaStructure(rule, NETWORK_RULE_STRUCTURE.NetworkRule, NETWORK_RULE_STRUCTURE)))
+    throw new Error("Mock 规则字段、类型或条件结构无效；请按规则合同填写，Engine 仍会校验执行语义。");
   return rules;
 }
 
 export function editGRPCMockTerminal(source: string, id: string, status: string, message: string, metadataJSON: string, trailersOnly: boolean): string {
-  const rules = parseNetworkRules(source) as NetworkRule[];
+  const rules = parseNetworkRules(source);
   const matches = rules.filter((rule) => rule.id === id);
   if (matches.length !== 1 || matches[0].action !== "mock" || matches[0].grpc !== true)
     throw new Error("请选择唯一的 gRPC Mock 规则。");

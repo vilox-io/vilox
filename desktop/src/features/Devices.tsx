@@ -264,11 +264,11 @@ export function DeviceCard({
   }, [online, recordingDraft]);
   async function observe(h: Hold, key: string, alive = () => current(key), captured?: Observation) {
     const version = ++capture.current;
-    const obs = captured ?? await call<Observation>("manual.observe", workspace, { holdId: h.holdId });
+    const obs = captured ?? await call("manual.observe", workspace, { holdId: h.holdId });
     if (!alive() || !latest.current.controllable || version !== capture.current) return false;
     let nextImage = "";
     if (obs.screenshotRef) {
-      const ev = await call<{ item: EvidenceItem; base64: string }>("evidence.read", workspace, { evidenceId: obs.screenshotRef });
+      const ev = await call("evidence.read", workspace, { evidenceId: obs.screenshotRef });
       if (!alive() || !latest.current.controllable || version !== capture.current) return false;
       nextImage = "data:image/png;base64," + ev.base64;
     }
@@ -370,7 +370,7 @@ export function DeviceCard({
       if (intent?.selector) {
         // Keep the new capture local and dispatch without waiting for its PNG.
         // Re-read only; no input is retried and no old coordinates are moved.
-        try { prepared = await call<Observation>("manual.observe", workspace, { holdId: h.holdId }); }
+        try { prepared = await call("manual.observe", workspace, { holdId: h.holdId }); }
         catch (error) { unavailable(key, error); throw error; }
         if (!current(key) || !latest.current.controllable || version !== capture.current) return;
         const target = prepareNativeSelection(intent, key, observed, prepared);
@@ -392,11 +392,11 @@ export function DeviceCard({
       const admission = recordingDraft.admit(inputId, operation, dispatchParams, prepared.tree ?? []);
       let receipt: { settlement: string };
       try {
-        const response = await call<{ result: { settlement: string } }>("manual.input", workspace, {
+        const response = await call("manual.input", workspace, {
           holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId,
         });
+        if (!("settlement" in response.result) || typeof response.result.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
         receipt = response.result;
-        if (typeof receipt?.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
       } catch (error) {
         const facts = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
           ? error.data as Record<string, unknown> : undefined;
@@ -612,7 +612,7 @@ export function DeviceCard({
             className="primary"
             disabled={!online || !nativeReady || d.fenced || !!d.holdId || acting}
             onClick={() => void action(async () => {
-              const opened = await call<Hold>("manual.open", workspace, { deviceId: d.deviceId });
+              const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
               if (latest.current.mounted) setControlHold(opened.holdId);
             })}
           >
@@ -764,7 +764,7 @@ export function DeviceCard({
                   call("device.prepare", workspace, {
                     deviceId: d.deviceId,
                     artifact: String(f.get("artifact") ?? "").trim(),
-                    ...(d.platform === "harmony" ? {testArtifact: f.get("testArtifact")} : {}),
+                    ...(d.platform === "harmony" ? {testArtifact: String(f.get("testArtifact") ?? "")} : {}),
                     ...(teamId ? {teamId} : {}),
                     transport: "usb",
                   }),
@@ -804,11 +804,11 @@ export function DeviceCard({
                     () =>
                       call("device.connectWireless", workspace, {
                         deviceId: d.deviceId,
-                        address: form.get("address"),
+                        address: String(form.get("address") ?? ""),
                         ...(d.platform === "android" && form.get("pairAddress")
                           ? {
-                              pairAddress: form.get("pairAddress"),
-                              pairCode: form.get("pairCode"),
+                              pairAddress: String(form.get("pairAddress") ?? ""),
+                              pairCode: String(form.get("pairCode") ?? ""),
                             }
                           : {}),
                       }),

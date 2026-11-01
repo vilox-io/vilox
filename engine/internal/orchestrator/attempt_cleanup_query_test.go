@@ -16,7 +16,7 @@ func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 	docs := []store.Doc{}
 	for i := 0; i < 2048; i++ {
 		id := fmt.Sprintf("unrelated-history-%04d", i)
-		resource := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "attempt", OwnerID: "historical-attempt", DeviceID: "fake-device", Status: "closed", ProofRef: "history-proof"}
+		resource := contracts.ResourceClosure{ResourceID: id, Kind: "worker_context", OwnerScope: "attempt", OwnerID: "historical-attempt", DeviceID: "fake-device", Status: "closed", ProofRef: "history-proof"}
 		docs = append(docs, store.Doc{Kind: "closure", ID: id, Workspace: "w", Value: resource})
 	}
 	// History exists before the live owner. Seeding a large historical inventory

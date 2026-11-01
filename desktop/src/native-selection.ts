@@ -24,14 +24,14 @@ export function nativeSelectorMatches(node: UINode, selector: Record<string, unk
 
 export function uniqueNativeTarget(nodes: UINode[], selector: PortableSelector): UINode | null {
   const predicates = Object.entries(selector);
-  if (!predicates.length || predicates.some(([key, value]) =>
-    !["id", "text"].includes(key) || typeof value !== "string" || !value)) return null;
+  if (!predicates.length || !predicates.every((entry): entry is ["id" | "text", string] =>
+    (entry[0] === "id" || entry[0] === "text") && typeof entry[1] === "string" && !!entry[1])) return null;
   let target: UINode | null = null;
   for (const item of nodes) {
     let unknown = false, excluded = false;
     for (const [key, value] of predicates) {
       if (item.unavailableFields?.includes(key)) unknown = true;
-      else if (item[key as "id" | "text"] !== value) { excluded = true; break; }
+      else if (item[key] !== value) { excluded = true; break; }
     }
     // A known mismatch excludes a node even if another predicate is unknown.
     // Otherwise an unknown competitor prevents claiming a unique locator.
@@ -101,8 +101,9 @@ export function prepareNativeSelection(selection: NativeSelection, sessionKey: s
   // native actionability checks remain authoritative for unknown facts.
   for (const field of ["enabled", "visible"] as const)
     if (target[field] === false && !target.unavailableFields?.includes(field)) return null;
-  for (const field of ["class", "role", "inputProtection"] as const) {
+  for (const field of ["class", "role"] as const) {
     if (original.unavailableFields?.includes(field) || target.unavailableFields?.includes(field) || original[field] !== target[field]) return null;
   }
+  if (original.inputProtection !== target.inputProtection) return null;
   return rebound;
 }

@@ -13,12 +13,20 @@ import (
 	"time"
 )
 
+func framedWorkerFixture(source string) string {
+	if !strings.Contains(source, "writeWorkerResult(") {
+		return source
+	}
+	return `import {writeSync as __fixtureWrite} from 'node:fs';function writeWorkerResult(text){const b=Buffer.from(text),h=Buffer.alloc(4);h.writeUInt32BE(b.length);__fixtureWrite(4,Buffer.concat([h,b]));}
+` + source
+}
+
 func runtimeTestFile(t *testing.T, root, path string, value any) {
 	t.Helper()
 	var raw []byte
 	switch v := value.(type) {
 	case string:
-		raw = []byte(v)
+		raw = []byte(framedWorkerFixture(v))
 	case []byte:
 		raw = v
 	default:
@@ -75,17 +83,18 @@ func TestCollectionAndAttemptUseConfiguredRuntimeWithoutInstallationAttestation(
 		t.Fatal(err)
 	}
 	bootstrap := filepath.Join(root, "worker.mjs")
-	runtimeTestFile(t, root, "worker.mjs", `import fs from 'node:fs';import {createHash} from 'node:crypto';const hash=value=>createHash('sha256').update(value).digest('hex');if(process.argv[2]==='collect'){const value={version:'0.1.0',protocolVersion:'`+contracts.ProtocolVersion+`',bundle:'',bundleHash:hash(''),manifest:[{testId:'frozen-test',hash:'frozen-body'}],assets:{},config:{},sourceGraph:{},flowSelectors:[]};fs.writeFileSync(process.argv[4],JSON.stringify({...value,hash:hash(JSON.stringify(value))}));console.log(JSON.stringify({collected:true}));}else if(process.argv[2]==='attempt'){console.log(JSON.stringify({testId:'frozen-test',hash:'frozen-body',status:'completed',error:'',fenced:false}));}else process.exitCode=72;`)
+	runtimeTestFile(t, root, "worker.mjs", `import fs from 'node:fs';import {createHash} from 'node:crypto';const hash=value=>createHash('sha256').update(value).digest('hex');const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);if(process.argv[2]==='collect'){const value={version:'0.1.0',protocolVersion:'`+contracts.ProtocolVersion+`',bundle:'',bundleHash:hash(''),manifest:[{testId:'frozen-test',hash:'frozen-body'}],assets:{},config:{},sourceGraph:{},flowSelectors:[]};fs.writeFileSync(process.argv[4],JSON.stringify({...value,hash:hash(canonical(value))}));writeWorkerResult(JSON.stringify({collected:true}));}else if(process.argv[2]==='lane'){for await(const chunk of (await import('node:fs')).createReadStream('',{fd:3})){let b=chunk;while(b.length>=4){const n=b.readUInt32BE(0),f=JSON.parse(b.subarray(4,4+n));b=b.subarray(4+n);writeWorkerResult(JSON.stringify({type:'attemptResult',attemptId:f.attemptId,pid:process.pid,threadId:1,retireLane:false,result:{testId:'frozen-test',hash:'frozen-body',status:'completed',error:'',fenced:false}}));}}}else process.exitCode=72;`)
 	s := &Supervisor{Store: db, Node: wrapper, Bootstrap: bootstrap}
+	defer s.Close(context.Background())
 	// No installation manifest exists. Irrelevant runtime files must not alter
 	// the frozen case identity or prevent its configured runtime from running.
-	definition, err := s.Collect(context.Background(), "w", root, nil, nil, "", nil)
+	definition, err := s.Collect(context.Background(), "w", root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtimeTestFile(t, root, "runtime.json", "not a manifest")
 	runtimeTestFile(t, root, "node_modules/unused/index.js", "changed dependency bytes")
-	again, err := s.Collect(context.Background(), "w", root, nil, nil, "", nil)
+	again, err := s.Collect(context.Background(), "w", root, nil, nil)
 	if err != nil || definition.DefinitionHash != again.DefinitionHash {
 		t.Fatal("installation state changed deterministic case identity", again, err)
 	}
@@ -96,7 +105,7 @@ func TestCollectionAndAttemptUseConfiguredRuntimeWithoutInstallationAttestation(
 	if err = db.Put(ctx, "attempt", "attempt", "w", contracts.Attempt{AttemptID: "attempt", RunID: "run", DeviceID: "device"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ExecuteAttempt(ctx, definition, "frozen-test", "attempt", "token", time.Second); err != nil {
+	if _, err = s.ExecuteAttempt(ctx, definition, "frozen-test", "attempt", "device", "token", time.Second); err != nil {
 		t.Fatal("configured runtime did not execute frozen case", err)
 	}
 	invocations, err := os.ReadFile(calls)
@@ -109,7 +118,7 @@ func TestCollectionAndAttemptUseConfiguredRuntimeWithoutInstallationAttestation(
 	}
 	changed := definition
 	changed.SnapshotHash = Hash([]byte("other frozen bytes"))
-	if _, err = s.ExecuteAttempt(ctx, changed, "frozen-test", "changed-attempt", "token", time.Second); err == nil || err.Error() != "DEFINITION_MISMATCH" {
+	if _, err = s.ExecuteAttempt(ctx, changed, "frozen-test", "changed-attempt", "device", "token", time.Second); err == nil || err.Error() != "DEFINITION_MISMATCH" {
 		t.Fatal("frozen case content identity was removed with installation attestation", err)
 	}
 	after, err := os.ReadFile(calls)
@@ -133,5 +142,43 @@ func TestSnapshotRejectsUnsupportedProtocolWithoutRuntimeTreeScan(t *testing.T) 
 		if protocol != contracts.ProtocolVersion && (err == nil || err.Error() != "WORKER_PROTOCOL_MISMATCH") {
 			t.Fatal("unsupported Worker protocol admitted", protocol, err)
 		}
+	}
+}
+
+func TestActualAttemptContextUsesTheExplicitBoundDevice(t *testing.T) {
+	packageRoot, node, bootstrap := actualWorkerRuntime(t)
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "node_modules/@vilox"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(packageRoot, filepath.Join(root, "node_modules/@vilox/test")); err != nil {
+		t.Fatal(err)
+	}
+	runtimeTestFile(t, root, "identity.vilox.ts", `import {test} from '@vilox/test';test('bound identity',{requires:{}},async context=>{if(context.deviceId!=='bound-device')throw new Error('wrong device');if(Reflect.set(context,'deviceId','forged'))throw new Error('mutable device');if(context.deviceId!=='bound-device')throw new Error('device changed');});`)
+	t.Setenv("VILOX_DEVICE_ID", "forged-inherited-device")
+	s := &Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
+	defer s.Close(context.Background())
+	definition, err := s.Collect(context.Background(), "w", root, []string{"identity.vilox.ts"}, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := db.Put(ctx, "run", "run", "w", contracts.Run{RunID: "run", WorkspaceID: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Put(ctx, "attempt", "bound-attempt", "w", contracts.Attempt{AttemptID: "bound-attempt", RunID: "run", DeviceID: "bound-device"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(definition.Manifest) != 1 {
+		t.Fatal("identity case was not collected", definition.Manifest)
+	}
+	result, err := s.ExecuteAttempt(ctx, definition, definition.Manifest[0].TestID, "bound-attempt", "bound-device", "token", 10*time.Second)
+	if err != nil || result["status"] != "completed" {
+		t.Fatal("actual context lost the Engine device binding", result, err)
 	}
 }

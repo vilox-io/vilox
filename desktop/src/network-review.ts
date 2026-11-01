@@ -1,4 +1,4 @@
-import { SCHEMA_HASH, type NetworkReview } from "./generated/protocol.ts";
+import { SCHEMA_HASH, type MethodParams, type NetworkReview } from "./generated/protocol.ts";
 import { parseNetworkRules } from "./network-rules.ts";
 
 export interface NetworkReviewDraft {
@@ -35,7 +35,7 @@ export function networkReviewMatches(value: ReviewedNetworkDraft | null, draft: 
 export async function reviewNetworkDraft(
   draft: NetworkReviewDraft,
   current: () => NetworkReviewDraft | null,
-  invoke: (method: string, workspace: string, params: Record<string, unknown>) => Promise<NetworkReview>,
+  invoke: (method: "network.review", workspace: string, params: MethodParams<"network.review">) => Promise<NetworkReview>,
 ): Promise<ReviewedNetworkDraft | null> {
   const rules = parseNetworkRules(draft.source);
   if (!draft.workspace || !draft.sourceKey || draft.flowIds.length > 100 ||
@@ -62,8 +62,7 @@ export async function reviewNetworkDraft(
       !Array.isArray(review.samples) || review.samples.length !== ids.size ||
       review.samples.some((sample) => !sample || !ids.delete(sample.flowId) ||
         !["matched", "passthrough", "unavailable"].includes(sample.state) ||
-        sample.state === "matched" && (!sample.ruleId || !sample.action || !rules.some((rule) => rule && typeof rule === "object" &&
-          (rule as Record<string, unknown>).id === sample.ruleId && (rule as Record<string, unknown>).action === sample.action)) ||
+        sample.state === "matched" && (!sample.ruleId || !sample.action || !rules.some((rule) => rule.id === sample.ruleId && rule.action === sample.action)) ||
         sample.state !== "matched" && (sample.ruleId !== undefined || sample.action !== undefined) ||
         sample.ruleId !== undefined && typeof sample.ruleId !== "string" || sample.action !== undefined && typeof sample.action !== "string") || ids.size)
     throw new Error("审查回执与当前草稿、协议或所选样本不一致，不能应用；请重新审查。");

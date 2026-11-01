@@ -1,0 +1,121 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"dev.vilox/engine/internal/contracts"
+)
+
+// All dynamic network work stays on the attempt's existing binding. It cannot
+// claim a manual listener, mutate another attempt, or relabel author values as
+// proxy evidence.
+func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace, a contracts.Attempt, operation string, params map[string]any) (any, error) {
+	if a.BindingID == "" {
+		return nil, errors.New("NETWORK_BINDING_REQUIRED")
+	}
+	var result any
+	var request *contracts.AttemptNetRequestParams
+	var refs []string
+	var err error
+	switch operation {
+	case "net.mock":
+		var q contracts.AttemptNetMockParams
+		if err = contracts.Validate("AttemptNetMockParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			// Registration, effective version and rule history commit before the
+			// rule becomes visible. Return that receipt directly: a second capture
+			// write must not hide a successful registration and its stop handle.
+			return o.Net.RegisterAttemptMock(ctx, w.WorkspaceID, a.BindingID, q)
+		}
+	case "net.unmock":
+		var q contracts.AttemptNetUnmockParams
+		if err = contracts.Validate("AttemptNetUnmockParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			return o.Net.RemoveAttemptMock(ctx, w.WorkspaceID, a.BindingID, q)
+		}
+	case "net.request":
+		var q contracts.AttemptNetRequestParams
+		if err = contracts.Validate("AttemptNetRequestParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			var value contracts.NetworkRequestResult
+			value, err = o.Net.RequestAttempt(ctx, w.WorkspaceID, a.BindingID, q)
+			result, request = value, &q
+			for _, captured := range value.Requests {
+				refs = append(refs, captured.EvidenceRefs...)
+			}
+		}
+	case "net.capture":
+		var q contracts.AttemptNetCaptureParams
+		if err = contracts.Validate("AttemptNetCaptureParams", params); err == nil {
+			err = decodeOperationParams(params, &q)
+		}
+		if err == nil {
+			var value contracts.NetworkCapturedRequest
+			value, err = o.Net.CaptureAttempt(ctx, w.WorkspaceID, a.BindingID, q)
+			result, refs = value, value.EvidenceRefs
+		}
+	default:
+		return nil, errors.New("UNKNOWN_OPERATION")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Capture the exact matcher/rules and the as-of result together. The saved
+	// record has no verdict yet: a verdict is committed by recordCheck below.
+	data, err := json.Marshal(map[string]any{"operation": operation, "params": params, "bindingId": a.BindingID, "result": result})
+	if err != nil {
+		return nil, err
+	}
+	item, release, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "network_request", data)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	refs = append(refs, item.EvidenceID)
+	if request != nil && request.ObligationID != "" {
+		value := result.(contracts.NetworkRequestResult)
+		status, strength := "unverified", "route-only"
+		if len(value.Requests) > 0 {
+			verified := true
+			for _, captured := range value.Requests {
+				verified = verified && captured.Flow.AppIdentity == "verified"
+			}
+			if verified {
+				strength = "target-app"
+			}
+		}
+		if value.Complete {
+			matched := value.Count >= 1
+			if request.Times != nil {
+				matched = value.Count == *request.Times
+			}
+			status = "fail"
+			if matched {
+				status = "pass"
+			}
+		}
+		check, err := o.recordCheck(ctx, w, a, request.ObligationID, "network", strength, status, refs,
+			fmt.Sprintf("%d matching requests as of %s; complete=%t", value.Count, value.ReadAt, value.Complete), executedCheckRequest{operation, params})
+		if err != nil {
+			return nil, err
+		}
+		value.Check = &check
+		return value, nil
+	}
+	if err = o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, refs); err != nil {
+		return nil, err
+	}
+	return result, nil
+}

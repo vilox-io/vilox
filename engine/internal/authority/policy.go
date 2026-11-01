@@ -220,6 +220,20 @@ func containsString(values []string, v string) bool {
 	return false
 }
 
+// Raw Act's explicit device lifecycle budget replaces the generic settlement
+// timeout. JSONInteger accepts the transport's numeric representations without
+// losing precision; only Go duration overflow adds a bound beyond its schema.
+func actInputBudget(params map[string]any) (time.Duration, error) {
+	if contracts.Validate("input:act", params) != nil {
+		return 0, errors.New("INVALID_INPUT_PARAMETERS")
+	}
+	milliseconds, ok := contracts.JSONInteger(params["timeoutMs"])
+	if !ok || milliseconds > int64((1<<63-1)/time.Millisecond) {
+		return 0, errors.New("INVALID_INPUT_PARAMETERS")
+	}
+	return time.Duration(milliseconds) * time.Millisecond, nil
+}
+
 func (a *Authority) inputBudget(ctx context.Context, holder contracts.Hold, attempt, operation string) (time.Duration, error) {
 	budget := a.settle
 	key := "inputSettle"

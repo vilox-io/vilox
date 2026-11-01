@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -101,16 +100,16 @@ func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Work
 	_, e := o.Store.Get(ctx, "workspace", id, &w)
 	return w, e
 }
-func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64) (map[string]any, error) {
-	return o.saveDraft(ctx, workspace, id, title, source, kind, inputs, mockScopes, expectedRevision, nil)
+func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, id, title, source, kind string, mockScopes map[string]any, expectedRevision *int64) (map[string]any, error) {
+	return o.saveDraft(ctx, workspace, id, title, source, kind, mockScopes, expectedRevision, nil)
 }
 
 // Both manual edits and model proposals publish a complete draft in one CAS
 // transaction. A planner must supply the revision read before its model call.
-func (o *Orchestrator) saveDraft(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
+func (o *Orchestrator) saveDraft(ctx context.Context, workspace, id, title, source, kind string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	d, err := o.buildDraftLocked(ctx, workspace, id, title, source, kind, inputs, mockScopes, expectedRevision, metadata)
+	d, err := o.buildDraftLocked(ctx, workspace, id, title, source, kind, mockScopes, expectedRevision, metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +121,7 @@ func (o *Orchestrator) saveDraft(ctx context.Context, workspace, id, title, sour
 
 // The caller holds o.mu. Building a validated draft has no publication side
 // effect, so exploration can commit it with the sealed producing Attempt.
-func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
+func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, title, source, kind string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
 	creating := id == ""
 	if creating && expectedRevision != nil || !creating && (expectedRevision == nil || *expectedRevision < 1) {
 		return nil, errors.New("CASE_DRAFT_REVISION_REQUIRED")
@@ -133,7 +132,7 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 	if err := o.caseWorkspace(ctx, workspace, id); err != nil {
 		return nil, err
 	}
-	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "inputs": inputs, "draft": true, "updatedAt": store.Now(), "revision": int64(1), "documentRefs": []string{}}
+	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "draft": true, "updatedAt": store.Now(), "revision": int64(1), "documentRefs": []string{}}
 	var existing map[string]any
 	var existingRevision int64
 	if revision, err := o.Store.Get(ctx, "case_draft", id, &existing); err == nil {
@@ -149,9 +148,6 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 		d["revision"] = revision + 1
 		existingRevision = revision
 		oldSource, _ := existing["source"].(string)
-		if inputs == nil {
-			d["inputs"] = existing["inputs"]
-		}
 		if mockScopes == nil && existing["mockScopes"] != nil {
 			var ok bool
 			mockScopes, ok = existing["mockScopes"].(map[string]any)
@@ -178,9 +174,6 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 	}
 	if err := validateMockScopes(ctx, mockScopes); err != nil {
 		return nil, err
-	}
-	if d["inputs"] == nil || inputs == nil && existing == nil {
-		d["inputs"] = map[string]string{}
 	}
 	if mockScopes == nil {
 		mockScopes = map[string]any{}
@@ -247,57 +240,17 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 		}
 		title, kind = draft.Title, draft.SourceKind
 		guard = &store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &actual, ReadOnly: true}
-		if draft.SourceKind == "flow" {
-			if collectionID != "" {
-				return contracts.CaseVersion{}, errors.New("FLOW_DRAFT_COLLECTION_NOT_ALLOWED")
-			}
-			collected, err := o.collectDraftDefinition(ctx, workspace, caseID, actual)
-			if err != nil {
-				return contracts.CaseVersion{}, err
-			}
-			def = collected.definition
-			sourceDraft, err = marshalSourceDraft(snapshot)
-			if err != nil {
-				return contracts.CaseVersion{}, err
-			}
-		} else if draft.SourceKind == "typescript" {
-			if collectionID == "" {
-				return contracts.CaseVersion{}, errors.New("TYPESCRIPT_COLLECTION_REQUIRED")
-			}
-			if _, err := o.Store.GetInWorkspace(ctx, "definition", collectionID, workspace, &def); err != nil {
-				return contracts.CaseVersion{}, err
-			}
-			// Recollect these exact author entry modules with the original public
-			// configuration. An unrelated or stale collection cannot be attached to
-			// the reviewed draft merely because it shares a workspace.
-			config := map[string]any{}
-			for key, value := range def.Config {
-				if key != "workspaceSnapshot" && key != "frozenBaselines" && key != "frozenInstallArtifacts" && key != "authoring" {
-					config[key] = value
-				}
-			}
-			entries := []string{}
-			for _, line := range strings.Split(draft.Source, "\n") {
-				if entry := strings.TrimSpace(line); entry != "" {
-					entries = append(entries, entry)
-				}
-			}
-			if len(entries) == 0 {
-				return contracts.CaseVersion{}, errors.New("TYPESCRIPT_ENTRY_MODULE_REQUIRED")
-			}
-			exact, err := o.Collect(ctx, workspace, entries, config, "", draft.Inputs)
-			if err != nil {
-				return contracts.CaseVersion{}, err
-			}
-			same, err := o.sameCollectedDefinition(ctx, def, exact)
-			if err != nil {
-				return contracts.CaseVersion{}, err
-			}
-			if !same {
-				return contracts.CaseVersion{}, errors.New("DRAFT_COLLECTION_MISMATCH")
-			}
-		} else {
-			return contracts.CaseVersion{}, errors.New("CASE_SOURCE_KIND_INVALID")
+		if collectionID != "" {
+			return contracts.CaseVersion{}, errors.New("DRAFT_COLLECTION_NOT_ALLOWED")
+		}
+		collected, err := o.collectDraftDefinition(ctx, workspace, caseID, actual)
+		if err != nil {
+			return contracts.CaseVersion{}, err
+		}
+		def = collected.definition
+		sourceDraft, err = marshalSourceDraft(snapshot)
+		if err != nil {
+			return contracts.CaseVersion{}, err
 		}
 	} else {
 		if expectedRevision != nil || collectionID == "" {
@@ -631,6 +584,10 @@ func (o *Orchestrator) Report(ctx context.Context, workspace, runID string) (map
 	if err != nil {
 		return nil, err
 	}
+	view, err = o.withNativeReconciliation(ctx, workspace, runID, view)
+	if err != nil {
+		return nil, err
+	}
 	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return nil, err
 	}
@@ -743,6 +700,11 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		return err
 	}
 	report["networkRuleRevisions"], report["mockStateSnapshots"] = ruleRevisions, mockStates
+	ruleSnapshots, err := o.reportRuleSnapshots(ctx, r, attempts)
+	if err != nil {
+		return err
+	}
+	report["networkRuleSnapshots"] = ruleSnapshots
 	if r.Kind == "exploration" {
 		var exploration ExplorationDefinition
 		if _, err := o.Store.Get(ctx, "exploration_definition", r.DefinitionHash, &exploration); err == nil {

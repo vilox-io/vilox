@@ -1,23 +1,40 @@
-# Vilox v2 进度与交接（2026-11-01）
+# Vilox v2 进度与交接（2026-10-31）
 
-本文给接手的开发者用：哪些做完了、验证到什么程度、哪些还没做、每项要做成什么样。产品目标和设计以 [PRODUCT-PLAN.md](PRODUCT-PLAN.md) 为准，本文只记录进度。
+产品方向见 [PRODUCT-PLAN.md](PRODUCT-PLAN.md)。本记录区分实现、本地检查、构建和设备验收；历史包通过记录不能代替当前源码验收。
 
-## 1. 分支与目录
+第 1–7 节是上一批本地实现的冻结交接记录，其测试数字和产物身份不代表持续变化中的源码。当前持续实现 Goal 以第 8 节为准。
 
-| 项 | 位置 |
-|---|---|
-| 集成分支 | `v2`，从 main 的 `c3dde86` 拉出，所有工作都合到这里 |
-| 工作位置 | 就在当前仓库 `vilox/` 里，切到 `v2` 分支即可（`git switch v2`）。不使用单独的 worktree |
-| 子分支 | 并行开发用过的 `v2-*` 子分支已经合入或删除，只剩 `v2` |
+## 1. 分支与执行边界
 
-规则：
-- 不做旧数据、旧协议兼容。
-- 不新增 Go 依赖：本机访问不了 proxy.golang.org，只能用 `engine/go.mod` 里已有的模块。
-- 测试少而精，不写睡眠，不按界面文案断言。测试代码不超过产品代码的三成。
-- 先模拟器，模拟器全部通过后再上真机。
-- 改了 `contracts/*.schema.json` 后运行 `python3 contracts/generate.py`，并提交生成文件。
+- 当前分支 `v2`，已 rebase 本地 main `d2fcc59dc321cfa74d88cb482e0d021b0edfe225`；本轮起点 `8ac6a38a6c93b937b8e75ed5f454c4c10a32d3d7`。
+- 本轮源码改动尚未提交、合并、推送；没有换装共享 Engine、操作手机或启动模拟器。
+- 采用当前 Codex 主线程集成，八个 GPT-6.1 Sol xhigh 子线程分析并实现各自模块，主线程复核跨层合同和最终 diff。鸿蒙独立实现，不复制 Android 或 iOS 的平台假设。
+- 不做旧数据、旧协议或旧产物兼容。不引入新的 Go 依赖；不降低持久性，不重放未知输入，不通过放宽断言制造通过。
+- 修改权威 schema 后统一生成；原生源码停止变化后再生成 source identity，并重新构建对应产物。
 
-## 2. 已完成
+## 2. 本轮已实现
+
+| 模块 | 实际改动 | 已取得的证据与边界 |
+|---|---|---|
+| Engine | 输入准入、持久化、派发和结算分离；作用域内 defer 解锁；同一持锁代际复用检查；证据元数据、观察引用、原有通知同步封存 | FULL/fullfsync 保留；同 fixture 三轮中位 54.64→51.17ms，commits/op 11→10。约 6.35% 只是 Engine fixture 改善，尚无设备或整套提速结论 |
+| Worker | 每设备常驻 Node、每 attempt 新线程；fd3/fd4 长度帧 IPC；stdout 只作日志；Go/TS 规范快照哈希；模块拆分；封存后清理临时目录 | Worker 171/171；真实进程、取消、崩溃、嵌套 Worker/子进程污染和恢复 race 测试通过。可信作者资源边界，不宣称 OS 沙箱 |
+| 资源生命周期 | `worker_process` 属于 Studio；`worker_context` 属于 attempt；两种退出证明、启动恢复、App/代理回收和 Engine 退出接通 | 不能拿常驻进程存在冒充 attempt 未结束，也不能拿线程结果冒充所属进程组已回收；封存与退出证明缺失时保留文件和占用 |
+| Android | `/v2/act`、`/v2/act/query`；本地 portable selector→目标/呈现事实复核→原输入原语→校验/证据；会话内完整结果账本 | 215 项单测和新 identity APK 构建通过；unavailableFields、幂等确认、protected 精确值、缺省时长和 swipe 端点反例通过。缺少可等价表达的 regex/nodeId 明确拒绝，未做设备验收 |
+| iOS | 单一 XCTest Runner，删除空宿主；保留实际可工作的 xcodebuild 启动；主线程异步 Server；按需 AX 字段；Act/查询和会话账本 | 模拟器与 generic iphoneos 构建、实际生产代码提取和 TCP 测试；76 项生产 fixture（含共享 18 个选择器向量）及 285 项真实 TCP 检查通过。修复 NativeIdentity 未入编译目标的问题后，两类最终构建和三个 Mach-O slice 的当前 identity 复核通过；仅模拟器验签，真机 generic 构建未签名 |
+| 鸿蒙 | 本地 selector IR、Act/查询、统一会话/序号/deadline，复用原 UiTest 和 SDK 输入路径；丢失事实明确不可用 | 本机已有官方 SDK26（26.0.0.38），default/ohosTest HAP 实际构建通过，无新下载；250/250、C++ bridge 386 项检查通过，新 identity 两 HAP 也构建并核对。缺 SDK 的旧判断已过时 |
+| 共用 Provider | 真实 Act POST 和只读按 ID 查询；区分 applied/not_applied/unknown；保留校验和证据失败；能力表传递 Act/长按/双击 | 实际 Authority→FULL SQLite→HTTP 竖切、掉回执不重发、异 ID/session 拒绝及剩余期限传递反例通过。原始输入入口已接通；未自动替换所有 Locator，见后续项 |
+| 原生手势 | longPress/doubleTap 从作者 API、合同、Authority 到三端执行器 | 一次逻辑手势对应一次输入准入与原生派发；不以拖动或两次独立点击替代；平台无法表达的时长派发前拒绝 |
+| 通用网络 | query 每请求解析一次；TLS deadline/落库错误不吞；HTTP2 idle 管理；显式多消息 gRPC 帧，gzip/zlib-deflate，逐帧压缩状态 | 通用全套与 race 通过；不猜裸 protobuf，不把凭据存储失败伪装业务响应；zstd 仍明确不支持 |
+| B 站扩展 | 可独立安装/卸载的 CLI 插件 1.1.2；描述符、方法别名、9 类头、业务错误 Mock、Neuron、Moss | 真实 ZIP→临时安装→命令调用→禁用/启用→卸载通过；无 Skill 混装、无内网或设备调用。核心保持 1.1.1 |
+| CLI/MCP | run 等待超时/Ctrl-C；统一 Connect；全局参数；明确错误码退出分类；并发 RPC、独立取消、EOF 收口、类型区分 ID、超长行协议错误 | 三包完整测试、真实 stdio/UDS、子进程取消、race/vet 通过；destructiveHint 取生成方法表 |
+| Studio | ASCII hash 路由和刷新/前进后退；报告离开时清除；新增原生手势选择支持 | 本轮完整 380 测试通过；不宣称 reducer、全部新页面和 typed bridge 已完成 |
+| Lab | 三端真实自绘、声明式组件、轮播/Tab/动态列表/BottomSheet、实际 PNG 解码和本地 H264、真实启动闪屏；冻结每台路由与后端实例 | 严格类型检查、真实收集 35 条用例和 7 条准备检查通过；三端最终构建通过；随包 HTML/视频逐字节、PNG 实际 RGBA 核对通过。没有设备或视觉内容验收 |
+
+控制事实写入节流曾在原故障测试中破坏晚到 probe 排序，已经完全撤回。当前保留原控制事实更新顺序；没有将失败测试改绿来掩盖它。
+
+主线程已复核共享选择器语义、持久化/输入路径、Worker 退出/清理、MCP 并发与 EOF、协议 codec 和独立插件。统一检查结果见第 7 节；本地通过不代表设备验收或 v2 全产品完成。
+
+### 2.1 原提交已有成果（历史基线）
 
 | 内容 | 提交 | 验证 |
 |---|---|---|
@@ -33,7 +50,7 @@
 | B 站扩展包第一块：Neuron RecordIO 解码，CRC8 表与 bmitmproxy 逐字节一致；infoc.proto 与测试样本 | `bf75362`、`a5dd3b9` | 测试通过，参考样本恢复出 1008 条记录，与参考实现一致 |
 | 轻点开销基准测试的脚手架 | `1fe9441` | 只有脚手架，没有实现 |
 
-合并后的 `v2` 整体检查：
+本轮实施前的历史检查（不能代表当前工作区）：
 
 | 检查 | 结果 |
 |---|---|
@@ -41,7 +58,7 @@
 | `python3 contracts/generate.py --check` | 通过 |
 | `go test ./...` | 只有 orchestrator 包的 `TestQualificationRunsTwoFreshControlledAttemptsAndSealsCoverage` 失败，其余全部通过 |
 
-这个失败发生在一个当时没有构建 Worker 的单独 worktree 里，原因很可能就是缺少 Worker 构建产物：测试依赖 `worker/dist/runner.js`，而 main 上同一测试是通过的。在当前仓库切到 `v2` 后重新构建 Worker 再跑即可确认。
+该失败需要基于当前 Worker 重建后复核，不能仅以 main 通过或推测缺构建产物关闭。
 
 确认方法：
 
@@ -58,217 +75,93 @@ iOS 基线实测（改造前，iOS 模拟器 `56F741E8-4DEB-4AD1-B49F-6B32303CDC
 | 整树观察 | 284ms |
 | 候选读取 | 203ms |
 
-## 3. 未完成：按工作项
+## 3. 尚未完成的竖切
 
-每项都在 `v2` 上直接做，完成一块提交一块。
+以下仍是待办，不能用本地单测或旧包记录关闭：
 
-### 3.1 Engine 快链路（PRODUCT-PLAN §3.1、§5.2、§5.8、§10.4）
+1. **作者动作切换 Act。** 原始 Act 已可经同一持久化输入入口派发，但 `ActionNative` 尚未整体迁移。当前平台对 portable selector 的支持存在明确子集差异；原 Locator 允许切换到工作区授权的其他 App。需要先完成统一 selector 能力合同、显式 App 作用域、durable 对账与证据引用，再替换；不能 primaryApp-only 偷换，也不加静默 fallback。
+2. **未知动作对账。** Provider 有只读 QueryAct；用户/作者级 durable 恢复与隔离解除流程还没有接通。unknown 保持隔离，不依据 idle 或重新发送原输入恢复。
+3. **动态网络 API。** `net.uniqueId()` 已完成；`net.mock`、请求事件等待、capture 需要贯穿规则版本、attempt 绑定历史、事件订阅和失败/取消回收的完整竖切。pathRegex、disconnect 尚未新增；已有 Mock 能力保留。
+4. **业务实时解码。** 独立 B 站 CLI 可用；Studio/Worker 实时流量详情、环境 hosts/染色、Hassan/BSR、App SDK 接线仍待完成。纯解码器不等于实时业务测试已可用。
+5. **CLI 产品面。** 新的人用 devices/test/doctor/trace 分组、精简 MCP 工具尚未完成；上游 `WORKER_EXECUTION_FAILED` 仍需明确类型才能精确区分用例错误和环境故障，不能按错误文本猜。
+6. **Studio 状态层。** 路由已做；reducer/context、页面和样式拆分、生成方法表驱动 typed call、Tauri 收敛和新增工作流未完成。没有虚假占位页面冒充功能。
+7. **Lab 运行。** 自动建立/释放路由资源尚未接通；iOS/鸿蒙 gRPC 完整 trailer 未闭环；动态遮挡、长列表、媒体和实际渲染仍需当前包设备验证。Appium/Maestro 等同设备比较与千次压力测试未做。
+8. **性能出口。** 本轮只有 Engine 对照数据；三端动作 P50、完整套件提速、低不稳定率目标尚未证实。保留来源、相同设备/场景/断言和全部失败，不能把目标数字写成实测。
 
-现状：每次动作每 100ms 轮询一次；每轮在设备锁内做两次存储读取，再读设备整棵树；树和截图同步写进 SQLite，而 SQLite 配置为 `synchronous=FULL` 加 `fullfsync`（`engine/internal/store/store.go`）。
+## 4. 后续产品里程碑
 
-要做：
-1. 只有输入意图同步落盘。树、截图等证据交给有界的后台写入器，动作不等证据刷盘。写入失败要记录，不能静默丢弃。
-2. 通用库改为 `synchronous=NORMAL`，热路径去掉 `fullfsync`。意图日志单独用刷盘屏障保证持久，目标 ≤ 2ms。
-3. `authority/native_wait.go` 的 `readFacts` 和 `candidateState`：在 `nativeScope` 内缓存设备与占用身份，只在车道代际变化时重新校验。
-4. `authority/authority.go` 的 `input()`（435 行，32 处手工解锁）拆成准入、持久化、派发、结算四段，用 `defer` 解锁，行为不变。
-5. 补完 `authority/tap_overhead_benchmark_test.go`：用 `testsupport/device` 的假设备，测 Engine 每次轻点的开销，记录改造前后数字。
+PRODUCT-PLAN §15 的 M4 之后仍包括：Studio 全部工作流、AI 探索生成锁定用例、App SDK、gradation_air 转换、团队任务协议/Hub、Bench 与发布。按有用的完整竖切推进，不为了沿用 Opus 分工同时启动未闭合的公共接口。
 
-不变量：被隔离的设备绝不派发；意图先落盘再派发；结果不明的输入绝不重放。
+## 5. 当前职责与交接
 
-### 3.2 Android 一次往返动作（§5.2、§5.4–§5.6）
+| 实现线程 | 写入所有权 | 主线程复核重点 |
+|---|---|---|
+| v2_engine_sol | authority | 落盘屏障、代际、取消、效果与结果区分、真实基准 |
+| v2_worker_sol | Worker、workersup、测试生产者 | 新上下文、实际退出、进程组、恢复证明、规范哈希 |
+| v2_mock_sol | 通用 netplane | 规则行为、事件/落库错误、帧与压缩事实、attempt 退出 |
+| v2_bilibili_sol | B 站解码与 CLI 扩展包 | 通用底座独立、可拆卸、实际安装调用、不混入 Skill |
+| v2_cli_sol | CLI/MCP/runtimecontrol | caller ctx、并发取消、身份、退出码、EOF 收口 |
+| v2_android_sol | Android 执行器 | 帧/目标身份、未知事实、真实原语、效果账本 |
+| v2_ios_sol | iOS 执行器/Provider | 单 Runner、AX 属性、真实回调、主线程与会话生命周期 |
+| v2_harmony_sol | 鸿蒙执行器/Provider | 官方 UiTest、native identity、清理证明、不可用事实 |
+| 主线程 | 合同/共用 Provider、跨层接线、Studio、Lab 集成、文档 | 亲自读最终 diff、上下游协议、统一生成与检查；线程自验不能代替父审 |
 
-合同已经有了，见第 2 节。要做：
-1. Android 执行器（`device/android/app`，`NativeRuntime.kt`、`NativeExecutor.kt`）实现 Act：在本地树上解析选择器，要求恰好一个可操作目标，多个时返回 `AMBIGUOUS` 并附候选；用无障碍事件加几何稳定判断可操作，不用固定睡眠；注入前核对窗口坐标，处理转场时 20–25px 的滞后；按需读回校验；返回效果和各阶段耗时。文字继续用 `ACTION_SET_TEXT`。
-2. 内存保留最近 256 个动作结果，提供按动作 ID 查询，断线重连后对账，不重放。
-3. Engine 的 Android Provider 和 `authority/native_action.go`：选择器动作改走 Act。
-4. 在 Android 模拟器上用现有 Demo 测轻点延迟，目标 P50 ≤ 80ms。
+## 6. 接续原则
 
-### 3.3 iOS 单一 Runner 包（§11）
+先以实际可执行的正确性检查闭合竖切，再对照性能。公共底座不得包含 Lab/B 站个性化判断；视觉只能提供它真实能证实的事实。目标文本、结构、像素和输入效果是不同证据，不相互冒充。新的方案也需要反例和测量支持，不能因为出自 Opus 或 Codex 就直接接受。
 
-现状：两个包，一个空壳宿主 App（`device/ios/Mobile`）加 XCTest Runner（`device/ios/Runner`）；工程由 `device/ios/generate-project.py` 生成。
+## 7. 本轮统一检查结果
 
-要做：
-1. 只保留一个 UI 测试 Runner，不要宿主 App，像 WebDriverAgent 一样用 `XCUIApplication(bundleIdentifier:)` 驱动任意 App。更新工程生成脚本和 Engine 的 iOS Provider。
-2. 模拟器上 `simctl launch` 拉不起 xctrunner，这一点已经实测。可行路径是 `xcodebuild test-without-building` 拉起一次，然后常驻。
-3. 真机路径：go-ios 的 testmanagerd 依赖 `golang.org/x/exp`，本机模块缓存里没有。需要用 build tag 隔离，或者自己实现所需部分。只实现，不上真机。
-4. 去掉 `NativeServer.swift` 里的 `DispatchQueue.main.sync`，避免死锁；私有 XCTest 调用集中到一个最小 shim。
-5. 提速：只请求需要的 AX 属性，按子树查询，可操作性检查只针对目标、不等全局空闲。对照第 2 节的基线复测。
+- 第一次 `go test ./... -count=1 -timeout=300s` 暴露了 Worker 定义归属遗漏、能力表测试的探测时间预期错误，以及 Chrome 用发现 URL 充当已提交文档的夹具问题；Authority 全套同时竞争 FULL fsync 时触及整包 300s 限额。均保留原始失败日志，没有弱化产品断言。
+- Worker 在定义创建边界恢复 Workspace；完整 workersup 32.700s，真实 Freeze/重收集回归 12.912s；随后完整 orchestrator **124.756s 通过**。
+- 能力表明确保留原生声明且产生本次 ProbedAt；完整 providers **15.185s 通过**。
+- Chrome 夹具改为真实 load 事件屏障；未提交文档仍被拒绝。关键两个测试各重复 30 轮全部通过，完整 webview race **32.956s 通过**，产品 guard 未改。
+- Authority 最终独立全套 **156.317s 通过**；RawAct 真实持久化屏障、未知隔离、队列期限与取消 race 通过。其余 Go 包在首轮完整测试通过；最终 `go build ./...`、`go vet ./...` 通过。
+- Worker 最终 **171/171**，Studio **380/380**、严格 TypeScript/Vite build 通过。
+- Rust 使用仓库现有 `tauri.unit.conf.json` 做源码检查通过。默认资源打包配置的 cargo check 因旧资源复制目标 Permission denied 失败，未将源码检查宣称为正式 Studio 打包成功；新 runtime 组装与正式打包仍待后续交付。
+- Lab 严格类型检查、真实 collection **35** 条、准备检查 **7** 条通过；PNG/H264 源素材与发布元数据同步检查通过。
+- Engine、Android、iOS、鸿蒙直接消费同一 `contracts/testdata/native-selector-cases.json`，18 个共享语义向量均通过，不复制 golden、不按平台改预期。
+- 最终产物核对发现 iOS 工程仅有 NativeIdentity 文件引用、未加入实际 Sources phase，已在工程生成器修复；生产启动诊断引用来源标识，新增真实 PBX 编译成员断言。重新构建后，主线程逐架构检查当前 source/schema hash、随包 schema、产物 SHA 和模拟器严格签名；Android APK 与两份鸿蒙 HAP 的最终 SHA 也再次核对通过。未将 unsigned iphoneos 构建记为签名或真机验收。
+- `contracts/generate.py --check`、全工作区 `git diff --check` 通过。最终来源与构建收据见本轮 outputs 记录。
 
-### 3.4 Worker 常驻池（§8）
+上述是本地源码/构建验收。本轮没有设备运行、性能 P50、千次稳定性、当前新包业务验收、正式 Studio 换装或 Git 提交。
 
-现状：`engine/internal/workersup/supervisor.go` 每个用例新起 `node runner.js`；结果取自 stdout 最后一行；`jobs/collect-*` 和 `attempt-workers/<id>` 目录从不删除；快照哈希靠剥离 `,"hash":"…"}` 后缀，TS 端对 `JSON.stringify` 求哈希；`worker/src/index.ts` 有 1,509 行。
+本轮整合记录：[实现与父审收据](../../outputs/vilox-v2-implementation-20261031.md)、[结构化检查记录](../../outputs/vilox-v2-final-checks-20261031.json)。后续首先闭合第 3 节的作者 Act 与未知动作对账，再按真实链路验收三端；不会直接拿原始 Act 入口的本地通过宣称完整用例已提速。
 
-要做：
-1. 每条设备车道一个常驻 Node worker，每个测试新建上下文；协议用专用 fd 或 UDS 上的长度前缀 JSON 帧，不走 stdout；worker 崩溃时当前测试判失败，池子补位；保留进程组回收和收尾记录。
-2. Go 与 TS 用同一种规范化哈希，例如排序键、去掉 hash 字段的规范 JSON；加一个跨语言黄金样例。
-3. 收集结束和 attempt 封存后删除对应目录，冻结的定义保留。
-4. 拆分 `index.ts`（author、locator、expect、context、flow）和 `runner.ts`（asset-closure、collect、attempt、main），公开导出不变。
 
-### 3.5 B 站扩展包剩余部分（§18.3）
+## 8. 持续实现 Goal（本轮本地实现完成）
 
-已完成 RecordIO，见第 2 节。代码放在 `engine/internal/netplane/bilibili`。参考实现：本机 `/Users/aeatho/Android/tools/mitmproxy-addons`。
+本轮目标是 v2 的本地实现闭环。八个 GPT-6.1 Sol xhigh 子代理负责分模块编码；主线程已检查上下游合同、关键持久化与执行代码、真实跨层测试、Studio 截图及三端当前构建来源。本轮实现按用户要求提交到本地 `v2`；未推送，尚未完成当前包的设备运行或共享服务换装。
 
-要做：
-1. 解码 infoc.AppEvent，接入 Neuron 事件查询，供用例断言。
-2. 描述符管理：导入 `.desc`；本地 bapis 仓库用 protoc 编译；从请求路径解析 gRPC 方法，保留 `const/__init__.py` 里的两条特殊映射。
-3. gRPC 编解码：5 字节长度前缀帧；gzip、deflate、identity；zstd 不在依赖里时返回 `UNSUPPORTED_ENCODING`；没有帧的裸 protobuf 回退；HTTP/1 上 trailer 折进头。
-4. `x-bili-*-bin` 头解码（locale、metadata、fawkes 请求与响应、restriction、exps、device、network）和 `grpc-status-details-bin`（`bilibili.rpc.Status`）。
-5. 业务错误码 Mock：`-509` 映射为 gRPC 状态 8，`-503` 映射为 14，其余为 2；`grpc-message` 为错误码；附 `grpc-status-details-bin` 和 `bili-status-code` 头。
-6. 环境 fat1、uat、pre、prod 的 hosts 映射，支持本地覆盖和离线缓存；全局注入 `x1-bilispy-color` 染色头。Hassan 拉取先做成接口，测试里不调用内网服务。
-7. Moss `BroadcastFrame` 解包和重新打包（参考 GoblinX 的 `addons/core/proto.py`）。
-8. 解码结果接到现有网络流量详情，让 Studio 和命令行能看到。
+### 已实现
 
-### 3.6 测试作用域 Mock 与请求断言（§6、§8、§18.6）
+- **唯一 TypeScript 作者源**：草稿、录制、模型计划编译、探索、模板、收集、冻结和导出使用同一 SDK/sourceGraph；删除 Flow runtime 与第二套解释器。模型仅返回结构化数据计划，编译为实际 SDK 调用；完整图和真实注册绑定静态资格，任意 TS 不能冒充受控资格。特殊 JSON 键、Unicode、大整数原文与 omitted/empty 输入分别保真。
+- **Locator → Act**：作者动作在执行器内定位、等待、执行、校验和采集；三端申明各自实际 selector/verify/capture 能力，显式 App 原样约束。修复 Android identity 能力遗漏，以及三端显式滚动容器的 descendant 范围。模型公开历史保留作者动作语义。
+- **unknown 与证据**：只读原 action/session 账本；原 unknown/sealed 历史不改、不重派发。effect 证明与 Evidence 分开落盘，FULL 事务包含 device/input/owner/generation 屏障。状态库/事件保存 metadata 与证据引用，不重复存截图/完整差异；OriginalHash 绑定完整原输入。证据失败只能在原合法会话只读重取后恢复；已释放或换代则保留失败。
+- **动态网络**：attempt 内 Mock/stop/request/expect/capture 贯穿实际代理流量和不可变版本；封存报告与 ZIP 保存原始快照、应用顺序和规则字节。HTTP/2 disconnect 只终止目标 stream。Backend 的多 origin 必须显式选择冻结授权值，回执和断言记录实际 origin，不选择列表第一项。
+- **独立业务扩展**：Engine 从所属 Flow/完整 Evidence 调用已安装 CLI decoder 并验证结果 Schema；Studio 显式选择解码器并保留原流量。B 站扩展仍为独立 1.1.2，不混入 Skill 或通用引擎。
+- **CLI/MCP**：正式 collect/freeze/start/wait、分片、退出码与离线 Trace；12 类 MCP 工具依动作权限筛选。EOF 撤销自身委托、排空已接纳请求并关闭自身资源，不释放他人 unknown。
+- **Studio**：任务工作台接真实 run.start；状态上下文、工作区 ABA、迟到响应、报告/IndexedDB 离线、键盘取消和对账展示有真实 React 回归。120 个方法参数由合同派生；101 个已核对结果具有精确类型，19 个未描述结果保留 unknown，不提供调用方自选返回类型。规则编辑器使用生成的权威 Schema closure。
+- **Lab**：真实组件/图片/视频/启动闪屏靶场；iOS 使用锁定 Apple NIO HTTP/2 实现，Harmony 使用公开 API24 trailer 拦截。通用服务路由与代理路由共享原子端口所有权。准备器使用正式 RPC 执行 route→collect→freeze→run→sealed→close；取消未结算或启动未知时保留路由，已确认拒绝才清理，不重放请求。
+- **来源清单**：纳入独立扩展与 Lab 的作者源和锁文件，排除 SwiftPM/CMake 构建缓存；历史交付记录与当前验收分开。
 
-代码在 `engine/internal/netplane` 和 `worker/src`。要做：
-1. Mock 按 host、path（精确或正则）、method、query、header、JSON 子集 body 匹配；响应支持 JSON patch 或合并、改状态码和头、延迟、失败或断连。
-2. 用例里的 `net.mock(...)` 只对当前测试、当前设备生效，测试结束自动撤销，失败或取消时也撤销。
-3. 请求断言用事件驱动等待，不睡眠：`expect(net.request({ path, method, query })).toHaveBeenCalled({ times, within })`；`net.capture(match)` 返回解码后的请求；`net.uniqueId()` 生成关联 ID，可写进 Mock 数据，也可用来筛选请求。
-4. 顺手修：`ruleMatch` 每个请求只解析一次 URL query；删除 `proxy.go` 里没有调用方的 `persistFlow` 和 `decodeBody`；处理 `proxy.go` 约 493 行被忽略的错误；MITM 的 `http2.Server` 加 `IdleTimeout`。
+### 当前检查事实
 
-### 3.7 命令行与 MCP（§9.2、§9.3）
+| 检查 | 当前结果与边界 |
+|---|---|
+| Worker | 主线程最终 161/161；严格 TS/build 通过；Go workersup 完整集及资格/原文保真真实 Worker 链通过 |
+| Studio | 主线程 393/393、严格 TS、Vite build；9 项真实 React/Chromium 与 HTTP/类型负例通过；截图已父审 |
+| 打包/Rust | 打包 75 项、Rust 44 项通过；模块依赖校验、生成合同与布局检查通过 |
+| Lab | 真实 Unix HTTP 生命周期 22 项、实际收集 35 用例和 9 项准备反例；协议与本地构建通过，不代表设备执行 |
+| 原生构建 | Android 233 项/assemble；iOS Act98/corpus18/TCP285、两类 generic build；Harmony288、两种 HAP build。父线程已核对三端当前文件清单、包 SHA、Schema、内嵌 source identity |
+| 全仓 Go | 首轮完整覆盖 39 包：33 通过、3 失败、3 无测试。修复合同、真实 Act 列表夹具、TS 探索夹具及网络 checkpoint 同步后，完整复验 contracts/authority/netplane/orchestrator 四包 race 全部通过（7.784s/399.731s/322.057s/285.391s）。汇总为 36 通过、3 无测试；首轮失败与修复后日志同时保留，不声称首轮一次通过 |
 
-代码在 `engine/cmd/vilox`、`engine/cmd/vilox-ui-bridge`、`engine/internal/runtimecontrol`。要做：
-1. `run start --wait` 加 `--timeout` 和 Ctrl-C 处理，现在会无限轮询。
-2. 退出码区分测试失败、用法或用例错误、环境不可用、被中断；现在所有 Engine 错误都返回 69。
-3. MCP 并发处理请求，每个请求独立 ctx，响应 `notifications/cancelled`；超过 2 MB 的请求行回 -32700，而不是退出；`destructiveHint` 从方法表来。
-4. 统一一个 `runtimecontrol.Connect`，供命令行、MCP、ui-bridge 和 `engine stop` 共用；ui-bridge 去掉 `panic`。
-5. 全局参数可以写在任意位置。
-6. 新增按人设计的命令 `vilox devices`、`vilox test`、`vilox doctor`、`vilox trace open`，以及约 12 个精简 MCP 工具，返回效果确定性和证据 ID。
+最终收据见 `.checks/v2-current-goal/results.json`，日志及 SHA-256 清单见 `.checks/v2-current-goal/log-manifest.json`，三端构建来源见 `.checks/v2-current-goal-parent-native-proof.json`。修复后整包测试期间 1697 个来源文件哈希保持一致；之后仅更新本节进度文档，最终收据单独记录这一文档差异。最终生成检查、Go build/vet、依赖校验和 `git diff --check` 通过。
 
-### 3.8 Studio（§9.1）
+### 后续产品里程碑（不作为本地检查通过的替代说法）
 
-代码在 `desktop/`。要做：
-1. 用 React reducer 加 context 做状态层，去掉 `App.tsx` 里 32 个 `useState`、下传属性和绕过闭包过期的 ref。
-2. 用 ASCII 路由 ID 加 hash 路由替代中文字面量页面键，刷新后导航不丢。页面按 §9.1：设备、检查器、录制、测试、运行与 Trace、网络、代理会话、设置；还没有的页面先放占位。
-3. 拆分 `Devices.tsx`、`Network.tsx`、`Runs.tsx`、`App.tsx`，`style.css` 按页面拆。
-4. 用生成的方法表实现类型化 `call<M>`。
-5. Tauri：方法白名单只解析一次；超时改用合同里的限额。
-6. 测试改为按角色或 `data-testid` 断言；在 devDependencies 里固定 `esbuild` 版本。
+- 当前安装包的模拟器/真机运行、整套性能和长稳压力结果、正式签名发行及共享 runtime 换装。
+- Worker attempt-scope decoder 作者 API、Studio 解码主动取消；当前已实现 Engine/Studio 实时流量解码，未声称全部业务能力完成。
+- 远端 Hassan/BSR、App SDK、Hub/团队迁移及 CLI 明确标为 unsupported 的后续功能。
 
-### 3.9 Lab 收尾（§12）
-
-1. 编译补齐页面后的 iOS App 和鸿蒙 App，修编译错误。iOS 需要先运行 `xcodegen generate`。
-2. 用例从 26 条扩到约 60 条。
-3. Lab 线程报告的风险：
-   - iOS 的 URLSession 只在 TLS 上走 HTTP/2，所以 gRPC 和 HTTP/2 用例只标给 Android；
-   - 鸿蒙 ArkTS 严格模式可能报错；
-   - 双击目前是两次单击；
-   - 长按用零距离拖动代替；
-   - 崩溃用例只验证崩溃后能冷启动；
-   - 列表第 999 行可能需要很多次滑动。
-4. 写 Appium、Maestro 对比脚本，用于 Bench。
-
-## 4. 后续里程碑
-
-PRODUCT-PLAN §15 的 M4 之后都还没开始：
-- Studio 全部新页面；
-- AI 探索生成用例与锁文件；
-- GoblinX App SDK 桥；
-- gradation_air 迁移转换器；
-- goblinx-admin worker 协议兼容与 Vilox Hub；
-- Bench 与发布。
-
-## 5. 需要注意的安全问题
-
-- 本机 `/Users/aeatho/Android/tools/mitmproxy-addons` 的 Git 远程地址里嵌着 GitLab 访问令牌，建议在 GitLab 上作废。
-- 同一仓库的 `admin_server/eeapi/__init__.py` 里有 CA 私钥；GoblinX 仓库提交了共用 CA 私钥和描述文件；gradation_air 仓库里有企微 webhook、模型服务密钥和测试账号。
-- 以上内容都不要复制进 Vilox。
-
-## 6. 并行开发：上一轮 9 个子线程
-
-### 6.1 分工与实际结果
-
-上一轮在 2026-10-31 开了 9 个子线程，每个线程一个分支，完成后合入 `v2`。
-
-| 线程 | 分支 | 负责 | 实际产出 | 状态 |
-|---|---|---|---|---|
-| Engine 快链路 | `v2-engine-fastpath` | §3.1 | 只有轻点开销基准测试的脚手架 | 未完成，两次因服务端超时中断 |
-| Android 一次往返动作 | `v2-android-act` | §3.2 | Act 协议合同与全部生成代码 | 合同完成，执行器与 Engine 未接 |
-| iOS 单一 Runner 包 | `v2-ios-runner` | §3.3 | 无提交；测出了改造前的 iOS 基线延迟，确认 `simctl launch` 拉不起 xctrunner | 未完成 |
-| Worker 常驻池 | `v2-worker-pool` | §3.4 | 无提交 | 未完成，因服务端超时中断 |
-| B 站扩展包 | `v2-bilibili-pack` | §3.5 | RecordIO 测试样本和 infoc.proto；主线程随后补了 RecordIO 解码器 | 部分完成 |
-| 测试作用域 Mock | `v2-mock-scope` | §3.6 | 无提交 | 未完成，因服务端超时中断 |
-| 命令行与 MCP | `v2-cli-mcp` | §3.7 | 无提交 | 未完成，因服务端 502 中断 |
-| Studio | `v2-studio` | §3.8 | 无提交 | 未完成 |
-| Vilox Lab | `v2-lab` | §3.9 | 规格、Go 后端、三端 App 全部页面、26 条用例 | 基本完成，剩 §3.9 的收尾 |
-
-所有有提交的分支都已合入 `v2`，子分支已删除。
-
-### 6.2 上一轮的问题
-
-- **服务端超时导致线程中断。** 推理网关反复超时、返回 502，线程直接停止。写到一半没提交的代码就丢了。
-- **工具调用卡在权限检查。** 每次执行命令前的安全检查服务经常超时，大量时间花在重试上。
-- **提交太晚。** 多数线程先读代码一个多小时，准备最后一次性提交，中断时什么都没留下。
-- **线程各自编译和跑测试。** 编译、测试、模拟器占用了大量时间，几个线程还抢同一台模拟器。后来改为线程只写代码，由主线程统一编译和测试。
-
-### 6.3 给下一轮的规则
-
-每个子线程都要遵守：
-1. **只写代码。** 不跑 `go test`、gradle、xcodebuild、npm build/test，也不开模拟器。编译、测试和测延迟由主线程在合并后统一做。
-2. **写好一块就提交一块。** 不要攒到最后，这样中断也不会丢代码。
-3. **合同分开提交。** 改 `contracts/*.schema.json` 时，源文件和生成文件分两次提交。生成文件由主线程在合并时统一重新生成。
-4. **不提交二进制和构建产物。** 包括 `*.test`、APK、`.app`、`node_modules`、`dist`。
-5. **不复制任何凭据。** 见第 5 节。
-6. **不停本机正在运行的 Vilox Engine。**
-7. **不新增 Go 依赖。**
-
-主线程负责：
-1. 每个线程完成后先检查有没有改到别的线程的文件，有没有提交二进制。
-2. 全部完成后按下面的顺序合入 `v2`，统一重新生成合同，然后编译、跑测试，在三端模拟器上测延迟。
-3. 修合并冲突和编译错误。
-
-### 6.4 分工建议
-
-9 个线程正好对应第 3 节的 9 个工作项。
-
-| 线程 | 工作项 | 主要目录 | 和谁可能冲突 |
-|---|---|---|---|
-| 1 | §3.1 Engine 快链路 | `engine/internal/authority`、`engine/internal/store` | 线程 2 也会改 `authority/native_action.go`、`native_wait.go` |
-| 2 | §3.2 Android 一次往返动作 | `device/android`、`engine/internal/providers/android` | 线程 1 |
-| 3 | §3.3 iOS 单一 Runner 包 | `device/ios`、`engine/internal/providers/ios` | 无明显冲突 |
-| 4 | §3.4 Worker 常驻池 | `engine/internal/workersup`、`worker/src` | 线程 6 也会改 `worker/src` |
-| 5 | §3.5 B 站扩展包 | `engine/internal/netplane/bilibili` | 线程 6 也会改 `netplane` |
-| 6 | §3.6 测试作用域 Mock | `engine/internal/netplane`、`worker/src` | 线程 4、5 |
-| 7 | §3.7 命令行与 MCP | `engine/cmd`、`engine/internal/runtimecontrol` | 无明显冲突 |
-| 8 | §3.8 Studio | `desktop` | 无明显冲突 |
-| 9 | §3.9 Lab 收尾 | `lab` | 无冲突 |
-
-减少冲突的约定：
-- **线程 1 和 2。** 线程 2 只在 Android Provider 和设备端写 Act。`authority` 里只加一个调用 Act 的入口函数，放在新文件里，不改 `native_action.go` 和 `native_wait.go` 的既有逻辑。
-- **线程 4 和 6。** 线程 6 的用例 API 放在新文件 `worker/src/net.ts`，`index.ts` 只加一行导出。线程 4 拆分 `index.ts` 时保留这一行。
-- **线程 5 和 6。** 线程 5 只在 `netplane/bilibili` 子包里写。接入流量详情和 Mock 的钩子留一个接口，由线程 6 或主线程在合并时接上。
-
-合并顺序：
-
-1. 线程 4：Worker
-2. 线程 1：Engine
-3. 线程 6：Mock
-4. 线程 5：B 站扩展包
-5. 线程 7：命令行与 MCP
-6. 线程 2：Android
-7. 线程 3：iOS
-8. 线程 8：Studio
-9. 线程 9：Lab
-
-### 6.5 子线程任务说明模板
-
-给每个子线程的说明可以按这个格式写，把方括号部分换成第 3 节对应工作项的内容：
-
-```text
-你是 Vilox v2 的 9 个并行线程之一。
-只在分支 [分支名] 上工作，分支从 v2 拉出。不要改其他分支，不要合并，不要推送。
-先读 docs/PRODUCT-PLAN.md 的 [章节] 和 docs/V2-PROGRESS.md 的 [§3.x]。
-
-你的任务：[粘贴 §3.x 的“要做”列表]
-你主要改的目录：[目录]。尽量不改其他目录；必须改时写在最终汇报里。
-
-规则：
-- 只写代码，不编译、不跑测试、不开模拟器，主线程会统一做。
-- 写好一块就提交一块。提交信息说明改了什么。
-- 改合同时，schema 源文件和生成文件分两次提交。
-- 不提交二进制和构建产物，不复制任何凭据，不新增 Go 依赖，不停本机运行的 Vilox Engine。
-- 必须保持的不变量：意图先落盘再派发；结果不明的输入绝不重放；被隔离的设备绝不派发。
-
-完成后汇报：改了哪些文件、哪些地方可能编译不过或需要验证、哪些没做完。
-```
+本 Goal 的本地实现、父审与必要联合检查已闭合。整个 v2 产品的全部里程碑仍未完成；缺少的设备和性能证据不会标成通过。

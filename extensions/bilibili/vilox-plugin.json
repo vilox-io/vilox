@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "vilox-bilibili",
+  "name": "Bilibili Protocol Tools",
+  "version": "1.1.2",
+  "kind": "cli",
+  "description": "可独立卸载的 B 站 flow 详情解码、协议与环境计划工具。",
+  "command": "bilibili",
+  "entrypoint": "vilox-bilibili",
+  "decoders": [
+    { "id": "flow-details", "command": "flow decode", "schemaPath": "flow.schema.json" }
+  ],
+  "commands": [
+    { "name": "flow decode", "description": "解析调用方已授权提供的完整 flow payload，返回声明的业务详情 sections。" },
+    { "name": "environment plan", "description": "从显式 hosts 文本或缓存、本地覆盖与染色值生成环境计划；不应用网络配置。" },
+    { "name": "schema compile", "description": "使用 Vilox 现有编译器把显式 proto 源码闭包导出为描述符。" },
+    { "name": "method resolve", "description": "按请求路径及方向解析消息类型，保留两条业务映射。" },
+    { "name": "grpc decode", "description": "解码显式 gRPC 帧或裸 protobuf，支持多消息。" },
+    { "name": "grpc encode", "description": "把 JSON 消息编码为显式 gRPC 帧或裸 protobuf。" },
+    { "name": "headers decode", "description": "解码 x-bili 二进制元数据及 gRPC 状态明细。" },
+    { "name": "mock error", "description": "输出通用 NetworkMockResponse 业务错误响应，不应用规则。" },
+    { "name": "neuron decode", "description": "解码完整 RecordIO / infoc.AppEvent 批次并保留错误。" },
+    { "name": "neuron query", "description": "按 eventId 和 extendedFields 筛选完整批次中的埋点。" },
+    { "name": "moss decode", "description": "解包一个完整 BroadcastFrame，保留未知 Any 原始数据。" },
+    { "name": "moss rewrite", "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。" }
+  ]
+}

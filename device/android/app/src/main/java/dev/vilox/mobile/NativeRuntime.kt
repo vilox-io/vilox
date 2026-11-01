@@ -3,6 +3,10 @@ package dev.vilox.mobile
 import android.app.UiAutomation
 import android.content.Context
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
+import dev.vilox.mobile.protocol.NativeActRequest
+import dev.vilox.mobile.protocol.NativeActResult
+import dev.vilox.mobile.protocol.NativeActTiming
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
@@ -70,6 +74,36 @@ internal class NativeRuntime(
                     is ExecutionSession.Admission.Accepted -> encoded(native.execute(payload, admission.task))
                 }.also { validator.validate("NativeExecutionReply", it) }
             }
+            "/v2/act" -> {
+                validator.validate("NativeActRequest", payload)
+                val request = Json.decodeFromString<NativeActRequest>(payload.toString())
+                val (current, native, admission) = synchronized(lifecycle) {
+                    Triple(session, executor, session.beginAction(request.actionId, request.sessionId,
+                        request.sequence, canonical(payload)))
+                }
+                val result = when (admission) {
+                    is ExecutionSession.ActionAdmission.Existing -> admission.result ?: throw NativeActionRunning()
+                    is ExecutionSession.ActionAdmission.Rejected -> NativeActResult(request.actionId, request.sessionId,
+                        "not_applied", admission.code, timing = NativeActTiming(0, 0, 0, 0))
+                    is ExecutionSession.ActionAdmission.Accepted -> {
+                        val completed = try { native.act(request, admission.task, readCurrent) }
+                        catch (error: Exception) {
+                            android.util.Log.e("ViloxNative", "Act outcome unavailable actionId=${request.actionId}", error)
+                            NativeActResult(request.actionId, request.sessionId, "unknown", "INJECTION_UNCONFIRMED",
+                                timing = NativeActTiming(0, 0, 0, 0))
+                        }
+                        current.finishAction(admission.task, completed)
+                        completed
+                    }
+                }
+                return encoded(result).also { validator.validate("NativeActResult", it) }
+            }
+            "/v2/act/query" -> {
+                validator.validate("NativeActQuery", payload)
+                val current = synchronized(lifecycle) { session }
+                return encoded(current.queryAction(payload.getString("sessionId"), payload.getString("actionId"),
+                    payload.optLong("waitMs", 0), readCurrent)).also { validator.validate("NativeActQueryResult", it) }
+            }
             "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
                 validator.validate(when (path) {
                     "/v2/observe" -> "NativeObservationRequest"
@@ -118,6 +152,16 @@ internal class NativeRuntime(
         }
     }
 
+    private fun canonical(value: Any): String = when (value) {
+        is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(",", "{", "}") {
+            JSONObject.quote(it) + ":" + canonical(value.get(it))
+        }
+        is org.json.JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }
+        is String -> JSONObject.quote(value)
+        is Number -> java.math.BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
+        else -> value.toString()
+    }
+
     /** Closing a running SDK call is never presented as completed cleanup. */
     fun close() = synchronized(lifecycle) {
         if (session.stop().state == "stopped") executor.close()
@@ -126,3 +170,4 @@ internal class NativeRuntime(
 
 internal class NativeReadFailure(val code: String) : IllegalStateException(code)
 internal class ReadAbandoned : IllegalStateException("NATIVE_READ_ABANDONED")
+internal class NativeActionRunning : IllegalStateException("NATIVE_ACTION_RUNNING")

@@ -63,7 +63,7 @@ export function Preview({
     let serial = Promise.resolve();
     async function open() {
       try {
-        const ticket = await call<{ url: string }>("media.open", workspace, {
+        const ticket = await call("media.open", workspace, {
           deviceId,
           mode,
         });

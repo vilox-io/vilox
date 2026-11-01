@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -168,11 +169,18 @@ private fun NetRow(buttonId: String, label: String, result: String?, resultId: S
 
 @Composable
 fun LifecycleScreen() {
+    val context = LocalContext.current
     ScrollPage {
         Text("Cold starts: ${LabState.coldStarts}", Modifier.id("lab-life-cold"))
         Text("Resumes: ${LabState.resumes}", Modifier.id("lab-life-resumes"))
         Text("Deep link: ${LabState.deepLink ?: "none"}", Modifier.id("lab-life-deeplink"))
-        Button(onClick = { throw IllegalStateException("Vilox Lab crash button") }, Modifier.id("lab-life-crash")) { Text("崩溃") }
+        Text("Process: ${LabState.processId}", Modifier.id("lab-life-process"))
+        Text("Crash source: ${LabState.crashSource}", Modifier.id("lab-life-crash-source"))
+        Button(onClick = {
+            check(context.getSharedPreferences("lab", android.content.Context.MODE_PRIVATE).edit()
+                .putString("crashSource", LabState.processId).commit()) { "LAB_CRASH_MARKER_WRITE_FAILED" }
+            throw IllegalStateException("Vilox Lab crash button")
+        }, Modifier.id("lab-life-crash")) { Text("崩溃") }
     }
 }
 

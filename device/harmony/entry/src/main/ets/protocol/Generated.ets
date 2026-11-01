@@ -8,6 +8,7 @@ export interface Capability {
   protocolVersion?: string;
   certaintyMode: string;
   supportedKeys?: Array<string>;
+  actSupport?: NativeActSupport;
 }
 export interface NativeActAction {
   kind: string;
@@ -19,10 +20,15 @@ export interface NativeActAction {
   until?: Selector;
   durationMs?: number;
   maxSwipes?: number;
+  scale?: number;
+  checked?: boolean;
 }
 export interface NativeActAfter {
   screenshot?: string;
   treeDiff?: Array<NativeActDiffEntry>;
+  captureSeq?: string;
+  appContext?: string;
+  treeDiffTruncated?: boolean;
 }
 export interface NativeActCandidate {
   bounds: Array<number>;
@@ -72,6 +78,18 @@ export interface NativeActResult {
   candidates?: Array<NativeActCandidate>;
   timing: NativeActTiming;
   after?: NativeActAfter;
+}
+export interface NativeActSupport {
+  actions: Array<string>;
+  selectorFields: Array<string>;
+  selectorOperators: Array<string>;
+  textMatches: Array<string>;
+  regexFlags: Array<string>;
+  typeModes: Array<string>;
+  keys: Array<string>;
+  verifyKinds: Array<string>;
+  captureKinds: Array<string>;
+  regexDialect: string;
 }
 export interface NativeActTarget {
   selector?: Selector;
@@ -143,6 +161,7 @@ export interface NativeExecutionReply {
   status: string;
   code?: string;
   partial?: boolean;
+  act?: NativeActResult;
 }
 export interface NativeExecutionStatus {
   sessionId: string;

@@ -138,11 +138,15 @@ func testManualNativeMethods(t *testing.T, kind string) {
 			}
 		})
 	}
-	if p.inputs.Load() != 1 {
-		t.Fatal("manual facade dispatched extra inputs", p.inputs.Load())
+	commands := p.Commands()
+	if p.inputs.Load() != 2 || len(commands) != 2 || commands[0].Operation != "act" || commands[1].Operation != "act" {
+		t.Fatal("manual facade dispatched unexpected executor requests", p.inputs.Load(), commands)
 	}
 	var journal contracts.NativeOperationJournal
 	if _, err = s.Store.Get(ctx, "native_operation", "manual-action", &journal); err != nil || journal.AttemptID != "" || journal.HoldID != hold.HoldID || len(journal.Outcome.InputRefs) != 1 {
 		t.Fatal(journal, err)
+	}
+	if _, err = s.Store.Get(ctx, "native_operation", "manual-scroll", &journal); err != nil || journal.Outcome.Status != "noop" || journal.Outcome.Act == nil || journal.Outcome.Act.Effect != "not_applied" || len(journal.Outcome.InputRefs) != 1 {
+		t.Fatal("an already visible scroll target must not inject an input", journal, err)
 	}
 }

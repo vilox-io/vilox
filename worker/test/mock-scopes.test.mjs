@@ -129,7 +129,11 @@ test("Worker CLI returns only a fixed Mock collection rejection without publishi
   ]) {
     const result = await collectProject({ ...options, cli: true });
     assert.equal(result.status, 65);
-    assert.deepEqual(JSON.parse(result.stdout.trim()), { error: code });
+    const envelope=JSON.parse(result.stdout.trim());
+    assert.equal(envelope.error,code);
+    assert.equal(envelope.authorError.phase,"collect");
+    assert.equal(envelope.authorError.code,"AUTHOR_COLLECTION_ERROR");
+    assert.equal(envelope.authorError.message,code);
     assert.ok(!result.stdout.includes("private-mock-body") && !result.stdout.includes("secret-content"));
   }
 });

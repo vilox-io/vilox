@@ -33,7 +33,7 @@ func cancelledNetworkFixture(t *testing.T) (*Authority, *appScopeProvider, contr
 	if err := a.Store.Put(ctx, "network_endpoint", e.EndpointID, "w", e); err != nil {
 		t.Fatal(err)
 	}
-	for _, proof := range []struct{ id, kind string }{{e.EndpointID, "network_endpoint"}, {"attempt:worker", "worker_process"}, {"attempt:operations", "attempt_operations"}} {
+	for _, proof := range []struct{ id, kind string }{{e.EndpointID, "network_endpoint"}, {"attempt:worker", "worker_context"}, {"attempt:operations", "attempt_operations"}} {
 		c := contracts.ResourceClosure{ResourceID: proof.id, Kind: proof.kind, OwnerScope: "attempt", OwnerID: e.AttemptID, DeviceID: h.DeviceID, Critical: true, Status: "closed", ProofRef: "fixture-proof:" + proof.id}
 		if err := a.Store.Put(ctx, "closure", c.ResourceID, "w", c); err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func TestNetworkRetirementAdmissionDistinguishesOtherDeviceProgressFromGrantChan
 }
 
 func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T) {
-	for _, bad := range []string{"id", "operation", "app", "attempt", "epoch", "hold-epoch", "definition", "endpoint-state", "not-delivered", "execution-pending", "worker-pending", "gate-owner", "gate-kind", "gate-device"} {
+	for _, bad := range []string{"id", "operation", "app", "attempt", "epoch", "hold-epoch", "definition", "endpoint-state", "not-delivered", "execution-pending", "worker-pending", "worker-kind", "gate-owner", "gate-kind", "gate-device"} {
 		t.Run(bad, func(t *testing.T) {
 			a, p, h, endpoint := cancelledNetworkFixture(t)
 			ctx := context.Background()
@@ -141,7 +141,7 @@ func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T
 				endpoint.Delivered = false
 			default:
 				resource := "attempt:operations"
-				if bad == "worker-pending" {
+				if bad == "worker-pending" || bad == "worker-kind" {
 					resource = "attempt:worker"
 				}
 				if bad == "execution-pending" {
@@ -152,6 +152,8 @@ func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T
 				switch bad {
 				case "worker-pending", "execution-pending":
 					c.Status = "pending"
+				case "worker-kind":
+					c.Kind = "worker_process"
 				case "gate-owner":
 					c.OwnerScope = "run"
 				case "gate-kind":
@@ -220,7 +222,7 @@ func TestStoppedNetworkRetirementRequiresFreshSessionAndKeepsOwner(t *testing.T)
 }
 
 func TestInterruptedWebReleaseRequiresActualFrozenAppTermination(t *testing.T) {
-	for _, bad := range []string{"", "app", "hold", "operation", "running", "worker", "proof", "termination"} {
+	for _, bad := range []string{"", "app", "hold", "operation", "running", "worker", "worker-kind", "proof", "termination"} {
 		t.Run(bad, func(t *testing.T) {
 			a, p, h, _ := cancelledNetworkFixture(t)
 			ctx := context.Background()
@@ -239,10 +241,14 @@ func TestInterruptedWebReleaseRequiresActualFrozenAppTermination(t *testing.T) {
 				original.Operation = "launch"
 			case "running":
 				original.Settlement = "running"
-			case "worker":
+			case "worker", "worker-kind":
 				var c contracts.ResourceClosure
 				a.Store.Get(ctx, "closure", "attempt:worker", &c)
-				c.Status = "pending"
+				if bad == "worker" {
+					c.Status = "pending"
+				} else {
+					c.Kind = "worker_process"
+				}
 				a.Store.Put(ctx, "closure", c.ResourceID, "w", c)
 			}
 			if err := a.Store.Put(ctx, "input", original.InputID, "w", original); err != nil {

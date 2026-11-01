@@ -8,6 +8,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=Path, default=HERE.parent / 'Runner/NativeEvents.m')
+parser.add_argument('--fixture', type=Path, default=HERE / 'native-text-records.m')
 args = parser.parse_args()
 source = args.source.read_text()
 
@@ -28,5 +29,5 @@ with tempfile.TemporaryDirectory(prefix='vilox-native-text-record-') as director
     binary = root / 'check'
     subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
                     '-framework', 'Foundation', '-framework', 'CoreGraphics', '-I', str(root),
-                    str(HERE / 'native-text-records.m'), '-o', str(binary)], check=True)
+                    str(args.fixture), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

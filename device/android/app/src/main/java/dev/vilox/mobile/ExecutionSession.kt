@@ -4,8 +4,10 @@ import java.util.UUID
 import dev.vilox.mobile.protocol.NativeExecutionReply
 import dev.vilox.mobile.protocol.NativeExecutionStatus
 import dev.vilox.mobile.protocol.NativeSessionStopResult
+import dev.vilox.mobile.protocol.NativeActResult
+import dev.vilox.mobile.protocol.NativeActQueryResult
 
-/** One live UI task. No files, result history, acknowledgement or recovery ledger. */
+/** One live UI task. Act outcomes live exactly as long as this in-memory session. */
 internal class ExecutionSession(val deviceId: String) {
     val id: String = UUID.randomUUID().toString().replace("-", "")
     class Task internal constructor(val requestId: String, val sequence: String?)
@@ -19,6 +21,59 @@ internal class ExecutionSession(val deviceId: String) {
     private var stopping = false
     private var restartRequired = false
     private var highestSequence = "0"
+    private data class ActionRecord(val request: String, var result: NativeActResult? = null)
+    private val actions = linkedMapOf<String, ActionRecord>()
+
+    sealed class ActionAdmission {
+        data class Accepted(val task: Task) : ActionAdmission()
+        data class Existing(val result: NativeActResult?) : ActionAdmission()
+        data class Rejected(val code: String) : ActionAdmission()
+    }
+
+    fun beginAction(actionId: String, sessionId: String, sequence: String, request: String): ActionAdmission = synchronized(lock) {
+        if (sessionId != id) return@synchronized ActionAdmission.Rejected("SESSION_CHANGED")
+        actions[actionId]?.let { record ->
+            return@synchronized if (record.request == request) ActionAdmission.Existing(record.result)
+                else ActionAdmission.Rejected("INVALID_REQUEST")
+        }
+        when (val admission = begin(actionId, sessionId, sequence)) {
+            is Admission.Accepted -> {
+                actions[actionId] = ActionRecord(request)
+                ActionAdmission.Accepted(admission.task)
+            }
+            is Admission.Rejected -> ActionAdmission.Rejected(when (admission.reply.code) {
+                "NATIVE_SESSION_CHANGED" -> "SESSION_CHANGED"
+                "EXECUTION_SESSION_STOPPING" -> "SESSION_STOPPING"
+                "EXECUTION_SESSION_BUSY" -> "SESSION_BUSY"
+                "EXECUTION_SEQUENCE_INVALID" -> "SEQUENCE_INVALID"
+                else -> "SEQUENCE_CONSUMED"
+            })
+        }
+    }
+
+    fun finishAction(task: Task, result: NativeActResult) = synchronized(lock) {
+        check(result.sessionId == id && result.actionId == task.requestId)
+        check(active === task)
+        checkNotNull(actions[task.requestId]).result = result
+        active = null
+        if (result.effect == "unknown") { stopping = true; restartRequired = true }
+        (lock as java.lang.Object).notifyAll()
+    }
+
+    fun queryAction(sessionId: String, actionId: String, waitMs: Long, current: () -> Unit = {}): NativeActQueryResult {
+        val started = System.nanoTime()
+        synchronized(lock) {
+            while (true) {
+                current()
+                val record = if (sessionId == id) actions[actionId] else null
+                if (record == null) return NativeActQueryResult(actionId, "unknown")
+                record.result?.let { return NativeActQueryResult(actionId, "finished", it) }
+                val remaining = waitMs - (System.nanoTime() - started) / 1_000_000
+                if (remaining <= 0) return NativeActQueryResult(actionId, "running")
+                (lock as java.lang.Object).wait(minOf(remaining, 100))
+            }
+        }
+    }
 
     fun begin(requestId: String, sessionId: String, sequence: String): Admission = synchronized(lock) {
         fun reject(code: String) = Admission.Rejected(NativeExecutionReply(requestId, sessionId, "rejected", code))

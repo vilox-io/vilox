@@ -27,7 +27,7 @@ func TestFinishedDeviceReleasesBeforeItsRunNeighbour(t *testing.T) {
 	// while its neighbour completes; no device acceptance is claimed here.
 	script := fmt.Sprintf(`import fs from 'node:fs';
 let held=false;try{const fd=fs.openSync(%q,'wx');fs.writeFileSync(fd,String(process.pid));fs.closeSync(fd);held=true}catch(e){if(e.code!=='EEXIST')throw e}
-const done=()=>{console.log(JSON.stringify({testId:'shutdown',hash:'isolated-shutdown',status:'completed',error:'',fenced:false}));process.exit(0)};
+const done=()=>{emitResult({testId:'shutdown',hash:'isolated-shutdown',status:'completed',error:'',fenced:false});process.exit(0)};
 if(!held)done();else{const timer=setInterval(()=>{if(fs.existsSync(%q)){clearInterval(timer);done()}},10)}
 `, claimed, release)
 	o.Workers.Bootstrap = testworker.Write(t, "export const independentDevices=true;\n", script)

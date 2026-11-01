@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
     '.codex-plugin', '.github', 'contracts', 'desktop', 'device', 'docs',
-    'fixtures', 'engine', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
+    'fixtures', 'engine', 'extensions', 'lab', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (
     '.gitignore', '.mcp.json', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE',
@@ -17,7 +17,7 @@ ROOT_FILES = (
 )
 IGNORED = {
     'node_modules', '.toolchains', '.checks', 'dist', 'target', 'build',
-    '.gradle', '.kotlin', '.hvigor', 'oh_modules', '__pycache__', '.git', '.vilox',
+    '.gradle', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox',
 }
 GENERATED_DIRS = {
     'desktop/src-tauri/resources/runtime', 'desktop/src-tauri/resources/compliance',

@@ -272,7 +272,13 @@ struct LifecycleScreen: View {
             Text("Cold starts: \(state.coldStarts)").accessibilityIdentifier("lab-life-cold")
             Text("Resumes: \(state.resumes)").accessibilityIdentifier("lab-life-resumes")
             Text("Deep link: \(state.deepLink ?? "none")").accessibilityIdentifier("lab-life-deeplink")
-            Button("崩溃") { fatalError("Vilox Lab crash button") }
+            Text("Process: \(LabConfig.processId)").accessibilityIdentifier("lab-life-process")
+            Text("Crash source: \(state.crashSource)").accessibilityIdentifier("lab-life-crash-source")
+            Button("崩溃") {
+                UserDefaults.standard.set(LabConfig.processId, forKey: "labCrashSource")
+                guard UserDefaults.standard.synchronize() else { fatalError("LAB_CRASH_MARKER_WRITE_FAILED") }
+                fatalError("Vilox Lab crash button")
+            }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .accessibilityIdentifier("lab-life-crash")

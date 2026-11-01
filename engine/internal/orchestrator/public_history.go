@@ -15,13 +15,13 @@ type publicActionRecord struct {
 
 type publicActionHistory struct{ records []publicActionRecord }
 
-func (h *publicActionHistory) Native(input contracts.NativeInput, explanation string, refs ...string) {
+func (h *publicActionHistory) Native(input contracts.NativeInput, operation, explanation string, refs ...string) {
 	if input.InputID == "" {
 		return
 	}
 	switch input.Settlement {
 	case "settled_ok", "settled_error", "rejected_before_effect":
-		h.append(publicActionRecord{input.Operation, explanation, input.Settlement, refs})
+		h.append(publicActionRecord{operation, explanation, input.Settlement, refs})
 	}
 }
 

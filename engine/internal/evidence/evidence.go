@@ -159,6 +159,10 @@ func (s *Store) writeExport(ctx context.Context, workspace, runID, actor string,
 	if err != nil {
 		return err
 	}
+	supplement, err := nativeReconciliationArchive(body, workspace, runID)
+	if err != nil {
+		return err
+	}
 	var generic any
 	if err = contracts.DecodeJSON(body, &generic); err != nil {
 		return err
@@ -183,6 +187,11 @@ func (s *Store) writeExport(ctx context.Context, workspace, runID, actor string,
 	}
 	if err = write("report.json", body); err != nil {
 		return err
+	}
+	if len(supplement) > 0 {
+		if err = write("native-reconciliation.json", supplement); err != nil {
+			return err
+		}
 	}
 	rows, err := s.DB.List(ctx, "evidence", workspace)
 	if err != nil {
@@ -219,6 +228,9 @@ func (s *Store) writeExport(ctx context.Context, workspace, runID, actor string,
 		}
 	}
 	if err = s.writeArchiveRules(ctx, workspace, ruleRefs, write); err != nil {
+		return err
+	}
+	if err = s.writeArchiveRuleSnapshots(ctx, workspace, runID, generic, ruleRefs, write); err != nil {
 		return err
 	}
 	if err = write("index.html", offlineReportHTML(body, entries)); err != nil {

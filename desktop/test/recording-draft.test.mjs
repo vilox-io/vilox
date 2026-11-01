@@ -12,7 +12,7 @@ function memoryStorage() {
 }
 function receipt(workspace, params) {
   return { caseId: params.caseId ?? "original-case", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
-    title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "2026-10-20T00:00:00Z", inputs: {}, mockScopes: {}, documentRefs: [] };
+    title: params.title, source: params.source, sourceKind: "typescript", draft: true, updatedAt: "2026-10-20T00:00:00Z", mockScopes: {}, documentRefs: [] };
 }
 function harness({ invoke, storage = memoryStorage(), selected = owner } = {}) {
   const cache = recordingSaveCache(storage), requests = [], views = [];
@@ -37,7 +37,7 @@ test("recording starts only after its valid empty Engine draft has been confirme
   assert.equal(h.controller.snapshot().state, "starting");
   assert.equal(type(h.controller, "too-soon"), null);
   assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0][2].source, "case: 录制草稿\nrequires: {}\nsteps: []\n");
+  assert.equal(h.requests[0][2].source, recordingSource([]));
   assert.equal(h.requests[0][2].caseId, undefined);
   pending.resolve(receipt(owner.workspaceId, h.requests[0][2]));
   await start;
@@ -81,12 +81,8 @@ test("confirmed inputs append serially to one draft with exact CAS revisions and
   gate.resolve();
   await Promise.all([completeFirst, completeSecond, h.controller.complete(third, "settled_ok")]);
   assert.deepEqual(h.requests.slice(1).map((request) => [request[2].caseId, request[2].expectedRevision]),
-    [["original-case", 1], ["original-case", 2], ["original-case", 3]]);
-  assert.equal(h.requests.at(-1)[2].source, recordingSource([
-    { type: { selector: { id: "username" }, value: "a", replace: false } },
-    { type: { selector: { id: "username" }, value: "b", replace: false } },
-    { type: { selector: { id: "username" }, value: "", replace: true } },
-  ]));
+    [["original-case",1],["original-case",2],["original-case",3]]);
+  assert.equal(h.requests.at(-1)[2].source, recordingSource([{operation:'type',params:{ selector: { id: "username" }, text: "a", replace: false }},{operation:'type',params:{ selector: { id: "username" }, text: "b", replace: false }},{operation:'type',params:{ selector: { id: "username" }, text: "", replace: true }}]));
   assert.equal(h.controller.snapshot().savedSteps, 3);
   assert.equal(h.controller.snapshot().revision, 4);
 });
@@ -132,7 +128,7 @@ test("a coordinate counter tap resolved through true ancestry saves only after i
     await h.controller.start();
     const admission = h.controller.admit("counter-input", "tap", { x: 50, y: 50 }, tree);
     assert.ok(admission);
-    assert.deepEqual(admission.step, { tap: { id: "vilox-counter" } });
+    assert.deepEqual(admission.step, {operation:'tap',params:{selector:{ id: "vilox-counter" }}});
     await tick();
     assert.equal(h.requests.length, 1, "admission alone never saves a device action");
     assert.equal(h.controller.snapshot().savedSteps, 0);
@@ -141,7 +137,7 @@ test("a coordinate counter tap resolved through true ancestry saves only after i
       assert.equal(h.requests.length, 2);
       assert.equal(h.requests[1][2].caseId, "original-case");
       assert.equal(h.requests[1][2].expectedRevision, 1);
-      assert.equal(h.requests[1][2].source, recordingSource([{ tap: { id: "vilox-counter" } }]));
+      assert.equal(h.requests[1][2].source, recordingSource([{operation:'tap',params:{selector:{ id: "vilox-counter" }}}]));
       assert.equal(h.controller.snapshot().savedSteps, 1);
       assert.equal(h.controller.snapshot().revision, 2);
     } else {
@@ -191,7 +187,7 @@ test("duplicate input identity or completion cannot append twice", async () => {
   await h.controller.complete(admission, "settled_ok");
   assert.equal(h.requests.length, 2);
   assert.equal(h.controller.snapshot().savedSteps, 1);
-  assert.ok(h.requests.at(-1)[2].source.includes('"value":"first"'));
+  assert.ok(h.requests.at(-1)[2].source.includes('.type("first",'));
   assert.ok(!h.requests.at(-1)[2].source.includes("different"));
 });
 
@@ -257,7 +253,7 @@ test("CAS conflicts and lost save responses stop artifact writes without retryin
     await h.controller.complete(admission, "settled_ok");
     await h.controller.start();
     assert.equal(h.requests.length, 2);
-    assert.deepEqual(h.requests.map((request) => request[0]), ["case.save", "case.save"]);
+    assert.deepEqual(h.requests.map((request) => request[0]), ["case.save","case.save"]);
   }
 });
 

@@ -1,3 +1,4 @@
+import type { MethodParams } from "../generated/protocol";
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
@@ -40,7 +41,7 @@ export async function reviewRecordedCheck(workspace: string, attemptId: string, 
     throw new Error("此检查没有可复核的已执行断言。");
   if (check.assertion.value || check.assertion.web)
     throw new Error("此检查的证据类型尚不支持模型复核。");
-  const result = await invoke<ModelReview>("model.review", workspace, { attemptId, obligationId: check.obligationId });
+  const result = await invoke("model.review", workspace, { attemptId, obligationId: check.obligationId });
   if (!["pass", "fail", "unverified"].includes(result.status) || typeof result.publicExplanation !== "string")
     throw new Error("模型复核返回了无效结果。");
   return `${result.status} · ${result.publicExplanation}`;
@@ -271,8 +272,12 @@ export function RunTable({
 }
 export type ReportProtection = { state: "pending" | "protected" | "unprotected"; expiresAt?: string; error?: string };
 type ReportLease = { leaseId: string; workspaceId: string; runId: string; expiresAt: string };
+type ReportLeaseArgs = [method: "report.open", params: MethodParams<"report.open">] |
+  [method: "report.renew", params: MethodParams<"report.renew">] |
+  [method: "report.close", params: MethodParams<"report.close">];
 export function protectReport(workspace: string, runId: string, changed: (value: ReportProtection) => void, io = {
-  invoke: <T,>(method: string, params: Record<string, unknown>) => call<T>(method, workspace, params),
+  invoke: (...[method, params]: ReportLeaseArgs) => method === "report.open" ? call(method, workspace, params)
+    : method === "report.renew" ? call(method, workspace, params) : call(method, workspace, params),
   schedule: (callback: () => void, ms: number) => setTimeout(callback, ms),
   clear: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
   now: () => Date.now(),
@@ -308,13 +313,13 @@ export function protectReport(workspace: string, runId: string, changed: (value:
     expiry = io.schedule(() => fail(new Error("证据保留保护已到期；未确认续约")), Date.parse(value.expiresAt) - io.now());
     renewal = io.schedule(() => {
       renewal = undefined;
-      void io.invoke<ReportLease>("report.renew", { leaseId }).then((renewed) => {
+      void io.invoke("report.renew", { leaseId }).then((renewed) => {
         if (!disposed && !failed) protectedUntil(validate(renewed, leaseId));
       }).catch(fail);
     }, Math.min(30000, Math.max(1, (Date.parse(value.expiresAt) - io.now()) / 2)));
   }
   changed({ state: "pending" });
-  void io.invoke<ReportLease>("report.open", { runId }).then((value) => {
+  void io.invoke("report.open", { runId }).then((value) => {
     const valid = validate(value);
     leaseId = valid.leaseId;
     if (disposed) close(leaseId);
@@ -333,7 +338,7 @@ export async function openCurrentEvidence({ workspace, evidenceId, online, curre
   workspace: string; evidenceId: string; online: boolean; current: () => boolean;
   opened: (value: EvidenceValue) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
 }, io = {
-  read: (workspace: string, evidenceId: string) => call<EvidenceValue>("evidence.read", workspace, { evidenceId }),
+  read: (workspace: string, evidenceId: string) => call("evidence.read", workspace, { evidenceId }),
   remember: cacheEvidence,
   cached: cachedEvidence,
 }) {

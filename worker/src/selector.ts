@@ -1,42 +1,5 @@
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { createHash } from "node:crypto";
-import schema from "./generated/schema.json" with { type: "json" };
 import type { AttemptResolveParams, AttemptResolveResult, Selector, TextMatch } from "./generated/protocol.js";
 export type { Selector, TextMatch } from "./generated/protocol.js";
-
-// The canonical schema validates AST shape only. RE2 compilation and all native
-// matching stay in Engine; in particular no author pattern is run by JavaScript.
-const selectorShape = new Ajv2020({ strict: false, validateFormats: false }).compile({
-  $defs: schema.$defs,
-  $ref: "#/$defs/Selector",
-});
-export function validateSelectorShape(value: unknown): asserts value is Selector {
-  if (!selectorShape(value)) throw new SelectorError("FLOW_SELECTOR_SHAPE_INVALID");
-}
-export interface FlowSelectorSource {
-  source: string;
-  sourceHash: string;
-  selectors: Selector[];
-  assetPaths: string[];
-}
-const collectedFlows = new WeakMap<object, Map<string, FlowSelectorSource>>();
-/** This private SDK ledger is populated only after a whole Flow parses. It is
- * compiler output from this collection, not project config or author metadata. */
-export function recordFlowSelectors(owner: object, source: string, selectors: readonly Selector[]): void {
-  let sources = collectedFlows.get(owner);
-  if (!sources) collectedFlows.set(owner, sources = new Map());
-  const sourceHash = createHash("sha256").update(source).digest("hex");
-  sources.set(sourceHash, { source, sourceHash, selectors: structuredClone([...selectors]), assetPaths: sources.get(sourceHash)?.assetPaths ?? [] });
-}
-export function bindFlowAsset(owner: object, path: string, source: string): void {
-  const sourceHash = createHash("sha256").update(source).digest("hex");
-  const parsed = collectedFlows.get(owner)?.get(sourceHash);
-  if (!parsed || parsed.source !== source) throw new SelectorError("FLOW_SELECTOR_DECLARATION_INVALID");
-  if (!parsed.assetPaths.includes(path)) parsed.assetPaths.push(path);
-}
-export function flowSelectorSources(owner: object): FlowSelectorSource[] {
-  return structuredClone([...(collectedFlows.get(owner)?.values() ?? [])]);
-}
 
 /** Native matching belongs to Engine; these functions only construct its AST. */
 export function immutableSelector(selector: Selector): Selector {

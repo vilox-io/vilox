@@ -40,7 +40,11 @@ func (s *Supervisor) Recover(ctx context.Context) error {
 			continue
 		}
 		worker.Status = "closed"
-		worker.ProofRef = "worker-group-absent:" + worker.OwnerID + ":" + strconv.FormatInt(group, 10)
+		prefix := "worker-group-absent:"
+		if worker.Kind == "worker_context" {
+			prefix = "worker-context-group-absent:"
+		}
+		worker.ProofRef = prefix + worker.OwnerID + ":" + strconv.FormatInt(group, 10)
 		worker.Reason = "prior local worker process group no longer exists; remote results unchanged"
 		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: source.Workspace, Value: worker, Expected: &source.Revision}}, "worker.recovered", worker.OwnerID, map[string]any{"processGroupId": group}); err != nil {
 			return err
@@ -106,7 +110,7 @@ func (g *workerRecovery) check(ctx context.Context, db *store.Store) error {
 		if err != nil {
 			return err
 		}
-		if closure.ResourceID != id || closure.Kind != "worker_process" || !workerClosureRetired(closure) {
+		if closure.ResourceID != id || (closure.Kind != "worker_process" && closure.Kind != "worker_context") || !workerClosureRetired(closure) {
 			remaining = append(remaining, id)
 		}
 	}

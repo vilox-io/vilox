@@ -110,7 +110,7 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 	if err := o.Net.CloseAttempt(ctx, "w", s.SessionID, h.DeviceID, r.RunID, "managed"); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_process"}, {"operations", "attempt_operations"}} {
+	for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
 		c := contracts.ResourceClosure{ResourceID: "managed:" + kind.suffix, Kind: kind.kind, OwnerScope: "attempt", OwnerID: "managed", DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "fixture-retired:" + kind.suffix}
 		if err := o.Store.Put(ctx, "closure", c.ResourceID, "w", c); err != nil {
 			t.Fatal(err)

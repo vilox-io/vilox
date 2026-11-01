@@ -1,7 +1,8 @@
+import type {NativeCollectRequest} from "./generated/protocol.js";
 import type { Selector } from "./selector.js";
 export type CollectAttribute = "text" | "id" | "label" | "placeholder" | "hint" | "class" | "package" | "role" | "checked" | "selected" | "enabled" | "editable";
 export interface CollectField { selector?: Selector; attribute: CollectAttribute }
-export interface CollectOptions<L> {
+export interface CollectOptions<L> extends Pick<NativeCollectRequest,"app"> {
   container: L;
   /** Explicit visible boundary markers are required to prove the whole range. */
   start: L;

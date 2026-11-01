@@ -27,7 +27,7 @@ test("SDK network hit assertions emit the canonical millisecond contract", async
     });
   });
   await new Promise(resolve => server.listen(socket, resolve));
-  installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "network.vilox.ts", projectConfig: { run: { timeouts: { actionability: "1s" } } }, signal: new AbortController().signal, fenced: false, token: "isolated-contract", socket, attemptId: "attempt", workspaceId: "workspace" });
+  installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "network.vilox.ts", projectConfig: { run: { timeouts: { actionability: "1s" } } }, signal: new AbortController().signal, fenced: false, token: "isolated-contract", socket, attemptId: "attempt", workspaceId: "workspace" });
   const { context, cleanup } = await makeContext({ options: { requires: { hit: "network" } } });
   try {
     await context.net.expectHit("hit", { rule: "search", within: "1500ms" });
@@ -125,7 +125,7 @@ test("network fact reads use the canonical attempt protocol and keep opaque exac
     });
   });
   await new Promise(resolve => server.listen(socket, resolve));
-  installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "network.vilox.ts", projectConfig: { run: { timeouts: { actionability: "1s" } } }, signal: new AbortController().signal, fenced: false, token: "isolated-contract", socket, attemptId: "attempt", workspaceId: "workspace" });
+  installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "network.vilox.ts", projectConfig: { run: { timeouts: { actionability: "1s" } } }, signal: new AbortController().signal, fenced: false, token: "isolated-contract", socket, attemptId: "attempt", workspaceId: "workspace" });
   const { context, cleanup } = await makeContext({ options: { requires: {} } });
   try {
     await context.net.flows({path: "/search"});

@@ -1,5 +1,5 @@
-import type { CaseDraft, UINode } from "./generated/protocol";
-import type { StudioRequestReference } from "./bridge";
+import type { CaseDraft, UINode, MethodParams } from "./generated/protocol";
+import type { call, StudioRequestReference } from "./bridge";
 import { recordStep, type RecordedStep } from "./recording.ts";
 
 const title = "录制草稿";
@@ -22,7 +22,7 @@ export type RecordingDraftView = {
   revision?: number;
   message: string;
 };
-type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>, requestId?: string) => Promise<T>;
+type Invoke = typeof call;
 export type RecordingDraftIO = {
   invoke: Invoke;
   reference: (method: string, workspace: string) => StudioRequestReference;
@@ -73,11 +73,22 @@ export function recordingSaveCache(storage: Pick<Storage, "getItem" | "setItem">
 }
 
 export function recordingSource(steps: readonly RecordedStep[]): string {
-  return `case: ${title}\nrequires: {}\nsteps:${steps.length ? "\n" + steps.map((step) => "  - " + JSON.stringify(step)).join("\n") : " []"}\n`;
+  const literal = (value: unknown) => JSON.stringify(value);
+  const statements = steps.map((step) => {
+    switch (step.operation) {
+      case "launch": case "terminate": return `await context.app.${step.operation}(${literal(step.params)});`;
+      case "key": return `await context.ui.key(${literal(step.params.key)});`;
+      case "swipe": return `await context.ui.swipe(${literal(step.params)});`;
+      case "tap": return `await context.ui.locator(${literal(step.params.selector)}).click();`;
+      case "type": return `await context.ui.locator(${literal(step.params.selector)}).type(${literal(step.params.text)}, {replace: ${literal(step.params.replace)}});`;
+    }
+  });
+  return `import { test } from '@vilox/test';\n\ntest(${literal(title)}, { requires: {} }, async context => {\n${statements.map((statement) => "  " + statement).join("\n")}\n});\n`;
 }
 
-function savedDraft(value: CaseDraft, locator: RecordingSaveLocator, source?: string): CaseDraft {
-  if (!value || value.workspaceId !== locator.request.workspaceId || !boundedId(value.caseId) || value.sourceKind !== "flow" || value.draft !== true ||
+function savedDraft(receipt: unknown, locator: RecordingSaveLocator, source?: string): CaseDraft {
+  const value = receipt as CaseDraft | undefined;
+  if (!value || value.workspaceId !== locator.request.workspaceId || !boundedId(value.caseId) || value.sourceKind !== "typescript" || value.draft !== true ||
       !Number.isSafeInteger(value.revision) || value.revision < 1 || typeof value.source !== "string" ||
       (locator.caseId !== undefined && (value.caseId !== locator.caseId || value.revision !== locator.expectedRevision! + 1)) ||
       (locator.caseId === undefined && value.revision !== 1) || (source !== undefined && value.source !== source))
@@ -89,8 +100,7 @@ export async function readRecordingSave(locator: RecordingSaveLocator, invoke: I
   { state: "unconfirmed"; message: string } | { state: "failed"; message: string } | { state: "saved"; draft: CaseDraft; message: string }
 > {
   if (!isLocator(locator)) throw new Error("录制保存定位符无效。");
-  const result = await invoke<{ status: string; result?: { result?: CaseDraft; error?: { code: string; message: string } } }>(
-    "request.status", locator.request.workspaceId, { method: locator.request.method, requestId: locator.request.requestId });
+  const result = await invoke("request.status", locator.request.workspaceId, { method: locator.request.method, requestId: locator.request.requestId });
   if (result.status !== "complete" || !result.result)
     return { state: "unconfirmed", message: "原保存请求仍未确认；不会重新提交草稿或重放设备操作。" };
   if (result.result.error?.code) return { state: "failed", message: `原保存请求已失败：${result.result.error.code}。已保存的旧草稿仍可在用例页查看。` };
@@ -127,10 +137,11 @@ export function createRecordingDraft(owner: { workspaceId: string; deviceId: str
       return false;
     }
     try {
-      const value = await io.invoke<CaseDraft>("case.save", owner.workspaceId, {
-        title, sourceKind: "flow", source,
-        ...(draft ? { caseId: draft.caseId, expectedRevision: draft.revision } : {}),
-      }, locator.request.requestId);
+      const content = { title, sourceKind: "typescript" as const, source };
+      const params: MethodParams<"case.save"> = draft
+        ? { ...content, caseId: draft.caseId, expectedRevision: draft.revision }
+        : content;
+      const value = await io.invoke("case.save", owner.workspaceId, params, locator.request.requestId);
       draft = savedDraft(value, locator, source);
       steps = proposed;
     } catch (error) {

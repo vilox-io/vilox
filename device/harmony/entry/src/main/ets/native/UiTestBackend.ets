@@ -26,6 +26,8 @@ export interface UiTestBackend {
   getDisplaySize(): Promise<NativePoint>;
   getDisplayRotation(): Promise<number>;
   click(x: number, y: number): Promise<void>;
+  longClick(x: number, y: number, durationMs: number): Promise<void>;
+  doubleClick(x: number, y: number): Promise<void>;
   inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void>;
   pressBack(): Promise<void>;
   triggerKey(code: number): Promise<void>;

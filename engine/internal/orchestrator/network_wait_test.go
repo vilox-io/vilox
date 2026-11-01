@@ -236,8 +236,52 @@ func TestNetworkWaitTerminalIncompleteRemainsUnverified(t *testing.T) {
 }
 func TestNetworkWaitOpenTimeoutRetainsActualFlowEvidence(t *testing.T) {
 	f := newNetworkWaitFixture(t, "route-only")
-	f.request("/open")
-	open := f.flow("/open", "open")
+	requestCtx, cancelRequest := context.WithCancel(t.Context())
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, f.origin.URL+"/open", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestDone := make(chan error, 1)
+	go func() {
+		response, err := f.client.Do(request)
+		if err == nil {
+			_, err = io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+		}
+		requestDone <- err
+	}()
+	defer func() {
+		cancelRequest()
+		if err := <-requestDone; !errors.Is(err, context.Canceled) {
+			t.Error("gated producer did not retire through cancellation", err)
+		}
+	}()
+	// "open" includes both request admission and the later response-header
+	// checkpoint. Wait for that exact durable stage while the body stays gated.
+	ready, cancelReady := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancelReady()
+	var open contracts.Flow
+	for open.FlowID == "" {
+		wake := f.o.Store.Wake()
+		flows, err := f.o.Net.BindingFlows(ready, "w", f.a.BindingID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, flow := range flows {
+			if strings.HasSuffix(flow.URL, "/open") && flow.RuleID == "observed" && flow.Lifecycle == "open" && flow.Status == http.StatusOK && flow.ResponseContentType == "application/octet-stream" {
+				open = flow
+				break
+			}
+		}
+		if open.FlowID != "" {
+			break
+		}
+		select {
+		case <-wake:
+		case <-ready.Done():
+			t.Fatal("proxy did not commit the open response-header checkpoint", ready.Err())
+		}
+	}
 	start := time.Now()
 	c, err := f.check(context.Background(), 180)
 	if err != nil || c.Status != "unverified" || !strings.Contains(c.Message, "did not complete") {
@@ -247,8 +291,21 @@ func TestNetworkWaitOpenTimeoutRetainsActualFlowEvidence(t *testing.T) {
 	if elapsed < 180*time.Millisecond || elapsed > time.Second {
 		t.Fatal("original deadline reset or ignored", elapsed)
 	}
-	if captured := f.assertFlow(c, open); captured.Lifecycle != "open" {
+	captured := f.assertFlow(c, open)
+	if captured.Lifecycle != "open" || !captured.Incomplete || captured.Status != http.StatusOK || !reflect.DeepEqual(captured.ResponseHeaders, open.ResponseHeaders) {
 		t.Fatal("timeout evidence did not retain the open flow", captured)
+	}
+	data, item, release, err := f.o.Evidence.ReadOwned(t.Context(), captured.ExchangeRef, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var exchange contracts.NetworkExchange
+	if err := contracts.DecodeJSON(data, &exchange); err != nil {
+		t.Fatal(err)
+	}
+	if item.Kind != "network_exchange" || exchange.FlowID != captured.FlowID || exchange.Response.Status != captured.Status || http.Header(exchange.Response.Headers).Get("Content-Type") != captured.ResponseContentType {
+		t.Fatal("check's immutable exchange does not describe its captured stage", item, exchange, captured)
 	}
 }
 func TestNetworkWaitCancellationDoesNotRecordOrDispatch(t *testing.T) {

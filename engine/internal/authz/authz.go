@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,7 +28,8 @@ type Principal struct {
 	Revoked    bool     `json:"revoked"`
 }
 type Auth struct {
-	Store *store.Store
+	Store    *store.Store
+	mcpGates sync.Map
 }
 
 func New(s *store.Store) *Auth { return &Auth{Store: s} }

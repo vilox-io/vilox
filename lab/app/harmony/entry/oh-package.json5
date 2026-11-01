@@ -1,1 +1,1 @@
-{"name":"entry","version":"0.1.0","description":"Vilox Lab entry module","dependencies":{}}
+{"name":"entry","version":"1.1.1","description":"Vilox Lab entry module","dependencies":{"liblabgrpc.so":"file:./src/main/cpp/types/liblabgrpc"}}

@@ -57,14 +57,15 @@ func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocati
 	if err != nil {
 		return decision, err
 	}
-	if flow.FlowID != request.FlowID || flow.BindingID != request.BindingID || flow.RuleRevision != request.RuleRevision || flow.Lifecycle != "open" || flow.MockState != nil || flow.RuleID != "" {
+	if flow.FlowID != request.FlowID || flow.BindingID != request.BindingID || flow.Lifecycle != "open" || flow.MockState != nil || flow.RuleID != "" ||
+		flow.RuleRevision != request.RuleRevision && (request.ApplicationID == "" || request.SnapshotID == "" || flow.RuleSnapshotID != request.SnapshotID) {
 		return decision, ErrConflict
 	}
 	decision, err = s.allocateNetworkFlowState(ctx, tx, request)
 	if err != nil {
 		return decision, err
 	}
-	flow.RuleID, flow.MockState = request.Pin.RuleID, &decision
+	flow.RuleID, flow.RuleRevision, flow.MockState = request.Pin.RuleID, request.RuleRevision, &decision
 	if err = contracts.Validate("Flow", flow); err != nil {
 		return decision, err
 	}

@@ -9,7 +9,7 @@ import { build } from "esbuild";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 const require = createRequire(import.meta.url);
-let temporary, CaseEditor, FlowInputsEditor, Verification, VerificationDetails, CaseIterationDiff, GeneratedDraftLink, ReportView, readDraftReference;
+let temporary, CaseEditor, Verification, VerificationDetails, CaseIterationDiff, GeneratedDraftLink, ReportView, readDraftReference;
 before(async () => {
  temporary = await mkdtemp(join(tmpdir(), "vilox-case-iteration-ui-"));
  const output = join(temporary, "case.mjs");
@@ -22,14 +22,14 @@ before(async () => {
    ? `export const call=(...args)=>globalThis.__caseIterationBridge(...args); export class StudioError extends Error {} export const requestReference=()=>{throw new Error("unexpected verification controller execution");}`
    : `export * from ${JSON.stringify(require.resolve("react"))}; export {default} from ${JSON.stringify(require.resolve("react"))}; export const useState=value=>globalThis.__caseIterationHooks.state(value); export const useRef=value=>globalThis.__caseIterationHooks.ref(value); export const useEffect=(effect,deps)=>globalThis.__caseIterationHooks.effect(effect,deps);` }));
  } }] });
- ({ CaseEditor, FlowInputsEditor, Verification, VerificationDetails, CaseIterationDiff, GeneratedDraftLink, ReportView, readDraftReference } = await import(pathToFileURL(output).href));
+ ({ CaseEditor, Verification, VerificationDetails, CaseIterationDiff, GeneratedDraftLink, ReportView, readDraftReference } = await import(pathToFileURL(output).href));
 });
 after(async()=>{if(temporary)await rm(temporary,{recursive:true});});
 function elements(element,type){if(!element||typeof element!=="object")return[];const children=[element.props?.children].flat(Infinity);return[...(element.type===type?[element]:[]),...children.flatMap(child=>elements(child,type))];}
 function harness(dispatch,draftOverrides={},propOverrides={},component=CaseEditor){
  const slots=[],effects=[],requests=[],errors=[],pending=[];let cursor=0,dirty=false,tree;
  const hooks={state(initial){const index=cursor++;slots[index]??={value:typeof initial==="function"?initial():initial};return[slots[index].value,next=>{const value=typeof next==="function"?next(slots[index].value):next;if(!Object.is(value,slots[index].value)){slots[index].value=value;dirty=true;}}];},ref(initial){const index=cursor++;slots[index]??={value:{current:initial}};return slots[index].value;},effect(effect,deps){const index=cursor++,prior=slots[index];if(!prior||deps.some((value,at)=>!Object.is(value,prior.deps[at])))effects.push(()=>{prior?.cleanup?.();slots[index]={deps,cleanup:effect()};});}};
- const draft={caseId:"search",workspaceId:"w",revision:4,title:"Search",source:"case: Search\nrequires: {}\nsteps: [launch]\n",sourceKind:"flow",draft:true,updatedAt:"now",inputs:{query:""},mockScopes:{},documentRefs:[],...draftOverrides};
+ const draft={caseId:"search",workspaceId:"w",revision:4,title:"Search",source:"import {test} from '@vilox/test';test(\"Search\",{requires:{}},async()=>{});",sourceKind:"typescript",draft:true,updatedAt:"now",inputs:{query:""},mockScopes:{},documentRefs:[],...draftOverrides};
  const props={workspace:"w",devices:[],drafts:[draft],versions:[],online:true,asOf:"0",openRun(){},openReport(){},...propOverrides,perform(fn){const promise=Promise.resolve().then(fn).catch(error=>errors.push(error));pending.push(promise);return promise;}};
  globalThis.__caseIterationBridge=async(...args)=>{requests.push(args);return dispatch(...args);};
  function render(){globalThis.__caseIterationHooks=hooks;cursor=0;dirty=false;tree=component(props);for(const effect of effects.splice(0))effect();}
@@ -38,7 +38,7 @@ function harness(dispatch,draftOverrides={},propOverrides={},component=CaseEdito
  const button=text=>elements(tree,"button").find(item=>label(item).includes(text));
  render();return {draft,props,requests,errors,render,settle,button,elements:type=>elements(tree,type),tree:()=>tree,verification:()=>elements(tree,Verification)[0],close(){for(const slot of slots)slot?.cleanup?.();delete globalThis.__caseIterationHooks;delete globalThis.__caseIterationBridge;}};
 }
-const iteration={baseline:{caseId:"search",revision:2,source:"case: Original",inputs:{},mockScopes:{}},baselineHash:"baseline",candidateHash:"candidate",changesHash:"changes",state:"review_required",changes:[{category:"check",operation:"modify",id:"search-result",occurrence:1,before:{ui:{text:{equals:"Original"}}},after:{ui:{id:"result"}}}]};
+const iteration={baseline:{caseId:"search",revision:2,source:"import {test} from '@vilox/test';test(\"Original\",{requires:{}},async()=>{});",inputs:{},mockScopes:{}},baselineHash:"baseline",candidateHash:"candidate",changesHash:"changes",state:"review_required",changes:[{category:"check",operation:"modify",id:"search-result",occurrence:1,before:{ui:{text:{equals:"Original"}}},after:{ui:{id:"result"}}}]};
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve};};
 const tick=()=>new Promise(done=>setImmediate(done));
 const input=(ui,label)=>ui.elements("textarea").find(item=>item.props["aria-label"]===label);
@@ -53,20 +53,20 @@ async function select(ui){await ui.settle();ui.button("Search").props.onClick();
 test("typing during save preserves newer source and adopts only the saved revision metadata",async()=>{
  const waiting=deferred();let count=0;
  const ui=harness(async(method,_workspace,params)=>{assert.equal(method,"case.save");return ++count===1?waiting.promise:{...ui.draft,...params,revision:6,iteration:{...iteration,candidateHash:"next"}};},{iteration});
- try{await select(ui);input(ui,"Flow 源码").props.onChange({target:{value:"case: Saved A"}});await ui.settle();ui.button("保存草稿").props.onClick();await tick();ui.render();
-  assert.equal(ui.button("保存草稿").props.disabled,true);input(ui,"Flow 源码").props.onChange({target:{value:"case: Newer B"}});ui.render();
-  waiting.resolve({...ui.draft,source:"case: Saved A",revision:5,iteration});await ui.settle();
-  assert.equal(input(ui,"Flow 源码").props.value,"case: Newer B");assert.equal(difference(ui).dirty,true);assert.equal(difference(ui).draft.revision,5);assert.equal(difference(ui).draft.source,"case: Saved A");
-  ui.button("保存草稿").props.onClick();await ui.settle();assert.equal(ui.requests[1][2].expectedRevision,5);assert.equal(ui.requests[1][2].source,"case: Newer B");assert.equal(difference(ui).dirty,false);assert.equal(difference(ui).draft.iteration.candidateHash,"next");
+ try{await select(ui);input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"Saved A\",{requires:{}},async()=>{});"}});await ui.settle();ui.button("保存草稿").props.onClick();await tick();ui.render();
+  assert.equal(ui.button("保存草稿").props.disabled,true);input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"Newer B\",{requires:{}},async()=>{});"}});ui.render();
+  waiting.resolve({...ui.draft,source:"import {test} from '@vilox/test';test(\"Saved A\",{requires:{}},async()=>{});",revision:5,iteration});await ui.settle();
+  assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"Newer B\",{requires:{}},async()=>{});");assert.equal(difference(ui).dirty,true);assert.equal(difference(ui).draft.revision,5);assert.equal(difference(ui).draft.source,"import {test} from '@vilox/test';test(\"Saved A\",{requires:{}},async()=>{});");
+  ui.button("保存草稿").props.onClick();await ui.settle();assert.equal(ui.requests[1][2].expectedRevision,5);assert.equal(ui.requests[1][2].source,"import {test} from '@vilox/test';test(\"Newer B\",{requires:{}},async()=>{});");assert.equal(difference(ui).dirty,false);assert.equal(difference(ui).draft.iteration.candidateHash,"next");
  }finally{ui.close();}
 });
-for(const edited of ["inputs","mock","title","kind"]){test(`${edited} edits invalidate saved diff and the reviewed version`,async()=>{
+for(const edited of ["source","mock","title","projectEntry"]){test(`${edited} edits invalidate saved diff and the reviewed version`,async()=>{
  const ui=harness(async(_method,_workspace,params)=>({...ui.draft,...params,revision:5,iteration}),{iteration});
  try{await select(ui);assert.equal(difference(ui).dirty,false);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();assert.ok(reviewForm(ui));
-  if(edited==="inputs")elements(ui.tree(),FlowInputsEditor)[0].props.change('{"query":"later"}');
+  if(edited==="source")input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test('changed',{requires:{}},async()=>{});"}});
   if(edited==="mock")input(ui,"草稿 Mock scopes JSON").props.onChange({target:{value:'{"search":[{"id":"new"}]}'}});
   if(edited==="title")ui.elements("input").find(item=>item.props["aria-label"]==="用例标题").props.onChange({target:{value:"Edited title"}});
-  if(edited==="kind"){ui.button("代码").props.onClick();ui.render();ui.elements("textarea").find(item=>item.props.name==="entries").props.onChange({target:{value:"tests/new.vilox.ts"}});}
+  if(edited==="projectEntry"){ui.button("项目文件").props.onClick();ui.render();ui.elements("textarea").find(item=>item.props.name==="entries").props.onChange({target:{value:"tests/new.vilox.ts"}});}
   await ui.settle();assert.equal(difference(ui).dirty,true);assert.equal(reviewForm(ui),undefined);assert.equal(ui.requests.length,1);
  }finally{ui.close();}
 });}
@@ -78,11 +78,11 @@ test("trial saves once for review and confirmation sends exactly that revision w
 });
 test("retained old confirmation handler cannot execute after a local edit",async()=>{
  const ui=harness(async(_method,_workspace,params)=>({...ui.draft,...params,revision:5,iteration}),{iteration});
- try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();const oldForm=reviewForm(ui);input(ui,"Flow 源码").props.onChange({target:{value:"case: changed after review"}});await ui.settle();assert.equal(reviewForm(ui),undefined);await confirm(ui,oldForm);assert.deepEqual(ui.requests.map(item=>item[0]),["case.save"]);assert.match(ui.errors[0].message,/审阅后内容已变化/);}finally{ui.close();}
+ try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();const oldForm=reviewForm(ui);input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"changed after review\",{requires:{}},async()=>{});"}});await ui.settle();assert.equal(reviewForm(ui),undefined);await confirm(ui,oldForm);assert.deepEqual(ui.requests.map(item=>item[0]),["case.save"]);assert.match(ui.errors[0].message,/审阅后内容已变化/);}finally{ui.close();}
 });
 test("typing while trial preparation saves cannot open an unreviewed modal",async()=>{
  const waiting=deferred(),ui=harness(async()=>waiting.promise,{iteration});
- try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await tick();ui.render();input(ui,"Flow 源码").props.onChange({target:{value:"case: later"}});ui.render();waiting.resolve({...ui.draft,revision:5,iteration});await ui.settle();assert.equal(reviewForm(ui),undefined);assert.equal(difference(ui).dirty,true);assert.equal(input(ui,"Flow 源码").props.value,"case: later");assert.match(ui.errors[0].message,/后续修改/);}finally{ui.close();}
+ try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await tick();ui.render();input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"later\",{requires:{}},async()=>{});"}});ui.render();waiting.resolve({...ui.draft,revision:5,iteration});await ui.settle();assert.equal(reviewForm(ui),undefined);assert.equal(difference(ui).dirty,true);assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"later\",{requires:{}},async()=>{});");assert.match(ui.errors[0].message,/后续修改/);}finally{ui.close();}
 });
 test("freeze confirms the reviewed saved version without re-saving",async()=>{
  const ui=harness(async(method,_workspace,params)=>method==="case.save"?{...ui.draft,...params,revision:5,iteration}:{version:1},{iteration});
@@ -93,12 +93,12 @@ test("trial CAS conflict stays explicit without automatically re-saving or retry
  try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();await confirm(ui);assert.deepEqual(ui.requests.map(item=>item[0]),["case.save","case.tryDraft"]);assert.match(ui.errors[0].message,/REVISION_CONFLICT/);assert.ok(reviewForm(ui));}finally{ui.close();}
 });
 test("exploration opens exact ID among equal titles without saving",async()=>{
- const ui=harness(async()=>{await tick();return{...ui.draft,caseId:"device-b-draft",title:"Shared title",source:"case: B exact",revision:1};},{}, {openRequest:{workspaceId:"w",caseId:"device-b-draft",revision:1,request:1}});
- try{await ui.settle();assert.equal(input(ui,"Flow 源码").props.value,"case: B exact");assert.equal(difference(ui).draft.caseId,"device-b-draft");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get"]);}finally{ui.close();}
+ const ui=harness(async()=>{await tick();return{...ui.draft,caseId:"device-b-draft",title:"Shared title",source:"import {test} from '@vilox/test';test(\"B exact\",{requires:{}},async()=>{});",revision:1};},{}, {openRequest:{workspaceId:"w",caseId:"device-b-draft",revision:1,request:1}});
+ try{await ui.settle();assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"B exact\",{requires:{}},async()=>{});");assert.equal(difference(ui).draft.caseId,"device-b-draft");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get"]);}finally{ui.close();}
 });
 test("changed exploration revision requires explicit opening of current version and re-read",async()=>{
- const ui=harness(async()=>{await tick();return{...ui.draft,revision:3,source:"case: latest r3"};},{}, {openRequest:{workspaceId:"w",caseId:"search",revision:1,request:1}});
- try{await ui.settle();assert.equal(difference(ui).draft,undefined);assert.ok(ui.button("明确打开当前 r"));assert.equal(input(ui,"Flow 源码").props.value.includes("latest"),false);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,3);assert.equal(input(ui,"Flow 源码").props.value,"case: latest r3");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get","case.get"]);}finally{ui.close();}
+ const ui=harness(async()=>{await tick();return{...ui.draft,revision:3,source:"import {test} from '@vilox/test';test(\"latest r3\",{requires:{}},async()=>{});"};},{}, {openRequest:{workspaceId:"w",caseId:"search",revision:1,request:1}});
+ try{await ui.settle();assert.equal(difference(ui).draft,undefined);assert.ok(ui.button("明确打开当前 r"));assert.equal(input(ui,"TypeScript 源码").props.value.includes("latest"),false);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,3);assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"latest r3\",{requires:{}},async()=>{});");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get","case.get"]);}finally{ui.close();}
 });
 for(const condition of ["missing","offline","wrong-workspace"]){test(`exploration ${condition} never selects a different or cached draft`,async()=>{
  const ui=harness(async()=>{throw Object.assign(new Error("missing"),{code:"NOT_FOUND"});},{}, {online:condition!=="offline",openRequest:{workspaceId:condition==="wrong-workspace"?"other":"w",caseId:"search",revision:1,request:1}});
@@ -106,12 +106,12 @@ for(const condition of ["missing","offline","wrong-workspace"]){test(`exploratio
 });}
 test("workspace changes and local typing discard a late source draft read",async()=>{
  for(const change of ["workspace","typing"]){const waiting=deferred(),ui=harness(async()=>waiting.promise,{}, {openRequest:{workspaceId:"w",caseId:"search",revision:4,request:1}});
-  try{await tick();ui.render();if(change==="workspace"){ui.props.workspace="other";ui.props.openRequest=undefined;}else input(ui,"Flow 源码").props.onChange({target:{value:"case: keep typing"}});ui.render();waiting.resolve(ui.draft);await ui.settle();assert.equal(difference(ui).draft,undefined);if(change==="typing")assert.equal(input(ui,"Flow 源码").props.value,"case: keep typing");}finally{ui.close();}
+  try{await tick();ui.render();if(change==="workspace"){ui.props.workspace="other";ui.props.openRequest=undefined;}else input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"keep typing\",{requires:{}},async()=>{});"}});ui.render();waiting.resolve(ui.draft);await ui.settle();assert.equal(difference(ui).draft,undefined);if(change==="typing")assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"keep typing\",{requires:{}},async()=>{});");}finally{ui.close();}
  }
 });
 test("verification snapshot loading checks latest revision instead of exposing old content as current",async()=>{
- const ui=harness(async()=>({...ui.draft,revision:6,source:"case: Current six"}));
- try{await select(ui);ui.verification().props.loadDraft({...ui.draft,revision:3,source:"case: Old three"});await ui.settle();assert.equal(input(ui,"Flow 源码").props.value,ui.draft.source);assert.ok(ui.button("明确打开当前 r"));assert.equal(difference(ui).draft.revision,4);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,6);}finally{ui.close();}
+ const ui=harness(async()=>({...ui.draft,revision:6,source:"import {test} from '@vilox/test';test(\"Current six\",{requires:{}},async()=>{});"}));
+ try{await select(ui);ui.verification().props.loadDraft({...ui.draft,revision:3,source:"import {test} from '@vilox/test';test(\"Old three\",{requires:{}},async()=>{});"});await ui.settle();assert.equal(input(ui,"TypeScript 源码").props.value,ui.draft.source);assert.ok(ui.button("明确打开当前 r"));assert.equal(difference(ui).draft.revision,4);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,6);}finally{ui.close();}
 });
 
 test("canonical iteration rendering shows baseline, saved revision, actual before/after and unknown state",()=>{
@@ -164,21 +164,21 @@ test("reference reader requires the exact workspace, ID and current revision",as
  assert.equal(draft.revision,9);assert.equal(calls,1);
 });
 
-for(const field of ["inputs","mock","title"]){test(`a late save cannot overwrite later ${field} edits`,async()=>{
+for(const field of ["source","mock","title"]){test(`a late save cannot overwrite later ${field} edits`,async()=>{
  const waiting=deferred(),ui=harness(async()=>waiting.promise,{iteration});
  try{await select(ui);ui.button("保存草稿").props.onClick();await tick();ui.render();
-  if(field==="inputs")elements(ui.tree(),FlowInputsEditor)[0].props.change('{"query":"newer input"}');
+  if(field==="source")input(ui,"TypeScript 源码").props.onChange({target:{value:"// newer source"}});
   if(field==="mock")input(ui,"草稿 Mock scopes JSON").props.onChange({target:{value:'{"fresh":[{"id":"fresh-rule"}]}'}});
   if(field==="title")ui.elements("input").find(item=>item.props["aria-label"]==="用例标题").props.onChange({target:{value:"Newer title"}});
   ui.render();waiting.resolve({...ui.draft,revision:5,iteration});await ui.settle();assert.equal(difference(ui).dirty,true);assert.equal(difference(ui).draft.revision,5);
-  if(field==="inputs")assert.match(elements(ui.tree(),FlowInputsEditor)[0].props.source,/newer input/);
+  if(field==="source")assert.match(input(ui,"TypeScript 源码").props.value,/newer source/);
   if(field==="mock")assert.match(input(ui,"草稿 Mock scopes JSON").props.value,/fresh-rule/);
   if(field==="title")assert.equal(ui.elements("input").find(item=>item.props["aria-label"]==="用例标题").props.value,"Newer title");
  }finally{ui.close();}
 });}
 test("a mismatched save response cannot change local identity or enable trial",async()=>{
  const ui=harness(async()=>({...ui.draft,workspaceId:"other",revision:5}),{iteration});
- try{await select(ui);input(ui,"Flow 源码").props.onChange({target:{value:"case: local remains"}});await ui.settle();ui.button("在设备上试跑草稿").props.onClick();await ui.settle();assert.equal(reviewForm(ui),undefined);assert.equal(difference(ui).draft.revision,4);assert.equal(input(ui,"Flow 源码").props.value,"case: local remains");assert.match(ui.errors[0].message,/身份或版本不一致/);}finally{ui.close();}
+ try{await select(ui);input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"local remains\",{requires:{}},async()=>{});"}});await ui.settle();ui.button("在设备上试跑草稿").props.onClick();await ui.settle();assert.equal(reviewForm(ui),undefined);assert.equal(difference(ui).draft.revision,4);assert.equal(input(ui,"TypeScript 源码").props.value,"import {test} from '@vilox/test';test(\"local remains\",{requires:{}},async()=>{});");assert.match(ui.errors[0].message,/身份或版本不一致/);}finally{ui.close();}
 });
 
 test("actual editor export shares the guarded save and downloads only its exact returned revision",async()=>{
@@ -187,14 +187,14 @@ test("actual editor export shares the guarded save and downloads only its exact 
  const anchor={click(){downloads.push(this.download);},remove(){}};
  globalThis.document={createElement(){return anchor;},body:{appendChild(){}}};URL.createObjectURL=()=>"blob:export";URL.revokeObjectURL=()=>{};
  const ui=harness(async(method,_workspace,params)=>method==="case.save"?{...ui.draft,...params,revision:5,iteration}:archive,{iteration});
- try{await select(ui);input(ui,"Flow 源码").props.onChange({target:{value:"case: export latest source"}});elements(ui.tree(),FlowInputsEditor)[0].props.change('{"query":""}');input(ui,"草稿 Mock scopes JSON").props.onChange({target:{value:'{"search":[{"id":"new-mock"}]}'}});await ui.settle();
-  ui.button("导出 TypeScript 与 Mock").props.onClick();await ui.settle();assert.deepEqual(ui.requests.map(item=>item[0]),["case.save","case.exportTS"]);assert.equal(ui.requests[0][2].source,"case: export latest source");assert.deepEqual(ui.requests[0][2].inputs,{query:""});assert.deepEqual(ui.requests[0][2].mockScopes,{search:[{id:"new-mock"}]});assert.deepEqual(ui.requests[1],["case.exportTS","w",{caseId:"search",expectedRevision:5}]);assert.deepEqual(downloads,["search.zip"]);assert.equal(ui.errors.length,0);
+ try{await select(ui);input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"export latest source\",{requires:{}},async()=>{});"}});input(ui,"草稿 Mock scopes JSON").props.onChange({target:{value:'{"search":[{"id":"new-mock"}]}'}});await ui.settle();
+  ui.button("导出 TypeScript 与 Mock").props.onClick();await ui.settle();assert.deepEqual(ui.requests.map(item=>item[0]),["case.save","case.exportTS"]);assert.equal(ui.requests[0][2].source,"import {test} from '@vilox/test';test(\"export latest source\",{requires:{}},async()=>{});");assert.equal(Object.hasOwn(ui.requests[0][2],"inputs"),false);assert.deepEqual(ui.requests[0][2].mockScopes,{search:[{id:"new-mock"}]});assert.deepEqual(ui.requests[1],["case.exportTS","w",{caseId:"search",expectedRevision:5}]);assert.deepEqual(downloads,["search.zip"]);assert.equal(ui.errors.length,0);
  }finally{ui.close();if(originalDocument===undefined)delete globalThis.document;else globalThis.document=originalDocument;URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
 });
-for(const failure of ["invalid-inputs","save-failed","late-edit"]){test(`export ${failure} never exports the previously saved draft`,async()=>{
+for(const failure of ["invalid-mock","save-failed","late-edit"]){test(`export ${failure} never exports the previously saved draft`,async()=>{
  const waiting=deferred(),ui=harness(async()=>{if(failure==="save-failed")throw new Error("save failed");return waiting.promise;},{iteration});
- try{await select(ui);if(failure==="invalid-inputs"){elements(ui.tree(),FlowInputsEditor)[0].props.change('{"query":false}');await ui.settle();}ui.button("导出 TypeScript 与 Mock").props.onClick();
-  if(failure==="late-edit"){await tick();ui.render();input(ui,"Flow 源码").props.onChange({target:{value:"case: newer than export save"}});ui.render();waiting.resolve({...ui.draft,revision:5,iteration});}
-  await ui.settle();assert.deepEqual(ui.requests.map(item=>item[0]),failure==="invalid-inputs"?[]:["case.save"]);assert.equal(ui.errors.length,1);
+ try{await select(ui);if(failure==="invalid-mock"){input(ui,"草稿 Mock scopes JSON").props.onChange({target:{value:"[]"}});await ui.settle();}ui.button("导出 TypeScript 与 Mock").props.onClick();
+  if(failure==="late-edit"){await tick();ui.render();input(ui,"TypeScript 源码").props.onChange({target:{value:"import {test} from '@vilox/test';test(\"newer than export save\",{requires:{}},async()=>{});"}});ui.render();waiting.resolve({...ui.draft,revision:5,iteration});}
+  await ui.settle();assert.deepEqual(ui.requests.map(item=>item[0]),failure==="invalid-mock"?[]:["case.save"]);assert.equal(ui.errors.length,1);
  }finally{ui.close();}
 });}

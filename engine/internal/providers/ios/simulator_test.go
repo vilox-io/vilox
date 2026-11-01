@@ -253,9 +253,8 @@ func prepFixture(t *testing.T) (*Provider, contracts.PreparationRecord, provider
 	runner := filepath.Join(products, "Debug-iphonesimulator", "ViloxAutomation-Runner.app")
 	writeBundle(t, runner, runnerBundleID, "iPhoneSimulator", 7, macho.CpuArm64)
 	writeBundle(t, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"), "dev.vilox.automation", "iPhoneSimulator", 7, macho.CpuArm64)
-	writeBundle(t, filepath.Join(products, "Debug-iphonesimulator", "ViloxMobile.app"), "dev.vilox.mobile", "iPhoneSimulator", 7, macho.CpuArm64)
 	descriptor := filepath.Join(products, "simulator.xctestrun")
-	config := map[string]any{"ViloxAutomation": map[string]any{"TestHostPath": "__TESTROOT__/Debug-iphonesimulator/ViloxAutomation-Runner.app", "TestBundlePath": "__TESTHOST__/PlugIns/ViloxAutomation.xctest", "UITargetAppPath": "__TESTROOT__/Debug-iphonesimulator/ViloxMobile.app"}}
+	config := map[string]any{"ViloxAutomation": map[string]any{"TestHostPath": "__TESTROOT__/Debug-iphonesimulator/ViloxAutomation-Runner.app", "TestBundlePath": "__TESTHOST__/PlugIns/ViloxAutomation.xctest"}}
 	raw, _ := json.Marshal(config)
 	if err := os.WriteFile(descriptor, raw, 0600); err != nil {
 		t.Fatal(err)

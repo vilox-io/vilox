@@ -1,8 +1,9 @@
-// Package bilibili decodes Bilibili-specific wire formats seen by the network
-// plane: Neuron RecordIO analytics batches, bapi gRPC frames and metadata.
+// Package bilibili decodes Neuron RecordIO analytics batches and infoc.AppEvent
+// payloads without owning network capture or device state.
 package bilibili
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"unicode/utf8"
@@ -55,33 +56,73 @@ type Record struct {
 	Payload []byte            `json:"payload"`
 }
 
-// RecordIOResult reports decoded records plus how many bytes were skipped
-// while resynchronising after corrupt data. Skipped bytes are never guessed.
+// RecordIOIssue identifies rejected bytes in a complete RecordIO message.
+// Expected is set for truncation and includes the header. Size is the number
+// of bytes actually present. Offsets and sizes refer to the original input.
+type RecordIOIssue struct {
+	Kind     RecordIOIssueKind `json:"kind"`
+	Offset   int               `json:"offset"`
+	Size     int               `json:"size"`
+	Expected int               `json:"expected,omitempty"`
+}
+
+type RecordIOIssueKind string
+
+const (
+	RecordIOInvalidHeader   RecordIOIssueKind = "invalid_header"
+	RecordIOInvalidMetadata RecordIOIssueKind = "invalid_metadata"
+	RecordIOTruncatedHeader RecordIOIssueKind = "truncated_header"
+	RecordIOTruncatedRecord RecordIOIssueKind = "truncated_record"
+)
+
+// RecordIOResult reports complete records and every rejected region. Skipped
+// counts corrupt bytes; a truncated suffix is reported in Issues separately.
+// Payloads and metadata values alias the input, which must remain unchanged.
 type RecordIOResult struct {
-	Records []Record `json:"records"`
-	Skipped int      `json:"skipped"`
+	Records []Record        `json:"records"`
+	Skipped int             `json:"skipped"`
+	Issues  []RecordIOIssue `json:"issues,omitempty"`
 }
 
 var errMetadata = errors.New("NEURON_RECORD_METADATA_INVALID")
 
-// ReadRecordIO decodes every valid record in data. Corrupt headers, bad
-// checksums, oversized or truncated records are skipped by scanning forward to
-// the next magic, matching the reference reader.
+// ReadRecordIO decodes a complete message, not an incremental stream. It
+// resynchronises after corrupt headers, but a valid header owns its declared
+// payload: an incomplete payload is never shortened or scanned for magic.
+// A truncated suffix ends decoding and is reported without accepting a record.
+// Stream callers must assemble a complete message before calling this function.
 func ReadRecordIO(data []byte) RecordIOResult {
 	result := RecordIOResult{Records: []Record{}}
 	offset := 0
-	for len(data)-offset >= recordHeadSize {
+	for offset < len(data) {
+		if len(data)-offset < recordHeadSize {
+			tail := data[offset:]
+			magicSize := min(len(tail), len(recordMagic))
+			if bytes.Equal(tail[:magicSize], []byte(recordMagic)[:magicSize]) {
+				result.Issues = append(result.Issues, RecordIOIssue{Kind: RecordIOTruncatedHeader, Offset: offset, Size: len(tail), Expected: recordHeadSize})
+				break
+			}
+			next := resync(data, offset)
+			result.Issues = append(result.Issues, RecordIOIssue{Kind: RecordIOInvalidHeader, Offset: offset, Size: next - offset})
+			result.Skipped += next - offset
+			offset = next
+			continue
+		}
 		head := data[offset : offset+recordHeadSize]
 		word := binary.BigEndian.Uint32(head[4:8])
 		size := int(word &^ metaBit)
 		if string(head[:4]) != recordMagic || sizeChecksum(word) != head[8] || size > maxRecordSize {
-			offset, result.Skipped = resync(data, offset, result.Skipped)
+			next := resync(data, offset)
+			result.Issues = append(result.Issues, RecordIOIssue{Kind: RecordIOInvalidHeader, Offset: offset, Size: next - offset})
+			result.Skipped += next - offset
+			offset = next
 			continue
 		}
 		start := offset + recordHeadSize
 		end := start + size
 		if end > len(data) {
-			end = len(data)
+			result.Issues = append(result.Issues, RecordIOIssue{Kind: RecordIOTruncatedRecord, Offset: offset, Size: len(data) - offset, Expected: recordHeadSize + size})
+			break
 		}
 		body := data[start:end]
 		record := Record{Offset: offset, Payload: body}
@@ -89,7 +130,8 @@ func ReadRecordIO(data []byte) RecordIOResult {
 		if word&metaBit != 0 {
 			meta, payload, err := parseMeta(body)
 			if err != nil {
-				result.Skipped += len(body)
+				result.Issues = append(result.Issues, RecordIOIssue{Kind: RecordIOInvalidMetadata, Offset: record.Offset, Size: recordHeadSize + len(body)})
+				result.Skipped += recordHeadSize + len(body)
 				continue
 			}
 			record.Meta, record.Payload = meta, payload
@@ -99,14 +141,14 @@ func ReadRecordIO(data []byte) RecordIOResult {
 	return result
 }
 
-func resync(data []byte, offset, skipped int) (int, int) {
-	start := offset
+func resync(data []byte, offset int) int {
 	for offset++; offset < len(data); offset++ {
-		if len(data)-offset >= len(recordMagic) && string(data[offset:offset+len(recordMagic)]) == recordMagic {
+		magicSize := min(len(data)-offset, len(recordMagic))
+		if bytes.Equal(data[offset:offset+magicSize], []byte(recordMagic)[:magicSize]) {
 			break
 		}
 	}
-	return offset, skipped + offset - start
+	return offset
 }
 
 func parseMeta(data []byte) (map[string][]byte, []byte, error) {

@@ -55,9 +55,9 @@ import kotlin.random.Random
 fun Modifier.id(id: String): Modifier = testTag(id)
 
 @Composable
-fun ScrollPage(content: @Composable ColumnScope.() -> Unit) {
+fun ScrollPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )

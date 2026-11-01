@@ -1,11 +1,11 @@
 import { expect, test, type TestContext } from '@vilox/test';
-import { backendState, id, open, recovery } from './lab';
+import { backendState, id, launchArguments, open } from './lab';
 
 // Network, hybrid, lifecycle and business-flow traps. Backend assertions use
 // /qa/state filtered by the per-attempt run id.
 
 test('网络：REST、WebSocket、SSE 各一屏且后端确实收到', {
-  recovery, requires: { rest: 'ui', ws: 'ui', sse: 'ui', backend: 'value' },
+  requires: { rest: 'ui', ws: 'ui', sse: 'ui', backend: 'value' },
 }, async context => {
   const run = await open(context, 'network');
   await id(context, 'lab-net-rest').click();
@@ -22,18 +22,21 @@ test('网络：REST、WebSocket、SSE 各一屏且后端确实收到', {
   }, 'backend').toEqual({ rest: 1, ws: 1, sse: 1 });
 });
 
-test('网络：gRPC 与 HTTP/2 走 h2c', {
-  recovery, platforms: ['android'], requires: { grpc: 'ui', h2: 'ui' },
+test('网络：HTTP/2 实际协议与 gRPC 完整响应状态', {
+  requires: { h2: 'ui', backend: 'value', grpc: 'ui' },
 }, async context => {
-  await open(context, 'network');
-  await id(context, 'lab-net-grpc').click();
-  await expect(id(context, 'lab-net-grpc-result'), 'grpc').toHaveText('gRPC: hello');
+  const run = await open(context, 'network');
   await id(context, 'lab-net-h2').click();
   await expect(id(context, 'lab-net-h2-result'), 'h2').toHaveText('HTTP/2: HTTP/2.0');
+  const state = await backendState(context, run);
+  await expect(state.requests.filter(r => r.path === '/api/proto').map(r => r.proto), 'backend')
+    .toEqual(['HTTP/2.0']);
+  await id(context, 'lab-net-grpc').click();
+  await expect(id(context, 'lab-net-grpc-result'), 'grpc').toHaveText('gRPC: hello');
 });
 
 test('网络：慢请求靠状态等待，不写睡眠', {
-  recovery, requires: { slow: 'ui' },
+  requires: { slow: 'ui' },
 }, async context => {
   await open(context, 'network');
   await id(context, 'lab-net-slow').click();
@@ -41,7 +44,7 @@ test('网络：慢请求靠状态等待，不写睡眠', {
 });
 
 test('网络：失败后显示重试，重试成功且后端收到两次', {
-  recovery, requires: { failed: 'ui', retried: 'ui', backend: 'value' },
+  requires: { failed: 'ui', retried: 'ui', backend: 'value' },
 }, async context => {
   const run = await open(context, 'network');
   await id(context, 'lab-net-fail').click();
@@ -53,7 +56,7 @@ test('网络：失败后显示重试，重试成功且后端收到两次', {
 });
 
 test('网络：服务端断连显示网络错误', {
-  recovery, requires: { dropped: 'ui' },
+  requires: { dropped: 'ui' },
 }, async context => {
   await open(context, 'network');
   await id(context, 'lab-net-drop').click();
@@ -69,8 +72,32 @@ async function hybridPage(context: TestContext) {
   return context.web.page({ url: target.url, targetId: target.targetId });
 }
 
+test('混合渲染：Web Canvas、Shadow DOM、Tab 和异步内容各自保留状态', {
+  requires: {
+    canvas: { source: 'ui', sourceStrength: 'dom-tree' },
+    shadow: { source: 'ui', sourceStrength: 'dom-tree' },
+    tab: { source: 'ui', sourceStrength: 'dom-tree' },
+    dynamic: { source: 'ui', sourceStrength: 'dom-tree' },
+    image: { source: 'ui', sourceStrength: 'dom-tree' },
+  },
+}, async context => {
+  await open(context, 'hybrid');
+  await id(context, 'lab-hybrid-open-web').click();
+  const page = await hybridPage(context);
+  await page.locator('#lab-web-canvas').click();
+  await expect(page.locator('#lab-web-canvas-result'), 'canvas').toHaveText('Canvas taps: 1');
+  const shadow = await page.shadow('#lab-web-shadow');
+  await shadow.locator('#lab-shadow-button').click();
+  await expect(shadow.locator('#lab-shadow-result'), 'shadow').toHaveText('Shadow taps: 1');
+  await page.locator('#lab-web-tab-1').click();
+  await expect(page.locator('#lab-web-tab-result'), 'tab').toHaveText('Tab: 1');
+  await page.locator('#lab-web-load').click();
+  await expect(page.locator('#lab-web-item-count'), 'dynamic').toHaveText('Items: 6');
+  await expect(page.locator('#lab-web-image-state'), 'image').toHaveText('Image: ready');
+});
+
 test('混合页：网页表单、跨域 iframe、网页跳回原生', {
-  recovery, platforms: ['android'], timeoutMs: 180000,
+  timeoutMs: 180000,
   requires: {
     origin: { source: 'ui', sourceStrength: 'dom-tree' }, hello: { source: 'ui', sourceStrength: 'dom-tree' },
     frame: { source: 'ui', sourceStrength: 'dom-tree' }, native: 'ui',
@@ -92,34 +119,41 @@ test('混合页：网页表单、跨域 iframe、网页跳回原生', {
 });
 
 test('生命周期：前后台切换计数，冷启动计数递增', {
-  recovery, requires: { resumed: 'ui', cold: 'value' },
+  requires: { resumed: 'ui', cold: 'value' },
 }, async context => {
-  await open(context, 'lifecycle');
+  const run = await open(context, 'lifecycle');
+  const args = await launchArguments(context, run);
   const before = await id(context, 'lab-life-cold').textContent();
   await context.app.background(1000);
   await expect(id(context, 'lab-life-resumes'), 'resumed').toHaveText('Resumes: 1');
   await context.app.terminate();
-  await context.app.launch({ arguments: { labRenderDelay: 'off' } });
+  await context.app.launch({ arguments: args });
   await id(context, 'lab-nav-lifecycle').scrollIntoViewIfNeeded({ direction: 'up' });
   await id(context, 'lab-nav-lifecycle').click();
   const n = Number(/Cold starts: (\d+)/.exec(before ?? '')?.[1] ?? NaN);
   await expect(await id(context, 'lab-life-cold').textContent(), 'cold').toEqual('Cold starts: ' + (n + 1));
 });
 
-test('生命周期：崩溃按钮后可冷启动恢复', {
-  recovery: { max: 0, baseline: 'beforeEach' }, requires: { relaunched: 'ui' },
+test('生命周期：崩溃触发后以新的进程代际恢复', {
+  requires: { generation: 'value', crashSource: 'ui', relaunched: 'ui' },
 }, async context => {
-  await open(context, 'lifecycle');
-  // The tap may report success or a lost process depending on platform timing;
-  // the proof is that the next launch is a working cold start. Asserting the
-  // crash itself needs an Engine crash-detection signal (not in the API yet).
-  try { await id(context, 'lab-life-crash').click(); } catch { /* process died mid-tap */ }
-  await context.app.launch({ arguments: { labRenderDelay: 'off' } });
-  await expect(id(context, 'lab-nav-lifecycle'), 'relaunched').toBeVisible();
+  const run = await open(context, 'lifecycle');
+  const args = await launchArguments(context, run);
+  const before = await id(context, 'lab-life-process').textContent();
+  if (!before?.startsWith('Process: ')) throw new Error('LAB_PROCESS_EVIDENCE_UNAVAILABLE');
+  // Unknown/failed input remains a failure; no catch-all can turn it into a pass.
+  await id(context, 'lab-life-crash').click();
+  await context.app.launch({ arguments: args });
+  await id(context, 'lab-nav-lifecycle').scrollIntoViewIfNeeded({ direction: 'up' });
+  await id(context, 'lab-nav-lifecycle').click();
+  const after = await id(context, 'lab-life-process').textContent();
+  await expect(Boolean(after?.startsWith('Process: ') && after !== before), 'generation').toEqual(true);
+  await expect(id(context, 'lab-life-crash-source'), 'crashSource').toHaveText('Crash source: ' + before.slice('Process: '.length));
+  await expect(id(context, 'lab-life-cold'), 'relaunched').toBeVisible();
 });
 
 test('业务流：浏览、详情、加购、下单、订单列表，后端有订单', {
-  recovery, timeoutMs: 180000,
+  timeoutMs: 180000,
   requires: { price: 'ui', badge: 'ui', total: 'ui', placed: 'ui', listed: 'ui', backend: 'value' },
 }, async context => {
   const run = await open(context, 'shop');

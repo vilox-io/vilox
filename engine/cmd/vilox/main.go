@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
-	"time"
+	"syscall"
 
+	productcli "dev.vilox/engine/internal/cli"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"golang.org/x/term"
@@ -25,14 +27,15 @@ func run() int {
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
-	output := f.String("output", "", "new report ZIP path (report export only)")
-	wait := f.Bool("wait", false, "wait for run start to seal and return its verdict")
-	if f.Parse(os.Args[1:]) != nil {
+	output := f.String("output", "", "new report ZIP path (trace export only)")
+	_ = f.Bool("json", false, "emit JSON (the default output format)")
+	timeout := f.Duration("timeout", 0, "caller deadline for test (0 waits without a deadline)")
+	global, args := globalFlags(os.Args[1:])
+	if f.Parse(global) != nil {
 		return 64
 	}
-	args := f.Args()
 	if len(args) == 0 {
-		fmt.Println("vilox [--workspace ID] <domain> <operation> [named flags]; use vilox help for the operation catalog")
+		_ = catalogHelp(os.Stdout, nil)
 		fmt.Println("Local commands: engine install|start|recover|status|stop, web open, mcp, exec, version")
 		return 0
 	}
@@ -57,7 +60,7 @@ func run() int {
 	if method, _ := catalogMethod(args); method == "plugin.list" || method == "plugin.install" || method == "plugin.enable" || method == "plugin.remove" {
 		return pluginCommand(*root, args)
 	}
-	if method, _ := catalogMethod(args); method == "" && args[0] != "engine" && args[0] != "web" && args[0] != "mcp" && args[0] != "exec" {
+	if method, _ := catalogMethod(args); method == "" && args[0] != "engine" && args[0] != "web" && args[0] != "mcp" && args[0] != "exec" && args[0] != "test" && args[0] != "doctor" && args[0] != "record" && args[0] != "inspect" && args[0] != "net" {
 		if handled, code := runExtension(*root, args); handled {
 			return code
 		}
@@ -80,12 +83,55 @@ func run() int {
 			fmt.Fprintln(os.Stderr, err)
 			return 64
 		}
-		c, err := connectEngine(*root, *socket, true)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		c, err := connectEngineContext(ctx, *root, *socket, true)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
-			return 69
+			return cliErrorExit(err)
 		}
-		return runProgramCommand(c, *workspace, program)
+		return runProgramCommand(ctx, c, *workspace, program)
+	}
+
+	if args[0] == "trace" && len(args) > 1 && args[1] == "open" {
+		return traceCommand(*root, *socket, *workspace, args[1:], *output, *timeout)
+	}
+
+	if args[0] == "test" {
+		if method, _ := catalogMethod(args); method == "" {
+			if *output != "" || *timeout < 0 {
+				fmt.Fprintln(os.Stderr, "test --timeout must be non-negative; use trace export --output for reports")
+				return 64
+			}
+			return testCommand(*root, *socket, *workspace, args[1:], *timeout)
+		}
+	}
+	if args[0] == "doctor" {
+		if len(args) != 1 || *timeout != 0 || *output != "" {
+			return 64
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		c, err := connectEngineContext(ctx, *root, *socket, false)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		defer c.HTTP.CloseIdleConnections()
+		result, err := productcli.Diagnose(ctx, c, *workspace)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		if json.NewEncoder(os.Stdout).Encode(result) != nil {
+			return 74
+		}
+		return 0
+	}
+	catalogName, _ := catalogMethod(args)
+	if args[0] == "record" || args[0] == "inspect" && catalogName == "" || len(args) > 1 && args[0] == "net" && args[1] == "replay" {
+		fmt.Fprintln(os.Stderr, "This command is not supported by the installed Engine; no action was started.")
+		return 69
 	}
 
 	method, params, parseErr := catalogInvocation(args)
@@ -100,8 +146,14 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "Unknown command; use vilox help")
 		return 64
 	}
-	if *output != "" && method != "report.export" || *wait && method != "run.start" {
-		fmt.Fprintln(os.Stderr, "--output requires report export; --wait requires run start")
+	timeoutSet := false
+	f.Visit(func(option *flag.Flag) {
+		if option.Name == "timeout" {
+			timeoutSet = true
+		}
+	})
+	if *output != "" && method != "report.export" || timeoutSet {
+		fmt.Fprintln(os.Stderr, "--output requires trace export; --timeout requires test")
 		return 64
 	}
 	info, ok := contracts.Methods[method]
@@ -112,10 +164,17 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "--workspace is required for this operation")
 		return 64
 	}
-	c, e := connectEngine(*root, *socket, method != "studio.status")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
+	c, e := connectEngineContext(ctx, *root, *socket, method != "studio.status")
 	if e != nil {
 		writeCLIError(os.Stderr, e)
-		return 69
+		return cliErrorExit(e)
 	}
 	if info.Human {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
@@ -123,46 +182,32 @@ func run() int {
 			return 77
 		}
 		fmt.Fprint(os.Stderr, "确认 "+method+"？输入 YES: ")
+		// NotifyContext owns the signal while this prompt is active. Closing our
+		// stdin unblocks the read when the caller interrupts instead of swallowing it.
+		stopRead := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
 		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if strings.TrimSpace(answer) != "YES" {
-			return 3
+		stopRead()
+		if strings.TrimSpace(answer) != "YES" || ctx.Err() != nil {
+			return 130
 		}
 	}
-	result, e := c.Call(context.Background(), method, *workspace, params)
+	result, e := c.Call(ctx, method, *workspace, params)
 	if e != nil {
 		writeCLIError(os.Stderr, e)
-		return 69
+		return cliErrorExit(e)
 	}
 	if method == "report.export" {
-		path, err := downloadReport(c, *workspace, result, *output)
+		path, err := downloadReportContext(ctx, c, *workspace, result, *output)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
+			if ctx.Err() != nil {
+				return cliErrorExit(ctx.Err())
+			}
 			return 74
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"path": path})
 		return 0
 	}
-	if !*wait {
-		fmt.Println(string(result))
-		return appOperationExit(method, result)
-	}
-	var r contracts.Run
-	if json.Unmarshal(result, &r) != nil {
-		return 70
-	}
-	for {
-		result, e = c.Call(context.Background(), "run.status", *workspace, map[string]any{"runId": r.RunID})
-		if e != nil {
-			writeCLIError(os.Stderr, e)
-			return 69
-		}
-		if json.Unmarshal(result, &r) != nil {
-			return 70
-		}
-		if r.SealedAt != "" {
-			fmt.Println(string(result))
-			return int(r.Verdict.ExitCode)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	fmt.Println(string(result))
+	return appOperationExit(method, result)
 }

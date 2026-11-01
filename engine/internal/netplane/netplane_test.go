@@ -183,7 +183,7 @@ func TestRuleMatchingPrefersSpecificRequestAndQueryHeaders(t *testing.T) {
 		{ID: "path", Path: "/search", Action: "mock", Status: 200, Body: "path"},
 		{ID: "exact", Method: "GET", Host: "example.test", Path: "/search", Query: map[string]string{"q": "vilox"}, RequestHeaders: map[string]string{"X-Variant": "new"}, Action: "mock", Status: 200, Body: "exact"},
 	}
-	if got := selectRule(rules, r); got == nil || got.ID != "exact" {
+	if got := selectRule(rules, &requestMatch{request: r}); got == nil || got.ID != "exact" {
 		t.Fatalf("selected %+v", got)
 	}
 }

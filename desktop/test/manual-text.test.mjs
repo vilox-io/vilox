@@ -10,6 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createManualTextEditor, manualCanvasKey } from "../src/manual-text.ts";
 import { recordStep } from "../src/recording.ts";
+import { recordingSource } from "../src/recording-draft.ts";
 
 const require = createRequire(import.meta.url);
 let temporary, ManualTextControls, DeviceCard, TextInput, CardError;
@@ -130,7 +131,7 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
     if (method === "case.save") {
       if (saveFailure) throw saveFailure;
       return { caseId: params.caseId ?? "recorded", workspaceId: workspace,
-        revision: (params.expectedRevision ?? 0) + 1, title: params.title, source: params.source, sourceKind: "flow", draft: true,
+        revision: (params.expectedRevision ?? 0) + 1, title: params.title, source: params.source, sourceKind: "typescript", draft: true,
         inputs: {}, mockScopes: {}, documentRefs: [], updatedAt: "2026-10-20T00:00:00Z" };
     }
     assert.fail("unexpected RPC " + method);
@@ -297,11 +298,11 @@ test("DeviceCard dispatches one exact capture-bound type and only successful rec
       const saves = ui.requests.filter(({ method }) => method === "case.save");
       assert.equal(saves.length, settlement === "settled_ok" ? 2 : 1);
       assert.ok(saves.every(({ requestId }) => typeof requestId === "string" && requestId.length > 0));
-      assert.equal(saves[0].params.source, "case: 录制草稿\nrequires: {}\nsteps: []\n");
+      assert.equal(saves[0].params.source, recordingSource([]));
       if (settlement === "settled_ok") {
         const source = saves.at(-1).params.source;
         const recorded = recordStep("type", inputs[0].params.params, [{ nodeId: request.target.nodeId, id: "username", text: "", }]);
-        assert.ok(source.includes(JSON.stringify(recorded)));
+        assert.equal(source, recordingSource([recorded]));
         assert.equal(saves[1].params.caseId, "recorded");
         assert.equal(saves[1].params.expectedRevision, 1);
         assert.equal(ui.errors.length, 0);
@@ -459,7 +460,7 @@ test("only explicit consistent Engine non-admission keeps the recording alive, w
         const saves = ui.requests.filter(({ method }) => method === "case.save");
         assert.equal(saves.length, 2);
         assert.ok(saves.at(-1).params.source.includes("second explicit intent"));
-        assert.ok(!saves.at(-1).params.source.includes('"value":"first"'));
+        assert.ok(!saves.at(-1).params.source.includes('.type("first",'));
       }
     } finally { ui.close(); }
   }
@@ -501,7 +502,7 @@ test("DeviceCard saves an admitted successful receipt after disconnect or unmoun
       assert.equal(saves[1].workspace, "workspace");
       assert.equal(saves[1].params.caseId, "recorded");
       assert.equal(saves[1].params.expectedRevision, 1);
-      assert.ok(saves[1].params.source.includes('"value":"before leaving","replace":false'));
+      assert.ok(saves[1].params.source.includes('.type("before leaving", {replace: false});'));
       assert.equal(ui.requests.filter(({ method }) => method === "manual.observe").length, observationsBefore);
       assert.equal(ui.errors.length, 0);
     } finally { ui.close(); }

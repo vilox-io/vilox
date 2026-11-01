@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -22,62 +21,64 @@ func appendUnique(values []string, extra ...string) []string {
 	return values
 }
 
-// Compile only recorded actions and the caller's explicit expectations.
-// Observed values never become expectations. A model-dependent trace remains
-// a model-dependent act step instead of freezing capture-local coordinates.
-func compileGoalFlow(goal contracts.GoalSpec, result contracts.GoalResult) (string, map[string]string, error) {
+// Compile only recorded actions and caller-supplied expectations into the same
+// TypeScript generator used for model plans. Capture-local coordinates never
+// become portable intent, and observations never become expected values.
+func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult, networkScope string) (string, error) {
 	if result.Status != "completed" && result.Status != "explored" {
-		return "", nil, errors.New("GOAL_TRACE_NOT_COMPLETED")
+		return "", errors.New("GOAL_TRACE_NOT_COMPLETED")
 	}
-	values := map[string]string{}
-	declarations := map[string]string{}
-	for ref, input := range goal.Inputs {
-		values[ref] = input.Text
-		declarations[ref] = "string"
-	}
-	steps := []any{}
+	steps := []authorPlanStep{}
 	modelRequired := false
 	for _, step := range result.Steps {
 		modelRequired = modelRequired || step.ModelRequired || !step.Portable
 	}
 	if modelRequired {
-		data := map[string]any{}
-		for ref, input := range goal.Inputs {
-			data[ref] = map[string]any{"valueFrom": ref, "replace": input.Replace}
+		params := map[string]any{"goal": goal.Goal, "allowVision": goal.AllowVision}
+		if goal.Inputs != nil {
+			params["inputs"] = goal.Inputs
 		}
-		act := map[string]any{"goal": goal.Goal, "inputs": data, "allowVision": goal.AllowVision}
 		if goal.DecisionSource != "" {
-			act["decisionSource"] = goal.DecisionSource
+			params["decisionSource"] = goal.DecisionSource
 		}
 		if goal.Web.URL != "" {
-			act["web"] = goal.Web
+			params["web"] = goal.Web
 		}
 		if len(goal.Until) > 0 {
-			act["until"] = goal.Until
+			params["until"] = goal.Until
 		}
-		steps = append(steps, map[string]any{"act": act})
+		steps = append(steps, authorPlanStep{Operation: "agent.act", Params: params})
 	} else {
 		for _, step := range result.Steps {
 			params := step.Params
 			switch step.Operation {
-			case "web.click", "web.fill":
-				web := map[string]any{"scope": params["web"], "selector": params["selector"], "action": "click"}
-				if step.Operation == "web.fill" {
-					web["action"], web["valueFrom"] = "fill", params["inputRef"]
-				}
-				steps = append(steps, map[string]any{"web": web})
 			case "tap":
-				steps = append(steps, map[string]any{"tap": params["selector"]})
-			case "type":
-				steps = append(steps, map[string]any{"type": map[string]any{"selector": params["selector"], "valueFrom": params["inputRef"], "replace": params["replace"]}})
+				steps = append(steps, authorPlanStep{Operation: "native.action", Params: map[string]any{"action": "tap", "selector": params["selector"]}})
+			case "type", "web.fill":
+				ref, _ := params["inputRef"].(string)
+				input, exists := goal.Inputs[ref]
+				if !exists {
+					return "", errors.New("GOAL_TRACE_INPUT_MISSING")
+				}
+				if step.Operation == "web.fill" {
+					steps = append(steps, authorPlanStep{Operation: "web", Params: map[string]any{"scope": params["web"], "selector": params["selector"], "action": "fill", "text": input.Text}})
+				} else {
+					replace := input.Replace
+					if value, ok := params["replace"].(bool); ok {
+						replace = value
+					}
+					steps = append(steps, authorPlanStep{Operation: "native.action", Params: map[string]any{"action": "type", "selector": params["selector"], "text": input.Text, "replace": replace}})
+				}
+			case "web.click":
+				steps = append(steps, authorPlanStep{Operation: "web", Params: map[string]any{"scope": params["web"], "selector": params["selector"], "action": "click"}})
 			case "scroll":
-				steps = append(steps, map[string]any{"scroll": map[string]any{"selector": params["selector"], "direction": params["direction"]}})
+				steps = append(steps, authorPlanStep{Operation: "native.action", Params: map[string]any{"action": "scroll", "selector": params["selector"], "direction": params["direction"]}})
 			case "key":
-				steps = append(steps, map[string]any{"key": params["key"]})
+				steps = append(steps, authorPlanStep{Operation: "key", Params: map[string]any{"key": params["key"]}})
 			case "wait":
-				steps = append(steps, map[string]any{"until": params})
+				steps = append(steps, authorPlanStep{Operation: "wait", Params: params})
 			default:
-				return "", nil, errors.New("GOAL_TRACE_OPERATION_UNSUPPORTED")
+				return "", errors.New("GOAL_TRACE_OPERATION_UNSUPPORTED")
 			}
 		}
 	}
@@ -85,36 +86,17 @@ func compileGoalFlow(goal contracts.GoalSpec, result contracts.GoalResult) (stri
 	for index, condition := range goal.Until {
 		id := fmt.Sprintf("goal-check-%d", index+1)
 		requires[id] = "ui"
-		ui := map[string]any{"selector": condition.Selector}
-		switch condition.Condition {
-		case "visible":
-			ui["visible"] = condition.Expected
-		case "checked":
-			ui["checked"] = condition.Expected
-		case "text":
-			ui["text"] = map[string]any{"equals": condition.Expected}
-		default:
-			return "", nil, errors.New("GOAL_CONDITION_UNSUPPORTED")
-		}
-		steps = append(steps, map[string]any{"check": map[string]any{"id": id, "ui": ui}})
+		steps = append(steps, authorPlanStep{Operation: "check.ui", Params: map[string]any{"obligationId": id, "selector": condition.Selector, "matcher": condition.Condition, "expected": condition.Expected, "timeoutMs": 10000}})
 	}
 	for index, condition := range goal.Web.Until {
 		id := fmt.Sprintf("goal-web-check-%d", index+1)
 		requires[id] = "ui"
-		steps = append(steps, map[string]any{"check": map[string]any{"id": id, "web": map[string]any{"scope": contracts.GoalWebScope{URL: goal.Web.URL, RootPath: goal.Web.RootPath, DebugPort: goal.Web.DebugPort}, "selector": condition.Selector, "matcher": condition.Matcher, "expected": condition.Expected}}})
+		steps = append(steps, authorPlanStep{Operation: "web", Params: map[string]any{"scope": contracts.GoalWebScope{URL: goal.Web.URL, RootPath: goal.Web.RootPath, DebugPort: goal.Web.DebugPort}, "selector": condition.Selector, "action": "check", "matcher": condition.Matcher, "expected": condition.Expected, "obligationId": id}})
 	}
-	// Actionability belongs to each Locator operation. Moving a later target
-	// into setup can prevent the recorded navigation from ever reaching it.
-	source, err := json.MarshalIndent(map[string]any{"case": goal.Goal, "requires": requires, "setup": []any{"terminate", "launch"}, "steps": steps, "inputs": declarations, "cleanup": []any{"terminate"}}, "", "  ")
-	return string(source), values, err
-}
-
-func goalFlowNetwork(source string) (string, error) {
-	var flow map[string]any
-	if err := json.Unmarshal([]byte(source), &flow); err != nil {
-		return "", err
+	options := map[string]any{"requires": requires}
+	if networkScope != "" {
+		options["network"] = map[string]any{"scope": networkScope}
 	}
-	flow["network"] = map[string]any{"scope": "recorded-network"}
-	raw, err := json.MarshalIndent(flow, "", "  ")
-	return string(raw), err
+	plan := authorPlan{Options: options, Setup: []authorPlanStep{{Operation: "terminate", Params: map[string]any{}}, {Operation: "launch", Params: map[string]any{}}}, Steps: steps, Cleanup: []authorPlanStep{{Operation: "terminate", Params: map[string]any{}}}}
+	return compileAuthorPlan(goal.Goal, plan)
 }

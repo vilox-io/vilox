@@ -49,7 +49,7 @@ test("both host and attempt RPC readers reject rounded integer data and Agent.ch
   try {
     const port = createEnginePort({ socket, token: "host", workspaceId: "workspace" });
     await assert.rejects(port.report("run"), /UNSAFE_JSON_INTEGER/);
-    installRuntime({ mode: "attempt", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "attempt", socket, attemptId: "attempt", workspaceId: "workspace", signal: new AbortController().signal, fenced: false, frozen: true });
+    installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root, tests: [], assets: {}, currentFile: "case.vilox.ts", token: "attempt", socket, attemptId: "attempt", workspaceId: "workspace", signal: new AbortController().signal, fenced: false, frozen: true });
     await assert.rejects(op("observe", { projection: "combined" }), /UNSAFE_JSON_INTEGER/);
     const agent = new Agent({ signal: new AbortController().signal }, operationOwner().run);
     assert.deepEqual(await agent.check("标题完整可见", "title-layout"), { status: "unverified", method: "model_review" });
