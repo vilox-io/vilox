@@ -481,6 +481,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
 	r.Header.Del("X-VILOX-Attempt")
 	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
+	flow.TransportFacts = transparentRequestFacts(r)
 	flow.RuleRevision = binding.Info.RuleRevision
 	flow.RequestComplete = r.ContentLength == 0
 	flow.RuleSnapshotID, flow.RulesHash = rules.version, rules.hash
@@ -802,10 +803,14 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.forwardedKnown = true
 		}
 	}
+	binding.environment.applyHeaders(outgoing.Header)
+	if compiled != nil && compiled.requestHeaders != nil {
+		compiled.requestHeaders.applyHeaders(outgoing.Header)
+	}
 	capture.trace = newOutgoingTrace(binding)
 	outgoing = outgoing.WithContext(capture.trace.context(ctx))
 	capture.outgoing = outgoing
-	response, err := binding.Transport.RoundTrip(outgoing)
+	response, err := transparentRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
 	if err != nil {
 		capture.flow.Incomplete = true
@@ -929,7 +934,10 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			return
 		}
 	}
+	capture.deliveredMirror = true
 	if _, err := io.Copy(streamWriter{writer: w, ctx: ctx, flush: stream}, capture.responseBody); err != nil {
 		capture.flow.Incomplete = true
+	} else {
+		capture.deliveredComplete = true
 	}
 }

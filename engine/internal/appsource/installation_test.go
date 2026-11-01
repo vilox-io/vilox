@@ -105,6 +105,7 @@ func TestInstallationCheckpointPreventsFalseBeforeEffectClosure(t *testing.T) {
 	inspection.ProducerClosed = true
 	inspection.MaterialClosed = true
 	inspection.Evidence = map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "done": []byte("done")}
+	inspection.TerminalReceipt = inspection.Evidence["done"]
 	dir, _ := m.directory(spec)
 	before, _ := os.ReadFile(filepath.Join(dir, "journal.json"))
 	resolved, err := m.ResolveInstallation(context.Background(), b, original, inspection)
@@ -144,6 +145,57 @@ func TestInstallationCheckpointOwnTerminalResult(t *testing.T) {
 	}
 	if _, err = m.Close(context.Background(), b, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInstallationHostReceiptResolutionPreservesUnknownJournal(t *testing.T) {
+	m, spec, _ := sourceFixture(t, "installation-partial")
+	spec.Device.Platform, spec.Request.Action = "harmony", "install"
+	ctx := context.Background()
+	b, err := m.Prepare(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Dispatch(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	s := awaitSource(t, m, b, func(s Snapshot) bool { return s.Closed && s.Journal.Result != nil })
+	original := *s.Journal.Installation
+	inspection := original
+	inspection.Outcome, inspection.Proof = "settled_ok", "bound-host-command-and-retired-original-producer"
+	inspection.ProducerClosed, inspection.MaterialClosed = true, true
+	inspection.TerminalReceipt = []byte(`{"original":"command frame","exitCode":0}`)
+	inspection.Evidence = map[string][]byte{
+		"job": []byte("job"), "ready": []byte("ready"), "claim/owner": []byte("original owner"),
+		"claim/decision": []byte("original dispatch"), "phase0.intent": []byte("original intent"),
+		"host.phase0.command": []byte("bound command hashes"), "host.phase0.stdout": []byte("official completion"),
+		"host.phase0.stderr": {}, "host.phase0.reservation": []byte("single dispatch reservation"),
+		"producer.closed": []byte("original producer birth retired"),
+	}
+	dir, _ := m.directory(spec)
+	before, err := os.ReadFile(filepath.Join(dir, "journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := m.ResolveInstallation(ctx, b, original, inspection)
+	if err != nil || resolved.InstallationResolution == nil || resolved.InstallationResolution.Result.Outcome != "settled_ok" {
+		t.Fatal("verified host completion did not resolve its original source", resolved, err)
+	}
+	restarted := New(m.Root, m.Executable, m.Args...)
+	resolved, err = restarted.Inspect(ctx, b)
+	if err != nil || resolved.Journal.Result.Outcome != "unknown" || resolved.InstallationResolution == nil || resolved.InstallationResolution.Inspection.Evidence["done"] != nil {
+		t.Fatal("restart rewrote the unknown journal or required device publication", resolved, err)
+	}
+	after, err := os.ReadFile(filepath.Join(dir, "journal.json"))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("original journal changed", err)
+	}
+	if err = restarted.Dispatch(ctx, b); err == nil {
+		t.Fatal("resolved original installation was replayed")
+	}
+	inspection.SourceID = "another-source"
+	if _, err = restarted.ResolveInstallation(ctx, b, original, inspection); err == nil {
+		t.Fatal("host receipt was accepted for another source")
 	}
 }
 
@@ -221,6 +273,7 @@ func TestInstallationWaiterRetirementRequiresCheckpointAndExactSource(t *testing
 	inspection.ProducerClosed = true
 	inspection.Proof = "not-terminal"
 	inspection.Evidence = map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "done": []byte("done")}
+	inspection.TerminalReceipt = inspection.Evidence["done"]
 	if _, err = m.CheckpointInstallationTerminal(ctx, b, *original.Journal.Installation, inspection); err == nil {
 		t.Fatal("active/unknown effect became terminal")
 	}

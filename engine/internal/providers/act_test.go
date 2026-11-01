@@ -118,6 +118,82 @@ func TestActTransportLossDoesNotResendOrAssumeAnEffect(t *testing.T) {
 	}
 }
 
+func TestActDeadlineConfirmsOriginalLedgerBeforeSessionRetirement(t *testing.T) {
+	for _, scenario := range []string{"applied", "not_applied", "running", "foreign"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := sessionTestDevice()
+			var actions, queries atomic.Int32
+			admitted := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/act":
+					actions.Add(1)
+					var request contracts.NativeActRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						return
+					}
+					close(admitted)
+					<-r.Context().Done() // The native ledger outlives this lost delivery.
+				case "/v2/act/query":
+					queries.Add(1)
+					var request contracts.NativeActQuery
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						return
+					}
+					if request.ActionID != "action" || request.SessionID != d.SessionID {
+						t.Error("queried a different action", request)
+					}
+					result := contracts.NativeActQueryResult{ActionID: request.ActionID, Status: "finished", Result: contracts.NativeActResult{ActionID: request.ActionID, SessionID: request.SessionID, Effect: "not_applied", Failure: "TIMEOUT"}}
+					if scenario == "applied" {
+						result.Result.Effect = "applied"
+						result.Result.Failure = ""
+					}
+					if scenario == "running" {
+						result.Status = "running"
+						result.Result = contracts.NativeActResult{}
+					}
+					if scenario == "foreign" {
+						result.Result.SessionID = "other-session"
+					}
+					_ = json.NewEncoder(w).Encode(result)
+				default:
+					t.Error("unexpected mutation", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+			registry, _ := boundTestRegistry(t, d, server)
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			reply, err := registry.Execute(ctx, d, actCommand(d))
+			select {
+			case <-admitted:
+			default:
+				t.Fatal("request never reached native peer")
+			}
+			if actions.Load() != 1 || queries.Load() != 1 {
+				t.Fatal("did not read exactly the original action", actions.Load(), queries.Load())
+			}
+			switch scenario {
+			case "applied":
+				if err != nil || reply.Status != "completed" || reply.Act == nil || reply.Act.Effect != "applied" {
+					t.Fatal(reply, err)
+				}
+			case "not_applied":
+				if err != nil || reply.Status != "rejected" || reply.Act == nil || reply.Act.Effect != "not_applied" {
+					t.Fatal(reply, err)
+				}
+			default:
+				var transport *TransportError
+				if !errors.As(err, &transport) || !transport.Written || reply.Status != "" {
+					t.Fatal("unverified ledger became a settlement", reply, err)
+				}
+			}
+		})
+	}
+}
+
 func TestActWireBudgetUsesRemainingDeadlineWithoutExtendingAuthoredTimeout(t *testing.T) {
 	for _, scenario := range []string{"unbounded", "authored-first", "caller-first"} {
 		t.Run(scenario, func(t *testing.T) {

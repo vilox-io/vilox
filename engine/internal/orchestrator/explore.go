@@ -192,8 +192,11 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			failPreparation("device.owner", err)
 			a.EvidenceComplete = false
 		}
+		var executionDevice contracts.Device
 		if a.Lifecycle == "running" {
-			if _, err := o.executionDevice(ctx, device); err != nil {
+			var err error
+			executionDevice, err = o.executionDevice(ctx, device)
+			if err != nil {
 				failPreparation("device.control", err)
 			}
 		}
@@ -205,11 +208,14 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			failPreparation("network.admission", e)
 		}
 		if a.Lifecycle == "running" && networkSession != "" {
-			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil)
+			environment := contracts.NetworkEnvironment{}
+			if definition.Workspace.NetworkEnvironment != nil {
+				environment = *definition.Workspace.NetworkEnvironment
+			}
+			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: definition.Workspace.Apps[executionDevice.Platform], DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil, environment)
+			a.BindingID = binding.BindingID
 			if err != nil {
 				failPreparation("network.activate", err)
-			} else {
-				a.BindingID = binding.BindingID
 			}
 		}
 		if a.Lifecycle == "running" {
@@ -412,8 +418,15 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 			if err != nil || !model.ReviewEvidenceKind(item.Kind) {
 				return "", nil
 			}
-			if assertion.UI != nil && item.Kind != "tree" || assertion.Network != nil && item.Kind != "network_flow" || assertion.Backend != nil && item.Kind != "backend_response" || (assertion.Agent != nil || assertion.Visual != nil) && item.Kind != "screenshot" {
+			if assertion.UI != nil && item.Kind != "tree" && item.Kind != "native-condition" || assertion.Network != nil && item.Kind != "network_flow" || assertion.Backend != nil && item.Kind != "backend_response" || (assertion.Agent != nil || assertion.Visual != nil) && item.Kind != "screenshot" {
 				return "", nil
+			}
+			if item.Kind == "native-condition" {
+				bound := a
+				bound.Checks = []contracts.CheckResult{*check}
+				if !nativeAuthorEvidence(body, item.Kind, bound) {
+					return "", nil
+				}
 			}
 			if assertion.Network != nil && item.Kind == "network_flow" {
 				var flow contracts.Flow
@@ -441,7 +454,7 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 			kinds[kind] = true
 		}
 	}
-	adequate := assertion.UI != nil && kinds["tree"] || assertion.Network != nil && kinds["network_flow"] || assertion.Backend != nil && kinds["backend_response"] || assertion.Agent != nil && kinds["screenshot"] || assertion.Visual != nil && baseline && actualFrame
+	adequate := assertion.UI != nil && (kinds["tree"] || kinds["native-condition"]) || assertion.Network != nil && kinds["network_flow"] || assertion.Backend != nil && kinds["backend_response"] || assertion.Agent != nil && kinds["screenshot"] || assertion.Visual != nil && baseline && actualFrame
 	if !adequate {
 		return nil, errors.New("REVIEW_CONTEXT_UNAVAILABLE")
 	}

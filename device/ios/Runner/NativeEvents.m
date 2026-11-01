@@ -10,7 +10,6 @@
 - (id)initForTextInput;
 - (void)moveToPoint:(CGPoint)point atOffset:(double)offset;
 - (void)liftUpAtOffset:(double)offset;
-- (void)pressDownAtOffset:(double)offset;
 - (void)typeText:(NSString *)text atOffset:(double)offset typingSpeed:(unsigned long long)speed shouldRedact:(BOOL)redact;
 - (void)typeKey:(NSString *)key modifiers:(unsigned long long)modifiers atOffset:(double)offset;
 - (void)setModifiers:(unsigned long long)modifiers mergeWithCurrentModifierFlags:(BOOL)flags atOffset:(double)offset;
@@ -335,7 +334,7 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
         XCUIElementType type = snapshot.elementType;
         BOOL text = ViloxWantsField(fields, @"text");
         BOOL editableValue = ViloxEditableType(type) && text;
-        BOOL needsValue = editableValue || ViloxWantsField(fields, @"checked") || ViloxWantsField(fields, @"placeholder");
+        BOOL needsValue = editableValue || (type == XCUIElementTypeSwitch && ViloxWantsField(fields, @"checked")) || ViloxWantsField(fields, @"placeholder");
         BOOL needsFocus = editableValue || ViloxWantsField(fields, @"focused");
         if ((needsFocus && !ViloxRequires(snapshot, @[@"hasKeyboardFocus"])) ||
             (needsValue && !ViloxRequires(snapshot, @[@"isTruncatedValue"]))) {
@@ -534,7 +533,7 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
         if (!ViloxMaterializeHierarchy(root, visibility, 0, projection, facts, snapshots, children, ancestors, fields, error)) return nil;
         NSDictionary *counts = ViloxIdentityCounts(facts);
         for (NSDictionary *node in facts) {
-            if (!ViloxEditableType([node[@"type"] unsignedIntegerValue])) continue;
+            if (!ViloxEditableType([node[@"type"] unsignedIntegerValue]) || !ViloxWantsField(fields, @"text")) continue;
             NSString *identity = node[@"identity"];
             // Full-value queries are AX-bound. Never overwrite an editable or
             // choose one occurrence when any node shares its native identity.
@@ -827,6 +826,14 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     }
 }
 + (NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
+    return [self sampleForApplication:app fields:fields bindTargets:NO error:error];
+}
++ (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
+    return [self sampleForApplication:app fields:fields bindTargets:YES error:error];
+}
+// Selection consumes only the requested facts. AX bindings retain this exact
+// hierarchy; action admission reads a hit point only for each selected target.
++ (NSDictionary *)sampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields bindTargets:(BOOL)bindTargets error:(NSError **)error {
     BOOL includeVisibility = [fields containsObject:@"visible"] || [fields containsObject:@"keyboardVisible"];
     BOOL wantsText = [fields containsObject:@"text"];
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
@@ -834,7 +841,8 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         NSDictionary *geometry = [self geometryForApplication:app error:error];
         if (!geometry) return nil;
         BOOL foreground = [geometry[@"foreground"] boolValue];
-        NSMutableArray *nodes = [NSMutableArray new];
+        NSMutableArray *nodes = [NSMutableArray new], *identities = [NSMutableArray new];
+        NSMutableDictionary *bindings = [NSMutableDictionary new];
         BOOL keyboardVisible = NO;
         if (foreground) {
             XCUIElementQuery *query = [app query];
@@ -855,10 +863,27 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             }
             NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
             ViloxCapturePhase(&timing, "candidate-materialize");
-            NSArray *facts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyReadiness,
+            ViloxHierarchyProjection projection = bindTargets && [fields containsObject:@"clickable"]
+                ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
+            NSArray *facts = root ? ViloxCaptureFacts(root, visibility, projection,
                 snapshots, children, [NSMutableDictionary new], fields, error) : nil;
             if (!facts) return nil;
             XCUIElementQuery *descendants = [app descendantsMatchingType:XCUIElementTypeAny];
+            if (bindTargets) {
+                NSDictionary *counts = ViloxIdentityCounts(facts);
+                for (NSUInteger index = 0; index < facts.count; index++) {
+                    NSString *identity = facts[index][@"identity"];
+                    [identities addObject:identity];
+                    if ([counts[identity] unsignedIntegerValue] != 1) continue;
+                    XCUIElementQuery *scope = index == 0 ? query : descendants;
+                    if (!ViloxRequires(scope, @[@"_elementMatchingAccessibilityElementOfSnapshot:"])) {
+                        ViloxCaptureReject(error, @"XCTest action native binding unavailable"); return nil;
+                    }
+                    XCUIElement *target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
+                    if (!target) { ViloxCaptureReject(error, @"XCTest action native binding unavailable"); return nil; }
+                    bindings[@(index)] = target;
+                }
+            }
             NSMutableDictionary *fullFields = [NSMutableDictionary new], *targets = [NSMutableDictionary new];
             for (NSUInteger index = 0; wantsText && index < facts.count; index++) {
                 NSDictionary *node = facts[index], *before = beforeFields[node[@"identity"]];
@@ -917,6 +942,12 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         NSMutableDictionary *result = [@{@"geometry": geometry, @"nodes": nodes,
                  @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
         if (includeVisibility) result[@"keyboardVisible"] = @(keyboardVisible);
+        if (bindTargets) {
+            result[@"targets"] = [bindings copy];
+            result[@"nativeIdentities"] = [identities copy];
+            result[@"hitPoints"] = @{};
+            result[@"png"] = [NSData data];
+        }
         return [result copy];
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest candidate read exception");
@@ -1136,7 +1167,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         id<XCUIElementSnapshot> snapshot = visibility ? ViloxVisibleSnapshot(nativeElement, visibility, source, app, 0, error) : nil;
         // The selector guard owns its consumed fields. An ID-only tap on an
         // editor must not resolve or complete the editor's unrelated value.
-        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, YES, fields, error) : nil;
+        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, ViloxWantsField(fields, @"clickable"), fields, error) : nil;
         if (!facts || ![identity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
             if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");
             return nil;
@@ -1152,7 +1183,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             }
         }
         return @{@"node": ViloxSerializeCaptureNode(facts, @[], text),
-                 @"nativeIdentity": identity, @"hitPoint": facts[@"hitPoint"]};
+                 @"nativeIdentity": identity, @"hitPoint": facts[@"hitPoint"] ?: NSNull.null};
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"Captured target state unavailable");
         return nil;
@@ -1279,15 +1310,6 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             if (hold > 0) [path moveToPoint:point atOffset:hold];
             if ([operation isEqualToString:@"swipe"] || [operation isEqualToString:@"drag"]) [path moveToPoint:end atOffset:hold + duration];
             [path liftUpAtOffset:[operation isEqualToString:@"longPress"] ? duration : hold + duration + 0.025];
-            if ([operation isEqualToString:@"doubleTap"]) {
-                if (!ViloxRequires(path, @[@"pressDownAtOffset:"])) {
-                    if (error) *error = ViloxEventError(@"XCTest double tap primitive unavailable");
-                    return nil;
-                }
-                // One synthesized record and native completion own both taps.
-                [path pressDownAtOffset:duration + 0.125];
-                [path liftUpAtOffset:duration + 0.175];
-            }
         }
         if (!path) {
             if (error) *error = ViloxEventError(@"XCTest event path creation failed");
@@ -1295,6 +1317,18 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         }
         record = [record initWithName:@"Vilox managed input" interfaceOrientation:orientation];
         [record addPointerEventPath:path];
+        if ([operation isEqualToString:@"doubleTap"]) {
+            // A touch path ends at liftUp; reopening it does not create a
+            // second contact. Separate non-overlapping paths share this one
+            // record, captured point and native completion.
+            id secondTap = [[pathClass alloc] initForTouchAtPoint:point offset:duration + 0.125];
+            if (!secondTap) {
+                if (error) *error = ViloxEventError(@"XCTest double tap path creation failed");
+                return nil;
+            }
+            [secondTap liftUpAtOffset:duration + 0.175];
+            [record addPointerEventPath:secondTap];
+        }
         id synthesizer = [(id)XCUIDevice.sharedDevice eventSynthesizer];
         if (!ViloxRequires(synthesizer, @[@"synthesizeEvent:completion:"])) {
             if (error) *error = ViloxEventError(@"XCTest event completion primitive unavailable");

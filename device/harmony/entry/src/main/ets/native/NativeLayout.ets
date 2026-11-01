@@ -74,7 +74,8 @@ function materialize(source: LayoutNode, app: string, sequence: string, width: n
     bounds: [Math.max(0, Math.min(width, bounds[0])), Math.max(0, Math.min(height, bounds[1])), Math.max(0, Math.min(width, bounds[2])), Math.max(0, Math.min(height, bounds[3]))],
     enabled: booleanAttribute(attributes, 'enabled'), clickable: booleanAttribute(attributes, 'clickable'),
     visible: booleanAttribute(attributes, 'visible'), focused: booleanAttribute(attributes, 'focused'),
-    selected: booleanAttribute(attributes, 'selected'), scrollable: booleanAttribute(attributes, 'scrollable'),
+    selected: booleanAttribute(attributes, 'selected'),
+    scrollable: attributes['scrollable'] === undefined ? undefined : booleanAttribute(attributes, 'scrollable'),
     label: stringAttribute(attributes, 'description'), hint: stringAttribute(attributes, 'hint'),
     role: role(type), editable: editable, children: children
   };

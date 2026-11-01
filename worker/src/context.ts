@@ -7,11 +7,13 @@ import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptio
 import {textMatch,SelectorError,type Selector} from "./selector.js";
 import {createWebViews,type WebViews} from "./webview.js";
 import {Agent} from "./agent.js";
+import {createLockedAI,type LockedAI} from "./ai-lock.js";
+import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
-import {createNetworkScope,type NetworkMockHandle,type NetworkRequestExpectation} from "./network.js";
-import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams} from "./generated/protocol.js";
+import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
+import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams,NetworkFlowDecodeResult} from "./generated/protocol.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -33,10 +35,12 @@ export interface TestContext {
   web: WebViews;
   agent: Agent;
   app: {
+    ai: LockedAI;
+    sdk: AppSDK;
     launch: (options?: NativeInputParams<"launch">) => Promise<unknown>;
     terminate: (options?: NativeInputParams<"terminate">) => Promise<unknown>;
     background: (durationMs?: number) => Promise<unknown>;
-  };
+  } & Pick<TestContext["ui"], "locator" | "getByRole" | "getByLabel" | "getByTestId" | "getByPlaceholder" | "getByText">;
   ui: {
     tap: (s: Selector, options?: { observationId?: string }) => Promise<unknown>;
     type: (s: Selector, text: string, options?: { replace?: boolean; observationId?: string }) => Promise<unknown>;
@@ -60,7 +64,11 @@ export interface TestContext {
     uniqueId: () => string;
     mock: (rules: NetworkRule[]) => Promise<NetworkMockHandle>;
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
+    observe: ReturnType<typeof createNetworkScope>["observe"];
     capture: (match: NetworkRequestMatch, options?: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal }) => Promise<NetworkCapturedRequest>;
+    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options?: {signal?: AbortSignal}) => Promise<NetworkFlowDecodeResult>;
+    record: (options?: AttemptNetRecordStartParams) => Promise<NetworkRecordingHandle>;
+    replay: (assetPath: string) => Promise<NetworkMockHandle>;
     proxy: () => Promise<NetworkProxyEndpoint>;
     flows: (query?: AttemptNetFlowsParams) => Promise<NetworkFlowsReadResult>;
     fields: (query: AttemptNetFieldsParams) => Promise<NetworkFieldsReadResult>;
@@ -127,12 +135,23 @@ export async function makeContext(
     if (answer.nodeIds.length !== 1 || typeof answer.nodeIds[0] !== "string" || !answer.nodeIds[0]) throw new SelectorError(answer.nodeIds.length > 1 ? "LOCATOR_AMBIGUOUS" : "LOCATOR_UNAVAILABLE");
     return { nodeId: answer.nodeIds[0] };
   };
+  const locators: Pick<TestContext["ui"], "locator" | "getByRole" | "getByLabel" | "getByTestId" | "getByPlaceholder" | "getByText"> = {
+    getByRole: (role, options = {}) => new Locator(context, { role, ...(options.name === undefined ? {} : { label: textMatch(options.name, options) }) }),
+    getByLabel: (value, options) => new Locator(context, { label: textMatch(value, options) }),
+    getByTestId: id => new Locator(context, { id }),
+    getByPlaceholder: (value, options) => new Locator(context, { placeholder: textMatch(value, options) }),
+    getByText: (value, options) => new Locator(context, { text: textMatch(value, options) }),
+    locator: (selector, obligationId) => new Locator(context, selector, obligationId),
+  };
   const context: TestContext = {
     deviceId,
     timeouts: Object.freeze({ actionabilityMs }),
     agent: undefined as unknown as Agent,
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal }),
     app: {
+      ai: undefined as unknown as LockedAI,
+      sdk:createAppSDK(),
+      ...locators,
       launch: (options = {}) => input("launch", options),
       terminate: (options = {}) => input("terminate", options),
       background: (durationMs = 1000) => input("background", { durationMs }),
@@ -161,16 +180,12 @@ export async function makeContext(
       },
       wait: (selector, timeoutMs = 10000) => op("wait", { selector, timeoutMs }),
       resolve: params => op<AttemptResolveResult>("resolve", params),
-      getByRole: (role, options = {}) => new Locator(context, { role, ...(options.name === undefined ? {} : { label: textMatch(options.name, options) }) }),
-      getByLabel: (value, options) => new Locator(context, { label: textMatch(value, options) }),
-      getByTestId: id => new Locator(context, { id }),
-      getByPlaceholder: (value, options) => new Locator(context, { placeholder: textMatch(value, options) }),
-      getByText: (value, options) => new Locator(context, { text: textMatch(value, options) }),
-      locator: (selector, obligationId) => new Locator(context, selector, obligationId),
+      ...locators,
     },
     net: {
       uniqueId: () => randomUUID(),
-      mock: network.mock, request: network.request, capture: network.capture,
+      mock: network.mock, request: network.request, capture: network.capture, observe: network.observe,
+      decode: network.decode, record: network.record, replay: network.replay,
       proxy: () => op<NetworkProxyEndpoint>("net.proxy", {}),
       flows: (query = {}) => op<NetworkFlowsReadResult>("net.flows", query),
       fields: (query) => op<NetworkFieldsReadResult>("net.fields", query),
@@ -260,6 +275,7 @@ export async function makeContext(
   };
   Object.defineProperty(context, "deviceId", { value: deviceId, writable: false, configurable: false });
   context.agent = new Agent(context, ownOperation);
+  context.app.ai = createLockedAI(context);
   r.context = context;
   return {
     context,

@@ -5,7 +5,9 @@ import { id, launchArguments, open } from './lab';
 // Deterministic interaction/decoder checks. Screenshots are retained evidence,
 // not an assertion that the displayed pixels match a baseline or model verdict.
 async function capture(context: TestContext, target: string, name: string) {
-  const body = await id(context, target).screenshot();
+  const locator = id(context, target);
+  await locator.waitFor();
+  const body = await locator.screenshot();
   await context.testInfo.attach(name, { contentType: 'image/png', body });
 }
 
@@ -28,7 +30,7 @@ test('自绘：原生画布嵌入声明式 UI，点击与重置保留画面证�
 });
 
 test('组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态', {
-  requires: { tab: 'ui', banner: 'ui', sheet: 'ui', preserved: 'ui' },
+  requires: { tab: 'ui', banner: 'ui', sheet: 'ui', tabPreserved: 'ui', bannerPreserved: 'ui' },
 }, async context => {
   await open(context, 'components');
   await id(context, 'lab-components-tab-1').click();
@@ -40,9 +42,9 @@ test('组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态',
   await seek(context, 'lab-components-sheet-result', 'lab-components-scroll');
   await expect(id(context, 'lab-components-sheet-result'), 'sheet').toHaveText('Sheet: Option 1');
   await seek(context, 'lab-components-tab-result', 'lab-components-scroll', 'down');
-  await expect(id(context, 'lab-components-tab-result'), 'preserved').toHaveText('Tab: 1');
+  await expect(id(context, 'lab-components-tab-result'), 'tabPreserved').toHaveText('Tab: 1');
   await seek(context, 'lab-banner-result', 'lab-components-scroll');
-  await expect(id(context, 'lab-banner-result'), 'preserved').toHaveText('Banner: 1');
+  await expect(id(context, 'lab-banner-result'), 'bannerPreserved').toHaveText('Banner: 1');
 });
 
 test('动态组件：真实异步追加后切 Tab，已加载内容不丢失', {

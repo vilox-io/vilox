@@ -8,4 +8,4 @@
 
 用户随后明确停止 ANA 排查、改用 vivo；探针均已结束，生产代码没有保留 shell／instrumentation 双实现。后续如继续此方向，应先定位宿主上下文和截图失败，再做完整生命周期及设备验收。
 
-[逐文件范围与实际探针记录](2026-10-24-android-executor-host-probe.sources.json)。现行任务进度以 [REFACTOR-STATUS](../../REFACTOR-STATUS.md) 为准。
+[逐文件范围与实际探针记录](2026-10-24-android-executor-host-probe.sources.json)。现行任务进度以 [现行落实清单（旧入口已撤销）](../../IMPLEMENTATION-MATRIX.md) 为准。

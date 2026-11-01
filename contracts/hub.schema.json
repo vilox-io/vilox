@@ -1,0 +1,1943 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev.vilox/hub.schema.json",
+  "title": "Vilox Hub v1: independent optional team service",
+  "description": "Hub leases schedule trusted registered machines. Local Engine Authority remains the final device/run owner. Expired leases retain device exclusion in unknown; no automatic redispatch. Sources are immutable original TypeScript libraries, not a second matcher or compiler.",
+  "x-methods": {
+    "teams.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "teamId"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "members.put": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "principalId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 256
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "viewer"
+            ]
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "principalId",
+          "token",
+          "role",
+          "projects"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Member"
+      },
+      "mutates": true
+    },
+    "members.remove": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "principalId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "principalId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "members.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Member"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "projects.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "projects.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "projects"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "agents.register": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "agentId",
+          "token",
+          "name",
+          "projects"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "agentId"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "agents.heartbeat": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Device"
+            },
+            "uniqueItems": true
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Deployment"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "devices",
+          "deployments"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "acceptedAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acceptedAt"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "agents.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "agentId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "lastSeen": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "agentId",
+                "name",
+                "lastSeen"
+              ],
+              "additionalProperties": false
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "tasks.submit": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios",
+              "harmony"
+            ]
+          },
+          "hardwareId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "uniqueItems": true
+          },
+          "caseVersionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "priority",
+          "capabilities",
+          "caseVersionId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "tasks.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": false
+    },
+    "tasks.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Task"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "tasks.owned": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Task"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "tasks.claim": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Task"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "tasks.dispatch": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "tasks.renew": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "tasks.complete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "engineRequestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "runId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "rejected",
+              "unknown"
+            ]
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId",
+          "outcome",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "artifacts.put": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "contentType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId",
+          "name",
+          "contentType",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Artifact"
+      },
+      "mutates": true
+    },
+    "artifacts.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "artifactId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Artifact"
+      },
+      "mutates": false
+    },
+    "versions.publish": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "case",
+              "mock"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1048576
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Version"
+      },
+      "mutates": true
+    },
+    "versions.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "versionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "versionId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Version"
+      },
+      "mutates": false
+    },
+    "versions.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Version"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "outbox.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Outbox"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "outbox.ack": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "eventId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "acknowledged"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": true
+    },
+    "requests.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "response": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Response"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "response"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "reports.daily": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "day"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "states": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "outcomes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "day",
+          "total",
+          "states",
+          "outcomes"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "tasks.bind": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "engineRequestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "runId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId",
+          "engineRequestId",
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "devices.list": {
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/DeviceInventory"
+            }
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "additionalProperties": false
+      },
+      "mutates": false
+    },
+    "tasks.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    },
+    "tasks.cancelDispatch": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "leaseId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        },
+        "required": [
+          "taskId",
+          "leaseId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/Task"
+      },
+      "mutates": true
+    }
+  },
+  "$defs": {
+    "Device": {
+      "type": "object",
+      "properties": {
+        "hardwareId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "hardwareId",
+        "deviceId",
+        "platform",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "Lease": {
+      "type": "object",
+      "properties": {
+        "leaseId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "agentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "hardwareId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "expiresAt": {
+          "type": "integer"
+        },
+        "engineRequestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "definitionHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "cancelRequestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        }
+      },
+      "required": [
+        "leaseId",
+        "agentId",
+        "hardwareId",
+        "deviceId",
+        "expiresAt",
+        "workspaceId",
+        "definitionHash"
+      ],
+      "additionalProperties": false
+    },
+    "Task": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "hardwareId": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "uniqueItems": true
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "leased",
+            "running",
+            "unknown",
+            "finished"
+          ]
+        },
+        "createdAt": {
+          "type": "integer"
+        },
+        "lease": {
+          "$ref": "#/$defs/Lease"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "rejected",
+            "unknown",
+            "cancelled"
+          ]
+        },
+        "result": {},
+        "caseVersionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "taskId",
+        "teamId",
+        "projectId",
+        "priority",
+        "capabilities",
+        "state",
+        "createdAt",
+        "caseVersionId"
+      ],
+      "additionalProperties": false
+    },
+    "Member": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "admin",
+            "editor",
+            "viewer"
+          ]
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "principalId",
+        "role",
+        "projects"
+      ],
+      "additionalProperties": false
+    },
+    "Version": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "case",
+            "mock"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "versionId",
+        "kind",
+        "name",
+        "source",
+        "sha256",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "Artifact": {
+      "type": "object",
+      "properties": {
+        "artifactId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifactId",
+        "taskId",
+        "name",
+        "contentType",
+        "sha256",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "Outbox": {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "createdAt": {
+          "type": "integer"
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "task": {
+          "$ref": "#/$defs/Task"
+        }
+      },
+      "required": [
+        "eventId",
+        "projectId",
+        "kind",
+        "createdAt",
+        "acknowledged"
+      ],
+      "additionalProperties": false
+    },
+    "Request": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "vilox-hub/1"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "teams.create",
+            "members.put",
+            "members.remove",
+            "members.list",
+            "projects.create",
+            "projects.list",
+            "agents.register",
+            "agents.heartbeat",
+            "agents.list",
+            "tasks.submit",
+            "tasks.get",
+            "tasks.list",
+            "tasks.owned",
+            "tasks.claim",
+            "tasks.dispatch",
+            "tasks.renew",
+            "tasks.complete",
+            "artifacts.put",
+            "artifacts.get",
+            "versions.publish",
+            "versions.get",
+            "versions.list",
+            "outbox.list",
+            "outbox.ack",
+            "requests.get",
+            "reports.daily",
+            "tasks.bind",
+            "devices.list",
+            "tasks.cancel",
+            "tasks.cancelDispatch"
+          ]
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "protocol",
+        "requestId",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "Response": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "vilox-hub/1"
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "result": {},
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "protocol",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "result"
+          ],
+          "not": {
+            "required": [
+              "error"
+            ]
+          }
+        },
+        {
+          "required": [
+            "error"
+          ],
+          "not": {
+            "required": [
+              "result"
+            ]
+          }
+        }
+      ]
+    },
+    "Deployment": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "caseVersionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "definitionHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "projectId",
+        "caseVersionId",
+        "workspaceId",
+        "definitionHash"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceInventory": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/Device"
+        },
+        "agentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "lastSeen": {
+          "type": "integer"
+        },
+        "fresh": {
+          "type": "boolean"
+        },
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "device",
+        "agentId",
+        "lastSeen",
+        "fresh",
+        "busy"
+      ],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "parameter",
+            "permission",
+            "precondition",
+            "device",
+            "platform",
+            "app",
+            "internal"
+          ]
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "not_applied",
+            "applied",
+            "unknown"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "category",
+        "effect",
+        "retryable"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "HUB_AGENT_BINDING_CHANGED",
+        "HUB_AGENT_SCOPE_REQUIRED",
+        "HUB_ARTIFACT_BUDGET",
+        "HUB_ARTIFACT_CHANGED",
+        "HUB_CASE_VERSION_REQUIRED",
+        "HUB_CONFIG_REQUIRED",
+        "HUB_CREDENTIAL_REQUIRED",
+        "HUB_DEVICE_OWNED",
+        "HUB_DURABILITY_UNCONFIRMED",
+        "HUB_ENGINE_DEVICE_FACTS_REQUIRED",
+        "HUB_ENGINE_METHOD_FORBIDDEN",
+        "HUB_ENGINE_PROOF_REQUIRED",
+        "HUB_ENGINE_REQUEST_MISMATCH",
+        "HUB_ENGINE_REQUEST_REQUIRED",
+        "HUB_ENGINE_REQUEST_UNCONFIRMED",
+        "HUB_ENGINE_RESPONSE_INVALID",
+        "HUB_ENGINE_RUN_MISMATCH",
+        "HUB_ENGINE_RUN_REQUIRED",
+        "HUB_ENGINE_SOCKET_REQUIRED",
+        "HUB_EXTERNAL_SCHEMA_FORBIDDEN",
+        "HUB_FORBIDDEN",
+        "HUB_INTERNAL",
+        "HUB_INVALID_PARAMS",
+        "HUB_INVALID_REQUEST",
+        "HUB_LEASE_EXPIRED",
+        "HUB_LEASE_OWNER_MISMATCH",
+        "HUB_LEASE_REQUIRED",
+        "HUB_METHOD_UNSUPPORTED",
+        "HUB_NOT_FOUND",
+        "HUB_OWNER_MISMATCH",
+        "HUB_PRINCIPAL_CONFLICT",
+        "HUB_PROJECT_REQUIRED",
+        "HUB_REQUEST_CONFLICT",
+        "HUB_REQUEST_TOO_LARGE",
+        "HUB_RESPONSE_ID_MISMATCH",
+        "HUB_RESPONSE_INVALID",
+        "HUB_RESULT_SCHEMA_INVALID",
+        "HUB_RESULT_UNCONFIRMED",
+        "HUB_SCHEMA_INVALID",
+        "HUB_STATE_ALREADY_OWNED",
+        "HUB_TASK_STATE",
+        "HUB_TEAM_REQUIRED",
+        "HUB_TLS_REQUIRED",
+        "HUB_UNAUTHORIZED",
+        "HUB_URL_INVALID"
+      ]
+    },
+    "ErrorCatalog": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/ErrorCode"
+      },
+      "required": [
+        "HUB_AGENT_BINDING_CHANGED",
+        "HUB_AGENT_SCOPE_REQUIRED",
+        "HUB_ARTIFACT_BUDGET",
+        "HUB_ARTIFACT_CHANGED",
+        "HUB_CASE_VERSION_REQUIRED",
+        "HUB_CONFIG_REQUIRED",
+        "HUB_CREDENTIAL_REQUIRED",
+        "HUB_DEVICE_OWNED",
+        "HUB_DURABILITY_UNCONFIRMED",
+        "HUB_ENGINE_DEVICE_FACTS_REQUIRED",
+        "HUB_ENGINE_METHOD_FORBIDDEN",
+        "HUB_ENGINE_PROOF_REQUIRED",
+        "HUB_ENGINE_REQUEST_MISMATCH",
+        "HUB_ENGINE_REQUEST_REQUIRED",
+        "HUB_ENGINE_REQUEST_UNCONFIRMED",
+        "HUB_ENGINE_RESPONSE_INVALID",
+        "HUB_ENGINE_RUN_MISMATCH",
+        "HUB_ENGINE_RUN_REQUIRED",
+        "HUB_ENGINE_SOCKET_REQUIRED",
+        "HUB_EXTERNAL_SCHEMA_FORBIDDEN",
+        "HUB_FORBIDDEN",
+        "HUB_INTERNAL",
+        "HUB_INVALID_PARAMS",
+        "HUB_INVALID_REQUEST",
+        "HUB_LEASE_EXPIRED",
+        "HUB_LEASE_OWNER_MISMATCH",
+        "HUB_LEASE_REQUIRED",
+        "HUB_METHOD_UNSUPPORTED",
+        "HUB_NOT_FOUND",
+        "HUB_OWNER_MISMATCH",
+        "HUB_PRINCIPAL_CONFLICT",
+        "HUB_PROJECT_REQUIRED",
+        "HUB_REQUEST_CONFLICT",
+        "HUB_REQUEST_TOO_LARGE",
+        "HUB_RESPONSE_ID_MISMATCH",
+        "HUB_RESPONSE_INVALID",
+        "HUB_RESULT_SCHEMA_INVALID",
+        "HUB_RESULT_UNCONFIRMED",
+        "HUB_SCHEMA_INVALID",
+        "HUB_STATE_ALREADY_OWNED",
+        "HUB_TASK_STATE",
+        "HUB_TEAM_REQUIRED",
+        "HUB_TLS_REQUIRED",
+        "HUB_UNAUTHORIZED",
+        "HUB_URL_INVALID"
+      ],
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "httpStatus": {
+            "type": "integer",
+            "enum": [
+              400,
+              401,
+              403,
+              404,
+              409,
+              413,
+              500
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "parameter",
+              "permission",
+              "precondition",
+              "device",
+              "platform",
+              "app",
+              "internal"
+            ]
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "not_applied",
+              "applied",
+              "unknown"
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "httpStatus",
+          "category",
+          "effect",
+          "retryable",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "$ref": "#/$defs/Request",
+  "x-errors": {
+    "HUB_AGENT_BINDING_CHANGED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Agent binding changed"
+    },
+    "HUB_AGENT_SCOPE_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Agent scope required"
+    },
+    "HUB_ARTIFACT_BUDGET": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Artifact budget"
+    },
+    "HUB_ARTIFACT_CHANGED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Artifact changed"
+    },
+    "HUB_CASE_VERSION_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Case version required"
+    },
+    "HUB_CONFIG_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Config required"
+    },
+    "HUB_CREDENTIAL_REQUIRED": {
+      "httpStatus": 403,
+      "category": "permission",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Credential required"
+    },
+    "HUB_DEVICE_OWNED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "This hardware already belongs to an original lease or another registered agent."
+    },
+    "HUB_DURABILITY_UNCONFIRMED": {
+      "httpStatus": 500,
+      "category": "internal",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Durability unconfirmed"
+    },
+    "HUB_ENGINE_DEVICE_FACTS_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine device facts required"
+    },
+    "HUB_ENGINE_METHOD_FORBIDDEN": {
+      "httpStatus": 403,
+      "category": "permission",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine method forbidden"
+    },
+    "HUB_ENGINE_PROOF_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine proof required"
+    },
+    "HUB_ENGINE_REQUEST_MISMATCH": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine request mismatch"
+    },
+    "HUB_ENGINE_REQUEST_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine request required"
+    },
+    "HUB_ENGINE_REQUEST_UNCONFIRMED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "Engine request unconfirmed"
+    },
+    "HUB_ENGINE_RESPONSE_INVALID": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "Engine response invalid"
+    },
+    "HUB_ENGINE_RUN_MISMATCH": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine run mismatch"
+    },
+    "HUB_ENGINE_RUN_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine run required"
+    },
+    "HUB_ENGINE_SOCKET_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Engine socket required"
+    },
+    "HUB_EXTERNAL_SCHEMA_FORBIDDEN": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "External schema forbidden"
+    },
+    "HUB_FORBIDDEN": {
+      "httpStatus": 403,
+      "category": "permission",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "The current principal is not authorized for this team, project or operation."
+    },
+    "HUB_INTERNAL": {
+      "httpStatus": 500,
+      "category": "internal",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "Hub could not confirm the request result."
+    },
+    "HUB_INVALID_PARAMS": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Invalid params"
+    },
+    "HUB_INVALID_REQUEST": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Invalid request"
+    },
+    "HUB_LEASE_EXPIRED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "The lease expired and remains excluded until its original result is reconciled."
+    },
+    "HUB_LEASE_OWNER_MISMATCH": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Lease owner mismatch"
+    },
+    "HUB_LEASE_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Lease required"
+    },
+    "HUB_METHOD_UNSUPPORTED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Method unsupported"
+    },
+    "HUB_NOT_FOUND": {
+      "httpStatus": 404,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Not found"
+    },
+    "HUB_OWNER_MISMATCH": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Owner mismatch"
+    },
+    "HUB_PRINCIPAL_CONFLICT": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Principal conflict"
+    },
+    "HUB_PROJECT_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Project required"
+    },
+    "HUB_REQUEST_CONFLICT": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "This request ID already names a different payload."
+    },
+    "HUB_REQUEST_TOO_LARGE": {
+      "httpStatus": 413,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Request too large"
+    },
+    "HUB_RESPONSE_ID_MISMATCH": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "Response id mismatch"
+    },
+    "HUB_RESPONSE_INVALID": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "Response invalid"
+    },
+    "HUB_RESULT_SCHEMA_INVALID": {
+      "httpStatus": 500,
+      "category": "internal",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Result schema invalid"
+    },
+    "HUB_RESULT_UNCONFIRMED": {
+      "httpStatus": 500,
+      "category": "internal",
+      "effect": "unknown",
+      "retryable": false,
+      "message": "The original request result is unconfirmed; query its original request ID before any further mutation."
+    },
+    "HUB_SCHEMA_INVALID": {
+      "httpStatus": 500,
+      "category": "internal",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Schema invalid"
+    },
+    "HUB_STATE_ALREADY_OWNED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "State already owned"
+    },
+    "HUB_TASK_STATE": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Task state"
+    },
+    "HUB_TEAM_REQUIRED": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Team required"
+    },
+    "HUB_TLS_REQUIRED": {
+      "httpStatus": 403,
+      "category": "permission",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Tls required"
+    },
+    "HUB_UNAUTHORIZED": {
+      "httpStatus": 401,
+      "category": "permission",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Unauthorized"
+    },
+    "HUB_URL_INVALID": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Url invalid"
+    }
+  }
+}

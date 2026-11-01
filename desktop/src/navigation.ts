@@ -5,20 +5,35 @@ export const PAGES = [
   { id: "runs", label: "运行", icon: "▶" },
   { id: "network", label: "网络", icon: "⌁" },
   { id: "plugins", label: "插件", icon: "◇" },
+  { id: "inspect", label: "检查器", icon: "⌖" },
+  { id: "record", label: "录制", icon: "●" },
+  { id: "debug", label: "调试", icon: "▷" },
+  { id: "agents", label: "代理会话", icon: "◉" },
   { id: "settings", label: "设置", icon: "⚙" },
 ] as const;
 
 export type Page = typeof PAGES[number]["id"];
 
 export function pageFromHash(hash: string): Page {
-  return PAGES.find(page => hash === "#/" + page.id)?.id ?? "overview";
+  return PAGES.find(page => hash.split("?", 1)[0] === "#/" + page.id)?.id ?? "overview";
+}
+
+export function routeTarget(hash: string) {
+  const page = pageFromHash(hash);
+  const query = new URLSearchParams(hash.split("?").slice(1).join("?"));
+  return { page, workspaceId: query.get("workspaceId") ?? "", deviceId: query.get("deviceId") ?? "", runId: query.get("runId") ?? "" };
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {
   const listeners = new Set<() => void>();
   const read = () => pageFromHash(browser.location.hash);
   const canonicalize = () => {
-    const hash = "#/" + read();
+    const route = routeTarget(browser.location.hash);
+    const query = new URLSearchParams();
+    if (["inspect", "record", "debug"].includes(route.page)) {
+      for (const key of ["workspaceId", "deviceId", "runId"] as const) if (route[key]) query.set(key, route[key]);
+    }
+    const hash = "#/" + read() + (query.size ? "?" + query : "");
     if (browser.location.hash !== hash) browser.history.replaceState(null, "", hash);
   };
   const changed = () => {

@@ -9,6 +9,7 @@ import (
 // FlowDecodeInput is materialized by an authorized caller. Payload keys are
 // evidence IDs from this exact Flow; this command reads their materialized bytes.
 type FlowDecodeInput struct {
+	Context             *DescriptorBundle `json:"context,omitempty"`
 	Flow                contracts.Flow    `json:"flow"`
 	Payloads            map[string][]byte `json:"payloads"`
 	DescriptorBase64    []byte            `json:"descriptorBase64,omitempty"`

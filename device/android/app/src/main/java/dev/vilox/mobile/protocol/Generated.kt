@@ -181,6 +181,100 @@ typealias NativeActFailure = String
 @Serializable data class NativeHelloRequest(
   val `deviceId`: String,
 )
+@Serializable data class NativeNetworkCaptureApp(
+  val `appId`: String,
+  val `uid`: Long,
+)
+@Serializable data class NativeNetworkCaptureEvent(
+  val `sequence`: String,
+  val `eventJson`: String,
+  val `sha256`: String,
+)
+@Serializable data class NativeNetworkCaptureEventsRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `after`: String,
+  val `limit`: Long,
+)
+@Serializable data class NativeNetworkCaptureEventsResult(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `eventHighWatermark`: String,
+  val `events`: List<NativeNetworkCaptureEvent>,
+  val `nextAfter`: String,
+)
+@Serializable data class NativeNetworkCaptureMutationRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `requestId`: String,
+  val `planHash`: String,
+)
+@Serializable data class NativeNetworkCaptureOperation(
+  val `requestId`: String,
+  val `kind`: String,
+  val `state`: String,
+)
+@Serializable data class NativeNetworkCaptureOwner(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `networkSessionId`: String,
+  val `routeId`: String,
+  val `captureId`: String,
+  val `generation`: String,
+)
+@Serializable data class NativeNetworkCapturePrepareRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `requestId`: String,
+  val `appIds`: List<String>,
+  val `proxyAddress`: String,
+  val `dnsAddress`: String,
+  val `underlyingNetworkHandle`: String,
+)
+@Serializable data class NativeNetworkCaptureResult(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `networkSessionId`: String,
+  val `routeId`: String,
+  val `captureId`: String,
+  val `generation`: String,
+  val `state`: String,
+  val `planHash`: String? = null,
+  val `actualApps`: List<NativeNetworkCaptureApp>,
+  val `proxyAddress`: String? = null,
+  val `dnsAddress`: String? = null,
+  val `underlyingNetworkHandle`: String? = null,
+  val `consentRequired`: Boolean,
+  val `tunClosed`: Boolean,
+  val `producersRetired`: Boolean,
+  val `eventHighWatermark`: String,
+  val `error`: String? = null,
+  val `operation`: NativeNetworkCaptureOperation? = null,
+)
+@Serializable data class NativeNetworkCaptureRoutingRequest(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+)
+@Serializable data class NativeNetworkCaptureRoutingResult(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `underlyingNetworkHandle`: String,
+  val `dnsAddress`: String,
+)
+@Serializable data class NativeNetworkCaptureStatusRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `requestId`: String? = null,
+)
+@Serializable data class NativeNetworkCaptureStopRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `requestId`: String,
+  val `planHash`: String,
+  val `timeoutMs`: Long,
+)
 @Serializable data class NativeObservationRequest(
   val `sessionId`: String,
   val `projection`: ObservationProjection,

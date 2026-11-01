@@ -19,6 +19,7 @@ export interface FlowDetails {
   sections: FlowSection[]
 }
 export interface FlowDecodeInput<Flow> {
+  context?: { descriptorBase64: string; source: { kind: 'bsr' | 'bapis' | 'desc'; reference: string; sha256: string; endpoint?: string; owners?: string[]; commit?: string; moduleCommits?: Record<string,string>; failedModules?: Record<string,string> }; complete: true }
   flow: Flow
   payloads: Record<string, string>
   descriptorBase64?: string

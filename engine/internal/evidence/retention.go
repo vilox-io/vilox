@@ -142,7 +142,7 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 	for _, id := range observationRefs {
 		protected[id] = true
 	}
-	for _, kind := range []string{"baseline", "view_lease"} {
+	for _, kind := range []string{"baseline", "view_lease", "network_decoder_context"} {
 		rows, e := s.DB.List(ctx, kind, workspace)
 		if e != nil {
 			return nil, e
@@ -163,6 +163,39 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 				return nil, e
 			}
 			findRefs(value, protected)
+		}
+	}
+	// Publication of a replay archive and its source references is atomic.
+	// Keep those sources reachable until that archive's ordinary retention
+	// expires, including the handoff before the caller links it to an attempt.
+	recordings, err := s.DB.List(ctx, "network_recording", workspace)
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range recordings {
+		var recording contracts.NetworkRecording
+		if err := json.Unmarshal(raw, &recording); err != nil {
+			return nil, err
+		}
+		if recording.ArchiveEvidenceID == "" {
+			continue
+		}
+		var archive contracts.EvidenceItem
+		if _, err := s.DB.GetInWorkspace(ctx, "evidence", recording.ArchiveEvidenceID, workspace, &archive); errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		expires, err := time.Parse(time.RFC3339Nano, archive.ExpiresAt)
+		if err != nil {
+			return nil, err
+		}
+		if !expires.After(now) {
+			continue
+		}
+		protected[archive.EvidenceID] = true
+		for _, ref := range recording.EvidenceRefs {
+			protected[ref] = true
 		}
 	}
 	// A manual traffic snapshot keeps its referenced evidence reachable after

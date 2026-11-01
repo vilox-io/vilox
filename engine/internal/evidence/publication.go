@@ -76,6 +76,7 @@ type publicationJob struct {
 	build        StageBuilder
 	initialFlow  *store.InitialNetworkFlow
 	initialBytes int64
+	metadataOnly bool
 	resultFlow   *contracts.Flow
 	ctx          context.Context
 	bytes        int64
@@ -176,9 +177,23 @@ func (p *publisher) grow(job *publicationJob, needed int64) error {
 	return nil
 }
 
+type publicationBufferIdentity struct {
+	start  *byte
+	length int
+}
+
+func publicationBufferKey(body []byte) publicationBufferIdentity {
+	var start *byte
+	if len(body) != 0 {
+		start = &body[0]
+	}
+	return publicationBufferIdentity{start: start, length: len(body)}
+}
+
 func publicationBudget(writes []publicationWrite) (int64, error) {
 	var bytes int64
 	var driverBytes int64
+	payloads := map[publicationBufferIdentity]bool{}
 	for _, write := range writes {
 		original := int64(len(write.Body))
 		if original > contracts.MaxWorkspaceEvidencePublishMemoryBytes {
@@ -187,7 +202,15 @@ func publicationBudget(writes []publicationWrite) (int64, error) {
 		bound := original
 		// Accepted stages retain input until their real terminal receipt,
 		// including while the immutable output is also prepared.
-		bytes += original + bound + (64 << 10)
+		// Distinct evidence identities may borrow the exact same immutable
+		// byte span. Equal contents in independent buffers still retain two
+		// allocations, even when the durable object store shares their hash.
+		key := publicationBufferKey(write.Body)
+		if !payloads[key] {
+			bytes += original + bound
+			payloads[key] = true
+		}
+		bytes += 64 << 10
 		driverBytes = max(driverBytes, bound)
 		if bytes+driverBytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes {
 			return 0, ErrPublicationCapacity
@@ -250,21 +273,40 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 	}
 	job := &publicationJob{owner: owner, workspace: workspace, writes: writes, revision: revision, pinned: pinned, build: build, initialFlow: initial, initialBytes: initialBytes, ctx: ctx, bytes: bytes, slots: slots, done: make(chan struct{})}
 	p.mu.Lock()
-	if p.closed || p.fatal != nil {
-		p.mu.Unlock()
-		return nil, errors.New("EVIDENCE_PUBLISHER_CLOSED")
+	err = p.reserveAdmissionLocked(ctx, job, true)
+	if err == nil {
+		p.input <- job
 	}
-	if err := p.db.DispatchError(); err != nil {
-		p.mu.Unlock()
+	p.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
-	if bytes > contracts.MaxEvidencePublishMemoryBytes-p.bytes || bytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[workspace] || p.active == contracts.MaxEvidencePublishJobs && p.waiting == contracts.MaxEvidencePublishJobs {
-		p.mu.Unlock()
-		return nil, ErrPublicationCapacity
+	// Once admitted, cancellation cannot release ownership early. Preparation
+	// may reject it before publication; an executing commit yields its actual
+	// success/failure receipt even if the original caller has since cancelled.
+	<-job.done
+	return job, job.err
+}
+
+// The caller holds mu through reservation and enqueue, so StopAdmission cannot
+// close input between them. Metadata observations refuse a full queue; the
+// original synchronous producers retain their bounded waiting admission.
+func (p *publisher) reserveAdmissionLocked(ctx context.Context, job *publicationJob, wait bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.closed || p.fatal != nil {
+		return errors.New("EVIDENCE_PUBLISHER_CLOSED")
+	}
+	if err := p.db.DispatchError(); err != nil {
+		return err
+	}
+	bytes, workspace := job.bytes, job.workspace
+	if bytes > contracts.MaxEvidencePublishMemoryBytes-p.bytes || bytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[workspace] || p.active == contracts.MaxEvidencePublishJobs && (!wait || p.waiting == contracts.MaxEvidencePublishJobs) {
+		return ErrPublicationCapacity
 	}
 	// Waiting callers retain their input too. Reserve their full publication
 	// budget before waiting, and allow at most one bounded queue of waiters.
-	// Memory that cannot be reserved is refused, never hidden outside the cap.
 	p.bytes += bytes
 	p.workspaceBytes[workspace] += bytes
 	if p.active == contracts.MaxEvidencePublishJobs {
@@ -281,8 +323,7 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 				p.waiting--
 				p.releaseMemoryLocked(workspace, bytes)
 				p.notifyAdmissionsLocked()
-				p.mu.Unlock()
-				return nil, err
+				return err
 			}
 			if p.active < contracts.MaxEvidencePublishJobs {
 				p.waiting--
@@ -298,14 +339,8 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 			p.mu.Lock()
 		}
 	}
-	p.active += slots
-	p.input <- job
-	p.mu.Unlock()
-	// Once admitted, cancellation cannot release ownership early. Preparation
-	// may reject it before publication; an executing commit yields its actual
-	// success/failure receipt even if the original caller has since cancelled.
-	<-job.done
-	return job, job.err
+	p.active += job.slots
+	return nil
 }
 
 func (p *publisher) notifyAdmissionsLocked() {

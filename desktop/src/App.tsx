@@ -1,8 +1,11 @@
+import { useEffect, useSyncExternalStore } from "react";
 import { call, startEngine } from "./bridge";
 import { Empty, Modal, DeviceChoices, json } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
-import { DeviceCard } from "./features/Devices";
-import { AppManagement } from "./features/AppManagement";
+import { DeviceWorkspace } from "./features/DeviceWorkspace";
+import { AgentSessions } from "./features/AgentSessions";
+import { Debug } from "./features/Debug";
+import { updateTray } from "./native-tray";
 import { CaseEditor } from "./features/Cases";
 import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
@@ -11,13 +14,18 @@ import { PluginCenter } from "./features/Plugins";
 import { LiveRun } from "./features/LiveRun";
 import { Workbench, InputRecovery } from "./features/Workbench";
 import { downloadMessage } from "./native-download";
-import { PAGES } from "./navigation";
+import { PAGES, routeTarget } from "./navigation";
 import type { StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
 export { openCurrentReport } from "./studio-state";
 
 export function App() {
   const studio = useStudioController();
+  const hash = useSyncExternalStore(listener => {
+    window.addEventListener("hashchange", listener); window.addEventListener("popstate", listener);
+    return () => { window.removeEventListener("hashchange", listener); window.removeEventListener("popstate", listener); };
+  }, () => window.location.hash);
+  const target = routeTarget(hash);
   const {
     workspaces,
     workspace,
@@ -67,6 +75,10 @@ export function App() {
     openReport,
     openDraft,
   } = studio;
+  useEffect(() => {
+    if (["inspect", "record", "debug"].includes(target.page) && target.workspaceId && target.workspaceId !== workspace &&
+        workspaces.some(item => item.workspaceId === target.workspaceId)) chooseWorkspace(target.workspaceId);
+  }, [target.page, target.workspaceId, workspace, workspaces]);
   function historyControls(collection: StudioCollection, label: string) {
     const state = history[collection];
     return <div className="actions" aria-label={label + "分页"}>
@@ -77,6 +89,13 @@ export function App() {
     </div>;
   }
   const activeWorkspace = workspaces.find((w) => w.workspaceId === workspace);
+  const loadedActiveRuns = runs.filter(run => !run.sealedAt).length;
+  useEffect(() => {
+    let active = true;
+    void updateTray({ online, workspace: activeWorkspace?.name ?? "", devices: devices.length, loadedActiveRuns })
+      .catch(() => { if (active) setError("菜单栏状态更新失败；请以 Studio 当前工作区画面为准。"); });
+    return () => { active = false; };
+  }, [online, activeWorkspace?.name, devices.length, loadedActiveRuns]);
   const problem = devices.filter((d) => d.fenced);
   return (
     <StudioContext.Provider value={studio}><div className="app">
@@ -91,7 +110,7 @@ export function App() {
           value={workspace}
           disabled={!online}
           onChange={(e) => {
-            chooseWorkspace(e.target.value);
+            setPage(page); chooseWorkspace(e.target.value);
           }}
         >
           <option value="">选择工作区</option>
@@ -123,7 +142,7 @@ export function App() {
               >
                 <span>{icon}</span>
                 <span>{label}</span>
-                <kbd>⌘{i + 1}</kbd>
+                {i < 5 && <kbd>⌘{i + 1}</kbd>}
               </button>
             ),
           )}
@@ -266,41 +285,14 @@ export function App() {
               </button>
             </Empty>
           )}
-          {page === "devices" && <AppManagement devices={devices} online={online} />}
-          {page === "devices" && workspace && (
-            <>
-              <p className="page-description">
-                连接设备、观察画面并运行任务。抓包和 Mock 可按需开启。
-              </p>
-              {candidates.length>0 && <details className="warning-text"><summary>有 {candidates.length} 个发现来源或连接尚未确认</summary><ul>{candidates.map(c=><li key={c.candidateId}>{c.platform} · {c.debugTarget || "平台清单"} · {c.kind === "simulator" ? "模拟器" : c.kind === "physical" ? "真机" : "环境待确认"} · {c.code}</li>)}</ul><p>这些记录尚不具备可操作的设备身份。</p></details>}
-              <div className="device-grid">
-                {devices.map((d) => (
-                  <DeviceCard
-                    key={workspace + ":" + d.deviceId}
-                    device={d}
-                    preparation={preparations.find(p=>p.preparationId===d.preparationId)}
-                    manualHold={manualHolds.find(h=>h.workspaceId===workspace && h.deviceId===d.deviceId && h.holdId===d.holdId)}
-                    workspace={workspace}
-                    online={online}
-                    perform={perform}
-                    attention={() => setAttention(d)}
-                    onDraft={openDraft}
-                  />
-                ))}
-              </div>
-              {devices.length === 0 && (
-                <Empty
-                  title={online ? "还没有接入设备" : "设备状态不可用"}
-                  detail={
-                    online
-                      ? "首次接入需要 USB 授权，之后按平台向导验证无线能力。"
-                      : "执行引擎离线时不会显示缓存的设备状态或接收控制命令。"
-                  }
-                />
-              )}
-            </>
-          )}
+          {(["devices", "inspect", "record"].includes(page)) && (!target.workspaceId || target.workspaceId === workspace) &&
+            <DeviceWorkspace key={[workspace, page, target.deviceId].join(":")} deviceId={target.deviceId}
+              initialView={page === "inspect" ? "inspector" : page === "record" ? "recording" : "control"} />}
+          {["inspect", "record", "debug"].includes(page) && target.workspaceId && target.workspaceId !== workspace &&
+            <p role="alert">正在查找请求的工作区 {target.workspaceId}；工作区未匹配前不会打开设备控制或运行。</p>}
           {page === "overview" && workspace && <Workbench key={workspace} />}
+          {page === "agents" && workspace && <AgentSessions key={workspace} />}
+          {page === "debug" && workspace && (!target.workspaceId || target.workspaceId === workspace) && <Debug key={workspace + ":" + target.runId} runId={target.runId} />}
           {page === "cases" && workspace && (<>
             {historyControls("drafts", "草稿")}{historyControls("versions", "冻结版本")}
             <CaseEditor

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { source, schema, app, harness, deferred, nativeLayout } from './native-harness.mjs';
 
+const isPaste = call => call.name === 'triggerCombineKeys' && call.args[1] === 2038;
+
 function request(h, overrides = {}) {
   return { protocolVersion: '2.0.0', sessionId: h.id(), actionId: 'action', sequence: '1', app,
     target: { selector: { id: h.state.id } }, action: { kind: 'tap' }, timeoutMs: 1000, ...overrides };
@@ -16,6 +18,57 @@ test('one Act resolves the portable selector locally and uses the original nativ
   assert.equal(h.calls.filter(call => call.name === 'screenshot').length, 0);
   assert.deepEqual((await query(h)).result, result);
   assert.equal(h.status().state, 'idle');
+});
+
+test('public ArkUI multiline/search editors reach the same literal paste lane and unknown editors remain unavailable', async () => {
+  for (const type of ['TextArea', 'Search', 'CustomEditor', 'Text']) {
+    const h = harness();
+    h.fixture.layout = () => { const layout = nativeLayout(h.state); layout.children[0].attributes.type = type; return layout; };
+    const result = await h.runtime.act(request(h, {action: {kind: 'type', text: '汉'.repeat(2000), mode: 'replace'}}));
+    if (type === 'CustomEditor' || type === 'Text') {
+      assert.equal(result.effect, 'not_applied'); assert.equal(result.failure, type === 'CustomEditor' ? 'TARGET_FACT_UNAVAILABLE' : 'TARGET_NOT_EDITABLE');
+      assert.deepEqual(h.mutations, []);
+    } else {
+      assert.equal(result.effect, 'applied'); assert.equal(result.failure, undefined); assert.equal(h.state.text, '汉'.repeat(2000));
+      assert.equal(h.calls.filter(isPaste).length, 1);
+      assert.deepEqual(h.calls.find(isPaste).args, [2072, 2038]);
+      assert.equal(h.calls.find(c => c.name === 'clipboard.setData').args[0], '汉'.repeat(2000));
+    }
+  }
+});
+
+test('a component event wakes a fresh selector check and never stands in for readiness', async () => {
+  const h = harness(), entered = deferred(); h.fixture.events = new source.ComponentChanges();
+  await h.fixture.events.arm(async () => {}); h.state.enabled = false;
+  h.fixture.hook = async name => { if (name === 'waitForChange') entered.resolve(); };
+  const pending = h.runtime.act(request(h)); await entered.promise;
+  assert.deepEqual(h.mutations, []);
+  // This event alone does not enable the target. The second fresh sample must
+  // still reject it; only a later real state change permits input.
+  h.fixture.events.receive(1);
+  let samples = 0;
+  h.fixture.hook = async name => {
+    if (name === 'layout' && ++samples === 2) { h.state.enabled = true; }
+  };
+  const result = await pending;
+  assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
+  assert.equal(samples >= 2, true); assert.deepEqual(h.mutations, ['component.click']);
+});
+
+test('event waits preserve the one absolute deadline and cancellation with late callbacks', async () => {
+  for (const stop of [false, true]) {
+    const h = harness(), entered = deferred(); h.fixture.events = new source.ComponentChanges();
+    await h.fixture.events.arm(async () => {}); h.state.enabled = false;
+    h.fixture.hook = async name => { if (name === 'waitForChange') entered.resolve(); };
+    const started = Date.now(), pending = h.runtime.act(request(h, {timeoutMs: 25}));
+    await entered.promise;
+    if (stop) h.stop();
+    const result = await pending;
+    assert.equal(result.failure, stop ? 'CANCELLED' : 'TIMEOUT'); assert.equal(result.effect, 'not_applied');
+    assert.equal(Date.now() - started < 150, true); assert.deepEqual(h.mutations, []);
+    h.fixture.events.receive(1); assert.deepEqual((await query(h)).result, result); assert.deepEqual(h.mutations, []);
+    assert.equal(h.calls.filter(c => c.name === 'waitForChange').every(c => c.args[1] <= 25), true);
+  }
 });
 test('ambiguous matches include candidates and are rejected before input', async () => {
   const h = harness();
@@ -202,7 +255,8 @@ test('semantic gestures and text call the existing real SDK primitives', async (
     const result = await h.runtime.act(request(h, { action: { kind: 'type', mode, text: '组合 é🙂' } }));
     assert.equal(result.effect, 'applied'); assert.equal(result.failure, undefined);
     assert.equal(h.state.text, (mode === 'append' ? 'before' : '') + '组合 é🙂');
-    assert.deepEqual(h.calls.find(call => call.name === 'inputText').args[2], { addition: mode === 'append', paste: true });
+    assert.equal(h.calls.find(call => call.name === 'clipboard.setData').args[0], '组合 é🙂');
+    assert.equal(h.calls.some(call => call.name === 'triggerCombineKeys' && call.args[1] === 2082), mode === 'append');
   }
 });
 test('swipe to uses the requested coordinate endpoints rather than a default direction', async () => {
@@ -449,4 +503,126 @@ test('filter text predicates preserve unavailable descendant text through negati
   delete child.unavailableFields;
   const certain = source.resolveNativeSelector([row], { kind: 'filter', locator: { id: 'row' }, hasNotText: 'missing' }, () => {});
   assert.deepEqual(certain.map(value => value.id), ['row']);
+});
+
+test('explicit scrollUntil uses the guarded region even when AX scrollable is false or unavailable', async () => {
+  for (const scrollable of ['false', undefined]) {
+    const h = harness(); let found = false;
+    h.fixture.layout = () => {
+      const layout = nativeLayout(h.state), root = layout.children[0];
+      root.attributes.type = 'CustomView';
+      if (scrollable === undefined) delete root.attributes.scrollable;
+      else root.attributes.scrollable = scrollable;
+      if (found) {
+        const child = structuredClone(root); child.children = [];
+        Object.assign(child.attributes, {id: 'destination', accessibilityId: '43', hashcode: 'destination', bounds: '[30,110][350,150]'});
+        root.children.push(child);
+      }
+      return layout;
+    };
+    const captured = source.parseNativeLayout(JSON.stringify(h.fixture.layout()), app, '1', 400, 800);
+    assert.equal(captured.nodes[0].scrollable, scrollable === undefined ? undefined : false);
+    if (scrollable === undefined) assert.throws(() => source.resolveNativeSelector(captured.tree, {scrollable: true}, () => {}), source.NativeSelectorUnavailable);
+    h.fixture.after = async name => { if (name === 'swipe') found = true; };
+    const action = request(h, {action: {kind: 'scrollUntil', direction: 'up', until: {id: 'destination'}, maxSwipes: 1}});
+    const result = await h.runtime.act(action);
+    assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
+    assert.deepEqual(h.mutations, ['swipe']);
+    assert.deepEqual((await query(h)).result, result);
+    assert.deepEqual(await h.runtime.act(action), result); assert.deepEqual(h.mutations, ['swipe']);
+  }
+});
+
+test('implicit scrollUntil cannot infer a container from missing AX scrollable', async () => {
+  const h = harness();
+  h.fixture.layout = () => { const layout = nativeLayout(h.state); delete layout.children[0].attributes.scrollable; return layout; };
+  const result = await h.runtime.act(request(h, {target: undefined,
+    action: {kind: 'scrollUntil', direction: 'up', until: {id: 'destination'}, maxSwipes: 1}}));
+  assert.equal(result.failure, 'TARGET_FACT_UNAVAILABLE'); assert.equal(result.effect, 'not_applied');
+  assert.deepEqual(h.mutations, []);
+});
+
+test('explicit non-scrollable regions keep uniqueness, enabled and cancellation admission', async () => {
+  for (const change of ['ambiguous', 'disabled', 'cancelled']) {
+    const h = harness();
+    h.fixture.layout = () => {
+      const layout = nativeLayout(h.state), root = layout.children[0]; root.attributes.scrollable = 'false';
+      if (change === 'disabled') root.attributes.enabled = 'false';
+      if (change === 'ambiguous') {
+        const duplicate = structuredClone(root); Object.assign(duplicate.attributes, {accessibilityId: '43', hashcode: 'duplicate'}); layout.children.push(duplicate);
+      }
+      return layout;
+    };
+    if (change === 'cancelled') h.fixture.hook = async name => { if (name === 'layout') h.stop(); };
+    const result = await h.runtime.act(request(h, {timeoutMs: 15,
+      action: {kind: 'scrollUntil', direction: 'up', until: {id: 'destination'}, maxSwipes: 1}}));
+    assert.equal(result.failure, change === 'ambiguous' ? 'AMBIGUOUS' : change === 'disabled' ? 'TIMEOUT' : 'CANCELLED');
+    assert.equal(result.effect, 'not_applied'); assert.deepEqual(h.mutations, []);
+  }
+});
+
+test('default swipe and drag preserve a 300ms physical duration across densities', async () => {
+  for (const kind of ['swipe', 'drag']) for (const density of [1, 2, 3.25]) {
+    const h = harness(); h.state.width = 400 * density; h.state.height = 800 * density;
+    const from = [40 * density, 100 * density], to = [40 * density, 700 * density];
+    const result = await h.runtime.act(request(h, {target: {point: from}, action: {kind, to: {point: to}}}));
+    assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
+    const call = h.calls.find(call => call.name === kind);
+    assert.deepEqual(call.args, [...from, ...to, 2000 * density]);
+    assert.equal(Math.hypot(to[0] - from[0], to[1] - from[1]) / call.args[4] * 1000, 300);
+    assert.deepEqual(h.mutations, [kind]);
+  }
+});
+
+test('only unspecified gesture durations may use SDK speed boundaries', async () => {
+  for (const [distance, speed, explicitDuration] of [[2, 200, 300], [20000, 40000, 300]]) {
+    for (const kind of ['swipe', 'drag']) {
+      const h = harness(); h.state.height = 21000;
+      const target = {point: [40, 100]}, to = {point: [40, 100 + distance]};
+      const result = await h.runtime.act(request(h, {target, action: {kind, to}}));
+      assert.equal(result.failure, undefined);
+      assert.equal(h.calls.find(call => call.name === kind).args[4], speed);
+      assert.equal(distance / speed * 1000, distance === 2 ? 10 : 500);
+      const strict = harness(); strict.state.height = 21000;
+      const rejected = await strict.runtime.act(request(strict, {target, action: {kind, to, durationMs: explicitDuration}}));
+      assert.equal(rejected.failure, 'TARGET_FACT_UNAVAILABLE'); assert.equal(rejected.effect, 'not_applied');
+      assert.deepEqual(strict.mutations, []);
+    }
+  }
+});
+
+// Android/iOS share this rule: native visible=true alone cannot satisfy a
+// search outside the selected region's same-frame ancestor clipping.
+test('scrollUntil consumes the actual ancestor-clipped region and rechecks its until in that frame', async () => {
+  for (const revealed of [true, false]) {
+    const h = harness(); let moved = false;
+    h.fixture.layout = () => {
+      const region = nativeLayout(h.state).children[0];
+      region.attributes.type = 'Column'; region.attributes.bounds = '[20,100][380,500]';
+      const arrived = structuredClone(region);
+      Object.assign(arrived.attributes, {id:'arrived',accessibilityId:'43',hashcode:'7:43',bounds:moved?'[40,180][100,220]':'[40,350][100,400]'});
+      region.children = [arrived];
+      const window = structuredClone(region);
+      Object.assign(window.attributes, {id:'window',type:'WindowScene',accessibilityId:'77',hashcode:'7:77',bounds:'[0,0][400,300]'});
+      window.children = [region];
+      return {attributes:{},children:[window]};
+    };
+    h.fixture.after = async name => { if (name === 'swipe' && revealed) moved = true; };
+    const result = await h.runtime.act(request(h, {action:{kind:'scrollUntil',direction:'up',until:{id:'arrived'},maxSwipes:1}}));
+    assert.equal(result.effect,'applied');assert.equal(result.failure,revealed?undefined:'SCROLL_EXHAUSTED');
+    const swipes = h.calls.filter(call=>call.name==='swipe');assert.equal(swipes.length,1);
+    assert.deepEqual(swipes[0].args.slice(0,4),[200,260,200,140]);
+    assert.deepEqual((await query(h)).result,result);
+  }
+});
+
+test('an unclosed scroll swipe remains unknown and cannot trigger the next search input', async () => {
+  const h = harness();let dispatched=0;
+  h.fixture.hook=async name=>{if(name==='swipe'){dispatched++;throw new Error('SDK callback lost');}};
+  const action=request(h,{action:{kind:'scrollUntil',direction:'up',until:{id:'missing'},maxSwipes:2}});
+  const result=await h.runtime.act(action);
+  assert.equal(result.effect,'unknown');assert.equal(result.failure,'INJECTION_UNCONFIRMED');
+  assert.equal(dispatched,1);assert.equal(h.status().state,'restart_required');
+  assert.deepEqual((await query(h)).result,result);assert.deepEqual(await h.runtime.act(action),result);
+  assert.equal(dispatched,1);
 });

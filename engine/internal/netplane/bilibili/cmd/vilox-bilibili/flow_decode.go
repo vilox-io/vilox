@@ -39,6 +39,18 @@ func flowDecode(ctx context.Context, data []byte, descriptor string) (bilibili.F
 			return result, fmt.Errorf("BILIBILI_PAYLOAD_NOT_FROM_FLOW: %s", ref)
 		}
 	}
+	if input.Context != nil {
+		if descriptor != "" || input.DescriptorBase64 != nil {
+			return result, errors.New("BILIBILI_DESCRIPTOR_SOURCE_CONFLICT")
+		}
+		input.DescriptorBase64, err = bilibili.DescriptorContext(*input.Context)
+		if err != nil {
+			return result, err
+		}
+		section := bilibili.FlowSection{ID: "descriptor.context", Kind: "metadata", Title: "Declared immutable descriptor context"}
+		finishSection(&section, map[string]any{"descriptorSource": input.Context.Source, "complete": input.Context.Complete}, nil)
+		result.Sections = append(result.Sections, section)
+	}
 	schemas, err := registryWithBytes(ctx, descriptor, input.DescriptorBase64)
 	if err != nil {
 		return result, err

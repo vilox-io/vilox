@@ -32,6 +32,8 @@ type blackBoxHost struct {
 	db                *store.Store
 	auth              *authz.Auth
 	authority         *authority.Authority
+	network           *netplane.Netplane
+	server            *api.Server
 	devices           *testdevice.Multi
 	desktop, cli, mcp *client.Client
 	root              string
@@ -132,7 +134,7 @@ func newBlackBoxHostWithProvider(t *testing.T, delay time.Duration, decorate fun
 			t.Error(err)
 		}
 	})
-	return &blackBoxHost{db: db, auth: auth, authority: a, devices: devices, desktop: client.New(socket, tokens["desktop"]), cli: client.New(socket, tokens["cli"]), mcp: client.New(socket, tokens["mcp"]), root: root}
+	return &blackBoxHost{db: db, auth: auth, authority: a, network: network, server: server, devices: devices, desktop: client.New(socket, tokens["desktop"]), cli: client.New(socket, tokens["cli"]), mcp: client.New(socket, tokens["mcp"]), root: root}
 }
 func rpcValue[T any](t *testing.T, c *client.Client, method, workspace string, params map[string]any) T {
 	t.Helper()

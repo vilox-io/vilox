@@ -8,20 +8,134 @@
   "command": "bilibili",
   "entrypoint": "vilox-bilibili",
   "decoders": [
-    { "id": "flow-details", "command": "flow decode", "schemaPath": "flow.schema.json" }
+    {
+      "id": "flow-details",
+      "command": "flow decode",
+      "schemaPath": "flow.schema.json",
+      "contextSchema": "context.schema.json",
+      "streamCommand": "flow stream"
+    }
   ],
   "commands": [
-    { "name": "flow decode", "description": "解析调用方已授权提供的完整 flow payload，返回声明的业务详情 sections。" },
-    { "name": "environment plan", "description": "从显式 hosts 文本或缓存、本地覆盖与染色值生成环境计划；不应用网络配置。" },
-    { "name": "schema compile", "description": "使用 Vilox 现有编译器把显式 proto 源码闭包导出为描述符。" },
-    { "name": "method resolve", "description": "按请求路径及方向解析消息类型，保留两条业务映射。" },
-    { "name": "grpc decode", "description": "解码显式 gRPC 帧或裸 protobuf，支持多消息。" },
-    { "name": "grpc encode", "description": "把 JSON 消息编码为显式 gRPC 帧或裸 protobuf。" },
-    { "name": "headers decode", "description": "解码 x-bili 二进制元数据及 gRPC 状态明细。" },
-    { "name": "mock error", "description": "输出通用 NetworkMockResponse 业务错误响应，不应用规则。" },
-    { "name": "neuron decode", "description": "解码完整 RecordIO / infoc.AppEvent 批次并保留错误。" },
-    { "name": "neuron query", "description": "按 eventId 和 extendedFields 筛选完整批次中的埋点。" },
-    { "name": "moss decode", "description": "解包一个完整 BroadcastFrame，保留未知 Any 原始数据。" },
-    { "name": "moss rewrite", "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。" }
+    {
+      "name": "flow decode",
+      "description": "解析调用方已授权提供的完整 flow payload，返回声明的业务详情 sections。"
+    },
+    {
+      "name": "environment plan",
+      "description": "从显式 hosts 文本或缓存、本地覆盖与染色值生成环境计划；不应用网络配置。"
+    },
+    {
+      "name": "hassan fetch",
+      "description": "只读获取明确环境的 hosts，输出可校验缓存、覆盖与染色计划。"
+    },
+    {
+      "name": "hassan rules",
+      "description": "只读分页获取 Hassan 环境规则，不写入或同步远端。"
+    },
+    {
+      "name": "bsr fetch",
+      "description": "按 owner 与分支/引用读取 BSR 描述符，保留模块 commit 与失败信息。"
+    },
+    {
+      "name": "bsr references",
+      "description": "只读列出 BSR 模块分支与引用。"
+    },
+    {
+      "name": "descriptor bapis",
+      "description": "只读编译本地 bapis 指定 Git 引用的完整 proto 闭包，不切换工作区。"
+    },
+    {
+      "name": "descriptor import",
+      "description": "校验并导入完整 .desc 字节，记录来源标签和 SHA-256。"
+    },
+    {
+      "name": "schema compile",
+      "description": "使用 Vilox 现有编译器把显式 proto 源码闭包导出为描述符。"
+    },
+    {
+      "name": "method resolve",
+      "description": "按请求路径及方向解析消息类型，保留两条业务映射。"
+    },
+    {
+      "name": "grpc decode",
+      "description": "解码显式 gRPC 帧或裸 protobuf，支持多消息。"
+    },
+    {
+      "name": "grpc encode",
+      "description": "把 JSON 消息编码为显式 gRPC 帧或裸 protobuf。"
+    },
+    {
+      "name": "headers decode",
+      "description": "解码 x-bili 二进制元数据及 gRPC 状态明细。"
+    },
+    {
+      "name": "mock error",
+      "description": "输出通用 NetworkMockResponse 业务错误响应，不应用规则。"
+    },
+    {
+      "name": "neuron decode",
+      "description": "解码完整 RecordIO / infoc.AppEvent 批次并保留错误。"
+    },
+    {
+      "name": "neuron query",
+      "description": "按 eventId 和 extendedFields 筛选完整批次中的埋点。"
+    },
+    {
+      "name": "moss decode",
+      "description": "解包一个完整 BroadcastFrame，保留未知 Any 原始数据。"
+    },
+    {
+      "name": "moss rewrite",
+      "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。"
+    },
+    {
+      "name": "sdk serve",
+      "description": "Engine 管理的长活 App SDK JSONL 桥，仅通过显式 loopback 路由连接。"
+    },
+    {
+      "name": "hassan import",
+      "description": "将只读导出的规则转换为独立场景和逐项诊断，不应用或覆盖场景。"
+    },
+    {
+      "name": "legacy import",
+      "description": "一次性只读导入旧 host/path Mock 目录，保留路径和内容哈希。"
+    },
+    {
+      "name": "ad correlate",
+      "description": "在明确 JSON 指针位置注入本次关联 ID，保留其余大整数。"
+    },
+    {
+      "name": "ad query",
+      "description": "按关联 ID、事件和期望字段筛选全部上报。"
+    },
+    {
+      "name": "export curl",
+      "description": "导出 curl 命令及原始请求附件，不执行命令。"
+    },
+    {
+      "name": "export grpcurl",
+      "description": "导出 grpcurl 命令、完整描述符与 JSON 请求，不执行命令。"
+    },
+    {
+      "name": "image preview",
+      "description": "生成使用浏览器 AVIF 解码的独立预览文档。"
+    },
+    {
+      "name": "moss stream",
+      "description": "按完整gRPC消息实时输出Moss业务详情，读取二进制流并复用通用流式codec。"
+    },
+    {
+      "name": "flow stream",
+      "description": "按已授权且连续的真实stream chunk证据输出Moss消息与WebSocket控制事实；独立JSONL协议。"
+    }
+  ],
+  "deviceBridges": [
+    {
+      "id": "app-sdk",
+      "command": "sdk serve",
+      "schemaPath": "sdk.schema.json",
+      "devicePort": 19820
+    }
   ]
 }

@@ -89,18 +89,22 @@ func ValidateAppRequest(r AppRequest) error {
 // AppInstallationCheckpoint is owned by the existing management source. The
 // platform validates Binding; it is not an Android transaction or a NativeInput.
 type AppInstallationCheckpoint struct {
-	Evidence       map[string][]byte `json:"evidence,omitempty"`
-	Kind           string            `json:"kind"`
-	SourceID       string            `json:"sourceId"`
-	OperationID    string            `json:"operationId"`
-	RequestHash    string            `json:"requestHash"`
-	Deadline       string            `json:"deadline"`
-	Binding        []byte            `json:"binding"`
-	Outcome        string            `json:"outcome,omitempty"`
-	Proof          string            `json:"proof,omitempty"`
-	ErrorCode      string            `json:"errorCode,omitempty"`
-	ProducerClosed bool              `json:"producerClosed"`
-	MaterialClosed bool              `json:"materialClosed"`
+	Evidence map[string][]byte `json:"evidence,omitempty"`
+	// TerminalReceipt is the original terminal frame verified by the platform
+	// adapter. A device worker's done file is one producer, not the contract:
+	// an owned host command can finish before its device publication succeeds.
+	TerminalReceipt []byte `json:"terminalReceipt,omitempty"`
+	Kind            string `json:"kind"`
+	SourceID        string `json:"sourceId"`
+	OperationID     string `json:"operationId"`
+	RequestHash     string `json:"requestHash"`
+	Deadline        string `json:"deadline"`
+	Binding         []byte `json:"binding"`
+	Outcome         string `json:"outcome,omitempty"`
+	Proof           string `json:"proof,omitempty"`
+	ErrorCode       string `json:"errorCode,omitempty"`
+	ProducerClosed  bool   `json:"producerClosed"`
+	MaterialClosed  bool   `json:"materialClosed"`
 }
 
 // Terminal evidence ends the platform producer. Local artifact cleanup is a
@@ -121,7 +125,7 @@ func (c AppInstallationCheckpoint) HasTerminalEvidence() bool {
 	}
 	switch c.Outcome {
 	case "settled_ok", "settled_error":
-		return len(c.Evidence["done"]) > 0
+		return len(c.TerminalReceipt) > 0
 	case "retired_before_effect":
 		return len(c.Evidence["done"]) > 0 || len(c.Evidence["producer.closed"]) > 0
 	default:

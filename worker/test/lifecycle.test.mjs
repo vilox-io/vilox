@@ -52,7 +52,7 @@ async function project(files, handler = () => ({ result: {} })) {
     const selected = snapshot.manifest.find(entry => entry.title === title);
     assert.ok(selected, title);
     const child = spawn(process.execPath, [join(sdk, "dist/runner.js"), "attempt", path, selected.testId], {
-      env: { ...process.env, VILOX_SOCKET: socket, VILOX_ATTEMPT_TOKEN: "test-token", VILOX_DEVICE_ID: "fixture-device", VILOX_ATTEMPT_ID: id, VILOX_WORKSPACE: "workspace" },
+      env: { ...process.env, VILOX_SOCKET: socket, VILOX_ATTEMPT_TOKEN: "test-token", VILOX_DEVICE_ID: "fixture-device", VILOX_DEVICE_PLATFORM: "android", VILOX_ATTEMPT_ID: id, VILOX_WORKSPACE: "workspace" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "", stderr = "";
@@ -454,4 +454,24 @@ test("author diagnostics preserve thrown values and mark all truncation explicit
   assert.equal(failure.code,"AUTHOR_EXECUTION_ERROR");assert.equal(failure.message.length,4000);assert.equal(failure.stack.length,16000);assert.equal(failure.causeCode.length,80);assert.equal(failure.diagnosticsTruncated,true);
   const authored=await p.run(snapshot,"forged-definition","forged-definition");assert.equal(authored.result.failures[0].code,"AUTHOR_EXECUTION_ERROR");assert.equal(authored.result.failures[0].message,"DEFINITION_MISMATCH: authored message");
  }finally{await p.close();}
+});
+
+test("a floated network stop failure belongs to the author operation before cleanup",async()=>{
+ for(const kind of ["record","mock"]){
+  let settled=false;
+  const source=`import {test} from '@vilox/test';test('stop',{requires:{}},async ctx=>{const handle=await ctx.net.${kind}(${kind==="record"?"{}":"[{id:'test',action:'mock',host:'example.test',path:'/one',status:200,body:'ok'}]"});void handle.stop()});test.afterEach(async ctx=>{await ctx.backend.post('/after',{})});`;
+  const p=await project({"case.vilox.ts":source},payload=>{
+   const operation=payload.params.operation;
+   if(operation==="net.record.start")return {result:{recordingId:"record",bindingId:"binding",attemptId:"attempt",state:"recording",startedAt:new Date().toISOString(),afterSeq:0,count:0,evidenceRefs:[]}};
+   if(operation==="net.mock")return {result:{mockId:"mock",bindingId:"binding",version:"1",rulesHash:"a".repeat(64),ruleRevision:"rule"}};
+   if(operation==="net.record.stop"||operation==="net.unmock"){settled=true;return {error:{code:"NETWORK_STOP_EXPECTED_FAILURE"}}}
+   if(operation==="backend")assert.equal(settled,true,"afterEach ran before the stop receipt");
+   return {result:{}};
+  });
+  try{
+   const outcome=await p.run(await p.freeze(),"stop");
+   assert.equal(outcome.code,1,outcome.output);
+   assert.ok(outcome.result.failures.some(failure=>failure.stage==="operation"&&failure.code==="NETWORK_STOP_EXPECTED_FAILURE"),JSON.stringify(outcome.result));
+  }finally{await p.close()}
+ }
 });

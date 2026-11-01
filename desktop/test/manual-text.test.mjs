@@ -9,8 +9,6 @@ import { build } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createManualTextEditor, manualCanvasKey } from "../src/manual-text.ts";
-import { recordStep } from "../src/recording.ts";
-import { recordingSource } from "../src/recording-draft.ts";
 
 const require = createRequire(import.meta.url);
 let temporary, ManualTextControls, DeviceCard, TextInput, CardError;
@@ -276,64 +274,6 @@ test("a rejected dispatch preserves the local form and never retries; unmount in
   assert.equal(ui.view, previous);
 });
 
-test("DeviceCard dispatches one exact capture-bound type and only successful receipts enter its existing recording", async () => {
-  for (const [settlement, text, replace] of [
-    ["settled_ok", "完整 中文\npasted 🚀", true], ["settled_ok", "append suffix", false], ["settled_ok", "", true],
-    ["settled_error", "failed", true], ["unknown_effects", "unknown", true], ["rejected_before_effect", "rejected", true],
-  ]) {
-    const ui = await cardHarness(async () => ({ settlement }));
-    try {
-      ui.button("录制操作").props.onClick(); await ui.settle();
-      const editor = ui.text(), request = { target: editor.props.target, text, replace };
-      await editor.props.submit(request); await ui.settle();
-      const inputs = ui.requests.filter(({ method }) => method === "manual.input");
-      assert.equal(inputs.length, 1);
-      assert.notEqual(inputs[0].params.observationId, request.target.observationId);
-      assert.equal(inputs[0].params.observationId, "capture-2");
-      assert.deepEqual(inputs[0].params.params, { selector: { id: "username" }, text, replace });
-      assert.equal(inputs[0].params.operation, "type");
-      const save = ui.button("查看已保存草稿");
-      assert.equal(save.props.disabled, false, "the confirmed empty draft remains available after an unsuccessful input");
-      assert.equal([save.props.children].flat(Infinity).join(""), `查看已保存草稿（${settlement === "settled_ok" ? 1 : 0}）`);
-      const saves = ui.requests.filter(({ method }) => method === "case.save");
-      assert.equal(saves.length, settlement === "settled_ok" ? 2 : 1);
-      assert.ok(saves.every(({ requestId }) => typeof requestId === "string" && requestId.length > 0));
-      assert.equal(saves[0].params.source, recordingSource([]));
-      if (settlement === "settled_ok") {
-        const source = saves.at(-1).params.source;
-        const recorded = recordStep("type", inputs[0].params.params, [{ nodeId: request.target.nodeId, id: "username", text: "", }]);
-        assert.equal(source, recordingSource([recorded]));
-        assert.equal(saves[1].params.caseId, "recorded");
-        assert.equal(saves[1].params.expectedRevision, 1);
-        assert.equal(ui.errors.length, 0);
-      } else assert.equal(ui.errors.length, 1);
-      await save.props.onClick(); await ui.settle();
-      assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, saves.length, "opening the draft cannot create a duplicate");
-    } finally { ui.close(); }
-  }
-});
-
-test("DeviceCard never dispatches a second pending submission and an RPC uncertainty is not recorded", async () => {
-  const waiting = deferred(), ui = await cardHarness(() => waiting.promise);
-  try {
-    ui.button("录制操作").props.onClick(); await ui.settle();
-    const editor = ui.text(), request = { target: editor.props.target, text: "one pending input", replace: false };
-    const first = editor.props.submit(request);
-    await editor.props.submit(request);
-    await ui.settle();
-    assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 1);
-    assert.equal(ui.text().props.enabled, false);
-    assert.equal(ui.text().props.scope, editor.props.scope);
-    waiting.reject(new Error("INPUT_UNCERTAIN"));
-    await first; await ui.settle();
-    assert.equal(ui.button("查看已保存草稿").props.disabled, false);
-    assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, 1, "only the empty draft is saved");
-    assert.equal(ui.text().props.enabled, false);
-    assert.equal(ui.errors.length, 1);
-    assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 1);
-  } finally { ui.close(); }
-});
-
 test("semantic preparation refuses changed sources and unavailable competitors before recording admission", async () => {
   for (const patch of [
     (obs) => ({ ...obs, treeComplete: false }),
@@ -343,39 +283,13 @@ test("semantic preparation refuses changed sources and unavailable competitors b
   ]) {
     const ui = await cardHarness(undefined, { observe: (obs, count) => count === 2 ? patch(obs) : obs });
     try {
-      ui.button("录制操作").props.onClick(); await ui.settle();
       const editor = ui.text();
       await editor.props.submit({ target: editor.props.target, text: "do not transfer", replace: true }); await ui.settle();
       assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 0);
-      assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, 1);
-      assert.ok(ui.button("停止录制"), "read-only preparation refusal cannot permanently fail recording");
       assert.equal(ui.errors.length, 0);
       assert.deepEqual(ui.messages, [], "a read-only refusal must never display an input-success notice");
       assert.match(ui.status(), /尚未提交/);
     } finally { ui.close(); }
-  }
-});
-
-test("recording refuses unrepresentable typing before dispatch and retains the draft", async () => {
-  for (const patch of [
-    (obs) => ({ ...obs, treeComplete: false }),
-    (obs) => ({ ...obs, tree: [{ ...obs.tree[0], id: "", class: "username" }] }),
-  ]) {
-    for (const recording of [true, false]) {
-      const ui = await cardHarness(undefined, { observe: (obs) => patch(obs) });
-      try {
-        if (recording) { ui.button("录制操作").props.onClick(); await ui.settle(); }
-        const editor = ui.text();
-        await editor.props.submit({ target: editor.props.target, text: "explicit text", replace: true }); await ui.settle();
-        assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, recording ? 0 : 1);
-        assert.equal(ui.errors.length, 0);
-        if (recording) {
-          assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, 1);
-          assert.ok(ui.button("停止录制"));
-          assert.match(ui.status(), /尚未执行/);
-        }
-      } finally { ui.close(); }
-    }
   }
 });
 
@@ -388,12 +302,9 @@ test("fresh known actionability refusals keep recording alive without weakening 
     const ui = await cardHarness(undefined, { platform, observe: (obs, count) => count === 2
       ? { ...obs, tree: [{ ...obs.tree[0], ...patch }] } : obs });
     try {
-      ui.button("录制操作").props.onClick(); await ui.settle();
       const editor = ui.text();
       await editor.props.submit({ target: editor.props.target, text: "only if admitted", replace: true }); await ui.settle();
       assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, dispatch ? 1 : 0);
-      assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, dispatch ? 2 : 1);
-      assert.ok(ui.button("停止录制"));
       assert.equal(ui.errors.length, 0);
       if (!dispatch) assert.match(ui.status(), /尚未提交/);
       assert.deepEqual(ui.messages, []);
@@ -423,90 +334,6 @@ test("semantic preparation never waits for PNG download or dispatches after work
     waiting.resolve(); await pending; await detached.settle();
     assert.equal(detached.requests.filter(({ method }) => method === "manual.input").length, 0);
   } finally { detached.close(); }
-});
-
-test("only explicit consistent Engine non-admission keeps the recording alive, without automatic retry", async () => {
-  for (const scenario of [
-    { code: "STALE_OBSERVATION", facts: (id) => ({ notAdmitted: true, settlement: "not_sent", operationId: id }), keep: true },
-    { code: "STALE_OBSERVATION", facts: () => ({}), keep: false },
-    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: "not_sent", operationId: "another-input" }), keep: false },
-    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: null, operationId: false }), keep: false },
-    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: "unknown_effects" }), keep: false },
-    { code: "STUDIO_UNREACHABLE", facts: () => ({ notAdmitted: true, settlement: "not_sent" }), keep: false },
-    { code: "NATIVE_EXECUTION_INTERRUPTED", facts: () => ({ notAdmitted: true, settlement: "not_sent" }), keep: false },
-  ]) {
-    let first = true;
-    const ui = await cardHarness(async ({ operationId }) => {
-      if (!first) return { settlement: "settled_ok" };
-      first = false;
-      throw new CardError(scenario.code, "controlled refusal", scenario.facts(operationId));
-    });
-    try {
-      ui.button("录制操作").props.onClick(); await ui.settle();
-      let editor = ui.text();
-      await editor.props.submit({ target: editor.props.target, text: "first", replace: true }); await ui.settle();
-      assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 1);
-      assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, 1);
-      assert.equal(!!ui.button("停止录制"), scenario.keep);
-      if (scenario.keep) {
-        // A new, explicit human submission is a new input, never a retry.
-        await ui.button("更新画面").props.onClick(); await ui.settle();
-        ui.button("username").props.onClick(); await ui.settle();
-        editor = ui.text();
-        await editor.props.submit({ target: editor.props.target, text: "second explicit intent", replace: true }); await ui.settle();
-        const inputs = ui.requests.filter(({ method }) => method === "manual.input");
-        assert.equal(inputs.length, 2);
-        assert.notEqual(inputs[0].params.operationId, inputs[1].params.operationId);
-        const saves = ui.requests.filter(({ method }) => method === "case.save");
-        assert.equal(saves.length, 2);
-        assert.ok(saves.at(-1).params.source.includes("second explicit intent"));
-        assert.ok(!saves.at(-1).params.source.includes('.type("first",'));
-      }
-    } finally { ui.close(); }
-  }
-});
-
-test("a failed artifact save never turns a settled DeviceCard input into an uncertain native operation", async () => {
-  const ui = await cardHarness();
-  try {
-    ui.button("录制操作").props.onClick(); await ui.settle();
-    ui.failSave(Object.assign(new Error("save response lost"), { code: "STUDIO_UNREACHABLE" }));
-    const editor = ui.text();
-    await editor.props.submit({ target: editor.props.target, text: "settled input", replace: true }); await ui.settle();
-    assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 1);
-    assert.equal(ui.requests.filter(({ method }) => method === "case.save").length, 2);
-    assert.equal(ui.errors.length, 0);
-    assert.equal(ui.text().props.enabled, true, "post-input observation can enable control without recording retry");
-    assert.equal(ui.button("处理未确认操作"), undefined);
-    assert.equal(ui.button("录制操作").props.disabled, true, "failed recording stays stopped");
-    assert.ok(ui.button("只读核查原请求"));
-    assert.equal(ui.button("查看已保存草稿").props.disabled, false);
-  } finally { ui.close(); }
-});
-
-test("DeviceCard saves an admitted successful receipt after disconnect or unmount without another native dispatch", async () => {
-  for (const closeView of [async (ui) => ui.setOnline(false), async (ui) => ui.detach()]) {
-    const waiting = deferred(), ui = await cardHarness(() => waiting.promise);
-    try {
-      ui.button("录制操作").props.onClick(); await ui.settle();
-      const editor = ui.text();
-      const pending = editor.props.submit({ target: editor.props.target, text: "before leaving", replace: false });
-      await ui.settle();
-      const observationsBefore = ui.requests.filter(({ method }) => method === "manual.observe").length;
-      await closeView(ui);
-      waiting.resolve({ settlement: "settled_ok" });
-      await pending;
-      assert.equal(ui.requests.filter(({ method }) => method === "manual.input").length, 1);
-      const saves = ui.requests.filter(({ method }) => method === "case.save");
-      assert.equal(saves.length, 2);
-      assert.equal(saves[1].workspace, "workspace");
-      assert.equal(saves[1].params.caseId, "recorded");
-      assert.equal(saves[1].params.expectedRevision, 1);
-      assert.ok(saves[1].params.source.includes('.type("before leaving", {replace: false});'));
-      assert.equal(ui.requests.filter(({ method }) => method === "manual.observe").length, observationsBefore);
-      assert.equal(ui.errors.length, 0);
-    } finally { ui.close(); }
-  }
 });
 
 test("DeviceCard rejects old or altered capture bindings and canvas character keys never dispatch", async () => {

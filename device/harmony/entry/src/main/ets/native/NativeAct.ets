@@ -12,6 +12,8 @@ export interface ActFrame {
   tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer;
 }
 export interface ActPort {
+  changeGeneration(current: () => void): Promise<string | undefined>;
+  waitForChange(generation: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
   readActFrame(app: string, current: () => void, task: ExecutionTask, pixels?: boolean): Promise<ActFrame>;
   performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
     admit: Array<UINode>): Promise<NativeExecutionReply>;
@@ -24,6 +26,13 @@ export class NativeTargetChanged extends Error {}
 interface ResolvedTarget { node?: UINode; bounds: Array<number>; info: NativeActTargetInfo; }
 interface ActionableTarget extends ResolvedTarget { point: Array<number>; }
 interface LocalSelector { nodeId: string; }
+interface ScrollFrameDiagnostic {
+  event: string; phase: string; actionId: string; sessionId: string; sequence: string; captureSeq: string;
+  timeMs: number; viewport: Array<number>; decision: string; regionMatchCount?: number; untilMatchCount?: number;
+  nativeVisible?: boolean; ancestorClip?: Array<number>; effectiveRect?: Array<number>; clipEvaluated: boolean;
+  keyboardKnown: boolean; inputCount: number; inputCountBasis: string; inputInFlight: boolean;
+  effect?: string; failure?: string;
+}
 function localSelector(node: UINode): LocalSelector { return { nodeId: node.nodeId }; }
 export function actNow(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false); }
 function reference(identity: LayoutIdentity): string { return identity.windowId + ':' + identity.hashcode + ':' + identity.accessibilityId; }
@@ -31,7 +40,8 @@ function candidate(frame: ActFrame, node: UINode): NativeActCandidate {
   return { bounds: node.bounds, id: node.id, text: node.text, label: node.label, class: node.class,
     nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
 }
-function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true): Array<number> {
+function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true,
+  diagnostic?: (box: Array<number>) => void): Array<number> {
   let path: Array<UINode> = [];
   const visit = (children: Array<UINode>, parents: Array<UINode>): boolean => {
     for (const child of children) {
@@ -48,6 +58,7 @@ function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true):
     box = [Math.max(box[0], parent.bounds[0]), Math.max(box[1], parent.bounds[1]),
       Math.min(box[2], parent.bounds[2]), Math.min(box[3], parent.bounds[3])];
   }
+  if (diagnostic !== undefined) { diagnostic(box); }
   if (box[2] <= box[0] || box[3] <= box[1]) { throw new ActFailure('TARGET_NOT_VISIBLE'); }
   return box;
 }
@@ -78,7 +89,7 @@ export class NativeAct {
     this.session = session; this.allowed = allowed; this.port = port;
   }
   private resolve(frame: ActFrame, target: NativeActTarget | undefined, result: NativeActResult,
-    current: () => void): ResolvedTarget {
+    current: () => void, matched?: (count: number) => void): ResolvedTarget {
     if (target === undefined) { throw new ActFailure('TARGET_REQUIRED'); }
     if (target.point !== undefined) {
       const point = target.point.map((value: number): number => Math.floor(value));
@@ -87,6 +98,7 @@ export class NativeAct {
       return { bounds: bounds, info: { bounds: bounds, matchCount: 0, point: point } };
     }
     const matches = resolveNativeSelector(frame.tree, target.selector!, current);
+    if (matched !== undefined) { matched(matches.length); }
     if (matches.length === 0) { result.target = { bounds: [0, 0, 0, 0], matchCount: 0 }; throw new ActFailure('TARGET_NOT_FOUND'); }
     if (matches.length > 1) {
       result.target = { bounds: [0, 0, 0, 0], matchCount: matches.length };
@@ -125,7 +137,8 @@ export class NativeAct {
     if (!checked && (verify === undefined || verify.kind === 'none')) { return; }
     const current = (): void => this.session.check(task);
     for (;;) {
-      current(); const frame = await this.port.readActFrame(request.app, current, task); current();
+      current(); const generation = await this.port.changeGeneration(current);
+      const frame = await this.port.readActFrame(request.app, current, task); current();
       const node = target === undefined ? undefined : this.sameNode(frame, original, target);
       let matched = true;
       if (checked) {
@@ -149,8 +162,7 @@ export class NativeAct {
         matched = matched && nodes.length === 1 && nodes[0].visible === true;
       }
       if (matched) { return; }
-      // Each pass awaits an actual UiTest inventory. There is no fixed sleep,
-      // cached-layout stability claim, or independent deadline for verification.
+      await this.port.waitForChange(generation, current, task);
     }
   }
   private async capture(request: NativeActRequest, task: ExecutionTask, original: ActFrame, result: NativeActResult): Promise<void> {
@@ -188,6 +200,7 @@ export class NativeAct {
       timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
     const current = (): void => this.session.check(task);
     let stage = 'resolve'; let started = actNow();
+    let lastScrollFrame: ScrollFrameDiagnostic | undefined;
     const finishStage = (): void => {
       const elapsed = Math.max(0, Math.floor(actNow() - started));
       if (stage === 'resolve') { result.timing.resolve += elapsed; }
@@ -203,7 +216,7 @@ export class NativeAct {
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }
       let swipes = 0; let initialFrame: ActFrame | undefined;
       for (;;) {
-        current(); let frame: ActFrame;
+        current(); const generation = await this.port.changeGeneration(current); let frame: ActFrame;
         try { frame = await this.port.readActFrame(request.app, current, task); }
         catch (error) {
           if (error instanceof NativeTargetChanged) { finishStage(); stage = 'wait'; continue; }
@@ -215,40 +228,54 @@ export class NativeAct {
         try {
           let resolvedScroll: ResolvedTarget | undefined;
           if (action.kind === 'scrollUntil') {
-            if (request.target !== undefined) {
-              resolvedScroll = this.resolve(frame, request.target, result, current);
-              if (resolvedScroll.node === undefined) { throw new ActFailure('TARGET_REQUIRED'); }
-            }
-            let until: Selector = action.until!;
-            if (request.target?.selector !== undefined) {
-              const scopedUntil: SelectorDescendant = { kind: 'descendant', ancestor: request.target.selector, locator: action.until! };
-              until = scopedUntil;
-            }
-            const matches = resolveNativeSelector(frame.tree, until, current);
-            if (matches.length > 1) {
-              result.candidates = matches.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
-              throw new ActFailure('AMBIGUOUS');
-            }
-            if (matches.length === 1) {
-              if (matches[0].visible === undefined || matches[0].unavailableFields?.includes('visible')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-              let box: Array<number> | undefined;
-              if (matches[0].visible) {
-                try { box = clipped(frame, matches[0], false); }
-                catch (error) { if (!(error instanceof ActFailure)) { throw error as Error; } }
+            const summary: ScrollFrameDiagnostic = { event: 'scroll_until_frame', phase: 'predicate',
+              actionId: request.actionId, sessionId: request.sessionId, sequence: request.sequence,
+              captureSeq: frame.sequence, timeMs: actNow(), viewport: [frame.width, frame.height], decision: 'error',
+              clipEvaluated: false, keyboardKnown: false, inputCount: task.completedEffects,
+              inputCountBasis: 'completed_sdk_steps', inputInFlight: task.inFlight };
+            lastScrollFrame = summary;
+            try {
+              if (request.target !== undefined) {
+                resolvedScroll = this.resolve(frame, request.target, result, current,
+                  (count: number): void => { summary.regionMatchCount = count; });
+                if (resolvedScroll.node === undefined) { throw new ActFailure('TARGET_REQUIRED'); }
               }
-              if (box !== undefined) {
-                result.target = { bounds: box, matchCount: 1, nodeRef: reference(frame.identities[frame.nodes.indexOf(matches[0])]) };
-                finishStage(); stage = 'verify';
-                await this.verify(request, task, frame, matches[0]);
-                await this.capture(request, task, initialFrame, result); return result;
+              let until: Selector = action.until!;
+              if (request.target?.selector !== undefined) {
+                const scopedUntil: SelectorDescendant = { kind: 'descendant', ancestor: request.target.selector, locator: action.until! };
+                until = scopedUntil;
               }
-            }
-            if (action.maxSwipes !== undefined && swipes >= action.maxSwipes) { throw new ActFailure('SCROLL_EXHAUSTED'); }
-            if (resolvedScroll === undefined) {
-              const scrollSelector: SelectorIdentity = { scrollable: true };
-              const scrollTarget: NativeActTarget = { selector: scrollSelector };
-              resolvedScroll = this.resolve(frame, scrollTarget, result, current);
-            }
+              const matches = resolveNativeSelector(frame.tree, until, current);
+              summary.untilMatchCount = matches.length;
+              if (matches.length > 1) {
+                result.candidates = matches.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
+                throw new ActFailure('AMBIGUOUS');
+              }
+              if (matches.length === 1) {
+                if (matches[0].visible === undefined || matches[0].unavailableFields?.includes('visible')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+                summary.nativeVisible = matches[0].visible;
+                let box: Array<number> | undefined;
+                if (matches[0].visible) {
+                  summary.clipEvaluated = true;
+                  try { box = clipped(frame, matches[0], false, (value: Array<number>): void => { summary.ancestorClip = value; }); }
+                  catch (error) { if (!(error instanceof ActFailure)) { throw error as Error; } }
+                }
+                if (box !== undefined) {
+                  summary.effectiveRect = box; summary.decision = 'satisfied';
+                  result.target = { bounds: box, matchCount: 1, nodeRef: reference(frame.identities[frame.nodes.indexOf(matches[0])]) };
+                  finishStage(); stage = 'verify';
+                  await this.verify(request, task, frame, matches[0]);
+                  await this.capture(request, task, initialFrame, result); return result;
+                }
+              }
+              summary.decision = 'continue';
+              if (action.maxSwipes !== undefined && swipes >= action.maxSwipes) { throw new ActFailure('SCROLL_EXHAUSTED'); }
+              if (resolvedScroll === undefined) {
+                const scrollSelector: SelectorIdentity = { scrollable: true };
+                const scrollTarget: NativeActTarget = { selector: scrollSelector };
+                resolvedScroll = this.resolve(frame, scrollTarget, result, current);
+              }
+            } finally { console.info('VILOX_SCROLL_FRAME ' + JSON.stringify(summary)); }
           }
           if (request.target !== undefined || action.kind !== 'key') {
             const resolved = resolvedScroll === undefined ? this.resolve(frame, request.target, result, current) : resolvedScroll;
@@ -270,11 +297,11 @@ export class NativeAct {
           }
         } catch (error) {
           if (error instanceof ActFailure && ['TARGET_NOT_FOUND', 'TARGET_NOT_VISIBLE', 'TARGET_NOT_ENABLED'].includes(error.code)) {
-            finishStage(); stage = 'wait'; continue;
+            finishStage(); stage = 'wait'; await this.port.waitForChange(generation, current, task); continue;
           }
           throw error as Error;
         }
-        if (action.kind === 'scrollUntil') {
+        if (action.kind === 'scrollUntil' && request.target === undefined) {
           if (target?.node?.scrollable !== true) { throw new ActFailure(target?.node?.scrollable === undefined ? 'TARGET_FACT_UNAVAILABLE' : 'INVALID_REQUEST'); }
         }
         const params: Record<string, Object> = {};
@@ -291,6 +318,7 @@ export class NativeAct {
             if (action.kind === 'longPress') { params['durationMs'] = action.durationMs === undefined ? 1500 : action.durationMs; }
             break;
           case 'type':
+            if (target?.node?.editable === undefined || target.node.unavailableFields?.includes('editable')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
             if (target?.node?.editable !== true) { throw new ActFailure('TARGET_NOT_EDITABLE'); }
             params['selector'] = localSelector(target.node); params['text'] = action.text!; params['replace'] = action.mode === 'replace'; break;
           case 'key':
@@ -338,6 +366,13 @@ export class NativeAct {
       else if (task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
     } finally {
       finishStage(); result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
+      if (lastScrollFrame !== undefined) {
+        // Preserve the actual last predicate frame and decision, including on unknown input.
+        lastScrollFrame.phase = 'terminal'; lastScrollFrame.inputCount = task.completedEffects;
+        lastScrollFrame.inputInFlight = task.inFlight; lastScrollFrame.effect = result.effect;
+        lastScrollFrame.failure = result.failure;
+        console.info('VILOX_SCROLL_FRAME ' + JSON.stringify(lastScrollFrame));
+      }
     }
     return result;
   }

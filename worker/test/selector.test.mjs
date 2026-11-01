@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { installRuntime, makeContext, expect, Locator } from "../dist/index.js";
 import { resolveNodes } from "../dist/selector.js";
 
-const node = { nodeId: "chosen", id: "not-the-query", text: "not matched in JS", enabled: true, visible: true, bounds: [10, 10, 100, 50] };
+const node = { nodeId: "chosen", id: "not-the-query", text: "not matched in JS", enabled: true, focused:false, visible: true, bounds: [10, 10, 100, 50] };
 const frame = seq => ({ obsId: `obs-${seq}`, treeStructure: "hierarchical", captureSeq: String(seq), deviceId: "device", appContext: "app", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, inputStateHash: "state", afterSettled: true, keyboardVisible: false, viewport: { physicalSize: [400, 800] }, tree: [{ ...node }] });
 async function host(run, answers = () => ({ nodeIds: ["chosen"], complete: true, unavailableReasons: [] })) {
   const root = await mkdtemp(join(tmpdir(), "vilox-selectors-")), socket = join(root, "engine.sock"), calls = [];
@@ -69,6 +69,10 @@ test("property reads use the value port while explicit observations retain their
     await context.ui.keyboardVisible();
     assert.deepEqual(calls.filter(call => call.operation === "native.read").map(call => call.params.property),
       ["count", "text", "text", "enabled", "focused", "bounds", "keyboardVisible"]);
+    const reads=calls.filter(call=>call.operation==="native.read");
+    assert.equal(Object.hasOwn(reads[0].params,"wait"),false);
+    assert.ok(reads.slice(1,-1).every(call=>call.params.wait===true&&!Object.hasOwn(call.params,"timeoutMs")),"single target reads retain the caller deadline without an invented timeout");
+    await target.textContent({timeoutMs:0});assert.equal(calls.at(-1).params.timeoutMs,0);
     assert.equal(calls.some(call => call.operation === "observe" || call.operation === "resolve"), false);
     await context.ui.observe();
     await context.ui.observe({ projection: "pixels" });
@@ -116,6 +120,13 @@ test("unavailable capture fields never turn into known sanitized readback values
   const context = { ui: { read: async ({ property }) => ({ readId: "read-unavailable", property, available: false, code: "ATTRIBUTE_UNAVAILABLE", evidenceRefs: [] }) } };
   installRuntime({ mode: "attempt", deviceId: "fixture-device", execution: { phase: "body", index: 0, operation: 0, pending: new Set(), rejectedOperations: [], failures: [] }, root: "/isolated", tests: [], assets: {}, currentFile: "read.vilox.ts", signal: new AbortController().signal, fenced: false, frozen: true });
   const target = new Locator(context, { id: "anything" });
-  assert.equal(await target.textContent(), undefined); assert.equal(await target.isChecked(), undefined);
-  await assert.rejects(target.inputValue(), /INPUT_VALUE_UNAVAILABLE/);
+  await assert.rejects(target.textContent(), /ATTRIBUTE_UNAVAILABLE/); await assert.rejects(target.isChecked(), /ATTRIBUTE_UNAVAILABLE/);
+  await assert.rejects(target.inputValue(), /ATTRIBUTE_UNAVAILABLE/);
+});
+
+test("single target read failures retain their Engine cause and never become undefined",async()=>{
+ for(const code of ["LOCATOR_READ_TIMEOUT","LOCATOR_NOT_FOUND","LOCATOR_AMBIGUOUS","ATTRIBUTE_UNAVAILABLE"]){
+  const context={ui:{read:async()=>({readId:"read",property:"text",available:false,code,evidenceRefs:[]})}};
+  await assert.rejects(new Locator(context,{id:"late"}).textContent(),error=>error.code===code);
+ }
 });

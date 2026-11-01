@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"reflect"
 	"strings"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestGRPCCodecPreservesMixedFrameCompressionAndUnaryCardinality(t *testing.T) {
-	for _, encoding := range []string{"gzip", "deflate"} {
+	for _, encoding := range []string{"gzip", "deflate", "zstd"} {
 		t.Run(encoding, func(t *testing.T) {
 			messages := []GRPCMessage{{Body: []byte("first")}, {Compressed: true, Body: []byte("second")}, {Body: []byte{}}, {Compressed: true, Body: []byte{}}}
 			wire, err := EncodeGRPC(messages, encoding)
@@ -63,7 +64,7 @@ func TestGRPCCodecRejectsMalformedFramesWithoutRawPayloadFallback(t *testing.T) 
 			}
 		})
 	}
-	for _, encoding := range []string{"", "identity", "zstd"} {
+	for _, encoding := range []string{"", "identity", "snappy"} {
 		if _, err := EncodeGRPC([]GRPCMessage{{Compressed: true, Body: []byte("body")}}, encoding); !errors.Is(err, ErrGRPCCompression) {
 			t.Fatal("unsupported compression was accepted", encoding, err)
 		}
@@ -98,6 +99,25 @@ func TestGRPCDeflateRequiresZlibContainerAndCompletePayload(t *testing.T) {
 	binary.BigEndian.PutUint32(wire[1:5], uint32(len(wire)-5))
 	if _, err := DecodeGRPC(wire, "deflate"); err == nil {
 		t.Fatal("compressed payload with trailing data was accepted")
+	}
+}
+
+func TestGRPCZstdDecodesSpecifiedRawBlockAndRejectsBrokenFrames(t *testing.T) {
+	// RFC 8878: single-segment frame, content size 5, last raw block of 5.
+	payload, err := hex.DecodeString("28b52ffd200529000068656c6c6f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := append([]byte{1, 0, 0, 0, byte(len(payload))}, payload...)
+	body, err := DecodeUnary(wire, "zstd")
+	if err != nil || string(body) != "hello" {
+		t.Fatal(string(body), err)
+	}
+	for _, malformed := range [][]byte{payload[:len(payload)-1], append(append([]byte{}, payload...), 1)} {
+		wire := append([]byte{1, 0, 0, 0, byte(len(malformed))}, malformed...)
+		if _, err := DecodeGRPC(wire, "zstd"); err == nil {
+			t.Fatal("malformed zstd payload was accepted")
+		}
 	}
 }
 

@@ -2,7 +2,7 @@
 
 日期：2026-10-24（America/Los_Angeles）。状态：**研究与设计，未实施、未调用付费模型、未执行设备测试**。
 
-输入是当前 Vilox 侧聊的主题交接，不是逐字导出的聊天日志。主线程重新读当前实现、核对官方协议、查询11个远程 HEAD，并取回41份固定提交文件；取回不等于全文深审。除侧聊选取的决策项目，还独立复核iCTRL、Mobilewright、Maestro、Midscene、ARTEMIS及AndroidWorld的执行、缓存和判定机制。本文是底座升级的来源记录，[最终建议版在这里](../../FOUNDATION-UPGRADE-PROPOSAL.md)。
+输入是当前 Vilox 侧聊的主题交接，不是逐字导出的聊天日志。主线程重新读当前实现、核对官方协议、查询11个远程 HEAD，并取回41份固定提交文件；取回不等于全文深审。除侧聊选取的决策项目，还独立复核iCTRL、Mobilewright、Maestro、Midscene、ARTEMIS及AndroidWorld的执行、缓存和判定机制。本文是底座升级的来源记录，[现行产品方案（旧入口已撤销）](../../PRODUCT-PLAN.md)。
 
 ## 1. 先纠正现状
 

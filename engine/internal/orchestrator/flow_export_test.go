@@ -119,7 +119,7 @@ func TestTypeScriptArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) 
 		t.Fatal(err)
 	}
 	caseID := draft["caseId"].(string)
-	original, err := o.CollectSource(ctx, "export-workspace", exportedMockSource, map[string]any{"mockScopes": scopes})
+	original, err := o.CollectSource(ctx, "export-workspace", exportedMockSource, map[string]any{"mockScopes": scopes}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

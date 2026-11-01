@@ -20,13 +20,14 @@ var descriptions = map[string]string{
 	"vilox_test_run":    "Collect and maintain cases, run tests and inspect or cancel existing runs.",
 	"vilox_trace":       "Read run reports and evidence, or open and close report export resources.",
 	"vilox_explore":     "Start goal exploration and inspect or answer an outstanding goal decision.",
+	"vilox_recording":   "Record an explicitly owned device session and save or close that recording. Starting a recording never implies device input.",
 	"vilox_config":      "Inspect the selected workspace policy, model configuration and installed extensions.",
 }
 
 // Action preserves meaningful subdomains (case.*, verification.*, evidence.*).
 // Tool membership and authorization remain exclusively in the generated method table.
 func Action(tool, method string) string {
-	prefix := map[string]string{"vilox_workspace": "workspace.", "vilox_devices": "device.", "vilox_app": "device.app.", "vilox_screen": "manual.", "vilox_act": "manual.", "vilox_assert": "manual.", "vilox_net_capture": "network.", "vilox_net_mock": "network.", "vilox_test_run": "run.", "vilox_trace": "report.", "vilox_explore": "explore."}[tool]
+	prefix := map[string]string{"vilox_workspace": "workspace.", "vilox_devices": "device.", "vilox_app": "device.app.", "vilox_screen": "manual.", "vilox_act": "manual.", "vilox_assert": "manual.", "vilox_net_capture": "network.", "vilox_net_mock": "network.", "vilox_test_run": "run.", "vilox_trace": "report.", "vilox_explore": "explore.", "vilox_recording": "recording."}[tool]
 	if tool == "vilox_act" && method == "input.reconcile" {
 		return "reconcile"
 	}

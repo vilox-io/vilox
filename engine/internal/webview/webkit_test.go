@@ -98,7 +98,7 @@ func inspectorDouble(bundle string, loseMutation bool, calls *atomic.Int64, comm
 						return
 					}
 				case "_rpc_forwardSocketSetup:":
-					if data(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": map[string]any{"targetId": "target-page-7"}}}) != nil {
+					if data(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": map[string]any{"targetId": "target-page-7", "type": "page"}}}) != nil {
 						return
 					}
 				case "_rpc_forwardSocketData:":

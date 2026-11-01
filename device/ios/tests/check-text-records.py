@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise production clear construction/dispatch without injecting device input."""
+"""Exercise production record construction/dispatch without injecting device input."""
 from pathlib import Path
 import argparse
 import subprocess
@@ -8,7 +8,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=Path, default=HERE.parent / 'Runner/NativeEvents.m')
-parser.add_argument('--fixture', type=Path, default=HERE / 'native-text-records.m')
+parser.add_argument('--fixture', type=Path)
 args = parser.parse_args()
 source = args.source.read_text()
 
@@ -20,14 +20,17 @@ def section(start, end):
 declarations = section('@interface NSObject (ViloxXCTestEvents)', '@interface XCUIElement (ViloxCapture)')
 requires = section('static BOOL ViloxRequires', 'static BOOL ViloxCaptureReject')
 construction = section('+ (id)recordForOperation:', '+ (id)pinchRecordAtCenter:')
+pinch = section('+ (id)pinchRecordAtCenter:', '+ (BOOL)submitRecord:')
 submission = section('+ (BOOL)submitRecord:', '+ (NSDictionary *)lifecycle:')
 
 with tempfile.TemporaryDirectory(prefix='vilox-native-text-record-') as directory:
     root = Path(directory)
     (root / 'NativeTextRecords.inc').write_text(declarations + requires +
-        '@implementation ViloxNativeEvents\n' + construction + submission + '@end\n')
-    binary = root / 'check'
-    subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
-                    '-framework', 'Foundation', '-framework', 'CoreGraphics', '-I', str(root),
-                    str(args.fixture), '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
+        '@implementation ViloxNativeEvents\n' + construction + pinch + submission + '@end\n')
+    fixtures = [args.fixture] if args.fixture else [HERE / 'native-text-records.m', HERE / 'native-press-records.m']
+    for fixture in fixtures:
+        binary = root / fixture.stem
+        subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
+                        '-framework', 'Foundation', '-framework', 'CoreGraphics', '-I', str(root),
+                        str(fixture), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)

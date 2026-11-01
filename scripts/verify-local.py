@@ -54,6 +54,9 @@ environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str
 environment['TAURI_CONFIG']=(ROOT/'desktop/src-tauri/tauri.unit.conf.json').read_text()
 jobs.append(('rust',['sh','-c','node packaging/build-icons.mjs && cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml && cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml'],ROOT,environment))
 jobs.append(('native-sessions',['sh','-c','python3 device/ios/tests/check-session.py && python3 device/ios/tests/check-native-identity.py && node --test device/harmony/tests/*.test.mjs'],ROOT,environment))
+jobs.append(('ios-native-act',['python3','device/ios/tests/check-native-act.py'],ROOT,environment))
+jobs.append(('ios-read-diagnostics',['python3','device/ios/tests/check-read-diagnostics.py'],ROOT,environment))
+jobs.append(('ios-schema-validator',['python3','device/ios/tests/check-schema-validator.py'],ROOT,environment))
 jobs.append(('native-read-lifetime',['python3','device/ios/tests/check-read-lifetime.py'],ROOT,environment))
 jobs.append(('ios-demo-proxy',['python3','device/ios/tests/check-demo-proxy.py'],ROOT,environment))
 # Engine integration tests execute the real built SDK. Never race a dist rewrite.

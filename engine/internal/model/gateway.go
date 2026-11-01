@@ -51,7 +51,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 }
 
 func ReviewEvidenceKind(kind string) bool {
-	return kind == "tree" || kind == "network_flow" || kind == "screenshot" || kind == "backend_response"
+	return kind == "tree" || kind == "network_flow" || kind == "screenshot" || kind == "backend_response" || kind == "native-condition"
 }
 
 func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Config, s *Session, definition string, refs []string, goal string) (map[string]any, error) {
@@ -81,7 +81,8 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 		if e != nil || item.Kind == "request_body" || item.Kind == "response_body" {
 			return nil, errors.New("MODEL_EVIDENCE_POLICY_DENIED")
 		}
-		if item.Kind != "tree" && item.Kind != "network_flow" && item.Kind != "screenshot" && !(definition == "ModelReview" && item.Kind == "backend_response") {
+		nativeText := (definition == "ModelReview" || definition == "FailureTriageAssessment") && item.Kind == "native-condition" || definition == "FailureTriageAssessment" && item.Kind == "native-read"
+		if item.Kind != "tree" && item.Kind != "network_flow" && item.Kind != "screenshot" && !((definition == "ModelReview" || definition == "FailureTriageAssessment") && item.Kind == "backend_response") && !nativeText {
 			return nil, errors.New("MODEL_EVIDENCE_KIND_DENIED")
 		}
 		if item.Kind == "screenshot" {
@@ -106,7 +107,9 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 	if definition == "AgentQuery" {
 		schemaHint += `{"value":null,"publicExplanation":"","evidenceRefs":[]}. The value must match the caller-provided JSON schema, including its scalar, array, object or null type. Never claim a value that is absent from the supplied evidence.`
 	} else if definition == "PlannedCase" {
-		schemaHint += `{"title":"","source":"YAML Flow with required checks","publicExplanation":"","mockScopes":{"scope":[{"id":"rule","action":"mock","method":"GET","host":"example.test","path":"/path","status":200,"body":"{}"}]}}. mockScopes is optional and must contain canonical NetworkRule arrays. Preserve supplied Mock rules exactly; propose new rules only from explicit interface context. An example is not evidence that an endpoint exists. Only propose a draft; never execute, freeze, apply rules or claim verification.`
+		schemaHint += `{"title":"","plan":{"options":{"requires":{}},"setup":[],"steps":[],"cleanup":[]},"publicExplanation":"","mockScopes":{"scope":[{"id":"rule","action":"mock","method":"GET","host":"example.test","path":"/path","status":200,"body":"{}"}]}}. Return only a structured AuthorPlan using the operation discriminators and params in the schema. Vilox compiles that data once into actual TypeScript SDK calls. Never return source code, imports, YAML or an interpreter payload. Required checks must come from explicit supplied expectations, not invented observations. mockScopes is optional and must contain canonical NetworkRule arrays. Preserve supplied Mock rules exactly; propose new rules only from explicit interface context. An example is not evidence that an endpoint exists. Only propose a draft; never execute, freeze, apply rules or claim verification.`
+	} else if definition == "FailureTriageAssessment" {
+		schemaHint += `{"category":"app_defect|test_outdated|environment|infrastructure|unverified","summary":"","evidenceRefs":[]}. Advice only: never change the original verdict or input settlement. Cite supplied evidence for every factual cause. Missing or unsupported evidence means unverified. suggestedPlan is optional, only when the caller explicitly permits a patch, and must be a complete AuthorPlan preserving all authored oracles. Never output JavaScript, imports, a patch string or an invented endpoint.`
 	} else if definition == "ModelVisualSearch" {
 		schemaHint += `{"status":"search_area|not_found|ambiguous","bounds":[left,top,right,bottom],"publicExplanation":"","evidenceRefs":["supplied screenshot ref"]}. Coordinates are normalized 0..1 relative to the CURRENT image identified in the goal, top-left origin. Any REFERENCE image supplies historical target identity only. Return one search area containing the entire described target with surrounding context. Omit bounds for not_found or ambiguous; never guess hidden targets or claim a test passed.`
 	} else if definition == "ModelVisualGround" {
@@ -147,6 +150,8 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 		typed = &contracts.AgentQuery{}
 	case "PlannedCase":
 		typed = &contracts.PlannedCase{}
+	case "FailureTriageAssessment":
+		typed = &contracts.FailureTriageAssessment{}
 	case "ModelVisualSearch":
 		typed = &contracts.ModelVisualSearch{}
 	case "ModelVisualGround":

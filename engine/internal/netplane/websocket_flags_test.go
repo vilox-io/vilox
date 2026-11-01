@@ -83,6 +83,10 @@ func testWebsocketCloseReceipt(t *testing.T, acknowledge bool) {
 	if acknowledge && (flow.Lifecycle != "closed" || flow.WebsocketFrameCount != 3) || !acknowledge && (flow.Lifecycle != "interrupted" || flow.WebsocketFrameCount != 2) {
 		t.Fatal("flow completion did not follow the two peers' actual close receipts", flow)
 	}
+	stream, err := n.StreamState(context.Background(), "w", flow.FlowID, "", 100)
+	if err != nil || !stream.Drained || len(stream.Chunks) == 0 || stream.Complete != acknowledge {
+		t.Fatal("WebSocket tail completeness did not follow actual producer retirement", stream, err)
+	}
 }
 
 func testWSFrame(first byte, payload []byte, masked bool) []byte {

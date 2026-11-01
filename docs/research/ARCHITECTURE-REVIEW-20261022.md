@@ -2,7 +2,7 @@
 
 日期：2026-10-22。用户指定 Pi `claude-opus-5-5`、`xhigh`。父线程 Codex GPT 负责需求、源码核对、取舍和文档，Pi 只使用 read/grep/find/ls 做独立规划和审查。最初设计基线及报告均保留；其后版本调整与方案已提交为 `865edb7`。本次续审只改文档，没有产品代码修改、构建、设备/模型验收或服务变更。
 
-唯一目标文档：[FINAL-VILOX-ARCHITECTURE.md](../FINAL-VILOX-ARCHITECTURE.md)。[来源清单](ARCHITECTURE-REVIEW-20261022.sources.json)保存基线、固定 SHA、选读路径、报告哈希和模型配置。原研究总表仍由[调研入口](README.md)管理；项目入表、HEAD 核对、定向源码阅读、全仓审计、运行验证是不同覆盖程度。
+唯一目标文档：[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)。[来源清单](ARCHITECTURE-REVIEW-20261022.sources.json)保存基线、固定 SHA、选读路径、报告哈希和模型配置。原研究总表仍由[调研入口](README.md)管理；项目入表、HEAD 核对、定向源码阅读、全仓审计、运行验证是不同覆盖程度。
 
 ## 讨论过程与实际分歧
 
@@ -72,7 +72,7 @@ MobileRun、DITING、Google AndroidWorld、Artemis、Midscene、两个 iphone-us
 - 父线程亲读 `attempt_endpoint.go` 和 `orchestrator/network_endpoint.go`：同 run 端口保留、全历史扫描及 run 末退役不能靠“活跃 listener 少”解释掉。目标改为隔离 attempt/显式共享 scope 退役、有界端口池与活动 claim 索引，记录 App 重启代价及共享证据范围。
 - 进一步修正第九轮建议：OS bind 成功不足以接管另一库未退役的 host 地址，持久共享 claim 引用仍必需；编入 Go 的 Netplane/模型客户端不是单独安装服务；Flow 导出不自动写新草稿；已知初始化错误不一律说 unknown；纯 API 来源退役不强迫 Device/App。
 
-最终落点为[产品流程与实施合同](../PRODUCT-AND-IMPLEMENTATION.md)，并同步最终架构、执行合同和能力映射。上述是设计取舍；不是把两份 Pi 报告全文接受，也不是当前产品实施完成。最终候选另做静态一致性复审和父线程实际 diff/链接/生成检查。
+最终落点为[现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)，并同步最终架构、执行合同和能力映射。上述是设计取舍；不是把两份 Pi 报告全文接受，也不是当前产品实施完成。最终候选另做静态一致性复审和父线程实际 diff/链接/生成检查。
 
 第十轮读完六份候选后要求修正：执行细则仍无条件写逐用例关闭入口，取消路径仍写 run 末退役，与显式共享 scope 冲突。父线程同步修正隔离 attempt／共享 scope 的边界，并明确纯 API 不终止设备 App、不受设备 lane 数为零限制。另补网页限制：离线页面只能重连已启动服务，须由 CLI/MCP/Mac 显式启动原实例再打开当前地址，不能从网页凭空启动进程。修订后再做限定静态复审；本记录不提前声明该复审通过。
 

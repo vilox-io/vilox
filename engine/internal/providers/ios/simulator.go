@@ -119,6 +119,11 @@ func (p *Provider) currentSimulatorRunner(ctx context.Context, r contracts.Prepa
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
+	if resource.Kind == "private_material" {
+		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
+			return "", err
+		}
+	}
 	if resource.Kind == "ios_physical_process" {
 		return p.closePhysicalRunner(ctx, r, resource)
 	}

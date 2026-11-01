@@ -7,6 +7,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,8 +34,9 @@ type ManifestTest struct {
 		Platforms    []string                   `json:"platforms"`
 		RuntimeKinds []string                   `json:"runtimeKinds"`
 		Network      struct {
-			Scope string         `json:"scope"`
-			Vars  map[string]any `json:"vars"`
+			Scope       string                        `json:"scope"`
+			Vars        map[string]any                `json:"vars"`
+			Environment *contracts.NetworkEnvironment `json:"environment,omitempty"`
 		} `json:"network"`
 		Recovery struct {
 			Max       int    `json:"max"`
@@ -59,6 +61,7 @@ type Snapshot struct {
 	} `json:"assets"`
 	Config         map[string]any    `json:"config"`
 	SourceGraph    map[string]string `json:"sourceGraph"`
+	SourceFiles    map[string]string `json:"sourceFiles,omitempty"`
 	AuthorAnalysis *AuthorAnalysis   `json:"authorAnalysis,omitempty"`
 	Hash           string            `json:"hash"`
 }
@@ -279,6 +282,17 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	if s.ProtocolVersion != contracts.ProtocolVersion {
 		return s, errors.New("WORKER_PROTOCOL_MISMATCH")
 	}
+	if s.SourceFiles != nil {
+		if len(s.SourceFiles) != len(s.SourceGraph) {
+			return s, errors.New("DEFINITION_SOURCE_MISMATCH")
+		}
+		for path, value := range s.SourceFiles {
+			data, err := base64.StdEncoding.Strict().DecodeString(value)
+			if err != nil || Hash(data) != s.SourceGraph[path] {
+				return s, errors.New("DEFINITION_SOURCE_MISMATCH")
+			}
+		}
+	}
 	if len(s.Manifest) == 0 {
 		return s, errors.New("empty manifest")
 	}
@@ -295,8 +309,27 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if Hash(raw) != d.SnapshotHash {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	if _, e = VerifySnapshot(raw); e != nil {
+	_, e = VerifySnapshot(raw)
+	if e != nil {
 		return nil, e
+	}
+	var boundAttempt contracts.Attempt
+	if _, e = s.Store.GetInWorkspace(ctx, "attempt", attemptID, d.WorkspaceID, &boundAttempt); e != nil {
+		return nil, e
+	}
+	if boundAttempt.AttemptID != attemptID || boundAttempt.DeviceID != deviceID {
+		return nil, errors.New("ATTEMPT_WORKER_BINDING_MISMATCH")
+	}
+	var boundRun contracts.Run
+	if _, e = s.Store.GetInWorkspace(ctx, "run", boundAttempt.RunID, d.WorkspaceID, &boundRun); e != nil {
+		return nil, e
+	}
+	var device contracts.Device
+	if _, e = s.Store.Get(ctx, "device", boundAttempt.DeviceID, &device); e != nil {
+		return nil, e
+	}
+	if device.DeviceID != boundAttempt.DeviceID || (device.Platform != "android" && device.Platform != "ios" && device.Platform != "harmony") {
+		return nil, errors.New("ATTEMPT_DEVICE_PLATFORM_REQUIRED")
 	}
 	dir := filepath.Join(s.Store.Root, "attempt-workers", attemptID)
 	if e = os.MkdirAll(dir, 0700); e != nil {
@@ -316,7 +349,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, d.WorkspaceID, token, timeout)
+	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, d.WorkspaceID, token, boundRun.Debug, timeout)
 	if err != nil {
 		return result, err
 	}

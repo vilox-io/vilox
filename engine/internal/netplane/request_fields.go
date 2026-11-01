@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"dev.vilox/engine/internal/digest"
+
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -249,7 +251,7 @@ func (p *rulePlan) needsRequestBody(match *requestMatch) bool {
 		return false
 	}
 	for _, rule := range p.rules {
-		if rule.RequestBody != nil {
+		if rule.RequestBody != nil || rule.RequestBodySHA256 != "" {
 			if matched, _ := ruleMatch(rule, match); matched {
 				return true
 			}
@@ -288,16 +290,10 @@ func (record *flowCapture) matchRequest(ctx context.Context, plan *rulePlan, w h
 
 func (p *rulePlan) selectBody(ctx context.Context, match *requestMatch, scope *rewriteScope, raw []byte) (*Rule, error) {
 	r := match.request
-	body, err := scope.decode(ctx, raw, r.Header.Get("Content-Encoding"))
-	if err != nil {
-		return nil, err
-	}
-	if grpcMediaType(r.Header.Get("Content-Type")) {
-		body, err = scope.decodeUnary(ctx, body, r.Header.Get("Grpc-Encoding"))
-		if err != nil {
-			return nil, err
-		}
-	}
+	var body []byte
+	var bodyReady bool
+	var wireHash string
+	var err error
 	decoded := map[protoreflect.MessageDescriptor]any{}
 	var selected *Rule
 	best := -1
@@ -307,8 +303,30 @@ func (p *rulePlan) selectBody(ctx context.Context, match *requestMatch, scope *r
 		if !matched {
 			continue
 		}
+		if rule.RequestBodySHA256 != "" {
+			if wireHash == "" {
+				wireHash = digest.Hash(raw)
+			}
+			if rule.RequestBodySHA256 != wireHash {
+				continue
+			}
+			score += 2
+		}
 		matcher := p.compiled[rule.ID].request
 		if matcher != nil {
+			if !bodyReady {
+				body, err = scope.decode(ctx, raw, r.Header.Get("Content-Encoding"))
+				if err != nil {
+					return nil, err
+				}
+				if grpcMediaType(r.Header.Get("Content-Type")) {
+					body, err = scope.decodeUnary(ctx, body, r.Header.Get("Grpc-Encoding"))
+					if err != nil {
+						return nil, err
+					}
+				}
+				bodyReady = true
+			}
 			value, ok := decoded[matcher.message]
 			if !ok {
 				charge := len(body)*32 + 4096

@@ -6,7 +6,7 @@ export type {Source,TestOptions,Registration,AuthorHook,AuthorFailure,Asset,Runt
 export {test,beforeEach,afterEach,defineConfig,asset,data,executeRegistration,finalizeRegistrations} from "./author.js";
 export {OpError,op} from "./operation.js";
 export {Locator,locatorId} from "./locator.js";
-export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions} from "./locator.js";
+export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions} from "./locator.js";
 export {expect} from "./expect.js";
 export type {ValueAssertion,LocatorAssertion} from "./expect.js";
 export {fixture,makeContext} from "./context.js";
@@ -27,5 +27,11 @@ export * from "./replay.js";
 export * from "./reporting.js";
 
 export {NetworkRequestExpectation} from "./network.js";
-export type {NetworkWaitOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle} from "./network.js";
-export type {NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode} from "./generated/protocol.js";
+export type {NetworkWaitOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle,NetworkRecordingHandle} from "./network.js";
+export type {NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment} from "./generated/protocol.js";
+
+export {AILockError} from "./ai-lock.js";
+export type {LockedAI} from "./ai-lock.js";
+export type {AILockFile,AILockEntry,AIActionResolution} from "./generated/protocol.js";
+export type {AppSDK} from "./app-sdk.js";
+export type {AppSDKConnectParams,AppSDKCallParams,AppSDKCallResult,AppSDKSession,AppSDKTool} from "./generated/protocol.js";

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"dev.vilox/engine/internal/contracts"
@@ -11,7 +12,38 @@ import (
 )
 
 func TestDynamicMockArchiveRejectsChangedForeignOrUnboundOriginalAssets(t *testing.T) {
-	for _, mode := range []string{"missing-snapshot", "foreign-snapshot", "changed-snapshot", "missing-application", "foreign-application", "changed-rules", "application-hash", "snapshot-hash", "binding-owner", "unsafe-version", "unsafe-application", "unsealed-copy", "empty-effective"} {
+	for _, test := range []struct {
+		mode, want string
+		success    bool
+	}{
+		{mode: "missing-snapshot"},
+		{mode: "foreign-snapshot"},
+		{mode: "changed-snapshot", want: "REPORT_NETWORK_SNAPSHOT_CHANGED"},
+		{mode: "missing-application"},
+		{mode: "foreign-application"},
+		{mode: "changed-rules", want: "REPORT_NETWORK_RULE_IDENTITY_INVALID"},
+		{mode: "application-hash", want: "REPORT_NETWORK_RULE_IDENTITY_INVALID"},
+		{mode: "snapshot-hash", want: "REPORT_NETWORK_SNAPSHOT_HASH_MISMATCH"},
+		{mode: "binding-owner", want: "REPORT_NETWORK_BINDING_IDENTITY_INVALID"},
+		{mode: "unsafe-version", want: "REPORT_NETWORK_SNAPSHOT_INVALID"},
+		{mode: "unsafe-application", want: "REPORT_NETWORK_RULE_REFERENCE_INVALID"},
+		{mode: "unsealed-copy", success: true},
+		{mode: "empty-effective", success: true},
+		{mode: "changed-live-binding", success: true},
+		{mode: "no-dynamic-snapshot", success: true},
+		{mode: "missing-binding-receipt", want: "REPORT_NETWORK_BINDING_RECEIPTS_REQUIRED"},
+		{mode: "binding-receipt-hash", want: "REPORT_NETWORK_BINDING_HASH_MISMATCH"},
+		{mode: "binding-receipt-base64", want: "REPORT_NETWORK_BINDING_HASH_MISMATCH"},
+		{mode: "binding-receipt-id", want: "REPORT_NETWORK_BINDING_SELECTION_INVALID"},
+		{mode: "binding-receipt-attempt", want: "REPORT_NETWORK_BINDING_SELECTION_INVALID"},
+		{mode: "duplicate-binding", want: "REPORT_NETWORK_BINDING_RECEIPTS_REQUIRED"},
+		{mode: "unsafe-binding", want: "REPORT_NETWORK_BINDING_RECEIPT_INVALID"},
+		{mode: "unselected-binding", want: "REPORT_NETWORK_BINDING_RECEIPTS_REQUIRED"},
+		{mode: "binding-environment", want: "REPORT_NETWORK_BINDING_SCOPE_MISMATCH"},
+		{mode: "binding-raw-unknown", want: "REPORT_NETWORK_BINDING_IDENTITY_INVALID"},
+		{mode: "binding-null-environment", want: "REPORT_NETWORK_BINDING_IDENTITY_INVALID"},
+	} {
+		mode := test.mode
 		t.Run(mode, func(t *testing.T) {
 			s, _ := evidenceFixture(t)
 			ctx := context.Background()
@@ -33,9 +65,13 @@ func TestDynamicMockArchiveRejectsChangedForeignOrUnboundOriginalAssets(t *testi
 			if mode == "snapshot-hash" {
 				snapshot.RulesHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 			}
-			binding := contracts.Binding{BindingID: "binding", OwnerScope: "run", OwnerID: "run", AttemptID: "attempt", RuleRevision: "base_revision", ScopeHash: contentHash(rawBase)}
+			environment := &contracts.NetworkEnvironment{HostsOverrides: map[string]string{"fixture.invalid": "127.0.0.1"}, RequestHeaderOverrides: map[string][]string{"X-Environment": {"frozen"}}}
+			binding := contracts.Binding{BindingID: "binding", OwnerScope: "run", OwnerID: "run", AttemptID: "attempt", RuleRevision: "base_revision", ScopeHash: contracts.NetworkBindingScopeHash(contentHash(rawBase), environment), State: "sealed", SessionID: "session", Environment: environment}
 			if mode == "binding-owner" {
 				binding.OwnerID = "other-run"
+			}
+			if mode == "binding-environment" {
+				binding.Environment.HostsOverrides["fixture.invalid"] = "127.0.0.2"
 			}
 			application := archivedDynamicApplication{MockID: "mock_original", BindingID: "binding", AttemptID: "attempt", RuleRevision: "app_revision", RulesHash: contentHash(rawApp)}
 			if mode == "application-hash" {
@@ -73,10 +109,68 @@ func TestDynamicMockArchiveRejectsChangedForeignOrUnboundOriginalAssets(t *testi
 					t.Fatal(err)
 				}
 			}
-			payload, _ := json.Marshal(map[string]any{"networkRuleSnapshots": []contracts.NetworkRuleSnapshot{snapshot}, "networkRuleRevisions": []string{base.Revision, revision.Revision}})
-			report := map[string]any{"manifestHash": contentHash(payload), "sealedPayloadBase64": base64.StdEncoding.EncodeToString(payload), "networkRuleSnapshots": false}
+			original, err := json.Marshal(binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "binding-raw-unknown" || mode == "binding-null-environment" {
+				var modified map[string]any
+				if err := json.Unmarshal(original, &modified); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "binding-raw-unknown" {
+					modified["unknown"] = true
+				} else {
+					modified["environment"] = nil
+				}
+				original, err = json.Marshal(modified)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			receipt := contracts.NetworkBindingSnapshot{BindingID: binding.BindingID, AttemptID: binding.AttemptID, Sha256: contentHash(original), BodyBase64: base64.StdEncoding.EncodeToString(original)}
+			switch mode {
+			case "binding-receipt-hash":
+				receipt.Sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			case "binding-receipt-base64":
+				receipt.BodyBase64 = "!bad-base64!"
+			case "binding-receipt-id":
+				receipt.BindingID = "other-binding"
+			case "binding-receipt-attempt":
+				receipt.AttemptID = "other-attempt"
+			case "unsafe-binding":
+				receipt.BindingID = "../other-binding"
+			}
+			selected := contracts.Attempt{AttemptID: "attempt", RunID: "run", BindingID: binding.BindingID}
+			if mode == "unselected-binding" {
+				selected.BindingID = ""
+			}
+			bindings := []contracts.NetworkBindingSnapshot{receipt}
+			if mode == "duplicate-binding" {
+				bindings = append(bindings, receipt)
+			}
+			snapshots := []contracts.NetworkRuleSnapshot{snapshot}
+			if mode == "no-dynamic-snapshot" {
+				snapshots = []contracts.NetworkRuleSnapshot{}
+			}
+			sealed := map[string]any{"attempts": []contracts.Attempt{selected}, "networkBindingSnapshots": bindings, "networkRuleSnapshots": snapshots, "networkRuleRevisions": []string{base.Revision, revision.Revision}}
+			if mode == "missing-binding-receipt" {
+				delete(sealed, "networkBindingSnapshots")
+			}
+			payload, err := json.Marshal(sealed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := map[string]any{"manifestHash": contentHash(payload), "sealedPayloadBase64": base64.StdEncoding.EncodeToString(payload), "networkRuleSnapshots": false, "networkBindingSnapshots": false}
+			if mode == "changed-live-binding" {
+				binding.OwnerID = "later-owner"
+				binding.Environment = &contracts.NetworkEnvironment{}
+				if err := s.DB.Put(ctx, "binding", binding.BindingID, "w", binding); err != nil {
+					t.Fatal(err)
+				}
+			}
 			archive, err := s.ExportDownload(ctx, "w", "run", "reader", report)
-			if mode == "unsealed-copy" || mode == "empty-effective" {
+			if test.success {
 				if err != nil || archive.Sha256 == "" {
 					t.Fatal("mutable envelope overrode sealed history", archive, err)
 				}
@@ -84,6 +178,12 @@ func TestDynamicMockArchiveRejectsChangedForeignOrUnboundOriginalAssets(t *testi
 			}
 			if err == nil {
 				t.Fatal("invalid dynamic history exported", mode)
+			}
+			if test.want != "" && err.Error() != test.want {
+				t.Fatalf("wrong failure boundary: got %v, want %s", err, test.want)
+			}
+			if test.want == "" && !errors.Is(err, store.ErrNotFound) {
+				t.Fatal("missing or foreign immutable asset did not fail its actual lookup", err)
 			}
 			records, err := s.DB.List(ctx, "report_archive", "w")
 			if err != nil || len(records) != 0 {

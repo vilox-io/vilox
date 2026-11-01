@@ -28,7 +28,7 @@
 
 随后同源原六设备完整矩阵 `run_fb8a25e96cbd894eb06967f661e926b7` 已132/132首次通过、420项检查通过，954项必需关闭有证明；这次是同一Run全部完成，不拼接前轮结果。原断言、期限及重试零不变，六个父网络正式关闭。Engine平均单核31.97%、RSS峰值218.625MiB；不同窗口不能作实现提速归因。最新[逐端测量](../updates/2026-10-27-r6-runtime-measurements.md)保留前轮USB中断和旋转失败，不将回归通过等同于上游基准或性能极限。
 
-本轮可靠性复核：[执行链与 WebView 所有者读取](../updates/2026-10-27-execution-reliability-and-webview.md) · [精确来源与选读范围](../updates/2026-10-27-execution-reliability-and-webview.sources.json)。初始核对 11 个远端 HEAD、取回 38 份文件，实际选读 27 份指定范围；后续 R4 运行对照及未完成项见[收尾状态](../../REFACTOR-STATUS.md)。新增独立的 appium-ios-device 来源，项目数变为 141；未运行上游，不扩大到全部项目。
+本轮可靠性复核：[执行链与 WebView 所有者读取](../updates/2026-10-27-execution-reliability-and-webview.md) · [精确来源与选读范围](../updates/2026-10-27-execution-reliability-and-webview.sources.json)。初始核对 11 个远端 HEAD、取回 38 份文件，实际选读 27 份指定范围；后续 R4 运行对照及未完成项见[现行落实清单（旧入口已撤销）](../../IMPLEMENTATION-MATRIX.md)。新增独立的 appium-ios-device 来源，项目数变为 141；未运行上游，不扩大到全部项目。
 
 本轮故障链复核：[后台／WebInspector／IPv6 代理／收尾准入](../updates/2026-10-26-native-failure-root-causes.md)。仅更新 WDA 与 go-ios 的远端检查和相关函数证据，未扩大审计范围。
 
@@ -36,13 +36,13 @@
 
 最新复核：[等待、输入与跨App通用性](../updates/2026-10-25-device-waiting-review.md) · [来源与实际选读范围](../updates/2026-10-25-device-waiting-review.sources.json)：补取28份，合计9仓45份取回文件；发现通用生命周期缺口，修订方案，未实施性能/生命周期整改。
 
-最新专项：[设备执行底座性能](../updates/2026-10-25-device-execution-performance.md) · [固定来源](../updates/2026-10-25-device-execution-performance.sources.json) · [整体优化方案](../../DEVICE-EXECUTION-PERFORMANCE.md)：7个远端HEAD、17份实现选读；本地既有三端基线计时分析，建议未实施，上游未运行。
+最新专项：[设备执行底座性能](../updates/2026-10-25-device-execution-performance.md) · [固定来源](../updates/2026-10-25-device-execution-performance.sources.json) · [整体优化方案（历史研究摘录）](../history/excerpts/DEVICE-EXECUTION-PERFORMANCE-研究摘录.md)：7个远端HEAD、17份实现选读；本地既有三端基线计时分析，建议未实施，上游未运行。
 
-最新补充：[OCR与视觉用途设计](../updates/2026-10-25-perception-routing.md)，新核对RapidOCR/PaddleOCR两个远端HEAD并读取指定文档；仅候选登记，未执行后端或比较性能。完整设计见[界面感知](../../SCREEN-PERCEPTION-DESIGN.md)。
+最新补充：[OCR与视觉用途设计](../updates/2026-10-25-perception-routing.md)，新核对RapidOCR/PaddleOCR两个远端HEAD并读取指定文档；仅候选登记，未执行后端或比较性能。完整设计见[现行产品方案（旧入口已撤销）](../../PRODUCT-PLAN.md)。
 
 新增 [Android 执行器宿主核对与失败探针](../updates/2026-10-24-android-executor-host-probe.md)：仅新核对1个仓库；未采用，未升级功能验收状态。以下三端远程批量检查保持其原日期和范围。
 
-最新专项为主线程独立完成的[智能测试底座研究](../updates/2026-10-24-decision-driven-testing.md) · [固定提交与选读范围](../updates/2026-10-24-decision-driven-testing.sources.json)：11个远程HEAD、41份取回文件，10个项目选读实现，Eve仅定位/文件组织核对。已形成[最终建议版](../../FOUNDATION-UPGRADE-PROPOSAL.md)，未实施、未调用模型、未做设备测试。
+最新专项为主线程独立完成的[智能测试底座研究](../updates/2026-10-24-decision-driven-testing.md) · [固定提交与选读范围](../updates/2026-10-24-decision-driven-testing.sources.json)：11个远程HEAD、41份取回文件，10个项目选读实现，Eve仅定位/文件组织核对。已形成[现行产品方案（旧入口已撤销）](../../PRODUCT-PLAN.md)，未实施、未调用模型、未做设备测试。
 
 前次主线程完成 [三端连接与操作结果研究](../updates/2026-10-23-device-connections-and-operation-results.md) · [逐仓提交、选读与边界](../updates/2026-10-23-device-connections-and-operation-results.sources.json)：134 个远程 HEAD、49 个相对可比旧记录发生变化，选取 30 个项目；28 个筛选归档与 Airtest/Poco 同提交文件补取。DITING 仅定位核对；另选读 go-ios 固定版本和 hypium-driver 发布包。没有实施本轮建议、执行上游或产生新设备验收。
 

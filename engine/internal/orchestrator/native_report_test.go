@@ -17,6 +17,7 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ import (
 )
 
 type nativeReportProvider struct {
-	*testdevice.Provider
+	*testdevice.Multi
 	mu             sync.Mutex
 	commands       []contracts.NativeCommand
 	resets         int
@@ -38,23 +39,32 @@ type nativeReportProvider struct {
 	interruptTap   bool
 	tapInterrupted bool
 	failTap        bool
+	stableText     bool
+	blockedClose   bool
+	tapTarget      int
+	tapDevice      string
+	taps           map[string]int
+	lifecycle      []string
 }
 
 func (p *nativeReportProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	unknown := false
-	if p.interruptTap && command.Operation == "tap" && !p.tapInterrupted {
-		unknown = true
-		p.tapInterrupted = true
+	if command.Operation == "tap" {
+		p.taps[d.DeviceID]++
+		if p.interruptTap && !p.tapInterrupted && (p.tapDevice == "" || p.tapDevice == d.DeviceID) && p.taps[d.DeviceID] == p.tapTarget {
+			unknown = true
+			p.tapInterrupted = true
+		}
 	}
 	p.mu.Unlock()
 	if unknown {
-		if err := p.Provider.SetInputFault(command.RequestID, "disconnect"); err != nil {
+		if err := p.Devices[d.DeviceID].SetInputFault(command.RequestID, "disconnect"); err != nil {
 			return contracts.NativeExecutionReply{}, err
 		}
 	}
-	reply, err := p.Provider.Execute(ctx, d, command)
+	reply, err := p.Multi.Execute(ctx, d, command)
 	if err == nil && p.failTap && command.Operation == "tap" && reply.Status == "completed" {
 		reply.Status, reply.Code = "failed", "FIXTURE_NATIVE_FAILED"
 	}
@@ -67,11 +77,11 @@ func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Devi
 	unknown := p.unknownReset && command.Operation == "reset"
 	p.mu.Unlock()
 	if unknown {
-		if err := p.Provider.SetInputFault(command.RequestID, "disconnect"); err != nil {
+		if err := p.Devices[d.DeviceID].SetInputFault(command.RequestID, "disconnect"); err != nil {
 			return contracts.Receipt{}, err
 		}
 	}
-	receipt, err := p.Provider.ExecuteTool(ctx, d, command)
+	receipt, err := p.Multi.ExecuteTool(ctx, d, command)
 	if err == nil && command.Operation == "reset" && receipt.Outcome == "native_settled_ok" {
 		p.mu.Lock()
 		p.resets++
@@ -81,14 +91,14 @@ func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Devi
 }
 
 func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
-	observation, err := p.Provider.Observe(ctx, d, projection, options)
+	observation, err := p.Multi.Observe(ctx, d, projection, options)
 	if err != nil {
 		return observation, err
 	}
 	p.mu.Lock()
 	reset := p.resets > 1
 	p.mu.Unlock()
-	if !reset {
+	if !reset && !p.stableText {
 		var capture contracts.NativeCaptureEvidence
 		if err := contracts.DecodeJSON(observation.Capture, &capture); err != nil {
 			return observation, err
@@ -111,14 +121,14 @@ func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device, 
 }
 
 func (p *nativeReportProvider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
-	value, err := p.Provider.ObserveCandidate(ctx, d, options)
+	value, err := p.Multi.ObserveCandidate(ctx, d, options)
 	if err != nil {
 		return value, err
 	}
 	p.mu.Lock()
 	reset := p.resets > 1
 	p.mu.Unlock()
-	if !reset {
+	if !reset && !p.stableText {
 		for index := range value.Tree {
 			if value.Tree[index].ID == "login" {
 				value.Tree[index].Text = "before-reset"
@@ -128,11 +138,41 @@ func (p *nativeReportProvider) ObserveCandidate(ctx context.Context, d contracts
 	return value, nil
 }
 
+func (p *nativeReportProvider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, _ providers.Preparation) (contracts.PreparationRecord, error) {
+	providers.AddStep(&r, "test_bind", "native_executor")
+	return r, nil
+}
+
+func (p *nativeReportProvider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+	result, err := p.Multi.ExecutePreparation(ctx, r, index)
+	if err == nil {
+		result.Resources = providers.FinishedResources(r, index, "isolated-native-executor-started:"+r.PreparationID, true)
+		p.mu.Lock()
+		p.lifecycle = append(p.lifecycle, "prepare:"+r.PreparationID)
+		p.mu.Unlock()
+	}
+	return result, err
+}
+
+func (p *nativeReportProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
+	if p.blockedClose && (p.tapDevice == "" || p.tapDevice == r.DeviceID) {
+		return "", errors.New("ISOLATED_EXECUTOR_CLOSURE_UNCONFIRMED")
+	}
+	proof, err := p.Multi.ClosePreparationResource(ctx, r, resource)
+	if err == nil {
+		p.mu.Lock()
+		p.lifecycle = append(p.lifecycle, "close:"+r.PreparationID)
+		p.mu.Unlock()
+	}
+	return proof, err
+}
+
 // Runs the actual orchestration/supervisor/author-operation/authority path. The
 // fake provider is explicit isolated transport; none of this is device proof.
 type nativeRunOptions struct {
 	unknownReset, interruptTap, recoverTap, nextCase bool
 	firstFailure                                     string
+	threeCases, blockedClose, twoDevices             bool
 }
 
 func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *nativeReportProvider, contracts.Run) {
@@ -147,12 +187,24 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeProvider, err := testdevice.New(t.TempDir())
+	count := 1
+	if options.twoDevices {
+		count = 2
+	}
+	fakeProvider, err := testdevice.NewMulti(t.TempDir(), count)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { fakeProvider.Close() })
-	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: options.unknownReset, interruptTap: options.interruptTap, failTap: options.firstFailure == "native"}
+	t.Cleanup(fakeProvider.Close)
+	provider := &nativeReportProvider{Multi: fakeProvider, unknownReset: options.unknownReset, interruptTap: options.interruptTap, failTap: options.firstFailure == "native", stableText: options.threeCases, blockedClose: options.blockedClose, tapTarget: 1, taps: map[string]int{}}
+	if options.threeCases {
+		provider.tapTarget = 2
+	}
+	devices := []string{"fake-device"}
+	if options.twoDevices {
+		devices = []string{"fake-device-1", "fake-device-2"}
+		provider.tapDevice = devices[0]
+	}
 	auth := authz.New(db)
 	a := authority.New(db, ev, []providers.Provider{provider})
 	if _, err = a.List(ctx, true); err != nil {
@@ -222,13 +274,21 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 		t.Fatal(err)
 	}
 	artifacts := []map[string]any{{"platform": "android", "runtimeKinds": []string{"physical", "simulator"}, "sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
-	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
+	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts, "run": map[string]any{"timeouts": map[string]any{"lifecycleSettle": "2s"}}}
 	manifest := []workersup.ManifestTest{test}
 	if options.nextCase {
 		next := test
 		next.TestID, next.Title = "next", "next case on the same device"
 		next.Options.TimeoutMs = 5000
 		manifest = append(manifest, next)
+	}
+	if options.threeCases {
+		manifest = nil
+		for _, id := range []string{"before", "interrupted", "after"} {
+			entry := test
+			entry.TestID, entry.Title = id, id
+			manifest = append(manifest, entry)
+		}
 	}
 	snapshot := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: manifest, Config: config}
 	raw, _ := json.Marshal(snapshot)
@@ -250,8 +310,10 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 		t.Fatal(err)
 	}
 	if options.interruptTap || options.firstFailure != "" {
-		if _, err := a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); err != nil {
-			t.Fatal(err)
+		for _, device := range devices {
+			if _, err := a.Prepare(ctx, device, providers.Preparation{WorkspaceID: "w"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	o := New(db, a, auth, ev, net, sup)
@@ -280,7 +342,7 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	}))
 	t.Cleanup(server.Close)
 	sup.Socket = server.URL
-	run, err := o.Start(ctx, "w", definition.DefinitionHash, []string{"fake-device"}, "regression", false, nil)
+	run, err := o.Start(ctx, "w", definition.DefinitionHash, devices, "regression", false, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

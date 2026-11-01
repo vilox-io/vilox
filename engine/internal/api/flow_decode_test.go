@@ -31,7 +31,7 @@ func businessDecoderPackage(t *testing.T) string {
 		t.Fatal(err)
 	}
 	packageDir := t.TempDir()
-	for _, name := range []string{"vilox-plugin.json", "flow.schema.json"} {
+	for _, name := range []string{"vilox-plugin.json", "flow.schema.json", "context.schema.json", "sdk.schema.json"} {
 		data, err := os.ReadFile(filepath.Join(engine, "../extensions/bilibili", name))
 		if err != nil {
 			t.Fatal(err)

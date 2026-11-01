@@ -1,5 +1,6 @@
 import {createHash} from "node:crypto";
 import type {TestContext} from "./context.js";
+import type {Device,NetworkEnvironment} from "./generated/protocol.js";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface TestOptions {
   requires: Record<
@@ -11,6 +12,7 @@ export interface TestOptions {
   runtimeKinds?: Array<"physical" | "simulator">;
   network?: {
     scope?: string;
+    environment?: NetworkEnvironment;
     vars?:
       | Record<string, unknown>
       | ((row: Record<string, string>) => Record<string, unknown>);
@@ -52,6 +54,7 @@ export interface Asset {
 }
 interface RuntimeState {
   root: string;
+  debug?: boolean;
   tests: Registration[];
   assets: Record<string, Asset>;
   currentFile: string;
@@ -68,7 +71,13 @@ interface RuntimeState {
   registrationsClosed?: boolean;
   execution?: AuthorExecution;
 }
-export type Runtime = RuntimeState & ({ mode: "collect"; deviceId?: never } | { mode: "attempt"; deviceId: string });
+export type Runtime = RuntimeState & (
+  { mode: "collect"; deviceId?: never; platform?: never } |
+  { mode: "attempt"; deviceId: string; platform: Device["platform"] }
+);
+export function isDevicePlatform(value: unknown): value is Device["platform"] {
+  return value === "android" || value === "ios" || value === "harmony";
+}
 export const runtimeKey = Symbol.for("dev.vilox.author.runtime");
 export function runtime(): Runtime {
   const r = (globalThis as Record<symbol, Runtime>)[runtimeKey];

@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,6 +106,9 @@ func TestCollectionAndAttemptUseConfiguredRuntimeWithoutInstallationAttestation(
 	if err = db.Put(ctx, "attempt", "attempt", "w", contracts.Attempt{AttemptID: "attempt", RunID: "run", DeviceID: "device"}); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Put(ctx, "device", "device", "", contracts.Device{DeviceID: "device", Platform: "android"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.ExecuteAttempt(ctx, definition, "frozen-test", "attempt", "device", "token", time.Second); err != nil {
 		t.Fatal("configured runtime did not execute frozen case", err)
 	}
@@ -159,11 +163,23 @@ func TestActualAttemptContextUsesTheExplicitBoundDevice(t *testing.T) {
 	if err := os.Symlink(packageRoot, filepath.Join(root, "node_modules/@vilox/test")); err != nil {
 		t.Fatal(err)
 	}
-	runtimeTestFile(t, root, "identity.vilox.ts", `import {test} from '@vilox/test';test('bound identity',{requires:{}},async context=>{if(context.deviceId!=='bound-device')throw new Error('wrong device');if(Reflect.set(context,'deviceId','forged'))throw new Error('mutable device');if(context.deviceId!=='bound-device')throw new Error('device changed');});`)
+	runtimeTestFile(t, root, "identity.vilox.ts", `import {test,runtime} from '@vilox/test';
+const r=runtime();
+if(r.mode==='collect'&&(Object.hasOwn(r,'platform')||Object.hasOwn(r,'deviceId')))throw Error('collection invented a device');
+test('bound identity',{requires:{}},async context=>{
+  const expected={'opaque-0':'android','opaque-1':'ios','opaque-2':'harmony'}[context.deviceId];
+  if(!expected||runtime().platform!==expected)throw Error('wrong actual platform: '+runtime().platform);
+  if(runtime().projectConfig.selectedProject.platform!=='ios')throw Error('project selection changed');
+  if(Reflect.set(context,'deviceId','forged'))throw Error('mutable device');
+  if(runtime().deviceId!==context.deviceId)throw Error('device changed');
+});`)
 	t.Setenv("VILOX_DEVICE_ID", "forged-inherited-device")
+	t.Setenv("VILOX_DEVICE_PLATFORM", "harmony")
 	s := &Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
 	defer s.Close(context.Background())
-	definition, err := s.Collect(context.Background(), "w", root, []string{"identity.vilox.ts"}, map[string]any{})
+	definition, err := s.Collect(context.Background(), "w", root, []string{"identity.vilox.ts"}, map[string]any{
+		"projects": []map[string]any{{"name": "configured-ios", "platform": "ios"}}, "projectSelection": "configured-ios",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,14 +187,53 @@ func TestActualAttemptContextUsesTheExplicitBoundDevice(t *testing.T) {
 	if err := db.Put(ctx, "run", "run", "w", contracts.Run{RunID: "run", WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Put(ctx, "attempt", "bound-attempt", "w", contracts.Attempt{AttemptID: "bound-attempt", RunID: "run", DeviceID: "bound-device"}); err != nil {
-		t.Fatal(err)
-	}
 	if len(definition.Manifest) != 1 {
 		t.Fatal("identity case was not collected", definition.Manifest)
 	}
-	result, err := s.ExecuteAttempt(ctx, definition, definition.Manifest[0].TestID, "bound-attempt", "bound-device", "token", 10*time.Second)
-	if err != nil || result["status"] != "completed" {
-		t.Fatal("actual context lost the Engine device binding", result, err)
+	t.Log("actual Worker platform identity contract", contracts.SchemaHash)
+	for i, platform := range []string{"android", "ios", "harmony"} {
+		t.Run(platform, func(t *testing.T) {
+			deviceID := fmt.Sprintf("opaque-%d", i)
+			attemptID := "bound-" + platform
+			if err := db.Put(ctx, "device", deviceID, "", contracts.Device{DeviceID: deviceID, Platform: platform}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Put(ctx, "attempt", attemptID, "w", contracts.Attempt{AttemptID: attemptID, RunID: "run", DeviceID: deviceID}); err != nil {
+				t.Fatal(err)
+			}
+			result, err := s.ExecuteAttempt(ctx, definition, definition.Manifest[0].TestID, attemptID, deviceID, "token", 10*time.Second)
+			if err != nil || result["status"] != "completed" {
+				t.Fatal("actual context lost the Engine device binding", result, err)
+			}
+			contextReceipt(t, s, attemptID)
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		device *contracts.Device
+	}{
+		{name: "missing"},
+		{name: "no-platform", device: &contracts.Device{DeviceID: "no-platform"}},
+		{name: "invalid-platform", device: &contracts.Device{DeviceID: "invalid-platform", Platform: "node"}},
+		{name: "different-device", device: &contracts.Device{DeviceID: "other", Platform: "android"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.name
+			if tc.device != nil {
+				if err := db.Put(ctx, "device", id, "", *tc.device); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Put(ctx, "attempt", id, "w", contracts.Attempt{AttemptID: id, RunID: "run", DeviceID: id}); err != nil {
+				t.Fatal(err)
+			}
+			result, err := s.ExecuteAttempt(ctx, definition, definition.Manifest[0].TestID, id, id, "token", time.Second)
+			if err == nil || result != nil || (tc.device != nil && err.Error() != "ATTEMPT_DEVICE_PLATFORM_REQUIRED") {
+				t.Fatal("unproven platform reached an author context", result, err)
+			}
+			if _, err := os.Stat(filepath.Join(db.Root, "attempt-workers", id)); !os.IsNotExist(err) {
+				t.Fatal("invalid platform dispatched an attempt", err)
+			}
+		})
 	}
 }

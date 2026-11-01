@@ -4,6 +4,9 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <sys/mman.h>
@@ -26,6 +29,30 @@ std::string preparationId;
 std::string layout;
 bool captured = false;
 int listener = -1;
+std::mutex eventMutex;
+std::condition_variable eventChanged;
+uint64_t eventGeneration = 0;
+std::vector<std::string> componentEvents;
+bool eventOverflow = false;
+bool eventsAvailable = false;
+void ReceiveComponentEvent(Text value) {
+    std::lock_guard<std::mutex> lock(eventMutex);
+    // The official callback is a JSON API message. Preserve its exact bytes for
+    // the typed owner to validate; event text never enters diagnostics.
+    if (!value.data || value.size == 0 || value.size > MaxRequest) eventOverflow = true;
+    else componentEvents.emplace_back(value.data, value.size);
+    ++eventGeneration;
+    eventChanged.notify_all();
+}
+bool Decimal(const std::string &text, uint64_t &value) {
+    if (text.empty() || text.size() > 20 || (text.size() > 1 && text.front() == '0') ||
+        text.find_first_not_of("0123456789") != std::string::npos) return false;
+    char *end = nullptr;
+    errno = 0;
+    value = std::strtoull(text.c_str(), &end, 10);
+    return errno != ERANGE && end && !*end;
+}
+bool ReadEvents(const std::string &path, const std::string &caller, std::string &body);
 bool ValidPreparation(const char *value) {
     return value && std::strlen(value) == 40 && std::strncmp(value, "prepare_", 8) == 0 &&
         std::strspn(value + 8, "0123456789abcdef") == 32;
@@ -58,6 +85,25 @@ bool Reference(const std::string &value, const std::string &kind) {
     return value.size() > prefix.size() && value.size() < 64 && value.compare(0, prefix.size(), prefix) == 0 &&
         value.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
 }
+bool ReadEvents(const std::string &path, const std::string &caller, std::string &body) {
+    if (!eventsAvailable || !Reference(caller, "UIEventObserver")) return false;
+    const auto slash = path.find('/');
+    uint64_t previous = 0, maximumMs = 0;
+    if (slash == std::string::npos || !Decimal(path.substr(0, slash), previous) ||
+        !Decimal(path.substr(slash + 1), maximumMs) || maximumMs > 100) return false;
+    std::unique_lock<std::mutex> lock(eventMutex);
+    eventChanged.wait_for(lock, std::chrono::milliseconds(maximumMs), [&]() { return eventGeneration != previous; });
+    body = "\"eventGeneration\":\"" + std::to_string(eventGeneration) + "\",\"eventOverflow\":" +
+        (eventOverflow ? "true" : "false") + ",\"events\":[";
+    for (size_t i = 0; i < componentEvents.size(); i++) {
+        if (i) body += ',';
+        body += componentEvents[i];
+    }
+    body += ']';
+    componentEvents.clear();
+    eventOverflow = false;
+    return true;
+}
 bool ArgumentArray(const std::string &value) {
     if (value.size() < 2 || value.front() != '[' || value.back() != ']') return false;
     std::string stack;
@@ -87,11 +133,12 @@ bool Allowed(const std::string &api, const std::string &caller) {
     if (api == "On.inWindow") return Reference(caller, "On");
     if (api == "PointerMatrix.setPoint") return Reference(caller, "PointerMatrix");
     if (api == "UiWindow.getBundleName" || api == "UiWindow.isFocused") return Reference(caller, "UiWindow");
+    if (api == "UIEventObserver.once") return Reference(caller, "UIEventObserver");
     const std::string component[] = {"Component.getAccessibilityId", "Component.getText",
         "Component.isFocused", "Component.click"};
     for (const auto &name : component) if (api == name) return Reference(caller, "Component");
-    const std::string driver[] = {"Driver.findWindow", "Driver.findComponents", "Driver.getDisplaySize",
-        "Driver.getDisplayRotation", "Driver.click", "Driver.longClickAt", "Driver.doubleClickAt", "Driver.inputText", "Driver.pressBack", "Driver.pressHome",
+    const std::string driver[] = {"Driver.createUIEventObserver", "Driver.findWindow", "Driver.findComponents", "Driver.getDisplaySize",
+        "Driver.getDisplayRotation", "Driver.click", "Driver.longClickAt", "Driver.doubleClickAt", "Driver.pressBack", "Driver.pressHome",
         "Driver.triggerKey", "Driver.triggerCombineKeys", "Driver.swipe", "Driver.drag", "Driver.waitForIdle", "Driver.injectMultiPointerAction"};
     for (const auto &name : driver) if (api == name) return Reference(caller, "Driver");
     return false;
@@ -247,6 +294,12 @@ bool Serve(int client) {
         ok = Screenshot(request.caller, encoded);
         if (ok) body = "\"screenshot\":\"" + encoded + "\"";
     } else {
+        const std::string eventPrefix = "GET " + route + "events/", eventSuffix = " HTTP/1.1";
+        if (request.body.empty() && request.line.compare(0, eventPrefix.size(), eventPrefix) == 0 &&
+            request.line.size() > eventPrefix.size() + eventSuffix.size() &&
+            request.line.compare(request.line.size() - eventSuffix.size(), eventSuffix.size(), eventSuffix) == 0) {
+            ok = ReadEvents(request.line.substr(eventPrefix.size(), request.line.size() - eventPrefix.size() - eventSuffix.size()), request.caller, body);
+        }
         const std::string prefix = "POST " + route + "call/", suffix = " HTTP/1.1";
         if (request.line.compare(0, prefix.size(), prefix) == 0 && request.line.size() > prefix.size() + suffix.size() &&
             request.line.compare(request.line.size() - suffix.size(), suffix.size(), suffix) == 0) {
@@ -306,6 +359,8 @@ extern "C" RetCode UiTestExtension_OnInit(UiTestPort port, size_t argc, char **a
     }
     preparationId = argv[0];
     functions = candidateFunctions;
+    eventsAvailable = functions.setCallbackMessageHandler &&
+        functions.setCallbackMessageHandler(ReceiveComponentEvent) == RETCODE_SUCCESS;
     listener = candidate;
     return RETCODE_SUCCESS;
 }

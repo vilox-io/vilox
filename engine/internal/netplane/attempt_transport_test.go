@@ -25,7 +25,7 @@ func TestAttemptEndpointClosesH2AndWebsocketProducers(t *testing.T) {
 			if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 				t.Fatal(err)
 			}
-			b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "stream", endpointTestClient(), "", nil)
+			b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "stream", endpointTestClient(), "", nil, contracts.NetworkEnvironment{})
 			if err != nil {
 				t.Fatal(err)
 			}

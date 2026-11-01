@@ -23,7 +23,8 @@ identity = 'static BOOL ViloxHasTypedGetter' + section(
     'static BOOL ViloxHasTypedGetter', 'static NSString *ViloxRawString')
 same_element = 'static BOOL ViloxSameCapturedElement' + section(
     'static BOOL ViloxSameCapturedElement', 'static BOOL ViloxValueProjectionMatches')
-hierarchy = 'static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts' + section(
+wants_field = 'static BOOL ViloxWantsField' + section('static BOOL ViloxWantsField', 'static NSDictionary *ViloxSnapshotFacts')
+hierarchy = wants_field + 'static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts' + section(
     'static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts', '// requestSnapshot sanitizes its transport attributes itself')
 
 with tempfile.TemporaryDirectory(prefix='vilox-native-identity-') as directory:

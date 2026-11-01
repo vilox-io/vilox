@@ -5,6 +5,8 @@ import org.json.JSONObject
 
 /** An exported placeholder never overrides the producer's explicit unknown fact. */
 internal object NativeNodeFacts {
+    val targetFields = listOf("id", "class", "package", "role", "text", "label", "placeholder", "hint", "bounds", "enabled", "visible", "clickable", "editable", "inputProtection", "checked", "selected", "focused", "scrollable")
+
     fun unavailable(node: JSONObject, fields: Collection<String>): Boolean {
         val unavailable = node.optJSONArray("unavailableFields") ?: return false
         return (0 until unavailable.length()).any { unavailable.getString(it) in fields }

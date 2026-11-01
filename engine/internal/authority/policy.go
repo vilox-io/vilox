@@ -69,6 +69,13 @@ func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope,
 		guard := store.Doc{Kind: "workspace", ID: scope.workspace.WorkspaceID, Workspace: scope.workspace.WorkspaceID, Expected: &scope.revision, ReadOnly: true}
 		all := append([]store.Doc{guard}, scope.guards...)
 		all = append(all, docs...)
+		recording, err := a.recordingInputGuard(ctx, scope.workspace.WorkspaceID, device, scope.guards)
+		if err != nil {
+			return err
+		}
+		if recording != nil {
+			all = append(all, *recording)
+		}
 		return a.Store.Batch(ctx, all, event, id, nil)
 	}
 	err := commit()
@@ -286,7 +293,7 @@ func (a *Authority) inputBudget(ctx context.Context, holder contracts.Hold, atte
 			return 0, errors.New(invalidCode)
 		}
 		parsed, e := time.ParseDuration(value)
-		if e != nil || parsed <= 0 || parsed > 5*time.Minute {
+		if e != nil || parsed <= 0 {
 			return 0, errors.New(invalidCode)
 		}
 		budget = parsed

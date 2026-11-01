@@ -286,6 +286,11 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
+	nativeCapture, err := n.AttemptCaptureRequired(readCtx, workspace, bindingID)
+	if err != nil {
+		result.Complete = false
+		return result, err
+	}
 	queryCtx := readCtx
 	if timeout != nil && *timeout > 0 {
 		var stopBudget context.CancelFunc
@@ -293,8 +298,14 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		defer stopBudget()
 	}
 	queryError := func(err error) (contracts.NetworkRequestResult, error) {
+		if nativeCapture {
+			result.Complete = false
+		}
 		if readCtx.Err() != nil {
 			return result, readCtx.Err()
+		}
+		if nativeCapture {
+			return result, err
 		}
 		if errors.Is(err, context.DeadlineExceeded) && queryCtx.Err() != nil {
 			// A deadline during catch-up cannot prove that the current range
@@ -309,9 +320,11 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	}
 	evaluated := map[string]requestEvaluation{}
 	var after int64
+	var coverageGap bool
 	retainedBytes := 0
 	for {
 		wake := n.DB.Wake()
+		hostChangedDuringSync := false
 		_, _, err := n.DB.Snapshot(queryCtx, func(read context.Context) (any, error) {
 			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 				return nil, err
@@ -358,14 +371,16 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 				}
 				after = cursor
 				if !more {
-					return nil, nil
+					result.ReadAt = store.Now()
+					coverageGap, err = n.DB.NetworkCaptureGap(read, workspace, bindingID, 0, cursor)
+					return nil, err
 				}
 			}
 		})
 		if err != nil {
 			return queryError(err)
 		}
-		result.Requests, result.Count, result.Complete = []contracts.NetworkCapturedRequest{}, 0, true
+		result.Requests, result.Count, result.Complete = []contracts.NetworkCapturedRequest{}, 0, !coverageGap
 		ordered := []requestEvaluation{}
 		for _, value := range evaluated {
 			result.Complete = result.Complete && !value.pending
@@ -377,7 +392,19 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		for _, value := range ordered {
 			result.Requests = append(result.Requests, value.request)
 		}
-		result.Count, result.ReadAt = int64(len(result.Requests)), store.Now()
+		result.Count = int64(len(result.Requests))
+		if nativeCapture {
+			var gap bool
+			wake, gap, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, 0, after)
+			if err != nil {
+				result.Complete = false
+				if readCtx.Err() != nil {
+					return result, readCtx.Err()
+				}
+				return result, err
+			}
+			result.Complete = result.Complete && !gap
+		}
 		encoded, err := json.Marshal(result)
 		if err != nil {
 			return queryError(err)
@@ -392,13 +419,66 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		if capture && (result.Count > 0 || readOnly) || !capture && (times == 0 || readOnly || result.Count >= times && result.Complete) {
 			return result, nil
 		}
+		if hostChangedDuringSync {
+			continue
+		}
 		select {
 		case <-queryCtx.Done():
+			if nativeCapture {
+				result.Complete = false
+			}
 			if readCtx.Err() != nil {
 				return result, readCtx.Err()
+			}
+			if nativeCapture {
+				if err := n.SyncAttemptCapture(queryCtx, workspace, bindingID); err != nil {
+					return result, err
+				}
+				return result, queryCtx.Err()
 			}
 			return result, nil
 		case <-wake:
 		}
 	}
+}
+
+// Freeze host facts first, then synchronize the native producer's finite
+// journal prefix. Only completeness is checked afterward: newer host facts
+// belong to the next read, never to the already frozen result/ReadAt. Capturing
+// Wake after synchronization avoids waking on our own journal persistence;
+// checking for newer host facts closes the corresponding lost-wake window.
+func (n *Netplane) syncAttemptCaptureFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor int64) (wake <-chan struct{}, gap, hostChanged bool, err error) {
+	if err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID); err != nil {
+		return nil, false, false, err
+	}
+	wake = n.DB.Wake()
+	live, _, err := n.lockAttemptBinding(ctx, workspace, binding.Info.BindingID)
+	if err != nil {
+		return wake, false, false, err
+	}
+	live.admission.Unlock()
+	if live != binding {
+		return wake, false, false, errors.New("NETWORK_FACT_BINDING_MISMATCH")
+	}
+	_, _, err = n.DB.Snapshot(ctx, func(read context.Context) (any, error) {
+		if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
+			return nil, err
+		}
+		changes, _, _, err := n.DB.NetworkFlowChanges(read, workspace, binding.Info.BindingID, cursor, 1)
+		if err != nil {
+			return nil, err
+		}
+		hostChanged = len(changes) != 0
+		seq, err := n.DB.Seq(read)
+		if err != nil {
+			return nil, err
+		}
+		through, err := strconv.ParseInt(seq, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		gap, err = n.DB.NetworkCaptureGap(read, workspace, binding.Info.BindingID, from, through)
+		return nil, err
+	})
+	return wake, gap, hostChanged, err
 }

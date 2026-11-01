@@ -11,6 +11,7 @@ import { flowLifecycleLabel, readSavedFlowMetadata, savedStreamEncoding, type Sa
 import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectNetworkTarget, type NetworkApplyResult, type NetworkTarget } from "../network-targets";
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
 import { NetworkDecoderPanel } from "./NetworkDecoder";
+import { IOSNetworkPreparation, IOSPreparationHistory } from "./IOSNetworkPreparation";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -626,7 +627,13 @@ export function NetworkPage({
             {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
             <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
           </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
+          {!snapshotId && currentSession.workspaceId === workspace && currentSession.state === "active" && !currentSession.borrowedBy &&
+            route?.workspaceId === workspace && route.sessionId === currentSession.sessionId && route.routeId === currentSession.routeId && route.deviceId === currentSession.deviceId && route.platform === "ios" && route.state === "ready" &&
+            devices.filter(device => device.deviceId === currentSession.deviceId && device.platform === "ios").map(device =>
+              <IOSNetworkPreparation key={JSON.stringify([workspace,currentSession.sessionId,currentSession.generation,currentSession.bindingId,route.routeId,device.deviceId,device.bootIdentity,device.connectionGeneration])}
+                workspace={workspace} session={currentSession} device={device} route={route} online={online}/>) }
         </div>}
+        <IOSPreparationHistory key={workspace} workspace={workspace} online={online}/>
         <button
           disabled={!online}
           onClick={() =>

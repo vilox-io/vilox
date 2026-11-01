@@ -1,7 +1,8 @@
+import {asset} from "./author.js";
 import { randomUUID } from "node:crypto";
 import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
-import type { AttemptNetRequestParams, AttemptNetCaptureParams, CheckResult, NetworkCapturedRequest, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule } from "./generated/protocol.js";
+import type { AttemptNetRequestParams, AttemptNetCaptureParams, CheckResult, NetworkCapturedRequest, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetDecodeParams,NetworkFlowDecodeResult,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
 
 export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal }
 export type NetworkRequestMatcher = Pick<NetworkRequestMatch, "query" | "headers" | "body" | "schemaSources" | "schemaRoots">;
@@ -10,6 +11,7 @@ export interface NetworkRequestAssertion {
   toHaveBeenCalledWith(matcher: NetworkRequestMatcher, options?: NetworkWaitOptions): Promise<CheckResult>;
 }
 export interface NetworkMockHandle extends NetworkMockRegistration { stop(): Promise<NetworkMockMutation> }
+export interface NetworkRecordingHandle extends NetworkRecording { stop(options?: {signal?: AbortSignal}): Promise<NetworkRecording> }
 function readSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([runtime().signal, signal]) : runtime().signal;
 }
@@ -40,25 +42,61 @@ export class NetworkRequestExpectation {
 }
 export function createNetworkScope() {
   const registrations = new Set<NetworkMockHandle>();
+  const trackMock = (registration: NetworkMockRegistration): NetworkMockHandle => {
+    let stopped: Promise<NetworkMockMutation> | undefined;
+    const handle: NetworkMockHandle = { ...registration, stop: () => {
+      if (!stopped) stopped = ownOperation(async () => {
+        const value=await sendOperation<NetworkMockMutation>("net.unmock", { mockId: registration.mockId });
+        registrations.delete(handle);
+        return value;
+      });
+      return stopped;
+    }};
+    registrations.add(handle);
+    return handle;
+  };
   return {
     request: (match: NetworkRequestMatch, obligationId?: string) => new NetworkRequestExpectation(structuredClone(match), obligationId),
+    observe: (params: AttemptNetObserveParams, options: {signal?: AbortSignal} = {}): Promise<NetworkRequestObservation> =>
+      ownOperation(() => sendOperation<NetworkRequestObservation>("net.observe", params, readSignal(options.signal))),
     capture: (match: NetworkRequestMatch, options: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal } = {}): Promise<NetworkCapturedRequest> =>
       ownOperation(() => sendOperation<NetworkCapturedRequest>("net.capture", {
         match, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}), ...(options.decode ? { decode: options.decode } : {}),
       }, readSignal(options.signal))),
     mock: (rules: NetworkRule[]): Promise<NetworkMockHandle> => ownOperation(async () => {
-      const registration = await op<NetworkMockRegistration>("net.mock", { rules });
-      let stopped: Promise<NetworkMockMutation> | undefined;
-      const handle: NetworkMockHandle = { ...registration, stop: () => {
-        if (!stopped) stopped = op<NetworkMockMutation>("net.unmock", { mockId: registration.mockId }).then(value => { registrations.delete(handle); return value; });
+      return trackMock(await op<NetworkMockRegistration>("net.mock", { rules }));
+    }),
+    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options: {signal?: AbortSignal} = {}): Promise<NetworkFlowDecodeResult> =>
+      ownOperation(() => {
+        if(decoder.contextAsset!==undefined)asset(decoder.contextAsset);
+        return sendOperation<NetworkFlowDecodeResult>("net.decode", {flowId,...decoder},readSignal(options.signal));
+      }),
+    replay: (assetPath: string): Promise<NetworkMockHandle> => ownOperation(async () => {
+      asset(assetPath); // Verify this exact file belongs to the frozen closure before dispatch.
+      return trackMock(await op<NetworkMockRegistration>("net.replay", {assetPath}));
+    }),
+    record: (options: AttemptNetRecordStartParams = {}): Promise<NetworkRecordingHandle> => ownOperation(async () => {
+      const recording = await op<NetworkRecording>("net.record.start", options);
+      let stopped: Promise<NetworkRecording> | undefined;
+      const handle: NetworkRecordingHandle = {...recording,stop: (options = {}) => {
+        if (!stopped) stopped = ownOperation(async () => {
+          try {return await sendOperation<NetworkRecording>("net.record.stop",{recordingId:recording.recordingId},readSignal(options.signal));}
+          catch(error) {
+            // Cancelling a wait does not erase the Engine's fixed recording
+            // window. A later explicit stop may read that same window again.
+            stopped = undefined;
+            throw error;
+          }
+        });
         return stopped;
-      } };
-      registrations.add(handle);
+      }};
       return handle;
     }),
     cleanup: async () => {
       // Engine also reclaims registrations at attempt close. Ordinary author
       // teardown remains observable while this context still owns the rules.
+      // Unstopped recordings belong to Engine attempt retirement, which marks
+      // them cancelled. Waiting here for a streaming response would block exit.
       const outcomes = await Promise.allSettled([...registrations].reverse().map(handle => handle.stop()));
       const failure = outcomes.find(outcome => outcome.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;

@@ -25,6 +25,7 @@ export interface NativeRetryLink {
   deviceId: string;
 }
 export interface Report {
+	definition?: import("./generated/protocol").RunReport["definition"];
 	 evidenceIssues?: Array<{attemptId:string;evidenceId:string;required:boolean;reason:string}>;
   nativeScope: {
     runId: string;

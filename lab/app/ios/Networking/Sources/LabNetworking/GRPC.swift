@@ -77,7 +77,7 @@ public struct LabGRPCResponse: Sendable {
 public enum LabGRPC {
     private static let group = NIOTSEventLoopGroup(loopCount: 1)
 
-    public static func echo(url: URL, message: String, headers: [String: String]) async throws -> LabGRPCResponse {
+    public static func echo(url: URL, message: String, headers: [String: String], fixtureTLS: LabFixtureTLS? = nil) async throws -> LabGRPCResponse {
         guard ["http", "https"].contains(url.scheme), let host = url.host else { throw URLError(.badURL) }
         let secure = url.scheme == "https", port = url.port ?? (secure ? 443 : 80)
         let deadline = NIODeadline.now() + .seconds(10)
@@ -87,9 +87,10 @@ public enum LabGRPC {
             let tls = NWProtocolTLS.Options()
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "h2")
             sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
-            // Network.framework's default system certificate and hostname
-            // verification remains intact. No custom verification callback.
+            if let fixtureTLS { try fixtureTLS.configure(tls, url: url) }
             bootstrap = bootstrap.tlsOptions(tls)
+        } else if fixtureTLS != nil {
+            throw LabFixtureTLSError.originMismatch
         }
         let connection = try await bootstrap.channelInitializer { channel in
             let validation = secure ? channel.pipeline.addHandler(RequireHTTP2()) : channel.eventLoop.makeSucceededVoidFuture()

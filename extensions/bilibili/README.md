@@ -1,194 +1,375 @@
-# Bilibili CLI extension
+# Bilibili extension 1.1.2
 
-This optional package runs as a separate process through Vilox's existing CLI
-plugin manager. Studio invokes its declared `flow decode` contribution through
-the generic network API with materialized evidence. The same stdin/stdout
-protocol is available for a future authorized Worker caller; attempt-scoped
-Worker invocation is separate integration work. The package does not register
-Bilibili handlers in the public Engine, install a Skill, contact internal
-services, open devices, or modify traffic.
-The extension version is 1.1.2; this does not change the core Vilox version.
-
-Build from the repository root into a new archive outside this source tree:
+This independently removable CLI package owns Bilibili protocol, environment,
+report assertions and kntr App SDK interoperability. The core version remains
+1.1.1. Engine invokes only declared decoder/device bridge contributions; the
+package is separate from Skills and testing assets. A local process is not an
+OS sandbox.
 
 ```sh
-python3 extensions/bilibili/build.py --output /tmp/bilibili-cli.vilox-plugin
-vilox plugin install --source /tmp/bilibili-cli.vilox-plugin
+python3 extensions/bilibili/build.py --output /tmp/bilibili.vilox-plugin
+vilox plugin install --source /tmp/bilibili.vilox-plugin
 vilox help bilibili
 printf '%s' '{"code":-509}' | vilox bilibili mock error
 ```
 
-The archive contains the current platform's binary. Cross builds use the normal
-Go `GOOS`/`GOARCH` environment. Binary output is temporary build material and is
-not checked in. `build.py` reuses `packaging/extension.py`; the source directory
-itself is not an installable binary package.
+The archive contains the current platform binary. GOOS/GOARCH cross builds use
+the existing Go module. No CA, private credentials, internal endpoint defaults
+or generated binaries are committed. Installation/disable/remove use the normal
+CLI plugin manager. CLI state, fixtures and builds in tests are temporary.
 
-Every operation reads exactly one JSON object from stdin and returns JSON.
-`bodyBase64` and `descriptorBase64` are standard base64 strings. Built-in schemas
-cover infoc, the nine supported binary metadata headers, and BroadcastFrame.
-They are wire snapshots from the supplied local bapis reference; language
-generator options were omitted. No CA, credentials, or endpoint configuration
-is included. A user-supplied `--descriptor /path/file.desc` imports a complete
-FileDescriptorSet with dependencies and takes precedence over built-in files
-with the same path. The import affects only that process.
+Most commands read one JSON object and return one JSON result. Binary fields
+are standard base64. Exceptions: `sdk serve` and `flow stream` use independent long-lived JSONL protocols; `moss stream`
+uses explicit framed binary input and emits one JSON result per message.
 
-Examples of input objects:
-
-| Command | Input |
+| Command | Input / behavior |
 | --- | --- |
-| `flow decode` | See `examples/flow-request.json` and its actual `flow-response.json`. |
-| `environment plan` | `{"environment":"uat","hostsText":"192.0.2.1 app.example\n","overrides":{"app.example":"192.0.2.2"},"color":"blue"}` |
-| `schema compile` | `{"sources":{"sample.proto":"syntax=\"proto3\"; package demo; message Item {string name=1;}"},"roots":["sample.proto"]}` |
-| `method resolve` | `{"path":"/sub?platform=web","direction":"request"}` |
-| `grpc encode` | `{"messageType":"bilibili.metadata.fawkes.FawkesReq","message":{"env":"uat"},"framed":true,"encoding":"gzip"}` |
-| `grpc decode` | `{"messageType":"bilibili.metadata.fawkes.FawkesReq","bodyBase64":"EgN1YXQ=","framed":false}` |
-| `headers decode` | `{"headers":{"x-bili-fawkes-req-bin":["EgN1YXQ="]},"trailers":{}}` |
-| `mock error` | `{"code":-509}` |
-| `neuron decode` | `{"bodyBase64":"..."}` |
-| `neuron query` | `{"bodyBase64":"...","query":{"eventId":"sample.click","extendedFields":{"epid":"96852"}}}` |
-| `moss decode` | `{"bodyBase64":"..."}` |
-| `moss rewrite` | `{"bodyBase64":"...","replacement":{"target_paths":["/demo.Service/Watch"]}}` |
+| `flow stream` | Declared streaming decoder; fixed flow/context init, authorized chunk evidence, explicit complete/partial end |
+| `flow decode` | `examples/flow-request.json`; declared details envelope in `flow.schema.json` and `flow.ts` |
+| `bsr references` | `{baseUrl,authorizationEnv?,module}` |
+| `bsr fetch` | `{baseUrl,authorizationEnv?,owners:["owner"],reference:"branch-or-ref"}` |
+| `descriptor bapis` | `{repository,directory?,reference,roots:["path.proto"],includes?:{"import.proto":"source"}}` |
+| `descriptor import` | `{descriptorBase64,reference}` |
+| `schema compile` | `{sources:{"sample.proto":"syntax=\"proto3\"; package demo; message Item {string name=1;}"},roots:["sample.proto"]}` |
+| `method resolve` | `{path:"/sub?platform=web",direction:"request"}` |
+| `grpc decode/encode` | Explicit `framed:true/false`, `messageType` or `path`+`direction`; `bodyBase64` or `message`/`messages` |
+| `headers decode` | `{headers:{"x-bili-fawkes-req-bin":["EgN1YXQ="]},trailers:{}}` |
+| `mock error` | `{code:-509}`; returns a generic NetworkMockResponse, does not apply it |
+| `neuron decode/query` | `{bodyBase64,query?:{eventId,extendedFields?}}` |
+| `moss decode/rewrite` | `{bodyBase64,replacement?:{...}}`, complete unframed BroadcastFrame |
+| `environment plan` | `{environment,hostsText? or cached?,overrides?,color?}` |
+| `hassan fetch` | `{baseUrl,authorizationEnv?,environment,hostsPath?,overrides?,color?}` |
+| `hassan rules` | `{baseUrl,authorizationEnv?,environment}`; read-only pagination |
+| `hassan import` | `{rules:[original exported Hassan records]}`; independent scenes + per-record diagnostics |
+| `legacy import` | `{directory:"/absolute/old/mitmproxy"}`; reads `<host>/<path>` bodies without rewriting them |
+| `ad correlate` | `{body,correlationId?,targets:[{adCB:"/data/ad_info/ad_cb",requestId:"/data/ad_info/request_id",prefix:"business_card-"}]}` |
+| `ad query` | `{report:{reportKind,reports:[...]},query:{correlationId,event?,expected?:{...}}}` |
+| `export curl/grpcurl` | `{flow,bodyBase64,descriptorBase64?}`; command plus named base64 attachments, never executes |
+| `image preview` | `{bodyBase64}`; standalone browser AVIF preview attachment |
 
-`grpc decode` and `grpc encode` require explicit `framed: true` for the 5-byte
-length-prefixed transport or `false` for bare protobuf. Invalid frames never
-fall back to a raw message. Framed operations reuse the generic Engine codec
-for identity, gzip and zlib-wrapped deflate; zstd returns `UNSUPPORTED_ENCODING`
-when no codec is installed. Decoder output contains `messages` with each
-message's compression flag and decoded JSON. Encoding accepts either one
-`message` or `messages: [{"compressed":true,"message":{...}}]`. A bare payload
-must contain exactly one uncompressed message. Use `path` and `direction`
-(`request` or `response`) instead of `messageType` to resolve a method. The
-viewunite mock alias and web broadcast subscription alias remain supported.
+## Descriptor and remote provenance
 
-`headers decode` accepts repeated values, comma-joined binary values, padded or
-unpadded base64, case-insensitive names, and HTTP/1 terminal metadata folded
-into initial headers. It errors on malformed known headers. Header values may
-contain sensitive data; treat the output like the original capture.
+BSR uses the reference `Management/DumpDescriptions` and `ListReferences`
+application/proto POST protocol. The downloaded protobuf is DumpDescriptionsFile,
+not FileDescriptorSet. Returned bundles contain the complete validated descriptor,
+requested reference/owners, module commits, failed modules, SHA-256 and completeness.
+A failed module prevents `complete:true`; a different reference or unresolved
+imports fails. The signed download URL and credential never enter provenance.
 
-`mock error` returns the existing `NetworkMockResponse` contract: HTTP 200,
-gRPC trailers-only, `bili-status-code`, and rich status. The mappings are
-`-509 -> 8`, `-503 -> 14`, otherwise `2`. The outer rich status agrees with
-`grpc-status`; an Any `bilibili.rpc.Status` detail retains the business code.
-The command does not apply a Mock rule. Supply this response to the existing
-generic Mock API under a test's authorized scope.
+`authorizationEnv` is the name of an existing secure environment variable whose
+value supplies the Authorization header. No secret value is accepted in a
+manifest or command argument. Authentication is not forwarded to another origin,
+including redirects. TLS verification stays enabled. There are no retries or
+silent offline fallbacks; caller cancellation/deadline governs remote reads.
 
-Neuron commands expect a complete, HTTP-content-decoded RecordIO upload.
-Queries match the top-level `event_id` or individual batched exposure IDs with
-an exact string-map subset. `complete: false` preserves framing/protobuf
-failures even when matching events were found. This is offline querying of a
-supplied capture; it does not imply a live Worker assertion was registered.
+`descriptor bapis` resolves a Git reference to its commit and reads requested
+roots plus AST-parsed imports at that immutable commit. It reuses Vilox's existing
+protoc-compatible compiler rather than adding a compiler binary/dependency.
+`includes` supplies an explicit frozen dependency closure when the repository
+does not contain standard imports. It never checks out, fetches or modifies the
+source repository. The resulting bundle can be passed to `flow decode` as
+`descriptorBase64`, or written as a `.desc` and supplied using the global
+`--descriptor /path/file.desc` option. An imported descriptor overrides built-in
+files with the same path. Live workbench descriptor configuration is a separate
+Engine integration; no global descriptor is silently selected.
 
-Moss commands operate on one complete, already unframed BroadcastFrame. Known
-Any payloads decode to JSON; unknown payloads retain their raw base64 bytes.
-In flow details, those opaque bodies produce `partial` with `DESCRIPTOR_REQUIRED`.
-Rewriting a known body preserves frame options, target path, type URL prefix,
-and unknown frame fields. HTTP/2 DATA reassembly and live long-connection chunk
-assembly are transport work; a body chunk is not implicitly a complete frame.
+Hassan's verified default hosts paths are UAT id 6 and PRE id 7. FAT1, production
+and customized deployments require an explicit `hostsPath`; no URL prefix is
+guessed. All four labels work with supplied hosts/cache and local overrides.
+`environment plan` emits the typed `networkEnvironment` object
+(`hostsOverrides` and `requestHeaderOverrides` arrays) for workspace or test
+network configuration, alongside the parsed hosts/color diagnostics; it does
+not apply them. An explicit empty production profile clears inherited overrides. Its cache binds the
+original text, environment and SHA-256; edited or wrong-environment caches fail.
 
-`flow decode` is the shared business boundary for workbench and Worker callers.
-Its stable JSON Schema is `flow.schema.json` (`$defs/input` and `$defs/output`);
-`flow.ts` supplies the matching TypeScript envelope. Input is:
+Hassan rules are fetched through read-only query POSTs. Import preserves enabled
+state, HTTP body/status/headers, source digest and independent scenes. Source
+`scene_type:2` with `modify.header` becomes a scoped `requestHeaders` rule with
+`requestHeaderOverrides`; mixed response instructions require review. Matching
+uses the original request, with the existing most-specific rule and declaration
+order tie break. Only that winning action runs: a Mock winner does not dispatch
+an upstream request; a header winner forwards the real response. Its header
+values replace the global environment's values for that request. Empty value
+arrays delete a header; an array containing an empty string sends an empty
+header. No header rule becomes a global profile or a request-header matcher.
+The legacy tool's generated User-Agent diagnostic suffix is not imported.
+gRPC JSON bodies require a descriptor resolving that method;
+they become actual framed bytes with explicit successful terminal metadata.
+Unrepresentable records remain `partial` with `IMPORT_REVIEW_REQUIRED` and no
+invented rule. The old directory importer preserves source paths/content hashes,
+rejects links/non-body layouts and never deletes or activates a scene.
 
-```json
-{
-  "flow": { "flowId": "...", "url": "...", "...": "the complete core Flow object" },
-  "payloads": { "evidence-id-from-this-flow": "standard-base64" },
-  "descriptorBase64": "optional-complete-FileDescriptorSet",
-  "requestMessageType": "optional.explicit.Request",
-  "responseMessageType": "optional.explicit.Response",
-  "neuronQuery": { "eventId": "optional.event", "extendedFields": { "epid": "96852" } }
-}
+## Protocols and report proof
+
+Framed gRPC uses the shared codec for identity, gzip, zlib deflate and zstd,
+including mixed compressed/uncompressed messages. Bare protobuf requires
+`framed:false`, exactly one uncompressed message, and no transport encoding.
+Malformed framing never falls back to bare protobuf. Unary grpcurl export
+requires one message and resolves it using the exact complete descriptor attached
+to the export. Exports preserve binary request
+attachments and shell-quote every captured argument; save the returned files
+under their declared names before running the command. Exports may contain the
+original request's sensitive headers and have the same access scope as evidence.
+
+Nine built-in binary metadata schemas cover locale, metadata, fawkes, restriction,
+exps, device, network and status. Repeated/comma-joined values, padded/unpadded
+base64 and HTTP/1 folded trailers are supported. The two source path aliases
+(viewunite mock and broadcast subscription) remain intact.
+
+`mock error` maps -509→8, -503→14, otherwise→2. The outer rich status agrees with
+grpc-status; inner Any bilibili.rpc.Status and bili-status-code retain the business
+code. It deliberately corrects the old tool's inconsistent outer status.
+
+Neuron validates RecordIO CRC8 and decodes infoc.AppEvent, preserving top-level
+and batched exposure events. Query matches exact event ID/string-map subsets.
+Framing/protobuf failures keep `complete:false`, even if a match was found.
+Advertising decode retains every upload and repeated monitor query parameter.
+Correlation modifies only explicit existing JSON pointers; missing targets fail
+atomically and untouched 64-bit JSON integers remain exact. Query compares exact
+JSON types and values, without legacy implicit string conversion.
+
+`business.ts` is a standalone TypeScript author helper over the generic
+`net.decode` capability. For already captured complete flow evidence:
+
+```ts
+import { createBilibili } from './extensions/bilibili/business'
+const bilibili = createBilibili(net)
+const captured = await net.capture({ host: 'dataflow.biliapi.com' })
+await bilibili.flow(captured.flow.flowId).neuron.event('sample.click')
+  .toHaveBeenReported({ extendedFields: { epid: '96852' }, times: 1 })
 ```
 
-The result always retains the input `flowId`, `schemaVersion: 1`, a status
-(`decoded`, `partial`, `unsupported`, `error`), and `sections`. Each section
-declares `id`, `kind`, `title`, `status`, and optional `evidenceIds`, JSON-object
-`data`, and `{code,message}` error. Known kinds are `metadata`, `grpc`, `neuron`,
-`moss`, and `advertising`. Render `data` as data, never as executable HTML/code.
-The caller chooses the installed plugin; the workbench must not choose a
-business plugin by guessing from a hostname.
+The proof retains flowId and decoder evidenceId. Partial batches, mismatched flow
+IDs and unsafe JSON integer values fail rather than inventing a complete count.
+For unsafe advertising integers use the lossless `ad query` CLI. The flow assertions inspect explicit captured evidence. Live event assertions
+use the generic producer-event cursor API:
 
-The manifest declares `decoders: [{"id":"flow-details","command":"flow decode",
-"schemaPath":"flow.schema.json"}]`. Engine's `network.decoders` catalog exposes
-this contribution. `network.decodeFlow` accepts only `flowId`, `pluginId`,
-`pluginVersion`, and `decoderId`; it loads the authorized workspace's original
-Flow and complete body evidence, invokes the installed enabled contribution,
-and validates both its declared schema and the generic output contract. The
-result wraps the output with plugin identity and a saved provenance `evidenceId`.
-This local process runs with the host user's OS permissions; the invocation
-protocol limits its supplied input and displayed output, not its filesystem
-permissions. Caller cancellation retires its owned process group; no fixed
-business deadline is added. RPC byte-budget failures and process/schema errors
-remain execution errors (`PLUGIN_DECODER_*`); truncated stderr is reported as
-`PLUGIN_DECODER_STDERR_TRUNCATED` without exposing its raw contents. Caller
-cancellation and an explicitly supplied deadline report `PLUGIN_DECODER_CANCELLED`
-and `PLUGIN_DECODER_DEADLINE_EXCEEDED` after process retirement.
+```ts
+await bilibili.neuron.event('sample.click').toHaveBeenReported({
+  afterSeq: 0, extendedFields: { epid: '96852' }, timeoutMs: 10000,
+})
+```
 
-The caller authorizes the workspace/flow and materializes complete evidence.
-The plugin rejects payload keys outside this flow's body refs, checks available
-raw-body hash/size, and selects explicit HTTP-decoded refs for compressed HTTP
-bodies. It does not read the evidence store or fetch omitted payloads. Open,
-incomplete or truncated flow bodies remain `partial`; metadata can still be
-shown. gRPC transport is selected from `Flow.Grpc`/content type, with no bad-frame
-fallback. A supplied message type on a non-gRPC flow decodes bare protobuf.
-Neuron is recognized by its dataflow host or the reference `neuron-events`
-header plus octet-stream content type. Advertising endpoints are limited to
-the reference billing wise, conversion mobile v1/v2, and btp show/click/jump
-URLs. All `uploads` and repeated monitor query values are retained.
+Each consumer owns its cursor and flow-ID deduplication. Pending/resolved flow
+IDs track ordinary uploads without permanently poisoning completeness; terminal
+capture gaps accumulate. A proven positive may return with incomplete coverage,
+while explicit `times` requires exact matches over the consumed event range,
+complete coverage and no pending flows. The result retains the ending cursor,
+read time, evidence IDs and completeness. Calls block on new producer events,
+never timer-poll old requests. The caller chooses the starting cursor and optional
+deadline; no hidden timeout is added.
+`wiseFeedExpected` provides source-backed legacy expectation construction with
+visible null-versus-absent semantics and without implicit type conversion.
+It maps the legacy feed `client_ip`/`card_index` model. Popular's camelCase
+`adInfo` uses the separate `wisePopularExpected` migration mapper, taken from
+gradation_air `tests/ad/helper.py::generate_wise_ad_info`:
 
-Execution errors use stderr and exit 65 for malformed input, invalid descriptor,
-foreign evidence (`BILIBILI_PAYLOAD_NOT_FROM_FLOW`), or unsupported remote access.
-Output-write failure uses 74 and command syntax uses 64. Protocol failures stay
-inside the JSON section: `INVALID_PAYLOAD`, `UNSUPPORTED_ENCODING`,
-`DESCRIPTOR_REQUIRED`, `PAYLOAD_REQUIRED`, `HTTP_DECODED_PAYLOAD_REQUIRED`,
-`PAYLOAD_IDENTITY_MISMATCH`, `INCOMPLETE_FLOW`, or `NEURON_BATCH_PARTIAL`. A
-partial/error result, process timeout, disabled plugin, or invalid output must
-leave the caller's original flow view available.
+```ts
+const popularExpected = wisePopularExpected(popular.items[5].smallCoverV5Ad.base.adInfo)
+const inventoryBase = inventory.items[5].smallCoverV5.base
+// Explicit source-case choices; the mapper never infers a platform.
+const androidInventoryExpected = wisePopularExpected(inventoryBase.adInfo, {
+  avId: inventoryBase.param,
+})
+const iosInventoryExpected = wisePopularExpected(inventoryBase.adInfo)
+```
 
-`environment plan` parses explicitly supplied hosts text or a cached snapshot,
-then applies local overrides and emits `hosts` and `requestHeaders` with
-`x1-bilispy-color`. It does not apply the plan. The returned `cache` snapshot
-records environment, original text and SHA-256; replay rejects a different
-environment or edited cache. Input sources are exclusive, with no silent remote
-fallback. Supported environment labels are fat1/uat/pre/prod. A non-production
-plan requires actual host mappings. This preserves the verified Hassan text /
-cache / local-override model without inventing endpoint prefixes.
+The required source fields are exactly `source`, `resource`, `index`,
+`cardIndex`, `clientIp` and boolean `isAd`. They map to `src_id`, `resource_id`,
+`idx`, `card_index`, `ip` and string `is_ad` (`"1"`/`"0"`); `network: "wifi"`
+is a fixed expectation from that source helper, not observed connectivity.
+Identifier values retain their number/string types; numeric values must be
+safe integers. Missing fields, snake_case substitutes and invalid field types
+are rejected. No extra feed defaults or `server_type` are added. Omitted `avId`
+and numeric zero omit `av_id`; explicitly supplied string `"0"` remains present,
+matching the source helper's zero comparison. This is a Popular source-semantics
+migration, not a unified advertising data model.
 
-The supplied Hassan client establishes remote UAT/PRE hosts paths only, and BSR
-requires its management/download protocol plus credentials. No remote request
-is made here; `hassan fetch` and `bsr fetch` fail with `UNSUPPORTED_REMOTE_ACCESS`.
-An exported hosts file or imported complete descriptor remains usable offline.
+Advertising assertions distinguish counting from comparing declared fields:
 
-Source checks used only the supplied repositories, without running their tools:
+```ts
+// Legitimate correlation/event/count-only assertion: expected is omitted.
+await bilibili.ad.billing({ correlationId, event: 'show' })
+  .toHaveBeenReported({ afterSeq, times: 1 })
+// Declared field comparison must use nonempty source-derived expectations.
+await bilibili.ad.billing({ correlationId, event: 'show' })
+  .toHaveBeenReported({ afterSeq, times: 1, expected: popularExpected })
+```
 
-| Behavior | Local reference |
-| --- | --- |
-| `-509 -> 8`, `-503 -> 14`, default `2` | `mitmproxy-addons/addons/datamock/datamock.py`, `GRPC_ECODE_STATUS` and `make_grpc_response` |
-| Binary metadata and BroadcastFrame descriptors | `mitmproxy-addons/addons/grpcviewer/{grpcheader,grpcviewer}.py` and its bapis schemas |
-| Neuron RecordIO and header recognition | `mitmproxy-addons/addons/grpcviewer/neuronviewer.py`, `parse_record` and `is_neuron_flow` |
-| Billing / conversion / monitor endpoint scope | supplied `gradation_air/tests/ad/rules_store.py` |
-| Hosts text, local overrides, cache, coloring | `mitmproxy-addons/addons/butils/butils.py` |
-| Remote UAT/PRE support only | `mitmproxy-addons/client/hassan.py`, `fetch_working_env_hosts` |
-| BSR management and descriptor download prerequisites | `mitmproxy-addons/client/{management,repository}.py` |
+An explicit `expected: {}` rejects with `BILIBILI_AD_EXPECTED_FIELDS_REQUIRED`
+before observing or decoding. The rule applies to advertising's top-level
+field-comparison obligation, including explicit-flow assertions and UI reports;
+Neuron's empty extended-field filter keeps its existing meaning. A field
+comparison still requires the chosen correlation and event to match real decoded
+reports. Scalar values compare by exact JSON type/value: Python's former
+`str(value)` subset comparison is not applied automatically. If inspected decoder
+evidence has numeric `is_ad` while this mapper emits a string, an author can
+explicitly choose `{ ...popularExpected, is_ad: Number(popularExpected.is_ad) }`
+for that report schema. This visible projection requires evidence for the target
+type; the helper does not silently stringify or coerce reports.
 
-The rich gRPC outer status intentionally follows the selected transport status;
-the older mock's outer status `2` is not reproduced for mappings `8` and `14`.
-The original business value remains in the inner Any and `bili-status-code`.
+Inventory's empty `ad_cb` and shared `src_id` do not establish a unique case
+correlation. The mapper does not invent a report `request_id` from the response's
+`requestId`. The ten reviewed offline Popular assets remain review-required
+cases until their unique correlation, Mock rule, UI operations and actual report
+acceptance are established. Mapper and assertion unit tests do not perform that
+runtime admission.
 
-Remaining scope: authenticated BSR/Hassan fetching, local bapis/protoc command
-orchestration, Hassan rule import, applying environment plans, cross-flow ad
-correlation, App SDK tools, incremental stream reassembly, and attempt-scoped
-Worker invocation. The generic Engine boundary owns host authorization and
-plugin invocation; Studio displays declared structured output with its source.
+`moss stream` consumes explicitly framed binary stdin through the shared
+incremental gRPC reader and emits each decoded message before end-of-stream,
+including zstd messages. Closing the input/transport controls cancellation.
+Workbench `network.decodeFlow` currently decodes complete captured body evidence;
+the CLI streaming test does not prove live workbench stream rendering.
 
-Run package checks without shared state:
+## Immutable decoder context
+
+The decoder manifest declares `contextSchema: "context.schema.json"`. Engine can
+freeze an explicit workspace-owned JSON asset and invoke with that exact
+reference; it materializes `context` into stdin under the installed version's
+schema. No implicit latest/global descriptor is read. The context is a complete
+DescriptorBundle returned by the descriptor commands. Business validation binds
+the actual descriptor SHA-256, reference/source and complete import closure; failed
+modules or source conflicts reject the decode. Output includes a metadata section
+with the declared descriptor provenance. Engine records the immutable context
+asset evidence ID/hash separately. A source label is declared provenance, not a
+cryptographic attestation that the named remote endpoint was contacted.
+
+## Workbench decoder boundary
+
+The manifest declares `flow-details` → `flow decode`. Generic network.decoders
+and network.decodeFlow select the installed enabled plugin explicitly. The Engine
+authorizes workspace/flow, materializes complete owned body evidence and validates
+the declared output. Foreign references fail; malformed/partial/unsupported
+sections remain structured, while the original flow is always available.
+
+Output is schemaVersion 1, the same flowId, status and sections with id/kind/title,
+status, evidenceIds, JSON-object data and optional `{code,message}`. Known kinds:
+metadata, grpc, neuron, moss, advertising. Render data as data. A hostname must
+not choose a plugin. Metadata/raw-body identity and decoded HTTP evidence checks
+remain enforced. Worker calls use the same decoder through attempt authorization.
+A missing schema is a genuine `DESCRIPTOR_REQUIRED`, never a guessed message.
+
+## App SDK bridge
+
+Manifest `deviceBridges:[{id:"app-sdk",command:"sdk serve",schemaPath:"sdk.schema.json",devicePort:19820}]`
+starts one package-leased subprocess. Engine owns native device routes, pairing,
+request persistence and authorization; the child accepts only a literal loopback
+IP endpoint supplied by that owner. Device port is 19820 through adb/hdc/usbmux
+routes. No LAN listener is opened.
+
+The child interoperates with kntr's existing JSON-RPC 2.0 string IDs and 4-byte
+big-endian length frames (10 MiB maximum). It discovers tools dynamically and
+validates args against their returned JSON Schemas. Tool names are group.name;
+source-backed read/write effect policy belongs to this extension. Unknown/mixed
+effects require mutation authorization in Engine. All tool groups remain
+discoverable; no credentials or source code are embedded in core.
+
+Stdin JSONL requests: `{requestId,operation:"connect"|"discover"|"call"|"close",
+sessionId?,mode?:"dial"|"accept",address?,expectedSDKDeviceId?,tool?,params?,deadlineAt?}`.
+Connect returns sessionId, state connected/unpaired, identity and tool schemas.
+Accept emits a listening progress response, then waits for the SDK's register
+notification. That registration contains a BUVID, which is not a native UDID;
+without an explicit verified expected SDK identity it stays unpaired and refuses
+invoke. Current kntr source has a passive listener; reverse registration is
+verified against the goblin-x host protocol, not claimed deployed in that kntr
+checkout.
+
+Call returns settlement completed/not_dispatched/unknown and dispatched. Original
+request IDs reach the SDK unchanged. Once bytes are sent, disconnect, cancellation
+or a mismatched response produces unknown, closes the actual connection and
+never retries. A returned SDK tool error remains returned data; a JSON-RPC error
+preserves its code. Engine's host client also treats losing the child after
+writing stdin as unknown. Close/cancel actually retires/reaps the owned process
+group and releases the plugin version lease; uninstall while connected is busy.
+
+## Verification and limits
 
 ```sh
-cd engine
-go test ./internal/netplane/bilibili/...
-cd ..
+go -C engine test -race ./internal/extensions ./internal/netplane/bilibili/...
 python3 -m unittest discover -s extensions/bilibili/tests
+node --experimental-strip-types --test extensions/bilibili/tests/business.test.mjs
 ```
 
-The package test builds temporary binaries, installs into a temporary state
-directory, executes the real `vilox bilibili` route, and checks disable/remove.
+Tests use real loopback HTTP/TCP counterparts, arbitrary protocol disconnects,
+a real built/installed extension subprocess, package enable/disable/remove,
+CRC damage, malformed output and process cancellation/reaping. This is local
+protocol and installation evidence, not authenticated internal-service or actual
+App/device acceptance. No remote business system is modified by these tests.
+AVIF preview emits an actual browser document and visibly reports decode failure;
+container recognition alone does not certify successful image decoding.
+
+Sources read without running their tools: supplied mitmproxy-addons management,
+Hassan/hosts, grpcviewer and datamock implementations/bapis; gradation_air ad
+helper/rules_store; kntr debug/goblinx protocol/server/tool schemas and BUVID
+assembly; goblin-x device/bridge reverse registration. Secrets/CA are excluded.
+
+## Streaming decoder host boundary
+
+`decoders[].streamCommand` selects `flow stream` from this package's declared
+commands. `extensions.Manager.OpenDecoderStream(ctx, pluginID, version,
+decoderID, flow, immutableContextJSON, started)` acquires the installed exact-version
+package and starts its real entrypoint. It returns a `DecoderStream` and the
+validated init response. `Chunk(ctx, DecoderStreamChunk)` and
+`End(ctx, sourceComplete)` exchange one JSONL request/response at a time;
+`Close()` cancels and reaps the process group, then releases the version lease.
+The production service supplies `started` to persist exact process birth before
+init stdin; a failed callback reaps the child. `Done()`/`Err()` expose actual
+process completion without polling. Caller cancellation/deadline governs the session; there is no fixed decoding
+timeout. A disable/version change is checked under the registry mutation lock
+through the first stdin write. A written request whose reply fails is reported
+as `DecoderStreamError{Written:true}` and must not be replayed automatically.
+
+The dedicated decoder protocol is independent of the App SDK bridge:
+
+```json
+{"type":"init","flowId":"fixture-flow","flow":{"flowId":"fixture-flow","url":"https://fixture.invalid/bilibili.broadcast.v1.BroadcastTunnel/CreateTunnel"}}
+{"type":"chunk","flowId":"fixture-flow","chunk":{"flowId":"fixture-flow","sequence":"1","kind":"body","direction":"response","offset":"0","evidenceId":"authorized-evidence","hash":"verified-sha256-of-body","bodyBase64":"AAAAAAA="}}
+{"type":"end","flowId":"fixture-flow","complete":true}
+```
+
+An optional `context` object belongs only to init. Its schema is the installed
+`contextSchema`, and its descriptor closure/digest is verified by the business
+CLI. Output has `{type,flowId,sequence,pending,terminal,complete,
+sourceEvidenceIds,output}`. `output` uses the existing `flow.schema.json` sections.
+A completed message spanning chunks cites every contributing evidence item;
+refs from another direction or unsupplied evidence cannot enter a section.
+A partial raw header/payload produces no message section. End with a pending
+fragment or `complete:false` is terminal partial, never a complete decode.
+
+Production inputs already exist in `netplane/stream_capture.go`: the owning
+request/response capture publishes immutable `network_stream_body` evidence,
+and the WebSocket pump publishes version-2 `websocket_frames` batches with
+opcode, FIN, RSV1/2/3, mask, direction and payload facts. Each flow's chunk
+sequence begins at 1; raw offsets advance independently per direction. The
+host verifies sequence, offsets, bytes and hashes, while its caller must first
+authorize the workspace, flow ownership and evidence refs. It must consume the
+flow from its first chunk, rather than starting at an arbitrary durable event
+sequence or reading an active capture prefix.
+
+Moss gRPC framing uses the shared incremental reader (identity/gzip/deflate/zstd).
+WebSocket data is reassembled using captured FIN/opcode facts; controls remain
+separate sections. Captured permessage-deflate negotiation controls independent
+sender dictionaries and context takeover. Unknown extensions/compression,
+orphan continuations, malformed frames and terminal fragments produce explicit
+partial diagnostics. Outer HTTP content encoding other than identity is not
+stream-decoded by this entrypoint. Request/response headers in init must contain
+the actual captured transport/upgrade negotiation.
+
+`flowdecode.FlowStreamService` is the internal Engine owner. It fixes workspace,
+principal, flow, exact contribution and immutable context at Open. Missing real
+response/upgrade headers return `NETWORK_STREAM_DECODER_NOT_READY`. The service
+consumes `Netplane.StreamState` tail cursors and Store wake notifications, reads
+only flow-bound immutable chunk evidence, and persists independent init/output
+evidence with source identities. Fixed-high Read pages expose a `resumeCursor`
+for later publications; their evidence-copy reservations remain owned until the
+RPC serializer invokes the returned release callback.
+
+CloseSession, principal CloseOwned and Engine Close cancel/reap their owned
+processes and drain accepted evidence writes. ResourceClosure records the exact
+child process birth and process-group retirement. RecoverReadOnly observes that
+birth and group without signalling, reconnecting or replaying old stdin. A
+still-live or unidentified former process remains unresolved. A previously
+durable successful end retains its complete source fact independently of process
+retirement. Public RPC/Studio acceptance is tracked separately from these
+service/installed-binary fixtures. No internal-service or device runtime
+acceptance is claimed by them.

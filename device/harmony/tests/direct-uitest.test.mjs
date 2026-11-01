@@ -74,6 +74,29 @@ test('observation facades share one SDK session and read exact original files in
   await backend.cleanup(true);
 });
 
+test('component callbacks wake the original direct session and rearm only consumed one-shot subscriptions', async () => {
+  const h = harness(), callbacks = new Map(); let observers = 0, registrations = 0;
+  h.sdk.createUIEventObserver = () => { observers++; return {once(name, kind, options, callback) {
+    assert.equal(name, 'componentEventOccur');
+    // The official frontend's "int" checker narrows via signed atoi before
+    // its int64 expiry parser. A JS safe integer is not an SDK-safe integer.
+    if (!Number.isInteger(options.timeout) || options.timeout < 500 || options.timeout > 2147483647) throw new Error('SDK timeout integer invalid');
+    assert.equal(callbacks.has(kind), false); callbacks.set(kind, callback); registrations++;
+  }}; };
+  const owner = h.backend();
+  const token = await owner.changeGeneration();
+  assert.equal(token, '0'); assert.equal(callbacks.size, 5);
+  for (let i = 0; i < 1000; i++) assert.equal(await owner.forObservation(() => {}).changeGeneration(), token);
+  assert.equal(observers, 1); assert.equal(registrations, 5);
+  let settled = false;
+  const waiting = owner.waitForChange(token, 100).then(() => { settled = true; });
+  await Promise.resolve(); assert.equal(settled, false);
+  const callback = callbacks.get(4); callbacks.delete(4); callback({componentEventType: 4});
+  await waiting; assert.equal(settled, true);
+  assert.equal(await owner.changeGeneration(), '1'); assert.equal(registrations, 6); assert.equal(callbacks.size, 5);
+  await owner.cleanup(true); assert.equal(observers, 1);
+});
+
 test('abandoned observation waits actual native completion and removes its file before releasing the caller', async () => {
   const pause = deferred(), entered = deferred(); let abandoned = false, completed = false;
   const h = harness({ capture: async () => { entered.resolve(); await pause.promise; return true; } });

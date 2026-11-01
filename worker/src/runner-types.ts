@@ -18,6 +18,7 @@ export interface Snapshot {
   assets: Record<string, Asset>;
   config: Record<string, unknown>;
   sourceGraph: Record<string, string>;
+  sourceFiles?: Record<string, string>;
   authorAnalysis: {sourceGraphHash:string;dependencyProof:string;tests:Array<Partial<StaticAuthorTest>&{testId:string;hash:string}>};
   hash: string;
 }

@@ -7,7 +7,9 @@ import (
 	"net"
 	"strings"
 
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/netplane"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -26,11 +28,12 @@ type EnvironmentInput struct {
 }
 
 type EnvironmentPlan struct {
-	Environment    string            `json:"environment"`
-	Source         string            `json:"source"`
-	Hosts          map[string]string `json:"hosts"`
-	RequestHeaders map[string]string `json:"requestHeaders"`
-	Cache          *HostSnapshot     `json:"cache,omitempty"`
+	NetworkEnvironment contracts.NetworkEnvironment `json:"networkEnvironment"`
+	Environment        string                       `json:"environment"`
+	Source             string                       `json:"source"`
+	Hosts              map[string]string            `json:"hosts"`
+	RequestHeaders     map[string]string            `json:"requestHeaders"`
+	Cache              *HostSnapshot                `json:"cache,omitempty"`
 }
 
 // PlanEnvironment is an offline transformation, not an environment switch.
@@ -76,6 +79,13 @@ func PlanEnvironment(input EnvironmentInput) (EnvironmentPlan, error) {
 	}
 	if input.Color != "" {
 		result.RequestHeaders["x1-bilispy-color"] = input.Color
+	}
+	result.NetworkEnvironment = contracts.NetworkEnvironment{HostsOverrides: result.Hosts, RequestHeaderOverrides: map[string][]string{}}
+	for name, value := range result.RequestHeaders {
+		result.NetworkEnvironment.RequestHeaderOverrides[name] = []string{value}
+	}
+	if err := netplane.ValidateNetworkEnvironment(result.NetworkEnvironment); err != nil {
+		return EnvironmentPlan{}, err
 	}
 	return result, nil
 }

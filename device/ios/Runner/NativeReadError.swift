@@ -17,6 +17,28 @@ enum NativeObservationFailure: String, Error, CaseIterable {
 
 enum NativeReadMethod: String { case observe, candidate; case appContext = "app-context" }
 
+// Local diagnostics retain only fixed labels and the numeric NSError code.
+// Even an NSError domain may contain App data, so never print an unknown one.
+enum NativeReadDiagnostic {
+    enum Stage: String { case nativeCall = "native-call", responseBody = "response-body", encoding }
+
+    static func record(_ error: Error, method: NativeReadMethod, stage: Stage) {
+        let failure = error as NSError
+        let domain: String
+        switch failure.domain {
+        case "dev.vilox.mobile.native": domain = "native"
+        case NSCocoaErrorDomain: domain = "cocoa"
+        case NSPOSIXErrorDomain: domain = "posix"
+        case NSOSStatusErrorDomain: domain = "osstatus"
+        case NSURLErrorDomain: domain = "url"
+        default: domain = error is NativeObservationFailure ? "observation" : "other"
+        }
+        let trace = Thread.current.threadDictionary["ViloxExecutionTrace"] as? String ?? ""
+        NSLog("Vilox native diagnostic: event=read_failure requestId=%@ method=%@ stage=%@ domain=%@ code=%ld",
+              trace, method.rawValue, stage.rawValue, domain, failure.code)
+    }
+}
+
 struct NativeObservationResponse {
     let status: Int
     let body: Data
@@ -24,15 +46,24 @@ struct NativeObservationResponse {
     static func capture(method: NativeReadMethod = .observe, _ observe: () throws -> [String: Any]) -> NativeObservationResponse {
         let value: [String: Any]
         do { value = try observe() }
-        catch let failure as NativeObservationFailure { return failed(failure, method: method) }
-        catch { return failed(.captureFailed, method: method) }
+        catch let failure as NativeObservationFailure {
+            NativeReadDiagnostic.record(failure, method: method, stage: .responseBody)
+            return failed(failure, method: method)
+        }
+        catch {
+            NativeReadDiagnostic.record(error, method: method, stage: .responseBody)
+            return failed(.captureFailed, method: method)
+        }
         // Foundation raises an Objective-C exception for some invalid objects;
         // Swift's catch cannot intercept it. Reject those before serialization.
         guard JSONSerialization.isValidJSONObject(value) else { return failed(.encodingFailed, method: method) }
         do {
             return NativeObservationResponse(status: 200,
                 body: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
-        } catch { return failed(.encodingFailed, method: method) }
+        } catch {
+            NativeReadDiagnostic.record(error, method: method, stage: .encoding)
+            return failed(.encodingFailed, method: method)
+        }
     }
 
     private static func failed(_ failure: NativeObservationFailure, method: NativeReadMethod) -> NativeObservationResponse {

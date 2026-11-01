@@ -16,14 +16,14 @@ import (
 )
 
 func TestAuthorScrollUsesOneDeviceLifecycleWithoutHostPolling(t *testing.T) {
-	for _, mode := range []string{"revealed", "already-visible", "zero", "unlimited", "unknown", "rejected"} {
+	for _, mode := range []string{"revealed", "already-visible", "already-visible-in-explicit-container", "zero", "unlimited", "unknown", "rejected"} {
 		t.Run(mode, func(t *testing.T) {
 			var captured atomic.Pointer[contracts.NativeActRequest]
 			a, p, h := rawActFixture(t, func(w http.ResponseWriter, _ *http.Request, q contracts.NativeActRequest) {
 				captured.Store(&q)
 				effect, failure := "applied", ""
 				switch mode {
-				case "already-visible":
+				case "already-visible", "already-visible-in-explicit-container":
 					effect = "not_applied"
 				case "zero":
 					effect, failure = "not_applied", "SCROLL_EXHAUSTED"
@@ -44,6 +44,9 @@ func TestAuthorScrollUsesOneDeviceLifecycleWithoutHostPolling(t *testing.T) {
 			if mode != "already-visible" {
 				request.Container = map[string]any{"id": "list"}
 			}
+			if mode == "already-visible-in-explicit-container" {
+				request.Container = map[string]any{"id": "list", "scrollable": false}
+			}
 			if mode == "zero" {
 				zero := int64(0)
 				request.MaxSwipes = &zero
@@ -54,7 +57,7 @@ func TestAuthorScrollUsesOneDeviceLifecycleWithoutHostPolling(t *testing.T) {
 				request.Verify = contracts.NativeActVerify{Kind: "appears", Selector: map[string]any{"id": "target"}}
 			}
 			result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
-			want := map[string]string{"revealed": "succeeded", "already-visible": "noop", "zero": "failed", "unlimited": "succeeded", "unknown": "interrupted", "rejected": "failed"}[mode]
+			want := map[string]string{"revealed": "succeeded", "already-visible": "noop", "already-visible-in-explicit-container": "noop", "zero": "failed", "unlimited": "succeeded", "unknown": "interrupted", "rejected": "failed"}[mode]
 			requireNativeOutcome(t, result, err, want)
 			q := captured.Load()
 			if q == nil || q.Action.Kind != "scrollUntil" || q.Action.Direction != "left" || !reflect.DeepEqual(q.Action.Until, request.Selector) || (request.MaxSwipes != nil && q.Action.MaxSwipes != *request.MaxSwipes) || p.requests.Load() != 1 || p.contexts.Load() != 0 || len(result.InputRefs) != 1 || len(result.ObservationRefs) != 0 || read.full.Load() != 0 || read.candidates.Load() != 0 {
@@ -71,9 +74,8 @@ func TestAuthorScrollUsesOneDeviceLifecycleWithoutHostPolling(t *testing.T) {
 					t.Fatal("implicit container invented by host", q)
 				}
 			} else {
-				expected := map[string]any{"kind": "and", "locators": []any{request.Container, map[string]any{"scrollable": true}}}
-				if !reflect.DeepEqual(q.Target.Selector, expected) {
-					t.Fatal(q.Target)
+				if !reflect.DeepEqual(q.Target.Selector, request.Container) {
+					t.Fatal("explicit gesture scope was strengthened by the host", q.Target)
 				}
 			}
 			again, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)

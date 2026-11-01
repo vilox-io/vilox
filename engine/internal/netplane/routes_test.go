@@ -79,7 +79,7 @@ func TestProxyEndpointRequiresCurrentRunBinding(t *testing.T) {
 	if _, err := n.Borrow(ctx, "w", s.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := n.ActivateRun(ctx, "w", "device", "run", s.SessionID, "attempt", endpointTestClient(), "", nil)
+	b, err := n.ActivateRun(ctx, "w", "device", "run", s.SessionID, "attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}

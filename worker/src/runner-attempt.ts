@@ -3,15 +3,19 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { finalizeRegistrations, installRuntime, hash, executeRegistration, type Runtime } from "./index.js";
+import {applyProjectDefaults} from "./project.js";
 import { PROTOCOL_VERSION } from "./generated/protocol.js";
 import { snapshotHash } from "./snapshot.js";
 import { parseJSON } from "./json.js";
 import type { Snapshot } from "./runner-types.js";
+import {isDevicePlatform} from "./runtime.js";
 import "./author-loader.js";
 async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
 export async function attempt(snapshotPath: string, testId: string, signal: AbortSignal) {
   const deviceId = process.env.VILOX_DEVICE_ID;
   if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
+  const platform = process.env.VILOX_DEVICE_PLATFORM;
+  if (!isDevicePlatform(platform)) throw new Error("ATTEMPT_DEVICE_PLATFORM_REQUIRED");
   const s = (await readJSON(snapshotPath)) as Snapshot;
   const { hash: claimed, ...rest } = s;
   if (
@@ -20,6 +24,9 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     s.protocolVersion !== PROTOCOL_VERSION
   )
     throw new DefinitionMismatchError();
+  if (s.sourceFiles !== undefined && (Object.keys(s.sourceFiles).length !== Object.keys(s.sourceGraph).length ||
+      Object.entries(s.sourceFiles).some(([path,base64]) => typeof base64 !== "string" || hash(Buffer.from(base64,"base64")) !== s.sourceGraph[path])))
+    throw new DefinitionMismatchError("DEFINITION_MISMATCH: author source bytes");
   const r: Runtime = {
     mode: "attempt",
     root: dirname(snapshotPath),
@@ -31,6 +38,8 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     workspaceId: process.env.VILOX_WORKSPACE,
     attemptId: process.env.VILOX_ATTEMPT_ID,
     deviceId,
+    platform,
+    debug: process.env.VILOX_DEBUG === "1",
     signal,
     fenced: false,
     frozen: true,
@@ -40,6 +49,7 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
   await writeFile(bundlePath, Buffer.from(s.bundle, "base64"), { mode: 0o600 });
   try {
     await import(pathToFileURL(bundlePath).href);
+    applyProjectDefaults(s.config,r.tests);
     finalizeRegistrations(s.config);
   } catch (error) {
     if (error instanceof DefinitionMismatchError) throw error;

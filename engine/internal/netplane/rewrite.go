@@ -50,7 +50,7 @@ func validateMockWire(ctx context.Context, rule Rule, scope *rewriteScope) error
 			return err
 		}
 		if rule.Grpc {
-			_, err = scope.decodeUnary(ctx, input.buffer.Bytes(), ruleHeader(rule, "Grpc-Encoding"))
+			err = scope.validateGRPCWire(ctx, input.buffer.Bytes(), ruleHeader(rule, "Grpc-Encoding"))
 		}
 		return err
 	}
@@ -78,11 +78,11 @@ func mockBody(ctx context.Context, rule Rule) ([]byte, error) {
 
 func mockBodyWithSchemas(ctx context.Context, rule Rule, schemas *Schemas) ([]byte, error) {
 	if rule.Grpc {
-		status, err := grpcMockStatus(rule)
+		_, err := grpcMockStatus(rule)
 		if err != nil || rule.GrpcTrailersOnly == nil {
 			return nil, errors.New("gRPC mock requires explicit terminal metadata and shape")
 		}
-		if *rule.GrpcTrailersOnly || status != 0 && rule.Body == "" && rule.BodyBase64 == "" && rule.MessageType == "" {
+		if *rule.GrpcTrailersOnly || rule.Body == "" && rule.BodyBase64 == "" && rule.MessageType == "" {
 			return []byte{}, nil
 		}
 	}
@@ -92,7 +92,7 @@ func mockBodyWithSchemas(ctx context.Context, rule Rule, schemas *Schemas) ([]by
 			return nil, errors.New("invalid mock wire body")
 		}
 		if rule.Grpc {
-			if _, e = DecodeUnary(body, ruleHeader(rule, "Grpc-Encoding")); e != nil {
+			if _, e = DecodeGRPC(body, ruleHeader(rule, "Grpc-Encoding")); e != nil {
 				return nil, e
 			}
 		}
@@ -112,7 +112,7 @@ func mockBodyWithSchemas(ctx context.Context, rule Rule, schemas *Schemas) ([]by
 			return EncodeUnary(body, ruleHeader(rule, "Grpc-Encoding"))
 		}
 	} else if rule.Grpc {
-		return nil, errors.New("gRPC mock requires frozen message descriptor or explicit valid unary wire bytes")
+		return nil, errors.New("gRPC mock requires frozen message descriptor or explicit valid framed wire bytes")
 	}
 	return body, nil
 }

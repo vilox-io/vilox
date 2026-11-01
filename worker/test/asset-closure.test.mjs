@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import {createHash} from "node:crypto";
 import { collect } from "../dist/runner.js";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
@@ -28,7 +29,7 @@ async function freeze(root, config = {}) {
   return JSON.parse(raw);
 }
 function attempt(root, snapshot) {
-  const result = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), snapshot.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device" } });
+  const result = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), snapshot.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device", VILOX_DEVICE_PLATFORM: "android" } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout.trim()).status, "completed");
 }
@@ -45,16 +46,63 @@ test("shared helper and reexport aliases freeze assets before execution and neve
     const snapshot = await freeze(root);
     assert.deepEqual(Object.keys(snapshot.assets).sort(), ["payload.json", "second.json"]);
     assert.ok(Object.keys(snapshot.sourceGraph).includes("helper.ts"));
+    assert.equal(Buffer.from(snapshot.sourceFiles["helper.ts"],"base64").toString(),await readFile(join(root,"helper.ts"),"utf8"));
     await writeFile(join(root, "payload.json"), '{"frozen":"changed"}');
     attempt(root, snapshot);
     const changed = await freeze(root);
     assert.notEqual(changed.hash, snapshot.hash, "recollection must bind the newly changed asset bytes");
     changed.assets["payload.json"].base64 = Buffer.from('{"frozen":"tampered"}').toString("base64");
     await writeFile(join(root, "snapshot.json"), JSON.stringify(changed));
-    const rejected = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), changed.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device" } });
+    const rejected = spawnSync(process.execPath, [join(sdk, "dist/runner.js"), "attempt", join(root, "snapshot.json"), changed.manifest[0].testId], { encoding: "utf8", env: { ...process.env, VILOX_DEVICE_ID: "test-device", VILOX_DEVICE_PLATFORM: "android" } });
     assert.equal(rejected.status, 65, rejected.stdout + rejected.stderr);
     assert.equal(JSON.parse(rejected.stdout.trim()).error, "DEFINITION_MISMATCH");
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("network replay follows actual author context bindings and freezes literal archives",async()=>{
+ const root=await author({
+  "case.vilox.ts":`import {test as scenario} from '@vilox/test';
+    scenario.beforeEach(async ({net})=>{await net.replay('fixtures/'+'setup.json')});
+    scenario.each([1])('replay',{requires:{}},async (context)=>{const {net}=context;const {replay:play}=net;await play('fixtures/body.json')});
+    function ordinary(context){return context.net.replay('missing-ordinary.json')}
+    function replay(value){return value} replay('missing-helper.json');`,
+  "fixtures/setup.json":"{}","fixtures/body.json":"{}",
+ });
+ try{
+  const snapshot=await freeze(root);
+  assert.deepEqual(Object.keys(snapshot.assets).sort(),["fixtures/body.json","fixtures/setup.json"]);
+  await writeFile(join(root,"case.vilox.ts"),`import {test} from '@vilox/test';test('dynamic',{requires:{}},async ({net})=>{const path=String(Date.now());await net.replay(path)});`);
+  await assert.rejects(freeze(root),/DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS/);
+  const explicit=await freeze(root,{assets:["fixtures/body.json"]});
+  assert.deepEqual(Object.keys(explicit.assets),["fixtures/body.json"]);
+ }finally{await rm(root,{recursive:true,force:true})}
+});
+
+test("passing context through known local helpers follows replay and does not invent other assets",async()=>{
+ const root=await author({
+  "helper.ts":`export async function readProxy(ctx){await ctx.net.proxy()};export async function play(ctx){await ctx.net.replay('archive.json')}`,
+  "case.vilox.ts":`import {test} from '@vilox/test';import {readProxy} from './helper';test('network',{requires:{}},async ctx=>{await readProxy(ctx)});`,
+  "archive.json":"{}",
+ });
+ try{
+  assert.deepEqual((await freeze(root)).assets,{});
+  await writeFile(join(root,"case.vilox.ts"),`import {test} from '@vilox/test';import {play} from './helper';test('network',{requires:{}},async ctx=>{await play(ctx)});`);
+  assert.deepEqual(Object.keys((await freeze(root)).assets),["archive.json"]);
+ }finally{await rm(root,{recursive:true,force:true})}
+});
+
+test("collection source proof retains the exact compiler input even if registration changes its workspace file",async()=>{
+ const source=`import {test,runtime} from '@vilox/test';import {writeFileSync} from 'node:fs';import value from './value.json';writeFileSync(runtime().root+'/case.vilox.ts','changed after compilation');test('source bytes',{requires:{}},async()=>{if(value.original!=='作者🙂')throw Error('wrong bundle')});`;
+ const json='{"original":"作者🙂"}';
+ const root=await author({"case.vilox.ts":source,"value.json":json});
+ try{
+  const snapshot=await freeze(root);
+  assert.equal(await readFile(join(root,"case.vilox.ts"),"utf8"),"changed after compilation");
+  for(const [path,original] of [["case.vilox.ts",source],["value.json",json]]){
+   assert.equal(Buffer.from(snapshot.sourceFiles[path],"base64").toString(),original);
+   assert.equal(snapshot.sourceGraph[path],createHash("sha256").update(original).digest("hex"));
+  }
+ }finally{await rm(root,{recursive:true,force:true})}
 });
 
 test("ordinary same-name helpers and lexical shadows do not invent asset dependencies", async () => {
@@ -124,4 +172,32 @@ test("passing an SDK reader into ordinary user code requires an explicit asset c
     const snapshot = await freeze(root, { assets: ["payload.json"] });
     attempt(root, snapshot);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("decoder context paths freeze only declared assets and dynamic paths need an explicit closure",async()=>{
+ const root=await author({
+  "case.vilox.ts":`import {test} from '@vilox/test';const decoder={pluginId:'decoder',pluginVersion:'1',decoderId:'details',contextAsset:'schema.json'};test('decode',{requires:{}},async ({net})=>{await net.decode('flow',decoder)});`,
+  "schema.json":'{"schema":"original"}',
+ });
+ try{
+  assert.deepEqual(Object.keys((await freeze(root)).assets),["schema.json"]);
+  await writeFile(join(root,"case.vilox.ts"),`import {test} from '@vilox/test';test('dynamic',{requires:{}},async ({net})=>{await net.decode('flow',{pluginId:'decoder',pluginVersion:'1',decoderId:'details',contextAsset:String(Date.now())})});`);
+  await assert.rejects(freeze(root),/DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS/);
+  assert.deepEqual(Object.keys((await freeze(root,{assets:["schema.json"]})).assets),["schema.json"]);
+  await writeFile(join(root,"case.vilox.ts"),`import {test} from '@vilox/test';test('no context',{requires:{}},async ({net})=>{await net.decode('flow',{pluginId:'decoder',pluginVersion:'1',decoderId:'details'})});`);
+  assert.deepEqual((await freeze(root)).assets,{});
+ }finally{await rm(root,{recursive:true,force:true})}
+});
+
+test("network environment presence preserves inheritance and explicit clearing while null is rejected at collection",async()=>{
+ const root=await author({"case.vilox.ts":`import {test} from '@vilox/test';test('inherit',{requires:{},network:{}},async()=>{});test('clear',{requires:{},network:{environment:{}}},async()=>{});test('override',{requires:{},network:{environment:{hostsOverrides:{'example.test':'127.0.0.1'},requestHeaderOverrides:{'x-test':['original']}}}},async()=>{});`});
+ try{
+  const snapshot=await freeze(root);
+  const [inherit,clear,override]=snapshot.manifest;
+  assert.equal(Object.hasOwn(inherit.options.network,'environment'),false);
+  assert.deepEqual(clear.options.network.environment,{});
+  assert.deepEqual(override.options.network.environment,{hostsOverrides:{'example.test':'127.0.0.1'},requestHeaderOverrides:{'x-test':['original']}});
+  await writeFile(join(root,'case.vilox.ts'),`import {test} from '@vilox/test';test('invalid',{requires:{},network:{environment:null}},async()=>{});`);
+  await assert.rejects(freeze(root),/INVALID_AUTHOR_TEST_OPTIONS/);
+ }finally{await rm(root,{recursive:true,force:true})}
 });

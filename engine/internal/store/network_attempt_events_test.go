@@ -57,6 +57,10 @@ func TestNetworkFlowChangesIncrementalScopeAndStableOrder(t *testing.T) {
 		t.Fatal("incomplete bounded catch-up", len(seen), pages)
 	}
 	initialOrder := seen["flow-000"].Order
+	initialStart := seen["flow-000"].StartedSequence
+	if initialStart <= 0 || initialStart >= seen["flow-000"].Sequence {
+		t.Fatal("updated request lost its first publication", seen["flow-000"])
+	}
 	var first contracts.Flow
 	if err := json.Unmarshal(seen["flow-000"].Body, &first); err != nil || first.Status != 202 {
 		t.Fatal("latest event did not collapse", first, err)
@@ -78,6 +82,9 @@ func TestNetworkFlowChangesIncrementalScopeAndStableOrder(t *testing.T) {
 	}
 	if err := json.Unmarshal(changes[0].Body, &first); err != nil || first.Status != 204 {
 		t.Fatal("late update body stale", first, err)
+	}
+	if changes[0].StartedSequence != initialStart || changes[0].StartedSequence > cursor {
+		t.Fatal("late response entered a newer recording window", changes[0], cursor)
 	}
 }
 

@@ -39,6 +39,11 @@ func (s *Server) closeMCP(ctx context.Context, p authz.Principal) (mcpCloseResul
 		failure("admission", p.ID, err)
 		return result, nil
 	}
+	if s.DecodeStreams != nil {
+		if err := s.DecodeStreams.CloseOwned(ctx, p.ID); err != nil {
+			failure("network_decode_stream", p.ID, err)
+		}
+	}
 	holds, err := s.Store.List(ctx, "hold", "")
 	if err != nil {
 		failure("hold", "", err)
@@ -56,6 +61,10 @@ func (s *Server) closeMCP(ctx context.Context, p authz.Principal) (mcpCloseResul
 			continue
 		}
 		stopErr := s.Authority.StopManual(ctx, h.WorkspaceID, h.DeviceID, h.HoldID, p.ID)
+		var sdkErr error
+		if s.SDK != nil {
+			sdkErr = s.SDK.CloseHold(ctx, h.WorkspaceID, h.HoldID)
+		}
 		webErr := s.Authority.CloseWebDevice(ctx, h.WorkspaceID, h.OwnerID, h.DeviceID)
 		if stopErr != nil {
 			failure("hold", h.HoldID, stopErr)
@@ -63,7 +72,10 @@ func (s *Server) closeMCP(ctx context.Context, p authz.Principal) (mcpCloseResul
 		if webErr != nil {
 			failure("hold", h.HoldID, webErr)
 		}
-		if stopErr != nil || webErr != nil {
+		if sdkErr != nil {
+			failure("app_sdk", h.HoldID, sdkErr)
+		}
+		if stopErr != nil || webErr != nil || sdkErr != nil {
 			result.RemainingHoldIDs = append(result.RemainingHoldIDs, h.HoldID)
 			continue
 		}

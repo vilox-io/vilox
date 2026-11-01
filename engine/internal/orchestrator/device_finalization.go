@@ -88,8 +88,45 @@ func (o *Orchestrator) stopOwnedRunHold(ctx context.Context, workspace string, h
 	return o.Authority.StopOwned(ctx, workspace, hold)
 }
 
+// The caller holds the run/device completion gate. The same owner-bound reset
+// serves case recovery, independent case continuation and final owner cleanup.
+// Authority alone proves retirement of the original native/SDK generation.
+func (o *Orchestrator) resetOwnedRunDevice(ctx context.Context, run contracts.Run, hold contracts.Hold) (contracts.Device, error) {
+	current, err := o.Authority.Device(ctx, hold.DeviceID)
+	if err != nil {
+		return current, err
+	}
+	checkOwner := func(d contracts.Device) error {
+		actual, err := o.Authority.Hold(ctx, hold.HoldID, run.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.WorkspaceID != run.WorkspaceID ||
+			actual.OwnerKind != "run" || actual.OwnerID != run.RunID || actual.DeviceID != hold.DeviceID ||
+			actual.State != hold.State || (actual.State != "active" && actual.State != "needs_attention") || actual.Epoch != hold.Epoch || d.Epoch != hold.Epoch ||
+			d.HoldID != hold.HoldID || actual.SessionID != d.SessionID {
+			return errors.New("RUN_DEVICE_OWNER_CHANGED")
+		}
+		return ctx.Err()
+	}
+	if err := checkOwner(current); err != nil {
+		return current, err
+	}
+	fresh, err := o.Authority.ResetExecution(ctx, run.WorkspaceID, current)
+	if err != nil {
+		return fresh, err
+	}
+	if err := checkOwner(fresh); err != nil {
+		return fresh, err
+	}
+	if fresh.SessionID == "" || fresh.SessionID == current.SessionID || fresh.Fenced || fresh.ActiveInputID != "" {
+		return fresh, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
+	}
+	return fresh, nil
+}
+
 // A user-requested reset first joins the current device loop. Automatic case
-// retry calls Authority.ResetExecution from inside its own loop instead.
+// recovery and continuation reset from inside that loop under the same gate.
 func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace string, expected contracts.Device, hold contracts.Hold) (contracts.Device, error) {
 	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.DeviceID != expected.DeviceID || hold.HoldID != expected.HoldID {
 		return expected, errors.New("RUN_DEVICE_OWNER_REQUIRED")

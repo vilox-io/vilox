@@ -31,6 +31,7 @@ func TestAttemptCreatesProxyEndpointOnlyForDeclaredNetworkWork(t *testing.T) {
 			def := workersup.Definition{DefinitionHash: "definition", WorkspaceID: "w", Config: map[string]any{
 				"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}},
 				"mockScopes":        map[string]any{"capture": []any{}},
+				"run":               map[string]any{"timeouts": map[string]any{"lifecycleSettle": "3m"}},
 			}}
 			run.DefinitionHash = def.DefinitionHash
 			if err := o.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
@@ -100,8 +101,13 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 	if err := o.Store.Put(ctx, "definition", "definition", "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.HoldID}, "", nil)
+	a := registerManagedNetworkAttempt(t, o, r, h, "managed")
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.HoldID}, "", nil, contracts.NetworkEnvironment{})
 	if err != nil {
+		t.Fatal(err)
+	}
+	a.BindingID = b.BindingID
+	if err := o.Store.Put(ctx, "attempt", a.AttemptID, "w", a); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.Net.ProxyEndpoint(ctx, "w", s.SessionID, h.DeviceID, r.RunID, b.BindingID); err != nil {
@@ -110,11 +116,12 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 	if err := o.Net.CloseAttempt(ctx, "w", s.SessionID, h.DeviceID, r.RunID, "managed"); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
-		c := contracts.ResourceClosure{ResourceID: "managed:" + kind.suffix, Kind: kind.kind, OwnerScope: "attempt", OwnerID: "managed", DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "fixture-retired:" + kind.suffix}
-		if err := o.Store.Put(ctx, "closure", c.ResourceID, "w", c); err != nil {
-			t.Fatal(err)
-		}
+	if err := o.retireAttemptOperations(ctx, "w", a); err != nil {
+		t.Fatal(err)
+	}
+	c := contracts.ResourceClosure{ResourceID: "managed:worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: "managed", DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "fixture-retired:worker"}
+	if err := o.Store.Put(ctx, "closure", c.ResourceID, "w", c); err != nil {
+		t.Fatal(err)
 	}
 	return b
 }
@@ -308,11 +315,12 @@ func TestManagedNetworkUncertainOpStopsBeforeAnyCancellation(t *testing.T) {
 	if err := o.Store.Put(ctx, "definition", r.DefinitionHash, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.HoldID}, "", nil)
+	a := registerManagedNetworkAttempt(t, o, r, h, "uncertain-op")
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.HoldID}, "", nil, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := contracts.Attempt{AttemptID: "uncertain-op", RunID: r.RunID, DefinitionHash: r.DefinitionHash, DeviceID: h.DeviceID, HoldID: h.HoldID, EpochAtStart: h.Epoch, BindingID: b.BindingID, Lifecycle: "running"}
+	a.BindingID = b.BindingID
 	if err := o.Store.Put(ctx, "attempt", a.AttemptID, "w", a); err != nil {
 		t.Fatal(err)
 	}

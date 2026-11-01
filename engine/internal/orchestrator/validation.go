@@ -8,7 +8,62 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"time"
 )
+
+// Milliseconds are exact author values. Check before multiplication so an
+// otherwise valid frozen declaration cannot wrap Go's nanosecond duration.
+func authorBudget(milliseconds int, code string) (time.Duration, error) {
+	if milliseconds < 1 || int64(milliseconds) > int64((1<<63-1)/time.Millisecond) {
+		return 0, errors.New(code)
+	}
+	return time.Duration(milliseconds) * time.Millisecond, nil
+}
+
+func validateAuthorBudgets(d workersup.Definition) error {
+	if raw, exists := d.Config["run"]; exists {
+		run, ok := raw.(map[string]any)
+		if !ok {
+			return errors.New("INVALID_PROJECT_RUN_POLICY")
+		}
+		if raw, exists := run["timeouts"]; exists {
+			timeouts, ok := raw.(map[string]any)
+			if !ok {
+				return errors.New("INVALID_PROJECT_RUN_POLICY")
+			}
+			for _, budget := range []struct{ key, code string }{{"test", "INVALID_TEST_TIMEOUT"}, {"inputSettle", "INVALID_INPUT_SETTLEMENT_BUDGET"}, {"lifecycleSettle", "INVALID_LIFECYCLE_SETTLEMENT_BUDGET"}, {"actionability", "INVALID_ACTIONABILITY_BUDGET"}} {
+				if raw, exists := timeouts[budget.key]; exists {
+					text, ok := raw.(string)
+					if !ok {
+						return errors.New(budget.code)
+					}
+					parsed, err := time.ParseDuration(text)
+					if err != nil || parsed <= 0 {
+						return errors.New(budget.code)
+					}
+				}
+			}
+		}
+	}
+	for _, test := range d.Manifest {
+		if _, err := authorBudget(test.Options.TimeoutMs, "INVALID_TEST_TIMEOUT"); err != nil {
+			return err
+		}
+		if test.Options.Retry < 0 {
+			return errors.New("INVALID_RETRY_BUDGET")
+		}
+		recovery := test.Options.Recovery
+		if recovery.Max < 0 || recovery.Max > 0 && (recovery.Baseline != "beforeEach" && recovery.Baseline != "reset") {
+			return errors.New("INVALID_CASE_RECOVERY_POLICY")
+		}
+		if recovery.TimeoutMs != 0 || recovery.Max > 0 {
+			if _, err := authorBudget(recovery.TimeoutMs, "INVALID_CASE_RECOVERY_POLICY"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // Validate the frozen graph and schema before taking any device owner.
 func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Definition, kind string) error {
@@ -58,6 +113,9 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 	if _, err := selectedTests(d); err != nil {
 		return err
 	}
+	if err := validateAuthorBudgets(d); err != nil {
+		return err
+	}
 	for _, test := range d.Manifest {
 		for _, group := range []struct{ values, allowed []string }{{test.Options.Platforms, []string{"android", "ios", "harmony"}}, {test.Options.RuntimeKinds, []string{"physical", "simulator"}}} {
 			seen := map[string]bool{}
@@ -83,14 +141,6 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 		if test.Options.Reset["ios"] == "app-data" {
 			return errors.New("IOS_RESET_UNSUPPORTED")
 		}
-		if test.Options.Retry < 0 || test.Options.Retry > 3 {
-			return errors.New("INVALID_RETRY_BUDGET")
-		}
-		recovery := test.Options.Recovery
-		if recovery.Max < 0 || recovery.Max > 3 || recovery.Max > 0 && (recovery.TimeoutMs < 1 || recovery.TimeoutMs > 300000 || recovery.Baseline != "beforeEach" && recovery.Baseline != "reset") {
-			return errors.New("INVALID_CASE_RECOVERY_POLICY")
-		}
-
 	}
 	if kind == "qualification" {
 		if err := validateQualificationDefinition(d); err != nil {

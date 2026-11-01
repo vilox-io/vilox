@@ -128,6 +128,7 @@ screens:
   login:
     title: Login & Forms
     elements:
+      - { id: lab-login-scroll, kind: scroll, behaviour: "Outer form scroll container, distinct from the multiline editor's own scroll surface." }
       - { id: lab-login-username, kind: input, label: "Username" }
       - { id: lab-login-password, kind: secure-input, label: "Password", behaviour: Characters are masked; value readback is not exposed by the platform. }
       - { id: lab-login-nickname, kind: input, label: "Nickname" }

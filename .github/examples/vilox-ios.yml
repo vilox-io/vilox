@@ -1,0 +1,45 @@
+# Copy into .github/workflows after provisioning a macOS runner and iOS device/simulator.
+# Install the matching Vilox distribution and prepare device access before scheduling.
+name: Vilox iOS tests
+on:
+  workflow_dispatch:
+    inputs:
+      workspace:
+        description: Registered Vilox workspace ID on this runner
+        required: true
+      device:
+        description: Explicit iOS device or simulator ID owned by this job
+        required: true
+      project:
+        description: Exact named iOS project declared in vilox.config.ts
+        required: true
+      files:
+        description: One workspace-relative TypeScript test entry
+        required: true
+        default: tests/smoke.vilox.ts
+permissions:
+  contents: read
+concurrency:
+  group: vilox-ios-${{ inputs.device }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: [self-hosted, macOS, vilox]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify installed distribution
+        run: vilox version --json
+      - name: Run and produce the original sealed report and captured evidence
+        env:
+          VILOX_WORKSPACE: ${{ inputs.workspace }}
+          VILOX_DEVICE: ${{ inputs.device }}
+          VILOX_PROJECT: ${{ inputs.project }}
+          VILOX_TEST_FILE: ${{ inputs.files }}
+        run: vilox test "$VILOX_TEST_FILE" --project "$VILOX_PROJECT" --device "$VILOX_DEVICE" --reporter junit,html,trace --output "$RUNNER_TEMP/vilox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Preserve JUnit, HTML, trace ZIP and manifest receipt even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vilox-ios-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vilox-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn

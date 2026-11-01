@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -30,7 +29,7 @@ func traceCommand(root, socket, workspace string, args []string, output string, 
 	}
 	defer c.HTTP.CloseIdleConnections()
 	path, err := openTrace(ctx, c, workspace, args[1], func(ctx context.Context, path string) error {
-		return exec.CommandContext(ctx, "/usr/bin/open", path).Run()
+		return launchBrowser(ctx, path)
 	})
 	if err != nil {
 		writeCLIError(os.Stderr, err)

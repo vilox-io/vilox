@@ -275,7 +275,7 @@ class NativeRuntimeTest {
             }
         }
         @Implementation protected fun executeShellCommand(command: String): android.os.ParcelFileDescriptor {
-            check(command == "dumpsys -t 1 window " + if (android.os.Build.VERSION.SDK_INT >= 29) "displays" else "windows")
+            check(command == "dumpsys -t 1 window")
             if (failRoot) error("controlled metadata source failure")
             reads++; entered?.countDown(); check(release?.await(5, TimeUnit.SECONDS) != false)
             return focusDescriptor(focusDump())

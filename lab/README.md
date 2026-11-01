@@ -129,5 +129,5 @@ only explicit regeneration requires ffmpeg. Build inputs never download media.
 
 See [COVERAGE.md](COVERAGE.md) for the scene matrix and the distinction between
 interaction, decoder state, pixel evidence and visual/model acceptance. Parent
-build and local-check results are recorded in `docs/V2-PROGRESS.md`; device
+build and local-check results are recorded in `docs/IMPLEMENTATION-MATRIX.md`; device
 acceptance of these additions remains pending.

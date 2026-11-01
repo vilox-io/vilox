@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 )
 
 func webCommand(root, socket string, args []string) int {
@@ -33,7 +32,7 @@ func webCommand(root, socket string, args []string) int {
 		fmt.Fprintln(os.Stderr, "RUNTIME_WEB_ENDPOINT_UNAVAILABLE")
 		return 69
 	}
-	if err = exec.Command("/usr/bin/open", target.String()).Run(); err != nil {
+	if err = launchBrowser(ctx, target.String()); err != nil {
 		fmt.Fprintln(os.Stderr, "RUNTIME_BROWSER_OPEN_FAILED")
 		return 69
 	}

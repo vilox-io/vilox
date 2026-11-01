@@ -1,6 +1,6 @@
 # Go Engine source organization
 
-Product behavior and public interfaces are defined by [the final architecture](../docs/FINAL-VILOX-ARCHITECTURE.md) and `contracts/schema.json`. This file describes code ownership; it does not certify product or device acceptance.
+Product behavior and public interfaces are defined by [the product plan](../docs/PRODUCT-PLAN.md) and `contracts/schema.json`. This file describes code ownership; it does not certify product or device acceptance.
 
 | Code | Responsibility |
 | --- | --- |

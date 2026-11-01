@@ -14,6 +14,7 @@ import (
 const inputStateSchema = `
 CREATE TABLE IF NOT EXISTS input_generation(owner TEXT NOT NULL,device TEXT NOT NULL,revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0),PRIMARY KEY(owner,device));
 CREATE INDEX IF NOT EXISTS docs_input_device ON docs(json_extract(body,'$.ownerId'),json_extract(body,'$.deviceId'),created,id) WHERE kind='input';
+CREATE INDEX IF NOT EXISTS docs_input_trace ON docs(workspace,json_extract(body,'$.ownerId'),created,id) WHERE kind='input';
 CREATE INDEX IF NOT EXISTS docs_input_pending ON docs(json_extract(body,'$.ownerId'),json_extract(body,'$.deviceId')) WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running');
 CREATE INDEX IF NOT EXISTS docs_input_session ON docs(json_extract(body,'$.deviceId'),json_extract(body,'$.sessionId'),created,id) WHERE kind='input';
 CREATE TRIGGER IF NOT EXISTS input_generation_insert AFTER INSERT ON docs WHEN NEW.kind='input' BEGIN

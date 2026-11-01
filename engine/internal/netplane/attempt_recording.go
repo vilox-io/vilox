@@ -1,0 +1,279 @@
+package netplane
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"strconv"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/store"
+)
+
+type attemptRecording struct {
+	contracts.NetworkRecording
+	WorkspaceID string                        `json:"workspaceId"`
+	Match       contracts.NetworkRequestMatch `json:"match"`
+}
+
+// Start fixes its first-publication boundary before returning the durable
+// handle. A recording owns no listener and never borrows another attempt.
+func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetRecordStartParams) (contracts.NetworkRecording, error) {
+	match := contracts.NetworkRequestMatch{}
+	if q.Match != nil {
+		match = *q.Match
+	}
+	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(match)})
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	defer plan.close()
+	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	defer binding.admission.Unlock()
+	seq, err := n.DB.Seq(ctx)
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	after, err := strconv.ParseInt(seq, 10, 64)
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	info := contracts.NetworkRecording{RecordingID: store.ID("recording"), BindingID: bindingID, AttemptID: binding.Info.AttemptID, State: "recording", StartedAt: store.Now(), AfterSeq: after, EvidenceRefs: []string{}}
+	doc := store.Doc{Kind: "network_recording", ID: info.RecordingID, Workspace: workspace, Value: attemptRecording{NetworkRecording: info, WorkspaceID: workspace, Match: match}, CreateOnly: true}
+	if err := n.DB.Batch(ctx, append(guards, doc), "network.recording_started", info.RecordingID, nil); err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	if binding.recordings == nil {
+		binding.recordings = map[string]bool{}
+	}
+	binding.recordings[info.RecordingID] = true
+	return info, nil
+}
+
+// Stop closes membership once, then follows only new publications for that
+// binding. Open responses in the fixed window may finish later; caller or
+// attempt cancellation interrupts the wait without inventing a complete file.
+func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetRecordStopParams) (contracts.NetworkRecording, error) {
+	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	var recording attemptRecording
+	revision, err := n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
+	if err == nil && (recording.BindingID != bindingID || recording.AttemptID != binding.Info.AttemptID) {
+		err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
+	}
+	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
+		var seq string
+		seq, err = n.DB.Seq(ctx)
+		if err == nil {
+			var through int64
+			through, err = strconv.ParseInt(seq, 10, 64)
+			recording.ThroughSeq = &through
+			recording.StoppedAt = store.Now()
+		}
+		if err == nil {
+			err = n.DB.Batch(ctx, append(guards, store.Doc{Kind: "network_recording", ID: q.RecordingID, Workspace: workspace, Value: recording, Expected: &revision}), "network.recording_stopping", q.RecordingID, nil)
+		}
+	}
+	binding.admission.Unlock()
+	if err != nil || recording.State != "recording" {
+		return recording.NetworkRecording, err
+	}
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(binding.ctx, cancel)
+	defer stop()
+	plan, err := compileRulePlan(readCtx, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
+	if err != nil {
+		return recording.NetworkRecording, err
+	}
+	defer plan.close()
+	type member struct {
+		flow  contracts.Flow
+		order int64
+		bytes int
+	}
+	members := map[string]member{}
+	retained := 0
+	defer func() { n.ruleMemory.release(workspace, retained) }()
+	after := recording.AfterSeq
+	for {
+		wake := n.DB.Wake()
+		pending := false
+		_, _, err := n.DB.Snapshot(readCtx, func(read context.Context) (any, error) {
+			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
+				return nil, err
+			}
+			for {
+				changes, cursor, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, after, 100)
+				if err != nil {
+					return nil, err
+				}
+				for _, change := range changes {
+					if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
+						continue
+					}
+					var flow contracts.Flow
+					if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+						return nil, err
+					}
+					value, err := n.evaluateRequest(read, workspace, flow, plan, nil, false)
+					if err != nil {
+						return nil, err
+					}
+					if previous, ok := members[flow.FlowID]; ok {
+						n.ruleMemory.release(workspace, previous.bytes)
+						retained -= previous.bytes
+						delete(members, flow.FlowID)
+					}
+					if value.matched || value.pending {
+						if !n.ruleMemory.acquire(workspace, len(change.Body)) {
+							return nil, errRuleMemory
+						}
+						retained += len(change.Body)
+						members[flow.FlowID] = member{flow: flow, order: change.Order, bytes: len(change.Body)}
+					}
+				}
+				after = cursor
+				if !more {
+					return nil, nil
+				}
+			}
+		})
+		if err != nil {
+			return recording.NetworkRecording, err
+		}
+		for _, member := range members {
+			pending = pending || member.flow.Lifecycle == "open" || member.flow.Lifecycle == ""
+		}
+		if !pending {
+			break
+		}
+		select {
+		case <-readCtx.Done():
+			return recording.NetworkRecording, readCtx.Err()
+		case <-wake:
+		}
+	}
+	ordered := make([]member, 0, len(members))
+	for _, member := range members {
+		ordered = append(ordered, member)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
+	archive := contracts.NetworkReplayArchive{Version: 1, Entries: []contracts.NetworkReplayEntry{}}
+	recording.State, recording.Count = "complete", int64(len(ordered))
+	gap, err := n.DB.NetworkCaptureGap(readCtx, workspace, bindingID, recording.AfterSeq, *recording.ThroughSeq)
+	if err != nil {
+		return recording.NetworkRecording, err
+	}
+	if gap {
+		recording.State = "incomplete"
+	}
+	refs := map[string]bool{}
+	archiveBytes := 0
+	defer func() { n.ruleMemory.release(workspace, archiveBytes) }()
+	reserve := func(size int) error {
+		if !n.ruleMemory.acquire(workspace, size) {
+			return errRuleMemory
+		}
+		archiveBytes += size
+		return nil
+	}
+	for _, member := range ordered {
+		entry, complete, err := n.recordedEntry(readCtx, workspace, member.flow, reserve)
+		if err != nil {
+			return recording.NetworkRecording, err
+		}
+		for _, ref := range entry.EvidenceRefs {
+			refs[ref] = true
+		}
+		if !complete {
+			recording.State = "incomplete"
+		} else {
+			archive.Entries = append(archive.Entries, entry)
+		}
+	}
+	for ref := range refs {
+		recording.EvidenceRefs = append(recording.EvidenceRefs, ref)
+	}
+	sort.Strings(recording.EvidenceRefs)
+	return n.publishRecording(readCtx, workspace, bindingID, recording, archive)
+}
+
+func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkReplayArchive) (contracts.NetworkRecording, error) {
+	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	if err != nil {
+		return recording.NetworkRecording, err
+	}
+	defer binding.admission.Unlock()
+	var current attemptRecording
+	revision, err := n.DB.GetInWorkspace(ctx, "network_recording", recording.RecordingID, workspace, &current)
+	if err != nil || current.State != "recording" {
+		return current.NetworkRecording, err
+	}
+	doc := store.Doc{Kind: "network_recording", ID: recording.RecordingID, Workspace: workspace, Expected: &revision}
+	if recording.State == "incomplete" {
+		doc.Value = recording
+		err := n.DB.Batch(ctx, append(guards, doc), "network.recording_stopped", recording.RecordingID, map[string]any{"complete": false})
+		return recording.NetworkRecording, err
+	}
+	raw, err := json.Marshal(archive)
+	if err != nil {
+		return recording.NetworkRecording, err
+	}
+	_, release, err := n.Evidence.PutStagePinned(ctx, workspace, []evidence.StageWrite{{Kind: "network_replay_archive", Body: raw}}, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+		recording.ArchiveEvidenceID, recording.ArchiveHash = items[0].EvidenceID, digest.Hash(raw)
+		recording.EvidenceRefs = append(recording.EvidenceRefs, items[0].EvidenceID)
+		doc.Value = recording
+		return append(guards, doc), []store.EventData{{Workspace: workspace, Kind: "network.recording_stopped", Subject: recording.RecordingID, Data: map[string]any{"complete": true}}}, nil
+	})
+	if err == nil {
+		release()
+	}
+	return recording.NetworkRecording, err
+}
+
+// Binding closure and recording cancellation share the same durable commit.
+func (n *Netplane) cancelRecordingDocs(ctx context.Context, workspace string, binding *runtimeBinding) ([]store.Doc, error) {
+	docs := []store.Doc{}
+	for id := range binding.recordings {
+		var recording attemptRecording
+		revision, err := n.DB.GetInWorkspace(ctx, "network_recording", id, workspace, &recording)
+		if err != nil {
+			return nil, err
+		}
+		if recording.State == "recording" {
+			recording.State, recording.StoppedAt = "cancelled", store.Now()
+			docs = append(docs, store.Doc{Kind: "network_recording", ID: id, Workspace: workspace, Value: recording, Expected: &revision})
+		}
+	}
+	return docs, nil
+}
+
+func (n *Netplane) interruptRecordings(ctx context.Context) error {
+	rows, err := n.DB.List(ctx, "network_recording", "")
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var recording attemptRecording
+		if err := contracts.DecodeJSON(raw, &recording); err != nil {
+			return err
+		}
+		if recording.State != "recording" {
+			continue
+		}
+		recording.State, recording.StoppedAt = "cancelled", store.Now()
+		if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_recording", ID: recording.RecordingID, Workspace: recording.WorkspaceID, Value: recording}}, "network.recording_interrupted", recording.RecordingID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -384,6 +384,22 @@ func TestValueProducerRecordsOnlyExecutedExpectedValue(t *testing.T) {
 	if strings.Contains(string(oracle), "actual-only-marker") || !strings.Contains(string(oracle), `"expected":null`) {
 		t.Fatal(string(oracle))
 	}
+	if result.Status != "fail" || len(result.EvidenceRefs) != 1 {
+		t.Fatal("the diagnostic must preserve the original failed comparison", result)
+	}
+	body, item, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceRefs[0], "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var diagnostic struct {
+		Method   string            `json:"method"`
+		Actual   map[string]string `json:"actual"`
+		Expected json.RawMessage   `json:"expected"`
+	}
+	if json.Unmarshal(body, &diagnostic) != nil || item.Kind != "author_value" || diagnostic.Method != "author-value" || diagnostic.Actual["observed"] != "actual-only-marker" || string(diagnostic.Expected) != "null" {
+		t.Fatal("comparison values are absent from the original scoped evidence", string(body), item)
+	}
 }
 
 func TestModelReviewUIUsesExecutedExpectedAndVisualRequiresBothFrames(t *testing.T) {

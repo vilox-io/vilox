@@ -53,6 +53,9 @@ type boundContext struct {
 	page                       Page
 	pageKey                    string
 	documentObject, rootObject string
+	documentURL                string
+	localRoots                 []Root
+	frames                     []frameBoundary
 	mu                         sync.Mutex
 	captures                   map[string]captured
 	order                      []string
@@ -257,6 +260,10 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	var before Owner
 	var page Page
 	var document, documentID, targetID, pageKey string
+	documentURL := request.URL
+	localRoots := []Root{}
+	frames := []frameBoundary{}
+	roots := request.RootPath
 	if request.ParentContextID != "" {
 		before, err = browser.browser.Verify(ctx)
 		if err != nil {
@@ -269,7 +276,15 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		if err != nil || parent.owner != browser || parent.binding.URL != request.URL || request.TargetID != "" && request.TargetID != parent.binding.TargetID {
 			return Binding{}, errors.New("WEBVIEW_PARENT_CONTEXT_CHANGED")
 		}
+		if len(request.RootPath) <= len(parent.binding.RootPath) || !reflect.DeepEqual(request.RootPath[:len(parent.binding.RootPath)], parent.binding.RootPath) {
+			return Binding{}, errors.New("WEBVIEW_PARENT_ROOT_PATH_CHANGED")
+		}
+		if err := validateFrameChain(ctx, parent.frames); err != nil {
+			return Binding{}, err
+		}
 		page, document, documentID, targetID, pageKey = parent.page, parent.documentObject, parent.binding.DocumentID, parent.binding.TargetID, parent.pageKey
+		documentURL, localRoots, frames = parent.documentURL, append([]Root{}, parent.localRoots...), append([]frameBoundary{}, parent.frames...)
+		roots = request.RootPath[len(parent.binding.RootPath):]
 	} else {
 		inventory, err := browser.browser.Targets(ctx)
 		if err != nil {
@@ -325,13 +340,13 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		}
 		documentID = store.ID("document")
 	}
-	raw, err := page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": document, "functionDeclaration": resolveRootFunction, "arguments": []any{map[string]any{"value": map[string]any{"url": request.URL, "rootPath": request.RootPath}}}, "returnByValue": false}, false)
+	previousFrames := len(frames)
+	page, document, documentURL, root, localRoots, frames, err := bindRoots(ctx, page, document, documentURL, localRoots, frames, roots)
 	if err != nil {
 		return Binding{}, err
 	}
-	root, err := remoteObject(raw)
-	if err != nil {
-		return Binding{}, err
+	if len(frames) != previousFrames {
+		documentID = store.ID("document")
 	}
 	after, err := browser.browser.Verify(ctx)
 	if err != nil {
@@ -347,7 +362,7 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	if err := contracts.Validate("WebBinding", binding); err != nil {
 		return Binding{}, errors.New("WEBVIEW_BINDING_CONTRACT_INVALID")
 	}
-	entry := &boundContext{scope: s, binding: binding, owner: browser, page: page, pageKey: pageKey, documentObject: document, rootObject: root, captures: map[string]captured{}}
+	entry := &boundContext{scope: s, binding: binding, owner: browser, page: page, pageKey: pageKey, documentObject: document, rootObject: root, documentURL: documentURL, localRoots: localRoots, frames: frames, captures: map[string]captured{}}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.scopeClosed(s, d.DeviceID) {
@@ -395,7 +410,10 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if entry.owner.closed || owner != entry.owner.owner {
 		return Inspection{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	config := map[string]any{"url": entry.binding.URL, "rootPath": entry.binding.RootPath, "selector": request.Selector}
+	if err := validateFrameChain(ctx, entry.frames); err != nil {
+		return Inspection{}, err
+	}
+	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": request.Selector}
 	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, inspectFunction, []any{objectArg(entry.rootObject), valueArg(config)}, false), false)
 	if err != nil {
 		return Inspection{}, err
@@ -415,6 +433,16 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	}
 	if err := remoteValue(raw, &snapshot); err != nil || snapshot.Total < 0 || snapshot.Total > 1000000 || len(snapshot.Elements) > MaxElements || snapshot.Complete != (snapshot.Total <= MaxElements) || len(snapshot.Elements) != min(snapshot.Total, MaxElements) {
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_INVALID")
+	}
+	for index := range snapshot.Elements {
+		visible, _, err := projectFramePoint(ctx, entry.frames, snapshot.Elements[index].Bounds)
+		if err != nil {
+			return Inspection{}, err
+		}
+		snapshot.Elements[index].Visible = snapshot.Elements[index].Visible && visible
+	}
+	if err := validateFrameChain(ctx, entry.frames); err != nil {
+		return Inspection{}, err
 	}
 	owner, err = entry.owner.browser.Verify(ctx)
 	if err != nil {
@@ -532,7 +560,19 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if closing {
 		return reject("WebView owner is closing")
 	}
-	config := map[string]any{"url": entry.binding.URL, "rootPath": entry.binding.RootPath, "selector": action.Selector, "operation": map[string]string{"web.click": "click", "web.fill": "fill", "web.scroll": "scroll"}[command.Operation]}
+	if err := validateFrameChain(ctx, entry.frames); err != nil {
+		return reject(err.Error())
+	}
+	if command.Operation != "web.scroll" {
+		visible, uncovered, err := projectFramePoint(ctx, entry.frames, capture.inspection.Elements[0].Bounds)
+		if err != nil {
+			return reject(err.Error())
+		}
+		if !visible || !uncovered {
+			return reject("frame target covered or outside viewport")
+		}
+	}
+	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": action.Selector, "operation": map[string]string{"web.click": "click", "web.fill": "fill", "web.scroll": "scroll"}[command.Operation]}
 
 	if action.Text != nil {
 		config["text"] = *action.Text
@@ -542,10 +582,24 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	// state, not the duration of debugger reads. This single renderer call
 	// compares the retained document/root/node and its full captured state
 	// before applying the action. An equal-looking replacement is rejected.
+	scrolled := false
+	if command.Operation == "web.scroll" && len(entry.frames) > 0 {
+		var scrollErr error
+		scrolled, scrollErr = scrollFrameChain(ctx, entry.frames)
+		if scrollErr != nil {
+			if scrolled || WasSent(scrollErr) {
+				return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_UNCONFIRMED", Cause: scrollErr}
+			}
+			return reject(scrollErr.Error())
+		}
+	}
 	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, actionFunction, []any{objectArg(entry.rootObject), objectArg(capture.objectID), valueArg(config)}, true), true)
 	if err != nil {
-		if !WasSent(err) {
+		if !WasSent(err) && !scrolled {
 			return reject("web protocol rejected before send")
+		}
+		if scrolled && !WasSent(err) {
+			return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED", Cause: err}
 		}
 		return receipt, err
 	}
@@ -554,6 +608,9 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_UNCONFIRMED"}
 	}
 	if result.Phase == "rejected" {
+		if scrolled {
+			return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED"}
+		}
 		return reject("DOM precondition rejected: " + result.Reason)
 	}
 	if result.Phase != "completed" {

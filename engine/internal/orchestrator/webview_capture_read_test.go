@@ -38,6 +38,12 @@ func (b *captureReadBrowser) Targets(ctx context.Context) (webview.Inventory, er
 }
 func (b *captureReadBrowser) Attach(context.Context, string) (webview.Page, error) { return b, nil }
 func (b *captureReadBrowser) Close() error                                         { return nil }
+func (b *captureReadBrowser) FrameDocument(context.Context, string) (webview.FrameDocument, error) {
+	return webview.FrameDocument{}, errors.New("frame unsupported by this read-only protocol fixture")
+}
+func (b *captureReadBrowser) ValidateFrame(context.Context, string, webview.FrameDocument) error {
+	return errors.New("frame unsupported by this read-only protocol fixture")
+}
 func (b *captureReadBrowser) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

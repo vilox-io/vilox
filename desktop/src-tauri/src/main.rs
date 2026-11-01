@@ -7,6 +7,7 @@ mod entry_state;
 mod generated_limits;
 mod picker;
 mod report_save;
+mod tray;
 use bytes::Bytes;
 use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
 use http_body_util::{BodyExt, Full};
@@ -307,6 +308,7 @@ fn main() {
                 socket,
                 events: Mutex::new(None),
             }));
+            tray::install(app)?;
             let window = app
                 .config()
                 .app
@@ -352,6 +354,13 @@ fn main() {
                 .build()?;
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && window.hide().is_ok() {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             engine_call,
             events_start,
@@ -360,7 +369,8 @@ fn main() {
             engine_status,
             report_save::report_save,
             report_save::report_cancel,
-            picker::studio_pick
+            picker::studio_pick,
+            tray::studio_tray_status
         ])
         .run(tauri::generate_context!())
         .expect("Vilox could not start")

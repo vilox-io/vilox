@@ -5,7 +5,7 @@
 
 typedef NS_ENUM(NSUInteger, XCUIElementType) {
     XCUIElementTypeAny, XCUIElementTypeOther, XCUIElementTypeTextField, XCUIElementTypeTextView,
-    XCUIElementTypeSearchField, XCUIElementTypeSecureTextField
+    XCUIElementTypeSearchField, XCUIElementTypeSecureTextField, XCUIElementTypeSwitch
 };
 typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
     XCUIApplicationStateNotRunning, XCUIApplicationStateRunningBackground,
@@ -275,6 +275,23 @@ static void checkTextState(XCUIApplication *app) {
     require([NativeWireEvents keyboardFocusForElement:disabledElement application:app
                                      expectedIdentity:ViloxSnapshotIdentity(disabled) error:nil] == nil,
             @"a disabled editor cannot authorize keyboard input");
+    SnapshotFixture *covered = textSnapshot(@"unrequested", YES, YES);
+    covered.forbidValue = YES; covered.hideHitPoint = YES;
+    covered.additionalAttributes = @{@42: @NO};
+    targetVisibleSnapshot = covered;
+    XCUIElement *coveredElement = textElement(covered, covered, nil);
+    targetError = nil;
+    NSDictionary *keyboardState = [NativeWireEvents targetStateForElement:coveredElement application:app
+        fields:[NSSet setWithArray:@[@"id", @"enabled", @"visible", @"focused"]] error:&targetError];
+    require(keyboardState != nil && targetError == nil && covered.hitPointReads == 0 && covered.valueReads == 0,
+            @"focused keyboard admission needs neither hit-point ABI nor unrelated editor value");
+    requireBoolean(keyboardState[@"node"], @"focused", YES);
+    requireBoolean(keyboardState[@"node"], @"visible", NO);
+    require(keyboardState[@"hitPoint"] == NSNull.null && keyboardState[@"node"][@"clickable"] == nil,
+            @"keyboard admission preserves unknown clickability and never invents a point");
+    require([[NativeWireEvents keyboardFocusForElement:coveredElement application:app
+                                     expectedIdentity:ViloxSnapshotIdentity(covered) error:nil] boolValue],
+            @"the same enabled editor can retain keyboard focus while visually covered");
     SnapshotFixture *scalar = textSnapshot(@"unrelated long editor value", NO, YES);
     scalar.forbidValue = YES;
     NSDictionary *focusFacts = ViloxSnapshotFacts(scalar, nil, NO, [NSSet setWithObject:@"focused"], nil);
@@ -588,6 +605,23 @@ int main(void) {
                     @"unknown readiness clickability never becomes known false or a fabricated point");
             requireBoolean(readyFacts[index + 1], @"visible", YES);
         }
+        for (SnapshotFixture *child in children) {
+            child.forbidValue = YES; child.hideFocus = YES; child.valueReads = 0;
+        }
+        NSSet *idSelection = [NSSet setWithArray:@[@"id", @"visible", @"enabled", @"editable", @"checked"]];
+        NSArray *selectedFacts = ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyReadiness,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], idSelection, nil);
+        require(selectedFacts.count == 51, @"selector structural/checked facts do not read unrelated editor values or focus");
+        for (SnapshotFixture *child in children) require(child.valueReads == 0 && child.hitPointReads == 0,
+            @"an ID-only action hierarchy performs no unrelated value or hit-point getter");
+        SnapshotFixture *aliasFirst = children[0], *aliasSecond = children[1];
+        unsigned long long originalID = aliasSecond.accessibilityElement.elementID;
+        aliasSecond.accessibilityElement.elementID = aliasFirst.accessibilityElement.elementID;
+        require(ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyReadiness,
+            [NSMutableArray new], [NSMutableArray new], [NSMutableDictionary new], idSelection, nil).count == 51,
+            @"non-value read retains aliased AX occurrences; unique input binding remains a separate requirement");
+        aliasSecond.accessibilityElement.elementID = originalID;
+        for (SnapshotFixture *child in children) { child.forbidValue = NO; child.hideFocus = NO; }
         readinessRoot.hideHitPoint = NO;
         NSError *fullError = nil;
         require(ViloxCaptureFacts(readinessRoot, @{@"key": @"visible"}, ViloxHierarchyComplete,

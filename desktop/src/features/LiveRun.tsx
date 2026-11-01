@@ -3,6 +3,7 @@ import { call } from "../bridge";
 import type { Attempt, Device, Run, Verdict, GoalView } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge, names } from "../components/ui";
+import { RunTrace } from "./RunTrace";
 import { GoalTrace } from "./GoalTrace";
 import { deviceLabel } from "../device-state";
 
@@ -118,6 +119,7 @@ export function LiveRun({
               打开已封存报告
             </button>
           </div>
+          <RunTrace key={workspace+":"+current.runId} workspace={workspace} runId={current.runId} online={online} />
           {details?.goals && <GoalTrace goals={details.goals} devices={devices} />}
           {details && (
             <div className="table-scroll">

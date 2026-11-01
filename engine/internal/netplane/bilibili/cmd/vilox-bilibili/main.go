@@ -1,5 +1,5 @@
-// vilox-bilibili is an optional, offline CLI extension. It never opens a device,
-// starts an Engine, contacts an internal service, or mutates captured evidence.
+// vilox-bilibili is an optional business CLI extension. Remote reads and SDK
+// connections require explicit commands; decoding never mutates its evidence.
 package main
 
 import (
@@ -30,11 +30,12 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("bilibili", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
+	streamEncoding := flags.String("encoding", "identity", "stream transport encoding for moss stream")
 	descriptor := flags.String("descriptor", "", "optional local FileDescriptorSet (.desc)")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "vilox bilibili [--descriptor file.desc] <command> <operation>")
-		fmt.Fprintln(diagnostics, "Commands: flow decode, environment plan, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite")
-		fmt.Fprintln(diagnostics, "Each command reads one JSON object from stdin and writes one JSON result.")
+		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, export curl/grpcurl, image preview, bsr fetch/references, descriptor bapis/import, sdk serve, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream")
+		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream and sdk serve use JSONL; moss stream reads framed bytes.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -47,6 +48,30 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	if command == "" {
 		flags.Usage()
 		return 64
+	}
+	if command == "flow stream" {
+		if err := serveFlowStream(context.Background(), input, output, *descriptor); err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 65
+		}
+		return 0
+	}
+	if command == "moss stream" {
+		if err := streamMoss(context.Background(), input, output, *descriptor, *streamEncoding); err != nil {
+			if errors.Is(err, netplane.ErrGRPCCompression) {
+				err = fmt.Errorf("UNSUPPORTED_ENCODING: %w", err)
+			}
+			fmt.Fprintln(diagnostics, err)
+			return 65
+		}
+		return 0
+	}
+	if command == "sdk serve" {
+		if err := serveSDK(context.Background(), input, output); err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 65
+		}
+		return 0
 	}
 	data, err := io.ReadAll(io.LimitReader(input, maxInput+1))
 	if err != nil || len(data) > maxInput {
@@ -73,6 +98,7 @@ func parse(data []byte, target any) error {
 		return errors.New("BILIBILI_INPUT_REQUIRES_ONE_OBJECT")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("BILIBILI_INPUT_INVALID: %w", err)
@@ -143,8 +169,15 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		}
 		return bilibili.PlanEnvironment(input)
 	}
-	if command == "hassan fetch" || command == "bsr fetch" {
-		return nil, errors.New("UNSUPPORTED_REMOTE_ACCESS: this package does not contact Hassan or BSR; supply an exported hosts snapshot or descriptor")
+	if command == "ad correlate" {
+		var input bilibili.CorrelationInput
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.InjectCorrelation(input)
+	}
+	if result, handled, err := remoteCommand(ctx, command, data); handled {
+		return result, err
 	}
 	if command == "schema compile" {
 		var input struct {
@@ -176,6 +209,41 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		return nil, err
 	}
 	switch command {
+	case "export curl", "export grpcurl":
+		var input bilibili.ExportInput
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return protocol.ExportCommand(strings.TrimPrefix(command, "export "), input)
+	case "image preview":
+		var input struct {
+			Body []byte `json:"bodyBase64"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.AVIFPreview(input.Body)
+	case "hassan import", "legacy import":
+		var input struct {
+			Rules     []json.RawMessage `json:"rules"`
+			Directory string            `json:"directory"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		if command == "hassan import" {
+			return protocol.HassanScenes(ctx, input.Rules)
+		}
+		return protocol.LegacyDirectory(ctx, input.Directory)
+	case "ad query":
+		var input struct {
+			Report bilibili.AdvertisingReport `json:"report"`
+			Query  bilibili.AdvertisingQuery  `json:"query"`
+		}
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.QueryAdvertising(input.Report, input.Query)
 	case "method resolve":
 		var input struct {
 			Path      string `json:"path"`
@@ -275,6 +343,11 @@ func grpcCommand(protocol *bilibili.Protocol, command string, data []byte) (any,
 		return nil, errors.New("BILIBILI_FRAMED_MODE_REQUIRED")
 	}
 	framed := *input.Framed
+	if framed {
+		if err := validateGRPCEncoding(input.Encoding); err != nil {
+			return nil, err
+		}
+	}
 	if command == "grpc decode" {
 		frames := []netplane.GRPCMessage{{Body: input.Body}}
 		if framed {
@@ -325,4 +398,13 @@ func grpcCommand(protocol *bilibili.Protocol, command string, data []byte) (any,
 		return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
 	}
 	return map[string]any{"bodyBase64": body, "messageType": messageType, "framed": framed}, err
+}
+
+func validateGRPCEncoding(encoding string) error {
+	switch encoding {
+	case "", "identity", "gzip", "deflate", "zstd":
+		return nil
+	default:
+		return fmt.Errorf("%w: %s", netplane.ErrGRPCCompression, encoding)
+	}
 }

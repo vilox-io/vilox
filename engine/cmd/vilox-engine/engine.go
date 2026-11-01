@@ -5,19 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"dev.vilox/engine/internal/api"
+	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/appsource"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicehostroute"
+	"dev.vilox/engine/internal/devicestream"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/extensions"
+	"dev.vilox/engine/internal/flowdecode"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
@@ -34,6 +40,8 @@ import (
 )
 
 func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result error) {
+	startup := newStartupMetrics(slog.Default(), time.Now)
+	defer func() { startup.finish(result) }()
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
@@ -48,7 +56,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			result = errors.Join(result, lifecycle.Stopped(result))
 		}
 	}()
+	openFinished := startup.begin("store.open")
 	db, e := store.Open(c.root)
+	openFinished(e)
 	if e != nil {
 		return e
 	}
@@ -78,7 +88,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		_, e := db.Get(ctx, "workspace", id, &w)
 		return w, e
 	}
+	providersFinished := startup.begin("providers.assemble")
 	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), ios.New(providers.InstalledTool("xcrun"), registry), harmony.New(providers.InstalledTool("hdc"), registry)}
+	providersFinished(nil)
 	a := authority.New(db, ev, ps)
 	executable, err := os.Executable()
 	if err != nil {
@@ -99,10 +111,17 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	web := webview.New(db, ev, adapters)
 	a.SetWebViews(web)
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
-	if e = a.Recover(ctx); e != nil {
+	if e = startup.run(ctx, "authority.recover", a.Recover); e != nil {
 		return e
 	}
 	n := netplane.New(db, ev)
+	for _, provider := range ps {
+		if adapter, ok := provider.(providers.NetworkCaptureAdapter); ok {
+			if err := n.ConfigureAndroidCapture(netplane.AndroidCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID}); err != nil {
+				return err
+			}
+		}
+	}
 	routeAdapters := map[string]proxyroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(proxyroute.Adapter); ok {
@@ -110,6 +129,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	n.Routes = proxyroute.New(db, routeAdapters, registry.InstanceID, n.ClaimProxyRoute, n.VerifyProxyListener)
+	if err := configureIOSPreparation(ctx, n, c, registry.InstanceID); err != nil {
+		return err
+	}
 	hostAdapters := map[string]devicehostroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(devicehostroute.Adapter); ok {
@@ -120,25 +142,84 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
-	if err := hostRoutes.Recover(ctx); err != nil {
+	if err := startup.run(ctx, "host_routes.recover", hostRoutes.Recover); err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, hostRoutes.CloseOwned(context.Background())) }()
 	defer func() { result = errors.Join(result, n.Close()) }()
-	if e = n.Recover(ctx); e != nil {
+	if e = startup.run(ctx, "netplane.recover", n.Recover); e != nil {
 		return e
 	}
+	if n.IOSPreparation != nil {
+		if e = startup.run(ctx, "ios_preparation.recover", func(ctx context.Context) error {
+			_, err := n.IOSPreparation.RecoverReadOnly(ctx)
+			return err
+		}); e != nil {
+			return e
+		}
+	}
+	if n.AndroidCapture != nil {
+		if e = startup.run(ctx, "android_capture.recover", func(ctx context.Context) error {
+			_, err := n.AndroidCapture.RecoverReadOnly(ctx)
+			return err
+		}); e != nil {
+			return e
+		}
+	}
+
+	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
+	for _, provider := range ps {
+		if carrier, ok := provider.(interface{ DeviceStreamCarrier() devicestream.Carrier }); ok {
+			streamCarriers[provider.Platform()] = carrier.DeviceStreamCarrier()
+		}
+	}
+	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
+	decodeStreams := flowdecode.NewFlowStreamService(db, ev, n)
+	if e = startup.run(ctx, "decoder_streams.recover", decodeStreams.RecoverReadOnly); e != nil {
+		return e
+	}
+	defer func() { result = errors.Join(result, decodeStreams.Close(context.Background())) }()
+	streams, streamErr := devicestream.New(db, streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
+		plugin, release, err := plugins.Acquire(id, version)
+		if err != nil {
+			return devicestream.Declaration{}, err
+		}
+		defer release()
+		for _, bridge := range plugin.DeviceBridges {
+			if bridge.ID == bridgeID {
+				raw, err := os.ReadFile(filepath.Join(plugin.Directory, "vilox-plugin.json"))
+				if err != nil {
+					return devicestream.Declaration{}, err
+				}
+				return devicestream.Declaration{DevicePort: bridge.DevicePort, ManifestSHA256: digest.Hash(raw)}, nil
+			}
+		}
+		return devicestream.Declaration{}, errors.New("PLUGIN_BRIDGE_NOT_DECLARED")
+	}, registry.InstanceID, providers.DeviceStreamOwnerObserver{})
+	if streamErr != nil {
+		return streamErr
+	}
+	if streamErr = startup.run(ctx, "device_streams.recover", streams.Recover); streamErr != nil {
+		return streamErr
+	}
+	defer func() { result = errors.Join(result, streams.CloseOwned(context.Background())) }()
+	sdk := appsdk.New(db, a, streams, plugins)
+	if err := startup.run(ctx, "app_sdk.recover", sdk.Recover); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, sdk.Close(context.Background())) }()
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
 		defer cancel()
 		result = errors.Join(result, supervisor.Close(cleanup))
 	}()
-	if e = supervisor.Recover(ctx); e != nil {
+	if e = startup.run(ctx, "workers.recover", supervisor.Recover); e != nil {
 		return e
 	}
 	orch := orchestrator.New(db, a, auth, ev, n, supervisor)
-	if e = orch.Recover(ctx); e != nil {
+	orch.SDK = sdk
+	if e = startup.run(ctx, "orchestrator.recover", orch.Recover); e != nil {
 		return e
 	}
 	if err := ctx.Err(); err != nil {
@@ -147,7 +228,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	gateway := model.New(db, ev)
 	defer gateway.Close()
 	orch.SetModel(gateway)
+	studioFinished := startup.begin("studio.open")
 	studio, e := openStudio(c)
+	studioFinished(e)
 	if e != nil {
 		return e
 	}
@@ -163,7 +246,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	server := &api.Server{Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
 		manifest, err := payload.Load(c.payloadManifest)
@@ -180,7 +263,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		return errors.Join(shutdownEngine(ctx, orch, a, n, registry.Processes, db), hostRoutes.CloseOwned(ctx))
+		decodeErr := decodeStreams.Close(ctx)
+		return errors.Join(decodeErr, shutdownEngine(ctx, orch, a, n, registry.Processes, db), hostRoutes.CloseOwned(ctx), streams.CloseOwned(ctx))
 	}, cancel)
 	var background sync.WaitGroup
 	for _, task := range []func(){
@@ -207,9 +291,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			if err := runtimecontrol.NotifyReady(notification, c.readySocket, instance); err != nil {
 				log.Printf("startup notification unavailable for %s: %v", instance.RuntimeID, err)
 			}
+			startup.becameReady()
 			return nil
 		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status": "ready", "socket": c.socket, "operatorSocket": server.OperatorSocket, "runtimeId": instance.RuntimeID, "storeId": instance.StoreID, "webURL": browserURL, "protocolVersion": contracts.ProtocolVersion})
+		err := json.NewEncoder(os.Stdout).Encode(map[string]any{"status": "ready", "socket": c.socket, "operatorSocket": server.OperatorSocket, "runtimeId": instance.RuntimeID, "storeId": instance.StoreID, "webURL": browserURL, "protocolVersion": contracts.ProtocolVersion})
+		if err == nil {
+			startup.becameReady()
+		}
+		return err
 	})
 	resources, resourceErr := server.RuntimeResources(context.Background())
 	if resourceErr == nil {
@@ -220,12 +309,16 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 
 func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *authority.Authority, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
 	runErr := orch.Close(ctx)
+	var sdkErr error
+	if orch.SDK != nil {
+		sdkErr = orch.SDK.Close(ctx)
+	}
 	if err := a.CloseIdlePreparations(ctx); err != nil {
 		// Pending device resources stay in the store and the stopped instance
 		// receipt. Actual host producers and unsealed runs still prevent exit.
 		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
 	}
-	return errors.Join(runErr, n.Close(), a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
+	return errors.Join(runErr, sdkErr, n.Close(), a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 }
 
 func checkRunShutdown(ctx context.Context, db *store.Store) error {

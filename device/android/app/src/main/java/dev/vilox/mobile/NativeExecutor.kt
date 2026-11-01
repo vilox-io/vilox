@@ -97,13 +97,13 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             lateinit var frame: ActFrame
             frame = ActFrame(source.app, source.width, source.height, source.windowId, source.nodes,
                 source.targets, source.presentation, source.generation, source::geometry,
-                { nativeFrames.remove(frame); source.close() }, source.captureSeq)
+                { nativeFrames.remove(frame); source.close() }, source.captureSeq, source.invalidatedReads)
             nativeFrames[frame] = source
             return frame
         }
         override fun check(target: ActTarget, current: () -> Unit) {
             val source = checkNotNull(nativeFrames[target.frame])
-            capture.validateActFrame(source, target.point != null, current)
+            capture.validateActFrame(source, target.point != null, target.node != null, current)
             val node = target.ref?.let { source.targets[it] }
             if (node != null) {
                 if (!node.refresh()) throw NativeActAbort("TARGET_NOT_FOUND")
@@ -111,7 +111,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 if (!node.isEnabled) throw NativeActAbort("TARGET_NOT_ENABLED")
                 val live = capture.temporaryTree(node, source.width, source.height, "act", source.targets.values).getJSONObject(0)
                 val old = target.node!!
-                val fields = listOf("id", "class", "package", "role", "text", "label", "placeholder", "hint", "bounds", "enabled", "visible", "clickable", "editable", "inputProtection", "checked", "selected", "focused", "scrollable")
+                // An explicit custom scroll region can lack this unused fact.
+                // Implicit regions must resolve {scrollable:true}, and known
+                // scrollable values retain their original live comparison.
+                val fields = if (target.allowDescendantHit && NativeNodeFacts.value(old, "scrollable") == null)
+                    NativeNodeFacts.targetFields - "scrollable" else NativeNodeFacts.targetFields
                 if (NativeNodeFacts.unavailable(old, fields) || NativeNodeFacts.unavailable(live, fields)) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
                 for (field in fields) {
                     if (NativeNodeFacts.value(old, field)?.toString() != NativeNodeFacts.value(live, field)?.toString()) throw NativeActAbort("TARGET_NOT_STABLE")
@@ -184,9 +188,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                                 code = event.keyCode, down = event.downTime, time = event.eventTime, metaState = event.metaState,
                                 scanCode = event.scanCode, repeatCount = event.repeatCount, flags = event.flags, deviceId = event.deviceId, source = event.source)) }
                             else sequence.perform { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
-                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) } &&
-                                sequence.verify { node.refresh() && if (node.isPassword) !node.text.isNullOrEmpty() == !text.isNullOrEmpty()
-                                    else TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText) == text }
+                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) }
                     }
                 }
                 "swipe", "drag" -> {
@@ -256,9 +258,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 }
                 else -> throw NativeActAbort("INVALID_REQUEST")
             }
-            val completion = InputSequence(sink, current).run(body)
-            return if (action.kind == "type" && completion.effect == "applied" && completion.code == "SDK_OR_READBACK_FAILED")
-                completion.copy(code = "VERIFY_FAILED") else completion
+            // SDK acknowledgment establishes the effect. App normalization or
+            // length limits are checked only by NativeAct's explicit verify.
+            return InputSequence(sink, current).run(body)
         }
     }
 

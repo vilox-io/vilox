@@ -3,6 +3,8 @@
 from pathlib import Path
 import base64
 import json
+import http.server
+import threading
 import subprocess
 import sys
 import tempfile
@@ -53,15 +55,64 @@ class BilibiliPackageTest(unittest.TestCase):
     def business(self, *arguments, payload):
         return self.command("bilibili", *arguments, payload=payload)
 
+    def test_installed_remote_reads_scene_import_and_correlation(self):
+        class Peer(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"192.0.2.10 fixture.invalid\n")
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path != "/ruler/rule-open/query" or request["env"] != "uat":
+                    self.send_error(400)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"code": 0, "data": {"total": 1, "rules": [{
+                    "id": 1, "status": 0, "path": "/feed", "request": {"host": "fixture.invalid"},
+                    "response": {"code": 200, "body": "{\"id\":9223372036854775807}", "header": {"content-type": "application/json"}},
+                }]}}).encode())
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config = {"baseUrl": f"http://127.0.0.1:{server.server_port}", "environment": "uat"}
+            plan = self.business("hassan", "fetch", payload={**config, "color": "fixture"})
+            self.assertEqual(plan["hosts"]["fixture.invalid"], "192.0.2.10")
+            self.assertEqual(plan["requestHeaders"]["x1-bilispy-color"], "fixture")
+            self.assertEqual(plan["networkEnvironment"]["requestHeaderOverrides"]["x1-bilispy-color"], ["fixture"])
+            remote = self.business("hassan", "rules", payload=config)
+            imported = self.business("hassan", "import", payload={"rules": remote["rules"]})
+            self.assertEqual(imported["status"], "decoded")
+            self.assertIn("9223372036854775807", imported["scenes"][0]["rules"][0]["body"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        correlated = self.business("ad", "correlate", payload={
+            "body": {"id": 9223372036854775807, "ad_info": {"ad_cb": "old", "request_id": "old"}},
+            "targets": [{"adCB": "/ad_info/ad_cb", "requestId": "/ad_info/request_id", "prefix": "fixture-"}],
+        })
+        self.assertEqual(correlated["body"]["id"], 9223372036854775807)
+        self.assertEqual(correlated["body"]["ad_info"]["request_id"], "fixture-" + correlated["correlationId"])
+        preview = self.business("image", "preview", payload={"bodyBase64": base64.b64encode((Path(__file__).parent / "fixtures/preview.avif").read_bytes()).decode()})
+        self.assertIn(b"data:image/avif;base64,", base64.b64decode(preview["files"][0]["bodyBase64"]))
+
     def test_archive_and_real_cli_lifecycle(self):
         self.assertEqual(self.package["kind"], "cli")
         with zipfile.ZipFile(self.archive) as archive:
             self.assertEqual(set(archive.namelist()),
                              {"README.md", "vilox-plugin.json", "vilox-bilibili",
-                              "flow.schema.json", "flow.ts", "examples/flow-request.json",
+                              "flow.schema.json", "flow.ts", "sdk.schema.json", "context.schema.json", "business.ts", "examples/flow-request.json",
                               "examples/flow-response.json"})
             manifest = json.loads(archive.read("vilox-plugin.json"))
             self.assertEqual(manifest["command"], "bilibili")
+            self.assertEqual(manifest["deviceBridges"][0]["id"], "app-sdk")
         help_result = subprocess.run(
             [str(self.cli), "--state", str(self.state), "help", "bilibili"],
             check=True, capture_output=True, text=True,
@@ -79,6 +130,28 @@ class BilibiliPackageTest(unittest.TestCase):
         self.command("plugin", "remove", "--id", "vilox-bilibili")
         self.assertEqual(self.command("plugin", "list"), [])
         self.assertFalse((self.state / "state.sqlite").exists())
+
+    def test_installed_hassan_header_filter_keeps_scope_and_mixed_diagnostics(self):
+        source = {"id": 2, "scene_type": 2, "status": 0, "path": "reg:/feed/.*",
+                  "request": {"host": "one.invalid|two.invalid", "method": "POST"},
+                  "modify": {"header": {"x1-bilispy-color": "filter"}}}
+        result = self.business("hassan", "import", payload={"rules": [source]})
+        self.assertEqual(result["status"], "decoded")
+        scene = result["scenes"][0]
+        self.assertEqual(scene["sourceRecord"], source)
+        self.assertEqual(len(scene["rules"]), 2)
+        for rule in scene["rules"]:
+            self.assertEqual(rule["action"], "requestHeaders")
+            self.assertEqual(rule["pathRegex"], "^(?:/feed/.*)")
+            self.assertEqual(rule["requestHeaderOverrides"], {"x1-bilispy-color": ["filter"]})
+            self.assertNotIn("requestHeaders", rule)
+            self.assertNotIn("status", rule)
+        mixed = self.business("hassan", "import", payload={
+            "rules": [{**source, "response": {"code": 200, "body": "do not discard"}}],
+        })
+        self.assertEqual(mixed["status"], "partial")
+        self.assertEqual(mixed["scenes"][0]["rules"], [])
+        self.assertEqual(mixed["scenes"][0]["error"]["code"], "IMPORT_REVIEW_REQUIRED")
 
     def test_error_response_and_metadata_through_installed_binary(self):
         for code, status in [(-509, 8), (-503, 14), (-400, 2)]:
@@ -102,7 +175,7 @@ class BilibiliPackageTest(unittest.TestCase):
                          [{"env": "uat"}, {"env": "uat"}])
 
     def test_codec_descriptor_import_and_moss_rewrite(self):
-        for encoding in ["identity", "gzip", "deflate"]:
+        for encoding in ["identity", "gzip", "deflate", "zstd"]:
             with self.subTest(encoding=encoding):
                 encoded = self.business("grpc", "encode", payload={
                     "messageType": "bilibili.metadata.fawkes.FawkesReq",
@@ -115,7 +188,7 @@ class BilibiliPackageTest(unittest.TestCase):
                 self.assertEqual(decoded["messages"][0]["message"], {"env": "uat"})
         unsupported = self.command("bilibili", "grpc", "encode", payload={
             "messageType": "bilibili.metadata.fawkes.FawkesReq", "framed": True,
-            "encoding": "zstd", "message": {},
+            "encoding": "snappy", "message": {},
         }, succeeds=False)
         self.assertIn("UNSUPPORTED_ENCODING", unsupported.stderr)
         compiled = self.business("schema", "compile", payload={
@@ -129,6 +202,20 @@ class BilibiliPackageTest(unittest.TestCase):
         resolved = self.business("--descriptor", str(descriptor), "method", "resolve",
                                  payload={"path": "/demo.API/Call", "direction": "request"})
         self.assertEqual(resolved["messageType"], "demo.Req")
+        custom = self.business("--descriptor", str(descriptor), "grpc", "encode", payload={
+            "path": "/demo.API/Call", "direction": "request", "framed": True,
+            "encoding": "zstd", "message": {"label": "custom descriptor"},
+        })
+        exported = self.business("export", "grpcurl", payload={
+            "flow": {"method": "POST", "url": "https://fixture.invalid/demo.API/Call",
+                     "requestHeaders": {"grpc-encoding": "zstd"}},
+            "bodyBase64": custom["bodyBase64"], **compiled,
+        })
+        self.assertIn("demo.API/Call", exported["command"])
+        attachments = {item["path"]: base64.b64decode(item["bodyBase64"])
+                       for item in exported["files"]}
+        self.assertEqual(attachments["request.desc"], descriptor.read_bytes())
+        self.assertEqual(json.loads(attachments["request.json"]), {"label": "custom descriptor"})
         frame = self.business("grpc", "encode", payload={
             "messageType": "bilibili.broadcast.v1.BroadcastFrame", "framed": False,
             "message": {"options": {"sequence": "7"}, "target_path": "/demo/Watch",
@@ -200,8 +287,8 @@ class BilibiliPackageTest(unittest.TestCase):
         })
         self.assertEqual(cached["source"], "cache")
         self.assertEqual(cached["hosts"], {"app.example": "192.0.2.1"})
-        unsupported = self.command("bilibili", "hassan", "fetch", payload={}, succeeds=False)
-        self.assertIn("UNSUPPORTED_REMOTE_ACCESS", unsupported.stderr)
+        unsupported = self.command("bilibili", "hassan", "fetch", payload={"environment": "uat"}, succeeds=False)
+        self.assertIn("BILIBILI_REMOTE_BASE_URL_INVALID", unsupported.stderr)
 
 
 if __name__ == "__main__":

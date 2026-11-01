@@ -9,6 +9,7 @@ fn main() {
             "report_save",
             "report_cancel",
             "studio_pick",
+            "studio_tray_status",
         ]),
     ))
     .expect("Tauri application manifest");

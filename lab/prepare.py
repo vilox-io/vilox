@@ -6,6 +6,8 @@ route receipts; cancellation settles that exact run before retiring its routes.
 The Engine owns every carrier mutation; this program never invokes ADB or HDC.
 """
 import argparse
+import base64
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -97,7 +100,7 @@ def origin(value):
     return value
 
 
-def server_instance(address):
+def server_preparation(address):
     # Preserve normal system TLS verification and do not inherit a proxy route.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, request, fp, code, message, headers, new_url):
@@ -113,7 +116,66 @@ def server_instance(address):
     instance = value.get('instance') if isinstance(value, dict) else None
     if not isinstance(instance, str) or not instance:
         raise ValueError('Lab server did not return a process instance')
-    return instance
+    return value
+
+
+def server_instance(address):
+    return server_preparation(address)['instance']
+
+
+def read_tls_fixture(path, host_origin, instance):
+    raw = path.read_bytes()
+    value = json.loads(raw)
+    if (not isinstance(value, dict) or value.get('version') != 'vilox-lab-fixture-tls-1'
+            or value.get('instance') != instance):
+        raise ValueError('TLS fixture receipt/control server identity mismatch')
+    for name in ('httpOrigins', 'tlsOrigins'):
+        entries = value.get(name)
+        if (not isinstance(entries, list) or not entries or any(not isinstance(entry, str) for entry in entries)
+                or len(set(entries)) != len(entries)):
+            raise ValueError('TLS fixture origins missing/duplicated')
+        for entry in entries:
+            origin(entry)
+            if urlsplit(entry).scheme != ('https' if name == 'tlsOrigins' else 'http'):
+                raise ValueError('TLS fixture origin scheme mismatch')
+    if host_origin not in value['httpOrigins'] or server_preparation(host_origin).get('tlsFixture') != value:
+        raise ValueError('TLS fixture receipt/control server identity mismatch')
+    if not isinstance(value.get('caDerBase64'), str):
+        raise ValueError('TLS fixture CA unavailable')
+    certificate = base64.b64decode(value['caDerBase64'], validate=True)
+    if not certificate or hashlib.sha256(certificate).hexdigest() != value.get('caSha256'):
+        raise ValueError('TLS fixture CA hash mismatch')
+    if not isinstance(value.get('leafSha256'), str) or len(value['leafSha256']) != 64:
+        raise ValueError('TLS fixture leaf hash unavailable')
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(certificate))
+    if context.get_ca_certs(binary_form=True) != [certificate]:
+        raise ValueError('TLS fixture anchor must be one complete CA certificate')
+    return value, context, hashlib.sha256(raw).hexdigest()
+
+
+def probe_tls_fixture(fixture, context, control_origin):
+    if control_origin not in fixture['httpOrigins']:
+        raise ValueError('TLS fixture control origin is not explicit in the receipt')
+    matching = [entry for entry in fixture['tlsOrigins'] if urlsplit(entry).hostname == urlsplit(control_origin).hostname]
+    if len(matching) != 1:
+        raise ValueError('TLS fixture requires one explicit endpoint for this control host')
+    endpoint = matching[0]
+    parsed = urlsplit(endpoint)
+    connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, context=context, timeout=10)
+    try:
+        connection.request('GET', '/qa/preparation')
+        peer = connection.sock.getpeercert(binary_form=True)
+        response = connection.getresponse()
+        value = json.loads(response.read())
+        if (response.status != 200 or hashlib.sha256(peer).hexdigest() != fixture['leafSha256']
+                or value.get('instance') != fixture['instance'] or value.get('tlsFixture') != fixture):
+            raise ValueError('TLS fixture live certificate/server identity mismatch')
+    finally:
+        connection.close()
+    return endpoint
 
 
 def write_receipt(path, receipt):
@@ -127,16 +189,26 @@ def write_receipt(path, receipt):
 
 
 def prepared(engine, host_origin, devices, lan_origins, device_ports, output, consumer,
-             read_instance=server_instance, settle_timeout=30):
+             read_instance=server_instance, settle_timeout=30, tls_fixture_receipt=None):
     host_origin = origin(host_origin)
     if not devices or len(set(devices)) != len(devices):
         raise ValueError('each selected device must occur exactly once')
     if set(lan_origins) - set(devices) or set(device_ports) - set(devices):
         raise ValueError('per-device route settings must name selected devices')
     instance = read_instance(host_origin)
+    fixture = tls_context = None
+    if tls_fixture_receipt is not None:
+        fixture, tls_context, fixture_hash = read_tls_fixture(tls_fixture_receipt, host_origin, instance)
+        workspace = next((item for item in engine.call('workspace.list', {}) if item.get('workspaceId') == engine.workspace), None)
+        if not workspace:
+            raise ValueError('TLS fixture workspace is unavailable')
     receipt = {'collectionConfig': {'labPreparation': {'hostOrigin': host_origin,
                'serverInstance': instance, 'devices': {}}}, 'lifecycle': {'workspaceId': engine.workspace,
                'state': 'preparing', 'routes': []}}
+    if fixture is not None:
+        receipt['collectionConfig']['tlsFixture'] = {name: fixture[name] for name in
+            ('version', 'instance', 'caDerBase64', 'caSha256', 'leafSha256', 'notAfter')}
+        receipt['collectionConfig']['tlsFixture'].update({'receiptSha256': fixture_hash, 'devices': {}})
     if output.exists():
         raise ValueError('preparation output already exists; retain the previous ownership receipt')
     write_receipt(output, receipt)
@@ -174,6 +246,11 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
             else:
                 raise ValueError('selected device platform/runtime cannot express the route')
             request['hostOrigin'] = selected_origin
+            tls_endpoint = None
+            if fixture is not None and platform == 'ios':
+                tls_endpoint = probe_tls_fixture(fixture, tls_context, selected_origin)
+                if not all(value in workspace.get('backendOrigins', []) for value in (selected_origin, tls_endpoint)):
+                    raise ValueError('TLS fixture origins are not authorized by the workspace')
             intent = {'routeId': request['routeId'], 'deviceId': device_id,
                       'createRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'create': 'pending'}
             receipt['lifecycle']['routes'].append(intent)
@@ -199,6 +276,10 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 'routeId': route['routeId'], 'deviceOrigin': endpoint, 'hostOrigin': selected_origin,
                 'transport': 'tls' if endpoint.startswith('https:') else 'h2c',
                 'kind': route['kind'], 'proofRef': route['proofRef']}
+            if tls_endpoint is not None:
+                receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
+                    'origin': tls_endpoint, 'controlOrigin': selected_origin,
+                    'routeId': route['routeId'], 'routeProofRef': route['proofRef']}
             write_receipt(output, receipt)
         receipt['lifecycle']['state'] = 'ready'
         for address in {host_origin, *(device['hostOrigin'] for device in
@@ -366,6 +447,8 @@ def main():
     parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--entry-point', required=True, action='append')
+    parser.add_argument('--tls-fixture-receipt', type=Path,
+                        help='explicit Lab fixture TLS receipt; scopes iOS App trust without modifying system trust')
     parser.add_argument('--settle-timeout', type=float, default=30, help='seconds to observe cancellation settlement before retaining routes')
     args = parser.parse_args()
     if not math.isfinite(args.settle_timeout) or args.settle_timeout <= 0:
@@ -379,7 +462,7 @@ def main():
         return prepared(engine, args.host_origin, args.device,
                         assignments(args.lan_origin, origin), assignments(args.device_port, int), output,
                         lambda path, config, receipt: collect_and_run(engine, args.entry_point, args.device, path, config, receipt),
-                        settle_timeout=args.settle_timeout)
+                        settle_timeout=args.settle_timeout, tls_fixture_receipt=args.tls_fixture_receipt)
     except (ValueError, RPCError, RuntimeError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     finally:

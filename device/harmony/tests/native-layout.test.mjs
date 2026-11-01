@@ -154,3 +154,15 @@ test('SDK diagnostics retain checked int32 codes only',()=>{
  for(const value of [0,1,-1,2147483647,-2147483648])assert.equal(source.nativeSDKCode({code:value}),value);
  for(const value of ['1',1.5,Infinity,2147483648,undefined])assert.equal(source.nativeSDKCode({code:value,message:'private'}),undefined);
 });
+
+test('missing optional scrollable stays unavailable while malformed present facts still reject capture', () => {
+  const value = layout(); delete value.children[0].attributes.scrollable;
+  const captured = parse(value);
+  assert.equal(captured.nodes[0].scrollable, undefined);
+  assert.throws(() => source.resolveNativeSelector(captured.tree, {scrollable: true}, () => {}), source.NativeSelectorUnavailable);
+  assert.throws(() => source.resolveNativeSelector(captured.tree, {scrollable: false}, () => {}), source.NativeSelectorUnavailable);
+  for (const invalid of ['unknown', '', 'TRUE', true, null]) {
+    value.children[0].attributes.scrollable = invalid;
+    assert.throws(() => parse(value));
+  }
+});

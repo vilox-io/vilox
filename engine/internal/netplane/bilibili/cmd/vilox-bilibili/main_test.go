@@ -29,7 +29,7 @@ func invoke(t *testing.T, command string, input any) map[string]any {
 }
 
 func TestCLIProtoFramesAndBarePayloadRequireExplicitMode(t *testing.T) {
-	for _, encoding := range []string{"identity", "gzip", "deflate"} {
+	for _, encoding := range []string{"identity", "gzip", "deflate", "zstd"} {
 		input := map[string]any{"messageType": "bilibili.metadata.fawkes.FawkesReq", "framed": true, "encoding": encoding, "message": map[string]any{"env": "uat"}}
 		encoded := invoke(t, "grpc encode", input)
 		input["bodyBase64"] = encoded["bodyBase64"]
@@ -54,7 +54,7 @@ func TestCLIProtoFramesAndBarePayloadRequireExplicitMode(t *testing.T) {
 		}
 	}
 	var output, diagnostic bytes.Buffer
-	if code := run([]string{"grpc", "encode"}, strings.NewReader(`{"messageType":"bilibili.metadata.fawkes.FawkesReq","framed":true,"encoding":"zstd","message":{}}`), &output, &diagnostic); code == 0 || output.Len() != 0 {
+	if code := run([]string{"grpc", "encode"}, strings.NewReader(`{"messageType":"bilibili.metadata.fawkes.FawkesReq","framed":true,"encoding":"snappy","message":{}}`), &output, &diagnostic); code == 0 || output.Len() != 0 {
 		t.Fatalf("unsupported encoding accepted: code=%d out=%s err=%s", code, &output, &diagnostic)
 	}
 	if !strings.Contains(diagnostic.String(), "UNSUPPORTED_ENCODING") {

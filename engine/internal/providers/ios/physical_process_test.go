@@ -10,6 +10,7 @@ import (
 	"debug/macho"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -278,7 +279,14 @@ func TestPhysicalRunnerClosureRequiresActualExitAndPreservesInterruptedTrace(t *
 	if err = os.MkdirAll(material, 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := authority.New(db, nil, []providers.Provider{f.p})
+	if err := db.Put(context.Background(), "workspace", r.WorkspaceID, r.WorkspaceID, contracts.Workspace{WorkspaceID: r.WorkspaceID, Evidence: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := evidence.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := authority.New(db, ev, []providers.Provider{f.p})
 	f.allowTermination(t, 77)
 	closed, err := a.ClosePreparationResources(ctx, r.WorkspaceID, r.PreparationID)
 	if err == nil || err.Error() != "IOS_PHYSICAL_RUNNER_PROCESS_STILL_PRESENT" || closed.State != "needs_attention" {

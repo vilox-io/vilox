@@ -15,6 +15,7 @@ func checkpointForInstallation(owner providers.AppInstallationOwner, b installSo
 }
 func checkpointInstallationResult(c providers.AppInstallationCheckpoint, s installSourceSnapshot) providers.AppInstallationCheckpoint {
 	c.Evidence = s.Evidence
+	c.TerminalReceipt = append([]byte(nil), s.TerminalReceipt...)
 	c.Outcome, c.Proof, c.ProducerClosed, c.MaterialClosed = s.Outcome, s.Proof, s.ProducerClosed, s.MaterialClosed
 	if s.Outcome == "settled_error" {
 		c.ErrorCode = "HARMONY_INSTALL_FAILED"
@@ -51,6 +52,11 @@ func (p *Provider) executeInstallationApp(ctx context.Context, d contracts.Devic
 		return "", prepareErr
 	}
 	if err = p.dispatchInstallation(ctx, b, commands.Run); err != nil {
+		original := err
+		c = checkpointInstallationResult(c, installationFailureSnapshot(b, original))
+		if checkpointErr := recorder.CheckpointInstallation(c); checkpointErr != nil {
+			return "", errors.Join(original, checkpointErr)
+		}
 		return "", err
 	}
 	snapshot, err := p.awaitInstallation(ctx, b)

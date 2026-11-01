@@ -45,8 +45,9 @@ func NewBootstrap(device, preparation, listen string, port int, apps []string) N
 }
 
 type managedChild struct {
-	Command *exec.Cmd
-	Done    chan struct{}
+	Command       *exec.Cmd
+	Done          chan struct{}
+	ObserverError error
 }
 type ManagedProcesses struct {
 	mu       sync.Mutex
@@ -55,6 +56,14 @@ type ManagedProcesses struct {
 
 func NewProcesses() *ManagedProcesses { return &ManagedProcesses{children: map[string]*managedChild{}} }
 func (m *ManagedProcesses) Start(key, tool string, args []string) error {
+	return m.StartObserved(key, tool, args, io.Discard, io.Discard, nil)
+}
+
+// StartObserved uses the same ownership and retirement fence as Start. Wait
+// drains both writers before the observer runs; its durable receipt must finish
+// before Done is published. An observer failure retains the closed child so a
+// later cleanup cannot mistake the missing receipt for successful retirement.
+func (m *ManagedProcesses) StartObserved(key, tool string, args []string, stdout, stderr io.Writer, onExit func(error) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.children[key]; exists {
@@ -62,17 +71,20 @@ func (m *ManagedProcesses) Start(key, tool string, args []string) error {
 	}
 	cmd := exec.Command(tool, args...)
 	cmd.Stdin = nil
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	if e := cmd.Start(); e != nil {
 		return e
 	}
 	child := &managedChild{Command: cmd, Done: make(chan struct{})}
 	m.children[key] = child
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		if onExit != nil {
+			child.ObserverError = onExit(waitErr)
+		}
 		m.mu.Lock()
-		if m.children[key] == child {
+		if m.children[key] == child && child.ObserverError == nil {
 			delete(m.children, key)
 		}
 		close(child.Done)
@@ -86,6 +98,11 @@ func (m *ManagedProcesses) Stop(key string) error {
 	m.mu.Unlock()
 	if child == nil {
 		return nil
+	}
+	select {
+	case <-child.Done:
+		return child.ObserverError
+	default:
 	}
 	return child.Command.Process.Signal(os.Interrupt)
 }
@@ -109,12 +126,17 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 	if child == nil {
 		return nil
 	}
+	select {
+	case <-child.Done:
+		return child.ObserverError
+	default:
+	}
 	_ = child.Command.Process.Signal(os.Interrupt)
 	grace := time.NewTimer(5 * time.Second)
 	defer grace.Stop()
 	select {
 	case <-child.Done:
-		return nil
+		return child.ObserverError
 	case <-ctx.Done():
 	case <-grace.C:
 	}
@@ -126,7 +148,7 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 	defer reaped.Stop()
 	select {
 	case <-child.Done:
-		return nil
+		return child.ObserverError
 	case <-reaped.C:
 		return errors.New("OWNED_LAUNCHER_TERMINATION_UNCONFIRMED")
 	}

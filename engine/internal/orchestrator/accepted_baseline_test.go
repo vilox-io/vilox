@@ -22,7 +22,7 @@ import (
 func freezeAcceptedDraft(t *testing.T, o *Orchestrator, workspace string, draft map[string]any) contracts.CaseVersion {
 	t.Helper()
 	revision, _ := contracts.JSONInteger(draft["revision"])
-	version, err := o.Freeze(context.Background(), workspace, draft["caseId"].(string), "", &revision)
+	version, err := o.Freeze(context.Background(), workspace, draft["caseId"].(string), "", &revision, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 		t.Fatal(initial)
 	}
 	// The successful protocol-fixture draft run is not acceptance of its oracle.
-	run, err := o.TryDraft(ctx, "w", r2["caseId"].(string), 2, []string{"android"}, nil)
+	run, err := o.TryDraft(ctx, "w", r2["caseId"].(string), 2, []string{"android"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestAcceptedBaselineFreezeCASPublishesNeitherHalfOnConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := int64(1)
-	if _, err := o.Freeze(ctx, "w", caseID, "", &revision); !errors.Is(err, store.ErrConflict) {
+	if _, err := o.Freeze(ctx, "w", caseID, "", &revision, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("freeze ignored changed reviewed revision", err)
 	}
 	var after map[string]any
@@ -332,7 +332,7 @@ func TestAcceptedBaselineRejectsConflictingSameRevisionSources(t *testing.T) {
 	if _, err := o.SaveDraft(ctx, "w", version.CaseID, "bad", iterationSource, "typescript", nil, &revision); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
 		t.Fatal("save chose a convenient conflicting version", err)
 	}
-	if _, err := o.Freeze(ctx, "w", version.CaseID, "", &revision); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
+	if _, err := o.Freeze(ctx, "w", version.CaseID, "", &revision, ""); err == nil || err.Error() != "CASE_ACCEPTED_BASELINE_CONFLICT" {
 		t.Fatal("freeze ignored contradictory accepted author source", err)
 	}
 }
@@ -341,7 +341,7 @@ func TestAcceptedBaselineRetainsExactTypeScriptDraftButDoesNotInventStandaloneSo
 	ctx := context.Background()
 	o, _ := flowArchiveFixture(t)
 	source := generatedUIFlow
-	definition, err := o.CollectSource(ctx, "export-workspace", source, nil)
+	definition, err := o.CollectSource(ctx, "export-workspace", source, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestAcceptedBaselineRetainsExactTypeScriptDraftButDoesNotInventStandaloneSo
 		t.Fatal(err)
 	}
 	revision := int64(1)
-	typed, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision)
+	typed, err := o.Freeze(ctx, "export-workspace", draft["caseId"].(string), "", &revision, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestAcceptedBaselineRetainsExactTypeScriptDraftButDoesNotInventStandaloneSo
 		t.Fatal(err)
 	}
 	assertSameJSON(t, baseline, mustSourceDraft(t, draft))
-	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil)
+	standalone, err := o.Freeze(ctx, "export-workspace", "", definition.DefinitionHash, nil, "")
 	if err != nil || len(standalone.SourceDraft) != 0 {
 		t.Fatal("invented standalone draft source", standalone, err)
 	}

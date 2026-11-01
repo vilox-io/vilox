@@ -205,3 +205,34 @@ func TestFlowDetailsOpaqueMossAnyRequiresDescriptorWithoutLosingBytes(t *testing
 		t.Fatalf("opaque body incorrectly claimed complete=%s", mustJSON(t, result))
 	}
 }
+
+func TestFlowDecoderConsumesOnlyExplicitImmutableDescriptorContext(t *testing.T) {
+	compiled, err := execute(context.Background(), "schema compile", []byte(`{"sources":{"demo.proto":"syntax=\"proto3\";package demo;message Request{string value=1;}message Response{}service API{rpc Call(Request)returns(Response);}"},"roots":["demo.proto"]}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := compiled.(map[string]any)["descriptorBase64"].([]byte)
+	bundle, err := bilibili.ImportDescriptor(descriptor, "fixture-ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := []byte{0, 0, 0, 0, 7, 0x0a, 5, 'v', 'a', 'l', 'u', 'e'}
+	input := testFlow("https://fixture.invalid/demo.API/Call", frame)
+	input.Flow.Grpc = true
+	input.Context = &bundle
+	input.Flow.ResponseBodyRef = "response"
+	input.Payloads["response"] = []byte{0, 0, 0, 0, 0}
+	result := details(t, input)
+	if result.Status != "decoded" || len(result.Sections) != 3 || result.Sections[0].ID != "descriptor.context" || !strings.Contains(string(result.Sections[1].Data), `"value":"value"`) {
+		t.Fatal(string(mustJSON(t, result)))
+	}
+	input.DescriptorBase64 = descriptor
+	if _, err := flowDecode(context.Background(), mustJSON(t, input), ""); err == nil || err.Error() != "BILIBILI_DESCRIPTOR_SOURCE_CONFLICT" {
+		t.Fatal(err)
+	}
+	input.DescriptorBase64 = nil
+	input.Context.Source.SHA256 = "wrong"
+	if _, err := flowDecode(context.Background(), mustJSON(t, input), ""); err == nil || err.Error() != "BILIBILI_DESCRIPTOR_CONTEXT_IDENTITY_MISMATCH" {
+		t.Fatal(err)
+	}
+}

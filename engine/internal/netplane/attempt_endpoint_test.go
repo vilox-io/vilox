@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,7 +43,7 @@ func TestAttemptEndpointChecksDevicePortsBeforePlanningOrDispatch(t *testing.T) 
 			if _, err := n.Borrow(ctx, "w", s.SessionID, d.DeviceID, "run"); err != nil {
 				t.Fatal(err)
 			}
-			b, err := n.ActivateRun(ctx, "w", d.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), "", nil)
+			b, err := activateProxyEndpointFixture(ctx, n, "w", d.DeviceID, "run", s.SessionID, "attempt", endpointTestClient(), nil)
 			endpoints, readErr := n.RunEndpoints(ctx, "w", "run", d.DeviceID)
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -69,9 +70,29 @@ func TestAttemptEndpointChecksDevicePortsBeforePlanningOrDispatch(t *testing.T) 
 	}
 }
 
+// These tests own route/listener/producer behavior below automatic capture.
+// Public Android activation is exercised with the real native HTTP adapter in
+// attempt_capture_start_test.go, rather than substituting a route-only probe.
+func activateProxyEndpointFixture(ctx context.Context, n *Netplane, workspace, device, run, session, attempt string, client contracts.NetworkEndpointClient, rules []Rule) (contracts.Binding, error) {
+	origin, _ := json.Marshal([]string{"definition", client.DefinitionHash, "scope", ""})
+	saved, err := n.materializeRules(ctx, workspace, string(origin), rules)
+	if err != nil {
+		return contracts.Binding{}, err
+	}
+	endpoint, err := n.ensureAttemptEndpoint(ctx, workspace, device, run, session, attempt, client)
+	if err != nil {
+		return contracts.Binding{}, err
+	}
+	environment, err := compileNetworkEnvironment(contracts.NetworkEnvironment{})
+	if err != nil {
+		return contracts.Binding{}, err
+	}
+	return n.activate(ctx, workspace, device, run, "run", session, attempt, saved.Revision, rules, nil, nil, endpoint, environment)
+}
+
 func startEndpoint(t *testing.T, n *Netplane, s Session, run, attempt, body string) (contracts.Binding, contracts.NetworkProxyEndpoint) {
 	t.Helper()
-	b, err := n.ActivateRun(context.Background(), "w", s.DeviceID, run, s.SessionID, attempt, endpointTestClient(), "", []Rule{{ID: "case", Action: "mock", Status: 200, Body: body}})
+	b, err := n.ActivateRun(context.Background(), "w", s.DeviceID, run, s.SessionID, attempt, endpointTestClient(), "", []Rule{{ID: "case", Action: "mock", Status: 200, Body: body}}, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +141,7 @@ func TestAttemptEndpointRejectsOldSocketsAndKeepsSameAttemptRules(t *testing.T) 
 		c.Close()
 		t.Fatal("retired endpoint accepted a fresh connection")
 	}
-	rebound, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "scope", Action: "mock", Status: 200, Body: "scope"}})
+	rebound, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", []Rule{{ID: "scope", Action: "mock", Status: 200, Body: "scope"}}, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +490,19 @@ func testControlledEndpointReservationReuse(t *testing.T) {
 	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "controlled-run"); err != nil {
 		t.Fatal(err)
 	}
-	firstBinding, first := startEndpoint(t, n, s, "controlled-run", "controlled-first", "before")
+	start := func(run, attempt, body string) (contracts.Binding, contracts.NetworkProxyEndpoint) {
+		t.Helper()
+		b, err := activateProxyEndpointFixture(ctx, n, "w", s.DeviceID, run, s.SessionID, attempt, endpointTestClient(), []Rule{{ID: "case", Action: "mock", Status: 200, Body: body}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := n.ProxyEndpoint(ctx, "w", s.SessionID, s.DeviceID, run, b.BindingID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, e
+	}
+	firstBinding, first := start("controlled-run", "controlled-first", "before")
 	assertHTTP := func(endpoint contracts.NetworkProxyEndpoint, want string) {
 		t.Helper()
 		client := proxyClient(t, Session{Address: endpoint.ProxyAddress})
@@ -499,7 +532,7 @@ func testControlledEndpointReservationReuse(t *testing.T) {
 		p.mu.Unlock()
 	}
 	holdPort()
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "controlled-run", s.SessionID, "controlled-blocked", endpointTestClient(), "", nil); err == nil || err.Error() != "NETWORK_ENDPOINT_PORT_SPACE_EXHAUSTED" {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "controlled-run", s.SessionID, "controlled-blocked", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil || err.Error() != "NETWORK_ENDPOINT_PORT_SPACE_EXHAUSTED" {
 		t.Fatal("unretired address was reused despite being the only candidate", err)
 	}
 	rows, err := n.RunEndpoints(ctx, "w", "controlled-run", s.DeviceID)
@@ -526,7 +559,7 @@ func testControlledEndpointReservationReuse(t *testing.T) {
 	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "controlled-next-run"); err != nil {
 		t.Fatal(err)
 	}
-	nextBinding, next := startEndpoint(t, n, s, "controlled-next-run", "controlled-next", "after")
+	nextBinding, next := start("controlled-next-run", "controlled-next", "after")
 	if next.ProxyAddress != first.ProxyAddress || next.EndpointID == first.EndpointID || nextBinding.BindingID == firstBinding.BindingID {
 		t.Fatal("retired controlled address was not transferred to a new owner", first, next)
 	}

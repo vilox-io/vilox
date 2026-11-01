@@ -182,7 +182,7 @@ func TestAttemptTLSKeepaliveBindingDrain(t *testing.T) {
 				t.Fatal(err)
 			}
 			rules := []Rule{{ID: "run", Action: "mock", Status: 200, Body: "run"}}
-			binding, err := n.ActivateRun(context.Background(), "w", "device", "run", id, "attempt", endpointTestClient(), "", rules)
+			binding, err := n.ActivateRun(context.Background(), "w", "device", "run", id, "attempt", endpointTestClient(), "", rules, contracts.NetworkEnvironment{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +199,7 @@ func TestAttemptTLSKeepaliveBindingDrain(t *testing.T) {
 				t.Fatal(string(body), err)
 			}
 			started := time.Now()
-			next, err := n.ActivateRun(context.Background(), "w", "device", "run", id, "attempt", endpointTestClient(), "", rules)
+			next, err := n.ActivateRun(context.Background(), "w", "device", "run", id, "attempt", endpointTestClient(), "", rules, contracts.NetworkEnvironment{})
 			elapsed := time.Since(started)
 			if err != nil || !next.Ready || next.Terminated != 0 || elapsed >= 2*time.Second {
 				t.Fatal("attempt TLS drain", elapsed, next, err)

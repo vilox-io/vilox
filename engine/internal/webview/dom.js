@@ -11,8 +11,7 @@ function rootPath(document, path) {
       if (!host.shadowRoot) throw Error("SHADOW_UNAVAILABLE");
       root = host.shadowRoot;
     } else {
-      if (!host.contentDocument || host.contentDocument.URL !== step.expectedUrl) throw Error("FRAME_CHANGED_OR_UNAVAILABLE");
-      root = host.contentDocument;
+      throw Error("FRAME_REQUIRES_PROTOCOL_CONTEXT");
     }
   }
   return root;
@@ -25,8 +24,13 @@ function enabled(element) {
   return true;
 }
 function rendered(element) {
-  const box = element.getBoundingClientRect(), view = element.ownerDocument.defaultView;
+  const box = element.getBoundingClientRect();
   if (!element.isConnected || box.width <= 0 || box.height <= 0 || element.ownerDocument.visibilityState !== "visible") return false;
+  return displayed(element);
+}
+function displayed(element) {
+  const view = element.ownerDocument.defaultView;
+  if (!element.isConnected || element.ownerDocument.visibilityState !== "visible") return false;
   for (let node = element; node; node = node.parentElement || node.getRootNode().host) {
     const style = view.getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
@@ -82,59 +86,47 @@ function live(document, root, config) {
   if (!document.defaultView || document.defaultView.document !== document || document.URL !== config.url || rootPath(document, config.rootPath) !== root) throw Error("DOCUMENT_OR_ROOT_CHANGED");
 }
 function rootVisible(document, path) {
-  let root = document;
-  for (const step of path) {
-    const matches = root.querySelectorAll(step.selector);
-    if (matches.length !== 1 || !visible(matches[0])) return false;
-    const host = matches[0], box = host.getBoundingClientRect();
-    const hit = (root.elementFromPoint ? root : host.ownerDocument).elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    if (!hit || !(hit === host || host.contains(hit))) return false;
-    root = step.kind === "shadow" ? host.shadowRoot : host.contentDocument;
-    if (!root) return false;
-  }
-  return true;
+  // A shadow host's box/center need not contain its rendered child. Frame
+  // viewport projection is checked in each protocol-owned document instead.
+  return rootRendered(document, path);
 }
 function rootRendered(document, path) {
   let root = document;
   for (const step of path) {
     const matches = root.querySelectorAll(step.selector);
-    if (matches.length !== 1 || !rendered(matches[0])) return false;
-    root = step.kind === "shadow" ? matches[0].shadowRoot : matches[0].contentDocument;
+    if (step.kind !== "shadow" || matches.length !== 1 || !displayed(matches[0])) return false;
+    root = matches[0].shadowRoot;
     if (!root) return false;
   }
   return true;
 }
 function targetUncovered(document, path, root, element) {
   const box = element.getBoundingClientRect();
-  let x = box.x + box.width / 2, y = box.y + box.height / 2;
+  return targetPointUncovered(document, path, root, element, box.x + box.width / 2, box.y + box.height / 2);
+}
+function targetPointUncovered(document, path, root, element, x, y) {
   const hit = (root.elementFromPoint ? root : element.ownerDocument).elementFromPoint(x, y);
-  if (!hit || !(hit === element || element.contains(hit))) return false;
+  if (!hit || !composedContains(element, hit)) return false;
   let parent = document;
   const hosts = [];
   for (const step of path) {
     const matches = parent.querySelectorAll(step.selector);
-    if (matches.length !== 1) return false;
+    if (step.kind !== "shadow" || matches.length !== 1) return false;
     const host = matches[0];
-    hosts.push({ parent, host, kind: step.kind });
-    parent = step.kind === "shadow" ? host.shadowRoot : host.contentDocument;
+    hosts.push({ parent, host });
+    parent = host.shadowRoot;
     if (!parent) return false;
   }
-  for (const { parent, host, kind } of hosts.reverse()) {
-    if (!visible(host)) return false;
-    if (kind === "frame") {
-      // Rotated or skewed iframe projection is not an axis-aligned DOM box.
-      // Reject it rather than hit-testing an unrelated point on the host.
-      const transform = host.ownerDocument.defaultView.getComputedStyle(host).transform;
-      if (transform !== "none") return false;
-      const frame = host.getBoundingClientRect();
-      if (host.offsetWidth <= 0 || host.offsetHeight <= 0) return false;
-      x = frame.x + (host.clientLeft + x) * frame.width / host.offsetWidth;
-      y = frame.y + (host.clientTop + y) * frame.height / host.offsetHeight;
-    }
+  for (const { parent, host } of hosts.reverse()) {
+    if (!displayed(host)) return false;
     const outerHit = (parent.elementFromPoint ? parent : host.ownerDocument).elementFromPoint(x, y);
-    if (!outerHit || !(outerHit === host || host.contains(outerHit))) return false;
+    if (!outerHit || !composedContains(host, outerHit)) return false;
   }
   return true;
+}
+function composedContains(ancestor, node) {
+  for (; node; node = node.parentNode || node.host) if (node === ancestor) return true;
+  return false;
 }
 function state(element) {
   const box = element.getBoundingClientRect(), type = String(element.type || "").toLowerCase();

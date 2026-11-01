@@ -29,12 +29,18 @@ func (s *Store) EnsureDeviceRoutePortIndex(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errors.New("DEVICE_ROUTE_PORT_OWNER_CONFLICT"), err)
 	}
+	_, err = s.DB.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS docs_device_stream_host_owner
+ ON docs(json_extract(body,'$.hostAddress'))
+ WHERE kind='device_stream' AND json_extract(body,'$.state')!='closed'`)
+	if err != nil {
+		return errors.Join(errors.New("DEVICE_STREAM_PORT_OWNER_CONFLICT"), err)
+	}
 	return nil
 }
 
 // Map only this named constraint. Other persistence failures keep their cause.
 func DeviceRoutePortError(err error) error {
-	if err != nil && !errors.Is(err, ErrDeviceRoutePortBusy) && strings.Contains(err.Error(), "docs_device_route_reverse_owner") {
+	if err != nil && !errors.Is(err, ErrDeviceRoutePortBusy) && (strings.Contains(err.Error(), "docs_device_route_reverse_owner") || strings.Contains(err.Error(), "docs_device_stream_host_owner")) {
 		return &deviceRoutePortError{cause: err}
 	}
 	return err

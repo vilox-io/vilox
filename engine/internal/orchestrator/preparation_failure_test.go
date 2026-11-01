@@ -65,6 +65,7 @@ func TestPreparationFailureRetainsActualStageAndCauseWithoutAuthorOrInput(t *tes
 			definition := workersup.Definition{DefinitionHash: "definition", WorkspaceID: "w", Config: map[string]any{
 				"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}},
 				"mockScopes":        map[string]any{"capture": []any{}},
+				"run":               map[string]any{"timeouts": map[string]any{"lifecycleSettle": "3m"}},
 			}}
 			run.DefinitionHash = definition.DefinitionHash
 			if err := o.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {

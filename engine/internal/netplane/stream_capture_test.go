@@ -18,7 +18,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -321,41 +320,51 @@ func TestNetworkCommittedStreamSurvivesProcessExit(t *testing.T) {
 			t.Fatal(flows, err)
 		}
 		page := awaitStream(t, n, flows[0].FlowID, 1)
-		ready, _ := json.Marshal(page.Chunks[0])
-		if err = os.WriteFile(filepath.Join(root, "ready.json"), ready, 0600); err != nil {
+		if err = json.NewEncoder(os.Stdout).Encode(page.Chunks[0]); err != nil {
 			t.Fatal(err)
 		}
 		select {}
 	}
 	root := t.TempDir()
-	command := exec.Command(os.Args[0], "-test.run=^TestNetworkCommittedStreamSurvivesProcessExit$", "-test.timeout=30s")
+	readyContext, cancelReady := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelReady()
+	command := exec.CommandContext(readyContext, os.Args[0], "-test.run=^TestNetworkCommittedStreamSurvivesProcessExit$", "-test.timeout=30s")
 	command.Env = append(os.Environ(), "VILOX_NETWORK_STREAM_CHILD="+root)
 	var output bytes.Buffer
-	command.Stdout = &output
 	command.Stderr = &output
+	ready, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { command.Process.Kill(); command.Wait() }()
+	waited := false
+	defer func() {
+		if !waited {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	}()
 	var chunk contracts.NetworkStreamChunk
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		raw, err := os.ReadFile(filepath.Join(root, "ready.json"))
-		if err == nil {
-			if err = json.Unmarshal(raw, &chunk); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("child did not commit first payload")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Pipe framing publishes readiness only after the complete committed-chunk
+	// receipt is read. File creation previously exposed an empty ready.json.
+	if err := json.NewDecoder(ready).Decode(&chunk); err != nil {
+		_ = command.Process.Kill()
+		waitErr := command.Wait()
+		waited = true
+		t.Fatal("child did not publish complete committed payload receipt", err, waitErr, output.String())
 	}
 	if err := command.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	command.Wait()
+	waitErr := command.Wait()
+	waited = true
+	if waitErr == nil || command.ProcessState == nil || command.ProcessState.Pid() != command.Process.Pid {
+		t.Fatal("child crash has no matching process exit receipt", waitErr, command.ProcessState)
+	}
+	t.Logf("committed flow=%s evidence=%s before killing child pid=%d; observed exit=%s", chunk.FlowID, chunk.EvidenceID, command.Process.Pid, command.ProcessState)
+	cancelReady()
 	db, err := store.Open(root)
 	if err != nil {
 		t.Fatal(err)

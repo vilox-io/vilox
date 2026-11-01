@@ -14,7 +14,7 @@ type callFunc func(context.Context, string, string, map[string]any) (json.RawMes
 func (f callFunc) Call(c context.Context, m, w string, p map[string]any) (json.RawMessage, error) {
 	return f(c, m, w, p)
 }
-func TestTestWorkflowFreezesExactShardAndUsesProjectBinding(t *testing.T) {
+func TestTestWorkflowFreezesExactShardAndUsesDeclaredProject(t *testing.T) {
 	options, err := ParseTest([]string{"tests/a.vilox.ts", "--project", "ios", "--shard", "2/2"})
 	if err != nil {
 		t.Fatal(err)
@@ -27,18 +27,13 @@ func TestTestWorkflowFreezesExactShardAndUsesProjectBinding(t *testing.T) {
 		}
 		calls = append(calls, m)
 		switch m {
-		case "workspace.list":
-			if w != "" {
-				t.Fatal(w)
-			}
-			return json.RawMessage(`[{"workspaceId":"ws","devices":{"ios":"ios-physical"}}]`), nil
 		case "case.collect":
 			collections++
-			if w != "ws" || !reflect.DeepEqual(p["entryPoints"], []string{"tests/a.vilox.ts"}) {
+			if w != "ws" || p["project"] != "ios" || !reflect.DeepEqual(p["entryPoints"], []string{"tests/a.vilox.ts"}) {
 				t.Fatal(w, p)
 			}
 			if collections == 1 {
-				return json.RawMessage(`{"definitionHash":"full","manifest":[{"testId":"a"},{"testId":"b"},{"testId":"c"},{"testId":"d"}],"config":{"run":{"retry":{"max":2}}}}`), nil
+				return json.RawMessage(`{"definitionHash":"full","manifest":[{"testId":"a"},{"testId":"b"},{"testId":"c"},{"testId":"d"}],"config":{"selectedProject":{"name":"ios","platform":"ios","deviceIds":["ios-physical"]},"run":{"retry":{"max":2}}}}`), nil
 			}
 			run := p["config"].(map[string]any)["run"].(map[string]any)
 			if !reflect.DeepEqual(run["testIds"], []string{"b", "d"}) || run["retry"] == nil {
@@ -60,7 +55,7 @@ func TestTestWorkflowFreezesExactShardAndUsesProjectBinding(t *testing.T) {
 		return nil, nil
 	})
 	raw, err := StartTest(context.Background(), c, "ws", options)
-	if err != nil || !strings.Contains(string(raw), "run") || !reflect.DeepEqual(calls, []string{"workspace.list", "case.collect", "case.collect", "case.freeze", "run.start"}) {
+	if err != nil || !strings.Contains(string(raw), "run") || !reflect.DeepEqual(calls, []string{"case.collect", "case.collect", "case.freeze", "run.start"}) {
 		t.Fatal(string(raw), err, calls)
 	}
 }
@@ -85,32 +80,20 @@ func TestTestWorkflowNeverStartsAfterAuthorFailureOrEmptyShard(t *testing.T) {
 	}
 }
 func TestTestOptionsRejectUnsupportedOrAmbiguousRequests(t *testing.T) {
-	for _, args := range [][]string{{"--watch"}, {"--debug"}, {"--shard", "0/2"}, {"--shard", "3/2"}, {"--project", "ios", "--device", "id"}, {"--definition", "hash", "test.ts"}, {"--device", "a", "--device", "a"}, {"--project", "ios", "--project", "android"}} {
+	for _, args := range [][]string{{"--reporter", "unknown"}, {"--reporter", "html,html"}, {"--watch=true"}, {"--debug=true"}, {"--shard", "0/2"}, {"--shard", "3/2"}, {"--definition", "hash", "--project", "ios"}, {"--definition", "hash", "test.ts"}, {"--device", "a", "--device", "a"}, {"--project", "ios", "--project", "android"}} {
 		if _, err := ParseTest(args); err == nil {
 			t.Fatal(args)
 		}
 	}
 }
-func TestDoctorReportsObservedStateAndPropagatesSetupErrors(t *testing.T) {
-	calls := []string{}
-	c := callFunc(func(_ context.Context, m, w string, p map[string]any) (json.RawMessage, error) {
-		calls = append(calls, m)
-		switch m {
-		case "engine.status":
-			return json.RawMessage(`{"state":"running"}`), nil
-		case "device.list":
-			if p["refresh"] != true {
-				t.Fatal(p)
-			}
-			return json.RawMessage(`[{"deviceId":"ios","fenced":true,"readiness":{"native":{"status":"unavailable","checkedAt":"actual-time"}}}]`), nil
-		case "device.preparations":
-			return nil, errors.New("fixture setup unavailable")
+func TestExplicitDebugPassesRunOptionWithoutChangingDefinition(t *testing.T) {
+	caller := callFunc(func(_ context.Context, method, workspace string, params map[string]any) (json.RawMessage, error) {
+		if method != "run.start" || workspace != "w" || params["definitionHash"] != "frozen" || params["debug"] != true {
+			t.Fatal(method, workspace, params)
 		}
-		t.Fatal(m)
-		return nil, nil
+		return json.RawMessage(`{"runId":"debug-run"}`), nil
 	})
-	d, err := Diagnose(context.Background(), c, "ws")
-	if err == nil || err.Error() != "fixture setup unavailable" || len(d.Devices) != 1 || len(d.Suggestions) != 2 || len(calls) != 3 {
-		t.Fatal(d, err, calls)
+	if _, err := StartTest(context.Background(), caller, "w", TestOptions{Definition: "frozen", Devices: []string{"d"}, Debug: true}); err != nil {
+		t.Fatal(err)
 	}
 }

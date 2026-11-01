@@ -17,6 +17,12 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	switch domain {
 	case "plugin":
 		return s.pluginOperation(ctx, r)
+	case "debug":
+		return s.debugOperation(ctx, p, r)
+	case "recording":
+		return s.recordingOperation(ctx, p, r)
+	case "ai":
+		return s.testOperation(ctx, p, r)
 	case "engine":
 		return s.runtimeOperation(ctx, r)
 	case "request", "auth", "studio":

@@ -67,7 +67,7 @@ func (b *runtimeBinding) acquireRules() (*admittedRules, func(), error) {
 		return nil, nil, errors.New("NETWORK_BINDING_SEALED")
 	}
 	if b.dynamic == nil {
-		return &admittedRules{plan: b.plan, hash: b.Info.ScopeHash}, func() {}, nil
+		return &admittedRules{plan: b.plan, hash: b.baseRulesHash}, func() {}, nil
 	}
 	selected := b.dynamic.current
 	for _, part := range selected.parts {

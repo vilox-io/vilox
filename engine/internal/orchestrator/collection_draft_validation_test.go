@@ -48,14 +48,14 @@ func TestDraftReadersRejectCorruptSnapshotBeforeCollectionOrExport(t *testing.T)
 				var err error
 				switch path {
 				case "try":
-					_, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil)
+					_, err = o.TryDraft(ctx, "w", caseID, revision, []string{"android"}, nil, "")
 				case "freeze-source", "freeze-typescript":
 					collectionID := ""
 					if path == "freeze-typescript" {
 						collectionID = strings.Repeat("a", 64)
 					}
 					var version contracts.CaseVersion
-					version, err = o.Freeze(ctx, "w", caseID, collectionID, &revision)
+					version, err = o.Freeze(ctx, "w", caseID, collectionID, &revision, "")
 					if version.CaseID != "" {
 						t.Fatal("rejected snapshot returned a frozen version", version)
 					}
@@ -98,7 +98,7 @@ func TestDraftReadersPreserveExactRevisionConflict(t *testing.T) {
 	for _, read := range []func() error{
 		func() error { _, _, _, e := o.readCollectionDraft(ctx, "w", caseID, 2); return e },
 		func() error { _, e := o.ExportDraft(ctx, "w", caseID, 2); return e },
-		func() error { r := int64(2); _, e := o.Freeze(ctx, "w", caseID, "", &r); return e },
+		func() error { r := int64(2); _, e := o.Freeze(ctx, "w", caseID, "", &r, ""); return e },
 	} {
 		if err := read(); err != store.ErrConflict {
 			t.Fatal("stale caller lost the revision conflict", err)

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/authority"
+	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
@@ -54,10 +55,14 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); err != nil {
+		t.Fatal("prepare managed native carrier", err)
+	}
 	n := netplane.New(db, ev)
 	t.Cleanup(func() { n.Close() })
-	o := &Orchestrator{Store: db, Authority: a, Net: n}
-	run := contracts.Run{RunID: "borrower", WorkspaceID: "w", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	o := &Orchestrator{Store: db, Authority: a, Auth: authz.New(db), Net: n}
+	configureManagedNetworkCapture(t, o)
+	run := contracts.Run{RunID: "borrower", WorkspaceID: "w", DefinitionHash: "definition", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
 	if err = db.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +70,7 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "before"}}})
+	session, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "before"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,18 +79,32 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 		t.Fatal(err)
 	}
 	n.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", n.ClaimProxyRoute, n.VerifyProxyListener)
-	device, _ := a.Device(ctx, hold.DeviceID)
-	device.DebugTarget = "fixture"
+	device, err := a.Device(ctx, hold.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := n.PrepareProxyRoute(ctx, "w", session.SessionID, device, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: 18899}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = n.Borrow(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, "attempt", contracts.NetworkEndpointClient{AppID: "app", DefinitionHash: "definition", ClientGeneration: hold.Epoch}, "", nil); err != nil {
+	attempt := registerManagedNetworkAttempt(t, o, run, hold, "attempt")
+	binding, err := n.ActivateRun(ctx, "w", hold.DeviceID, run.RunID, session.SessionID, attempt.AttemptID, contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: run.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil, contracts.NetworkEnvironment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.BindingID = binding.BindingID
+	if err := db.Put(ctx, "attempt", attempt.AttemptID, "w", attempt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = n.CloseRun(ctx, "w", session.SessionID, hold.DeviceID, run.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.retireAttemptOperations(ctx, "w", attempt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Get(ctx, "run", run.RunID, &run); err != nil {
 		t.Fatal(err)
 	}
 	return o, run, hold, session, provider

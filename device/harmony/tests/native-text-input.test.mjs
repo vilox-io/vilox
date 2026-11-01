@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { harness, deferred } from './native-harness.mjs';
 
+const isPaste = call => call.name === 'triggerCombineKeys' && call.args[1] === 2038;
+
 test('already focused editor is revalidated and edited without a second focus click', async () => {
  const h = harness(); h.state.focused = true; h.state.text = 'before';
  const result = await h.type('after');
  assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'after');
- assert.deepEqual(h.mutations, ['triggerCombineKeys', 'triggerKey', 'inputText']);
+ assert.deepEqual(h.mutations, ['clipboard.setData', 'triggerCombineKeys', 'triggerKey', 'triggerCombineKeys']);
 });
 test('a focused editor that loses focus after admission receives no input', async () => {
  const h = harness(); h.state.focused = true;
@@ -35,45 +37,46 @@ test('a selector that permits focus changes refocuses when the current editor lo
  command.targetGuard = {kind: 'selector', fields: ['id']};
  const result = await h.runtime.execute(command);
  assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'new');
- assert.deepEqual(h.mutations, ['component.click', 'inputText']);
+ assert.deepEqual(h.mutations, ['component.click', 'clipboard.setData', 'triggerCombineKeys']);
 });
 
 test('long Unicode replacement, clear and append use bounded actions and real readback',async()=>{
  const h=harness();h.state.text='旧内容🙂'.repeat(300);
  const text='替换后👩🏽‍💻\n第二行 e\u0301';assert.equal((await h.type(text)).status,'completed');assert.equal(h.state.text,text);
- assert.deepEqual(h.mutations,['component.click','triggerCombineKeys','triggerKey','inputText']);
- assert.deepEqual(h.calls.find(call=>call.name==='inputText').args[2],{addition:false,paste:true});
+ assert.deepEqual(h.mutations,['component.click','clipboard.setData','triggerCombineKeys','triggerKey','triggerCombineKeys']);
+ assert.equal(h.calls.find(call=>call.name==='clipboard.setData').args[0],text);
+ assert.deepEqual(h.calls.find(isPaste).args,[2072,2038]);
  assert.equal((await h.type('')).status,'completed');assert.equal(h.state.text,'');
  assert.equal((await h.type('追加',false)).status,'completed');assert.equal(h.state.text,'追加');
- assert.deepEqual(h.calls.filter(call=>call.name==='inputText').at(-1).args[2],{addition:true,paste:true});
+ assert.deepEqual(h.calls.filter(call=>call.name==='triggerCombineKeys').slice(-2).map(call=>call.args),[[2072,2082],[2072,2038]]);
  assert.equal(h.calls.some(call=>/clearText|Component.inputText/.test(call.name)),false);
 });
 test('system-masked text uses the same explicit type operation without claiming plaintext equality',async()=>{
  const h=harness();h.state.masked=true;
  const result=await h.type('secret value 🙂');assert.equal(result.status,'completed');assert.equal(h.state.text,'secret value 🙂');
- assert.equal(h.mutations.filter(name=>name==='inputText').length,1);assert.equal(Object.hasOwn(result,'text'),false);
+ assert.equal(h.calls.filter(isPaste).length,1);assert.equal(Object.hasOwn(result,'text'),false);
 });
 test('a freshly empty editor needs no select-all or deletion and retains actual readback', async () => {
  for (const text of ['', 'new content']) {
   const h = harness();
   const result = await h.type(text);
   assert.equal(result.status, 'completed'); assert.equal(h.state.text, text);
-  assert.deepEqual(h.mutations, text ? ['component.click', 'inputText'] : ['component.click']);
-  assert.equal(h.calls.some(call => ['triggerCombineKeys', 'triggerKey'].includes(call.name)), false);
+  assert.deepEqual(h.mutations, text ? ['component.click', 'clipboard.setData', 'triggerCombineKeys'] : ['component.click']);
+  assert.equal(h.calls.some(call => call.name === 'triggerKey' || (call.name === 'triggerCombineKeys' && call.args[1] === 2017)), false);
  }
 });
 test('an edit after the empty clear read suppresses insertion without deleting the concurrent value', async () => {
  const h = harness();
  let changed = false;
  h.fixture.after = async name => {
-  if (name === 'layout' && h.mutations.includes('component.click') && !changed) {
+  if (name === 'layout' && h.mutations.includes('clipboard.setData') && !changed) {
    changed = true; h.state.text = 'concurrent value';
   }
  };
  const result = await h.type('new');
  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
  assert.equal(h.state.text, 'concurrent value');
- assert.deepEqual(h.mutations, ['component.click']);
+ assert.deepEqual(h.mutations, ['component.click', 'clipboard.setData']);
  assert.match(result.code, /required_value/); assert.equal(h.status().state, 'idle');
 });
 test('empty clear still requires a final read of the original native editor', async () => {
@@ -87,18 +90,24 @@ test('empty clear still requires a final read of the original native editor', as
  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
  assert.deepEqual(h.mutations, ['component.click']); assert.equal(h.status().state, 'idle');
 });
-for(const at of ['component.click','triggerCombineKeys','triggerKey','inputText']){
+for (const [at, match] of [
+ ['component.click', call => call.name === 'component.click'],
+ ['clipboard.setData', call => call.name === 'clipboard.setData'],
+ ['select-all', call => call.name === 'triggerCombineKeys' && call.args[1] === 2017],
+ ['delete', call => call.name === 'triggerKey'],
+ ['paste', isPaste],
+]) {
  test('stop during '+at+' awaits its actual completion and suppresses every subsequent effect',async()=>{
   const h=harness(),entered=deferred(),release=deferred();h.state.text='before';
-  h.fixture.hook=async name=>{if(name===at){entered.resolve();await release.promise;}};
+  h.fixture.hook=async (name,args)=>{if(match({name,args})){entered.resolve();await release.promise;}};
   const pending=h.type('after');await entered.promise;assert.equal(h.stop().state,'stopping');
   release.resolve();const result=await pending;assert.equal(result.status,'interrupted');assert.equal(h.status().state,'stopped');
-  assert.equal(h.mutations.at(-1),at);
+  assert.equal(match(h.calls.filter(call=>call.name!=='cleanup').at(-1)),true);
  });
  test('unconfirmed '+at+' completes no retry or next input and requires executor restart',async()=>{
-  const h=harness();h.state.text='before';h.fixture.hook=async name=>{if(name===at)throw new Error('SDK reply lost');};
+  const h=harness();h.state.text='before';h.fixture.hook=async (name,args)=>{if(match({name,args}))throw new Error('SDK reply lost');};
   const result=await h.type('after');assert.equal(result.status,'interrupted');assert.equal(h.status().state,'restart_required');
-  assert.equal(h.calls.filter(call=>call.name===at).length,1);assert.equal(h.calls.at(-1).name,at);
+  assert.equal(h.calls.filter(match).length,1);assert.equal(match(h.calls.at(-1)),true);
  });
 }
 test('capture identity replacement before the first effect rejects without reselecting another field',async()=>{
@@ -113,7 +122,7 @@ test('a failed pure read after completed focus is a failed operation rather than
 });
 test('failed clear or concurrent edit suppresses insertion after actual empty readback',async()=>{
  const h=harness();h.state.text='before';h.fixture.after=async name=>{if(name==='triggerKey')h.state.text='concurrent';};
- const result=await h.type('after');assert.equal(result.status,'failed');assert.equal(h.state.text,'concurrent');assert.equal(h.mutations.includes('inputText'),false);
+ const result=await h.type('after');assert.equal(result.status,'failed');assert.equal(h.state.text,'concurrent');assert.equal(h.calls.some(isPaste),false);
 });
 test('clear-only input requires actual empty final readback and keeps confirmed deletion on read failure',async()=>{
  for(const fault of ['concurrent-edit','read-unavailable']){
@@ -134,7 +143,7 @@ test('replacement has one native binding and one layout per subsequent edit or r
  assert.equal(result.status, 'completed');
  const reads = h.calls.slice(start);
  assert.equal(reads.filter(call => call.name === 'findComponents').length, 1);
- assert.equal(reads.filter(call => call.name === 'layout').length, 6);
+ assert.equal(reads.filter(call => call.name === 'layout').length, 7);
  assert.equal(reads.some(call => ['component.getText', 'component.isFocused', 'window.getBundleName'].includes(call.name)), false);
 });
 for (const change of ['identity', 'focus', 'enabled', 'visible', 'rotation', 'foreground']) {
@@ -172,7 +181,7 @@ for (const focused of [true, false]) {
   };
   const result = await h.type('new');
   assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'new');
-  assert.deepEqual(h.mutations, [...(focused ? [] : ['component.click']), 'triggerCombineKeys', 'triggerKey', 'inputText']);
+  assert.deepEqual(h.mutations, [...(focused ? [] : ['component.click']), 'clipboard.setData', 'triggerCombineKeys', 'triggerKey', 'triggerCombineKeys']);
   assert.equal(h.calls.filter(call => call.name === 'findComponents').length, focused ? 0 : 1);
  });
 }
@@ -207,8 +216,8 @@ for (const operation of ['insert', 'clear']) {
   const h = harness(), original = h.driver.layout;
   let alias = false;
   if (operation === 'clear') h.state.text = 'before';
-  h.fixture.after = async name => {
-   if (name === (operation === 'insert' ? 'inputText' : 'triggerKey')) alias = true;
+  h.fixture.after = async (name,args) => {
+   if (operation === 'insert' ? isPaste({name,args}) : name === 'triggerKey') alias = true;
   };
   h.driver.layout = async () => {
    const layout = JSON.parse(await original());
@@ -222,7 +231,7 @@ for (const operation of ['insert', 'clear']) {
   const result = await h.type(operation === 'insert' ? 'new' : '');
   assert.equal(result.status, 'completed'); assert.equal(h.state.text, operation === 'insert' ? 'new' : '');
   assert.equal(h.calls.filter(call => call.name === 'findComponents').length, 1);
-  assert.equal(h.mutations.filter(name => name === 'inputText').length, operation === 'insert' ? 1 : 0);
+  assert.equal(h.calls.filter(isPaste).length, operation === 'insert' ? 1 : 0);
  });
 }
 test('an AX alias after clear cannot hide a nonempty value on the original editor', async () => {
@@ -243,19 +252,20 @@ test('an AX alias after clear cannot hide a nonempty value on the original edito
  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
  assert.match(result.code, /failedCheck=readback_value/);
  assert.equal(h.mutations.filter(name => name === 'triggerKey').length, 1);
- assert.equal(h.mutations.includes('inputText'), false);
+ assert.equal(h.calls.some(isPaste), false);
 });
-test('insertion uses the current editor bounds after the keyboard moves the same target', async () => {
+test('literal paste keeps the original editor after keyboard geometry moves without clicking again', async () => {
  const h = harness();
  h.fixture.after = async name => { if (name === 'component.click') h.state.bounds = '[30,200][390,260]'; };
  assert.equal((await h.type('new')).status, 'completed');
- assert.deepEqual(h.calls.find(call => call.name === 'inputText').args[0], {x: 210, y: 230});
+ assert.equal(h.calls.filter(call => call.name === 'component.click').length,1);
+ assert.deepEqual(h.calls.find(isPaste).args,[2072,2038]);
 });
 for (const change of ['focus', 'enabled', 'visible', 'bounds']) {
  test('final value read permits a completed edit to change ' + change, async () => {
   const h = harness();
-  h.fixture.after = async name => {
-   if (name !== 'inputText') return;
+  h.fixture.after = async (name,args) => {
+   if (!isPaste({name,args})) return;
    if (change === 'focus') h.state.focused = false;
    if (change === 'enabled') h.state.enabled = false;
    if (change === 'visible') h.state.visible = false;
@@ -266,10 +276,10 @@ for (const change of ['focus', 'enabled', 'visible', 'bounds']) {
 }
 test('final read rejects a replaced native target without replaying its completed edit', async () => {
  const h = harness();
- h.fixture.after = async name => { if (name === 'inputText') h.state.hash = '7:replacement'; };
+ h.fixture.after = async (name,args) => { if (isPaste({name,args})) h.state.hash = '7:replacement'; };
  const result = await h.type('new');
  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);
- assert.equal(h.calls.filter(call => call.name === 'inputText').length, 1);
+ assert.equal(h.calls.filter(isPaste).length, 1);
  assert.equal(h.state.text, 'new'); assert.equal(h.status().state, 'idle');
 });
 test('fractional coordinates are converted to the containing pixel and invalid gestures dispatch nothing',async()=>{

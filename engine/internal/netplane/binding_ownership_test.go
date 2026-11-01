@@ -14,7 +14,7 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 	if _, err := n.Borrow(context.Background(), "w", session.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil); err != nil {
+	if _, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
@@ -31,7 +31,7 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 	}()
 	finished := make(chan error, 1)
 	go func() {
-		_, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil)
+		_, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), "", nil, contracts.NetworkEnvironment{})
 		finished <- err
 	}()
 	deadline := time.After(time.Second)

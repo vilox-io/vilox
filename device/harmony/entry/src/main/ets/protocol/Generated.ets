@@ -178,6 +178,100 @@ export interface NativeHello {
 export interface NativeHelloRequest {
   deviceId: string;
 }
+export interface NativeNetworkCaptureApp {
+  appId: string;
+  uid: number;
+}
+export interface NativeNetworkCaptureEvent {
+  sequence: string;
+  eventJson: string;
+  sha256: string;
+}
+export interface NativeNetworkCaptureEventsRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  after: string;
+  limit: number;
+}
+export interface NativeNetworkCaptureEventsResult {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  eventHighWatermark: string;
+  events: Array<NativeNetworkCaptureEvent>;
+  nextAfter: string;
+}
+export interface NativeNetworkCaptureMutationRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  requestId: string;
+  planHash: string;
+}
+export interface NativeNetworkCaptureOperation {
+  requestId: string;
+  kind: string;
+  state: string;
+}
+export interface NativeNetworkCaptureOwner {
+  deviceId: string;
+  preparationId: string;
+  networkSessionId: string;
+  routeId: string;
+  captureId: string;
+  generation: string;
+}
+export interface NativeNetworkCapturePrepareRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  requestId: string;
+  appIds: Array<string>;
+  proxyAddress: string;
+  dnsAddress: string;
+  underlyingNetworkHandle: string;
+}
+export interface NativeNetworkCaptureResult {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  networkSessionId: string;
+  routeId: string;
+  captureId: string;
+  generation: string;
+  state: string;
+  planHash?: string;
+  actualApps: Array<NativeNetworkCaptureApp>;
+  proxyAddress?: string;
+  dnsAddress?: string;
+  underlyingNetworkHandle?: string;
+  consentRequired: boolean;
+  tunClosed: boolean;
+  producersRetired: boolean;
+  eventHighWatermark: string;
+  error?: string;
+  operation?: NativeNetworkCaptureOperation;
+}
+export interface NativeNetworkCaptureRoutingRequest {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+}
+export interface NativeNetworkCaptureRoutingResult {
+  deviceId: string;
+  preparationId: string;
+  underlyingNetworkHandle: string;
+  dnsAddress: string;
+}
+export interface NativeNetworkCaptureStatusRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  requestId?: string;
+}
+export interface NativeNetworkCaptureStopRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  requestId: string;
+  planHash: string;
+  timeoutMs: number;
+}
 export interface NativeObservationRequest {
   sessionId: string;
   projection: ObservationProjection;

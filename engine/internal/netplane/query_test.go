@@ -400,7 +400,7 @@ func TestSnapshotBorrowKeepsFrozenManualBindingAndDistinctGenerationSemantics(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := n.ActivateRun(ctx, "w", session.DeviceID, "run-owner", admitted, "attempt-generation", endpointTestClient(), "", []Rule{{ID: "run", Path: "/home", Action: "mock", Status: 200, Body: "run"}})
+	binding, err := n.ActivateRun(ctx, "w", session.DeviceID, "run-owner", admitted, "attempt-generation", endpointTestClient(), "", []Rule{{ID: "run", Path: "/home", Action: "mock", Status: 200, Body: "run"}}, contracts.NetworkEnvironment{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,1156 @@
+{
+  "kind": "authorized_document_cleanup",
+  "date": "2026-11-01",
+  "scope": "Obsolete product/implementation documents only. Product code, research originals, actual evidence and user assets not removed.",
+  "authority": "Current user asked to remove conflicting product documents and retain research; only one product plan and one progress document remain authoritative.",
+  "removed": [
+    {
+      "path": "vilox/docs/PRODUCT-AND-IMPLEMENTATION.md",
+      "sha256": "3a7780b467754ffd947fe80e1b926cf4721aa0124bb5e79d4440fe119d377528",
+      "bytes": 32046,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "- 资源：300/1000 case 固定设备并发，叠加并发编辑/收集，核对设备lane并发、作者进程真实生命周期与串行收集；分别记录 worker/listener、未退役端口 claim、RSS/FD/WAL、CPU 和历史查询成本；网络 capture/编辑、单端/三端、UI 同时观看分别测量。input 历史规模、候选探测与正式证据、空闲探测和 UI 增量刷新有专项对照。App 重启/采集/处理/落盘/转发各计时，没有同环境对照不宣称提升倍数。"
+      ]
+    },
+    {
+      "path": "vilox/docs/ARCHITECTURE.md",
+      "sha256": "29be2ec38020d7293067884a6ae96a44f706d61f11535cdbf7aa7abf7b73040d",
+      "bytes": 107533,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        "https://developer.android.com/reference/android/app/UiAutomation#injectInputEvent(android.view.InputEvent,%20boolean",
+        "https://github.com/Genymobile/scrcpy/blob/a60891aea193d92e7e5c3942700eca63f9d19a5f/server/src/main/java/com/genymobile/scrcpy/Options.java#L422-L424",
+        "https://github.com/Genymobile/scrcpy/blob/a60891aea193d92e7e5c3942700eca63f9d19a5f/server/src/main/java/com/genymobile/scrcpy/Server.java#L94-L117",
+        "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBTouchActionCommands.m#L20-L38",
+        "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBRunLoopSpinner.m#L25-L34",
+        "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCTestDaemonsProxy.m#L106-L131",
+        "https://github.com/appium/appium-xcuitest-driver/blob/0aa0cccd36568e1bff65a62f68db9ce85fccd8db/lib/session-claim-handler.ts#L63-L131",
+        "https://github.com/bufbuild/protocompile/blob/b72c9bfe262382c6e1153171e5908b70bc2f279f/resolver.go#L116-L161",
+        "https://github.com/danielealbano/android-remote-control-mcp/blob/16f39717ce0969aa81a4ec132ba1cad861ba46cc/app/src/main/kotlin/com/danielealbano/androidremotecontrolmcp/services/screencapture/ScreenshotRedactor.kt#L11-L68",
+        "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/go.mod",
+        "https://github.com/facebook/idb/blob/ae6f25256f48bfa48a0f302801cbc682914c2c4b/FBSimulatorControl/HID/SimulatorIndigoHIDTransport.swift#L113-L127",
+        "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/checker/checker.py#L79-L119",
+        "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/graph/checkpoints.py#L1139-L1218",
+        "https://v2.tauri.app/develop/calling-rust/"
+      ],
+      "historicalMeasurements": [
+        "> 原始批准方案 SHA-256：`5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b`。此哈希只记录方案来源；本文件按用户后续决定修订当前产品、布局和验收合同。",
+        "- 上游源码事实来自固定 SHA 的指定调用链，不等于全仓审计。",
+        "  - 手工占用需要客户端每 10 秒续约，TTL 60 秒。客户端断开后进入\"离线保持\"5 分钟。到期时，如果没有未结算输入就释放；如果有，就转为宿主持有的\"需要处理\"，**永不因超时而释放**。",
+        "| 超时 | 已可能派发的原请求记 INPUT_UNCERTAIN；明确未准入或完整日志证明 F0 的请求保持 not_sent/拒绝；停止后续准入。默认再等 20 秒结算窗口，过后保留未决 | 迟到终止证据可核对，等待时长本身不是证明 |",
+        "     - HTTP/1.1 空闲的 keep-alive 连接立即关闭；正在处理的请求最多等 5 秒，超时就 reset，flow 标记为 `terminated_by_switch`。",
+        "     - HTTP/2 发 GOAWAY，客户端会新开连接；已有的 stream 最多等 5 秒，然后 RST。",
+        "- **大小与截断**：每个 body 默认最多保留 2 MB（可调到 32 MB）。超出部分只保留前缀，同时以流式方式计算整个 body 的长度和 SHA-256，标记 `truncated`。",
+        "- **manifest**：每个 attempt 一份。条目包括：kind、SHA-256、大小、采集窗口 `{studioStart, studioEnd}`（宿主单调时钟加墙钟）、设备时间和偏移估计、因果链接（afterInput、bindingId、flowId、obligationId）、脱敏状态、截断标记。封存时计算 manifest 哈希。",
+        "│ 检查 1✓ 1未验证 │ 确定性：1 未确认 │ 证据：完整 │ 清理：1 未结束 │ 尝试 1/1 │",
+        "| loading | 准备项 | 正在检查测试程序（第 2/3 项探针）… | 不可点击，旁边显示已用时长 |",
+        "| stale | 设备卡片 | 画面停在 12:03:05（38 秒前），连接可能已中断。 | [重新连接]；画面加灰色蒙层和时间戳 |",
+        "- **Mock 未命中 / 证据截断**：报告里写\"规则 home 在 10 秒内未命中，绑定 b2 期间这台设备没有经过端口的 /home 请求\"，并给出端口连接数，用于比较已观测的路由证据；单靠端口统计仍不能断定 App 没发请求或证明流量属于该 App。截断的写法是\"响应体 5.1 MB，只保存了前 2 MB，完整长度和 SHA‑256 已记录\"。如果这项是必选证据，结果为未决。",
+        "- **字号/行高**：12/16（说明）、13/20（表格）、14/22（正文）、16/24（小节）、20/28（页标题）、24/32（报告标题）；字重 400/500/600。",
+        "| 性能（目标） | 控制面查询/围栏准入回执 P95 ≤ 300ms（局域网，不含 native 等待）；Android 预览延迟 ≤ 150ms；宿主冷启动到 API 就绪 ≤ 5s。native 完成延迟按平台/动作类型/显式手势时长分别建立基线后设预算，不混成一个数字。测量方法：宿主单调时钟加设备日志时间戳，每项 1,000 次，记录环境。这些是目标，不是已达到的基准 |",
+        "调查范围是 79 个仓库引用（去掉别名后 77 个项目），读的是选定的调用链，不是通读或运行。根目录的许可证不等于整条依赖链都已清理。证据附件：`research/OPEN-SOURCE-INVENTORY.md/.json`（固定 SHA）、`SOURCE-ERRATA.md`、`parent-review-C.md`、`PARENT-NATIVE-COMPLETION-NOTE.md`、`DEPENDENCY-SOURCE-NOTE.md`、`upstream-git-inventory.json`，以及 B/C 报告编号。",
+        "- 五个维度判定和退出码 0/1/2/3/4/≥64；"
+      ]
+    },
+    {
+      "path": "vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+      "sha256": "8ba661d6391d189a19d12861233fe9ae118326143cf045b69bc377a246899d57",
+      "bytes": 98072,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "传输可先就绪，组件分别 recovering/ready/blocked；每次变更只等待受影响平台适配器及目标设备/资源的恢复，相关归属不清则阻塞该范围，不让另一平台的恢复拖住无关设备。纯网络首次使用不等待设备枚举或 Xcode/HDC。设备发现/控制探测按实际订阅或使用激活，保留现有 15 秒控制新鲜度校验；保留/审查回收按下一到期项唤醒，空闲无全工作区扫描、全屏采集或无用后台子进程。",
+        "原始流量、报告、截图和视频经授权的有界字节/媒体通道传输，保留读取 reservation、取消/背压、范围/长度/hash。控制 RPC 不承载整段 base64；Rust 桥将导出直接流式写入用户所选新文件，核对完成和落盘字节后才显示“已保存”，不在 React 拼接最高 1 GiB Blob，不把私密通用 token 放媒体 URL。MCP 打开报告不取得 App 的原文权限；App 的原文/导出按自身 scope 和选择范围，普通获准操作不新增逐次审批。",
+        "产品初始配置：每工作区抓包存储配额 2 GiB，未被报告引用且未手工保留的已关闭流量保留 14 天；均可修改，不作为性能测量结论。报告引用、手工保留、在途写入和有效读取 reservation 阻止回收，删除报告不会立即删除仍被别处引用的证据。保留数据也占配额；达到配额不无限追加、不静默删报告证据。无 Mock 的普通手工抓包会话可在明确标记捕获 gap 后继续透传；需要完整捕获的测试暂停后续派发并保留 partial/失败，无法可靠记录的 Mock 副作用拒绝准入。已在途请求按实际状态结算，不能伪造“未发送”。预警、调整配额、导出和清理均有直接入口。",
+        "运行产物每次打包获得唯一 buildId，安装获得 installationId；启动复用比较小清单中的身份与协议。删除运行时源码树、Node、依赖文件和安装包的重复 SHA 扫描及 Node --version 探测。冻结用例／资产内容身份、输入去重、捕获来源和证据内容寻址仍服务执行正确性，不用它们重新扫描安装树。",
+        "| 300/1000 case、固定三 lane | 峰值 worker/process/listener、RSS、FD、WAL、总体耗时 | 并发上限固定，活跃进程/listener、保留端口 claim 与查询成本分别验收；历史证据允许按运行增长，重复批次无资源累积 |",
+        "必须先量化四个已有开销：Monitor 空闲设备枚举/探测、Observe/准入中全历史 input 解码与 hash、等待反复完整采集/发布、前端事件触发 full snapshot。input 状态使用单事务维护的 per-device/owner 世代与索引，10/1000/10000 历史量下测稳定开销；不能只缓存 hash 而丢失与输入事务的绑定。Go 等待的候选探测可只在内存处理，不能发布为可输入 observation；准入前保留证明稳定性所需的不同采集身份、bookend 与来源校验，并持久化实际操作/断言依据。失败、取消与 unknown 保存必要诊断，不以减日志隐藏失败。视觉检查仍需实际图像证据，不能只存树 hash。预览与正式证据分预算，预览共享有界 producer/fan-out，慢观看者丢预览帧而不丢正式证据。",
+        "| 3 | 原生热路径：Android 在固定读取池内按序取 siblings，统一回收；iOS 在同一输入事务复用已确认的精确目标/焦点，移除无意义 tap 与重复 AX；Harmony 使用平台自己的稳定/窗口信号 | agent-device 的有界读取批次与节点生命周期、WDA 的文本准备、iCTRL 的窄执行 lane；不把并行度 8 当最佳值，不跨事务复用过期快照 | Android 测 1/2/4/8 读取并发后选型；iOS 检查已焦点/切框/中文/emoji/替换/追加/secure；Harmony 独立验收。比较 AX/Binder 次数、尾延迟和原生 CPU。**待实施；无收益不启用并行** |",
+        "| 4 | Engine 共享资源预算：收集/执行有共同 Worker 上限与可取消队列；每设备一条输入 lane；观察与截图各有内存/并发预算；空闲没有 Worker/代理监听 | 吸收常驻连接和有界队列，拒绝每 case 一个常驻进程/服务；保留现有精确资源关闭 | 300/1000 定义、固定三设备，并发 collection/run 不突破配置；队列等待取消不启动子进程，结束后进程/FD/RSS 回落。**源码和父级审查完成，workersup 全包 race 通过；同源安装集成待验收** |",
+        "先修功能错误再测压力：每端先跑原 Demo 的定位、输入、点击及读回；失败立即停止该端副作用，修复后只复测失败项，再跑完整矩阵。压力分两组：三条原生 lane 每端至少 20 轮有断言的重复操作；代理以 1/8/32 并发、4/64 KiB 和大包/长流单独测。增加队列中的 case 数不增加设备输入并发，不能把纯只读轮询伪装成输入压力。持续采样覆盖空闲、升压、稳态和结束后回落；模拟器开销与 Engine 开销分列。",
+        "| endpointReservations 扫全历史，同 run 关闭端点也保留；受管 App 仅 run 结束退役 | scope 级真实退役、有界池、跨重启持久地址 claim、活动索引 | 300/1000 case、晚到连接、丢库恢复后的复用、未知/配额及 App 冷启动成本 |",
+        "本方案依据用户场景、当前调用链和固定上游源码，不把仓库目录数量当成模块成熟度。主要吸收：agent-device 的 typed client、资源归属、串行启动和显式停止；MobileNext 的基础设备层/CLI/MCP 与测试作者层分开；iCTRL 的窄执行服务；Appium/Maestro/uiautomator2 的平台驱动与测试编排分工；mitmproxy 的数据面与交互分离；DITING 的来源与复测证据关系。吸收点、反例、确切 SHA/文件和历史 Pi 讨论见[架构审查记录](research/ARCHITECTURE-REVIEW-20261022.md)，持续项目总表见[调研入口](research/README.md)。2026-10-24 设备专项由当前主线程亲自核对并写入 §4.1，来源与现状纠正见[三端连接与操作结果研究](research/updates/2026-10-23-device-connections-and-operation-results.md)，不以早期子代理笔记代替最终判断。Mac 入口修订及当时的空闲退出调研、agent-device 源码依据见[当时修订](research/updates/2026-10-22-mac-runtime-lifecycle.md)；本版按用户最新要求取消自动空闲退出，此前审查对应各自快照，不能作为本版 Mac/Web 与共同生命周期已通过 Opus 的证明。"
+      ]
+    },
+    {
+      "path": "vilox/docs/DEVICE-RECOVERY-REVIEW-20261024.md",
+      "sha256": "488759ed84877f1941380adea654e9078152073bc2f95b706dad4c38efbd002a",
+      "bytes": 7561,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "vilox/docs/REFACTOR-STATUS.md",
+      "sha256": "d94732e1e254426d2093c51c76d0274fb0a921d90a6903f2b2118336651842f6",
+      "bytes": 113211,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/android-phone-20261027/CROSS-CURRENT.json",
+        ".checks/android-phone-20261027/CURRENT.json",
+        ".checks/execution-pipeline-20261025/CURRENT.json",
+        ".checks/execution-pipeline-20261025/REFACTOR-STATUS-before-final-09eab956.md",
+        ".checks/execution-reliability-20261027/",
+        ".checks/execution-reliability-20261027/CURRENT.json",
+        ".checks/execution-reliability-20261027/TEXT-CANDIDATE-ACCEPTANCE.json",
+        ".checks/execution-reliability-20261027/native-readiness-probes/occlusion-followup/native-hit-readiness-review.json",
+        ".checks/execution-reliability-20261027/native-readiness-probes/r11-offline-package-acceptance.json",
+        ".checks/execution-reliability-20261027/native-readiness-probes/r14-three-original-simulators-native-hybrid-r2/acceptance.json",
+        ".checks/execution-reliability-20261027/r13-deployment/",
+        ".checks/execution-reliability-20261027/r14-deployment/final-acceptance.json",
+        ".checks/execution-reliability-20261027/r14-deployment/shared-delivery-acceptance.json",
+        ".checks/execution-reliability-20261027/r5-acceptance-summary.json",
+        ".checks/execution-speed-20261027/CURRENT.json",
+        ".checks/executor-read-costs-80f3540/D-local-delivery/",
+        ".checks/final-delivery-20261030/",
+        ".checks/final-delivery-20261030/CLEANUP-MANIFEST.json",
+        ".checks/final-delivery-20261030/physical/FINAL-PHYSICAL-ACCEPTANCE.md",
+        ".checks/final-delivery-20261030/physical/final-per-device-audit.json",
+        ".checks/ios-attribute-demand-20261027/",
+        ".checks/ios-install-receipt-20261027/CURRENT.json",
+        ".checks/ios-install-receipt-20261027/diagnostic-three-simulator-r1/acceptance.json",
+        ".checks/ios-snapshot-next-80f3540/final-local-delivery/",
+        ".checks/maturity-repair-20261031/current5-native-build-provenance.json",
+        ".checks/maturity-repair-20261031/final-299-samples.jsonl",
+        ".checks/maturity-repair-20261031/final-299-{android,ios,harmony}-{status,details}.json",
+        ".checks/maturity-repair-20261031/harmony-recovery-status.json",
+        ".checks/maturity-repair-20261031/repeat-harmony-incident.json",
+        ".checks/maturity-repair-20261031/three-device-repeat-samples.jsonl",
+        ".checks/native-sdk-costs-9eaf5e0/followup-home-delivery/",
+        ".checks/native-sdk-costs-9eaf5e0/suite-diag2-full-acceptance.json",
+        ".checks/native-sdk-costs-9eaf5e0/suite-next-focused-comparison.json",
+        ".checks/ordinary-install-20261027/connection-retirement-receipt.json",
+        ".checks/verification/run-0ybsrzg0/results.json",
+        ".checks/verification/run-7mt0jtbc/results.json",
+        ".checks/verification/run-7xajxuik/results.json",
+        ".checks/verification/run-87bcgjs2/results.json",
+        ".checks/verification/run-9i52nhrh/results.json",
+        ".checks/verification/run-iit4vos4/results.json",
+        ".checks/verification/run-k5lg5cvg/results.json",
+        ".checks/verification/run-maai8i08/results.json",
+        ".checks/verification/run-p3gdqle_/results.json",
+        ".checks/verification/run-pegsfihl/results.json",
+        ".checks/verification/run-rbhfcqxr/results.json",
+        ".checks/verification/run-s5wvgz8_/results.json",
+        ".checks/verification/run-up8ndyhk/results.json",
+        ".checks/verification/run-vg70z5bz/results.json",
+        ".checks/verification/run-vojd89df/results.json",
+        ".checks/verification/run-xvrdcqwd/results.json"
+      ],
+      "historicalMeasurements": [
+        "当前同源 Android vivo 运行 `run_8111a4c3420c357273f5621c9168c905` 使用了 current Mobile/Demo APK（分别与安装包 SHA `a980c827…`、`6d1dac73…` 相同）、current Mobile preparation 和新的 direct network route。22 条适用用例中 16 条首次通过；6 条业务网络/后端用例因外部 backend effect 未确认而保持 `author_execution_not_completed`，没有被归因成底座输入失败，也没有重试覆盖原结果。该结果是 Android 当前物理链路的部分证据，不是三端完整矩阵通过。",
+        "当前源码 `1bd24310…` 的最终签名包已按设备完成原始完整矩阵：vivo X80 22/22、69 项检查；iPhone 12 22/22、69 项检查；Harmony ALN-AL80 22/22、72 项检查。共 66 次适用执行、210 项必需检查，每端来自单个完整运行，所有 attempt index=0。原四个测试文件实际为 24 条注册定义、每端 22 条适用，包含六条业务网络／Mock；此前将 16 条切片称为完整验收的说法已纠正。",
+        "Android／Harmony 最终 Run 为 `run_92de0c8af68fa7d3ebecc4672dbca883`，整体通过；iOS 完整通过列在 `run_daf7c83e66181b048bc99fa477a6ffea`，该混合运行的整体未决结论和其他端断连记录保留。没有拼接零散通过项。主线程实际读取并复核 849 份证据的 SHA-256／字节数，477 项必需资源关闭证明完整；另有 iOS 25 轮启动／关闭、50 次原生输入确认成功。",
+        "最终源码`fc9abb19…`的签名CLI／Engine／MCP运行包与唯一Studio已同源换装。原三端完整两轮132/132、420项检查通过，均attempt index=0；三个父网络和测试后端已关闭。最终包另有iOS三条动画／移动／延迟启用反例3/3、15项检查通过，Android100次冷启动首击100/100、100项检查通过；两者曾并发，资源指标不按单端归因。动态遮挡按用户决定未纳入。新的stdio MCP已读回最终完整报告并复用同一Engine，原Codex连接未冒称热刷新。",
+        "A1／B1／B2／A2相同四条定义全部48/48、240项检查通过，小基准中位观察减少Android12.95%、iOS13.34%、Harmony6.26%，每种仅两轮，不宣称完整套件同等收益或性能极限。最终压力结束后同一Engine39.33秒空闲平均单核0.20%，RSS采样峰值67.42MiB、末值62.95MiB；这不是长期泄漏证明。全仓17项检查已全部通过，收据`run-qpdpyak3/results.json`，源码前后一致。",
+        "最新源码 `b8c7d9f9…` 已在原三台模拟器跑完完整矩阵：各 22/22、合计 66/66 执行及 210 项检查通过，均为首次尝试；网络会话与临时后端已关闭。Android／iOS／Harmony 的用例累计墙钟分别为 171.36／438.55／342.60 秒；本轮共享 Engine 平均单核 CPU 20.72%、采样峰值 RSS 274.19 MiB，未包含模拟器、Worker 和执行器。完整套件整体提速尚未证明。CLI、Engine 与 Studio 已同源安装；Studio 显示本轮三设备通过记录，新建 MCP 会话也读回该结果并复用现有 Engine。最终全仓本地检查全部通过，源码前后一致；收据 `.checks/verification/run-7mt0jtbc/results.json`。结果和阶段统计分别见 `.checks/native-sdk-costs-9eaf5e0/suite-diag2-full-acceptance.json` 与 `suite-diag2-full-1-analysis.json`。",
+        "本轮改动已由 `perf/whole-suite-execution` 快进合入本地 `main`，提交 `0d4eec9`，未推送。先对原三台模拟器建立同定义基线：12/12执行、60项检查通过；未使用用户保留的真机。鸿蒙候选在源控件已经聚焦时，先读取新布局并核对同一目标、前台与几何，才省略重复聚焦点击；未聚焦仍正常点击，后续编辑及最终读回独立复核。候选不依赖 Demo 包名。",
+        "原 Harmony API23 模拟器 B／A／A／B 四轮单机、相同4条定义均4/4、20项检查通过，测试重试为零。两轮基线聚焦点击／组件查找各11次，两轮候选各4次；每轮7次实际文本插入均保留。10次 type 的累计耗时中位21.58→18.12秒（观察减少16.06%），4用例整体墙钟中位37.31→38.14秒，波动下未证明整套提速。该比较是原试验源码，不冒称与后续整理枚举后的最终源码字节相同；日志只按实际设备时钟窗口关联，见 `.checks/native-sdk-costs-9eaf5e0/suite-next-focused-comparison.json`。",
+        "最终源码将读取意图区分为聚焦、编辑和读回，避免多个布尔开关；195项鸿蒙检查以及 default／ohosTest HAP 构建已通过。最终源码身份 `f3792714…` 的 CLI／Engine 和原三台模拟器已换装，Studio 同源包已构建但未替换；整理后的源码在 Harmony 单机4/4、20项检查通过，原生日志实际为聚焦点击4次、文本插入7次。原完整三端套件两轮均通过，共132/132执行、420项检查、零用例重试；实际运行物为上述 `f3792714…`，不是追加诊断修复后的源码，三条网络会话及测试后端已关闭。并行复核复现：已聚焦控件的目标事实变化时会正确拒绝输入，但诊断错误地指向已通过的身份唯一性检查；源码已改为标记 target_facts 并保留原异常，前后对照及相关输入40项检查通过。追加源码首轮构建中，default HAP通过，ohosTest因 ArkTS 禁止抛出未限定类型而编译失败；已按平台类型规则保留 Error 类型的原异常，非 Error 使用固定错误，并重新生成和构建。修正后196项鸿蒙检查和两种 HAP 及同源 CLI／Engine／Studio 构建已通过；追加源码 `b8c7d9f9…` 已安装 Engine 与三端执行器。首次 iOS 准备的 native_connect 结果未确认，原准备资源按既有授权正式关闭，未派发测试输入，随后新准备成功；初次失败根因未确定。追加源码的 Android／Harmony／iOS 原生及 Hybrid 各16/16通过（分别49／52／49项检查）；之前两轮设备结果不能当作追加源码的验收。追加源码的完整网络矩阵、Studio 换装和全仓检查见上方最新状态。",
+        "已安装 H7 的 Android 正常模式连续启动／真实点击 **100/100**、300 次真实操作完成、25 次生效前重新定位，零用例重试、零未知输入。H7 整套第一轮 Android **22/22**、iOS **22/22**，Harmony **21/22**：一条重新启动后的前台确认失败，原操作明确结算为错误，完整轮次继续执行完成，不能宣称这轮全部通过；当轮209/210检查通过，另1项未执行。鸿蒙启动后点击30/30通过；滚动、关闭／启动及后台切回12次探针为11/12，系统日志另行捕获 SDK `pressHome` 在手机上先发 Win+D 再发 Home，触发竞争桌面切换。H8 改为一个官方 Home 按键，删除两种 SDK 适配器的 pressHome 封装，保持真实前后台确认与原期限；191项本地检查和两个 HAP 构建通过。H8 已同源换装；原失败探针12/12、48项检查、120次原生操作均通过，连续系统日志逐次确认12组仅 Home 按下／抬起，没有 Win+D、旧 pressHome 或重试，26项必需关闭有证明。这一根因不冒称解释 H7 那次独立启动失败。此前候选完整三端66/66和四轮A／当前／A／当前264/264均为历史独立证据，不冒充最终失败轮通过。当前 H8 原三端完整回归已连续两轮通过：132/132适用执行、420项检查，所有attempt index=0；801次输入完成、6次生效前拒绝、零未知。954项必需关闭有证明，三个父网络、临时后端、来源配置和日志读取进程均已收尾。独立新MCP读回第二轮并复用同一Engine，原生Studio已打开该轮封存通过报告。详细[当前交付报告](../.checks/final-delivery-20261030/CLEANUP-MANIFEST.json)及结构化收据分开保留，不反写H7失败。",
+        "基线 main `9eaf5e0`，分支 `perf/native-sdk-costs`，当前 GPT 单独执行。只复用原三台模拟器，三台真机继续释放。iOS 120 字符/秒事件将普通模式 661 字符输入宿主中位由 11.667s 降至 6.177s，约少 47.1%，完整 Unicode／混合值回读通过；Harmony 根据当前原目标空值省略无意义删除，并用官方 literal paste 避免 IME 改写标点，返回基线五次失败、新候选五次通过。普通模式基线／候选各三轮分别 36/36 次执行、180 项检查通过；新候选三端复杂输入矩阵 18/18、90 项检查通过。最终包已同源换装；安装后原 24 条定义（每端 22 条适用）连续三轮共 198/198 次执行、630 项检查通过，零测试重试。1198 次输入完成、13 次生效前拒绝、零未知，1433 项必需关闭均有证明。",
+        "三轮三端并发时 Engine 平均单核 CPU 21.57%／23.21%／22.86%，采样 RSS 最高 243.38MiB；结束后同一进程 45.55 秒空闲平均单核 0.20%、采样 RSS 最高 76.52MiB。不含执行器、Worker 和模拟器，短时观察不证明长期无泄漏。完整套件相对此前 G3 的中位耗时是 Android 慢 18.06%、iOS 慢 11.12%、Harmony 快 6.42%；不同窗口不能归因，不宣称整体提速、优于上游或性能极限。详见[本轮交付记录与阶段明细](../.checks/final-delivery-20261030/CLEANUP-MANIFEST.json)。本轮完成的是有界实验和合格改动交付，不是底座全部缺陷清零；没有新增提交、推送或合并。",
+        "交付状态补记（2026-10-29 UTC）：本轮实施与本地交付完成。全仓最终 25 项检查通过，冻结源码前后一致；CLI、插件、唯一 Studio 和共享 Engine 已同源更新。新 MCP 连接实际读回原工作区完整通过结果；安装后的原三端冒烟为 6/6 次执行、18 项检查、60 次输入完成，零测试重试，123 项必需关闭有证明。Studio 已实际显示并打开新报告。当前 Codex 旧 MCP 连接没有冒称已热刷新；三台真机保持释放，无新模拟器、无提交或推送。最终收据与性能限制见 [.checks 本轮交付报告](../.checks/final-delivery-20261030/CLEANUP-MANIFEST.json)。本状态文件为冻结源码之外的进度记录。",
+        "当前追加状态（2026-10-29 UTC）：最终 G3 已完成原三台模拟器三轮完整回归，共 198/198 次执行、630 项必需检查，所有 attempt index=0；20 次启动定位和三轮原搜索也通过。Android 在最终指针准入同步输入面、清缓存并复核目标，删除外层窗口稳定近似，普通读取不额外同步。1202 次输入确认完成、10 次生效前拒绝、零未知；1431 项必需关闭有证明，父网络、临时后端及来源均已收尾。主线程逐项复核原始记录。整套 Android 基本持平、iOS 约快 2.9%、Harmony 比单轮返回对照慢约 4.7%，不宣称显著整体加速。见[根因、阶段成本和实际限制](research/updates/2026-10-29-android-input-surface.md)。",
+        "D 已正式替换共享 Engine，原三台模拟器同定义回归共48次执行／150项检查通过；复杂场景另连续两轮共6次执行／228项检查通过。所有尝试index=0，原生输入均`settled_ok`，没有authorFailure。阶段日志已按实际请求和attempt关联，iOS连接中位不足0.2ms、候选读取约339ms、可见性与节点事实读取仍占主要成本；不存在“换传输就能解决”的实测依据。",
+        "详细计时和本轮自建日志读取进程已关闭，同一D安装物已通过正式drain／start重新启动，沿用原三台模拟器和数据。原24条注册定义（每端22条适用）的完整业务／网络回归已连续三轮通过：198次执行、630项必需检查，重试max=0，所有attempt index=0。1200条输入确认完成，另2条为反例测试中生效前明确拒绝，没有未知输入或authorFailure；1431项必需资源关闭都有证明，三条父网络会话已关闭，临时后端结束、工作区来源配置恢复。主线程已亲自核对原始回执、输入和资源证明，见`D-full-parent-review.json`。三轮Engine平均单核CPU为19.80%／19.40%／20.27%，采样最大RSS为213.25／211.09／215.27MiB；不含执行器／模拟器，也不是瞬时峰值。构建后研究文档的实测补记单列，不冒称已包含在`70ab22d2…`构建源码中。",
+        "真实已安装MCP另外完成1／8连接的90秒饱和只读压力，353987次查询零错误；8连接约4803次/s、RTT p95 3.051ms、Engine平均单核CPU 283.87%。这是约2.84个逻辑核的饱和读取，不与三端正常执行占用混算；没有发设备命令，9个测试MCP进程均退出，同一共享Engine仍运行。回执为`D-mcp-read-load/results.json`。Studio实际显示上述三轮完整回归通过；本Codex旧MCP连接仍未冒称已热刷新。",
+        "本轮只操作原三台模拟器。完整模型生成 Mock 矩阵9/9、TypeSafe实际决策3/3、模型生成输入提交3/3、已记录流程无模型复跑3/3，以及Android真实截图文字读取／视觉定位1/1，共19次执行、66项必需检查、141次原生输入通过。Mock覆盖正常、空结果、HTTP503，逐条核对实际交付响应体、规则命中和后端未改动；没有修改模型原始Flow或放宽预期。原6个失败项先修复后复测通过，另行保留，不混入完整轮次计数。",
+        "原鸿蒙两条失败安装均通过正式恢复取得同一派发入口的真实关闭证据，解析为 `not_dispatched` 并释放占用，保留原 `unknown` 和原错误，不重启或卸载。新 Demo 安装 `app_e670e7ef…` 约3.8秒 `settled_ok`，仅一条实际官方安装命令，执行源和材料均已关闭。原三模拟器的原生／Hybrid连续两轮、完整业务网络矩阵连续三轮通过，逐阶段计时已在当前Engine日志实际出现。最终补充收据为 `.checks/execution-reliability-20261027/r14-deployment/final-acceptance.json`；原换装收据中当时的待验收字段保留为历史，不回写过去的结论。",
+        "已通过 Harmony／providers／authority 完整 race 检查及四模块 vet；appsource 首轮新增测试漏置材料清理完成状态，修正测试条件后整包 race37.408秒通过，产品条件未放宽。最终复核仅删除重复赋值，随后 Harmony 全包 race109.722秒通过。实际 shell start 正负测试、原脚本绑定恢复、prepared但未产生ready的收尾检查均通过；没有把单测或安装成功算作自动化验收。",
+        "最终R14源码的全仓离线检查17/17通过，检查前后源码均为`ff3d5a99…`，收据`.checks/verification/run-xvrdcqwd/results.json`。包括Go全包vet/race、Worker、桌面、Rust、协议／布局／覆盖链接、打包检查、原生静态检查、空闲本机二进制构建／签名和集成／并发取消。该轮没有重复构建三端SDK，也没有部署另一候选；已经核对的同源原生包及实际模拟器运行分别保留。离线检查与设备性能窗口分开，不将构建CPU算作设备运行CPU。",
+        "原鸿蒙模拟器单机原生／Hybrid先完成16/16；随后三台原模拟器在同一工作区连续两轮，每轮48/48，共96次适用执行、300项必需检查通过，507次输入均取得`settled_ok`，所有尝试index=0，必需资源已核对关闭。两轮Run为`run_11962a7f…`、`run_831653bc…`，收据：`.checks/execution-reliability-20261027/native-readiness-probes/r14-three-original-simulators-native-hybrid-r2/acceptance.json`。该切片不含六条业务网络定义及独立遮挡反例。",
+        "约494.1秒采样窗口中，Engine平均单核18.39%、区间峰值73.89%、RSS峰值136.89MiB；同时最多采到三个作者Worker，只有一个Engine和一个iOS执行器。阶段存在包含关系，不能相加；窗口含CLI与Studio读取，未扣采样成本，不能据此宣称长期无泄漏或优于上游。原生调用、SDK、目标准备和选择器耗时均保留在同目录`execution-costs.json`。",
+        "完整原24条注册定义在三设备连续三轮通过，每台每轮22条适用、2条平台跳过，共198次适用执行、630项必需检查，1192次输入均为`settled_ok`、所有尝试index=0。Run依次为`run_88566cbd0588b7c156a74f384bb23a8c`、`run_1f97c70ae0ef34379e57150d12807325`、`run_4a1d970045330ff538219574988c236e`，分别330.76、341.82、349.77秒；包含六条业务／网络定义的实际抓包、Mock与后端状态验证。每轮必需资源分别459、458、458项已核对关闭，两个运行窗口合计六个父网络会话也正式关闭，验后无活动输入或设备占用。原始收据分别位于`native-readiness-probes/r14-three-original-simulators-full-r1/acceptance.json`（前两轮）和`r14-three-original-simulators-full-r2/acceptance.json`（第三轮），均在本轮`.checks/execution-reliability-20261027/`目录下。",
+        "| Android 5584 | 22/22 | 22/22 | 22/22 | 247.30秒 |",
+        "| iOS 27 | 22/22 | 22/22 | 22/22 | 340.02秒 |",
+        "| Harmony API 23／13582 | 22/22 | 22/22 | 22/22 | 271.64秒 |",
+        "上表耗时是各端22条尝试的累计执行时间，不是输入延迟；三端实际并发。两个完整运行采样窗口合计1030.31秒、983次采样，Engine CPU累计224.90秒、加权平均单核21.83%、采样区间峰值92.40%，RSS峰值182.69MiB；同时最多三个作者Worker、一个Engine和一个iOS执行器。100%CPU代表一个逻辑核，模拟器整个虚拟机的消耗另计。源码在全仓检查与三轮运行前后均为同一1358文件集合。",
+        "前两轮窗口的输入提交至完成点击中位数为Android207ms、iOS335ms、Harmony661ms，不包含提交前目标准备；目标准备中位数分别465ms、790ms、354ms。Harmony文本输入中位数3.40秒、iOS启动中位数2.95秒，仍有明确成本。iOS还按实际请求标识关联了原生SDK阶段，601次完整采集的混合中位数369.88ms，其中可见性及属性／命中点读取是主要成本，记录在前两轮目录`ios-correlated-sdk-phases.json`。阶段存在包含关系，不相加；不同输入混合窗口不能归因成相对旧版的性能收益，也不证明性能极限、长期内存稳定或优于上游。",
+        "R12 的原 Android 模拟器原生／Hybrid 两轮32/32适用执行、98项检查通过；原 iOS 模拟器经硬件键盘设置正负对照并恢复后，完整两轮32/32适用执行、98项检查通过。输入确定性和必需关闭证明已经逐项复核。这些是 R12 的实际证据，不转记为 R13 验收，也不包含另六条网络业务定义；iOS 动态遮挡独立反例仍未解决。",
+        "R13 的正式恢复已将原鸿蒙安装 `app_f9e7d2f…` 标记为 `resolution=not_dispatched` 并释放占用，旧 `state=unknown`、原错误和恢复历史保持不变。新安装 `app_45800e3…` 在 start 阶段再次失败：实际日志为 `SOURCE_DEADLINE_INVALID`。上一轮仅删除 Go 适配层的600秒上限，遗漏设备端脚本的相同限制；原 Go 测试替身没有执行该脚本，因此此前通过并未证明整条链。新加入的真实 start 脚本测试先据实复现900秒被拒绝，删除脚本中的重复上限后，900秒／1秒通过，0秒／负数仍拒绝。",
+        "历史R10冻结源码 `caa1b54f…` 的完整本地检查 `.checks/verification/run-p3gdqle_/results.json` 已24/24通过，源码前后一致；同源 CLI／MCP／Engine 插件和开发签名 Studio／DMG 候选均已离线构建核对，未部署或启动共享 Engine。其后新增的研究文档不冒充已打包内容，iOS动态遮挡与当前候选同源全链验收仍未完成。",
+        "随后复现并在源码修正了 iOS 动作准备未消费最终不可命中状态的问题：不可命中时不派发输入，在原期限内继续准备；最终命中点未知则明确报错。修复前5项检查中3项失败，修复后定向race检查和整个Authority模块race检查均通过（含子测试600项、330.691秒）；Go vet、Engine编译及布局检查通过。该增量已加入R11同源离线安装包，未换装共享Engine，不将旧包或模拟器弹窗观察算作新源码全链验收。SwiftUI动态遮挡误报仍是独立未解决项。当前记录见`.checks/execution-reliability-20261027/native-readiness-probes/occlusion-followup/native-hit-readiness-review.json`。",
+        "继续只在原 iOS 模拟器完成独立原生读取比较：单目标投影两轮96对、192次读取，没有稳定收益，未并入产品；另有四种采集方式各3次，结构候选约201ms、完整树约291ms、组合观察约565ms。实际大头是全树可见性及属性／命中点采集，而不是约25–30ms的目标预检。来源、失效首轮、实际测试计数及边界见[本次复核](research/updates/2026-10-28-ios-actionability-followup.md)。实验 Runner 不算产品换装；恢复 Engine 验收前须换回同源产品 Runner。iPhone和Android真机仍不操作，没有新提交或推送。",
+        "最终原生源码`d130d2ff…`已在同一模拟器完成三种就绪反例三轮9/9首次通过，以及原生／Hybrid原定义16/16首次通过（Run `run_7f1ff35795d90924b1a109b16de59726`，49项检查、80次输入完成，52条必需关闭记录／43个去重资源有一致证明）；遮挡失败和未纳入的6条网络／业务定义单列。231秒窗口Engine平均单核7.4%、RSS峰值134MiB；这是单模拟器负载，不与旧六设备窗口作提速归因。追加Run `run_8f95be235ea7975eb9ea539d3c1c5321`因环境中断未封存，仅前4条完成；只读保存原始数据库记录，未改写历史或重放输入。完整新源码回归和全产品交付仍待完成，不套用R9的完整检查和包验收。",
+        "iOS 原模拟器 A/B/A 三组各9/9首次通过。候选的整体速度收益没有成立，已仅撤回其额外字段映射源文件、重新生成原生身份，并保留全部实测和候选源码，见[SDK成本与试验结论](research/updates/2026-10-27-native-sdk-costs.md)。该轮结束时已切回原执行器；随后上述命中候选也被实际反例否定并撤回，没有使用用户保留的真机。",
+        "R6 原鸿蒙真机后台用例10/10、原API23模拟器1/1首次通过。同机顺序对照中，R5和R6这10轮的用例中位数分别5.661、5.692秒，background输入中位数2.459、2.483秒；R6窗口与主机检查和其他设备准备重叠，不构成隔离速度基准，**没有据此宣称提速**。该改动解决完成条件的语义缺口；保留原R5完整矩阵中的一次部分失败，其具体SDK异常被旧catch丢失，无法追溯。",
+        "六设备矩阵 `run_64ad19436510fed246217b5be0125abf` 已结束，使用原24条定义、同一工作区（各22条适用）。Android模拟器、iOS模拟器、Harmony模拟器、iPhone及Harmony真机均各22/22首次通过，五端切片的精确覆盖、证据、输入结算及关闭证明均已核对。vivo前5条通过，第6条启动时中断，剩16条未执行；整轮仍为未决。ADB服务器18:18:48的USB读写失败与该输入中断一致，随后仍多次重建；这证明连接中断，不足以确定线材、USB模式或系统驱动中的具体原因。USB弹窗本身不是此次启动失败的充分依据。",
+        "vivo随后通过正式reset-execution成功重建工具连接，没有重启手机、重放未知输入或改写原结果。原中断用例单独首次通过；随后一次完整复测遇到身份变化，用户确认发生意外自动旋转，按用户要求正常结束该轮并另起完整回归。最终 `run_582475b6c0dc2b590650c956a68fe11c` 已22/22首次通过：69项检查、141次输入完成，另1次在效果发生前明确拒绝；157项必需关闭有证明、父网络关闭，严格核对acceptance=true。此次重跑未改用例、断言、期限、重试或锁定手机方向。它与前一轮五端切片分开记，不拼成单轮132次全部通过。唯一原生Studio已实际显示本次vivo封存报告及全部适用行通过。",
+        "随后同源六设备完整运行 `run_fb8a25e96cbd894eb06967f661e926b7` 已 **132/132首次通过**，每台22/22，420项检查通过；799次输入完成，另1次目标变化在效果发生前明确拒绝。954项必需关闭均有证明，6个父网络已关闭，验后六台均连接、空闲且未隔离，严格评估 `accepted=true`、`issues=[]`。这是独立完成的一轮全部通过，没有拼接此前切片或修改历史未决结果。原24条定义、同一工作区、重试零、原断言／期限和设备方向均保持不变；Studio工作台已实际显示该六设备运行通过。",
+        "这轮各端耗时：vivo209.721秒、Android模拟器226.412秒、Harmony模拟器306.680秒、iOS模拟器345.165秒、iPhone449.233秒、Harmony真机485.233秒。490.548秒资源窗口中，Engine平均单核31.97%、区间峰值104.85%、RSS峰值218.625MiB；没有并发构建或重型测试，有短时元数据／文档检查。此前含USB中断的六设备窗口为29.27%／102.81%／186.75MiB，vivo单机重跑为12.85%／61.68%／152.98MiB。不同窗口负载不相等，不作速度或CPU改善归因；采样区间峰值也不是瞬时上界。详细逐端及阶段计时见 [R6运行测量](research/updates/2026-10-27-r6-runtime-measurements.md)。全部本轮父网络已关闭、临时fixture及日志读取进程已退出、原后端来源已恢复，旧历史义务未当成本轮资源删除。",
+        "随后完整复跑 `run_7088cf8764a717c1b61dd82e93964ea0` 仍按失败后继续的原策略跑完：另外五台各22/22首次通过；vivo为18通过、1失败、3未决，整轮保留fail，不能称为连续两轮六设备全部通过。首条失败的封存证据明确为横屏2400×1080，输入和回显文字均正确，但回显控件的可见性为false且有效边界为空；用户随后确认又发生转屏并锁定方向。其他未决项保留原始观察不可用／App范围错误，不倒推每条都由同一原因造成。780次输入均取得完成回执，954项必需关闭有证明，六个父网络正式关闭。",
+        "按用户锁定方向后的要求，另起完整vivo运行 `run_2782dfd1ee92b89dc533ca7adae86b24`，**22/22首次通过、69项检查通过**；141次输入完成，另1次效果发生前明确拒绝，157项必需关闭有证明、父网络关闭，严格评估accepted=true。实际首条成功证据读回竖屏1080×2400，未由自动化改动方向设置。用例执行219.631秒，223.350秒采样窗口Engine平均单核13.25%、区间峰值55.77%、RSS峰值212.969MiB；没有构建／重型测试叠加，有少量元数据和已有证据读取。最新验后六台均连接、空闲且未隔离，临时fixture退出、后端来源恢复。该单机复跑不改写前一完整Run的失败。",
+        "此前R5补充验收：Android模拟器、iOS模拟器、Harmony模拟器与vivo各22/22首次通过；Harmony真机完整矩阵21/22，一条后台切回部分失败保留。iPhone原始网络六条 `run_a4d5f2027b2af8e560356c01e0d708d3` 已6/6首次通过，20项检查、48次输入完成、113项必需关闭有证明，父网络正式关闭。见 `.checks/execution-reliability-20261027/r5-acceptance-summary.json`；它们不是R6完整验收。",
+        "已进一步按Engine请求标识关联两个iOS设备各148个请求的真实原生阶段：可见性快照中位约354–420毫秒，留证属性及命中点读取约238–304毫秒，标准快照约32–94毫秒。已重新选读当前WDA七份实现并明确属性、缓存和可见性语义差异，见[原生SDK成本与取舍](research/updates/2026-10-27-native-sdk-costs.md)。现有证据支持继续评估更精确的属性投影，不能支持删掉完整选择器、同帧变化或结果检查；没有为本研究增加产品开关或未经验证的优化。",
+        "R4 的四设备 Hybrid 连续 20 轮已实际完成：鸿蒙 ALN-AL80 真机、原 Harmony API 23 模拟器、iPhone 12 和原 iOS 模拟器合计 **80/80**，160 项检查、400 次输入完成，没有额外尝试或设备排除；720 条必需关闭记录均有一致证明。与 `5356e3c2` 在同设备、同用例及原断言下顺序对比，鸿蒙真机用例中位数 24.378→22.427 秒（观察减少 8.00%），原模拟器 13.667→12.752 秒（减少 6.69%）。这是单条用例重复验证，未随机交叉，不是 20 轮完整回归或通用性能上界。证据：`targeted-hybrid-owner-r4/owner-comparison-acceptance.json`。",
+        "R4 的 iPhone 原生及 Hybrid 16 条首次通过；6 条真机网络业务仍未覆盖，不并入通过总数。鸿蒙真机、鸿蒙模拟器和 iOS 模拟器第二轮完整矩阵已 **66/66 首次通过**，213 项检查、393 次输入完成、477 条必需关闭记录有证明；vivo 单机完整复测也已 **22/22 首次通过**，69 项检查、141 次输入完成、157 条必需关闭记录有证明。各父网络会话已正式关闭。证据分别为 `full-owner-transaction-r4-r2-harmony-ios/acceptance.json`、`full-owner-transaction-r4-vivo-r2/acceptance.json`；它们不抹除第一轮失败，也不能证明旧 SDK 连接失效的根因已修复。新 MCP 连接只读核对已通过并复用同一 Engine；当前 Codex 的旧 MCP 连接未冒称刷新。Mac 已可操作，现已实际看到唯一安装路径的原生 Studio 工作台（PID 45540）：共享 Engine 在线，最新三设备与 vivo 运行显示通过，第一轮五设备仍显示未决。只核对原生工作台列表，完整报告细节另由同 Engine 的 Web 页面与原始数据验收。",
+        "R4 的进程采样已单独整理为 `R4-RESOURCE-OBSERVATIONS.json`：四设备 Hybrid 重复窗口中 Engine 平均单核20.7%、峰值90.2%、RSS峰值131.8MiB；三设备完整矩阵窗口中平均23.4%、RSS峰值192.1MiB。后一个窗口部分重叠 vivo 执行和 Android 系统 Watchdog 故障；当时 Android 整个模拟器进程平均333.1%，不能把它归为 Engine 消耗。这些是实际窗口观察，未扣采样成本，也不宣称已做严格上游性能对比或长期稳定性验收。",
+        "CLI、插件来源、唯一 Studio 与共享 Engine 已换装到同一源码 `5356e3c2178af71b56d8544ae346ee288372e858a8bbfaee434ae8b162891846`，沿用原状态库、原工作区 `workspace_18c1934ce6ec70f8a56dc770e64c5862` 和原三台模拟器。源码前后仍为1327份文件、身份一致；没有新建模拟器、重启或卸载真机、修改签名账户。Engine和Studio的实际主进程各一个；运行中的Engine与当前安装payload字节一致，buildId匹配本轮候选。Studio已安装并运行；同源Engine的实际Web工作台已打开最新四设备报告并确认鸿蒙真机、检查项、输入确定性及收尾可见，截图和DOM见`studio-web-visual-check.json`。Mac锁屏使原生窗口目视核对仍未完成，Web核对不冒充Mac窗口验收。",
+        "| Android 原模拟器5584 | 22/22 | 22/22 | 原生、Hybrid、抓包、Mock、后端 |",
+        "| iOS 原模拟器 | 22/22 | 22/22 | 同上 |",
+        "| Harmony 原API23模拟器13582 | 22/22 | 22/22 | 同上 |",
+        "| Harmony ALN-AL80真机/API26 | 22/22 | 22/22 | 同上 |",
+        "| Android vivo X80真机 | 22/22 | 22/22 | 同上 |",
+        "| iPhone 12真机 | 16/16 | 16/16 | 原生和Hybrid；6条网络业务未纳入 |",
+        "五设备使用同一工作区、相同原24条注册定义，每端22条适用、2条明确按平台跳过。第一轮 `run_f9cf70b5e7a3ecf5274c1bc23ff55497` 为110/110、351项检查通过、672次输入全部完成，793条必需关闭记录（759个去重资源）有证明关闭。第二轮 `run_8143a2ad174d0ed046337c5a47aa88b6` 为110/110、351项检查通过、671次输入完成，另一次vivo点击因目标变化在效果发生前明确拒绝，随后重新定位的输入完成；795条必需关闭记录（760个去重资源）有证明关闭。两轮各5个父网络会话全部正式关闭。所有用例尝试index=0，未改断言、期限或重试配置；明确拒绝没有被改成完成。",
+        "iPhone两轮 `run_7eabfedaa9788faf269772102f9492ff`、`run_89aa46bd63b6e706bacbad756281dfad` 共32/32、98项检查、160次输入完成，104条必需关闭记录（86个去重资源）有证明关闭。它与第二轮五设备矩阵使用互不重叠的设备并行执行，构成六设备并发窗口。结束后正式清单确认六台均无hold、活动输入或隔离，连接可用。iPhone的最终空闲清单采于两轮全部结束后，未冒称第一轮边界有独立快照。",
+        "同一当前源码在原iOS模拟器、iPhone 12、原Harmony API23模拟器、Harmony API26真机上，同时执行原始Hybrid表单用例20轮：**80/80条执行、160项检查、400次输入完成**。每轮沿用原beforeEach关闭并启动App，实际打开WebView、DOM输入、回读、提交、断言；每次均为首次尝试、重试配置0，无设备排除。720条必需关闭记录对应520个去重资源，全部有一致关闭证明。20轮结束后六台设备均空闲、连接可用且无隔离。",
+        "| 鸿蒙API26真机 | 20/20 | 24.378秒 | 24.571秒 |",
+        "| 鸿蒙API23模拟器 | 20/20 | 13.667秒 | 13.951秒 |",
+        "| iPhone 12 | 20/20 | 8.037秒 | 8.325秒 |",
+        "| iOS原模拟器 | 20/20 | 8.371秒 | 8.965秒 |",
+        "总墙钟512.97秒；Engine累计CPU104.81秒，平均单核20.43%，约1秒采样CPU峰值95.37%，RSS峰值117.28MiB。窗口中有一次3秒系统采样和独立主机网络预检，不能作为无观测开销的基准。这是同一条用例的20轮定向压力验证，**不是20轮完整回归**，也不能证明历史故障已找到根因或优于上游。当前源码另有两轮五设备完整矩阵、两轮iPhone原生/Hybrid及输入对照，共计344次适用用例执行；不合并旧源码次数。",
+        "阶段记录显示，鸿蒙真机一次WebView所有者读取中位978毫秒、进程事实批读361毫秒；原模拟器分别507/302毫秒。真机Web绑定中位5.990秒、DOM只读检查约2.1秒，而原生操作回执的中位仅0.362秒。前者还包含重复硬件、前台App、进程与端点归属确认，不能把所有差额归咎于原生执行器或模型；这组固定用例不涉及模型推理。后续优化需在相同事实与断言下减少查询往返，再同机比较，不能简单删掉归属确认或宣称已经无优化空间。",
+        "原API23模拟器和API26真机分别运行同两条原始输入用例，各3轮；基线和新候选均12/12、66次输入完成，覆盖替换、清空、完整长值及追加，配置和断言相同、重试0。",
+        "| 鸿蒙真机输入中位数 | 7.474秒 | 6.222秒 | 观察减少16.75% |",
+        "| 鸿蒙真机输入p95 | 8.140秒 | 7.136秒 | 观察减少12.33% |",
+        "| 鸿蒙真机两用例累计 | 182.256秒 | 164.225秒 | 观察减少9.89% |",
+        "| 鸿蒙模拟器两用例累计 | 61.984秒 | 62.292秒 | 增加0.50%，未证实整体提速 |",
+        "真机替换/清空的中位数分别减少14.20%/18.35%，未修改的追加输入仅变化约1.25%，与减少一次采集的作用范围一致。基线先运行、候选后运行，未随机交叉且样本小；不宣称达到极限、普遍提速或优于上游。A/B的Engine CPU累计12.48/12.97秒，不宣称CPU改善；引擎重启影响RSS，不能作因果比较。",
+        "| 五设备第一轮 | 489.71秒 | 126.04秒 | 90.98% | 155.52MiB |",
+        "| 五设备第二轮，含iPhone并发负载 | 490.19秒 | 148.73秒 | 150.64% | 197.13MiB |",
+        "约1秒间隔的进程采样不是瞬时峰值上界。后一窗口有意包含第六台iPhone的部分执行，不能拿它当五设备独占对照；这两轮也不构成旧版对新版的CPU性能比较。没有构建或主机测试叠加在这些测量窗口。",
+        "回查原始封存记录和系统日志后，iOS失败已缩小到浏览器建立阶段、DOM绑定发布之前：原生打开页面已完成，随后App的Web进程实际启动、主框架加载完成；未找到App崩溃证据。原API把底层文本压成OPERATION_FAILED，原候选尚无入口cause日志，因此无法从17秒耗时或新一轮通过推断具体是哪个握手、注册或前台检查失败。Harmony原启动明确收到aa_start_completed_error；保留的当时系统日志活动缓冲从失败约11秒后才开始，且旧执行器没有保留命令退出码/输出，无法事后补出根因。两条原失败历史未改写。详细时间线与证据缺口见`HISTORICAL-FAILURE-EVIDENCE.json`。",
+        "源码 `b0aaf6ff720f` 的全仓本地检查已通过，17 项任务全部成功，检查前后源码一致，收据为 `.checks/verification/run-iit4vos4/results.json`。原 Android 5584、iOS 27、鸿蒙 13582 三模拟器的原24条注册定义已完整执行，运行 `run_b0191ea32591e06fd01428b6f1255d1a`：Android 22/22、iOS 22/22，鸿蒙21/22。共393次原生输入完成、1次明确失败，没有结果未知输入；444项尝试资源、39项运行资源及3个父网络会话均已关闭。",
+        "鸿蒙上一轮第一条 beforeEach 的系统 `aa start` 在约1.32秒返回失败，旧代码没有保留原始退出码与输出，历史根因仍未确认。源码 `203d3da43864` 仅增加与原请求关联的系统错误日志和对应测试，未加重试或等待；鸿蒙168项测试、主包/测试包构建及生成检查通过，同源 CLI/MCP 来源、唯一 Studio、Engine 已换装。原失败项定向通过，后续原三台模拟器完整运行 `run_88f4ce4eab8931f8e3243839ceccd7cd` 已结束：Android 22/22、鸿蒙22/22、iOS21/22，6项平台跳过；所有后续用例继续执行，没有未知原生输入，运行及网络资源正常关闭。",
+        "该完整运行无主机构建/测试重叠：耗时384.20秒，Engine CPU累计72.31秒、平均占单核18.77%、约1秒采样区间峰值59.66%、RSS峰值140.86MiB；这些是一次含失败运行的数据，不是长稳验收或优化收益。证据：`.checks/ios-install-receipt-20261027/diagnostic-three-simulator-r1/acceptance.json`。",
+        "iPhone 12 上通过正式 CLI 验证原 Vilox Demo（`dev.vilox.demo`，1.1.1/build 4）：安装 `app_6c9a10e3db24ffb7d8d052ff7782ccbb` 在 **11.694 秒**完成，取得本次 CoreDevice 和包名匹配的原生命令成功结果；本地命令与子进程关闭，占用释放。首次打开被 iOS 安全检查拒绝；包签名校验通过、描述文件覆盖本机，用户随后确认已在手机信任开发者，并明确允许释放那次已退出的启动占用。保留其未知记录和原始拒绝诊断后，另发起 `app_337ff7c19afda1c63a4bce37ff8a9efc`，**0.910 秒**取得启动成功结果并释放占用。未重启手机、未卸载 App、未重放原请求，当前 iPhone 无 hold、活动输入或隔离。",
+        "本次从原始命令日志确认：Authority 已给安装操作三分钟的绝对期限，但 iOS 适配层另外设置了两分钟命令期限，devicectl 实际在 120.003 秒时被终止，距原操作期限仍约40秒。执行失败又被统一改写成“安装回执未确认”，掩盖了原始错误。共享物理设备安装方法现沿用已获准的剩余期限，保留原始命令错误；普通安装及测试安装共用此方法，没有新增重试或延长期限。",
+        "性能比较：同一 iOS 模拟器完整22条，原方案315.64秒、试验317.85秒；后续核对发现试验前约70秒与另一会话的真机普通安装重叠，因此不满足隔离A/B条件，不能归因于方案。收益未建立，试验代码已撤回。Harmony HDC 命令对20轮均值82.98→63.80ms，但5条用例40.86→42.43秒，没有全用例提速证据。研究记录见 [生命周期及键盘性能](research/updates/2026-10-27-lifecycle-and-keyboard-performance.md)。研究文档在候选换装后仅补充了此隔离限制，未再改动产品源码。",
+        "最终同源候选在原工作区及原三台模拟器并发执行 `run_9de9cc167af9b60742431233d6858d6f`：原24条定义、每台22条适用，合计66/66次执行、210项检查通过，另6项明确平台跳过；396次原生输入均完成，没有额外用例尝试或未知输入。441项尝试资源、36项必需运行资源及3个父网络会话均正式关闭。三台验后均无 hold、活动输入或隔离，保留可用执行连接。原用例ID和manifest一致，保留原断言、重试和期限，移除的只是此前重点运行的testIds筛选。",
+        "本轮324.38秒，Studio全程打开、无主机构建或测试重叠。覆盖创建与封存的309次进程采样中，Engine CPU累计63.92秒，平均单核19.69%、采样区间峰值72.96%，RSS峰值138.59MiB，作者进程峰值3个。约1.05秒采样不是瞬时上界；未开启Engine阶段跟踪，不借用旧阶段数据，本轮也不是长稳或压力验收。",
+        "鸿蒙 API 23 的原实例「Vilox Final 20261021」（13582）运行 `run_4731d0e42da52e3a424d282deb9f9c2a`：9/9一次通过，28项检查、61次原生输入均完成，120项尝试资源与父网络会话均正式关闭，无额外尝试或未知输入。耗时145.76秒；约1.05秒采样间隔下，Engine CPU累计15.08秒、平均单核10.28%、区间峰值49.95%、峰值RSS123.36MiB。设备TCP清单已在真实鸿蒙模拟器路径中使用，未以隔离测试替代。",
+        "Android原实例 emulator-5584 运行 `run_c935f940bfd2cf23ad5eb655a65eb2bb`：同9条全部一次通过，28项检查、61次原生输入均完成，120项尝试资源与父网络会话均正式关闭，无额外尝试或未知输入。耗时54.93秒；Engine CPU累计10.45秒、平均单核18.80%、区间峰值41.03%、峰值RSS127.11MiB。",
+        "主线程已完成生产差异、适配接口及上下游调用复核：设备端口读取在网络锁外执行，读取失败保留实际诊断并明确失败，直连不增加设备查询；无机型或业务特判、兼容路径、用例／断言／超时修改。全仓本地检查17项全部通过，包含Go全包vet/race、Worker、桌面、Rust、契约、打包、原生会话与读取生命周期检查、Go二进制构建／开发签名、端到端冒烟及并发取消。收据 `.checks/verification/run-87bcgjs2/results.json` 的 `success=true`、`sourceUnchanged=true`，前后源码均为 `c4474313594e6cc2db1e8ddc71884ba9d9eb45b98acebdfc9e87669bef74b3a1`。Go检查耗时957.75秒；没有将本地主机测试计入设备性能窗口。",
+        "端口修正源码 `c4474313…` 的 CLI、插件、Engine 与唯一 Studio 已完成配套构建、开发签名和换装。原6条网络用例重点运行 `run_6acdb39833c9f2e6fb70cad6462eff59` 全部一次通过：20项检查、48次完成输入、108项资源关闭，无恢复或额外尝试；原失败搜索用例实际取得49159端口。最终完整运行 `run_c0bb668d8e73a8f10b7f09b8fa87cf51` 一次通过22条适用用例、69项检查，142次原生输入均完成，2条按平台规则跳过；没有恢复尝试或未知输入。146项用例必需资源及父网络会话均已正式关闭，设备最后无占用、无活动输入、未隔离，执行连接保留可用。Android／Harmony 适配全包 race、端口管理全包 race、网络端点及编排受影响路径 race、vet、契约和差异检查已通过；一次宽检查180秒耗尽于无关历史查询，最初缺少新端口接口的编排测试替身已经同步，原始失败日志保留，不把局部重验写成全仓通过。",
+        "完整运行耗时150.02秒。覆盖创建至封存窗口的143次进程采样显示：Engine CPU总计24.64秒，平均单核16.35%，采样区间峰值48.21%，峰值RSS137.11MiB；作者进程峰值1个。Studio全程打开，无构建或主机测试重叠，约1.06秒的采样区间不代表瞬时峰值上界。前面未完成全部用例的轮次工作量不同，不用来宣称提速。本轮不是压力或长稳测试，未开启Engine阶段跟踪，也不借用旧阶段数据。入口、系统名单、原始失败及逐轮结果在 `.checks/android-phone-20261027/CURRENT.json` 及同目录原始记录。",
+        "| 墙钟耗时 | 310.94秒 | 308.32秒 |",
+        "| Engine平均单核CPU／峰值RSS | 7.49%／135.09MiB | 7.44%／134.81MiB |",
+        "| Runner CPU秒数／峰值RSS | 43.40秒／359.45MiB | 43.58秒／359.58MiB |",
+        "候选可见性请求由24个属性减少到9–12个，但该阶段累计仅从32.14秒降至31.36秒；整轮0.84%的差距不足以证明提速，Runner消耗也没有降低。**不以属性数量下降代替性能收益，试验未进入最终产品。** 生产源码、测试及生成标识已恢复到 `698e72f` 的已验收实现，CLI、MCP插件、Engine、Studio也已恢复对应安装包；本轮只留下调研和验收文档变更。没有留下新旧两条属性路径。",
+        "两轮 **132/132 次执行、420 项检查通过**；795 次原生输入完成，另有 4 次 SDK 明确确认的动作前目标变化拒绝，无未知输入或额外用例尝试。882 项必需尝试资源、6 个父网络会话均正式关闭。运行分别为 `run_f451aea03d6497b40d55d9a8daacfd96`、`run_1a5c8f79a8b335c6b4cf23653d1605f1`。",
+        "鸿蒙两轮各 22 次 SDK `inputText` 的 P50 从基线 1959.5 ms 降到 1333/1342 ms；窗口 bundle getter 从 960 次降到 527/531 次。统计过滤了 hilog 旧缓冲区，保留原始日志。iOS 候选的额外全文值读取从 140 次降至 55/56 次，但该减少尚未形成整轮显著收益；主要耗时仍是 SDK 可见性、完整观察和原生操作。",
+        "Android 另外以同一模拟器、同一 22 条用例做单端旧版/新版对照，两边 Studio 均关闭、另两端不派发用例：108.22→104.22 秒，均 22/22、69 项检查通过，无未知输入和额外尝试。该对照未复现固定 5% 退化，但只有一对样本，不能据此解释全部并发波动或宣称普遍提速。运行分别为 `run_b3fb7adbbf1a9a45662ced5c694b5d8f`、`run_92cd5788d667dcd2250080eb3de7aa0a`。对照结束恢复新候选，不把旧版留作运行回退入口。",
+        "三端并发新候选两轮全程 331.30/337.85 秒；Engine CPU 64.96/66.27 秒，平均约 19.56% 单核，采样峰值 80.49%/68.18%，RSS 峰值 136.92/140.08 MiB。作者进程峰值 3 个。采样覆盖创建及封存，100% 表示一个逻辑核；不是整机 CPU，也不是长时间内存泄漏证明。基线平均 CPU 为 19.53%，因此不宣称 CPU 提升。",
+        "原 24 条注册用例已在六台设备上连续完整执行两轮。每轮每台 22 条适用用例，两轮 **264/264 次执行、840 项检查通过**，另外每轮 12 项明确按平台跳过。普通失败不会取消剩余用例。本轮没有失败或未知输入，也没有新增用例尝试；1602 次原生输入完成，另有 4 次 SDK 明确确认的动作前目标变化拒绝，原记录保留。两轮 1764 项必需尝试资源、12 个父网络会话全部经正式接口关闭。此前 vivo 三条原 Hybrid 用例还连续三轮通过，共 9 次重点执行。",
+        "- iOS 作者 RPC 继承原用例绝对 deadline。XCTest 主队列实际执行时准入，未退出的读不会与后续输入重叠；不扩大原 3 分钟用例和 30 秒动作期限。只读文本属性不额外索取无关可见性及全文信息。",
+        "- Store 移除正常启动时重复扫描历史、重建已维护索引和校验整库的工作；索引随原文档事务维护。历史同一数据库副本的打开阶段从两次 17.17/16.35 秒降为 3.80/5.11 毫秒；这不是整机启动时间。",
+        "| Android 原模拟器 emulator-5584 | 44/44 | 22.50 | 12.63 | 63.91 | 0.06 |",
+        "| vivo X80 真机 | 44/44 | 74.86 | 65.20 | 367.80 | 0.06 |"
+      ]
+    },
+    {
+      "path": "vilox/docs/CAPABILITY-MAPPING.md",
+      "sha256": "0fe93a82bd042e519a51bfd79f63d57a029cd2c53bd3d07479520582507a6792",
+      "bytes": 13843,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/verification/"
+      ],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "vilox/docs/V2-PROGRESS.md",
+      "sha256": "8dc9d7f4bcd7a1bbf76f788f390f83a947e9f7e439561771e37c3003b2d5cc1d",
+      "bytes": 89118,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/hub-engine-ledger-proof.json",
+        ".checks/ios-m0-m8-20261031/ios-current-delivery-proof.json",
+        ".checks/ios-m0-m8-20261031/ios-proxy-authorization-proof.json",
+        ".checks/ios-m0-m8-20261031/lab-fixture-tls-proof.json",
+        ".checks/m2-observation-publication-20261101/implementation-proof.json",
+        ".checks/m2-worker-step-trace-20261101/implementation-proof.json",
+        ".checks/m3-transparent-ingress-20261101/implementation-proof.json",
+        ".checks/store-document-block-20261101/implementation-proof.json",
+        ".checks/v2-31978c9a-lab-h2c-fixture-20261101/replacement-receipt.json",
+        ".checks/v2-59fa-host-command-investigation-20261101/findings.json",
+        ".checks/v2-59fa69e6-local-update-20261101/deployment-receipt.json",
+        ".checks/v2-9d98ae52-local-update-20261101/deployment-receipt.json",
+        ".checks/v2-android-reconnect-host-setup-20261101/",
+        ".checks/v2-b59-studio-config-20261101/",
+        ".checks/v2-cccf2-three-simulator-acceptance-20261101/three-simulator-status.json",
+        ".checks/v2-current-goal-parent-native-proof.json",
+        ".checks/v2-current-goal/log-manifest.json",
+        ".checks/v2-current-goal/results.json",
+        ".checks/v2-executor-replacement-preflight-parent-review-20261101/parent-review.json",
+        ".checks/v2-final-r2-harmony-lab-install-20261101/receipt.json",
+        ".checks/v2-final-r2-parent-integration-20261101.json",
+        ".checks/v2-harmony-lab-parent-20261101/parent-review.json",
+        ".checks/v2-ios-native-doubletap-keyboard-20261101/delivery-proof.json",
+        ".checks/v2-ios-native-final-diagnostics-20261101/products/",
+        ".checks/v2-ios-simulator-remaining9-20261101/execution-report.md",
+        ".checks/v2-m0-m8-deployment-receipt.json",
+        ".checks/v2-native-android-current-20261101/artifact-receipt.json",
+        ".checks/v2-native-contract-repair-ios-20261101/products/。Lab产品未重建。Harmony因native",
+        ".checks/v2-native-contract-repair-local-update-20261101/deployment-receipt.json。",
+        ".checks/v2-new-visible-android-simulator-20261101/，原用户AVD和数据均未修改。",
+        ".checks/v2-next-candidate-20261101/",
+        ".checks/v2-next-native-parent-review-20261101.json",
+        ".checks/v2-next-studio-20261101/",
+        ".checks/v2-real-fixes-build-20261101/parent-integration-review.json",
+        ".checks/v2-scroll-local-update-20261101/deployment-receipt.json。三模拟器唯一owner已接收新包与绝对Runner路径，先并发原失败ID定向，再按结果推进完整矩阵；不对真机派发。Native/父审/构建/换装完成不等于设备或完整产品通过。",
+        ".checks/v2-startup-performance-20261031/README.md",
+        ".checks/verification/latest.json",
+        ".checks/verification/run-08xe52o7/results.json",
+        ".checks/verification/run-0shll3xd/results.json",
+        ".checks/verification/run-2vri92j0/results.json",
+        ".checks/verification/run-d3o22l5e/results.json",
+        ".checks/verification/run-wyh4dek5",
+        "http://127.0.0.1:60125",
+        "http://192.168.1.14:60125"
+      ],
+      "historicalMeasurements": [
+        "| Engine | 输入准入、持久化、派发和结算分离；作用域内 defer 解锁；同一持锁代际复用检查；证据元数据、观察引用、原有通知同步封存 | FULL/fullfsync 保留；同 fixture 三轮中位 54.64→51.17ms，commits/op 11→10。约 6.35% 只是 Engine fixture 改善，尚无设备或整套提速结论 |",
+        "| Worker | 每设备常驻 Node、每 attempt 新线程；fd3/fd4 长度帧 IPC；stdout 只作日志；Go/TS 规范快照哈希；模块拆分；封存后清理临时目录 | Worker 171/171；真实进程、取消、崩溃、嵌套 Worker/子进程污染和恢复 race 测试通过。可信作者资源边界，不宣称 OS 沙箱 |",
+        "| 鸿蒙 | 本地 selector IR、Act/查询、统一会话/序号/deadline，复用原 UiTest 和 SDK 输入路径；丢失事实明确不可用 | 本机已有官方 SDK26（26.0.0.38），default/ohosTest HAP 实际构建通过，无新下载；250/250、C++ bridge 386 项检查通过，新 identity 两 HAP 也构建并核对。缺 SDK 的旧判断已过时 |",
+        "| 坐标点击 | 292ms |",
+        "| 整树观察 | 284ms |",
+        "| 候选读取 | 203ms |",
+        "- Worker 最终 **171/171**，Studio **380/380**、严格 TypeScript/Vite build 通过。",
+        "- 最终产物核对发现 iOS 工程仅有 NativeIdentity 文件引用、未加入实际 Sources phase，已在工程生成器修复；生产启动诊断引用来源标识，新增真实 PBX 编译成员断言。重新构建后，主线程逐架构检查当前 source/schema hash、随包 schema、产物 SHA 和模拟器严格签名；Android APK 与两份鸿蒙 HAP 的最终 SHA 也再次核对通过。未将 unsigned iphoneos 构建记为签名或真机验收。",
+        "| Worker | 主线程最终 161/161；严格 TS/build 通过；Go workersup 完整集及资格/原文保真真实 Worker 链通过 |",
+        "| Studio | 主线程 393/393、严格 TS、Vite build；9 项真实 React/Chromium 与 HTTP/类型负例通过；截图已父审 |",
+        "| 原生构建 | Android 233 项/assemble；iOS Act98/corpus18/TCP285、两类 generic build；Harmony288、两种 HAP build。父线程已核对三端当前文件清单、包 SHA、Schema、内嵌 source identity |",
+        "最终收据见 `.checks/v2-current-goal/results.json`，日志及 SHA-256 清单见 `.checks/v2-current-goal/log-manifest.json`，三端构建来源见 `.checks/v2-current-goal-parent-native-proof.json`。修复后整包测试期间 1697 个来源文件哈希保持一致；之后仅更新本节进度文档，最终收据单独记录这一文档差异。最终生成检查、Go build/vet、依赖校验和 `git diff --check` 通过。",
+        "| M0 测量与基线 | Lab 后端同实例本地/LAN 可达；`lab/bench` 保留同型操作及失败来源；启动恢复改用精确待恢复索引，同库网络恢复 473.852→229.020ms，原事实和事件一致 | 没有当前完整包同设备前后对照、竞品实测、3× 提速或千次稳定性；大库首次索引成本和真实共享启动仍待测 |",
+        "- **Android capture：** canonical 六路径、完整 owner、UID 由设备解析、原生 operation/event append+sync 已进主 App。nested Go module 同步 parent 的既有间接依赖后已重新生成来源并重建；最新 APK SHA `4c74468aba9b61d8a1590fce498da8a989407c81fc30b2b403d9a66c129a64a3`，Android source `3519ff50f267e3d7c1edc7826f4712a009871a2e59397527a5aa73da8de8cd29`；277/277 主 App 测试、双 ABI JNI 与 16KiB 对齐核对通过。Engine 全局设备 owner CAS、原请求不重放、最终事件页/退休闭合已接线，native 离线仅在未知事实成功落盘后隔离，存储损坏仍失败。原生事件缺口与游标同事务保存，资源关闭不能抹除历史抓包失败；六 RPC 的 4 项真实 API fixture race 已通过，最终联合检查与父审正在收口。不能宣称设备已启用 VPN 或抓包已验收。",
+        "- **真机及 Android 模拟器：** vivo 原安装 `app_e368…` 仍 unknown，原 ID reconcile 未确认结果；Android 原准备 `prepare_547890…` 的 native process 仍 unresolved，当前 carrier 5584 不等于旧 5600 的终止证明。iPhone 本次已成功签名、安装并启动 Runner，但 XCTest 在测试方法开始前等待 automation mode 60 秒超时（Code 1000），不是本次证书拒绝或旧 IP；原准备 `prepare_5cd859…` 保留。鸿蒙真机当前官方调试身份不可确认，现有签名材料也未找到 Lab bundle 对应 profile。未重放未知操作或拿模拟器结果替代真机。",
+        "- 原两项网络关闭 socket-refusal 失败已作保留源码/断言的隔离对照：先由本轮 fixture owner 确认无活动 run 并停止 PID 1780，证明 49152/49153 listener 关闭；随后原两项加九项关闭回归同进程 race 全绿。对照支持共享 fixture 监听干扰归因；旧失败未删除，产品断言未改。旧后端 PID 40471/60125 未动。对照收据 `/tmp/vilox-android-capture-socket-isolation-comparison.json`。",
+        "- 本批自动 Android capture 的旧 Orchestrator 测试夹具已适配正式准备、原 Run/Attempt 注册和 operations 退休合同；原准备失败阶段、错误码及 Worker 准入断言均保留，26 项测试族 race 通过。新候选的最终整仓检查、打包、共享换装与六端运行仍待闭合，当前运行服务依然是已批准的 b59/10b85282。",
+        "- Orchestrator 六族的相同准备缺口已在共享 fixture 所属层收口，保留原作者执行、Mock/录制回放、模型选择、失败取消和清理断言。子线程 34 族 race 通过；主线程独立复核并复跑六族及实际关闭证明，race 31.837 秒通过。未改变产品门禁、设备平台或用例预期；最终全仓复验仍待完成。",
+        "- 用户已完成 DevEco 登录并表示已申请材料。IDE 日志另确认自动签名会话新增了证书和 Lab Profile；该自动材料与用户手工申请记录分开核对，不冒充原 Mobile 证书。沿用 IDE 本次已填写的手动签名材料完成本地签名，临时配置随后逐字节恢复，33 项 Lab 源文件身份未变；未继续新增/删除云端证书。主线程独立运行官方 verify-app、verify-profile 均退出 0，实际包为 dev.vilox.lab、debug Profile、覆盖目标 UDID；原 15 项 ZIP payload 相同，仅增加官方代码签名元数据。安装包 SHA256 bd623b1c2a40fb19b180b5464e2a02f2531f4b805f16321d5407f16ed9f4985d。父审收据 `.checks/v2-harmony-lab-parent-20261101/parent-review.json`；当前未安装，未发布。",
+        "- 主线程完成最终差异及上下游复核后，冻结 2038 项源码，source `537a04bdad3477a7a46353047c79759a60402a6964475a4005f9638f38cf10d0`。完整本地检查 16 阶段全部退出 0，`success=true`、`sourceUnchanged=true`；Go 完整 race/vet 阶段 442.959 秒，原失败历史仍保留。收据 `.checks/verification/run-2vri92j0/results.json`，最终 `git diff --check` 通过。",
+        "- 同源插件 build `31978c9ad6f24307bc58e7cbf4bce812`、CLI/Engine、独立 Hub、Studio App/DMG 均已构建并核验。Hub 真实临时服务通过原请求 ID 重读、同 ID 同结果及正常退出；没有外部通知或设备任务。Studio 直接嵌入该插件的前端与 runtime，未二次编译它们；DMG 实际重算 SHA256 `963c9d1da1f6e413db86d18ebb2fe3ef6a9b63d4d4d74832bac6a13098f097c0`。整合父审收据 `.checks/v2-final-r2-parent-integration-20261101.json`。",
+        "- 当前共享 Engine 仍为 b59/10b85282、PID 81403、同一 store；本轮安装/启动后原 48 项资源记录逐项保持不变。31978c9a 候选尚未换装共享 Engine/CLI/Studio。此前授权指定旧候选，后续本机共享换装按明确部署授权执行；不涉及公开或商店发布。",
+        "- iPhone 新 preparation `prepare_49efe11387424789736e268cc934d169` 实际 ready，原接入已 closed。本次 automation mode 约 7ms；旧超时根因仍未得到证明。Lab 新安装 `app_bebb8b7a5d76f86d0090bacc9bdbb7f1` settled_ok；当前 35 项正式 MCP collect 成功，15 项 UI/forms 原 ID 子集已定位，尚未执行。实际缺口是 `device.route.*` 已有 API 却未提供 CLI/MCP/Studio 入口，正在从权威合同接线，不绕过正式入口。",
+        "| 原鸿蒙模拟器 | 35 项完整跑完，714.016 秒 | 21 pass / 4 fail / 10 undetermined；227 输入均终结，无 unknown。原断言/预算保留、retry=0，普通失败继续下一项。HTTP route 已关闭，原准备 e68f 经实际 Studio 关闭，CLI 确认 resources_closed。 |",
+        "- 当前原请求尚需核对：鸿蒙真机原MCP prepare超900秒后，同principal查询仍pending；vivo原install超过15分钟未返，不能以客户端期限代替真实终态。鸿蒙模拟器driver已退出原MCP，后续CLI跨principal NOT_FOUND不能证明原请求不存在，原unknown保留。系统许可后先核原请求/资源，再决定新接入或稳定签名换装；不重放或重装未知操作。",
+        "- Harmony默认600px/s使高密度同占比滑动过慢；按Android/iOS既有300ms默认时长换算，显式duration仍按官方SDK范围严格验证，不暗中改值。",
+        "原35/95义务不改；补充2例/12项用正式case.save→freeze→run独立封存。iPhone placeholder同值7/7通过，1536UTF16 fullReadback/appendReadback/AppEcho通过，末滚动长度标签超时仍保留undetermined。所有新代码还需主线程最终diff/上下游复核、统一签名打包和受影响场景运行。",
+        "9d98 旧候选原35项：vivo 16通过/18未定/1失败；iPhone 30通过/4未定/1失败（原26+剩9逐条合并，不重复计数）；iOS模拟器29通过/5未定/1失败；Harmony真机23通过/10未定/2失败；Harmony模拟器23通过/8未定/4失败。所有35项均有尝试记录；原Android AVD仍被显式替换generation误判阻在卸载前，未取得35项结果，不能称六端通过。独立补充2例/12项：两Harmony各12/12通过；vivo9通过/3未运行；两iOS各11通过/1未运行。原报告/未知input保持原样。",
+        "主线程已复核以下所属层修复及上下游：replacement使用效果代次而非观测文档revision；独立case继续与当前case重试分离，仅在原producer/session正式退休并有同owner/epoch新会话时继续；三端显式scroll区域不强加AX scrollable=true，省略区域仍以唯一真实事实推断；type以SDK完成回执确认操作、App格式化/maxlength归作者显式断言；iOS末SDK回执后不再查已退出App的窗口，后续每记录仍校验；Harmony默认滑动按300ms物理时长换算，显式duration不静默改写；iOS schema展开不再误当payload深度。",
+        "五个线程分别独占vivo、iPhone、iOS模拟器、Harmony真机与原Harmony模拟器，主线程负责原Android AVD。新iPhone prepare已成功并开始fresh route；vivo已发唯一Mobile更新。原AVD旧replacement已查询确认是planned/执行前拒绝，通过Studio正式清本机定位符后，用新APK生成全新计划replace_25dd05d3-504b-4137-a7cc-0552f6bf2dc5，尚待原计划回执；无旧未知操作重放。新批先受影响回归再完整35/95，普通失败继续，原35与补充2/12分开。尚无新批六端通过结论。",
+        "原Android replacement 25dd已通过实际Studio单次执行，uninstall阶段failed EXECUTOR_RETIREMENT_UNCONFIRMED；未重放。用户随后明确要求全新、带手机界面的实例，覆盖此前沿用原AVD限制。仅新建一个ViloxVisibleAcceptance20261101。首选ATD镜像确实启动EmptyHomeActivity空桌面，是主线程选镜像错误；尚无App安装/preparation/route/input。原ATD已退出，改用同一新实例名的完整Android35 default。官方769099654字节镜像已下载、与官方SHA1匹配，仅补齐SDK中缺失的4个镜像成员；已有成员全部逐字节相同。新桌面实例启动收据在.checks/v2-new-visible-android-simulator-20261101/，原用户AVD和数据均未修改。",
+        "新 Android35 default 已 boot-completed，HOME 实际为 com.android.launcher3/.uioverrides.QuickstepLauncher；主线程亲自检查 desktop-first-visible.png，桌面、壁纸、应用图标正常，已将窗口置前。唯一三模拟器线程正式安装 Mobile/Lab 并完成 prepare29a934，device7c6edc/session7328，独立reverse route已就绪；原35/95运行69985于13:47:12Z开始，普通失败持续执行后续case，无未知输入重放。首个Bio失败实际在type阶段match0，还没有到scroll，不能与iOS/Harmony的Bio滚动错误混记。",
+        "- cccf2 三端定向运行全部封存：Android 6 通过/2 失败/12 未决，iOS 7/1/3，Harmony 0/3/6；补充 Android/iOS 各 2 例、12 检查全通过，Harmony 1 通过/1 失败。新输入无 unknown，旧 unknown 未重放；各 lane 普通失败后继续其余用例。",
+        "- iOS 原封存 Bio/sheet 作者错误为 NATIVE_OBSERVATION_BUSY。原日志证明超时断连后最后一次同步 XCTest read 尚运行约 685ms/43ms，下一 app-context 在此间隙被拒；NativeServer 的 read 准入已移到实际 main queue，在旧同步工作退出后才申请 slot。取消不提前释放，不加重试/延长预算。原可见性义务仍须实跑。"
+      ]
+    },
+    {
+      "path": "vilox/docs/MATURITY-ACCEPTANCE-20261028.md",
+      "sha256": "3b5d743328b7cdc47f005505af8ee6b411999de31890f4fe2b6c56bc4f7578ac",
+      "bytes": 29660,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/continuation-2236c40-20261028/",
+        ".checks/continuation-2236c40-20261028/physical-performance-summary.json",
+        ".checks/super-complex-20261028/",
+        ".checks/super-complex-20261028/close-r21.py",
+        ".checks/super-complex-20261028/r21-final-simulator-acceptance.json",
+        "http://10.19.90.146:64822"
+      ],
+      "historicalMeasurements": [
+        "| 鸿蒙 API 26 真机 ALN-AL80 | Hybrid 38、基础 52、复杂业务 190、home/search 20，共 300/300；全部 index=0、retry=0，278 次用例输入及额外 1 次 App 生命周期关闭均结清，864 份证据完整；本轮资源全部关闭，手机已释放 | 原先 USB bulk 中断历史保留。正式 resetExecution 关闭原来源后开新来源完成后续组，未重启手机；不把新组通过写回原中断 Run |",
+        "| 原 Android API 35 模拟器 | 基础 49/49、复杂 Hybrid 38/38，分别 62.131s、28.143s；retry=0，123 次正常输入与 1 次注入前目标变化拒绝均有终结证明；14 份 DOM 凭证核验通过 | 本轮只复核这两组共享 Engine/模型改动，未宣称重跑 Android 复杂业务；执行器资源已关闭，原 AVD 仍运行 |",
+        "| 原 iOS 27 模拟器 | 复杂业务 190、独立长值 5、基础 49、复杂 Hybrid 38、点击探针 15、home/search 20，共 317/317；全部 index=0、retry=0，证据完整、cleanup closed | 六个独立 Run，包含长值重复检查，不能称作 317 条不同用例或一次完整矩阵。此前换网导致的 home/search 17 通过、3 未执行及原后端清理未知仍保留 |",
+        "| iPhone 12 | 复杂业务 190、home/search 20、独立长值 5、基础 49、Hybrid 38、点击探针 15，共 317/317；30 次适用用例执行均 index=0、retry=0，287 次输入结清，915 份证据完整；主线程已独立重新读取报告、原生完整文本和原始抓包；执行器资源全部关闭，手机已释放 | 六组独立 Run，包含长值重复覆盖。新包首轮曾被 Apple Security 拒绝启动 Demo，原 interrupted 记录保留；用户确认 Demo 为 Verified 后，正式独立启动成功，原来源关闭后重新接入 |",
+        "| vivo X80 | 既有 574/574、526 次正常输入和 5 次注入前目标变化拒绝记录保留 | 已按用户取用安排释放；本轮未再操作 |",
+        "iPhone 后续六组已由主线程重新读取 Engine 报告复核，273 次原生输入均匹配当前会话的 completed 回执，另 14 次 DOM 输入有 verified tool receipt；15/661/673/0 字符完整原生值逐字等于原断言。业务 45 条不同实际流量另经主线程完整语义审计，令牌轮换、原始/交付响应、状态序列、完整正文、Mock binding 状态及原后端响应全部匹配。证据为 `navigation-final-iphone-parent-completed-groups-audit.json`、`navigation-final-iphone-business-parent-raw-network-audit.json`。没有将新通过结果覆盖先前失败。",
+        "03:56 UTC 已正式关闭 iPhone 本轮接入 `prepare_f07e400689570182ef6d5a1e6fcf8460`；主线程随后重新读取正式准备记录和 readiness，确认 4/4 资源均有关闭证明，当前没有 preparation/session/activeInput/hold 且未 fenced，见 `navigation-final-iphone-parent-closure.json`。原 iOS 模拟器本轮接入也已关闭，4/4 资源有证明、无占用，见 `navigation-final-sim-parent-closure.json`；未关闭模拟器或抹除数据。三台真机均不再接收本轮测试输入。",
+        "iPhone 长值、基础、Hybrid 与探针的独立执行窗口为 534.386s。共享 Engine PID 19894 在该窗口的 CPU 时间增量为 28.97s，平均单核占比 5.421%，RSS 每秒采样峰值 132.344MiB；ps 衰减 CPU 样本最大 98.5%。这是共享 Engine 的指标，不是手机 CPU 或整机占用，也不证明瞬时峰值从未超过该数值。没有启用原生分阶段诊断，不能从这个均值推导慢步骤均为设备 SDK；原有输入性能优化空间仍见下文和输入成本调研。",
+        "该轮安装载荷为 `install_3f95d38e1e097dd2d81fa3995e685b10`，运行时 `runtime_10b60a1ca95383fbb09ff50083b24072`、Engine PID `80212`，源码快照 `937d258d…`。iPhone 当前新包首次验收的长值 5、基础 49、复杂 Hybrid 38、三条原点击探针 15 项通过；实际读取的 15/661/673/0 字符值与原断言逐字一致。原 iOS 模拟器同包长值 5、基础 49、复杂 Hybrid 38 项通过。未新建模拟器。",
+        "| vivo X80，末尾 14Q | 基础 49/49、复杂 Hybrid 38/38、复杂业务 190/190；另一次完整基础与 Hybrid 回归 87/87 | 业务中有两次 `NATIVE_TARGET_CHANGED` 在注入前明确拒绝，随后 Locator 重新读取目标；用例失败重试为 0，不宣称没有任何重新定位 |",
+        "| ALN-AL80，鸿蒙 API 26，末尾 0121 | 基础 52/52、复杂业务 190/190，另一次复杂 Hybrid 38/38 | 先前一次 Hybrid 只完成 8/38：模型选择 Back 离开 App，结果为 `AGENT_APP_CONTEXT_OUT_OF_SCOPE`；后一次通过不覆盖这次失败，导航稳定性仍须改进 |",
+        "| 原鸿蒙 API 23 模拟器，13582 | 基础 52/52、复杂 Hybrid 38/38 | 继续复用原实例，未新建或下载镜像 |",
+        "| 原 iOS 27 模拟器，56F741E8… | 首轮基础 48/49、复杂 Hybrid 38/38；键盘单项诊断 9/9，随后完整基础 49/49、复杂 Hybrid 38/38 | 首轮键盘确实未显示：原始截图与原生读取均为隐藏。系统日志同时记录硬件键盘可用；尚未证明具体触发条件，不能把单次复测通过称为修复 |",
+        "| iPhone 12，末尾 001E | 重启后首次完整 Hybrid 38/38、基础 49/49；后续第一轮基础 46 项通过、3 项未执行，Hybrid 38/38 | 长文本编辑步骤已完成，执行器因读取期间焦点变化返回 `NATIVE_READBACK_FAILED`，尚未比较最终值与预期；原失败保留。新增三条动画／移动／启用探针因当前真机 Demo 包缺场景而未执行，不计底座行为验收 |",
+        "| vivo | 103.314s | 31.059% | 146.016 MiB | 0.153s |",
+        "| 鸿蒙 API 26 真机 | 540.611s | 12.593% | 198.469 MiB | 6.454s |",
+        "- vivo 已完成两轮基础／复杂 Hybrid／复杂业务及原始六条业务，共 7 个 Run、574/574 检查；526 次输入正常结算、5 次目标变化在注入前明确拒绝、0 未知。原始六条业务另有 20 条实际流量与 6 个临时账户删除审计。全部本轮网络和路由已关闭，设备已释放；主线程重新读取 Engine 结果确认通过。",
+        "- 鸿蒙第一轮复杂业务 190/190、基础 52/52、复杂 Hybrid 38/38，第二轮业务 190/190、基础 52/52。第二轮 Hybrid Run `run_56c07d477edb8743fc2eaeb95a172402` 中模型 Back 离开 App，8 项通过、30 项未执行，21 次原生输入均正常结算；保留失败并继续原始六条业务，不能宣称两轮完整通过。",
+        "- iPhone 第一轮基础 Run `run_14473f3f7b03efec137810b746e32cb6` 未通过：占位文本两项通过，661 字符输入后焦点读取为 `1,0,0,0`，三项后续检查未执行。随后同轮 Hybrid Run `run_045cbe908edb32662c5eb2f3e0e66528` 38/38，第二轮基础 49/49、Hybrid 38/38；后者证明同一旧包间歇通过，不能替代新修正的验收。",
+        "同一候选在三台原模拟器连续三轮完整通过复杂场景，失败重试为 0；前后基础回归各 150/150。另有 Android 后台切回 10 次独立通过。关闭诊断计时后，同一安装载荷再次基础回归 150/150，Run 为 `run_a0d174633706a4e3ebbbed0fa03bd64c`。没有把不同候选或失败后的子集结果拼成一轮通过。",
+        "| 原 Android API 35 ATD 模拟器，emulator-5584 | 各 49/49 | 各 228/228 | 49/49 |",
+        "| 原 iOS 27 模拟器，56F741E8… | 各 49/49 | 各 228/228 | 49/49 |",
+        "| 原鸿蒙 API 23 模拟器，13582 | 各 52/52 | 各 228/228 | 52/52 |",
+        "| 1 | `run_ebed320f9d2846dab11e288af1b96a05` | 684/684 | 355.086s | 31.47% | 190.703 MiB |",
+        "| 2 | `run_ec70539cb370a8de1ff07945dff48415` | 684/684 | 347.876s | 31.403% | 189.484 MiB |",
+        "| 3 | `run_c9dc6225979b732441fc67699e0464bb` | 684/684 | 358.175s | 31.101% | 190.875 MiB |",
+        "三端队列等待中位数均约 0.001ms，P95 约 0.004ms。原生 RPC 包括传输和执行器 SDK；这些是宿主单调时钟的包含式跨度，不能把父子阶段相加，也不能把原生 RPC 全部归为设备 CPU。Engine CPU 平均值来自同一 PID 的进程 CPU 时间增量；100% 表示一个逻辑核。RSS 每秒采样，不包括模拟器和其他进程；ps 的 CPU 样本为衰减值，不能据此声称瞬时峰值从未到 200%。",
+        "Android 新窗口位置阶段在本轮完整验收程序中有 2092 份执行器计时，中位 46.841ms、P95 176.707ms；与采集阶段重叠，不能重复计入总耗时。原生树/组合采集仍共用原三秒预算；纯图像采集新增的位置判断上限为三秒，宿主操作截止和取消保持原语义。",
+        "仍有明确优化空间：iOS 基础回归约 660 个 ASCII 字符的原生输入实际约 11.664 秒，当前真实文本事件频率参数为 60；鸿蒙复杂轮中 41 字符的完整输入路径约 4.6–4.9 秒。后者包含焦点、选择、删除、插入和回读，尚未隔离 SDK 独占耗时，不能把全部时间归因于 SDK。没有为了缩短数字改成剪贴板、修改 App 值或省略验证。更高输入频率、其他输入机制和跨框架同设备性能优劣尚未验收，本轮不声称已优化到极限。",
+        "| ALN-AL80，鸿蒙 API 26，末尾 0121 | 基础 52/52；复杂 Hybrid 38/38，两个实际模型导航目标完成；重试 0 | 业务 Mock 用例当前声明仅模拟器，本次未声称真机业务网络验收 |",
+        "- 正常 Engine PID 为 `17935`，载荷 `install_29c48ddca3f3931fdbcc3ab535e2e5ec`；诊断计时已关闭。正常停止再启动使用同一载荷，不重编译、不切换源码。原三台模拟器重新接入后完成 150/150，用时 234.464 秒；Engine 平均单核占比 20.02%，RSS 采样峰值 171.938 MiB。该轮没有启用分阶段诊断，未把缺失的跨度当成零耗时。",
+        "原失败仍保留：r16 三轮复杂通过后基础为 147/150；r19 基础为 147/150；r20 为 149/150。r20 的错误点击帧为 `ev_24bda45e52d4b9d7d402cd887c55aba8`，后续帧为 `ev_7e827380e3d141719b0a221dc711d1d7`。旧报告在 `documentation-before-r21-closure/` 留档，不能用旧候选通过结果替代当前候选。"
+      ]
+    },
+    {
+      "path": "vilox/docs/SCREEN-PERCEPTION-DESIGN.md",
+      "sha256": "b491af38d173b33ffba5b4ce399472f251e0bd629ab57ebee426692515aa57a2",
+      "bytes": 16124,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/perception-implementation-20261025/",
+        "https://developers.openai.com/api/docs/guides/migrate-to-responses",
+        "https://docs.typesafe.ai/api/system-one",
+        "https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/OCR.en.md",
+        "https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/PaddleOCR-VL.en.md",
+        "https://github.com/RapidAI/RapidOCR",
+        "https://midscenejs.com/reference/"
+      ],
+      "historicalMeasurements": [
+        "后端采用前使用同一套三端截图比较：中英文、小字和数字、重复文字、深浅主题、WebView、自绘、滚动前后、遮挡与加载状态。分别记录文字错误、数字字段错误、定位错误、误通过、未找到/歧义处理、冷启动/热运行延迟和1/3/5并发资源。不拿文档榜单的准确率承诺手机UI准确率，不用放宽超时、降识别质量或修改期望来掩盖失败。",
+        "| 默认ORT线程，同一small模型 | 160ms | 490ms | 536ms | 867% | 1.50GB |",
+        "| ORT intra2／inter1，同一small模型 | 358ms | 894ms | 908ms | 568% | 1.48GB |"
+      ]
+    },
+    {
+      "path": "vilox/docs/EXECUTION-CONTRACTS.md",
+      "sha256": "81ccb8c59da7f9f5a2e72a3a3b0e7e2474ec7df97ca5cf31209be8203b9ccfc5",
+      "bytes": 24052,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "单页含必要元数据限制为 8 MiB，实时部分限制为 8 MiB；四页加实时部分的 snapshot 上界为 40 MiB，低于本机 RPC 的 64 MiB 限制。原文不会截断；单条记录不能进入页面时明确返回 `STUDIO_PAGE_ITEM_TOO_LARGE`。这些是内存边界，不是预分配或每次响应大小。",
+        "Mac/Web 每次工作区访问只有一个串行刷新协调器。首次连接、操作读回立即读取；SSE 在 80ms 内合并失效。已准备的 snapshot 和显式翻页公平交替，持续事件不能饿死翻页。是否替换页链由实际返回的 revision 决定；收到事件本身不取消页链。旧工作区、已销毁协调器和被新首个页面替代的旧 cursor 不得发布。仅来自同一实际 snapshot 的 drafts 和 versions 读取可以推进编辑器的 snapshotAsOf；实时读和单独下一页不能冒充这个边界。"
+      ]
+    },
+    {
+      "path": "vilox/docs/DEVICE-EXECUTION-PERFORMANCE.md",
+      "sha256": "3e08bbea04598c9e84ff28c58d264f6e9ea1312dbdc942815d2c4687578468ca",
+      "bytes": 33446,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "preservedResearch": "vilox/docs/research/history/excerpts/DEVICE-EXECUTION-PERFORMANCE-研究摘录.md",
+      "historicalReferences": [
+        ".checks/executor-read-costs-80f3540/",
+        ".checks/foundation-performance-implementation-20261025/",
+        ".checks/intelligent-demo-acceptance-20261025/{original-complete-report.json,full-suite-performance.json,ios-capture-phases.json,performance-breakdown.json}"
+      ],
+      "historicalMeasurements": [
+        "2026-10-29 UTC 追加整改：基于 main `9eaf5e0` 的原生 SDK 输入与读取对照见[最新实测](research/updates/2026-10-29-native-input-and-read-costs.md)。Android 已采用公开服务配置刷新窗口观察者，并在坐标确认前完成动画同步；输入派发保留同步完成，避免取好坐标后再次等待动画。普通模式启动／真实点击压力 100/100、完整三端 66/66 次执行和 210 项检查通过，零用例重试、零未知输入；原生 API 30／31／32／35 的源码检查及最终当前源码换装另行记录。私有输入窗口 token 诊断没有进入产品。iOS 120 字符/秒、Harmony 当前空值省略删除和原样文本输入已完成各三轮小基准及 90 项复杂输入检查。",
+        "整套提速已经补做 A／当前／A／当前四轮同模拟器完整对照，264/264 次执行、840 项检查通过。iOS／Harmony 中位墙钟分别仅下降约 1.01%／0.56%，Android 控制组慢约 1.35%，**不足以证明整体显著提速**。iOS 同种 661 字符输入约少 47.1% 是阶段收益，不扩大为整套收益。当前最慢端仍是 iOS 的原生读取、输入和 App 生命周期；不通过删除业务断言、就绪检查或独立采样来制造提速。下方 G3 等为此前轮次的历史记录，不能代替追加整改的同源交付。",
+        "当前追加状态（2026-10-29 UTC）：F 第二轮完整压力验证暴露 Android 启动过渡坐标失效，失败历史保留。G2 全读取同步完整三轮通过后，最终 G3 把同步收敛到指针准入，随后清缓存并按既有规则重新验证目标，删除外层窗口稳定近似。20 次启动定位、原搜索三端三轮，以及完整三轮 198/198 次执行、630 项检查通过。原模拟器整套耗时中位 Android 94.27s、iOS 312.27s、Harmony 256.23s；对比单轮 D 返回控制分别持平、约快 2.9%、约慢 4.7%，不宣称整体显著提速。Engine 平均单核 CPU 19.58%–20.42%，采样最高 RSS 227.95–252.69MiB。见[根因、阶段成本、交付回执入口及限制](research/updates/2026-10-29-android-input-surface.md)。",
+        "已安装 MCP 另做 1／8 个连接的饱和只读压力，90 秒合计 353,987 次查询零错误；8 连接约 4,803 次/s、RTT p95 3.051ms，所有测试客户端正常退出并复用同一个 Engine。该负载的平均单核 CPU 为 283.87%，与正常三端完整回归约 19%–20% 分开计算，不把它解释为原生输入吞吐或长期稳定性。",
+        "计划日期：2026-10-25（America/Los_Angeles）。2026-10-27 状态补记：**R6 已换装并取得一轮六设备132/132首次通过；后续完整重复保留vivo失败，用户锁定方向后的独立vivo22/22首次通过。性能与通用性计划尚未全部交付。** 下文第2、3、9节保留制定计划时的基线和实现快照，不作为当前安装状态；当前证据与未决项见[收尾状态](REFACTOR-STATUS.md)、[R6实测](research/updates/2026-10-27-r6-runtime-measurements.md)及[逐项完成审计](research/updates/2026-10-27-execution-completion-audit.md)。",
+        "| Android模拟器 | 275.4秒 | 92.7秒 | 182.7秒，尚未细分采集/等待/调度 |",
+        "| iOS模拟器 | 593.5秒 | 175.3秒 | 已记录完成采集234.9秒，另183.3秒尚未细分 |",
+        "| Harmony模拟器 | 463.3秒 | 198.1秒 | 265.3秒，尚未细分采集/等待/调度 |",
+        "iOS原生诊断日志在该矩阵窗口内有220条完成采集计时。其时间区间与该设备输入RPC没有重叠，故可以单列；候选读取、未完成采集、Worker/Engine/证据/网络等未计入这234.9秒。不可把未细分部分全部归因于Go或平台SDK。",
+        "- iOS“输入按键和Locator读取”53.51秒：5次输入7.53秒、17次完成采集40.09秒、其余5.89秒。该用例读取多种属性，不能通过删除检查或改预期提速。",
+        "- iOS“嵌套双列列表”67.73秒：12次输入10.72秒、19次完成采集22.56秒、其余34.45秒。滚动候选读取需继续计时。",
+        "- iOS“长文本/追加”62.26秒：输入21.50秒、完成采集31.57秒、其余9.19秒。",
+        "- iOS采集阶段累计可见性快照约139.74秒，节点事实/点击位置阶段约76.81秒；截图调用阶段仅约3.06秒。阶段计时包含该窗口内已记录阶段，不能与完成采集总时长再次相加。截图调用时间也不代表全部PNG编码、传输或存储开销。",
+        "- 三端矩阵墙钟594.95秒。Engine单进程1秒采样CPU中位10.5%、p95 29.1%、峰值104.8%，RSS峰值90.94MiB。单逻辑核为100%；不含Runner、Worker或模拟器。",
+        "- 8并发/240次独立本地HTTP Mock负载约159请求/秒，p95 82ms；这是已知有界负载，不是HTTPS/gRPC吞吐上限。",
+        "Android原生ACTION_SET_TEXT平均约69ms，不应为“全平台统一写法”改成模拟键盘逐字输入。iOS/Harmony的系统输入成本和API能力不同，统一动作语义与结果合同，不强行统一底层SDK调用数量。",
+        "| Harmony | 定向目标状态读取；合并本次窗口/几何/身份读取；减少inputText各子阶段的全布局和重复getter；核查SDK内部FindWidgets的idle/update行为 | API22/23与26能力分别验；replace与append、清空、键盘、长文本、原生句柄失效；低版本支持不能靠API26通过代证 |",
+        "- Maestro：吸收单独的采树/输入接口；其键盘等待超时仍继续，不能当作已确认焦点的保证，500ms输入间隔也不照搬到所有平台；不因它有快照恢复分支就继续叠加Vilox的重试层。",
+        "- Mobilerun Portal：吸收无障碍事件和上下文绑定。扩围复核修正此前判断：250ms更新只在悬浮层可见时运行，不是永久后台全树刷新；750ms受约束缓存用于其展示路径，不能作为Vilox下一次输入的事实。"
+      ]
+    },
+    {
+      "path": "vilox/docs/FOUNDATION-UPGRADE-PROPOSAL.md",
+      "sha256": "cdf7d1b375c247137392dbd05d01c25b7fa23ab836976641ba93beed1647d86e",
+      "bytes": 42710,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        "https://developers.openai.com/api/docs/guides/decisions",
+        "https://developers.openai.com/api/reference/resources/decisions/methods/create",
+        "https://docs.typesafe.ai/api/system-one",
+        "https://docs.typesafe.ai/images",
+        "https://docs.typesafe.ai/models",
+        "https://docs.typesafe.ai/primitives/box",
+        "https://github.com/codeceptjs/CodeceptJS/blob/0597db80b4e85e5f0f591ed18f3009e5e5c95d88/lib/helper/Decision.js",
+        "https://github.com/droidrun/mobile-jev/blob/395fc222beac4f059f9a0beb337d114a2b066e99/scripts/mobile-agent/policy.mjs",
+        "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/suite_utils.py#L223",
+        "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/validator/execution_loop.py",
+        "https://github.com/mobile-dev-inc/maestro/blob/da0f0f2b7ad32fc6f9b0b66cd3a36424892dd3e4/maestro-client/src/main/java/maestro/Maestro.kt#L443",
+        "https://github.com/mobile-next/mobilewright/blob/ae41e9e97ab8faa855501814593ab711bcdf2c29/packages/mobilewright-core/src/locator.ts#L429",
+        "https://github.com/perixtar/jev-e2e/blob/509f6376797563cf8ce140a3eb21b74a82c4f668/src/assertions.ts",
+        "https://github.com/tester-army/e2e/blob/69e123b17e04ed624df16d32f3b1ef95ce22c083/packages/decision/src/executor.ts",
+        "https://github.com/vercel/eve/blob/9f73f9dbe5841253657b9037614cb43887937fe8/README.md",
+        "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/core/src/agent/agent.ts#L1320",
+        "https://github.com/web-infra-dev/midscene/blob/5ba6f2382c1c8020c8538850900a88cb831cad13/packages/core/src/ai-model/models/jev/planning-decision.ts"
+      ],
+      "historicalMeasurements": [
+        "2026-10-25后续实施：Engine按需图像推导增加`agent.readText`，以`readText`用途绑定实际RapidOCR API或支持图像的Chat Completions／Anthropic连接。输入为明确截图/精确区域，输出绑定原截图及坐标系，保留原文与供应商实际score；VLM不伪造OCR置信度。复用同一HTTP传输与模型配置，不绑定Apple Vision，不自动安装或启动Python模型服务。已完成小型合成截图1/3/5并发和Go实际服务读回；具体取舍与未验收项见界面感知设计。",
+        "- 控制有效性优先使用明确状态代号和目标检查；不为每次动作重扫仓库、历史输入或重复计算整张截图 SHA。确需的产物校验移到保存/构建阶段，不把散列当作 UI 语义。"
+      ]
+    },
+    {
+      "path": "vilox/docs/CLI-REFERENCE.md",
+      "sha256": "52ff0e034ed61c4067e431fc79e41c7d69f257bb1ab641c5cbb6033c6948233c",
+      "bytes": 39494,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        "https://developers.openai.com/api/docs/guides/reasoning",
+        "https://platform.claude.com/docs/en/build-with-claude/effort",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking"
+      ],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "vilox/docs/NATIVE-PREPARATION.md",
+      "sha256": "4fde149074b26376e66bae1fde29f9277764f326a6ea12bb387f2b3be6659fdd",
+      "bytes": 14161,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "| Harmony 真机/模拟器 | 官方 HDC + 自己的 fport；API26 公开 UiTest 与 API22/23 extension 各自实现同一会话合同，由真实 SDK 能力选择，不是旧协议兼容。自己的转发缺失且无冲突时重建后核对当前 hello；不清理其他工具映射。 |",
+        "平台后端失败不自动换另一实现。API22/23/26、真机/模拟器分别验收，编译 SDK 版本不等于被测 App 的最低版本。Xcode27 框架本身的最低系统要求仍须运行验证；构建成功不承诺 iOS15/16 可用。"
+      ]
+    },
+    {
+      "path": "vilox/docs/PLUGIN-INSTALLATION.md",
+      "sha256": "9f9e7cb8444810c87b73bd84f66b39896121d9edc0183da289d1f20c0c10992b",
+      "bytes": 15624,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        ".checks/desktop-delivery-001",
+        ".checks/plugin-delivery-001",
+        ".checks/plugin-delivery-001/plugin",
+        ".checks/plugin-delivery-001/plugin\"",
+        "https://developers.openai.com/plugins/build/plugins"
+      ],
+      "historicalMeasurements": [
+        "version-tag URL and SHA256 pinned in `packaging/plugin_licenses.py`. The reusable"
+      ]
+    },
+    {
+      "path": "vilox/docs/history/PRODUCT-PLAN-V2.md",
+      "sha256": "fb3e86b1f38875ee1a4f9bc8e3ed66d3f300dff61585705f35d23408430f230e",
+      "bytes": 61271,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": "d27ac261ceba6759fdd48932bb953d4ba437d24d",
+      "historicalReferences": [
+        "https://appium.github.io/appium-xcuitest-driver/6.2/reference/settings/",
+        "https://appium.io/docs/en/3.5/ecosystem/drivers/",
+        "https://arxiv.org/abs/2508.15144",
+        "https://arxiv.org/abs/2602.07787",
+        "https://arxiv.org/html/2512.19432",
+        "https://developer.android.com/studio/gemini/journeys",
+        "https://developer.apple.com/videos/play/wwdc2025/344/",
+        "https://developer.huawei.com/consumer/en/doc/harmonyos-references/js-apis-uitest",
+        "https://firebase.google.com/docs/test-lab/migrate-faq",
+        "https://git.bilibili.co/app-public/goblin-x",
+        "https://git.bilibili.co/business/gradation_air",
+        "https://git.bilibili.co/deepblue/goblinx-admin",
+        "https://github.com/AppiumTestDistribution/mcp-appium",
+        "https://github.com/mobile-dev-inc/Maestro/discussions/2834",
+        "https://github.com/mobile-next/mobile-mcp",
+        "https://github.com/wix/Detox/blob/master/docs/articles/how-detox-works.md",
+        "https://httptoolkit.com/docs/guides/android/",
+        "https://maestro.dev/mcp",
+        "https://midscenejs.com/platforms/",
+        "https://mitmproxy.org/posts/releases/mitmproxy-12/",
+        "https://proxyman.io/charles-proxy-alternative",
+        "https://pypi.org/project/hmdriver2/",
+        "https://reqable.com/en-US/docs/capture/grpc",
+        "https://www.browserstack.com/docs/browserstack-mcp-server/tools/app-automate",
+        "https://www.sqlite.org/pragma.html#pragma_synchronous"
+      ],
+      "historicalMeasurements": [
+        "- iOS 单次原生操作的中位耗时约 1 秒。",
+        "| 等待机制 | 显式等待 | 两次层级相同才算稳定，最多 10 次，间隔 200ms | 应用空闲同步 | 无 | 无 | 不适用 | 自愈选择器 | 设备端事件 + 目标级可操作性检查 |",
+        "速度数据：Appium、Maestro、Midscene、mobile-mcp 都没有公开的独立单步延迟基准。社区报告 Appium 单次点击约 0.3–1 秒，属于非受控数据。Maestro 不稳定率低于 1%、Drizz “零不稳定”都是厂商自报。来源见附录。",
+        "| 目标已就绪时的单次点击 | Espresso 进程内同步 | Android 模拟器 P50 ≤ 80ms，iOS 模拟器 ≤ 250ms，鸿蒙模拟器 ≤ 200ms（§5.9） |",
+        "2. Engine 进入就绪等待循环，间隔 100ms。每轮会：",
+        "| Android | 94.27 秒 |",
+        "| iOS | 312.27 秒 |",
+        "| 鸿蒙 | 256.23 秒 |",
+        "- Android 用 `ACTION_SET_TEXT` 输入文字，约 70ms。",
+        "- **意图日志。** 派发前完成所需持久化屏障。保留当前真实持久性保证，直到替代日志已证明恢复完整性。若拆为追加日志与数据库投影，追加日志是恢复事实源，数据库从意图/结算重建；不得存在两份含义冲突的事实源。≤2ms 是测量目标，不允许省略屏障或吞掉写入失败。",
+        "- **Agent 崩溃。** Engine 自动重启 Agent，目标 3 秒内恢复，代际号加一。上一代未结算的动作按 §5.2 处理。",
+        "| Android | 94 秒 | ≤ 31 秒 |",
+        "| iOS | 312 秒 | ≤ 104 秒 |",
+        "| 鸿蒙 | 256 秒 | ≤ 85 秒 |",
+        "| 随机延迟 | 自动等待 | 每次渲染随机延迟 0–2 秒；用例里出现睡眠就判失败 |",
+        "| M0 Android 快链路 | 在现有 Android 执行器上实现一次往返动作：定位、等待、执行、校验都在设备端完成。证据改为后台写入，意图日志之外不再同步刷盘。每条设备车道一个常驻 Node worker | Android 模拟器点击 P50 ≤ 80ms；现有 Demo 套件 Android 整套 ≤ 31 秒；执行器被杀后 3 秒内恢复，不明动作经对账消解 |",
+        "| GoblinX | 移动开发者 | 抓包与 Mock（bapi gRPC、Moss、Neuron 埋点）；三端设备桥接；App 内 SDK 调试工具；Tauri 桌面；驱动本机 claude 或 codex 命令行的 AI 代理；可提炼回放脚本 | 每次工具调用都新起一个 Python 子进程；每步要一次约 3.5 秒的模型往返；动作靠 adb shell 或 hdc shell 逐条拉起；前后取证串行，每张约 0.65 秒；回放脚本是绑定单台设备的坐标；服务监听 0.0.0.0 且无鉴权；所有人共用一份提交进仓库的 CA |",
+        "| 平均每个测试的固定睡眠 | 约 26 秒 |",
+        "| 单步动作 | GoblinX：模型往返约 3.5 秒，加子进程、adb 或 hdc 拉起和串行取证；gradation_air：Appium 往返加固定睡眠 | 设备代理一次往返，目标 60–400ms；证据后台写入 |",
+        "| 等待 | gradation_air 靠睡眠，平均每个测试约 26 秒 | 设备端事件驱动，零固定睡眠 |",
+        "| 网络断言 | gradation_air 先睡 3 秒再筛记录；GoblinX 和 bmitmproxy 只能看 | 按步骤归属的请求断言，条件满足立即返回 |",
+        "- Xcode 26 录制与回放：https://developer.apple.com/videos/play/wwdc2025/344/ ；Android Studio Journeys：https://developer.android.com/studio/gemini/journeys"
+      ]
+    },
+    {
+      "path": "outputs/vilox-v2-implementation-20261031.md",
+      "sha256": "eed6edf1abbce2711213d8dd01619037e3a5a3fc6df03f20157509e1a277de79",
+      "bytes": 8035,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/vilox-v2-implementation-20261031-研究摘录.md",
+      "historicalReferences": [
+        ".checks/ios-v2-final-identity-proof.json"
+      ],
+      "historicalMeasurements": [
+        "| Go 全仓首轮 | 发现 workersup/编排、能力表测试、Chrome 夹具问题；Authority 在并发 FULL fsync 下触及整包 300 秒限额。原始失败保留 |",
+        "| Worker | 最终 171/171；workersup 全套 32.700s，Freeze 等针对性回归 12.912s |",
+        "| Studio | 380/380，严格 TS、Vite 构建通过；现有 unit 配置 Rust 源码检查通过 |",
+        "| 鸿蒙执行器 | 250/250、生产 C++ bridge 386 项；default/ohosTest HAP 构建与包内容核对；使用已存在 SDK26.0.0.38，无新下载 |",
+        "| 通用 netplane | 全套、相关 race 通过；query 1/16/64 条规则均每请求 448B、5 allocations |",
+        "| 平台 | 当前 sourceHash | 产物 SHA256 |",
+        "主线程再次读取 37/19/45 个实际来源文件、最终二进制架构、包内 schema 和产物 SHA，核对通过。iOS 完整路径和细节见 [identity proof](../vilox/.checks/ios-v2-final-identity-proof.json)，Lab 素材检查见 [package proof](vilox-v2-lab-package-proof-20261031.json)。",
+        "相同 Engine fixture 各 30 次、三轮：改造前中位 54.637ms，改造后 51.170ms，约改善 6.35%；commits/op 从 11 到 10。只证明这一 fixture 的 Engine 开销改善，不代表设备耗时、完整套件提升或方案中的 3 倍目标。没有删除输入持久化或减少正确性要求来提速。"
+      ]
+    },
+    {
+      "path": "outputs/vilox-v2-goal-20261031.md",
+      "sha256": "57572000c5454218dfaac6188d08fae9337f5766a00a03d8e149b0747f203a5b",
+      "bytes": 4689,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/vilox-v2-goal-20261031-研究摘录.md",
+      "historicalReferences": [
+        ".checks/v2-current-goal-parent-native-proof.json",
+        ".checks/v2-current-goal/log-manifest.json",
+        ".checks/v2-current-goal/results.json",
+        ".checks/v2-local-commit-20261031.json"
+      ],
+      "historicalMeasurements": [
+        "| Worker | 严格 TS、规范构建、161/161；真实 Worker 资格及原文保真链通过 |",
+        "| Studio | 严格 TS、生产构建、393/393；9 项真实 React/Chromium，截图已父审 |",
+        "主线程逐项核对三端来源文件、Schema、内嵌 source identity 与产物 SHA。iOS physical 和 Harmony 产物没有正式发行签名；构建成功不代表已安装或已在设备运行。",
+        "- `vilox/.checks/v2-current-goal/log-manifest.json`：日志 SHA-256 清单；原始日志在同目录 `logs/`。"
+      ]
+    },
+    {
+      "path": "outputs/vilox-global-design-audit-20261031/方案.md",
+      "sha256": "5a11167b34a56c9bfff44833794b5653166285aa0e0ecddc76e61f5a05a8353d",
+      "bytes": 33307,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "Dev 交给 Test 的包来源可以包含代码 SHA、构建任务、模块摘要。这是来源声明，不授权 Test 自己读取源码；来源无法由安装物核实时，显示“来源未核实”，不能以签名正确替代内容正确。",
+        "例如最新搜索会话中的 89/96 封面角标，文字样式来源、主站字号/留白、图片宽高比和 60 长度限制是不同条款；必须分别声明适用输入和检查。源码通过并不证明安装后的实际显示，旧 vivo a284 也不能验后来才包含的 a871 修复。",
+        "| Android | 183.183s | 98.976s | 84.207s | 129ms |",
+        "| iOS | 382.446s | 122.314s | 260.132s | 1420ms |",
+        "| Harmony | 367.010s | 129.339s | 237.670s | 2804ms |",
+        "本次沿用有 SHA/行范围的扩围记录，并重新取回、校验和选读了 MobileNext 传输、Mobilerun Portal 编辑、iCTRL 事件合成、ARTEMIS 完成回调四份固定源码。历史总表包含 142 个公开项目，不意味着 142 个都深入审完，更未运行全部产品横评。"
+      ]
+    },
+    {
+      "path": "outputs/移动广告研发自动闭环方案-2026-09-22.md",
+      "sha256": "92a46ba31a990c70c0b0530b5a1c2c8c3acdda0901344a13ea92feb08c248f8d",
+      "bytes": 30464,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [
+        "https://github.com/appium/appium",
+        "https://github.com/mobile-dev-inc/maestro"
+      ],
+      "historicalMeasurements": [
+        "- SHA256：`1fd083cd2b64ee7f51a3cadb2231fed985cb53ae1de0ddb1b9d69960978b2a8f`",
+        "- **时序：** 首次下载、5秒后半隐藏、结束页倒计时、toast与动效要从触发前录制并保留时间线。一次静态截图不能证明过程正确。",
+        "- XMind：上述SHA256；原topic/图片已保留到任务临时分析文件，原件未修改。已查看封面状态及宽屏参考图片。"
+      ]
+    },
+    {
+      "path": "outputs/Mac移动测试体系产品方案-含Artemis评估-2026-09-22.md",
+      "sha256": "b5c728264ffba8055b0e917324a8a352b422023927f164a617783f96afce9843",
+      "bytes": 31466,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/Mac移动测试体系产品方案-含Artemis评估-2026-09-22-研究摘录.md",
+      "historicalReferences": [
+        "https://github.com/AirtestProject/Airtest",
+        "https://github.com/allure-framework/allure2",
+        "https://github.com/appium/appium",
+        "https://github.com/bavix/gripmock",
+        "https://github.com/bufbuild/buf",
+        "https://github.com/fullstorydev/grpcurl",
+        "https://github.com/google/artemis",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/.env.example",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/README.md",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/agents/checker/checker.py",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/config/artemis.jsonc",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/packages/artemis-client/src/artemis_client/models.py",
+        "https://github.com/google/artemis/tree/371aa6df56880643da57b30da936e9812fb0ec66/packages/artemis-client",
+        "https://github.com/mobile-dev-inc/Maestro",
+        "https://github.com/pytest-dev/pytest",
+        "https://github.com/robotframework/robotframework",
+        "https://github.com/web-infra-dev/midscene",
+        "https://midscenejs.com/integrate-with-any-interface",
+        "https://midscenejs.com/midscene-test/extend",
+        "https://midscenejs.com/midscene-test/use"
+      ],
+      "historicalMeasurements": [
+        "内部CI/资产构建者生成兼容schema包；QA只读取它。包级测试可以在不知道源码SHA时执行，但必须记录包digest和来源未知，不能声称验证了某个提交。",
+        "UI存在、可见、可点击、位置正确和动作后上报是不同断言。倒计时、首次下载、5秒半隐藏要有时间线；几何用实际bounds；图像辅助判断保留原图和区域。原始拍屏照片不能直接作为像素基线。",
+        "2. 一个明确的启播/5秒控件状态变化；"
+      ]
+    },
+    {
+      "path": "outputs/自然语言手机测试工具-最终产品设计与源码选型-2026-09-22.md",
+      "sha256": "c490d6282f891a9bba9f893782fdbf4eeec3324684093bef466fd526a21b7b92",
+      "bytes": 81634,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/自然语言手机测试工具-最终产品设计与源码选型-2026-09-22-研究摘录.md",
+      "historicalReferences": [
+        "https://ai.google.dev/gemini-api/docs/computer-use",
+        "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/README.md",
+        "https://github.com/MarissaFamularo/citation-verifier/blob/f9058642274033e62855d3066988418fefa2e272/src/lib/paperVerify.js",
+        "https://github.com/X-PLUG/MobileAgent/blob/11cea575561fb7800b5fb6b6cafa56f7a91de11f/Mobile-Agent-v3/README.md",
+        "https://github.com/X-PLUG/MobileAgent/blob/11cea575561fb7800b5fb6b6cafa56f7a91de11f/Mobile-Agent-v3/mobile_v3/run_mobileagentv3.py",
+        "https://github.com/X-PLUG/MobileAgent/blob/11cea575561fb7800b5fb6b6cafa56f7a91de11f/Mobile-Agent-v3/mobile_v3/utils/harmonyos_controller.py",
+        "https://github.com/appium/WebDriverAgent/blob/00c38220c3e84906c965b996ffc4c12d09fef62f/WebDriverAgentLib/Commands/FBTouchActionCommands.m",
+        "https://github.com/appium/WebDriverAgent/blob/00c38220c3e84906c965b996ffc4c12d09fef62f/WebDriverAgentLib/Utilities/FBScreen.m",
+        "https://github.com/autodevice/autodevice-js/blob/e7dc45dc5fe998e6e8191262beb9003d40720beb/packages/sdk/src/client.ts",
+        "https://github.com/babelcloud/gbox/blob/2e83ee895086c285ab4957ae8531bb6532935a85/README.md",
+        "https://github.com/babelcloud/gbox/blob/2e83ee895086c285ab4957ae8531bb6532935a85/packages/cli/internal/client/client.go",
+        "https://github.com/bufbuild/protocompile/blob/386f9fcfc7b9c23d74a5e00f5efb725b1bb930fd/compiler.go#L54",
+        "https://github.com/bytedance/UI-TARS/blob/582f3a7ea5d285ee8ed9e2e84048d1ab01453c49/README.md",
+        "https://github.com/bytedance/UI-TARS/blob/582f3a7ea5d285ee8ed9e2e84048d1ab01453c49/README_coordinates.md",
+        "https://github.com/chopratejas/invalidate/blob/d6ed0ea4e72660408dc175cd20caf6cb8658e9b0/src/invalidate/policy.py",
+        "https://github.com/droid-ash/finalrun-agent/blob/1269199f92246e7254a5ab5a5174aa2f4df2dc20/packages/device-node/src/device/ios/IOSSimulator.ts",
+        "https://github.com/droid-ash/finalrun-agent/blob/1269199f92246e7254a5ab5a5174aa2f4df2dc20/packages/goal-executor/src/TestExecutor.ts#L551",
+        "https://github.com/droid-ash/finalrun-agent/blob/1269199f92246e7254a5ab5a5174aa2f4df2dc20/packages/goal-executor/src/ai/VisualGrounder.ts",
+        "https://github.com/droidrun/droidrun/blob/4f168cbbfa3134a7acca6ab7f96d8d059c249df5/mobilerun/agent/droid/droid_agent.py",
+        "https://github.com/droidrun/droidrun/blob/4f168cbbfa3134a7acca6ab7f96d8d059c249df5/mobilerun/tools/ui/ios_provider.py#L66",
+        "https://github.com/elazarl/goproxy/blob/0108e0fc46d3ac7b5d0b865b26c6d092fed74a9a/http2.go#L103",
+        "https://github.com/envoyproxy/envoy/blob/c140f1779559c44797ddfbb79007b0e2c82d3be6/docs/root/configuration/http/http_filters/tap_filter.rst",
+        "https://github.com/fullstorydev/grpcurl/blob/cfa6ff68868284de47db88318a835c00b36d8777/desc_source.go#L43",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/agents/checker/checker.py#L295",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/agents/validator/execution_loop.py#L169",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/agents/validator/precondition_xml.py",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/graph/checkpoints.py#L1124",
+        "https://github.com/google/artemis/blob/371aa6df56880643da57b30da936e9812fb0ec66/artemis/graph/graph.py#L965",
+        "https://github.com/httptoolkit/mockttp/blob/7d03b2d97d1ee82969780d0878dfb744aba2c6ae/src/mockttp.ts#L408",
+        "https://github.com/jerryjliu/docjev/blob/9ed0fe05984ce1906af9272b8b400c8d46520f98/README.md",
+        "https://github.com/jkudish/jev-mcp/blob/69ffb4b49c88802ec6e49b883f4a36b91d23197e/src/index.ts",
+        "https://github.com/lqqyt2423/go-mitmproxy/blob/3f5b4f8ee19d58784c6332ec946f46d3c2b2e73b/proxy/attacker.go",
+        "https://github.com/minitap-ai/mobile-use/blob/62913c933e21b27da353a89316a09f60525af496/README.md",
+        "https://github.com/minitap-ai/mobile-use/blob/62913c933e21b27da353a89316a09f60525af496/minitap/mobile_use/agents/contextor/contextor.py",
+        "https://github.com/minitap-ai/mobile-use/blob/62913c933e21b27da353a89316a09f60525af496/minitap/mobile_use/agents/orchestrator/orchestrator.py",
+        "https://github.com/minitap-ai/mobile-use/blob/62913c933e21b27da353a89316a09f60525af496/minitap/mobile_use/clients/ios_client.py#L279",
+        "https://github.com/mobile-dev-inc/maestro/blob/c436d39f2ba07c4241b7712f85aa5e889d90d62b/README.md",
+        "https://github.com/mwitkow/grpc-proxy/blob/2866842de9a5e5e7c4916394e68b30fab0b0c282/proxy/handler.go",
+        "https://github.com/openharmony/testfwk_arkxtest/blob/719fdf9c14e739fe1926a0cabbac714a7095439e/README_zh.md#L1874",
+        "https://github.com/openharmony/testfwk_arkxtest/blob/719fdf9c14e739fe1926a0cabbac714a7095439e/uitest/core/frontend_api_defines.h#L398",
+        "https://github.com/protocolbuffers/protobuf-go/blob/dcb66ef29d5e2a9420273f86407f493298804ec3/types/dynamicpb/dynamic.go#L80",
+        "https://github.com/sudorandom/fauxrpc/blob/b7f5fff7e60813382509c35affdc8e5fb3afa330/private/server/handler.go",
+        "https://github.com/web-infra-dev/midscene/blob/d9d728479423a7e839b51f9e6e66275b63c83964/packages/core/src/device/index.ts#L204",
+        "https://github.com/web-infra-dev/midscene/blob/d9d728479423a7e839b51f9e6e66275b63c83964/packages/core/src/test-runner/engine/run-collected-case.ts",
+        "https://github.com/web-infra-dev/midscene/blob/d9d728479423a7e839b51f9e6e66275b63c83964/packages/harmony/src/hdc.ts",
+        "https://github.com/web-infra-dev/midscene/blob/d9d728479423a7e839b51f9e6e66275b63c83964/packages/ios/src/device.ts#L492",
+        "https://github.com/wuyoscar/jev-skill/blob/4d6efbc5b87a4172524ad4ab4590aef077fdc13b/evals/RESULTS.md",
+        "https://github.com/zai-org/Open-AutoGLM/blob/86f55382982fb054e8fc98ca80609dff8a2cdc3c/docs/ios_setup/ios_setup.md",
+        "https://github.com/zai-org/Open-AutoGLM/blob/86f55382982fb054e8fc98ca80609dff8a2cdc3c/phone_agent/agent.py#L136",
+        "https://github.com/zai-org/Open-AutoGLM/blob/86f55382982fb054e8fc98ca80609dff8a2cdc3c/phone_agent/xctest/device.py#L9",
+        "https://github.com/zhuyansen/jev-search-rerank-eval/blob/c896f14e944182e17a002dd7546f06ba3788d586/README.md"
+      ],
+      "historicalMeasurements": [
+        "已核对 `/Users/aeatho/Downloads/视频样式NA.xmind`：1 个 sheet，474 个主题，259 个叶子，11 张内嵌图片。文件 SHA256 为 `1fd083cd2b64ee7f51a3cadb2231fed985cb53ae1de0ddb1b9d69960978b2a8f`。**259 个叶子不等于 259 条独立测试。**",
+        "对“5 秒半隐藏”“toast 一闪而过”这类时序，**提前开始连续采集，在本地执行短动作序列，然后按时间戳判定**。不能每一步等待模型返回再补截图。连续帧中断、帧率不足或时钟误差超过容差时，结果应是证据不足。",
+        "| 视频比 30 秒奖励倒计时短，结束页卡住 | 素材时长、播放器结束、奖励状态和 endpage 时序分别取证；按真实需求确定谁驱动结束 |",
+        "| 播放 5 秒控件半隐藏，点击恢复 | 观察窗从有效事件开始；测首次和再次计时；区分半隐藏与消失 |",
+        "Jev 不必参与每次点击。wuyoscar/jev-skill 的已有小样本实验中，固定插入检查反而从 12/12 变为 10/12，并增加时间与成本；不能推断普遍无效，但足以否定“多一层判断必然更可靠”。本产品先默认确定性规则与主模型，候选判断在影子模式中测出净收益再启用。",
+        "- **业务合同知识**：bapi 字段含义、埋点触发 / 去重、播放器规则、平台例外、需求生效范围；带来源修订、SHA 和适用条件。"
+      ]
+    },
+    {
+      "path": "outputs/MTest-产品重定义-2026-09-27.md",
+      "sha256": "ee113a27737853a6acfc7e3dbb9d47b8509d88811eb3e6fbffce6d8c5799382f",
+      "bytes": 31560,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/MTest-产品重定义-2026-09-27-研究摘录.md",
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/MTest手机执行层最终选型-2026-09-23.md",
+      "sha256": "0734e80ee2ec305473673da784a582bc766715443dc3cbd5e1462923f77f2ea5",
+      "bytes": 3625,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/MTest手机执行层最终选型-2026-09-23-研究摘录.md",
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/MTest广告专用测试体系-基于KNTR本地master的设计决策-2026-09-23.md",
+      "sha256": "6d0627cb4343a73e2767f4b317f2a933b1a0b0efc168ebc894c1f1db5a7985b4",
+      "bytes": 14396,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/MTest广告专用测试体系-基于KNTR本地master的设计决策-2026-09-23-研究摘录.md",
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "| 可信程度 | 候选、源码核实、真机核实；对应 SHA、文件 hash、样本版本 |",
+        "天马当前 Android 链路：AdExposePlugin → AdReportHelper.scrollIdleV2 → ExposeTask.reportExposeV2。通过可见性和场景条件后先 exposeAll，再排定 1000ms 后的 strictExposeAll；滚动会调用清理逻辑。AB 配置、遮挡与列表状态仍可能决定是否触发，不是“截到卡片就曝光”。",
+        "框下当前共享 Style5 相关链路：UnderPlayerReport.kt:23 创建曝光项，至少 1 像素可见、Duration.ZERO、take(1)；reportExposure 同一个回调里调用 fee.exposed 和 fee.strictExposed。show1sUrls 非空才另外创建 1 秒的 MMA 监测项。AdUnderPlayerCardScaffold 的 bindKey/remember/key 决定状态重建与曝光项生命期，宿主 exposureEnabled 还控制启用。",
+        "这两种行为没有被本次判断为谁对谁错，但足以证明**不能在 MTest 全局硬编码 strict_show=显示1秒**。当前代码说明“现在怎么做”，最新业务标准仍需需求或认可 case；二者矛盾时应报告差异，不能把代码自动当正确答案。"
+      ]
+    },
+    {
+      "path": "outputs/MTest框下测试接入方案-2026-09-24.md",
+      "sha256": "fe62cd795b0c44b146b031d16e1b966d079364b1828328cfb478ac431725e52d",
+      "bytes": 18515,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "preservedResearch": "vilox/docs/research/history/excerpts/MTest框下测试接入方案-2026-09-24-研究摘录.md",
+      "historicalReferences": [
+        "https://aistudio.bilibili.co/share/doc_VSnwGLd9dIQuw2XsSBC3",
+        "https://aistudio.bilibili.co/share/doc_VeTBA9F36uMWlwe3gkns",
+        "https://aistudio.bilibili.co/share/doc_gZ8lXi5TjIq2htpyAraz",
+        "https://aistudio.bilibili.co/share/doc_sDzHnRQnT1vykH8t5gxp"
+      ],
+      "historicalMeasurements": [
+        "- 前一阶段知了在线适配已打包，保存的回归结果为 83/83；本次核对对应 5 个构建文件哈希仍一致。真实 MCP、界面与 6 项用例设计已有验收产物，设备阶段未执行。详见同目录《MTest知了在线接入验收-2026-09-24.md》。这不等于整个 MTest 产品完成。"
+      ]
+    },
+    {
+      "path": "outputs/vela-redesign-20260928/产品与架构方案.md",
+      "sha256": "9a9dddaa9fe9987c4f4cbf9cbc55fc50ce458d9d0a3026f324983e14168157e1",
+      "bytes": 20047,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "性能比较用固定起点、任务、Mock、模型与预算，至少重复测量并报告样本数、中位数/P95、失败率和误通过率。报告冷启动、驱动、模型、等待和验收耗时。已有 9 秒/31.88 秒数据仅是单次特定任务，不外推复杂回归。AndroidWorld 按相同任务集和协议另测，不能把 ARTEMIS 99%+ 宣传数字当作完成标准的证明。"
+      ]
+    },
+    {
+      "path": "outputs/vela-redesign-20260928/最终实施方案.md",
+      "sha256": "0508a9225c42f658eab15ba4b2124f12931c052ba9f846b02fc1677b574b1a66",
+      "bytes": 24178,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [
+        "https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo#FLAG_PREFETCH_DESCENDANTS_HYBRID",
+        "https://docs.mitmproxy.org/stable/concepts/protocols/",
+        "https://playwright.dev/docs/test-fixtures"
+      ],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/vela-redesign-20260928/三端底座实施决定.md",
+      "sha256": "600eb02c9e224b2bbd473dd2e0598e2b73cbdab4a5599faeaf9664ff78dd0f3b",
+      "bytes": 9139,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/vela-redesign-20260928/开工任务与验收.md",
+      "sha256": "89464d59fc1419d74ff30c00f74d9f2a451abd18e26bdb269f0e90c951737914",
+      "bytes": 10025,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "| 观察 | API<33/33+、深树/大树、节点消失、旋转、采集窗口变化、截断、画面和树不同步 |"
+      ]
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/PLAN.md",
+      "sha256": "1ff211ba3fde7d648592c454c62c26458a7773b915d1a3d0da6dc0ca3004f584",
+      "bytes": 56064,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [
+        "https://docs.hoverfly.io/en/latest/pages/tutorials/basic/capturingsequences/capturingsequences.html",
+        "https://github.com/elazarl/goproxy/blob/0108e0fc46d3ac7b5d0b865b26c6d092fed74a9a/http2.go",
+        "https://github.com/keploy/keploy",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/features/workbench/ui/automation_workbench_page.dart",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/network/components/manager/request_rewrite_manager.dart#L332",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/network/http/h2/h2_codec.dart#L344",
+        "https://grpc.io/docs/what-is-grpc/core-concepts/",
+        "https://sqlite.org/wal.html",
+        "https://wiremock.org/docs/stateful-behaviour/"
+      ],
+      "historicalMeasurements": [
+        "已有最小适配器对照中，goproxy 完整 body 采集约 7,514 RPC/s，Hudsucker 约 8,718 RPC/s；16 MiB 消息场景的峰值 RSS 中位数分别约 40.2 和 19.7 MiB。45 组协议与文件哈希检查通过；Hudsucker 在该最小基准的吞吐和 RSS 都领先。该结果只支持候选范围与单语言维护成本判断，不代表成品性能、全部 gRPC 语义或真机验收。[基准方法与原始结果](../vilox-goproxy-comparison-20261019-q8ij1odt/summary.json)",
+        "代理替代还有明确硬闸：当前重构 netplane 的 2 MiB 前缀保留、unary-only typed patch 和 WebSocket 不保留 payload，不能满足本方案的完整抓包合同。必须冻结一条 TransportCore 实现路线，完成全量 body、四类 gRPC、压缩/trailers、WS/SSE payload、frame 证据、磁盘故障和持续性能的对照后，才能称代理替代完成。"
+      ]
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/CAPABILITY-MATRIX.md",
+      "sha256": "a9ecf245d615da446c3a29fc1b840888ef49ac3f86a5e9e82c455f491f1574bd",
+      "bytes": 5629,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/CASE-LIFECYCLE.md",
+      "sha256": "f66700c475b635d9e5c8af7b60e48b28448240b3dd6898ceec9cf441c3efc1e0",
+      "bytes": 18227,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "旧基线按固定的 gradation_air SHA、Python 依赖、App 构建、设备/OS 和账号引用执行。旧 harness 的 pytest 失败截图钩子本身可能引用不存在的文件，因此旧证据由外部采集器保存 pytest 结果、流量文件、录屏和截图，不能依赖旧 hook 的失败产物。"
+      ]
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/OOPS-INTEGRATION.md",
+      "sha256": "62a2ea1d84bd0f931cbbe0b077087cfe1ef9186aea3f78ffe6965acd61df8fc1",
+      "bytes": 11168,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/CASE-MATRIX.md",
+      "sha256": "0bca2f1a1a45bc2f6a84b5ae4bf00eb862fc820e08af293dff58bcbe338bdd23",
+      "bytes": 74945,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": [
+        "- 验收证据：旧仓库 SHA；legacy_ref；导入报告；fixture/schema hash；oracle 映射表。",
+        "- 预期：每项能力有结果、限制和证据；未覆盖能力不能宣称完整代理；2MiB 截断、unary-only 或不留 payload 只能是失败/受限状态。",
+        "- 异常与恢复：2MiB 截断、unary-only 或不留 payload 只能是失败/受限状态。"
+      ]
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/oops-integration/frozen-inputs/PLAN.md",
+      "sha256": "cc9a22afb1915e79ca2980feca692fbd0be05ea26b8c65eb9b27037a2616950b",
+      "bytes": 32114,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [
+        "https://docs.hoverfly.io/en/latest/pages/tutorials/basic/capturingsequences/capturingsequences.html",
+        "https://github.com/elazarl/goproxy/blob/0108e0fc46d3ac7b5d0b865b26c6d092fed74a9a/http2.go",
+        "https://github.com/keploy/keploy",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/features/workbench/ui/automation_workbench_page.dart",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/network/components/manager/request_rewrite_manager.dart#L332",
+        "https://github.com/sinyu1012/proxypin-mcp-workbench/blob/690db55bbf862bbebff66b9017273e515e6ef241/lib/network/http/h2/h2_codec.dart#L344",
+        "https://grpc.io/docs/what-is-grpc/core-concepts/",
+        "https://sqlite.org/wal.html",
+        "https://wiremock.org/docs/stateful-behaviour/"
+      ],
+      "historicalMeasurements": [
+        "已有最小适配器对照中，goproxy 完整 body 采集约 7,514 RPC/s，Hudsucker 约 8,718 RPC/s；16 MiB 消息场景的峰值 RSS 中位数分别约 40.2 和 19.7 MiB。45 组协议与文件哈希检查通过。这只支持内核选型，不代表成品性能、全部 gRPC 语义或真机验收。[基准方法与原始结果](../vilox-goproxy-comparison-20261019-q8ij1odt/summary.json)"
+      ]
+    },
+    {
+      "path": "outputs/vilox-complete-plan-20261019-6hpazt98/oops-integration/frozen-inputs/CASE-MATRIX.md",
+      "sha256": "b56cea309c136044756866b8987fefa16b9b26c7e5c23fd52603b269deb89ecf",
+      "bytes": 31953,
+      "reason": "Superseded product/implementation direction; effective requirements consolidated into two authoritative documents.",
+      "successor": [
+        "vilox/docs/PRODUCT-PLAN.md",
+        "vilox/docs/IMPLEMENTATION-MATRIX.md"
+      ],
+      "sourceHead": null,
+      "historicalReferences": [],
+      "historicalMeasurements": []
+    }
+  ],
+  "researchExcerpts": [
+    "vilox/docs/research/history/excerpts/DEVICE-EXECUTION-PERFORMANCE-研究摘录.md",
+    "vilox/docs/research/history/excerpts/vilox-v2-implementation-20261031-研究摘录.md",
+    "vilox/docs/research/history/excerpts/vilox-v2-goal-20261031-研究摘录.md",
+    "vilox/docs/research/history/excerpts/Mac移动测试体系产品方案-含Artemis评估-2026-09-22-研究摘录.md",
+    "vilox/docs/research/history/excerpts/自然语言手机测试工具-最终产品设计与源码选型-2026-09-22-研究摘录.md",
+    "vilox/docs/research/history/excerpts/MTest-产品重定义-2026-09-27-研究摘录.md",
+    "vilox/docs/research/history/excerpts/MTest手机执行层最终选型-2026-09-23-研究摘录.md",
+    "vilox/docs/research/history/excerpts/MTest广告专用测试体系-基于KNTR本地master的设计决策-2026-09-23-研究摘录.md",
+    "vilox/docs/research/history/excerpts/MTest框下测试接入方案-2026-09-24-研究摘录.md"
+  ],
+  "count": 37,
+  "updatedNavigationReferences": [
+    "vilox/docs/research/FOUNDATION-AUDIT-20261023.md",
+    "vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+    "vilox/docs/research/WEB-PRODUCT-AUDIT-20261022.md",
+    "vilox/docs/research/SCREEN-PERCEPTION-COMPARISON.md",
+    "vilox/docs/research/CURRENT-SOURCE-REASSESSMENT-20261021.md",
+    "vilox/docs/research/README.md",
+    "vilox/docs/research/OVERALL-PLAN-REVIEW-20261022.md",
+    "vilox/docs/research/UPSTREAM-TRACKING.md",
+    "vilox/docs/research/updates/2026-10-22-mac-runtime-lifecycle.md",
+    "vilox/docs/research/updates/2026-10-29-harmony-physical-input-costs.md",
+    "vilox/docs/research/updates/2026-10-24-decision-driven-testing.md",
+    "vilox/docs/research/updates/2026-10-24-android-executor-host-probe.md",
+    "vilox/docs/research/updates/2026-10-28-model-action-progress.md",
+    "vilox/docs/research/updates/2026-10-25-perception-routing.md",
+    "vilox/docs/research/updates/2026-10-22-entry-and-installation.md",
+    "vilox/docs/research/updates/2026-10-29-ios-text-value-postconditions.md",
+    "vilox/docs/research/updates/2026-10-27-lifecycle-and-keyboard-performance.md",
+    "vilox/docs/research/updates/2026-10-25-device-execution-performance.md",
+    "vilox/docs/research/updates/2026-10-27-native-sdk-costs.md",
+    "vilox/docs/research/updates/2026-10-27-execution-reliability-and-webview.md",
+    "vilox/docs/research/updates/2026-10-29-semantic-action-admission.md",
+    "vilox/docs/research/updates/2026-10-23-device-connections-and-operation-results.md",
+    "vilox/docs/research/assets/UPSTREAM-TRACKING.md",
+    "outputs/MTest框下PB闭环验证-2026-09-24.md",
+    "outputs/vilox-complete-plan-20261019-6hpazt98/SOURCE-COVERAGE.md",
+    "outputs/vilox-complete-plan-20261019-6hpazt98/DESIGN-REVIEW.md",
+    "outputs/vela-redesign-20260928/开源与内部工具取舍.md",
+    "outputs/vela-redesign-20260928/README.md",
+    "outputs/vilox-global-design-audit-20261031/审计证据.md",
+    "outputs/vilox-complete-plan-20261019-6hpazt98/oops-integration/maintainer/proposal.md"
+  ]
+}

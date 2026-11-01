@@ -7,6 +7,9 @@ import (
 )
 
 func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string, networkSessions map[string]string) error {
+	if err := o.validateProjectDevices(ctx, definition, devices); err != nil {
+		return err
+	}
 	tests, err := selectedTests(definition)
 	if err != nil {
 		return err

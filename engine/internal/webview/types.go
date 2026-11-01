@@ -79,7 +79,17 @@ type Action = contracts.WebAction
 // The returned raw value is the protocol method's result (without its envelope).
 type Page interface {
 	Call(context.Context, string, map[string]any, bool) (json.RawMessage, error)
+	FrameDocument(context.Context, string) (FrameDocument, error)
+	ValidateFrame(context.Context, string, FrameDocument) error
 	Close() error
+}
+
+// A frame is reached through its retained owner node in an already App-owned
+// page. Protocol frame/context identity selects its document, never its URL or
+// a new debugger inventory entry. Page may route to an attached iframe session.
+type FrameDocument struct {
+	Page                                    Page
+	ObjectID, FrameID, ContextID, SessionID string
 }
 
 type Browser interface {

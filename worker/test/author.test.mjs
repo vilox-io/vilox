@@ -70,7 +70,7 @@ test('a received input without a reply fences even before the local finish event
  }
 });
 
-test('project retries and timeout defaults enter the immutable registration hash',async()=>{const{finalizeRegistrations}=await import('../dist/index.js');const r=context('/tmp');register('defaults',{requires:{name:'ui'}},async()=>{});const before=r.tests[0].hash;finalizeRegistrations({run:{retry:{max:1},timeouts:{test:'3m'}}});assert.equal(r.tests[0].options.retry,1);assert.equal(r.tests[0].options.timeoutMs,180000);assert.notEqual(r.tests[0].hash,before);assert.throws(()=>finalizeRegistrations({run:{retry:{max:20}}}),/INVALID_PROJECT_RETRY_BUDGET/)});
+test('project retries and timeout defaults enter the immutable registration hash',async()=>{const{finalizeRegistrations}=await import('../dist/index.js');const r=context('/tmp');register('defaults',{requires:{name:'ui'}},async()=>{});const before=r.tests[0].hash;finalizeRegistrations({run:{retry:{max:1},timeouts:{test:'3m'}}});assert.equal(r.tests[0].options.retry,1);assert.equal(r.tests[0].options.timeoutMs,180000);assert.notEqual(r.tests[0].hash,before);assert.throws(()=>finalizeRegistrations({run:{retry:{max:-1}}}),/INVALID_PROJECT_RETRY_BUDGET/)});
 
 test('invalid declared timeouts fail during collection instead of silently selecting a default',async()=>{const{finalizeRegistrations}=await import('../dist/index.js');context('/tmp');register('bad timeout',{requires:{},timeoutMs:0},async()=>{});assert.throws(()=>finalizeRegistrations({}),/INVALID_TEST_TIMEOUT/);context('/tmp');assert.throws(()=>finalizeRegistrations({run:{timeouts:{inputSettle:'0s'}}}),/INVALID_INPUT_SETTLEMENT_BUDGET/)});
 
@@ -89,10 +89,20 @@ test('lifecycle and UI settlement budgets freeze independently and reject invali
  const{finalizeRegistrations}=await import('../dist/index.js');
  context('/tmp');const config={run:{timeouts:{inputSettle:'10s',lifecycleSettle:'2m'}}};finalizeRegistrations(config);
  assert.equal(config.run.timeouts.inputSettle,'10s');assert.equal(config.run.timeouts.lifecycleSettle,'2m');
- for(const invalid of ['0s','6m','',null,0,false]) {
+ for(const invalid of ['0s','',null,0,false]) {
   context('/tmp');assert.throws(()=>finalizeRegistrations({run:{timeouts:{lifecycleSettle:invalid}}}),/INVALID_LIFECYCLE_SETTLEMENT_BUDGET/);
  }
  for(const invalid of ['',null,0,false]) {
   context('/tmp');assert.throws(()=>finalizeRegistrations({run:{timeouts:{inputSettle:invalid}}}),/INVALID_INPUT_SETTLEMENT_BUDGET/);
  }
+});
+
+test('declared run budgets have no five-minute business ceiling and freeze exactly',async()=>{
+ const{finalizeRegistrations}=await import('../dist/index.js');
+ const r=context('/tmp');register('long budget',{requires:{},retry:12,recovery:{max:4,baseline:'reset',timeoutMs:400000},reset:{android:'app-data'}},async()=>{});
+ const config={run:{timeouts:{test:'400000ms',inputSettle:'6m',lifecycleSettle:'400001ms',actionability:'9223372036855ms'}}};
+ finalizeRegistrations(config);
+ assert.equal(r.tests[0].options.retry,12);assert.equal(r.tests[0].options.timeoutMs,400000);
+ assert.equal(r.tests[0].options.recovery.max,4);assert.equal(r.tests[0].options.recovery.timeoutMs,400000);
+ assert.deepEqual(config.run.timeouts,{test:'400000ms',inputSettle:'6m',lifecycleSettle:'400001ms',actionability:'9223372036855ms'});
 });

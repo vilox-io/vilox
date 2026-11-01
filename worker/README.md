@@ -50,6 +50,10 @@ TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项�
 
 `Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换。录制和探索保留追加/替换语义，只生成待复核的 TypeScript 草稿。目标可能在屏幕外时使用 `scrollIntoViewIfNeeded()`，需要滚动时保留真实原生输入与回执，失败或中断不会继续点击。
 
+文本操作的完成依据是准确目标上的原生 SDK 输入回执。App 的长度限制、格式化或输入法改写由作者检查实际值；缺省不把请求文本当作额外的字面值断言。需要在操作内确认最终值时传入 `verify: { kind: 'valueEquals', value }`，或用 `inputValue()` 和声明的检查项验证。校验失败仍保留已经发生的输入效果，回执未知不会重放输入。
+
+`scrollIntoViewIfNeeded({ container })` 将明确的容器作为手势区域，并在其真实后代中检查目标可见性。自定义 View 没有 AX `scrollable` 事实，也可以指定该区域；省略容器时才依据这项事实推断唯一滚动区域。命中、身份、应用范围和操作时限仍由执行器检查，未观察到目标不会因为发出过滑动就通过。
+
 
 ## Goal execution
 

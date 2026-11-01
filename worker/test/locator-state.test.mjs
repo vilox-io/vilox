@@ -129,13 +129,13 @@ test("input values remain original while unavailable native values and keyboard 
   } } };
   const input = new Locator(ctx, { id: "left" }).locator({ id: "input" });
   assert.equal(await input.inputValue(), "Old");
-  assert.equal(await input.isFocused(), undefined);
+  await assert.rejects(input.isFocused(), /ATTRIBUTE_UNAVAILABLE/);
   observation.tree[0].children[0].focused = true;
   assert.equal(await input.isFocused(), true);
   observation.tree[0].children[0].text = "Token=original; password=unaltered";
   assert.equal(await input.inputValue(), "Token=original; password=unaltered");
   observation.tree[0].children[0].unavailableFields = ["text"];
-  await assert.rejects(input.inputValue(), /INPUT_VALUE_UNAVAILABLE/);
+  await assert.rejects(input.inputValue(), /ATTRIBUTE_UNAVAILABLE/);
   await host(async context => {
     await assert.rejects(context.ui.keyboardVisible(), /KEYBOARD_STATE_UNAVAILABLE/);
   }, settle);

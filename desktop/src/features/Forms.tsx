@@ -100,6 +100,7 @@ export function RunForm({
           deviceIds,
           kind: "regression",
           allowFlaky: f.get("flaky") === "on",
+          debug: f.get("debug") === "on",
           networkSessions,
         });
       }}
@@ -117,6 +118,7 @@ export function RunForm({
       {versions.length === 0 && (
         <p className="muted">先在用例页保存、校验并冻结一个版本。</p>
       )}
+      <p className="muted">运行使用已冻结 definition 的项目身份；不会读取当前编辑器的项目输入。Engine 会校验所选设备是否属于该冻结项目。</p>
       <DeviceChoices devices={devices} />
       {devices.map((device) => {
         const available = sessions.filter((session) => session.deviceId === device.deviceId && session.state === "active" && !session.borrowedBy);
@@ -130,6 +132,10 @@ export function RunForm({
           </select>
         </label>;
       })}
+      <label className="check-label">
+        <input name="debug" type="checkbox" />
+        在每项 SDK 操作前暂停，使用调试页逐步放行
+      </label>
       <label className="check-label">
         <input name="flaky" type="checkbox" />
         允许不稳定结果使用退出码 0（仍标为不稳定）

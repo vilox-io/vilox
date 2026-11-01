@@ -114,8 +114,8 @@ function environment(override = async () => undefined, options = {}) {
   }
   for (const [name, value] of [["localStorage", localStorage], ["window", eventWindow], ["indexedDB", new IDBFactory()], ["ResizeObserver", ResizeFixture]])
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-  const renderers = [], requests = [], errors = [], opened = [], subscriptions = [], drafts = new Map(); let captures = 0, latestObservation;
-  const hold = { holdId: "hold", deviceId: "phone", workspaceId: "w", ownerKind: "manual", state: "active", epoch: 1 };
+  const renderers = [], requests = [], errors = [], opened = [], subscriptions = [], drafts = new Map(); let captures = 0, latestObservation, recording;
+  const hold = { holdId: "hold", deviceId: "phone", workspaceId: "w", ownerKind: "manual", state: "active", epoch: "1" };
   const call = async (method, workspace, params = {}, requestId) => {
     requests.push({ method, workspace, params, requestId });
     const replaced = await override(method, workspace, params, requestId);
@@ -141,6 +141,10 @@ function environment(override = async () => undefined, options = {}) {
       return latestObservation;
     }
     if (method === "evidence.read") return { item: { evidenceId: params.evidenceId }, base64: "canonical-capture" };
+    if (method === "recording.start") return recording = {recordingId:"r",workspaceId:workspace,deviceId:"phone",holdId:"hold",epoch:"1",sessionId:"native-session",state:"recording",source:"Engine source",steps:[]};
+    if (method === "recording.input") { recording = {...recording,source:"Engine settled source",steps:[...recording.steps,{operationId:params.operationId,operation:params.operation,params:params.params}]}; return {recording,input:{settlement:"settled_ok"}}; }
+    if (method === "recording.status") return recording;
+    if (method === "recording.stop") {const draft=savedDraft(workspace,{title:"Recorded",source:recording.source});drafts.set(draft.caseId,draft);return recording={...recording,state:"stopped",draft:{caseId:draft.caseId,revision:draft.revision}};}
     if (method === "manual.input") return { result: { settlement: "settled_ok" } };
     if (method === "case.save") { const draft = savedDraft(workspace, params); drafts.set(draft.caseId, draft); return draft; }
     if (method === "case.get") {
@@ -180,7 +184,15 @@ async function tapRecorded(env, card) {
   card.button("vilox-counter").props.onClick(); await env.settle();
   card.button("点击选中控件").props.onClick(); await env.settle();
 }
-function appDevice(app) { return app.elements(DeviceCard)[0]; }
+// App now supplies these facts through StudioContext to the device workspace.
+// Real React browser tests cover wall selection and context delivery; this
+// harness exercises the original recording/controller settlement chain.
+function appDevice(app) {
+  const studio=app.tree().props.value, device=studio.devices[0];
+  return device ? {props:{device,workspace:studio.workspace,online:studio.online,perform:studio.perform,
+    manualHold:studio.manualHolds.find(hold=>hold.holdId===device.holdId),
+    onDraft:studio.openDraft,attention:()=>studio.setAttention(device)}} : undefined;
+}
 async function openDevices(env, app) {
   await env.settle(); app.elements("button").find(item => item.props["aria-label"] === "设备").props.onClick(); await env.settle();
   return appDevice(app);
@@ -238,65 +250,22 @@ test("DeviceCard complete pointer tap dispatches once and a following click neve
   } finally { env.close(); }
 });
 
-test("DeviceCard swipe records exactly the submitted coordinates and duration after one successful receipt", async () => {
-  const env = environment();
-  try {
-    const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
-    canvas.send("onPointerDown", { clientX: 10, clientY: 80 });
-    canvas.send("onPointerMove", { clientX: 30, clientY: 60, timeStamp: 1200 });
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 0);
-    canvas.send("onPointerUp", { clientX: 70, clientY: 10, timeStamp: 1635.6 }); canvas.click(); await env.settle();
-    const inputs = env.requests.filter(item => item.method === "manual.input");
-    assert.equal(inputs.length, 1); assert.equal(inputs[0].params.operation, "swipe");
-    assert.deepEqual(inputs[0].params.params, { from: [10, 80], to: [70, 10], durationMs: 636 });
-    const saves = env.requests.filter(item => item.method === "case.save");
-    assert.equal(saves.length, 2); assert.equal(saves[1].params.expectedRevision, 1);
-    assert.ok(saves[1].params.source.includes(`await context.ui.swipe(${JSON.stringify(inputs[0].params.params)});`));
-    assert.equal(saves[1].params.sourceKind, "typescript");
-    assert.equal(canvas.captures.size, 0);
-  } finally { env.close(); }
+test("canonical recording sends one swipe through recording.input with exact coordinates and stops to one Engine draft", async () => {
+ const env=environment();try{const card=env.card();await startRecording(env,card);const canvas=canvasHarness(env,card);canvas.send("onPointerDown",{clientX:10,clientY:80});canvas.send("onPointerUp",{clientX:70,clientY:10,timeStamp:1635.6});canvas.click();await env.settle();const inputs=env.requests.filter(item=>item.method==="recording.input");assert.equal(inputs.length,1);assert.deepEqual(inputs[0].params.params,{from:[10,80],to:[70,10],durationMs:636});assert.equal(env.requests.some(item=>item.method==="manual.input"||item.method==="case.save"),false);card.button("停止并保存录制").props.onClick();await env.settle();assert.equal(env.requests.filter(item=>item.method==="recording.stop").length,1);card.button("查看已保存草稿").props.onClick();await env.settle();assert.deepEqual(env.opened,[["w",{caseId:"recorded-exact",revision:1}]]);}finally{env.close();}
 });
 
-test("DeviceCard non-success or uncertain swipe is never recorded or automatically resent", async () => {
-  for (const settlement of ["settled_error", "unknown", "rejected_before_effect"]) {
-    const env = environment(method => method === "manual.input" ? { result: { settlement } } : undefined);
-    try {
-      const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
-      canvas.send("onPointerDown"); canvas.send("onPointerUp", { clientX: 80 }); canvas.click(); await env.settle();
-      assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1, settlement);
-      assert.equal(env.requests.filter(item => item.method === "case.save").length, 1, settlement);
-      assert.equal(env.errors.length, 1, settlement);
-    } finally { env.close(); }
-  }
-});
+test("pending canonical recording input blocks a second gesture until the original receipt", async()=>{const receipt=deferred();const env=environment((method)=>method==="recording.input"?receipt.promise:undefined);try{const card=env.card();await startRecording(env,card);const canvas=canvasHarness(env,card);canvas.send("onPointerDown");canvas.send("onPointerUp",{clientX:80});canvas.send("onPointerDown",{timeStamp:2000});canvas.send("onPointerUp",{clientX:60,timeStamp:2500});await env.settle();assert.equal(env.requests.filter(x=>x.method==="recording.input").length,1);receipt.resolve({recording:{recordingId:"r",workspaceId:"w",deviceId:"phone",holdId:"hold",epoch:"1",sessionId:"native-session",state:"recording",source:"Engine",steps:[]},input:{settlement:"settled_ok"}});await env.settle();assert.equal(env.requests.filter(x=>x.method==="recording.input").length,1);assert.equal(env.requests.some(x=>x.method==="case.save"),false);}finally{env.close();}});
 
-test("pending DeviceCard swipe blocks a second gesture and saves only its eventual successful receipt", async () => {
-  const receipt = deferred();
-  const env = environment(method => method === "manual.input" ? receipt.promise.then(result => ({result})) : undefined);
-  try {
-    const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
-    canvas.send("onPointerDown"); canvas.send("onPointerUp", { clientX: 80 });
-    // Attempt a second gesture before a pending render can disable the canvas.
-    canvas.send("onPointerDown", { timeStamp: 2000 }); canvas.send("onPointerUp", { clientX: 60, timeStamp: 2500 });
-    await env.settle();
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-    receipt.resolve({ settlement: "settled_ok" }); await env.settle();
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "case.save").length, 2);
-  } finally { env.close(); }
-});
-
-test("recording rejects unrepresentable swipe coordinates before any native dispatch", async () => {
-  const env = environment((method) => method === "manual.observe" ? { obsId: "large", treeComplete: true, appContext: "dev.vilox.demo",
-    viewport: { physicalSize: [10000, 10000] }, tree: [], screenshotRef: "large-png" } : undefined);
-  try {
-    const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
-    canvas.send("onPointerDown"); canvas.send("onPointerUp", { clientX: 90 }); await env.settle();
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 0);
-    assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-    assert.match(text(card.tree()), /尚未执行：控件、输入或滑动参数/);
-  } finally { env.close(); }
+test("known failed recording with no pending input does not manufacture native unknown", async()=>{
+  const env=environment(method=>method === "recording.input" ? {recording:{recordingId:"r",workspaceId:"w",deviceId:"phone",holdId:"hold",epoch:"1",sessionId:"native-session",state:"incomplete",errorCode:"RECORDING_OPERATION_FAILED",source:"Engine",steps:[]}} : undefined);
+  try{
+    const card=env.card();await startRecording(env,card);await tapRecorded(env,card);
+    assert.equal(env.errors.at(-1).code,"RECORDING_OPERATION_FAILED");
+    assert.equal(card.button("更新画面").props.disabled,false);
+    assert.notEqual(card.elements("article")[0].props["data-device-state"],"attention");
+    assert.equal(env.requests.filter(item=>item.method === "recording.input").length,1);
+    assert.equal(env.requests.some(item=>item.method === "manual.input"),false);
+  }finally{env.close();}
 });
 
 test("cancel, capture loss, blur, resize and any upstream block invalidate the entire DeviceCard gesture", async () => {
@@ -403,139 +372,6 @@ test("focused canonical canvas preserves explicit discrete keyboard input", asyn
 
 // These execute the real component handlers and recording controller with local
 // RPC fixtures. They are not packaged GUI, Engine, or native-device acceptance.
-test("settled recording save flows through DeviceCard and App to exact CaseEditor identity without another save", async () => {
-  const env = environment();
-  try {
-    const app = env.render(App), cardElement = await openDevices(env, app), card = env.render(DeviceCard, cardElement.props);
-    card.button("更新画面").props.onClick(); await env.settle();
-    await startRecording(env, card); await tapRecorded(env, card);
-    assert.equal(text(card.button("查看已保存草稿")), "查看已保存草稿（1）");
-    assert.equal(card.button("查看已保存草稿").props.disabled, false);
-    const saves = env.requests.filter(item => item.method === "case.save");
-    assert.equal(saves.length, 2); assert.equal(saves[1].params.expectedRevision, 1);
-    env.drafts.set("same-title-other-device", { ...env.drafts.get("recorded-exact"), caseId: "same-title-other-device", source: "case: Wrong same title" });
-    card.button("查看已保存草稿").props.onClick(); await env.settle();
-    const editorElement = app.elements(CaseEditor)[0];
-    assert.deepEqual(editorElement.props.openRequest, { workspaceId: "w", caseId: "recorded-exact", revision: 2, request: 1 });
-    const editor = env.render(CaseEditor, editorElement.props); await env.settle();
-    const saved = editor.elements(CaseIterationDiff)[0].props.draft;
-    assert.equal(saved.caseId, "recorded-exact"); assert.equal(saved.revision, 2); assert.equal(saved.source, env.drafts.get("recorded-exact").source);
-    assert.match(saved.source, /vilox-counter/); assert.equal(env.requests.filter(item => item.method === "case.save").length, 2);
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "case.get").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "case.list").length, 0);
-  } finally { env.close(); }
-});
-
-test("pending append save cannot open an old revision and navigation uses the latest confirmed receipt", async () => {
-  const pending = deferred();
-  const env = environment((method, workspace, params) => method === "case.save" && params.expectedRevision === 1 ? pending.promise : undefined);
-  try {
-    const card = env.card(); await startRecording(env, card); const oldHandler = card.button("查看已保存草稿").props.onClick;
-    await tapRecorded(env, card); assert.equal(card.button("查看已保存草稿").props.disabled, true);
-    oldHandler(); await env.settle(); assert.deepEqual(env.opened, []);
-    const request = env.requests.find(item => item.method === "case.save" && item.params.expectedRevision === 1);
-    pending.resolve(savedDraft(request.workspace, request.params)); await env.settle();
-    oldHandler(); await env.settle(); assert.deepEqual(env.opened, [["w", { caseId: "recorded-exact", revision: 2 }]]);
-  } finally { env.close(); }
-});
-
-test("failed or malformed recording creation never exposes a navigation identity", async () => {
-  for (const result of [new Error("SAVE_UNCONFIRMED"), { caseId: "" }, { revision: 0 }, { workspaceId: "other" }]) {
-    const env = environment((method, workspace, params) => {
-      if (method !== "case.save") return;
-      if (result instanceof Error) throw result;
-      return { ...savedDraft(workspace, params), ...result };
-    });
-    try {
-      const card = env.card(); await startRecording(env, card);
-      assert.equal(card.button("查看已保存草稿").props.disabled, true);
-      card.button("查看已保存草稿").props.onClick(); await env.settle(); assert.deepEqual(env.opened, []);
-      assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-      assert.equal(env.requests.filter(item => item.method === "manual.input").length, 0);
-    } finally { env.close(); }
-  }
-});
-
-test("failed native recording step can open only its previous confirmed draft, never an unsaved new revision", async () => {
-  const env = environment(method => method === "manual.input" ? { settlement: "settled_error" } : undefined);
-  try {
-    const card = env.card(); await startRecording(env, card); await tapRecorded(env, card);
-    card.button("查看已保存草稿").props.onClick(); await env.settle();
-    assert.deepEqual(env.opened, [["w", { caseId: "recorded-exact", revision: 1 }]]);
-    assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 1);
-  } finally { env.close(); }
-});
-
-test("old recording buttons cannot navigate after workspace, connection, offline, or unmount changes", async () => {
-  for (const change of ["workspace", "connection", "offline", "unmount"]) {
-    const env = environment();
-    try {
-      const card = env.card(); await startRecording(env, card); const click = card.button("查看已保存草稿").props.onClick;
-      if (change === "workspace") card.props.workspace = "other";
-      if (change === "connection") card.props.device = { ...card.props.device, connectionGeneration: "next" };
-      if (change === "offline") card.props.online = false;
-      if (change === "unmount") card.close(); else { card.render(); await env.settle(); }
-      click(); await env.settle(); assert.deepEqual(env.opened, [], change);
-    } finally { env.close(); }
-  }
-});
-
-test("late initial save remains in its original recording and cannot become a new workspace route", async () => {
-  const pending = deferred();
-  const env = environment(method => method === "case.save" ? pending.promise : undefined);
-  try {
-    const card = env.card(); await env.settle();
-    const oldClick = card.button("查看已保存草稿").props.onClick;
-    card.button("录制操作").props.onClick(); await env.settle();
-    const request = env.requests.find(item => item.method === "case.save");
-    card.props.workspace = "other"; card.render(); await env.settle();
-    pending.resolve(savedDraft(request.workspace, request.params)); await env.settle();
-    oldClick(); await env.settle();
-    assert.deepEqual(env.opened, []); assert.equal(card.button("查看已保存草稿"), undefined);
-    assert.deepEqual(env.requests.filter(item => item.method === "case.save").map(item => item.workspace), ["w"]);
-    assert.equal(env.requests.filter(item => item.method === "manual.input").length, 0);
-  } finally { env.close(); }
-});
-
-test("read-back of a lost save offers an explicit exact draft link without replacing the active recording", async () => {
-  let original;
-  const env = environment((method, workspace, params) => {
-    if (method === "case.save") { original = savedDraft(workspace, params); throw new Error("lost response"); }
-    if (method === "request.status") return { status: "complete", result: { result: original } };
-  });
-  try {
-    const card = env.card(); await startRecording(env, card);
-    card.button("只读核查原请求").props.onClick(); await env.settle();
-    assert.deepEqual(env.opened, []); assert.equal(card.button("查看已保存草稿").props.disabled, true);
-    card.button("打开已核实草稿 r").props.onClick(); await env.settle();
-    assert.deepEqual(env.opened, [["w", { caseId: "recorded-exact", revision: 1 }]]);
-    assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-    assert.equal(env.requests.filter(item => item.method === "request.status").length, 1);
-  } finally { env.close(); }
-});
-
-test("failed, unconfirmed, malformed and late request read-backs do not offer a false draft link", async () => {
-  for (const outcome of ["failed", "unconfirmed", "foreign", "late-workspace", "late-offline"]) {
-    const pending = deferred(); let original;
-    const env = environment((method, workspace, params) => {
-      if (method === "case.save") { original = savedDraft(workspace, params); throw new Error("lost response"); }
-      if (method === "request.status") return pending.promise;
-    });
-    try {
-      const card = env.card(); await startRecording(env, card); card.button("只读核查原请求").props.onClick(); await env.settle();
-      if (outcome === "late-workspace") card.props.workspace = "other";
-      if (outcome === "late-offline") card.props.online = false;
-      card.render(); await env.settle();
-      pending.resolve(outcome === "failed" ? { status: "complete", result: { error: { code: "SAVE_FAILED" } } } :
-        outcome === "unconfirmed" ? { status: "pending" } : { status: "complete", result: { result: { ...original, ...(outcome === "foreign" ? { workspaceId: "other" } : {}) } } });
-      await env.settle(); assert.equal(card.button("打开已核实草稿 r"), undefined, outcome); assert.deepEqual(env.opened, []);
-      assert.equal(env.requests.filter(item => item.method === "case.save").length, 1);
-    } finally { env.close(); }
-  }
-});
-
 test("App rejects invalid or foreign draft routes without switching to Cases", async () => {
   const env = environment();
   try {

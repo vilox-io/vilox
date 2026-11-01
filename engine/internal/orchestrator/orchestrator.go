@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
@@ -26,6 +27,7 @@ import (
 )
 
 type Orchestrator struct {
+	SDK              *appsdk.Manager
 	Store            *store.Store
 	Authority        *authority.Authority
 	Auth             *authz.Auth
@@ -46,9 +48,11 @@ type Orchestrator struct {
 	deviceExecutions map[string]*deviceExecution
 	attemptLocks     sync.Map
 	attemptOps       sync.Map
+	stepTraces       sync.Map
 	modelSessions    sync.Map
 	agentActions     sync.Map
 	hostDecisions    sync.Map
+	debug            debugState
 }
 
 type agentModelSession struct {
@@ -225,11 +229,14 @@ func (o *Orchestrator) Drafts(ctx context.Context, workspace string) ([]map[stri
 
 // Freeze binds a reviewed draft revision or a standalone immutable collection.
 // A draft guard and its new frozen version commit together, after collection.
-func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collectionID string, expectedRevision *int64) (contracts.CaseVersion, error) {
+func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collectionID string, expectedRevision *int64, project string) (contracts.CaseVersion, error) {
 	var def workersup.Definition
 	var guard *store.Doc
 	var sourceDraft json.RawMessage
 	kind, title := "typescript", ""
+	if caseID == "" && project != "" {
+		return contracts.CaseVersion{}, errors.New("FROZEN_PROJECT_SELECTION_NOT_ALLOWED")
+	}
 	if caseID != "" {
 		if expectedRevision == nil || *expectedRevision < 1 {
 			return contracts.CaseVersion{}, errors.New("CASE_DRAFT_REVISION_REQUIRED")
@@ -243,7 +250,7 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 		if collectionID != "" {
 			return contracts.CaseVersion{}, errors.New("DRAFT_COLLECTION_NOT_ALLOWED")
 		}
-		collected, err := o.collectDraftDefinition(ctx, workspace, caseID, actual)
+		collected, err := o.collectDraftDefinition(ctx, workspace, caseID, actual, project)
 		if err != nil {
 			return contracts.CaseVersion{}, err
 		}
@@ -344,11 +351,11 @@ func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, co
 	return sameVerificationSnapshot(snapshots[0], snapshots[1]), nil
 }
 
-func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string) (contracts.Run, error) {
-	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, networkSessions, nil)
+func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, debug bool) (contracts.Run, error) {
+	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, networkSessions, nil, debug)
 }
 
-func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, admission *runAdmission) (contracts.Run, error) {
+func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, admission *runAdmission, debug bool) (contracts.Run, error) {
 	networkSessions = maps.Clone(networkSessions)
 	runID := store.ID("run")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
@@ -388,7 +395,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e := o.validateDeviceAdmission(ctx, def, devices, networkSessions); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, Debug: debug, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}}
 	plan, e := o.planRun(ctx, r, def)
 	if e != nil {
 		return contracts.Run{}, e
@@ -426,6 +433,7 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
+	o.StopDebugRun(id)
 	o.runMu.Lock()
 	active, exists := o.active[id]
 	o.runMu.Unlock()
@@ -486,6 +494,7 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 			}
 			current.Lifecycle = "finished"
 			current.SealedAt = store.Now()
+			o.StopDebugRun(current.RunID)
 			err = o.sealReport(context.Background(), current)
 		}
 		o.mu.Unlock()
@@ -705,6 +714,11 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		return err
 	}
 	report["networkRuleSnapshots"] = ruleSnapshots
+	bindingSnapshots, err := o.reportBindingSnapshots(ctx, r, attempts)
+	if err != nil {
+		return err
+	}
+	report["networkBindingSnapshots"] = bindingSnapshots
 	if r.Kind == "exploration" {
 		var exploration ExplorationDefinition
 		if _, err := o.Store.Get(ctx, "exploration_definition", r.DefinitionHash, &exploration); err == nil {
@@ -731,6 +745,9 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	report["evidenceIssues"] = issues
 	if definitionAvailable {
 		frozen := map[string]any{"definitionHash": definition.DefinitionHash, "manifest": definition.Manifest, "workspaceSnapshot": definition.Config["workspaceSnapshot"]}
+		if project, exists := definition.Config["selectedProject"]; exists {
+			frozen["selectedProject"] = project
+		}
 		if planningContext, exists := definition.Config["planningContext"]; exists {
 			frozen["planningContext"] = planningContext
 		}
@@ -884,10 +901,14 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 						attempt.Cleanup = append(attempt.Cleanup, closure)
 					}
 				}
-				if attempt.BindingID != "" {
-					attempt.EvidenceComplete = false
-				}
+				// The previous process may have accepted terminal metadata that
+				// never reached its FULL commit. Recovery cannot reconstruct a
+				// complete authored trace from the surviving events alone.
+				attempt.EvidenceComplete = false
 				attempt.Verdict = Verdict(attempt)
+				if !contains(attempt.Verdict.Flags, "trace_incomplete") {
+					attempt.Verdict.Flags = append(attempt.Verdict.Flags, "trace_incomplete")
+				}
 				if err = o.Store.Put(ctx, "attempt", id, r.WorkspaceID, attempt); err != nil {
 					return err
 				}
@@ -973,6 +994,7 @@ func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id,
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
+	o.StopDebugDevice(id, device)
 	o.mu.Lock()
 	execution := o.deviceExecutions[id+"/"+device]
 	o.mu.Unlock()

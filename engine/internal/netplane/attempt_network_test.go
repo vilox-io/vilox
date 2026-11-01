@@ -25,6 +25,11 @@ func networkNumber(value int64) *int64 { return &value }
 
 func scopedAttempt(t *testing.T, n *Netplane, device, run, attempt string, rules []Rule) (Session, contracts.Binding) {
 	t.Helper()
+	return scopedEnvironmentAttempt(t, n, device, run, attempt, rules, contracts.NetworkEnvironment{})
+}
+
+func scopedEnvironmentAttempt(t *testing.T, n *Netplane, device, run, attempt string, rules []Rule, environment contracts.NetworkEnvironment) (Session, contracts.Binding) {
+	t.Helper()
 	s, err := n.Open(t.Context(), Session{WorkspaceID: "w", DeviceID: device, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{{ID: "manual", Path: "/home", Action: "mock", Status: 200, Body: "manual"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +38,7 @@ func scopedAttempt(t *testing.T, n *Netplane, device, run, attempt string, rules
 	if _, err := n.Borrow(t.Context(), "w", s.SessionID, device, run); err != nil {
 		t.Fatal(err)
 	}
-	binding, err := n.ActivateRun(t.Context(), "w", device, run, s.SessionID, attempt, endpointTestClient(), "scope", rules)
+	binding, err := n.ActivateRun(t.Context(), "w", device, run, s.SessionID, attempt, endpointTestClient(), "scope", rules, environment)
 	if err != nil {
 		t.Fatal(err)
 	}

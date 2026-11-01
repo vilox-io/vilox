@@ -30,6 +30,9 @@ type TestOptions struct {
 	Definition             string
 	ShardIndex, ShardCount int
 	AllowFlaky             bool
+	Watch                  bool
+	Debug                  bool
+	Reporters              []string
 }
 
 func ParseTest(args []string) (TestOptions, error) {
@@ -46,17 +49,21 @@ func ParseTest(args []string) (TestOptions, error) {
 			continue
 		}
 		key, value, assigned := strings.Cut(arg, "=")
-		if key == "--allow-flaky" {
+		if key == "--allow-flaky" || key == "--watch" || key == "--debug" {
 			if assigned {
-				return o, usage("--allow-flaky takes no value")
+				return o, usage("%s takes no value", key)
 			}
-			o.AllowFlaky = true
+			switch key {
+			case "--allow-flaky":
+				o.AllowFlaky = true
+			case "--watch":
+				o.Watch = true
+			case "--debug":
+				o.Debug = true
+			}
 			continue
 		}
-		if key == "--debug" || key == "--watch" {
-			return o, usage("%s is not supported by this Engine/Worker; no test was started", key)
-		}
-		if key != "--device" && key != "--project" && key != "--definition" && key != "--shard" {
+		if key != "--device" && key != "--project" && key != "--definition" && key != "--shard" && key != "--reporter" {
 			return o, usage("unknown test option: %s", key)
 		}
 		if key != "--device" && seen[key] {
@@ -74,6 +81,18 @@ func ParseTest(args []string) (TestOptions, error) {
 			return o, usage("empty value for %s", key)
 		}
 		switch key {
+		case "--reporter":
+			for _, reporter := range strings.Split(value, ",") {
+				if reporter != "junit" && reporter != "html" && reporter != "trace" {
+					return o, usage("unknown reporter: %s", reporter)
+				}
+				for _, previous := range o.Reporters {
+					if previous == reporter {
+						return o, usage("duplicate reporter: %s", reporter)
+					}
+				}
+				o.Reporters = append(o.Reporters, reporter)
+			}
 		case "--device":
 			for _, id := range o.Devices {
 				if id == value {
@@ -94,11 +113,11 @@ func ParseTest(args []string) (TestOptions, error) {
 			}
 		}
 	}
-	if o.Project != "" && len(o.Devices) > 0 {
-		return o, usage("choose --project or --device")
+	if o.Definition != "" && (len(o.Files) > 0 || o.ShardCount > 0 || o.Watch || o.Project != "") {
+		return o, usage("--definition requires explicit --device and cannot be combined with files, --project, --shard or --watch")
 	}
-	if o.Definition != "" && (len(o.Files) > 0 || o.ShardCount > 0) {
-		return o, usage("--definition cannot be combined with files or --shard")
+	if len(o.Devices) == 0 && o.Project == "" {
+		return o, usage("test requires --device or --project")
 	}
 	return o, nil
 }
@@ -109,8 +128,11 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 	if workspace == "" {
 		return nil, usage("--workspace is required for test")
 	}
+	if o.Definition != "" && (o.Project != "" || len(o.Devices) == 0) {
+		return nil, usage("--definition requires explicit --device and cannot be combined with --project")
+	}
 	var w contracts.Workspace
-	if len(o.Devices) == 0 || o.Definition == "" && len(o.Files) == 0 {
+	if o.Definition == "" && len(o.Files) == 0 {
 		raw, err := c.Call(ctx, "workspace.list", "", map[string]any{})
 		if err != nil {
 			return nil, err
@@ -129,16 +151,8 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 			return nil, usage("workspace not found: %s", workspace)
 		}
 	}
-	if len(o.Devices) == 0 {
-		if o.Project != "" {
-			id := w.Devices[o.Project]
-			if id == "" {
-				return nil, usage("workspace has no device binding for project %q; configure workspace.devices or pass --device", o.Project)
-			}
-			o.Devices = []string{id}
-		} else {
-			return nil, usage("test requires --device or --project")
-		}
+	if len(o.Devices) == 0 && o.Project == "" {
+		return nil, usage("test requires --device or --project")
 	}
 	hash := o.Definition
 	if hash == "" {
@@ -174,7 +188,11 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		}
 		config := map[string]any{}
 		collect := func() (json.RawMessage, error) {
-			return c.Call(ctx, "case.collect", workspace, map[string]any{"entryPoints": o.Files, "config": config})
+			params := map[string]any{"entryPoints": o.Files, "config": config}
+			if o.Project != "" {
+				params["project"] = o.Project
+			}
+			return c.Call(ctx, "case.collect", workspace, params)
 		}
 		raw, err := collect()
 		if err != nil {
@@ -189,6 +207,33 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		}
 		if json.Unmarshal(raw, &definition) != nil || definition.DefinitionHash == "" {
 			return nil, errors.New("DEFINITION_RESPONSE_INVALID")
+		}
+		if o.Project != "" {
+			selected, err := json.Marshal(definition.Config["selectedProject"])
+			if err != nil {
+				return nil, errors.New("DEFINITION_RESPONSE_INVALID")
+			}
+			var project contracts.AuthorProject
+			if contracts.DecodeJSON(selected, &project) != nil || project.Name != o.Project {
+				return nil, errors.New("DEFINITION_PROJECT_SELECTION_MISMATCH")
+			}
+			if len(o.Devices) == 0 {
+				o.Devices = append([]string{}, project.DeviceIDs...)
+			}
+			if len(o.Devices) == 0 {
+				return nil, usage("project %q requires explicit --device; no deviceIds are declared", o.Project)
+			}
+			if len(project.DeviceIDs) > 0 {
+				for _, device := range o.Devices {
+					allowed := false
+					for _, declared := range project.DeviceIDs {
+						allowed = allowed || declared == device
+					}
+					if !allowed {
+						return nil, usage("device %q is outside project %q deviceIds", device, o.Project)
+					}
+				}
+			}
 		}
 		if o.ShardCount > 0 {
 			selected := []string{}
@@ -239,5 +284,9 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		}
 		hash = version.DefinitionHash
 	}
-	return c.Call(ctx, "run.start", workspace, map[string]any{"definitionHash": hash, "deviceIds": o.Devices, "allowFlaky": o.AllowFlaky})
+	params := map[string]any{"definitionHash": hash, "deviceIds": o.Devices, "allowFlaky": o.AllowFlaky}
+	if o.Debug {
+		params["debug"] = true
+	}
+	return c.Call(ctx, "run.start", workspace, params)
 }

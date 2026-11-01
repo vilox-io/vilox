@@ -1,17 +1,23 @@
-import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, NativeInputMode, AccessibilityScope } from './UiTestBackend';
+import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
+import deviceInfo from '@ohos.deviceInfo';
+import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 
 interface BridgeReply {
   preparationId: string; pid: number;
   layout?: Object; screenshot?: string; reply?: ApiReply;
+  eventGeneration?: string; events?: Array<ComponentCallback>; eventOverflow?: boolean;
 }
+interface ComponentEventInfo { componentEventType?: number; }
+interface ComponentOptions { timeout: number; }
+interface ComponentCallback { api: string; this: string; args: Array<ComponentEventInfo | string | boolean>; }
 interface ApiReply { result?: Object; exception?: Object; }
 interface Point { x: number; y: number; }
 interface WindowFilter { focused: boolean; bundleName?: string; }
-interface UiTestObjects { driver: string; temporary: Array<string>; }
+interface UiTestObjects { driver: string; temporary: Array<string>; observer: string; changes: ComponentChanges; }
 
 export class NativeReadAbandoned extends Error {
   constructor() { super('native read connection abandoned'); }
@@ -27,7 +33,7 @@ export class NativeUiTest implements UiTestBackend {
   constructor(preparationId: string, objects?: UiTestObjects, readCurrent?: () => void) {
     if (!/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('UiTest preparationId invalid'); }
     this.preparationId = preparationId;
-    this.objects = objects === undefined ? { driver: '', temporary: [] } : objects;
+    this.objects = objects === undefined ? { driver: '', temporary: [], observer: '', changes: new ComponentChanges() } : objects;
     this.readCurrent = readCurrent;
   }
   // Observation gets a local facade, not a second native driver or AAMS
@@ -88,6 +94,44 @@ export class NativeUiTest implements UiTestBackend {
     await this.call<Object>('BackendObjectsCleaner', '', this.objects.temporary);
     this.objects.temporary = [];
   }
+  private async componentEvents(generation: string = '0', maximumMs: number = 0): Promise<string> {
+    const value = await this.request('events/' + generation + '/' + String(Math.floor(maximumMs)), this.objects.observer);
+    if (value.eventOverflow || typeof value.eventGeneration !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value.eventGeneration) || !Array.isArray(value.events)) {
+      throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+    }
+    for (const event of value.events) {
+      if (event.api !== 'UIEventObserver.once' || event.this !== this.objects.observer || event.args.length !== 4) {
+        throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+      }
+      const info = event.args[0] as ComponentEventInfo;
+      const kind = info.componentEventType;
+      if (kind === undefined || !Number.isInteger(kind) || kind < 1 || kind > 5 || event.args[1] !== 'vilox_component#' + String(kind)) {
+        throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+      }
+      this.objects.changes.receive(kind);
+    }
+    return value.eventGeneration;
+  }
+  async changeGeneration(): Promise<string | undefined> {
+    if (!(deviceInfo.sdkApiVersion >= 22)) { return undefined; }
+    if (!this.objects.observer) {
+      const value = await this.call<string>('Driver.createUIEventObserver', await this.driverRef(), []);
+      if (!/^UIEventObserver#[0-9]+$/.test(value)) { throw new Error('UiTest event observer invalid'); }
+      // Pending callbacks keep this session-owned observer alive. It is not a
+      // temporary layout handle and must not enter BackendObjectsCleaner.
+      this.objects.observer = value;
+    }
+    const generation = await this.componentEvents();
+    await this.objects.changes.arm(async (kind: number): Promise<void> => {
+      const options: ComponentOptions = { timeout: componentSubscriptionTimeout };
+      await this.call<Object>('UIEventObserver.once', this.objects.observer,
+        ['componentEventOccur', kind, options, 'vilox_component#' + String(kind)]);
+    });
+    return generation;
+  }
+  async waitForChange(generation: string, maximumMs: number): Promise<void> {
+    await this.componentEvents(generation, maximumMs);
+  }
   async layout(): Promise<string> {
     const value = (await this.request('layout', '')).layout;
     if (typeof value !== 'object' || value === null) { throw new Error('UiTest hierarchy unavailable'); }
@@ -130,7 +174,6 @@ export class NativeUiTest implements UiTestBackend {
   async click(x: number, y: number): Promise<void> { await this.call<Object>('Driver.click', await this.driverRef(), [x, y]); }
   async longClick(x: number, y: number, durationMs: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.longClickAt', await this.driverRef(), [point, durationMs]); }
   async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
-  async inputText(point: Point, text: string, mode: NativeInputMode): Promise<void> { await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]); }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
   async triggerKey(code: number): Promise<void> { await this.call<Object>('Driver.triggerKey', await this.driverRef(), [code]); }
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.call<Object>('Driver.triggerCombineKeys', await this.driverRef(), [first, second]); }

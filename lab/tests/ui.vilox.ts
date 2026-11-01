@@ -84,6 +84,8 @@ test('重名：10 个“删除”按作用域定位，动态 id 不可依赖', {
   requires: { ambiguous: 'value', deleted: 'ui', remaining: 'ui' },
 }, async context => {
   await open(context, 'dup');
+  // count() reads one frame; wait for the rows after the screen's render delay.
+  await id(context, 'lab-dup-row-7').waitFor();
   await expect(await context.ui.getByText('删除').count(), 'ambiguous').toEqual(10);
   await id(context, 'lab-dup-shuffle').click();
   // Scope by the stable row id; the button id itself changes on every shuffle.

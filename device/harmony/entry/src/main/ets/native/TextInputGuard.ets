@@ -2,7 +2,7 @@ import { nativeSDKCode, NativeAPIFailure } from './NativeReadError';
 
 export enum TextInputStep {
   None = 'none', Focus = 'focus', SelectAll = 'select_all', Delete = 'delete',
-  Insert = 'insert', VerifyFinal = 'verify_final'
+  MoveToEnd = 'move_to_end', Insert = 'insert', VerifyFinal = 'verify_final'
 }
 export enum TextInputCheck {
   CaptureTarget = 'capture_target', Session = 'session', Layout = 'layout', Identity = 'identity',
@@ -20,6 +20,7 @@ export enum TextInputReadAPI {
 }
 export enum TextInputFailureBasis {
   Precondition = 'text_input_precondition_failed', Stopped = 'text_input_stopped_before_next_step',
+  Dispatch = 'text_input_dispatch_completion_unconfirmed',
   Readback = 'text_input_readback_failed', Mismatch = 'text_input_readback_mismatch'
 }
 

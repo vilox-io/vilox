@@ -63,6 +63,7 @@ func TestAppSourceProcess(t *testing.T) {
 				checkpoint.ProducerClosed = true
 				checkpoint.MaterialClosed = true
 				checkpoint.Evidence = map[string][]byte{"job": []byte("job"), "ready": []byte("ready"), "done": []byte("done")}
+				checkpoint.TerminalReceipt = checkpoint.Evidence["done"]
 				if s.Request.Module == "installation-not-dispatched" {
 					checkpoint.Evidence["phase0.not-dispatched"] = []byte("original platform no-dispatch receipt")
 				}

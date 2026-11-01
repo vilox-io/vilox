@@ -81,10 +81,10 @@
 | 编号 | 当前差距与依据 | 需要落实什么 |
 | --- | --- | --- |
 | C1 / P2 | Mac/Web 无工作区时挡住设备主体，界面没有 `device.app.*` 调用；CLI/MCP 已有独立管理。[App](../../desktop/src/App.tsx#L573) · [picker](../../desktop/src/native-picker.tsx#L3) | 基础设备/App 管理不依赖测试项目；接入已有管理端口、包选择、operation 结果和占用状态，不另造控制路径。 |
-| C2 / P2 | 报告逐块走 RPC/base64 后全部留在 React，最终拼最高 1 GiB Blob；与原生流式导出目标直接冲突。[下载实现](../../desktop/src/report-download.ts#L52) · [目标合同](../FINAL-VILOX-ARCHITECTURE.md#34-mac-薄桥项目文件与大数据) | Mac 用 Rust 有界流式落盘，Web 使用受范围限制的字节下载通道；保留取消、背压、读取 reservation 和真实保存完成回执。验收看峰值内存和中断后的资源/文件状态，不只看能下载小报告。 |
-| C3 / P2 | 规则应用仍 required `reviewId`，API 只有 ApplyReview，UI 用 validReview 锁定应用；已确认方案要求可选预览。[合同](../../contracts/schema.json#L11277) · [API](../../engine/internal/api/network.go#L107) · [产品要求](../PRODUCT-AND-IMPLEMENTATION.md#只抓包编辑和-mock) | 输入固定 revision，在 apply 内完整校验和逐目标 CAS；预览独立只读。切换合同、生成目录、CLI/MCP 和 UI 后删除旧资格链，不留旧请求兼容。 |
+| C2 / P2 | 报告逐块走 RPC/base64 后全部留在 React，最终拼最高 1 GiB Blob；与原生流式导出目标直接冲突。[下载实现](../../desktop/src/report-download.ts#L52) · [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) | Mac 用 Rust 有界流式落盘，Web 使用受范围限制的字节下载通道；保留取消、背压、读取 reservation 和真实保存完成回执。验收看峰值内存和中断后的资源/文件状态，不只看能下载小报告。 |
+| C3 / P2 | 规则应用仍 required `reviewId`，API 只有 ApplyReview，UI 用 validReview 锁定应用；已确认方案要求可选预览。[合同](../../contracts/schema.json#L11277) · [API](../../engine/internal/api/network.go#L107) · [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) | 输入固定 revision，在 apply 内完整校验和逐目标 CAS；预览独立只读。切换合同、生成目录、CLI/MCP 和 UI 后删除旧资格链，不留旧请求兼容。 |
 | C4 / P2 | 多会话共享规则内容已有；共享命中次数、顺序响应状态及状态世代没有合同和实现。[apply](../../engine/internal/netplane/netplane.go#L547) · [selectRule](../../engine/internal/netplane/proxy.go#L333) | 规则 revision、binding 与可变状态分开。默认隔离，显式共享固定工作区/状态/revision，分配持久化且 reset 生成新世代。此项是较高级的目标缺口，不否定已有“同一固定 Mock 应用到两台手机”能力。 |
-| C5 / P2 | Mac/Web 没有 engine.stop/shutdownStatus 交互；空闲自动退出已取消，只用 GUI 的用户缺显式结束入口。[Settings](../../desktop/src/features/Settings.tsx#L199) · [生命周期合同](../FINAL-VILOX-ARCHITECTURE.md#3-运行时生命周期与跨入口可见性) | 接已有实例状态、busy 资源、stop/drain 和同一 shutdownId 查询；成功后保持 stopped，不被刷新自动拉起。后端 A2 先修。 |
+| C5 / P2 | Mac/Web 没有 engine.stop/shutdownStatus 交互；空闲自动退出已取消，只用 GUI 的用户缺显式结束入口。[Settings](../../desktop/src/features/Settings.tsx#L199) · [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) | 接已有实例状态、busy 资源、stop/drain 和同一 shutdownId 查询；成功后保持 stopped，不被刷新自动拉起。后端 A2 先修。 |
 | C6 / P2 | README 曾展示已删除的裸 run/report/export 命令。[CLI 解析](../../engine/cmd/vilox/catalog.go#L26) | **本次仅文档修正**为当前领域命令和命名参数；不恢复旧 alias。参考文档和 schema 一致，不把目标目录当当前已有命令。 |
 
 ## D. 交付状态与验收不足

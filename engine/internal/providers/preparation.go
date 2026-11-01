@@ -98,3 +98,28 @@ func PreparationTime() string { return store.Now() }
 type PreparationInstallationInspector interface {
 	InspectPreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (PreparationResult, error)
 }
+
+// Diagnostics are original producer bytes, never an effect receipt. Authority
+// publishes them through Evidence and checkpoints only their references before
+// allowing the exact preparation's private material to be deleted.
+type PreparationDiagnostic struct {
+	Kind     string
+	Bytes    []byte
+	Metadata map[string]string
+}
+
+type PreparationDiagnostics struct {
+	ProducerClosed bool
+	Items          []PreparationDiagnostic
+}
+
+type PreparationDiagnosticReference struct {
+	EvidenceID string            `json:"evidenceId"`
+	Kind       string            `json:"kind"`
+	SHA256     string            `json:"sha256"`
+	Metadata   map[string]string `json:"metadata"`
+}
+
+type PreparationDiagnosticsInspector interface {
+	InspectPreparationDiagnostics(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (PreparationDiagnostics, error)
+}

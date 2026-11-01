@@ -228,15 +228,33 @@ func TestEmulatorInventoryRejectsMissingAndDuplicateIdentity(t *testing.T) {
 }
 
 func TestHDCInventoryRequiresOfficialConnectionColumns(t *testing.T) {
-	for _, raw := range []string{"", "usb-phone\n", "usb-phone USB localhost\n", "usb-phone TCP Connected localhost extra\n", "usb-phone USB Connected localhost\nusb-phone USB Connected localhost\n"} {
+	for _, raw := range []string{"", "usb-phone\n", "usb-phone USB localhost\n", "usb-phone TCP Connected localhost extra\n", "usb-phone TCP Connected localhost hdc extra\n", "usb-phone USB Connected localhost\nusb-phone USB Connected localhost\n"} {
 		if report, _, err := parseHDCTargets([]byte(raw)); err == nil {
 			t.Fatal("incomplete inventory implied connection", raw, report)
 		}
 	}
-	for _, raw := range []string{"[Empty]\n", "usb-phone USB Offline localhost\n"} {
+	for _, raw := range []string{"[Empty]\n", "usb-phone USB Offline localhost\n", "usb-phone USB Offline localhost hdc\n"} {
 		if report, _, err := parseHDCTargets([]byte(raw)); err != nil || len(report.Devices) != 0 {
 			t.Fatal(report, err)
 		}
+	}
+}
+
+func TestSDK26InventoryPreservesConnectedAndUnavailableNeighbors(t *testing.T) {
+	raw := "usb-phone USB Offline localhost hdc\n127.0.0.1:10001 TCP Connected localhost hdc\nremote TCP Connected remote-server hdc\n"
+	report, local, err := parseHDCTargets([]byte(raw))
+	if err != nil || len(report.Devices) != 2 || len(report.Failures) != 1 {
+		t.Fatal(report, err)
+	}
+	if report.Failures[0].DebugTarget != "usb-phone" || report.Failures[0].Code != "HARMONY_TARGET_NOT_CONNECTED" ||
+		report.Devices[0].DebugTarget != "127.0.0.1:10001" || !local["127.0.0.1:10001"] || local["remote"] {
+		t.Fatal("SDK26 facts were discarded or inferred", report, local)
+	}
+	p := New(discoveryTool(t, raw), nil)
+	p.emulatorTool = emulatorInventoryTool(t, []any{instance(emulatorOne, "true", "10001", "arm64")})
+	discovery, err := p.Discover(context.Background())
+	if err != nil || len(discovery.Devices) != 2 || discovery.Devices[0].Kind != "simulator" || discovery.Devices[1].Kind != "unknown" {
+		t.Fatal("actual discovery did not consume SDK26 inventory", discovery, err)
 	}
 }
 

@@ -25,7 +25,10 @@ func (e *VerificationError) Unwrap() error { return e.Cause }
 // definition or asks the planner for a draft and (by default) runs that draft.
 // The low-level case.* and run.* methods remain available to Studio, but they
 // are implementation steps rather than a second public authoring contract.
-func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, userPath string, mock map[string]any, documentRefs []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway) (map[string]any, error) {
+func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, userPath string, mock map[string]any, documentRefs []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway, project string) (map[string]any, error) {
+	if project != "" && (caseID != "" || definitionHash != "") {
+		return nil, errors.New("FROZEN_PROJECT_SELECTION_NOT_ALLOWED")
+	}
 	if base != nil && (goal == "" || caseID != "" || definitionHash != "" || base.CaseID == "" || base.Revision < 1) {
 		return nil, errors.New("VERIFICATION_BASE_CASE_INVALID")
 	}
@@ -67,6 +70,9 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	}
 	if base != nil {
 		request["baseCase"] = *base
+	}
+	if project != "" {
+		request["project"] = project
 	}
 	if err := o.Store.Put(ctx, "verification_request", requestID, workspace, request); err != nil {
 		return nil, err
@@ -122,6 +128,9 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			if err := o.validateDefinition(ctx, definition, "regression"); err != nil {
 				return fail(err)
 			}
+			if err := o.validateProjectDevices(ctx, definition, devices); err != nil {
+				return fail(err)
+			}
 			plan, err := o.planRun(ctx, contracts.Run{WorkspaceID: workspace, DefinitionHash: definitionHash, DeviceIDs: devices}, definition)
 			if err != nil {
 				return fail(err)
@@ -132,7 +141,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			}
 			return map[string]any{"verificationId": requestID, "state": "planned", "plan": plan}, nil
 		}
-		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", allowFlaky, networkSessions, &runAdmission{request: request})
+		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", allowFlaky, networkSessions, &runAdmission{request: request}, false)
 		if err != nil {
 			return fail(err)
 		}
@@ -182,11 +191,11 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if !ok || plannedRevision < 1 {
 		return fail(errors.New("VERIFICATION_DRAFT_REVISION_INVALID"))
 	}
-	collected, err := o.collectDraftDefinition(ctx, workspace, plannedCase, plannedRevision)
+	collected, err := o.collectDraftDefinition(ctx, workspace, plannedCase, plannedRevision, project)
 	if err != nil {
 		return fail(err)
 	}
-	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, networkSessions, &runAdmission{request: request, draft: &collected})
+	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, networkSessions, &runAdmission{request: request, draft: &collected}, false)
 	if err != nil {
 		return fail(err)
 	}

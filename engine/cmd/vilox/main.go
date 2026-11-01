@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	productcli "dev.vilox/engine/internal/cli"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"golang.org/x/term"
@@ -27,7 +26,7 @@ func run() int {
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
-	output := f.String("output", "", "new report ZIP path (trace export only)")
+	output := f.String("output", "", "report directory for test, or new file for trace/network recording export")
 	_ = f.Bool("json", false, "emit JSON (the default output format)")
 	timeout := f.Duration("timeout", 0, "caller deadline for test (0 waits without a deadline)")
 	global, args := globalFlags(os.Args[1:])
@@ -38,6 +37,9 @@ func run() int {
 		_ = catalogHelp(os.Stdout, nil)
 		fmt.Println("Local commands: engine install|start|recover|status|stop, web open, mcp, exec, version")
 		return 0
+	}
+	if args[0] == "migrate" {
+		return migrateCommand(args[1:], *output)
 	}
 	if args[0] == "version" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "sourceTreeSha256": buildSourceHash, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
@@ -99,11 +101,11 @@ func run() int {
 
 	if args[0] == "test" {
 		if method, _ := catalogMethod(args); method == "" {
-			if *output != "" || *timeout < 0 {
-				fmt.Fprintln(os.Stderr, "test --timeout must be non-negative; use trace export --output for reports")
+			if *timeout < 0 {
+				fmt.Fprintln(os.Stderr, "test --timeout must be non-negative")
 				return 64
 			}
-			return testCommand(*root, *socket, *workspace, args[1:], *timeout)
+			return testCommand(*root, *socket, *workspace, args[1:], *output, *timeout)
 		}
 	}
 	if args[0] == "doctor" {
@@ -118,20 +120,14 @@ func run() int {
 			return cliErrorExit(err)
 		}
 		defer c.HTTP.CloseIdleConnections()
-		result, err := productcli.Diagnose(ctx, c, *workspace)
-		if err != nil {
-			writeCLIError(os.Stderr, err)
-			return cliErrorExit(err)
-		}
-		if json.NewEncoder(os.Stdout).Encode(result) != nil {
-			return 74
-		}
-		return 0
+		return doctorCommand(ctx, c, *workspace, os.Stdout, os.Stderr)
 	}
 	catalogName, _ := catalogMethod(args)
-	if args[0] == "record" || args[0] == "inspect" && catalogName == "" || len(args) > 1 && args[0] == "net" && args[1] == "replay" {
-		fmt.Fprintln(os.Stderr, "This command is not supported by the installed Engine; no action was started.")
-		return 69
+	if (args[0] == "record" || args[0] == "inspect") && catalogName == "" {
+		if *output != "" || *timeout != 0 {
+			return 64
+		}
+		return studioCommand(*root, *socket, *workspace, args[0], args[1:])
 	}
 
 	method, params, parseErr := catalogInvocation(args)
@@ -152,8 +148,12 @@ func run() int {
 			timeoutSet = true
 		}
 	})
-	if *output != "" && method != "report.export" || timeoutSet {
-		fmt.Fprintln(os.Stderr, "--output requires trace export; --timeout requires test")
+	if *output != "" && method != "report.export" && method != "network.recording.export" || timeoutSet {
+		fmt.Fprintln(os.Stderr, "--output requires test reporters, trace export or net recording export; --timeout requires test")
+		return 64
+	}
+	if method == "network.recording.export" && *output == "" {
+		fmt.Fprintln(os.Stderr, "net recording export requires --output NEW_FILE")
 		return 64
 	}
 	info, ok := contracts.Methods[method]
@@ -195,6 +195,17 @@ func run() int {
 	if e != nil {
 		writeCLIError(os.Stderr, e)
 		return cliErrorExit(e)
+	}
+	if method == "network.recording.export" {
+		item, err := writeNetworkRecordingExport(result, *workspace, *output)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return 74
+		}
+		if json.NewEncoder(os.Stdout).Encode(map[string]any{"path": *output, "evidence": item}) != nil {
+			return 74
+		}
+		return 0
 	}
 	if method == "report.export" {
 		path, err := downloadReportContext(ctx, c, *workspace, result, *output)

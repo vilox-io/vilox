@@ -22,7 +22,7 @@ func TestAbsentRunAdmissionCannotTakeLaterForeignManualSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, claimed := range []string{admitted, session.SessionID} {
-		if _, err := n.ActivateRun(ctx, "w", "device", "run", claimed, "attempt", endpointTestClient(), "", nil); err == nil {
+		if _, err := n.ActivateRun(ctx, "w", "device", "run", claimed, "attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil {
 			t.Fatal("later listener became run authority", claimed)
 		}
 	}
@@ -49,7 +49,7 @@ func TestRunActivationRequiresExactBorrowAndCannotSurviveRestore(t *testing.T) {
 	n := setupNet(t)
 	ctx := context.Background()
 	session := openMock(t, n, "manual")
-	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "attempt", endpointTestClient(), "", nil); err == nil {
+	if _, err := n.ActivateRun(ctx, "w", "device", "run", session.SessionID, "attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil {
 		t.Fatal("unborrowed manual listener stolen")
 	}
 	admitted, err := n.Borrow(ctx, "w", session.SessionID, "device", "run")
@@ -57,11 +57,11 @@ func TestRunActivationRequiresExactBorrowAndCannotSurviveRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ workspace, owner, session string }{{"other", "run", admitted}, {"w", "different", admitted}, {"w", "run", "replaced"}} {
-		if _, err := n.ActivateRun(ctx, test.workspace, "device", test.owner, test.session, "attempt", endpointTestClient(), "", nil); err == nil {
+		if _, err := n.ActivateRun(ctx, test.workspace, "device", test.owner, test.session, "attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil {
 			t.Fatal("changed admission accepted", test)
 		}
 	}
-	if _, err := n.ActivateRun(ctx, "w", "device", "run", admitted, "attempt", endpointTestClient(), "", nil); err != nil {
+	if _, err := n.ActivateRun(ctx, "w", "device", "run", admitted, "attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.CloseRun(ctx, "w", session.SessionID, "device", "run"); err != nil {
@@ -70,7 +70,7 @@ func TestRunActivationRequiresExactBorrowAndCannotSurviveRestore(t *testing.T) {
 	if _, err := n.Resume(ctx, "w", capturedSession(t, n, session.SessionID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ActivateRun(ctx, "w", "device", "run", admitted, "stale-attempt", endpointTestClient(), "", nil); err == nil {
+	if _, err := n.ActivateRun(ctx, "w", "device", "run", admitted, "stale-attempt", endpointTestClient(), "", nil, contracts.NetworkEnvironment{}); err == nil {
 		t.Fatal("restored manual session stolen by stale run admission")
 	}
 }

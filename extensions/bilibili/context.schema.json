@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Immutable Bilibili descriptor bundle",
+  "type": "object",
+  "required": [
+    "descriptorBase64",
+    "source",
+    "complete"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "descriptorBase64": {
+      "type": "string",
+      "minLength": 1,
+      "contentEncoding": "base64"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "kind",
+        "reference",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "bsr",
+            "bapis",
+            "desc"
+          ]
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "moduleCommits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "failedModules": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "complete": {
+      "const": true
+    }
+  }
+}

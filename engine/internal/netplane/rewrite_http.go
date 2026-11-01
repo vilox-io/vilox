@@ -50,6 +50,26 @@ func (s *rewriteScope) decodeUnary(ctx context.Context, raw []byte, encoding str
 	}
 	return decoded.buffer.Bytes(), nil
 }
+
+func (s *rewriteScope) validateGRPCWire(ctx context.Context, raw []byte, encoding string) error {
+	decoded := 0
+	for len(raw) > 0 {
+		_, remaining, _, err := splitGRPCFrame(raw)
+		if err != nil {
+			return err
+		}
+		message, err := s.decodeUnary(ctx, raw[:len(raw)-len(remaining)], encoding)
+		if err != nil {
+			return err
+		}
+		decoded += len(message)
+		if decoded > maxCapturedBody {
+			return errGRPCSize
+		}
+		raw = remaining
+	}
+	return nil
+}
 func (s *rewriteScope) encodeUnary(raw []byte, encoding string) ([]byte, error) {
 	payload := raw
 	flag := byte(0)

@@ -79,6 +79,7 @@ func TestProxyMaximumBodyWithSmallTrafficRecordsByteAndReceiptTimings(t *testing
 		}
 	}
 	var large contracts.Flow
+	var states []string
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
 	for {
@@ -88,11 +89,13 @@ func TestProxyMaximumBodyWithSmallTrafficRecordsByteAndReceiptTimings(t *testing
 			t.Fatal(err)
 		}
 		closed := 0
+		states = states[:0]
 		for _, raw := range rows {
 			var flow contracts.Flow
 			if err := contracts.DecodeJSON(raw, &flow); err != nil {
 				t.Fatal(err)
 			}
+			states = append(states, fmt.Sprintf("%s lifecycle=%s incomplete=%t truncated=%t error=%q requestComplete=%t responseSize=%s deliveredSize=%s responseRef=%s deliveredRef=%s", flow.URL, flow.Lifecycle, flow.Incomplete, flow.Truncated, flow.Error, flow.RequestComplete, flow.ResponseSize, flow.DeliveredResponseSize, flow.ResponseBodyRef, flow.DeliveredResponseBodyRef))
 			if flow.Lifecycle == "closed" && !flow.Incomplete && !flow.Truncated {
 				closed++
 				if strings.HasSuffix(flow.URL, "/large") {
@@ -106,20 +109,29 @@ func TestProxyMaximumBodyWithSmallTrafficRecordsByteAndReceiptTimings(t *testing
 		select {
 		case <-wake:
 		case <-deadline.C:
-			t.Fatalf("actual completed captures: %d/17", closed)
+			t.Fatalf("actual completed captures: %d/17\n%s", closed, strings.Join(states, "\n"))
 		}
 	}
 	receiptObserved := time.Now()
-	if large.ResponseSize != strconv.Itoa(len(body)) || large.ResponseHash != digest.Hash(body) || large.ResponseBodyRef == "" {
+	if large.ResponseSize != strconv.Itoa(len(body)) || large.ResponseHash != digest.Hash(body) || large.ResponseBodyRef == "" || large.DeliveredResponseSize != large.ResponseSize || large.DeliveredResponseHash != large.ResponseHash || large.DeliveredResponseBodyRef == "" || large.DeliveredResponseBodyRef == large.ResponseBodyRef {
 		t.Fatal("maximum forwarded bytes did not have exact complete evidence", large)
 	}
-	data, _, release, err := n.Evidence.ReadOwned(ctx, large.ResponseBodyRef, "w")
+	data, item, release, err := n.Evidence.ReadOwned(ctx, large.ResponseBodyRef, "w")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(data, body) {
+	if item.Kind != "response_body" || !bytes.Equal(data, body) {
 		release()
 		t.Fatal("maximum body did not survive the actual proxy/BLOB/AES path")
+	}
+	release()
+	delivered, deliveredItem, release, err := n.Evidence.ReadOwned(ctx, large.DeliveredResponseBodyRef, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deliveredItem.Kind != "delivered_response_body" || !bytes.Equal(delivered, body) {
+		release()
+		t.Fatal("maximum actual delivered bytes lost their distinct evidence kind or exact content")
 	}
 	release()
 	t.Logf("32MiB plus16 small: TTFB=%s EOF=%s durable-receipt-observed=%s; receipt observation is an upper bound, not the internal commit timestamp", firstByte.Sub(started), eof.Sub(started), receiptObserved.Sub(started))

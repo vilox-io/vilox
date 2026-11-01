@@ -80,6 +80,25 @@ CREATE TABLE IF NOT EXISTS evidence_workspace_objects(workspace TEXT NOT NULL,ha
 CREATE TABLE IF NOT EXISTS evidence_workspace_usage(workspace TEXT PRIMARY KEY,bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=0));
 CREATE TABLE IF NOT EXISTS evidence_reference_revision(workspace TEXT PRIMARY KEY,revision INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS docs_observation_hold ON docs(workspace,json_extract(body,'$.origin.holdId'),id) WHERE kind='observation';
+CREATE INDEX IF NOT EXISTS docs_evidence_after_input ON docs(workspace,json_extract(body,'$.afterInput'),created,id) WHERE kind='evidence';
+CREATE TRIGGER IF NOT EXISTS recording_evidence_revision_insert AFTER INSERT ON docs WHEN NEW.kind='network_recording' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS recording_evidence_revision_update AFTER UPDATE ON docs WHEN NEW.kind='network_recording' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS recording_evidence_revision_delete AFTER DELETE ON docs WHEN OLD.kind='network_recording' AND OLD.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS decoder_context_evidence_revision_insert AFTER INSERT ON docs WHEN NEW.kind='network_decoder_context' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS decoder_context_evidence_revision_update AFTER UPDATE ON docs WHEN NEW.kind='network_decoder_context' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS decoder_context_evidence_revision_delete AFTER DELETE ON docs WHEN OLD.kind='network_decoder_context' AND OLD.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS evidence_index_insert AFTER INSERT ON evidence_index BEGIN
  SELECT CASE WHEN EXISTS(SELECT 1 FROM evidence_object_refs WHERE hash=NEW.hash AND size!=NEW.size) THEN RAISE(ABORT,'EVIDENCE_OBJECT_SIZE_CONFLICT') END;
  INSERT INTO evidence_workspace_usage(workspace,bytes) VALUES(NEW.workspace,CASE WHEN EXISTS(SELECT 1 FROM evidence_workspace_objects WHERE workspace=NEW.workspace AND hash=NEW.hash) THEN 0 ELSE NEW.size END) ON CONFLICT(workspace) DO UPDATE SET bytes=bytes+excluded.bytes;

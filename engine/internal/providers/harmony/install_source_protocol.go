@@ -64,17 +64,20 @@ type installSourcePhase struct {
 }
 
 type installSourceSnapshot struct {
-	Evidence       map[string][]byte    `json:"evidence,omitempty"`
-	Binding        installSourceBinding `json:"binding"`
-	Decision       string               `json:"decision"`
-	DecisionHash   string               `json:"decisionHash,omitempty"`
-	Phases         []installSourcePhase `json:"phases"`
-	Outcome        string               `json:"outcome"`
-	Proof          string               `json:"proof,omitempty"`
-	DoneAt         string               `json:"doneAt,omitempty"`
-	DoneHash       string               `json:"doneHash,omitempty"`
-	ProducerClosed bool                 `json:"producerClosed"`
-	MaterialClosed bool                 `json:"materialClosed"`
+	Evidence        map[string][]byte    `json:"evidence,omitempty"`
+	Binding         installSourceBinding `json:"binding"`
+	Decision        string               `json:"decision"`
+	DecisionHash    string               `json:"decisionHash,omitempty"`
+	Phases          []installSourcePhase `json:"phases"`
+	Outcome         string               `json:"outcome"`
+	Proof           string               `json:"proof,omitempty"`
+	DoneAt          string               `json:"doneAt,omitempty"`
+	DoneHash        string               `json:"doneHash,omitempty"`
+	ProducerClosed  bool                 `json:"producerClosed"`
+	MaterialClosed  bool                 `json:"materialClosed"`
+	FailureStage    string               `json:"failureStage,omitempty"`
+	FailureCauses   []string             `json:"failureCauses,omitempty"`
+	TerminalReceipt []byte               `json:"terminalReceipt,omitempty"`
 }
 
 func sourceHash(raw []byte) string {

@@ -27,6 +27,15 @@ func validInstallation(s Spec, c providers.AppInstallationCheckpoint) bool {
 		return false
 	}
 	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "producer.closed": true, "phase0.intent": true, "phase0.not-dispatched": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.not-dispatched": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
+	allowed["host.failure"] = true
+	for _, phase := range []string{"host.phase0", "host.phase1"} {
+		for _, member := range []string{"command", "stdout", "stderr", "reservation"} {
+			allowed[phase+"."+member] = true
+		}
+	}
+	if len(c.TerminalReceipt) > 512<<10 {
+		return false
+	}
 	total := 0
 	for name, raw := range c.Evidence {
 		if !allowed[name] || len(raw) > 256<<10 {
@@ -47,6 +56,7 @@ func (r *recorder) CheckpointInstallation(c providers.AppInstallationCheckpoint)
 		return errors.New("APP_INSTALLATION_CHECKPOINT_CHANGED")
 	}
 	c.Binding = append([]byte(nil), c.Binding...)
+	c.TerminalReceipt = append([]byte(nil), c.TerminalReceipt...)
 	evidence := map[string][]byte{}
 	for name, raw := range c.Evidence {
 		evidence[name] = append([]byte{}, raw...)
@@ -147,7 +157,7 @@ type InstallationTerminalCheckpoint struct {
 }
 
 func validInstallationTerminal(s Snapshot, c InstallationTerminalCheckpoint) error {
-	if !s.Closed || s.Alive || s.Journal.Installation == nil || !reflect.DeepEqual(c.Binding, s.Journal.Binding) || !reflect.DeepEqual(c.Original, *s.Journal.Installation) || !validInstallation(c.Binding.Spec, c.Inspection) || !bytes.Equal(c.Original.Binding, c.Inspection.Binding) || !c.Inspection.ProducerClosed || c.Inspection.Proof == "" || len(c.Inspection.Evidence["job"]) == 0 || len(c.Inspection.Evidence["ready"]) == 0 || len(c.Inspection.Evidence["done"]) == 0 {
+	if !s.Closed || s.Alive || s.Journal.Installation == nil || !reflect.DeepEqual(c.Binding, s.Journal.Binding) || !reflect.DeepEqual(c.Original, *s.Journal.Installation) || !validInstallation(c.Binding.Spec, c.Inspection) || !bytes.Equal(c.Original.Binding, c.Inspection.Binding) || !c.Inspection.HasTerminalEvidence() || len(c.Inspection.Evidence["job"]) == 0 || len(c.Inspection.Evidence["ready"]) == 0 {
 		return errors.New("APP_INSTALLATION_TERMINAL_UNBOUND")
 	}
 	switch c.Inspection.Outcome {

@@ -15,6 +15,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.Implementation
 import org.robolectric.shadows.ShadowInstrumentation
 import org.robolectric.shadows.ShadowUiAutomation
+import org.robolectric.shadows.ShadowLog
 import android.app.UiAutomation
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.CountDownLatch
@@ -52,6 +53,7 @@ class NativeActTest {
         assertEquals("applied", first.getString("effect"))
         assertFalse(first.has("failure"))
         assertEquals(2, driver.samples)
+        assertEquals(0, driver.waits)
         assertEquals(listOf("down", "up"), driver.events)
         assertEquals(first.toString(), runtime.request("/v2/act", JSONObject(body.toString())).toString())
         assertEquals(first.toString(), query().getJSONObject("result").toString())
@@ -71,6 +73,24 @@ class NativeActTest {
         assertEquals(2, result.getJSONObject("target").getInt("matchCount"))
         assertEquals(2, result.getJSONArray("candidates").length())
         assertTrue(driver.events.isEmpty())
+    }
+
+    @Test fun invalidationBetweenTargetSamplesRestartsTheFreshPairWithoutWaitingForAnotherEvent() {
+        driver.onSample = {
+            if (driver.samples == 2) {
+                driver.tree.getJSONObject(0).put("bounds", JSONArray(listOf(180, 120, 280, 180)))
+                driver.invalidatedReads = 1
+            } else {
+                driver.invalidatedReads = 0
+            }
+        }
+        val result = NativeAct(driver) { driver.clock }.run(tapRequest()) {}
+        assertNull(result.failure)
+        assertEquals("applied", result.effect)
+        assertEquals(listOf(230.0, 150.0), result.target!!.point)
+        assertEquals(3, driver.samples)
+        assertEquals(0, driver.waits)
+        assertEquals(listOf("down", "up"), driver.events)
     }
 
     @Test fun candidateEvidenceUsesTheProtocolLimitWithoutHidingTheActualMatchCount() {
@@ -144,7 +164,7 @@ class NativeActTest {
 
     @Test fun implicitScrollAlreadyVisibleAndZeroLimitNeedNoContainerOrPointerFacts() {
         driver.presentation = null
-        driver.tree.getJSONObject(0).put("enabled", false).put("unavailableFields", JSONArray(listOf("scrollable", "bounds")))
+        driver.tree.getJSONObject(0).put("enabled", false).put("unavailableFields", JSONArray(listOf("scrollable")))
         driver.beforeInput = { error("read-only search must not require a physical target") }
         val action = JSONObject().put("kind", "scrollUntil").put("direction", "up").put("until", JSONObject().put("id", "submit"))
         val body = request().put("action", action).apply { remove("target") }
@@ -154,6 +174,39 @@ class NativeActTest {
             .put("action", action.put("maxSwipes", 0).put("until", JSONObject().put("id", "absent"))))
         assertEquals("SCROLL_EXHAUSTED", exhausted.getString("failure")); assertEquals("not_applied", exhausted.getString("effect"))
         assertTrue(driver.events.isEmpty())
+    }
+
+    @Test fun scrollVisibilityRequiresAnActualClippedRectangleAndUniqueDeclaredRegion() {
+        val action = JSONObject().put("kind", "scrollUntil").put("direction", "up").put("maxSwipes", 0)
+            .put("until", JSONObject().put("id", "found"))
+        val cases = listOf("clipped" to "SCROLL_EXHAUSTED", "unknown-bounds" to "TARGET_FACT_UNAVAILABLE", "ambiguous-region" to "AMBIGUOUS")
+        for ((index, pair) in cases.withIndex()) {
+            val (scenario, failure) = pair
+            val found = node("act:0/0", "found").put("bounds", JSONArray(listOf(20, 100, 80, 160)))
+            val parent = node("act:0").put("bounds", JSONArray(listOf(10, 20, 100, 80))).put("children", JSONArray().put(found))
+            if (scenario == "unknown-bounds") found.put("unavailableFields", JSONArray(listOf("bounds")))
+            driver.tree = JSONArray().put(parent)
+            if (scenario == "ambiguous-region") driver.tree.put(node("act:1"))
+            val result = runtime.request("/v2/act", request("visibility-$index", (index + 1).toString()).put("action", action))
+            assertEquals(result.toString(), failure, result.getString("failure"))
+            assertEquals("not_applied", result.getString("effect")); assertTrue(driver.events.isEmpty())
+        }
+    }
+
+    @Test fun explicitScrollRegionDoesNotInferAnUnavailableScrollableFact() {
+        for ((index, unavailable) in listOf(false, true).withIndex()) {
+            driver.tree = JSONArray().put(node("act:0"))
+            if (unavailable) driver.tree.getJSONObject(0).put("scrollable", false)
+                .put("unavailableFields", JSONArray(listOf("scrollable")))
+            else driver.tree.getJSONObject(0).remove("scrollable")
+            driver.afterInput = { driver.tree.getJSONObject(0).put("children", JSONArray().put(node("act:0/0", "found"))) }
+            val body = request("region-$index", (index + 1).toString()).put("action", JSONObject().put("kind", "scrollUntil").put("direction", "up")
+                .put("maxSwipes", 1).put("until", JSONObject().put("id", "found")))
+            val result = runtime.request("/v2/act", body)
+            assertFalse(result.toString(), result.has("failure")); assertEquals("applied", result.getString("effect"))
+            assertEquals((index + 1) * 2, driver.events.size)
+            assertNotEquals(true, NativeNodeFacts.value(driver.tree.getJSONObject(0), "scrollable"))
+        }
     }
 
     @Test fun treeDiffTruncationIsExplicitAndNamesTheActualAfterSample() {
@@ -171,6 +224,18 @@ class NativeActTest {
         assertEquals("3", after.getString("captureSeq"))
         assertEquals("example.app", after.getString("appContext"))
         assertEquals(result.toString(), query().getJSONObject("result").toString())
+    }
+
+    @Test fun uncertainScrollStopsBeforeAnotherSwipeAndDuplicateQueriesKeepTheOriginalReceipt() {
+        driver.failInjection = true
+        val body = request().put("action", JSONObject().put("kind", "scrollUntil").put("direction", "up")
+            .put("maxSwipes", 2).put("until", JSONObject().put("id", "missing")))
+        val result = runtime.request("/v2/act", body)
+        assertEquals("unknown", result.getString("effect")); assertEquals("INJECTION_UNCONFIRMED", result.getString("failure"))
+        assertEquals(listOf("down", "cancel"), driver.events)
+        assertEquals(result.toString(), query().getJSONObject("result").toString())
+        assertEquals(result.toString(), runtime.request("/v2/act", body).toString())
+        assertEquals(listOf("down", "cancel"), driver.events)
     }
 
     @Test fun uncertainInjectionIsRecordedAndPreventsFurtherAdmissionOrReplay() {
@@ -304,12 +369,158 @@ class NativeActTest {
         }
     }
 
+    @Test fun unrelatedChildAnimationDoesNotRequireTheWholeWindowToStopDrawing() {
+        driver.tree.getJSONObject(0).put("children", JSONArray().put(node("act:0/0", "spinner")))
+        driver.onSample = {
+            driver.presentation = 42L + driver.samples
+            driver.tree.getJSONObject(0).getJSONArray("children").getJSONObject(0).put("text", "frame ${driver.samples}")
+        }
+        val result = NativeAct(driver) { driver.clock }.run(tapRequest()) {}
+        assertNull(result.failure)
+        assertEquals("applied", result.effect)
+        assertEquals(2, driver.samples)
+        assertEquals(listOf("down", "up"), driver.events)
+    }
+
+    @Test fun advancingWindowFramesDoNotAdmitAMovingOrChangingTarget() {
+        for (field in listOf("bounds", "text")) {
+            driver = Driver()
+            driver.onSample = {
+                driver.presentation = 42L + driver.samples
+                driver.tree.getJSONObject(0).put(field, if (field == "bounds") JSONArray(listOf(driver.samples, 20, 100, 80)) else "value ${driver.samples}")
+            }
+            val result = NativeAct(driver) { driver.clock }.run(tapRequest()) {}
+            assertEquals(field, "TIMEOUT", result.failure)
+            assertEquals("not_applied", result.effect)
+            assertTrue(driver.events.isEmpty())
+        }
+    }
+
+    @Test fun aChangingDescendantStillInvalidatesASelectorThatDependsOnItsText() {
+        driver.tree.getJSONObject(0).put("children", JSONArray().put(node("act:0/0", "status").put("text", "Ready")))
+        driver.onSample = {
+            driver.presentation = 42L + driver.samples
+            if (driver.samples > 1) driver.tree.getJSONObject(0).getJSONArray("children").getJSONObject(0).put("text", "Busy")
+        }
+        val selector = Json.parseToJsonElement("""{"kind":"filter","locator":{"id":"submit"},"hasText":"Ready"}""")
+        val result = NativeAct(driver) { driver.clock }.run(tapRequest().copy(target = NativeActTarget(selector))) {}
+        assertEquals("TIMEOUT", result.failure)
+        assertEquals("not_applied", result.effect)
+        assertTrue(driver.events.isEmpty())
+    }
+
+    @Test fun aPointAndAPointDestinationKeepTheirPresentationGuard() {
+        for (destination in listOf(false, true)) {
+            driver = Driver().apply { onSample = { presentation = 42L + samples } }
+            val point = NativeActTarget(point = listOf(60.0, 50.0))
+            val request = tapRequest().let {
+                if (destination) it.copy(action = NativeActAction("drag", to = point)) else it.copy(target = point)
+            }
+            val result = NativeAct(driver) { driver.clock }.run(request) {}
+            assertEquals("TIMEOUT", result.failure)
+            assertEquals("not_applied", result.effect)
+            assertTrue(driver.events.isEmpty())
+        }
+    }
+
+    @Test fun anAbsentNativeIdentityCannotBeInventedByEqualTargetFacts() {
+        driver.identitiesAvailable = false
+        val result = NativeAct(driver) { driver.clock }.run(tapRequest()) {}
+        assertEquals("TARGET_FACT_UNAVAILABLE", result.failure)
+        assertEquals("not_applied", result.effect)
+        assertTrue(driver.events.isEmpty())
+    }
+
+    private fun scrollFrameLogs() = ShadowLog.getLogsForTag("ViloxTiming").filter { it.msg.startsWith("{") }.map { JSONObject(it.msg) }
+        .filter { it.optString("event") == "scroll_until_frame" }
+
+    @Test fun scrollFrameLogConsumesTheExactDecisionSampleWithoutAnotherCaptureOrInput() {
+        ShadowLog.clear()
+        val arrived = node("act:0/0", "private-until-selector", "private-text").put("visible", false)
+        driver.tree.getJSONObject(0).put("children", JSONArray().put(arrived))
+        driver.afterInput = { arrived.put("visible", true) }
+        val body = request().put("action", JSONObject().put("kind", "scrollUntil").put("direction", "up")
+            .put("maxSwipes", 1).put("until", JSONObject().put("id", "private-until-selector")))
+        val result = runtime.request("/v2/act", body)
+        assertFalse(result.toString(), result.has("failure"))
+        assertEquals(4, driver.samples); assertEquals(listOf("down", "up"), driver.events)
+        val logs = scrollFrameLogs()
+        val satisfied = logs.last { it.getString("phase") == "predicate" }
+        assertEquals("satisfied", satisfied.getString("decision")); assertEquals("4", satisfied.getString("captureSeq"))
+        assertEquals(1, satisfied.getInt("untilMatchCount")); assertTrue(satisfied.getBoolean("nativeVisible"))
+        assertEquals("[10,20,110,80]", satisfied.getJSONArray("ancestorClip").toString())
+        assertEquals(satisfied.get("ancestorClip").toString(), satisfied.get("effectiveRect").toString())
+        assertFalse(satisfied.getBoolean("keyboardKnown")); assertTrue(satisfied.isNull("keyboardRects"))
+        assertEquals(1, satisfied.getInt("inputCount")); assertEquals(1, satisfied.getInt("inputAttemptCount"))
+        assertEquals("completed_swipe_calls", satisfied.getString("inputCountBasis"))
+        val terminal = logs.last(); assertEquals("terminal", terminal.getString("phase"))
+        assertEquals(satisfied.getString("captureSeq"), terminal.getString("captureSeq"))
+        assertEquals("action", terminal.getString("actionId")); assertEquals(session, terminal.getString("sessionId"))
+        assertEquals("1", terminal.getString("sequence"))
+        assertFalse(logs.joinToString().contains("private-")); assertFalse(logs.joinToString().contains("example.app"))
+    }
+
+    @Test fun invisibleAndUnavailableScrollFactsKeepTheirOriginalFailureAndNoInput() {
+        for (unavailable in listOf(false, true)) {
+            ShadowLog.clear()
+            val arrived = node("act:0/0", "arrived").put("visible", false)
+            if (unavailable) arrived.put("unavailableFields", JSONArray(listOf("visible")))
+            driver.tree.getJSONObject(0).put("children", JSONArray().put(arrived))
+            val body = request("visibility-$unavailable", if (unavailable) "2" else "1").put("action", JSONObject()
+                .put("kind", "scrollUntil").put("direction", "up").put("maxSwipes", 0).put("until", JSONObject().put("id", "arrived")))
+            val result = runtime.request("/v2/act", body)
+            assertEquals(if (unavailable) "TARGET_FACT_UNAVAILABLE" else "SCROLL_EXHAUSTED", result.getString("failure"))
+            assertTrue(driver.events.isEmpty())
+            val predicate = scrollFrameLogs().first()
+            assertEquals(1, predicate.getInt("untilMatchCount"))
+            assertEquals(if (unavailable) "error" else "continue", predicate.getString("decision"))
+            if (unavailable) assertTrue(predicate.isNull("nativeVisible")) else assertFalse(predicate.getBoolean("nativeVisible"))
+            assertFalse(predicate.getBoolean("clipEvaluated")); assertTrue(predicate.isNull("ancestorClip"))
+        }
+    }
+
+    @Test fun ambiguousScrollLogRecordsTheCountWithoutLeakingCandidatesOrSelectingOne() {
+        ShadowLog.clear()
+        driver.tree.getJSONObject(0).put("children", JSONArray().put(node("a", "arrived", "private-a")).put(node("b", "arrived", "private-b")))
+        val result = runtime.request("/v2/act", request().put("action", JSONObject().put("kind", "scrollUntil").put("direction", "up")
+            .put("until", JSONObject().put("id", "arrived"))))
+        assertEquals("AMBIGUOUS", result.getString("failure")); assertEquals(1, driver.samples); assertTrue(driver.events.isEmpty())
+        assertEquals(2, scrollFrameLogs().first().getInt("untilMatchCount"))
+        assertEquals("error", scrollFrameLogs().first().getString("decision"))
+        assertFalse(scrollFrameLogs().joinToString().contains("private-"))
+    }
+
+    @Test fun unknownScrollTerminalLogReusesTheOriginalFrameAndCannotCauseASecondInjection() {
+        ShadowLog.clear(); driver.failInjection = true
+        val body = request().put("action", JSONObject().put("kind", "scrollUntil").put("direction", "up")
+            .put("maxSwipes", 2).put("until", JSONObject().put("id", "absent")))
+        val result = runtime.request("/v2/act", body)
+        assertEquals("unknown", result.getString("effect")); assertEquals("INJECTION_UNCONFIRMED", result.getString("failure"))
+        val logs = scrollFrameLogs()
+        val terminal = logs.last()
+        val predicate = logs.last { it.getString("phase") == "predicate" }
+        assertEquals(predicate.getString("captureSeq"), terminal.getString("captureSeq"))
+        assertEquals("continue", terminal.getString("decision")); assertEquals("unknown", terminal.getString("effect"))
+        assertEquals(1, terminal.getInt("inputAttemptCount")); assertEquals(0, terminal.getInt("inputCount"))
+        val count = logs.size
+        assertEquals(result.toString(), runtime.request("/v2/act", body).toString())
+        assertEquals(result.toString(), query().getJSONObject("result").toString())
+        assertEquals(count, scrollFrameLogs().size); assertEquals(1, driver.events.count { it == "down" })
+    }
+
+    private fun tapRequest() = NativeActRequest("2.0.0", "identity", "session", "1", "example.app",
+        NativeActTarget(Json.parseToJsonElement("{\"id\":\"submit\"}")), NativeActAction("tap"), 10)
+
     private class Driver : ActDriver {
         var clock = 1L
         var tree = JSONArray().put(node("act:0"))
         var samples = 0
+        var waits = 0
+        var invalidatedReads = 0L
         var presentation: Long? = 42
         var changingIdentity = false
+        var identitiesAvailable = true
+        var onSample: () -> Unit = {}
         var beforeInput: () -> Unit = {}
         var afterDown: () -> Unit = {}
         var failScreenshot = false
@@ -320,12 +531,13 @@ class NativeActTest {
         val events = mutableListOf<String>()
         override fun sample(pointer: Boolean, deadline: Long, current: () -> Unit): ActFrame {
             current(); samples++; clock++
+            onSample()
             val screen = TouchRect(0, 0, 320, 640)
             val window = CaptureWindow(7, 1, 1, null, emptyList(), screen.toArray().toList(), true, true,
                 false, "app", 0, listOf(screen), true)
             return ActFrame("example.app", 320, 640, 7, JSONArray(tree.toString()),
-                NativeAct.flatten(tree).associate { it.getString("nodeId") to if (changingIdentity) Any() else "native-${it.getString("nodeId")}" },
-                presentation, samples.toLong(), { TouchGeometry(7, listOf(window), 320, 640) }, {}, samples.toString())
+                if (identitiesAvailable) NativeAct.flatten(tree).associate { it.getString("nodeId") to if (changingIdentity) Any() else "native-${it.getString("nodeId")}" } else emptyMap(),
+                presentation, samples.toLong(), { TouchGeometry(7, listOf(window), 320, 640) }, {}, samples.toString(), invalidatedReads)
         }
         override fun check(target: ActTarget, current: () -> Unit) { current(); beforeInput(); current() }
         override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion =
@@ -342,7 +554,7 @@ class NativeActTest {
                 sequence.send(NativeEvent("touch", "down")) && sequence.send(NativeEvent("touch", "up"))
             }
         override fun value(target: ActTarget, current: () -> Unit): Pair<String, Boolean>? { current(); return "actual" to protectedValue }
-        override fun awaitChange(generation: Long, deadline: Long, current: () -> Unit) { clock = deadline; current() }
+        override fun awaitChange(generation: Long, deadline: Long, current: () -> Unit) { waits++; clock = deadline; current() }
         override fun screenshot(current: () -> Unit): ActScreenshot {
             current(); if (failScreenshot) error("capture failed")
             return ActScreenshot("png", (++samples).toString(), "example.app")

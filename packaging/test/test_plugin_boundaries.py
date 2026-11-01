@@ -21,10 +21,29 @@ class PluginBoundaryTests(unittest.TestCase):
     setUp = material_fixture.MaterialTests.setUp
     fixture = material_fixture.MaterialTests.plugin
 
+    def test_build_snapshot_keeps_source_and_excludes_editor_and_compiler_state(self):
+        source = self.folder / 'build-source'
+        retained = ['entry/src/main/ets/pages/Index.ets', 'build-profile.json5',
+                    '.idea-source/config.json', 'entry/src/main/resources/rawfile/bridge.so']
+        omitted = ['.idea/workspace.xml', '.idea/.deveco/cxx/.cache/clangd/database.db-wal',
+                   '.kotlin/sessions/compiler.salive', '.build/checkouts/temporary/Source.swift',
+                   'entry/.cxx/default/intermediate.o', '.vilox/private/state.json']
+        for name in retained + omitted:
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'original bytes')
+        destination = self.folder / 'build-snapshot'
+        shutil.copytree(source, destination, ignore=plugin.IGNORED)
+        actual = sorted(path.relative_to(destination).as_posix()
+                        for path in destination.rglob('*') if path.is_file())
+        self.assertEqual(actual, sorted(retained))
+        for name in retained:
+            self.assertEqual((destination / name).read_bytes(), (source / name).read_bytes())
+
     def reject_before_execution(self, selected, message):
         for operation in [plugin.verify, prepare.checked_plugin]:
             with self.subTest(operation=operation.__name__), patch.object(plugin.subprocess, 'check_output') as identity, \
-                    patch.object(plugin.subprocess, 'run') as mcp:
+                    patch.object(plugin, 'probe_mcp') as mcp:
                 with self.assertRaisesRegex(SystemExit, message):
                     operation(selected)
                 identity.assert_not_called()
@@ -58,7 +77,7 @@ class PluginBoundaryTests(unittest.TestCase):
         for field in ['protocolVersion', 'schemaHash']:
             with self.subTest(field=field), patch.object(plugin.subprocess, 'check_output',
                     return_value=json.dumps({**correct, field: 'different'})), \
-                    patch.object(plugin.subprocess, 'run') as mcp:
+                    patch.object(plugin, 'probe_mcp') as mcp:
                 with self.assertRaisesRegex(SystemExit, 'CLI compiled identity differs'):
                     plugin.verify(selected)
                 mcp.assert_not_called()

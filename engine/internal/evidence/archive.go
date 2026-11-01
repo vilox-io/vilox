@@ -31,7 +31,38 @@ type archiveRecord struct {
 // Filesystem paths stay internal. Reservations, reads and expiry collection
 // share one gate across every evidence facade over this database.
 func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor string, report any) (contracts.ReportArchive, error) {
+	return s.exportDownload(ctx, workspace, runID, actor, report, s.reserveArchive)
+}
+
+func (s *Store) reserveArchive(ctx context.Context, record archiveRecord) error {
+	return s.DB.Batch(ctx, []store.Doc{{Kind: "report_archive", ID: record.Archive.ArchiveID, Workspace: record.Workspace, CreateOnly: true, Value: record}}, "", "", nil)
+}
+
+// Keep the reservation acknowledgement separate from the actual SQLite write:
+// failure to observe its result cannot erase this attempt's creation identity.
+func (s *Store) exportDownload(ctx context.Context, workspace, runID, actor string, report any, reserve func(context.Context, archiveRecord) error) (archive contracts.ReportArchive, resultErr error) {
 	gate := &s.DB.EvidenceState().ArchiveGate
+	receipt := contracts.ExportFailureReceipt{RunID: runID, Retired: true}
+	var record archiveRecord
+	published, createdFile := false, false
+	defer func() {
+		if published {
+			return
+		}
+		var cleanupErr error
+		if receipt.ArchiveID != "" {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			gate.Lock()
+			cleanupErr = s.removeArchiveLocked(cleanup, record, createdFile)
+			gate.Unlock()
+			receipt.Retired = cleanupErr == nil
+		}
+		if resultErr != nil {
+			archive = contracts.ReportArchive{}
+			resultErr = &ExportFailure{Receipt: receipt, Cause: resultErr, CleanupError: cleanupErr}
+		}
+	}()
 	gate.Lock()
 	rows, err := s.collectArchivesLocked(ctx, workspace, time.Now())
 	if err != nil {
@@ -48,26 +79,16 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor stri
 		return contracts.ReportArchive{}, err
 	}
 	id := store.ID("archive")
-	record := archiveRecord{Archive: contracts.ReportArchive{ArchiveID: id, RunID: runID,
+	record = archiveRecord{Archive: contracts.ReportArchive{ArchiveID: id, RunID: runID,
 		FileName: "vilox-report-" + id + ".zip", ChunkBytes: archiveChunkBytes,
 		ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)},
 		Workspace: workspace, Principal: actor, State: "creating"}
-	err = s.DB.Batch(ctx, []store.Doc{{Kind: "report_archive", ID: id, Workspace: workspace, CreateOnly: true, Value: record}}, "", "", nil)
+	receipt.ArchiveID, receipt.Retired = id, false
+	err = reserve(ctx, record)
 	gate.Unlock()
 	if err != nil {
 		return contracts.ReportArchive{}, err
 	}
-	published := false
-	createdFile := false
-	defer func() {
-		if !published {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			gate.Lock()
-			defer gate.Unlock()
-			_ = s.removeArchiveLocked(cleanup, record, createdFile)
-		}
-	}()
 	if err = os.MkdirAll(filepath.Join(s.DB.Root, "exports"), 0700); err != nil {
 		return contracts.ReportArchive{}, err
 	}
@@ -86,7 +107,10 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor stri
 		return contracts.ReportArchive{}, err
 	}
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxArchiveBytes {
+	if err != nil {
+		return contracts.ReportArchive{}, errors.Join(errors.New("REPORT_EXPORT_SIZE_LIMIT"), err)
+	}
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxArchiveBytes {
 		return contracts.ReportArchive{}, errors.New("REPORT_EXPORT_SIZE_LIMIT")
 	}
 	record.Archive.ByteLength = info.Size()
@@ -113,11 +137,17 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor stri
 	}
 	var reservation archiveRecord
 	revision, err := s.DB.GetScoped(ctx, "report_archive", id, workspace, &reservation)
-	if err != nil || reservation.State != "creating" || reservation.Principal != actor || !archiveLive(reservation, time.Now()) {
+	if err != nil {
+		return contracts.ReportArchive{}, errors.Join(errors.New("REPORT_EXPORT_RESERVATION_EXPIRED"), err)
+	}
+	if reservation.State != "creating" || reservation.Principal != actor || !archiveLive(reservation, time.Now()) {
 		return contracts.ReportArchive{}, errors.New("REPORT_EXPORT_RESERVATION_EXPIRED")
 	}
 	persisted, err := os.Lstat(s.archivePath(id))
-	if err != nil || !persisted.Mode().IsRegular() || !os.SameFile(info, persisted) || persisted.Size() != record.Archive.ByteLength {
+	if err != nil {
+		return contracts.ReportArchive{}, errors.Join(errors.New("REPORT_EXPORT_CONTENT_CHANGED"), err)
+	}
+	if !persisted.Mode().IsRegular() || !os.SameFile(info, persisted) || persisted.Size() != record.Archive.ByteLength {
 		return contracts.ReportArchive{}, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
 	}
 	record.State = "ready"
@@ -259,7 +289,7 @@ func (s *Store) removeArchiveLocked(ctx context.Context, record archiveRecord, r
 	if err != nil {
 		return err
 	}
-	if current.Principal != record.Principal || current.Archive.ArchiveID != id {
+	if current.Workspace != record.Workspace || current.Principal != record.Principal || current.Archive.ArchiveID != id || current.Archive.RunID != record.Archive.RunID {
 		return errors.New("FORBIDDEN")
 	}
 	if removeFile {
