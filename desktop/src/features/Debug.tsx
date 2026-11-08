@@ -49,7 +49,7 @@ export function Debug({ runId: requested = "" }: {runId?: string}) {
       {runs.map(run => <option key={run.runId} value={run.runId}>{run.runId} · {run.lifecycle}</option>)}</select></label>
     <div className="actions"><button disabled={!online || !runId || busy} onClick={() => setRevision(value => value+1)}>只读刷新断点</button>
       <button disabled={!online || !runId || busy} className="danger" onClick={() => void perform(() => call("run.cancel",workspace,{runId}),"已请求停止运行，等待原操作结算与资源收尾。")}>请求停止此运行</button></div>
-    {!online && <p role="status">执行引擎离线，无法读取或放行操作。</p>}
+    {!online && <p role="status">执行引擎连接尚未就绪，暂时无法读取或放行操作。</p>}
     {error && <p role="alert">{error}</p>}
     {status?.runId === runId && <>
       <p role="status">{status.enabled ? "此运行已开启 SDK 调试" : "此运行未开启调试，不能事后插入断点"}</p>

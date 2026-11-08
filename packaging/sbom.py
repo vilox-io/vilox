@@ -5,6 +5,7 @@ import hashlib,json,subprocess,tomllib
 from plugin_licenses import supplement_license
 from rust_licenses import supplement_rust
 from mobile_licenses import collect as collect_mobile
+from source_licenses import local_go_module
 ROOT=Path(__file__).resolve().parent.parent
 OUTPUT=ROOT/'dist/compliance';OUTPUT.mkdir(parents=True,exist_ok=True)
 components=[];missing=[]
@@ -39,14 +40,20 @@ while offset<len(raw):
  while offset<len(raw) and raw[offset].isspace():offset+=1
  if offset==len(raw):break
  package,end=decoder.raw_decode(raw,offset);offset=end;module=package.get('Module')
- if module and not module.get('Main'):modules[module['Path']]=module
+ if module and not module.get('Main'):
+  selected=modules.setdefault(module['Path'],module)
+  selected.setdefault('_sources',set()).update(str(Path(package['Dir'])/name) for name in package.get('GoFiles',[])+package.get('CgoFiles',[]))
 goRoot=Path(subprocess.check_output(['go','env','GOROOT'],text=True).strip())
 goLicense=goRoot/'LICENSE'
 if not goLicense.is_file():goLicense=goRoot.parent/'LICENSE'
 observe('Go standard library and runtime',subprocess.check_output(['go','env','GOVERSION'],text=True).strip(),goRoot,'compiler-runtime','BSD-3-Clause',[goLicense] if goLicense.is_file() else [])
 for module in modules.values():
  folder=Path(module.get('Dir','/__missing_module__'))
- if folder.is_dir():observe(module['Path'],module.get('Version',''),folder,'go-runtime-module')
+ owned=local_go_module(module,ROOT/'engine',ROOT,CACHE)
+ if owned:
+  observe(module['Path'],module.get('Version',''),folder,owned['kind'],owned['declaredLicense'],owned['documents'])
+  components[-1]['sourceProvenance']=owned['sourceProvenance']
+ elif folder.is_dir():observe(module['Path'],module.get('Version',''),folder,'go-runtime-module')
  else:missing.append({'name':module['Path'],'reason':'runtime source/module directory unavailable'})
 for packageRoot,kind in [(ROOT/'worker','npm-author-runtime'),(ROOT/'desktop','npm-desktop')]:
  lock=json.loads((packageRoot/'package-lock.json').read_text())

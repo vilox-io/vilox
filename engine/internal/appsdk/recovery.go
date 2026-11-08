@@ -52,7 +52,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 			proof, err = confirmBridgeRetired(ctx, *s.ProcessOwner)
 		}
 		if err == nil && s.StreamAttempted {
-			_, err = m.streams.Close(ctx, s.WorkspaceID, s.StreamID)
+			err = m.closeRetiredStream(ctx, s.WorkspaceID, s.StreamID)
 		}
 		if err != nil {
 			s.State, c.Status, c.Reason = "unresolved", "unresolved", "SDK bridge or device stream retirement unconfirmed"

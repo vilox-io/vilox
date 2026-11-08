@@ -25,7 +25,7 @@ func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 	if err := o.Store.Batch(ctx, docs, "fixture.seed", "attempt-cleanup-history", nil); err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestAttemptCleanupQueryPreservesOwnersProofsAndGlobalOrder(t *testing.T) {
 func TestAttemptCleanupQueryKeepsMalformedOwnedReceiptIncomplete(t *testing.T) {
 	o, _, definition, started, _ := shutdownFixture(t)
 	ctx := context.Background()
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

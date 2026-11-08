@@ -14,10 +14,10 @@ before(async () => {
  await build({ stdin: { contents: `export * from ${JSON.stringify(resolve("src/features/Cases.tsx"))}; export {Verification} from ${JSON.stringify(resolve("src/features/Verification.tsx"))};`, resolveDir: process.cwd(), loader: "ts" }, outfile: output, bundle: true, format: "esm", platform: "node", define: { "import.meta.env.DEV": "false" }, plugins: [{ name: "case-harness", setup(builder) {
   builder.onResolve({ filter: /^react$/ }, () => ({ path: "hooks", namespace: "case-harness" }));
   builder.onResolve({ filter: /^react\// }, args => ({ path: require.resolve(args.path), external: true }));
-  builder.onResolve({ filter: /^\//, namespace: "case-harness" }, args => ({ path: args.path, external: true }));
+  builder.onResolve({ filter: /^\//, namespace: "case-harness" }, args => args.path.endsWith("/src/bridge.ts") ? ({ path: args.path, namespace: "file" }) : ({ path: args.path, external: true }));
   builder.onResolve({ filter: /(?:^|\/)bridge$/ }, () => ({ path: "bridge", namespace: "case-harness" }));
   builder.onLoad({ filter: /.*/, namespace: "case-harness" }, ({path}) => ({ contents: path === "bridge"
-   ? `export const call=(...args)=>globalThis.__caseRevisionBridge(...args); export class StudioError extends Error {} export const requestReference=()=>{throw new Error("unexpected verification controller execution");}`
+   ? `export const call=(...args)=>globalThis.__caseRevisionBridge(...args); export {StudioError,requestResultUnconfirmed,readOriginalRequest} from ${JSON.stringify(resolve("src/bridge.ts"))}; export const requestReference=()=>{throw new Error("unexpected verification controller execution");}`
    : `export * from ${JSON.stringify(require.resolve("react"))}; export {default} from ${JSON.stringify(require.resolve("react"))}; export const useState=value=>globalThis.__caseRevisionHooks.state(value); export const useRef=value=>globalThis.__caseRevisionHooks.ref(value); export const useEffect=(effect,deps)=>globalThis.__caseRevisionHooks.effect(effect,deps);` }));
  } }] });
  ({ CaseEditor, Verification, caseSaveParams } = await import(pathToFileURL(output).href));
@@ -28,7 +28,7 @@ function harness(dispatch,draftOverrides={}){
  const slots=[],effects=[],requests=[],errors=[],pending=[];let cursor=0,dirty=false,tree;
  const hooks={state(initial){const index=cursor++;slots[index]??={value:typeof initial==="function"?initial():initial};return[slots[index].value,next=>{const value=typeof next==="function"?next(slots[index].value):next;if(!Object.is(value,slots[index].value)){slots[index].value=value;dirty=true;}}];},ref(initial){const index=cursor++;slots[index]??={value:{current:initial}};return slots[index].value;},effect(effect,deps){const index=cursor++,prior=slots[index];if(!prior||deps.some((value,at)=>!Object.is(value,prior.deps[at])))effects.push(()=>{prior?.cleanup?.();slots[index]={deps,cleanup:effect()};});}};
  const draft={caseId:"search",workspaceId:"w",revision:4,title:"Search",source:"import {test} from '@vilox/test';test(\"Search\",{requires:{}},async()=>{});",sourceKind:"typescript",draft:true,updatedAt:"now",inputs:{query:""},mockScopes:{},documentRefs:[],...draftOverrides};
- const props={workspace:"w",devices:[],drafts:[draft],versions:[],online:true,asOf:"0",openRun(){},openReport(){},perform(fn){const promise=Promise.resolve().then(fn).catch(error=>errors.push(error));pending.push(promise);return promise;}};
+ const props={workspace:"w",devices:[],drafts:[draft],versions:[],sessions:[],online:true,asOf:"0",openRun(){},openReport(){},perform(fn){const promise=Promise.resolve().then(fn).catch(error=>errors.push(error));pending.push(promise);return promise;}};
  globalThis.__caseRevisionBridge=async(...args)=>{requests.push(args);return dispatch(...args);};
  function render(){globalThis.__caseRevisionHooks=hooks;cursor=0;dirty=false;tree=CaseEditor(props);for(const effect of effects.splice(0))effect();}
  async function settle(){for(let i=0;i<20;i++){if(dirty)render();await Promise.all(pending.splice(0));await new Promise(done=>setImmediate(done));if(!dirty&&pending.length===0)return;}assert.fail("editor did not settle");}

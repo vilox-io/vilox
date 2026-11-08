@@ -26,7 +26,11 @@ type Provider struct {
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	return &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof"}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof"}
+	p.RuntimeBoot = func(_ context.Context, _ contracts.Device, hello contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
+		return bootIdentityFromHello(hello)
+	}
+	return p
 }
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string) ([]byte, error) {
@@ -274,7 +278,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		for _, arg := range args {
 			words = append(words, word(arg))
 		}
-		if e = p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-t", target, "shell", strings.Join(words, " ")}); e != nil {
+		if e = p.startRunner(r, []string{"-t", target, "shell", strings.Join(words, " ")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-uitest:"+r.PreparationID, true)}, nil
@@ -326,6 +330,11 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
+	}
+	if resource.Kind == "private_material" {
+		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
+			return "", err
+		}
 	}
 	if strings.HasPrefix(resource.Kind, "harmony_uitest_") {
 		return p.closeUiTestBridgeResource(ctx, r, resource)

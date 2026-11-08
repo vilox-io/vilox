@@ -28,7 +28,7 @@ func (captureEngineRoute) PlanProxyRoute(context.Context, contracts.Device, stri
 func (captureEngineRoute) OpenProxyRoute(_ context.Context, route contracts.ProxyRoute) (string, error) {
 	return proxyroute.Proof("fixture-route-ready", route), nil
 }
-func (captureEngineRoute) CloseProxyRoute(_ context.Context, route contracts.ProxyRoute) (string, error) {
+func (captureEngineRoute) CloseProxyRoute(_ context.Context, route contracts.ProxyRoute, _ contracts.Device, _ func() error) (string, error) {
 	return proxyroute.Proof("fixture-route-closed", route), nil
 }
 func (captureEngineRoute) ConfirmProxyRouteAbsent(_ context.Context, route contracts.ProxyRoute) (string, error) {
@@ -44,7 +44,8 @@ type captureEngineAdapter struct {
 }
 
 func (a *captureEngineAdapter) NetworkCapturePrepare(_ context.Context, _ contracts.Device, q contracts.NativeNetworkCapturePrepareRequest) (contracts.NativeNetworkCaptureResult, error) {
-	a.result = contracts.NativeNetworkCaptureResult{ProtocolVersion: q.ProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, PlanHash: digest.Hash([]byte(q.Owner.CaptureID)), ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle, ActualApps: []contracts.NativeNetworkCaptureApp{{AppID: q.AppIDs[0], Uid: 10101}}, State: "prepared", EventHighWatermark: "0", Operation: contracts.NativeNetworkCaptureOperation{RequestID: q.RequestID, Kind: "prepare", State: "completed"}}
+	uid := int64(10101)
+	a.result = contracts.NativeNetworkCaptureResult{ProtocolVersion: q.ProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, PlanHash: digest.Hash([]byte(q.Owner.CaptureID)), ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle, Platform: q.Platform, ActualApps: []contracts.NativeNetworkCaptureApp{{AppID: q.AppIDs[0], Uid: &uid}}, State: "prepared", EventHighWatermark: "0", Operation: contracts.NativeNetworkCaptureOperation{RequestID: q.RequestID, Kind: "prepare", State: "completed"}}
 	return a.result, nil
 }
 func (a *captureEngineAdapter) NetworkCaptureConsent(_ context.Context, _ contracts.Device, _ providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureMutationRequest) (contracts.NativeNetworkCaptureResult, error) {
@@ -138,7 +139,7 @@ func TestAndroidCaptureRealSocketEOFProducerPersistsGapEvenAfterResourceClosure(
 	if err := db.Batch(t.Context(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: ws}, {Kind: "device", ID: d.DeviceID, Value: d}, {Kind: "preparation", ID: "prepared", Workspace: "w", Value: prep}}, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	session, err := n.Open(t.Context(), contracts.NetworkSession{WorkspaceID: "w", DeviceID: d.DeviceID, PrincipalID: p.ID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []contracts.NetworkRule{}})
+	session, err := n.Open(t.Context(), contracts.NetworkSession{WorkspaceID: "w", DeviceID: d.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: p.ID}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []contracts.NetworkRule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

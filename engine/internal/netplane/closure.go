@@ -33,12 +33,18 @@ func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[sessionID]
-	return !n.shuttingDown && listenerLive(l) && l.session.WorkspaceID == workspace && l.session.DeviceID == device && l.session.State == "active" && l.session.BorrowedBy == ""
+	return !n.shuttingDown && listenerLive(l) && l.session.WorkspaceID == workspace && l.session.DeviceID == device && l.session.State == "active" && l.session.Owner.RunID == ""
 }
 
 // Keep the retiring session registered until its producers and exact route
 // have been reconciled. Other sessions retain their independent listeners.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
+	if err := n.closeHostRouteSessionCapture(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
+	if err := n.closeHarmonySessionCapture(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
 	if err := n.closeAndroidCapture(ctx, workspace, id, shutdown); err != nil {
 		return err
 	}
@@ -52,13 +58,13 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		n.mu.Unlock()
 		return err
 	}
-	if !shutdown && session.BorrowedBy != "" {
+	if !shutdown && session.Owner.RunID != "" {
 		n.mu.Unlock()
 		return errors.New("SESSION_BORROWED")
 	}
 	// A Prepare may win the lock between the pre-close cleanup and this
 	// fence. Never retire its listener without the newly claimed proof.
-	if _, err := n.androidCaptureProofLocked(ctx, session); err != nil {
+	if _, err := n.captureProofLocked(ctx, session); err != nil {
 		n.mu.Unlock()
 		return err
 	}
@@ -157,10 +163,16 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 	}
 	final := session
 	if closeErr == nil {
+		final.Capture, closeErr = n.captureClosureFacts(ctx, session)
+	}
+	if closeErr == nil {
 		final.State = "ended"
 		if shutdown {
 			final.State = "paused"
 		}
+	} else if final.Capture.ScopeHash != "" {
+		final.Capture.State = "unresolved"
+		final.Capture.Facts.ErrorCode = closeErr.Error()
 	}
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -206,6 +218,12 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	}
 	n.mu.Unlock()
 	var closeErr error
+	sources, sourceErr := n.RunSourceClients(ctx, workspace, owner, device)
+	closeErr = errors.Join(closeErr, sourceErr)
+	for _, source := range sources {
+		_, e := n.closeHostRouteAttempt(ctx, workspace, sessionID, device, owner, source.AttemptID)
+		closeErr = errors.Join(closeErr, e)
+	}
 	for _, e := range endpoints {
 		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, device, owner, e.AttemptID))
 	}
@@ -214,7 +232,11 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 		return contracts.Binding{}, closeErr
 	}
 	b, err := n.closeBindings(ctx, listener, owner)
-	return b, errors.Join(closeErr, err)
+	closeErr = errors.Join(closeErr, err)
+	if closeErr == nil {
+		closeErr = n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner)
+	}
+	return b, closeErr
 }
 
 func (n *Netplane) closeBindings(ctx context.Context, l *listener, owner string) (contracts.Binding, error) {

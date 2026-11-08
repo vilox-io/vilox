@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -36,21 +37,60 @@ func rulePredicateKey(rule Rule) (string, error) {
 	predicate := Rule{Method: strings.ToUpper(rule.Method), URL: rule.URL, RequestBodySHA256: rule.RequestBodySHA256, Host: strings.ToLower(rule.Host),
 		Path: rule.Path, PathRegex: rule.PathRegex, RequestHeaders: headers, Query: rule.Query, RequestBody: rule.RequestBody}
 	if rule.RequestBody != nil {
-		var fields any
-		decoder := json.NewDecoder(strings.NewReader(string(rule.RequestBody.Fields)))
-		decoder.UseNumber()
-		if err := decoder.Decode(&fields); err != nil {
-			return "", err
-		}
-		canonical, err := json.Marshal(fields)
+		canonical, err := canonicalRequestFields(rule.RequestBody.Fields)
 		if err != nil {
 			return "", err
 		}
-		predicate.RequestBody = &contracts.RequestBodyMatch{MessageType: rule.RequestBody.MessageType, Fields: canonical}
+		body := &contracts.RequestBodyMatch{MessageType: rule.RequestBody.MessageType, Fields: canonical}
+		for _, array := range rule.RequestBody.Arrays {
+			array.Fields, err = canonicalRequestFields(array.Fields)
+			if err != nil {
+				return "", err
+			}
+			body.Arrays = append(body.Arrays, array)
+		}
+		// Array clauses are AND predicates, so their authored order is immaterial.
+		sort.Slice(body.Arrays, func(i, j int) bool {
+			a, b := body.Arrays[i], body.Arrays[j]
+			if a.Path != b.Path {
+				return a.Path < b.Path
+			}
+			if a.MinItems != b.MinItems {
+				return a.MinItems < b.MinItems
+			}
+			return string(a.Fields) < string(b.Fields)
+		})
+		predicate.RequestBody = body
 		if rule.RequestBody.MessageType != "" {
 			predicate.SchemaSources, predicate.SchemaRoots = rule.SchemaSources, rule.SchemaRoots
+			predicate.SchemaDescriptorBase64 = rule.SchemaDescriptorBase64
 		}
 	}
 	raw, err := json.Marshal(predicate)
 	return string(raw), err
+}
+
+func canonicalRequestFields(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	value, err := strictJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("REQUEST_FIELDS_REQUIRED")
+	}
+	// Predicate equality uses the same exact numeric meaning as jsonEqual.
+	for path, expected := range fields {
+		if number, ok := expected.(json.Number); ok {
+			key, err := decimalKey(number)
+			if err != nil {
+				return nil, err
+			}
+			fields[path] = json.Number(strings.Replace(key, ":", "e", 1))
+		}
+	}
+	return json.Marshal(fields)
 }

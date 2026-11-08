@@ -16,9 +16,11 @@ type Request = contracts.ProxyRouteRequest
 type Adapter interface {
 	PlanProxyRoute(context.Context, contracts.Device, string, int64) (map[string]string, error)
 	OpenProxyRoute(context.Context, Route) (string, error)
-	CloseProxyRoute(context.Context, Route) (string, error)
-	// ConfirmProxyRouteAbsent never changes the carrier. A later Studio may
-	// settle a prior route only from absence on its original pinned identity.
+	// Close uses the current observation controller for the original physical
+	// device/boot. beforeDispatch must succeed immediately before removal.
+	CloseProxyRoute(context.Context, Route, contracts.Device, func() error) (string, error)
+	// ConfirmProxyRouteAbsent never changes the carrier. A dispatched close
+	// whose outcome is unknown can only be settled by this read-only operation.
 	ConfirmProxyRouteAbsent(context.Context, Route) (string, error)
 	VerifyProxyRoute(context.Context, Route) error
 }

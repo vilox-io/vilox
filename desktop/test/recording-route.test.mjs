@@ -25,14 +25,14 @@ before(async () => {
     define: { "import.meta.env.DEV": "false" }, plugins: [{ name: "recording-route", setup(builder) {
       builder.onResolve({ filter: /^react$/ }, () => ({ path: "hooks", namespace: "recording-route" }));
       builder.onResolve({ filter: /^react\// }, args => ({ path: require.resolve(args.path), external: true }));
-      builder.onResolve({ filter: /^\//, namespace: "recording-route" }, args => ({ path: args.path, external: true }));
+      builder.onResolve({ filter: /^\//, namespace: "recording-route" }, args => args.path.endsWith("/src/bridge.ts") ? ({ path: args.path, namespace: "file" }) : ({ path: args.path, external: true }));
       builder.onResolve({ filter: /(?:^|\/)bridge$/ }, () => ({ path: "bridge", namespace: "recording-route" }));
       builder.onLoad({ filter: /.*/, namespace: "recording-route" }, ({ path }) => ({ contents: path === "bridge"
         ? `export const call=(...args)=>globalThis.__recordingRoute.call(...args);
            export const subscribe=(...args)=>globalThis.__recordingRoute.subscribe(...args);
            export const startEngine=()=>{throw new Error("no real Engine start");};
            export const requestReference=(method,workspaceId)=>({method,workspaceId,requestId:crypto.randomUUID()});
-           export class StudioError extends Error { constructor(code,message) { super(message); this.code=code; } }`
+           export {StudioError,requestResultUnconfirmed,readOriginalRequest} from ${JSON.stringify(resolve("src/bridge.ts"))};`
         : `export * from ${JSON.stringify(require.resolve("react"))};
            export {default} from ${JSON.stringify(require.resolve("react"))};
            export const useState=value=>globalThis.__recordingRouteHooks.state(value);
@@ -127,7 +127,7 @@ function environment(override = async () => undefined, options = {}) {
         collection, revision: revisions[collection], asOf: "1", unchanged: params.knownRevisions?.[collection] === revisions[collection],
         ...(params.knownRevisions?.[collection] === revisions[collection] ? {} : {items: collections[collection]}),
       }]));
-      return {schemaHash: SCHEMA_HASH, asOf: "1", workspaces: ["w", "other"].map(workspaceId => ({workspaceId, name: workspaceId, root: "/owned"})),
+      return {schemaHash: SCHEMA_HASH, asOf: "1", workspaces: ["w", "other"].map(workspaceId => ({workspaceId, name: workspaceId, root: "/owned",apps:{}})),
         devices: [{...device}], manualHolds: [{...hold, workspaceId: workspace}], preparations: [], candidates: [], revisions, pages};
     }
     if (method === "manual.renew") return { renewed: true };

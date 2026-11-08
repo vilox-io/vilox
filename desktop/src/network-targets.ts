@@ -1,8 +1,8 @@
 import type { Session } from "./types";
-import { StudioError, type StudioRequestReference } from "./bridge";
+import { requestResultUnconfirmed, StudioError, type StudioRequestReference } from "./bridge";
 import type { NetworkMockStateSelection, MethodParams } from "./generated/protocol";
 
-export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "ruleRevision" | "mockStates" | "state" | "borrowedBy" | "rulesOmitted">;
+export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "ruleRevision" | "mockStates" | "state" | "owner" | "rulesOmitted">;
 export type NetworkApplyResult = {
   mockSetId: string;
   revision: string;
@@ -17,7 +17,7 @@ export type NetworkApplyResult = {
 export function networkTargetReason(session: Session, workspace: string): string {
   if (session.workspaceId !== workspace) return "不属于当前项目";
   if (session.rulesOmitted) return "规则正文未提供";
-  if (session.borrowedBy) return "已借给运行";
+  if (session.owner.kind === "run") return "已借给运行";
   if (session.state !== "active") return "会话未处于活动状态";
   if (!session.generation || !session.bindingId) return "缺少当前绑定或修订";
   return "";
@@ -25,8 +25,8 @@ export function networkTargetReason(session: Session, workspace: string): string
 export function selectNetworkTarget(session: Session, workspace: string): NetworkTarget {
   const reason = networkTargetReason(session, workspace);
   if (reason) throw new Error(`${session.sessionId}: ${reason}`);
-  const { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, borrowedBy, rulesOmitted } = session;
-  return { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, borrowedBy, rulesOmitted };
+  const { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, owner, rulesOmitted } = session;
+  return { sessionId, workspaceId, deviceId, generation, bindingId, mockSetId, mockRevision, rulesHash, ruleRevision, mockStates, state, owner, rulesOmitted };
 }
 export function networkTargetChanged(target: NetworkTarget, sessions: Session[], workspace: string): boolean {
   const session = sessions.find((item) => item.sessionId === target.sessionId && item.workspaceId === workspace);
@@ -56,7 +56,7 @@ export async function applyNetworkTargets(
     result = await invoke("network.apply", workspace, params);
   } catch (error) {
     if (!(error instanceof StudioError)) throw error;
-    const operation = error.code === "MUTATION_RESULT_NOT_DURABLE" || error.code === "MUTATION_RESULT_KEY_UNAVAILABLE"
+    const operation = requestResultUnconfirmed(error)
       ? object(error.data)?.operationError : error;
     const operationError = object(operation);
     const data = object(operationError?.data);

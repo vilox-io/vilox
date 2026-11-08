@@ -143,6 +143,11 @@
         },
         "targetGuard": {
           "$ref": "#/$defs/NativeTargetGuard"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Remaining original operation budget at native dispatch, in milliseconds. The executor uses one monotonic deadline across stages, retains ownership until active SDK work actually drains, and never reports a late postcondition as on-time success."
         }
       },
       "required": [
@@ -151,7 +156,8 @@
         "sessionId",
         "sequence",
         "operation",
-        "params"
+        "params",
+        "timeoutMs"
       ],
       "additionalProperties": false,
       "allOf": [
@@ -275,6 +281,11 @@
           "additionalProperties": {
             "$ref": "shared.schema.json#/$defs/Capability"
           }
+        },
+        "bootIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Native-observed OS boot nonce when available. Physical iOS supplies kern.bootsessionuuid; a simulator must not report its host kernel boot as its own lifetime. Absent means no native boot fact, never a generated session or process ID."
         }
       },
       "required": [
@@ -560,6 +571,13 @@
       "type": "object",
       "description": "Read-only facts with explicit consumer field requirements. Platforms may return additional cheap facts; omitted fields remain unknown. No pixels or input authority.",
       "properties": {
+        "selectors": {
+          "type": "array",
+          "items": {
+            "$ref": "shared.schema.json#/$defs/Selector"
+          },
+          "description": "Consumer queries for property facts. Empty requests fields for the complete tree. Nonempty queries retain complete structural coverage; unrelated nodes may omit unrequested expensive facts, which remain unknown. Selection and requested values are resolved with the same three-valued selector semantics; missing facts never prove absence."
+        },
         "sessionId": {
           "type": "string",
           "minLength": 1,
@@ -599,7 +617,8 @@
       },
       "required": [
         "sessionId",
-        "fields"
+        "fields",
+        "selectors"
       ],
       "additionalProperties": false
     },
@@ -1366,7 +1385,7 @@
     },
     "NativeActFailure": {
       "type": "string",
-      "description": "Device-side Act failure code. With effect not_applied it precedes every injected event.",
+      "description": "Device-side Act failure code. With effect not_applied it precedes every injected event. SCROLL_NO_PROGRESS means two completed scroll rounds produced no new comparable scoped observation facts; it is incomplete search, never proof of physical boundary or target absence.",
       "enum": [
         "INVALID_REQUEST",
         "APP_OUT_OF_SCOPE",
@@ -1389,6 +1408,7 @@
         "INJECTION_UNCONFIRMED",
         "VERIFY_FAILED",
         "SCROLL_EXHAUSTED",
+        "SCROLL_NO_PROGRESS",
         "CAPTURE_FAILED",
         "CANCELLED",
         "TIMEOUT",
@@ -1787,23 +1807,111 @@
     "NativeNetworkCaptureRoutingRequest": {
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "string", "const": "2.0.0" },
-        "deviceId": { "type": "string", "minLength": 1 },
-        "preparationId": { "type": "string", "minLength": 1 }
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        }
       },
-      "required": ["protocolVersion", "deviceId", "preparationId"],
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId"
+      ],
       "additionalProperties": false
     },
     "NativeNetworkCaptureRoutingResult": {
       "type": "object",
       "properties": {
-        "deviceId": { "type": "string", "minLength": 1 },
-        "preparationId": { "type": "string", "minLength": 1 },
-        "underlyingNetworkHandle": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
-        "dnsAddress": { "type": "string", "minLength": 1 }
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "underlyingNetworkHandle": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "dnsAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "harmony"
+          ]
+        },
+        "networkId": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 2147483647
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "required",
+            "granted",
+            "denied",
+            "revoked"
+          ],
+          "description": "Current platform permission evidence, independent of product scope approval. Android observes VpnService.prepare. Harmony has no public permission query: unknown until this capture receives the actual Extension onCreate; absence of a live actor or an old receipt does not prove that system approval is required. Granted does not prove App scope or a running TUN."
+        }
       },
-      "required": ["deviceId", "preparationId", "underlyingNetworkHandle", "dnsAddress"],
-      "additionalProperties": false
+      "required": [
+        "deviceId",
+        "preparationId",
+        "dnsAddress",
+        "permission",
+        "platform"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "android"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "required": [
+              "underlyingNetworkHandle"
+            ],
+            "not": {
+              "required": [
+                "networkId"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "networkId"
+            ],
+            "not": {
+              "required": [
+                "underlyingNetworkHandle"
+              ]
+            }
+          }
+        }
+      ]
     },
     "NativeNetworkCaptureOwner": {
       "type": "object",
@@ -1853,12 +1961,12 @@
         "uid": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-preserve-presence": true
         }
       },
       "required": [
-        "appId",
-        "uid"
+        "appId"
       ],
       "additionalProperties": false
     },
@@ -1875,7 +1983,9 @@
             "prepare",
             "consent",
             "start",
-            "stop"
+            "stop",
+            "source_fence",
+            "source_retirement"
           ]
         },
         "state": {
@@ -1928,6 +2038,26 @@
         "underlyingNetworkHandle": {
           "type": "string",
           "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "harmony"
+          ]
+        },
+        "networkId": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 2147483647
+        },
+        "carrierAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "carrierToken": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": [
@@ -1937,9 +2067,59 @@
         "appIds",
         "proxyAddress",
         "dnsAddress",
-        "underlyingNetworkHandle"
+        "platform"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "android"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "required": [
+              "underlyingNetworkHandle"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "networkId"
+                  ]
+                },
+                {
+                  "required": [
+                    "carrierAddress"
+                  ]
+                },
+                {
+                  "required": [
+                    "carrierToken"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "networkId",
+              "carrierAddress",
+              "carrierToken"
+            ],
+            "not": {
+              "required": [
+                "underlyingNetworkHandle"
+              ]
+            }
+          }
+        }
+      ]
     },
     "NativeNetworkCaptureMutationRequest": {
       "type": "object",
@@ -2014,13 +2194,36 @@
         "requestId": {
           "type": "string",
           "minLength": 1
+        },
+        "waitForSettlement": {
+          "type": "boolean",
+          "description": "Wait on the specified already-admitted operation until it settles or the caller connection closes. Never re-admits or cancels the operation. Unsupported executors reject this mode."
         }
       },
       "required": [
         "protocolVersion",
         "owner"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "waitForSettlement"
+            ],
+            "properties": {
+              "waitForSettlement": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requestId"
+            ]
+          }
+        }
+      ]
     },
     "NativeNetworkCaptureResult": {
       "type": "object",
@@ -2091,9 +2294,6 @@
           "type": "string",
           "pattern": "^[1-9][0-9]{0,18}$"
         },
-        "consentRequired": {
-          "type": "boolean"
-        },
         "tunClosed": {
           "type": "boolean"
         },
@@ -2110,6 +2310,45 @@
         },
         "operation": {
           "$ref": "#/$defs/NativeNetworkCaptureOperation"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "harmony"
+          ]
+        },
+        "networkId": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 2147483647
+        },
+        "carrierAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appScopeApplied": {
+          "type": "boolean",
+          "description": "True only while the platform has actually established the native capture resource with the frozen App policy applied; prepared identities and permission alone do not establish this fact."
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "required",
+            "granted",
+            "denied",
+            "revoked"
+          ],
+          "description": "Current platform permission evidence, independent of product scope approval. Android observes VpnService.prepare. Harmony has no public permission query: unknown until this capture receives the actual Extension onCreate; absence of a live actor or an old receipt does not prove that system approval is required. Granted does not prove App scope or a running TUN."
+        },
+        "admissionProof": {
+          "$ref": "shared.schema.json#/$defs/CaptureAdmissionProof",
+          "x-preserve-presence": true
+        },
+        "systemConsent": {
+          "$ref": "shared.schema.json#/$defs/CaptureSystemConsent",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -2122,12 +2361,146 @@
         "generation",
         "state",
         "actualApps",
-        "consentRequired",
+        "permission",
         "tunClosed",
         "producersRetired",
-        "eventHighWatermark"
+        "eventHighWatermark",
+        "platform",
+        "appScopeApplied"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "android"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "properties": {
+              "actualApps": {
+                "items": {
+                  "required": [
+                    "uid"
+                  ]
+                }
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "networkId"
+                  ]
+                },
+                {
+                  "required": [
+                    "carrierAddress"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "actualApps": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "uid"
+                    ]
+                  }
+                }
+              }
+            },
+            "not": {
+              "required": [
+                "underlyingNetworkHandle"
+              ]
+            },
+            "allOf": [
+              {
+                "if": {
+                  "not": {
+                    "properties": {
+                      "state": {
+                        "const": "unknown"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                },
+                "then": {
+                  "required": [
+                    "networkId",
+                    "carrierAddress"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "harmony"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "const": "closed"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "admissionProof",
+                    "systemConsent"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "not": {
+                    "properties": {
+                      "state": {
+                        "const": "unknown"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                },
+                "then": {
+                  "required": [
+                    "systemConsent"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
     },
     "NativeNetworkCaptureEventsRequest": {
       "type": "object",
@@ -2213,6 +2586,137 @@
         "nextAfter"
       ],
       "additionalProperties": false
+    },
+    "NativeNetworkCaptureSourceFenceRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "stopRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When present, the exact already admitted original Stop. Omission requires that this capture journal has no Stop; source fencing is an independent cancellation and never invents a Stop receipt."
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "requestId",
+        "owner",
+        "planHash",
+        "controllerPreparationId"
+      ],
+      "additionalProperties": false,
+      "description": "Permanently fence the exact original capture generation. Does not dispatch Stop again, infer never-admitted, or terminate any process."
+    },
+    "NativeNetworkCaptureSourceFenceResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "stopRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When present, the exact already admitted original Stop. Omission requires that this capture journal has no Stop; source fencing is an independent cancellation and never invents a Stop receipt."
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "$ref": "#/$defs/NativeNetworkCaptureOperation"
+        },
+        "fenceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "eventHighWatermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "systemConsent": {
+          "$ref": "shared.schema.json#/$defs/CaptureSystemConsent"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "operation",
+        "fenceSha256",
+        "eventHighWatermark",
+        "systemConsent"
+      ],
+      "additionalProperties": false,
+      "description": "Read-back of the durable exact-generation tombstone. fenceSha256 hashes its canonical persisted contents; it is not a Host evidence ID."
+    },
+    "NativeNetworkCaptureSourceRetirementRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "stopRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When present, the exact already admitted original Stop. Omission requires that this capture journal has no Stop; source fencing is an independent cancellation and never invents a Stop receipt."
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceTermination": {
+          "$ref": "shared.schema.json#/$defs/CaptureSourceTerminationProof"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "requestId",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceTermination"
+      ],
+      "additionalProperties": false,
+      "description": "Record an independent Host-proven source retirement through a new formally prepared controller. Preserve the original Stop and consent operation history."
     }
   },
   "x-input-operations": {

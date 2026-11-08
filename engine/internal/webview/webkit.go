@@ -543,8 +543,10 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	}
 	b.wire.mu.Lock()
 	pages := b.wire.pages[app.ID]
+	entries := make([]inspectorPage, 0, len(pages))
 	out := []Target{}
 	for _, page := range pages {
+		entries = append(entries, page)
 		out = append(out, Target{TargetID: app.ID + "/" + page.Key, App: b.app, URL: page.URL, Title: page.Title})
 	}
 	b.wire.mu.Unlock()
@@ -552,18 +554,19 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	if err != nil {
 		return Inventory{}, errors.Join(errors.New("WEBKIT_APP_CHANGED_DURING_INVENTORY"), err)
 	}
-	return Inventory{Owner: owner, Targets: out}, nil
+	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+		return b.attach(ctx, app, before, entries, id)
+	}}, nil
 }
-func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
+func (b *WebKitBrowser) Attach(ctx context.Context, inventory Inventory, id string) (Page, error) {
+	return inventory.attachPage(ctx, b, id)
+}
+func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, inventoryNative WebKitOwner, entries []inspectorPage, id string) (Page, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
-	inventory, err := b.Targets(ctx)
-	if err != nil {
-		return nil, err
-	}
 	found := false
-	for _, target := range inventory.Targets {
-		if target.TargetID == id {
+	for _, entry := range entries {
+		if inventoryApp.ID+"/"+entry.Key == id {
 			found = true
 		}
 	}
@@ -576,10 +579,17 @@ func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
 	}
 	stop := context.AfterFunc(ctx, func() { _ = wire.conn.Close() })
 	defer stop()
-	app, _, err := b.application(ctx, wire)
+	app, native, err := b.application(ctx, wire)
 	if err != nil {
 		_ = wire.close()
 		return nil, err
+	}
+	// Relay generations are local to each connection. Compare native identity
+	// across the two wires; Manager's final Verify checks the inventory wire's
+	// retained application generation after attachment and document resolution.
+	if native != inventoryNative || app.ID != inventoryApp.ID || app.Bundle != inventoryApp.Bundle {
+		_ = wire.close()
+		return nil, errors.New("WEBKIT_TARGET_APP_CHANGED")
 	}
 	wire.mu.Lock()
 	wire.selectedApp = app.ID

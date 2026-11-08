@@ -484,7 +484,12 @@ func (p proxyCarrier) PlanProxyRoute(ctx context.Context, d contracts.Device, h 
 func (p proxyCarrier) OpenProxyRoute(ctx context.Context, r proxyroute.Route) (string, error) {
 	return p.OpenHostRoute(ctx, proxyroute.HostBinding(r))
 }
-func (p proxyCarrier) CloseProxyRoute(ctx context.Context, r proxyroute.Route) (string, error) {
+func (p proxyCarrier) CloseProxyRoute(ctx context.Context, r proxyroute.Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
+	if r.Kind == "reverse" {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	return p.CloseHostRoute(ctx, proxyroute.HostBinding(r))
 }
 func (p proxyCarrier) ConfirmProxyRouteAbsent(ctx context.Context, r proxyroute.Route) (string, error) {

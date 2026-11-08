@@ -14,9 +14,9 @@ import (
 
 func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {
 	id := getString(p, "obligationId")
-	var def workersup.Definition
-	if _, e := o.Store.Get(ctx, "definition", a.DefinitionHash, &def); e != nil {
-		return contracts.CheckResult{}, e
+	def, definitionErr := o.attemptExecutionDefinition(ctx, w.WorkspaceID, a)
+	if definitionErr != nil {
+		return contracts.CheckResult{}, definitionErr
 	}
 	baselines, _ := def.Config["frozenBaselines"].(map[string]any)
 	value, ok := baselines[getString(p, "baseline")]

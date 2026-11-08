@@ -253,13 +253,14 @@ func (b *CDPBrowser) Targets(ctx context.Context) (Inventory, error) {
 	for _, entry := range entries {
 		out = append(out, entry.Target)
 	}
-	return Inventory{Owner: owner, Targets: out}, nil
+	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+		return b.attach(ctx, entries, id)
+	}}, nil
 }
-func (b *CDPBrowser) Attach(ctx context.Context, id string) (Page, error) {
-	_, entries, err := b.inventory(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (b *CDPBrowser) Attach(ctx context.Context, inventory Inventory, id string) (Page, error) {
+	return inventory.attachPage(ctx, b, id)
+}
+func (b *CDPBrowser) attach(ctx context.Context, entries []cdpTarget, id string) (Page, error) {
 	for _, entry := range entries {
 		if entry.TargetID == id {
 			page, err := NewCDPPage(ctx, "ws"+strings.TrimPrefix(b.base, "http")+entry.Path)

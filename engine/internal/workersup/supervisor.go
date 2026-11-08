@@ -529,7 +529,7 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return result, context.Canceled
 		}
-		if len(args) > 0 && args[0] == "collect" {
+		if len(args) > 0 && (args[0] == "collect" || args[0] == "project-config") {
 			if failure := collectionFailure(result); failure != nil {
 				return result, failure
 			}

@@ -1,4 +1,4 @@
-# Bilibili extension 1.1.2
+# Bilibili extension 1.1.3
 
 This independently removable CLI package owns Bilibili protocol, environment,
 report assertions and kntr App SDK interoperability. The core version remains
@@ -153,11 +153,37 @@ await bilibili.neuron.event('sample.click').toHaveBeenReported({
 Each consumer owns its cursor and flow-ID deduplication. Pending/resolved flow
 IDs track ordinary uploads without permanently poisoning completeness; terminal
 capture gaps accumulate. A proven positive may return with incomplete coverage,
-while explicit `times` requires exact matches over the consumed event range,
-complete coverage and no pending flows. The result retains the ending cursor,
-read time, evidence IDs and completeness. Calls block on new producer events,
+and its result retains the ending cursor, read time, evidence IDs and completeness.
+Live assertions accept no `times`: reaching a producer-event prefix cannot prove
+that another matching upload will not arrive. Calls block on new producer events,
 never timer-poll old requests. The caller chooses the starting cursor and optional
 deadline; no hidden timeout is added.
+
+Cross-flow exact counts require the original closed recording. Start recording
+before the real business action, establish its explicit end condition, then stop:
+
+```ts
+const recording = await net.record({match: {host: 'cm.bilibili.com'}})
+// Perform the actual requested UI action and its observed end condition here.
+await context.app.getByText('实际业务入口', {exact: true}).tap()
+await expect(context.app.getByText('实际完成状态', {exact: true})).toBeVisible()
+await recording.stop()
+await bilibili.ad.billing({correlationId, event: 'show'})
+  .toHaveBeenReported({recordingId: recording.recordingId, times: 1})
+```
+
+Those selector strings are author placeholders, not a verified Bilibili navigation
+path. The author must choose the real trigger and sufficient end condition from
+its requirements. Starting an empty recording immediately before the assertion
+cannot recover earlier actions. The helper never opens a recording itself.
+`recordingId` plus `times` forbids `afterSeq` and `timeoutMs`; it consumes
+`net.request(match).wait({recordingId})` once, then counts decoded business events
+across every captured flow in the fixed window. One HTTP upload may contain
+multiple business events. Missing/mismatched windows, incomplete capture or
+partial decoding reject exact proof. The result retains the complete window and
+decoder evidence for every inspected flow, including uploads with no target event.
+Explicit `bilibili.flow(id)` counts remain exact only within that one complete
+flow and do not claim an entire business-action window.
 `wiseFeedExpected` provides source-backed legacy expectation construction with
 visible null-versus-absent semantics and without implicit type conversion.
 It maps the legacy feed `client_ip`/`card_index` model. Popular's camelCase
@@ -190,10 +216,10 @@ Advertising assertions distinguish counting from comparing declared fields:
 ```ts
 // Legitimate correlation/event/count-only assertion: expected is omitted.
 await bilibili.ad.billing({ correlationId, event: 'show' })
-  .toHaveBeenReported({ afterSeq, times: 1 })
+  .toHaveBeenReported({ recordingId: recording.recordingId, times: 1 })
 // Declared field comparison must use nonempty source-derived expectations.
 await bilibili.ad.billing({ correlationId, event: 'show' })
-  .toHaveBeenReported({ afterSeq, times: 1, expected: popularExpected })
+  .toHaveBeenReported({ recordingId: recording.recordingId, times: 1, expected: popularExpected })
 ```
 
 An explicit `expected: {}` rejects with `BILIBILI_AD_EXPECTED_FIELDS_REQUIRED`
@@ -201,7 +227,10 @@ before observing or decoding. The rule applies to advertising's top-level
 field-comparison obligation, including explicit-flow assertions and UI reports;
 Neuron's empty extended-field filter keeps its existing meaning. A field
 comparison still requires the chosen correlation and event to match real decoded
-reports. Scalar values compare by exact JSON type/value: Python's former
+reports. Count assertions retain every report with that correlation/event;
+a field mismatch fails instead of being filtered out of the count. The exported
+`advertisingReports` query helper can still explicitly filter by fields, but its
+filtered result is not the assertion denominator. Scalar values compare by exact JSON type/value: Python's former
 `str(value)` subset comparison is not applied automatically. If inspected decoder
 evidence has numeric `is_ad` while this mapper emits a string, an author can
 explicitly choose `{ ...popularExpected, is_ad: Number(popularExpected.is_ad) }`
@@ -264,7 +293,7 @@ source-backed read/write effect policy belongs to this extension. Unknown/mixed
 effects require mutation authorization in Engine. All tool groups remain
 discoverable; no credentials or source code are embedded in core.
 
-Stdin JSONL requests: `{requestId,operation:"connect"|"discover"|"call"|"close",
+Stdin JSONL requests: `{requestId,operation:"connect"|"discover"|"call"|"lookup"|"close",
 sessionId?,mode?:"dial"|"accept",address?,expectedSDKDeviceId?,tool?,params?,deadlineAt?}`.
 Connect returns sessionId, state connected/unpaired, identity and tool schemas.
 Accept emits a listening progress response, then waits for the SDK's register
@@ -281,6 +310,24 @@ never retries. A returned SDK tool error remains returned data; a JSON-RPC error
 preserves its code. Engine's host client also treats losing the child after
 writing stdin as unknown. Close/cancel actually retires/reaps the owned process
 group and releases the plugin version lease; uninstall while connected is busy.
+
+The bridge durably records each invocation admission before sending App bytes and
+saves the actual terminal response before writing it to Engine. Private receipts
+live under `VILOX_STATE/app-sdk-receipts/<exact manifest hash>/`; they contain a
+semantic request hash rather than another copy of the tool parameters. The same
+session/request ID never invokes the App a second time. A changed payload fails
+identity validation; an admission without a terminal receipt stays unknown.
+
+`lookup` uses the original request ID, SDK session, tool, parameters and verified
+`expectedSDKDeviceId`. It reads only that saved receipt, including from a fresh
+bridge process, and never dials the App. The Engine entry is
+`vilox app sdk reconcile --input-id INPUT` in the original workspace. A matching
+terminal receipt is retained separately from the original interrupted input;
+only its exact original device lane can be released. Original unknown history
+is preserved. Receipt absence, source/manifest mismatch, a bridge exit, or a
+lost reply before this journal received it cannot establish an effect or release
+the fence. The native control observation is not refreshed by an SDK receipt.
+Receipts from earlier extension packages are not invented or converted.
 
 ## Verification and limits
 
@@ -373,3 +420,21 @@ durable successful end retains its complete source fact independently of process
 retirement. Public RPC/Studio acceptance is tracked separately from these
 service/installed-binary fixtures. No internal-service or device runtime
 acceptance is claimed by them.
+
+### Search/recommend response fixture audit
+
+The exact Release search endpoint can be audited offline without changing App requests or Engine recording semantics:
+
+```sh
+python3 extensions/bilibili/testing/search_fixture.py audit <evidence.json> --output search-audit.json
+```
+
+The command exits 65 when no valid closed response is present. Import/generation is deliberately fail-closed and preserves source bytes:
+
+```sh
+python3 extensions/bilibili/testing/search_fixture.py import \
+  --archive /path/to/closed-replay-archive.json \
+  --case-id <frozen-input-id> --output /path/to/new-fixture-directory
+```
+
+A 502, incomplete/timeout flow, overlay-only SearchAll asset, or invented success metadata is rejected. Import does not claim UI, Wise, billing, or runtime business acceptance.

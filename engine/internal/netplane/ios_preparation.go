@@ -70,7 +70,7 @@ func (n *Netplane) ConfigureIOSPreparation(c IOSPreparationConfig) error {
 	if e := verify(); e != nil {
 		return e
 	}
-	return n.installIOSPreparation(c, &iosPreparationPlatform{base: iospreparation.Command{Executable: c.ComponentPath}, verify: verify, authorize: c.AuthorizeWriter})
+	return n.installIOSPreparation(c, &iosPreparationPlatform{base: iospreparation.NewCommand(c.ComponentPath, c.SharedLeaseDirectory), verify: verify, authorize: c.AuthorizeWriter})
 }
 
 func (n *Netplane) installIOSPreparation(c IOSPreparationConfig, p iospreparation.Platform) error {
@@ -117,6 +117,20 @@ func (p *iosPreparationPlatform) Read(ctx context.Context) (iospreparation.Snaps
 }
 func (p *iosPreparationPlatform) SystemAuthorizationRequired() bool {
 	return p.base.SystemAuthorizationRequired()
+}
+func (p *iosPreparationPlatform) HasSessionAuthorization(plan iospreparation.Plan) bool {
+	base, ok := p.base.(iospreparation.SessionPlatform)
+	return ok && base.HasSessionAuthorization(plan)
+}
+func (p *iosPreparationPlatform) SetSessionEndpoint(ctx context.Context, plan iospreparation.Plan, change iospreparation.Swap, target string) (iospreparation.SwapReceipt, error) {
+	if e := p.verify(); e != nil {
+		return iospreparation.SwapReceipt{}, e
+	}
+	base, ok := p.base.(iospreparation.SessionPlatform)
+	if !ok {
+		return iospreparation.SwapReceipt{}, errors.New("IOS_PROXY_TRANSACTION_COMPONENT_REQUIRED")
+	}
+	return base.SetSessionEndpoint(ctx, plan, change, target)
 }
 func (p *iosPreparationPlatform) QRCode(ctx context.Context, url string) ([]byte, error) {
 	if e := p.verify(); e != nil {

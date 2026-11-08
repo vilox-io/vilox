@@ -115,7 +115,7 @@ func TestProxyReversePinsBootAndTransportThenProvesRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A lost remove response may be settled only by fresh absence + identity.
-	if proof, err := p.CloseProxyRoute(context.Background(), route); err != nil || proof == "" {
+	if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err != nil || proof == "" {
 		t.Fatal(proof, err)
 	}
 	commands, _ := os.ReadFile(log)
@@ -144,7 +144,7 @@ func TestProxyReverseRefusesMappingReplacementAndRebootWithoutDeleting(t *testin
 					t.Fatal(err)
 				}
 			}
-			if proof, err := p.CloseProxyRoute(context.Background(), route); err == nil || proof != "" {
+			if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err == nil || proof != "" {
 				t.Fatal("unproved mapping removed", proof, err)
 			}
 			commands, _ := os.ReadFile(log)
@@ -234,7 +234,7 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 	if err := os.WriteFile(state, []byte("UsbFfs tcp:18899 tcp:28999\n"+neighbor), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if proof, err := p.CloseProxyRoute(context.Background(), route); err != nil || proof == "" {
+	if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err != nil || proof == "" {
 		t.Fatal(proof, err)
 	}
 	remaining, err := os.ReadFile(state)
@@ -294,7 +294,7 @@ func TestProxyRetiredTransportProvesAbsenceOnSameHardwareInOneObservedBoot(t *te
 			p := New(androidFakeTool(t, body), nil)
 			route := proxyroute.Route{RouteID: "route", Platform: "android", RuntimeKind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "usb-selected", Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: map[string]string{"identity": "android:" + testSerial, "boot": testBoot, "transportId": "7", "deviceNode": "tcp:18899", "hostNode": "tcp:28999", "direction": "reverse"}}
 			before, _ := json.Marshal(route)
-			proof, err := p.CloseProxyRoute(context.Background(), route)
+			proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil })
 			closed := scenario == "absent" || scenario == "neighbor" || scenario == "other-boot"
 			if closed && (err != nil || proof == "") || !closed && (err == nil || proof != "") {
 				t.Fatal("unproven replacement-carrier closure", proof, err)

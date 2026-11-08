@@ -25,7 +25,7 @@ func captureOwner(d contracts.Device, owner contracts.NativeNetworkCaptureOwner)
 }
 
 func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
-	if plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
+	if plan.Platform != "android" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
 		return &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
 	}
 	return nil
@@ -67,7 +67,10 @@ func captureApps(actual []contracts.NativeNetworkCaptureApp, requested []string,
 		if _, exists := seen[app.AppID]; exists {
 			return false
 		}
-		seen[app.AppID] = app.Uid
+		if app.Uid == nil {
+			return false
+		}
+		seen[app.AppID] = *app.Uid
 	}
 	if len(frozen) != 0 {
 		if len(frozen) != len(actual) {
@@ -75,7 +78,7 @@ func captureApps(actual []contracts.NativeNetworkCaptureApp, requested []string,
 		}
 		for _, app := range frozen {
 			uid, exists := seen[app.AppID]
-			if !exists || uid != app.Uid {
+			if !exists || app.Uid == nil || uid != *app.Uid {
 				return false
 			}
 			delete(seen, app.AppID)
@@ -85,11 +88,17 @@ func captureApps(actual []contracts.NativeNetworkCaptureApp, requested []string,
 }
 
 func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.NetworkCapturePlan, requestID, kind string) error {
+	if result.Platform != "android" || plan.Platform != "android" || plan.NetworkID != 0 || plan.CarrierAddress != "" || plan.CarrierToken != "" {
+		return captureProtocol("NETWORK_CAPTURE_REPLY_PLATFORM_MISMATCH")
+	}
+	if result.AppScopeApplied && (result.State != "active" || result.TunClosed || result.Permission != "granted") || result.State == "active" && !result.AppScopeApplied {
+		return captureProtocol("NETWORK_CAPTURE_REPLY_SCOPE_INVALID")
+	}
 	if resultOwner(result) != plan.Owner {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	if result.State == "unknown" {
-		if kind != "status" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || result.UnderlyingNetworkHandle != "" || result.ConsentRequired || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) {
+		if kind != "status" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || result.UnderlyingNetworkHandle != "" || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) {
 			return captureProtocol("NETWORK_CAPTURE_UNKNOWN_FACTS_INVALID")
 		}
 		return nil
@@ -117,10 +126,13 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 }
 
 func (p *Provider) NetworkCapturePrepare(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCapturePrepareRequest) (r contracts.NativeNetworkCaptureResult, err error) {
+	if q.Platform != "android" {
+		return r, captureProtocol("NETWORK_CAPTURE_REQUEST_PLATFORM_MISMATCH")
+	}
 	if err = p.captureCall(ctx, d, q.Owner, "prepare", q, &r); err != nil {
 		return r, err
 	}
-	plan := providers.NetworkCapturePlan{Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
+	plan := providers.NetworkCapturePlan{Platform: "android", Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
 	return r, captureResult(r, plan, q.RequestID, "prepare")
 }
 func (p *Provider) captureMutation(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureMutationRequest, kind string) (r contracts.NativeNetworkCaptureResult, err error) {
@@ -203,7 +215,7 @@ func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device
 	if err = agent.Call(ctx, "network-capture/routing", q, &r); err != nil {
 		return r, err
 	}
-	if r.DeviceID != q.DeviceID || r.PreparationID != q.PreparationID {
+	if r.Platform != "android" || r.DeviceID != q.DeviceID || r.PreparationID != q.PreparationID {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_REPLY_OWNER_MISMATCH")
 	}
 	handle, handleErr := strconv.ParseInt(r.UnderlyingNetworkHandle, 10, 64)

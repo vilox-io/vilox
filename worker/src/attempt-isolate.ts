@@ -8,12 +8,20 @@ import { attempt } from "./runner-attempt.js";
 // Ordinary Node subprocess APIs retain the existing process-group boundary.
 // Such a test retires the whole lane before its context can be sealed/reused.
 // This is resource accounting for trusted author code, not an OS sandbox.
-for (const name of ["spawn", "exec", "execFile", "fork", "spawnSync", "execSync", "execFileSync"] as const) {
-  const original = childProcess[name];
-  (childProcess as unknown as Record<string, unknown>)[name] = function (this: unknown, ...args: unknown[]) {
+const subprocessCall: ProxyHandler<Function> = {
+  apply(target, receiver, args) {
     parentPort!.postMessage({ type: "subprocess" });
-    return Reflect.apply(original, this, args);
-  };
+    return Reflect.apply(target, receiver, args);
+  },
+};
+// Async spawn/exec/execFile/fork, including Node's custom promisifiers, all
+// create their child through this boundary. Keep the helper functions intact
+// so their Promise.child and {stdout, stderr} contracts remain Node's own.
+const childPrototype = childProcess.ChildProcess.prototype as unknown as { spawn: Function };
+childPrototype.spawn = new Proxy(childPrototype.spawn, subprocessCall);
+// The synchronous helpers use Node's separate native spawn path.
+for (const name of ["spawnSync", "execSync", "execFileSync"] as const) {
+  (childProcess as unknown as Record<string, unknown>)[name] = new Proxy(childProcess[name], subprocessCall);
 }
 // Nested Workers have their own builtin modules. A child process created there
 // can survive its parent isolate, so their whole lane needs the same retirement.

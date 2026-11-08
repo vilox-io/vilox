@@ -85,8 +85,8 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 	if !errors.Is(e, store.ErrNotFound) {
 		return nil, old, e
 	}
-	if !retiring && (d.Fenced || h.State != "active" || d.Epoch != h.Epoch) || d.HoldID != h.HoldID {
-		return nil, old, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
+	if e = inputOwnershipError(h, d, id, retiring); e != nil {
+		return nil, old, e
 	}
 	if d.ActiveInputID != "" {
 		return nil, old, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
@@ -95,6 +95,9 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 		return nil, old, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 	}
 	if e = RequireControl(d); e != nil {
+		return nil, old, e
+	}
+	if e = a.requirePreparedAppScope(ctx, d, policy); e != nil {
 		return nil, old, e
 	}
 	capabilityOperation := op

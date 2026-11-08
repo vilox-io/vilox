@@ -69,6 +69,7 @@ private final class NativeExecutor {
     }
     struct Step {
         let record: Any
+        var activationPoint: CGPoint? = nil
         var before: (() throws -> Void)?
         var after: (() throws -> Void)?
     }
@@ -136,7 +137,7 @@ private final class NativeExecutor {
         guard point.count == 2, point.allSatisfy({ $0.isFinite && $0 >= 0 && $0 < 100 }) else { throw ViloxError.invalid("point") }
         return CGPoint(x: point[0], y: point[1])
     }
-    func selectedPoint(_ params: [String: Any], _ source: Capture, requestId: String, targetGuard: [String: Any]?) throws -> CGPoint {
+    func selectedPoint(_ params: [String: Any], _ source: Capture, requestId: String, targetGuard: [String: Any]?, activation: Bool = false) throws -> CGPoint {
         let id = (params["selector"] as! [String: String])["nodeId"]!
         targetChecks.append(id)
         let index = source.nodes.firstIndex { $0["nodeId"] as? String == id }!
@@ -571,7 +572,7 @@ private struct NativeActChecks {
             let result = await denied.run(input)
             let failure = scenario == "ambiguous-region" ? "AMBIGUOUS" :
                 scenario == "unknown-bounds" || scenario == "missing-keyboard" ? "TARGET_FACT_UNAVAILABLE" :
-                scenario == "point-region" ? "TARGET_REQUIRED" : scenario == "ancestor-clip" ? "SCROLL_EXHAUSTED" : "TIMEOUT"
+                scenario == "point-region" ? "TARGET_REQUIRED" : "SCROLL_EXHAUSTED"
             check(result.failure == failure && result.effect == "not_applied" && denied.inputs == 0,
                   "scroll termination cannot bypass exact scope and known visible region: \(scenario) got \(result.failure ?? "nil")")
             let summary = NativeExecutor.scrollFrameLogs.last { $0["actionId"] as? String == input.actionId }!

@@ -14,6 +14,9 @@ import (
 // always refers to this exact endpoint, including sockets returned just before
 // this fence. No registry lookup can retag them with a later attempt.
 func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, device, run, attempt string) (resultErr error) {
+	if handled, err := n.closeHostRouteAttempt(ctx, workspace, sessionID, device, run, attempt); handled || err != nil {
+		return err
+	}
 	n.mu.Lock()
 	l := n.listeners[sessionID]
 	if l == nil {
@@ -43,6 +46,14 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	endpointID := e.info.EndpointID
 	identity := e.info
 	e.closing = true
+	// Existing keepalive/H2 connections bypass the listener's Accept fence.
+	// Block their next request before capture retirement, without cancelling
+	// admitted flows or releasing their original rule snapshots/producers.
+	for _, binding := range append([]*runtimeBinding{e.current, l.current}, l.pending...) {
+		if binding != nil && binding.Info.EndpointID == endpointID {
+			binding.fenceAdmission()
+		}
+	}
 	n.mu.Unlock()
 	defer func() {
 		n.mu.Lock()
@@ -51,7 +62,12 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		e.closeResult = nil
 		n.mu.Unlock()
 	}()
+	iosCaptured, iosErr := n.detachIOSAttemptCapture(ctx, workspace, identity)
+	if iosErr != nil {
+		return &attemptCaptureClosureUnconfirmed{cause: n.captureBlockedEndpoint(ctx, workspace, e, iosErr)}
+	}
 	captured, captureErr := n.closeAttemptCapture(ctx, workspace, identity)
+	captured = captured || iosCaptured
 	if captureErr != nil {
 		return &attemptCaptureClosureUnconfirmed{cause: n.captureBlockedEndpoint(ctx, workspace, e, captureErr)}
 	}

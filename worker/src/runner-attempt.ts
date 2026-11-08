@@ -43,6 +43,9 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     signal,
     fenced: false,
     frozen: true,
+    rpcTimings: process.env.VILOX_EXECUTION_TIMINGS === "1"
+      ? { origin: process.hrtime.bigint(), started: 0, finished: 0, dropped: 0, records: [] }
+      : undefined,
   };
   installRuntime(r);
   const bundlePath = snapshotPath + ".attempt.mjs";
@@ -68,5 +71,12 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
       error: error.slice(0, 200),
       fenced: r.fenced,
       failures,
+      operationCount: r.rpcCount ?? 0,
+      inputRefs: [...(r.inputRefs ?? [])],
+      ...(r.rpcTimings ? { rpcTimings: {
+        version: 1, clock: "worker_monotonic", started: r.rpcTimings.started,
+        finished: r.rpcTimings.finished, dropped: r.rpcTimings.dropped,
+        records: r.rpcTimings.records,
+      } } : {}),
   };
 }

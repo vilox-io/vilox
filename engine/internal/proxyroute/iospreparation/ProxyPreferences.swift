@@ -152,9 +152,166 @@ func copyNetworkRights(_ authorization:AuthorizationRef, prompt:String) -> OSSta
     }
 }
 
+// A bounded writer owns its AuthorizationRef and original configuration until
+// explicit close or stdin EOF. There is no request timeout that can kill it
+// between Commit and Apply. Unknown effects remain in the fsynced journal.
+func transactionRun() throws {
+    guard let firstLine = readLine(), let firstData = firstLine.data(using:.utf8),
+          let first = try JSONSerialization.jsonObject(with:firstData) as? [String:Any],
+          first["operation"] as? String == "apply", let request = first["request"] as? [String:Any],
+          let journalPath = first["journalPath"] as? String else {try fail("IOS_PROXY_TRANSACTION_INVALID")}
+    let approval = try approvedTransaction(request)
+    guard approval.operation == "apply", approval.allowInteraction,
+          let a = request["authorization"] as? [String:Any], let raw = a["plan"] as? String,
+          let planData = Data(base64Encoded:raw), let plan = try JSONSerialization.jsonObject(with:planData) as? [String:Any],
+          let original = plan["original"] as? [String:Any], let binding = plan["binding"] as? [String:Any],
+          original["hostId"] as? String == (try hostID()), (original["uid"] as? NSNumber)?.uint32Value == getuid(),
+          let rootChanges = plan["changes"] as? [[String:Any]],
+          let baseAddress = binding["proxyAddress"] as? String,
+          let baseURL = URL(string:"http://"+baseAddress), let allowedHost = baseURL.host else {try fail("IOS_PROXY_TRANSACTION_INVALID")}
+    let journalURL = URL(fileURLWithPath:journalPath).standardizedFileURL
+    let root = journalURL.deletingLastPathComponent()
+    guard journalURL.path == journalPath, root.resolvingSymlinksInPath().path == root.path,
+          journalURL.lastPathComponent == approval.planID+".transaction.json",
+          !FileManager.default.fileExists(atPath:journalPath),
+          let attrs = try? FileManager.default.attributesOfItem(atPath:root.path),
+          (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+          ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o077 == 0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_INVALID")}
+    var journal:[String:Any] = ["plan":plan,"planHash":approval.planHash,"state":"authorizing","original":original]
+    func persist() throws {
+        let data = try JSONSerialization.data(withJSONObject:journal,options:[.sortedKeys])
+        let temporary = root.appendingPathComponent(".transaction-"+UUID().uuidString).path
+        let fd = open(temporary,O_CREAT|O_EXCL|O_WRONLY,0o600)
+        guard fd >= 0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_UNAVAILABLE")}
+        defer {close(fd);unlink(temporary)}
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = write(fd,bytes.baseAddress!.advanced(by:offset),bytes.count-offset)
+                guard count > 0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_WRITE")}
+                offset += count
+            }
+        }
+        guard fsync(fd)==0, rename(temporary,journalPath)==0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_SYNC")}
+        let dir = open(root.path,O_RDONLY);guard dir >= 0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_SYNC")}
+        defer {close(dir)}
+        guard fsync(dir)==0 else {try fail("IOS_PROXY_TRANSACTION_JOURNAL_SYNC")}
+    }
+    try persist()
+    var authorization:AuthorizationRef?
+    let created = AuthorizationCreate(nil,nil,[],&authorization)
+    guard created == errAuthorizationSuccess, let authorization else {
+        journal["state"]="rejected";journal["errorCode"]=authorizationCode(created);try persist()
+        try emit(["outcome":"rejected","code":authorizationCode(created)]);return
+    }
+    defer {AuthorizationFree(authorization,[])}
+    let status = copyNetworkRights(authorization,prompt:approval.prompt)
+    guard status == errAuthorizationSuccess else {
+        journal["state"]="rejected";journal["errorCode"]=authorizationCode(status);try persist()
+        try emit(["outcome":"rejected","code":authorizationCode(status)]);return
+    }
+    var owned = original
+    var desired = original
+    func ownedEqual(_ actual:[String:Any],_ expected:[String:Any]) -> Bool {
+        guard actual["hostId"] as? String == expected["hostId"] as? String,
+              sameJSON(actual["uid"]!,expected["uid"]!),
+              let rows=actual["services"] as? [[String:Any]],let before=expected["services"] as? [[String:Any]] else {return false}
+        return approval.serviceIDs.allSatisfy { id in
+            guard let a=rows.first(where:{$0["id"] as? String==id}),let b=before.first(where:{$0["id"] as? String==id}) else {return false}
+            return sameJSON(a["proxies"]!,b["proxies"]!) && sameJSON(a["proxiesEnabled"]!,b["proxiesEnabled"]!)
+        }
+    }
+    func originalReadback(_ current:[String:Any]) -> Bool {
+        guard ownedEqual(current,original),let rows=current["services"] as? [[String:Any]],let before=original["services"] as? [[String:Any]] else {return false}
+        return approval.serviceIDs.allSatisfy { id in
+            guard let actual=rows.first(where:{$0["id"] as? String==id}),let expected=before.first(where:{$0["id"] as? String==id}) else {return false}
+            let applied = (expected["proxiesEnabled"] as? Bool == true) ? expected["proxies"]! : NSNull()
+            return sameJSON(actual["appliedProxies"]!,applied)
+        }
+    }
+    func transact(_ expected:[String:Any], _ changes:[[String:Any]], restoring:Bool=false) throws -> [String:Any] {
+        guard let prefs = SCPreferencesCreateWithAuthorization(nil,"dev.vilox.proxy.session" as CFString,nil,authorization) else {return ["outcome":"rejected","code":"SC_PREFERENCES_OPEN_\(SCError())"]}
+        guard SCPreferencesLock(prefs,false) else {return ["outcome":"rejected","code":"SC_PREFERENCES_LOCK_\(SCError())"]}
+        defer {_ = SCPreferencesUnlock(prefs)}
+        SCPreferencesSynchronize(prefs)
+        let current = try snapshot(prefs)
+        guard ownedEqual(current,expected) else {return ["outcome":"rejected","code":"SC_PREFERENCES_CAS_CONFLICT"]}
+        if !restoring {
+            guard sameJSON(current["setId"]!,original["setId"]!),sameJSON(current["primaryRoutes"]!,original["primaryRoutes"]!),sameJSON(current["primaryServices"]!,original["primaryServices"]!) else {return ["outcome":"rejected","code":"IOS_PROXY_PRIMARY_ROUTE_CHANGED"]}
+        }
+        guard var rows = current["services"] as? [[String:Any]] else {try fail("IOS_PROXY_TRANSACTION_INVALID")}
+        for c in changes {
+            guard let id = c["serviceId"] as? String, let i = rows.firstIndex(where:{$0["id"] as? String == id}),
+                  let before = c["before"], let after = c["after"], let beforeEnabled = c["beforeEnabled"] as? Bool,
+                  let afterEnabled = c["afterEnabled"] as? Bool, sameJSON(rows[i]["proxies"]!,before),
+                  rows[i]["proxiesEnabled"] as? Bool == beforeEnabled else {try fail("IOS_PROXY_TRANSACTION_DELTA_INVALID")}
+            rows[i]["proxies"]=after;rows[i]["proxiesEnabled"]=afterEnabled
+        }
+        desired=current;desired["services"]=rows
+        journal["state"]="writing";journal["expected"]=expected;journal["desired"]=desired;try persist()
+        for c in changes {
+            let id=c["serviceId"] as! String, after=c["after"]!, enabled=c["afterEnabled"] as! Bool
+            guard let service=SCNetworkServiceCopy(prefs,id as CFString), let proto=SCNetworkServiceCopyProtocol(service,kSCNetworkProtocolTypeProxies),
+                  SCNetworkProtocolSetConfiguration(proto,after is NSNull ? nil : (after as! CFDictionary)),
+                  SCNetworkProtocolSetEnabled(proto,enabled) else {return ["outcome":"rejected","code":"SC_STAGE_\(SCError())"]}
+        }
+        guard SCPreferencesCommitChanges(prefs) else {return ["outcome":"unknown","code":"SC_COMMIT_\(SCError())"]}
+        guard SCPreferencesApplyChanges(prefs) else {return ["outcome":"unknown","code":"SC_APPLY_\(SCError())"]}
+        let readback=try snapshot(prefs)
+        guard ownedEqual(readback,desired) else {return ["outcome":"unknown","code":"IOS_PROXY_TRANSACTION_READBACK_CONFLICT"]}
+        if restoring && !originalReadback(readback) {return ["outcome":"unknown","code":"IOS_PROXY_RESTORE_READBACK_CONFLICT"]}
+        owned=readback;journal["readback"]=readback;journal["state"]="active";try persist()
+        return ["outcome":"applied"]
+    }
+    func restore() throws -> [String:Any] {
+        guard let prefs=SCPreferencesCreate(nil,"dev.vilox.proxy.session.read" as CFString,nil) else {try fail("IOS_PROXY_READBACK_UNAVAILABLE")}
+        let current=try snapshot(prefs)
+        if originalReadback(current) {
+            journal["state"]="closed";journal["readback"]=current;try persist();return ["outcome":"applied"]
+        }
+        guard ownedEqual(current,owned) || ownedEqual(current,desired),
+              let currentRows=current["services"] as? [[String:Any]], let originalRows=original["services"] as? [[String:Any]] else {
+            journal["state"]="unresolved";journal["errorCode"]="IOS_PROXY_EXTERNAL_CHANGE_PRESERVED";journal["readback"]=current;try persist()
+            return ["outcome":"rejected","code":"IOS_PROXY_EXTERNAL_CHANGE_PRESERVED"]
+        }
+        let changes = try approval.serviceIDs.map { id -> [String:Any] in
+            guard let before=currentRows.first(where:{$0["id"] as? String == id}), let after=originalRows.first(where:{$0["id"] as? String == id}) else {try fail("IOS_PROXY_TRANSACTION_DELTA_INVALID")}
+            return ["serviceId":id,"before":before["proxies"]!,"beforeEnabled":before["proxiesEnabled"]!,"after":after["proxies"]!,"afterEnabled":after["proxiesEnabled"]!]
+        }
+        let receipt=try transact(current,changes,restoring:true)
+        if receipt["outcome"] as? String == "applied" {journal["state"]="closed";try persist()}
+        return receipt
+    }
+    do {
+        let receipt=try transact(request["expected"] as! [String:Any],rootChanges)
+        try emit(receipt)
+        if receipt["outcome"] as? String != "applied" { _ = try restore();return }
+        while let line=readLine() {
+            guard let data=line.data(using:.utf8), let message=try JSONSerialization.jsonObject(with:data) as? [String:Any], let op=message["operation"] as? String else {try fail("IOS_PROXY_TRANSACTION_INVALID")}
+            if op=="close" {try emit(restore());return}
+            if op=="detach" {try emit(restore());continue}
+            guard op=="switch", let target=message["target"] as? String, let url=URL(string:"http://"+target), url.host==allowedHost, let port=url.port, port>0,port<=65535,
+                  let change=message["swap"] as? [String:Any], let expected=change["expected"] as? [String:Any], let deltas=change["changes"] as? [[String:Any]],
+                  Set(deltas.compactMap{$0["serviceId"] as? String})==Set(approval.serviceIDs),deltas.count==approval.serviceIDs.count else {try fail("IOS_PROXY_TRANSACTION_SCOPE_CHANGED")}
+            for delta in deltas {
+                guard let id=delta["serviceId"] as? String,let base=rootChanges.first(where:{$0["serviceId"] as? String==id}),var after=base["after"] as? [String:Any] else {try fail("IOS_PROXY_TRANSACTION_SCOPE_CHANGED")}
+                after["HTTPProxy"]=allowedHost;after["HTTPSProxy"]=allowedHost;after["HTTPPort"]=port;after["HTTPSPort"]=port
+                guard sameJSON(after,delta["after"]!), delta["afterEnabled"] as? Bool == true else {try fail("IOS_PROXY_TRANSACTION_SCOPE_CHANGED")}
+            }
+            try emit(transact(expected,deltas))
+        }
+        _ = try restore() // EOF, including Engine crash: same CAS path as Close.
+    } catch {
+        journal["state"]="unresolved";journal["errorCode"]="\(error)";try? persist()
+        _ = try? restore()
+        throw error
+    }
+}
+
 func run() throws {
-    guard CommandLine.arguments.count >= 2 else { try fail("read | swap | qr | fixture-{init,read,swap} PATH") }
+    guard CommandLine.arguments.count >= 2 else { try fail("read | transaction | qr | fixture-{init,read,swap} PATH") }
     let op = CommandLine.arguments[1]
+    if op == "transaction" {try transactionRun();return}
     if op == "qr" {
         let value = try input()
         guard let text = value["url"] as? String, let url = URL(string:text), url.scheme == "https", url.host != nil,
@@ -174,7 +331,7 @@ func run() throws {
         guard CommandLine.arguments.count == 3 else { try fail("fixture path required") }
         prefsID = try fixturePath(CommandLine.arguments[2]) as CFString
     } else {
-        guard CommandLine.arguments.count == 2 && ["read","swap"].contains(op) else { try fail("invalid operation") }
+        guard CommandLine.arguments.count == 2 && ["read"].contains(op) else { try fail("invalid operation") }
         prefsID = nil
     }
     let request = op == "read" || op == "fixture-read" ? [:] : try input()
@@ -186,32 +343,16 @@ func run() throws {
             try emit(["outcome":"rejected","code":code]);return
         }
     }
-    // The production endpoint has no unapproved/noninteractive write mode.
-    // AuthorizationCopyRights without InteractionAllowed would not constrain
-    // configd's subsequent authorization, so background cleanup never enters it.
-    if op == "swap" && approval?.allowInteraction != true {
-        try emit(["outcome":"rejected","code":"IOS_PROXY_SYSTEM_AUTHORIZATION_REQUIRED"]);return
-    }
-    var authorization: AuthorizationRef?
-    defer {if let authorization {AuthorizationFree(authorization,[])}}
-    if op == "swap" {
-        guard let expected = request["expected"] as? [String:Any], expected["hostId"] as? String == (try hostID()),
-              (expected["uid"] as? NSNumber)?.uint32Value == getuid() else {try emit(["outcome":"rejected","code":"IOS_PROXY_AUTHORIZATION_HOST_MISMATCH"]);return}
-        let created = AuthorizationCreate(nil,nil,[],&authorization)
-        guard created == errAuthorizationSuccess, let authorization else {try emit(["outcome":"rejected","code":authorizationCode(created)]);return}
-        let status = copyNetworkRights(authorization,prompt:approval!.prompt)
-        guard status == errAuthorizationSuccess else {try emit(["outcome":"rejected","code":authorizationCode(status)]);return}
-    } else if fixture, let simulated = request["fixtureAuthorizationStatus"] as? Int32 {
-        // A private temporary plist exercises settlement without OS rights/UI.
+    // Fixture-only authorization receipts exercise the same delta validation;
+    // the production writer exists only inside transactionRun's Session scope.
+    if fixture, let simulated = request["fixtureAuthorizationStatus"] as? Int32 {
         guard approval?.allowInteraction == true else {try fail("fixture authorization approval required")}
         if simulated != errAuthorizationSuccess {try emit(["outcome":"rejected","code":authorizationCode(simulated)]);return}
     }
     let prefs: SCPreferences?
     if fixture {prefs=nil}
-    else if let authorization {prefs=SCPreferencesCreateWithAuthorization(nil,"dev.vilox.proxy.preferences" as CFString,nil,authorization)}
     else {prefs=SCPreferencesCreate(nil,"dev.vilox.proxy.preferences" as CFString,nil)}
     if !fixture && prefs == nil {
-        if op == "swap" {try emit(["outcome":"rejected","code":"SC_PREFERENCES_OPEN_\(SCError())"]);return}
         try fail("preferences unavailable")
     }
     func read() throws -> [String:Any] {

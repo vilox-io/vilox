@@ -70,6 +70,13 @@ and return its real readiness or ownership error. Do not redirect to an old Node
 entry or alter the existing 8899 service. Keep stdin open until accepted requests
 have replied; EOF ends the MCP session and cancels its caller-owned work.
 
+The MCP bundle seeds installation only when no active installation exists. An
+existing active runtime belongs to the explicit installer; an old client must
+not reinstall its old bundle or stop a newer Engine. Public protocol and schema
+checks still apply. After a schema change, reconnect MCP through the coding host
+using the installed plugin; an already running old process cannot load new code
+in place. Preserve pending request identities instead of resending tools.
+
 ## Bind and prepare the actual device
 
 Read `device.list`, `device.readiness`, `device.diagnostics` and
@@ -81,8 +88,10 @@ no separate Mobile pairing, ticket, approval or status-heartbeat requirement.
 
 `device.prepare` records a complete preparation plan before effects. Android and
 Harmony use Vilox Mobile (`dev.vilox.mobile`); iOS uses the XCTest runner identified
-by the prepared artifact, not a separate legacy Mobile App. The owned initial test
-App is Vilox Demo (`dev.vilox.demo`); iOS and Harmony require matching development signatures.
+by the prepared artifact. The target App comes from the explicitly selected
+workspace; the executor package is separate from that target. Vilox Lab
+(`dev.vilox.lab`) validates the execution stack only when it is the selected App.
+iOS and Harmony require matching development signatures for the actual artifacts.
 Do not register certificates/profiles, reboot, uninstall, change accounts or
 terminate another producer without the applicable human authorization.
 
@@ -99,12 +108,31 @@ endpoint, absent process or absent package alone is not terminal evidence.
    Studio/CLI/MCP may collect or save a reviewed draft
    within their granted scope; `case.freeze` freezes source,
    assets, checks and runtime identity.
-2. Check prerequisites before acquiring a device. Build or Vilox Demo execution success
-   does not establish business requirements. Start with the exact owned
-   Vilox Demo when validating the execution stack.
-3. Use `run.start` through `vilox_test_run`, or
-   `vilox --workspace ID test --definition HASH --device DEVICE`. Repeat `--device`
-   to select more than one device. Multiple devices may run
+2. Check prerequisites before acquiring a device. Build or Vilox Lab execution
+   success does not establish business requirements. Business acceptance runs
+   against the selected target App with its actual UI and network assertions.
+3. Use `run.start` through the selected project's discovered MCP action, or
+   `vilox --workspace ID test --definition HASH --coverage android:simulator --device DEVICE`.
+   Repeat `--coverage PLATFORM:RUNTIME` to declare generic platform/runtime coverage
+   in the fixed denominator; this flag does not pin a target to an exact device.
+   platforms are `android`, `ios`, `harmony` and runtimes are `simulator`, `physical`.
+   MCP `run.start` requires the same explicit `coverageTargets` array. `--device`
+   and project `deviceIds` supply candidate devices, never coverage. Candidates
+   may be empty: uncovered cells stay in the denominator and the Run can enter
+   `waiting_for_devices`. The CLI emits the `run.started` snapshot
+   on stderr before waiting, so its Run ID remains available in another terminal.
+   Read `run.status`/`run.details` for current cells and `assignmentRevision`, then
+   use `vilox --workspace ID test assign --run-id RUN --expected-assignment-revision REV --assignments '[{"cellId":"CELL","deviceId":"DEVICE"}]'`
+   or MCP `run.assign` to assign never-started cells with that exact revision.
+   Assignment does not replay an attempt, change coverage, or grant device access;
+   stale revisions require a fresh read and explicit decision.
+   For a network-enabled run, use
+   `--network-sessions '{"DEVICE":"SESSION"}'` to select an existing capture
+   Session for each selected device. Prepare and approve its exact frozen
+   definition scope through the normal capture workflow first; the test command
+   does not choose a Session or grant permissions automatically. The same option
+   applies to collection and watch, where each new definition still undergoes
+   the Engine scope check. Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.
 4. Exploration uses `explore.start` with an explicit goal. Its completed

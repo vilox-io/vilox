@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { source, schema, harness, deferred } from './native-harness.mjs';
 
 function transport(){
- const h=harness(),server=new source.NativeServer(h.config,'/diagnostic',schema,h.driver);
+ const h=harness(),server=new source.NativeServer(h.config,'/diagnostic',schema,h.driver,h.diagnostic);
  const session=()=>server.runtime.hello('device').session.sessionId;
  function connection(){
   const callbacks=new Map(),sends=[];const closed=deferred();let closeCount=0;

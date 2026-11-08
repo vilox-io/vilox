@@ -112,7 +112,7 @@ export function AppSDKTools({
     let disposed = false;
     setCatalog([]);
     if (online)
-      void call("plugin.deviceBridges", "", {})
+      void call("plugin.deviceBridges", workspace, {})
         .then((values) => {
           if (!disposed) setCatalog(values);
         })
@@ -127,7 +127,7 @@ export function AppSDKTools({
     return () => {
       disposed = true;
     };
-  }, [online, refresh]);
+  }, [workspace, online, refresh]);
   useEffect(() => {
     if (!session && !pending) setApp(observedApp);
   }, [observedApp]);

@@ -52,6 +52,25 @@ export interface Asset {
   hash: string;
   base64: string;
 }
+export interface WorkerRPCSpan {
+  sequence: number;
+  operation: string;
+  requestId: string;
+  startNs: number;
+  endNs: number;
+  durationNs: number;
+  roundTripNs: number | null;
+  outcome: "success" | "engine_error" | "transport_error" | "cancelled";
+  inputRefs: string[];
+  omittedInputRefs: number;
+}
+export interface WorkerRPCTimings {
+  origin: bigint;
+  started: number;
+  finished: number;
+  dropped: number;
+  records: WorkerRPCSpan[];
+}
 interface RuntimeState {
   root: string;
   debug?: boolean;
@@ -64,6 +83,9 @@ interface RuntimeState {
   attemptId?: string;
   signal: AbortSignal;
   fenced: boolean;
+  rpcCount?: number;
+  rpcTimings?: WorkerRPCTimings;
+  inputRefs?: Set<string>;
   frozen: boolean;
   context?: TestContext;
   projectConfig?: Record<string, unknown>;

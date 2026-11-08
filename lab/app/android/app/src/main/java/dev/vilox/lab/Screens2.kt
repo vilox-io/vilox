@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -37,6 +39,7 @@ fun HybridScreen() {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        id("lab-webview")
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         @Suppress("DEPRECATION")
@@ -52,7 +55,7 @@ fun HybridScreen() {
                         loadUrl(url)
                     }
                 },
-                modifier = Modifier.fillMaxWidth().weight(1f).id("lab-webview"),
+                modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
     }
@@ -65,6 +68,12 @@ fun NetworkScreen() {
     val scope = rememberCoroutineScope()
     var inFlight by remember { mutableIntStateOf(0) }
     val results = remember { mutableStateMapOf<String, String>() }
+    var longSseJob by remember { mutableStateOf<Job?>(null) }
+    var longSseFacts by remember { mutableStateOf<String?>(null) }
+    var grpcFacts by remember { mutableStateOf<String?>(null) }
+    var tcpEmptyFacts by remember { mutableStateOf<String?>(null) }
+    var tcpPrefixFacts by remember { mutableStateOf<String?>(null) }
+    val bodyFacts = remember { mutableStateMapOf<String, String>() }
     var failed by remember { mutableStateOf<String?>(null) }
     var retryOk by remember { mutableStateOf(false) }
     val flakyKey = remember { Random.nextLong().toULong().toString(16) }
@@ -99,8 +108,22 @@ fun NetworkScreen() {
         }
         item {
             NetRow("lab-net-grpc", "gRPC", results["grpc"], "lab-net-grpc-result") {
-                run { results["grpc"] = try { "gRPC: " + Net.grpcEcho("hello") } catch (e: Exception) { "gRPC: error" } }
+                run {
+                    grpcFacts = "gRPC wire facts: pending"
+                    results["grpc"] = try {
+                        val reply = Net.grpcEcho("hello")
+                        grpcFacts = grpcWireFacts(reply)
+                        "gRPC: " + reply.message
+                    } catch (e: CancellationException) {
+                        grpcFacts = "gRPC wire facts: cancelled"
+                        throw e
+                    } catch (e: Exception) {
+                        grpcFacts = "gRPC wire facts: decode/request failed: ${e.javaClass.simpleName}: ${e.message}"
+                        "gRPC: error"
+                    }
+                }
             }
+            grpcFacts?.let { Text(it, Modifier.id("lab-net-grpc-facts")) }
         }
         item {
             NetRow("lab-net-ws", "WebSocket", results["ws"], "lab-net-ws-result") {
@@ -117,6 +140,37 @@ fun NetworkScreen() {
                     } catch (e: Exception) { results["sse"] = "SSE: error" }
                 }
             }
+        }
+        item {
+            NetRow("lab-net-sse-long", "Long SSE", results["sse-long"], "lab-net-sse-long-result") {
+                if (longSseJob?.isActive != true) longSseJob = scope.launch {
+                    inFlight++
+                    var received = 0
+                    var ordered = true
+                    longSseFacts = null
+                    results["sse-long"] = "Long SSE: receiving, received=0"
+                    try {
+                        val end = Net.sse("/api/sse?count=100&intervalMs=100") { tick ->
+                            received++
+                            ordered = ordered && tick == "tick-$received"
+                            results["sse-long"] = "Long SSE: receiving, received=$received"
+                        }
+                        val complete = received == 100 && ordered && end.doneObserved && end.eofObserved
+                        longSseFacts = JSONObject().put("received", received).put("ordered", ordered)
+                            .put("doneObserved", end.doneObserved).put("eofObserved", end.eofObserved)
+                            .put("complete", complete).toString()
+                        results["sse-long"] = "Long SSE: ${if (complete) "complete" else "incomplete"}, received=$received, done=${end.doneObserved}, eof=${end.eofObserved}"
+                    } catch (cancelled: CancellationException) {
+                        results["sse-long"] = "Long SSE: cancelled, received=$received"
+                        throw cancelled
+                    } catch (error: Exception) {
+                        results["sse-long"] = "Long SSE: error, received=$received: ${error.message}"
+                    } finally { inFlight-- }
+                }
+            }
+            Button(onClick = { longSseJob?.cancel() }, enabled = longSseJob?.isActive == true,
+                modifier = Modifier.id("lab-net-sse-long-cancel")) { Text("Cancel long SSE") }
+            longSseFacts?.let { Text(it, Modifier.id("lab-net-sse-long-facts")) }
         }
         item {
             NetRow("lab-net-h2", "HTTP/2", results["h2"], "lab-net-h2-result") {
@@ -154,7 +208,79 @@ fun NetworkScreen() {
                 }
             }
         }
+        item {
+            NetRow("lab-net-tcp-empty", "TCP empty EOF", results["tcp-empty"], "lab-net-tcp-empty-result") {
+                run {
+                    tcpEmptyFacts = null
+                    results["tcp-empty"] = "TCP empty: pending"
+                    try {
+                        val result = Net.tcpProbe(Net.TcpProbeScenario.EMPTY_EOF)
+                        tcpEmptyFacts = result.facts
+                        results["tcp-empty"] = "TCP empty: ${result.outcome}"
+                    } catch (cancelled: CancellationException) {
+                        results["tcp-empty"] = "TCP empty: cancelled"
+                        throw cancelled
+                    } catch (error: Exception) {
+                        results["tcp-empty"] = "TCP empty: ${error.javaClass.simpleName}: ${error.message}"
+                    }
+                }
+            }
+            tcpEmptyFacts?.let { Text(it, Modifier.id("lab-net-tcp-empty-facts")) }
+        }
+        item {
+            NetRow("lab-net-tcp-prefix", "TCP partial HTTP", results["tcp-prefix"], "lab-net-tcp-prefix-result") {
+                run {
+                    tcpPrefixFacts = null
+                    results["tcp-prefix"] = "TCP prefix: pending"
+                    try {
+                        val result = Net.tcpProbe(Net.TcpProbeScenario.PARTIAL_HTTP_PREFIX)
+                        tcpPrefixFacts = result.facts
+                        results["tcp-prefix"] = "TCP prefix: ${result.outcome}"
+                    } catch (cancelled: CancellationException) {
+                        results["tcp-prefix"] = "TCP prefix: cancelled"
+                        throw cancelled
+                    } catch (error: Exception) {
+                        results["tcp-prefix"] = "TCP prefix: ${error.javaClass.simpleName}: ${error.message}"
+                    }
+                }
+            }
+            tcpPrefixFacts?.let { Text(it, Modifier.id("lab-net-tcp-prefix-facts")) }
+        }
+        items(Net.BodyFixture.entries) { fixture ->
+            val key = "body-${fixture.path}"
+            NetRow("lab-net-$key", fixture.label, results[key], "lab-net-$key-result") {
+                run {
+                    bodyFacts.remove(key)
+                    results[key] = "${fixture.label}: pending"
+                    try {
+                        val result = Net.bodyFixture(fixture)
+                        bodyFacts[key] = result.facts
+                        results[key] = result.summary
+                    } catch (cancelled: CancellationException) {
+                        results[key] = "${fixture.label}: cancelled"
+                        throw cancelled
+                    } catch (error: Exception) {
+                        results[key] = "${fixture.label}: ${error.javaClass.simpleName}: ${error.message}"
+                    }
+                }
+            }
+            bodyFacts[key]?.let { Text(it, Modifier.id("lab-net-$key-facts")) }
+        }
     }
+}
+
+private fun grpcWireFacts(reply: Net.EchoReply): String = buildString {
+    fun optional(value: String?): String = if (value == null) "absent" else "present " + JSONObject.quote(value)
+    fun child(value: Net.EchoPatchChild): String =
+        "label=${optional(value.label)}, retained=${JSONObject.quote(value.retained)}, stable=${JSONObject.quote(value.stable)}"
+    appendLine("gRPC wire facts: count=${reply.count}")
+    appendLine("explicit_empty=${optional(reply.explicitEmpty)}")
+    appendLine(when (val selection = reply.selection) {
+        null -> "selection=absent"
+        is Net.EchoSelection.Alternate -> "selection=alternate ${JSONObject.quote(selection.value)}"
+        is Net.EchoSelection.Selected -> "selection=selected {${child(selection.value)}}"
+    })
+    append(if (reply.child == null) "child=absent" else "child=present {${child(reply.child)}}")
 }
 
 @Composable

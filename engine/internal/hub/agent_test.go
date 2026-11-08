@@ -312,6 +312,11 @@ func pairAgent(t *testing.T, f *fixture, team, project string, engine Engine) *A
 	return &Agent{Hub: f.client(token), Engine: engine, StateRoot: privateArchiveRoot(t), Config: AgentConfig{TeamID: team, EngineSocket: socket, Projects: map[string]ProjectBinding{project: {WorkspaceID: "local-workspace", Definitions: map[string]string{f.caseIDs[project]: strings.Repeat("d", 64)}}}}}
 }
 
+func sealPeerRun(peer *enginePeer, at string, verdict contracts.Verdict) {
+	peer.run.Lifecycle, peer.run.SealedAt, peer.run.Verdict = "finished", at, verdict
+	peer.run.Cleanup = []contracts.ResourceClosure{{ResourceID: "fixture-hold:" + peer.run.RunID, Kind: "device_hold", OwnerScope: "run", OwnerID: peer.run.RunID, DeviceID: peer.device.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "fixture-release:" + peer.run.RunID}}
+}
+
 func TestPairedAgentOriginalEngineRPCReadbackAfterDisconnectNeverStartsTwice(t *testing.T) {
 	f := newFixture(t)
 	team, project := f.team()
@@ -342,9 +347,7 @@ func TestPairedAgentOriginalEngineRPCReadbackAfterDisconnectNeverStartsTwice(t *
 		t.Fatal(bound)
 	}
 	peer.mu.Lock()
-	peer.run.Lifecycle = "sealed"
-	peer.run.SealedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	peer.run.Verdict = contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}}
+	sealPeerRun(peer, time.Now().UTC().Format(time.RFC3339Nano), contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}})
 	peer.mu.Unlock()
 	if err := a.Tick(context.Background()); err != nil {
 		t.Fatal(err)
@@ -396,7 +399,7 @@ func TestHubSchedulingDoesNotOverrideLocalAuthorityOrMissingDeviceFacts(t *testi
 				}
 			} else {
 				peer.mu.Lock()
-				peer.run.Lifecycle = "sealed"
+				peer.run.Lifecycle, peer.run.SealedAt = "finished", "2026-10-31T12:00:01Z"
 				peer.missingVerdict = true
 				peer.mu.Unlock()
 				if err := a.Tick(context.Background()); err == nil {
@@ -459,10 +462,9 @@ func TestTwoPairedMachinesUseTheirOwnWorkspaceAndFrozenDefinition(t *testing.T) 
 	}
 	for _, p := range []*enginePeer{pa, pb} {
 		p.mu.Lock()
-		p.run.Lifecycle = "sealed"
-		p.run.SealedAt = "2026-10-31T12:00:01Z"
-		p.run.Verdict = contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}}
+		sealPeerRun(p, "2026-10-31T12:00:01Z", contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}})
 		if p == pb {
+			p.run.Lifecycle = "host_interrupted"
 			p.run.Verdict.Headline = "fail"
 			p.run.Verdict.ExitCode = 1
 		}
@@ -528,9 +530,8 @@ func TestDispatchedCancellationUsesOriginalEngineRequestAndWaitsForCleanup(t *te
 	if peer.cancels != 1 || peer.starts != 1 {
 		t.Fatal("cancel or execution was replayed", peer.cancels, peer.starts)
 	}
-	peer.run.Lifecycle = "sealed"
-	peer.run.SealedAt = "2026-10-31T12:00:01Z"
-	peer.run.Verdict = contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"cancelled"}, Flags: []string{}}
+	// The original cancellation is still unsealed; current device state cannot
+	// stand in for the original owner's terminal closure.
 	peer.device.Fenced = true
 	peer.mu.Unlock()
 	if err := a.Tick(context.Background()); err != nil {
@@ -538,10 +539,12 @@ func TestDispatchedCancellationUsesOriginalEngineRequestAndWaitsForCleanup(t *te
 	}
 	stillOwned := call[Task](t, f.owner, team, project, "tasks.get", id("owned"), map[string]any{"taskId": task.ID})
 	if stillOwned.State != "unknown" {
-		t.Fatal("sealed verdict hid still-fenced resource ownership", stillOwned)
+		t.Fatal("unsealed cancellation released resource ownership", stillOwned)
 	}
 	peer.mu.Lock()
-	peer.device.Fenced = false
+	sealPeerRun(peer, "2026-10-31T12:00:01Z", contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"cancelled"}, Flags: []string{}})
+	// A later local owner/fence must not prevent archiving this released Run.
+	peer.device.HoldID, peer.device.ActiveInputID = "later-local-hold", "later-local-input"
 	peer.mu.Unlock()
 	if err := a.Tick(context.Background()); err != nil {
 		t.Fatal(err)
@@ -569,9 +572,7 @@ func TestReportArchivePreservesBytesAndRefusesAnotherRunIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			peer.mu.Lock()
-			peer.run.Lifecycle = "sealed"
-			peer.run.SealedAt = "2026-10-31T12:00:01Z"
-			peer.run.Verdict = contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}}
+			sealPeerRun(peer, "2026-10-31T12:00:01Z", contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}})
 			run := peer.run
 			if mismatch {
 				run.RunID = "another-run"

@@ -7,6 +7,12 @@ import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage } from './NativeReadError';
 import { actNow } from './NativeAct';
+import { CaptureClient } from '../networkcapture/CaptureClient';
+import { captureCode, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
+import { runtimeBootIdentity } from './RuntimeBoot';
+import { NativeNetworkCapturePrepareRequest, NativeNetworkCaptureMutationRequest, NativeNetworkCaptureStopRequest,
+  NativeNetworkCaptureStatusRequest, NativeNetworkCaptureRoutingRequest, NativeNetworkCaptureEventsRequest,
+  NativeNetworkCaptureSourceFenceRequest, NativeNetworkCaptureSourceRetirementRequest } from '../protocol/Generated';
 
 interface ActRecord { fingerprint: string; promise?: Promise<NativeActResult>; result?: NativeActResult; }
 function canonical(value: Object): string {
@@ -24,19 +30,46 @@ export class NativeRuntime {
   private config: Bootstrap;
   private driver: UiTestBackend;
   private opening: boolean = false;
+  private network: CaptureClient;
+  private output: (message: string) => void;
   // Receipts live for this entire session. Opening a new session discards the
   // ledger atomically with replacing the executor; no count-based eviction can
   // make an accepted action eligible for a second injection.
   private actions: Map<string, ActRecord> = new Map();
-  constructor(config: Bootstrap, driver: UiTestBackend) {
+  constructor(config: Bootstrap, driver: UiTestBackend, files: string,
+    output: (message: string) => void) {
     this.config = config; this.driver = driver;
+    this.output = output;
+    this.network = new CaptureClient({ deviceId: config.deviceId, preparationId: config.preparationId,
+      allowedApps: config.allowedApps }, files);
     this.session = new ExecutionSession(util.generateRandomUUID(true));
-    this.executor = new NativeExecutor(this.session, config.allowedApps, driver);
+    this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
+  }
+  async networkCapture(method: string, request: Object, lifetime?: CaptureStatusLifetime): Promise<Object> {
+    try {
+      if (method === 'routing') { return await this.network.routing(request as NativeNetworkCaptureRoutingRequest); }
+      if (method === 'prepare') { return await this.network.prepare(request as NativeNetworkCapturePrepareRequest); }
+      if (method === 'consent') { return await this.network.consent(request as NativeNetworkCaptureMutationRequest); }
+      if (method === 'start' || method === 'stop') {
+        return await this.network.mutation(method, request as NativeNetworkCaptureMutationRequest | NativeNetworkCaptureStopRequest);
+      }
+      if (method === 'status') { return await this.network.status(request as NativeNetworkCaptureStatusRequest, lifetime); }
+      if (method === 'events') { return await this.network.events(request as NativeNetworkCaptureEventsRequest); }
+      if (method === 'fence') { return await this.network.sourceFence(request as NativeNetworkCaptureSourceFenceRequest); }
+      if (method === 'retire-source') { return await this.network.retireSource(request as NativeNetworkCaptureSourceRetirementRequest); }
+      throw new Error('NETWORK_CAPTURE_METHOD_UNSUPPORTED');
+    } catch (error) {
+      if (error instanceof CaptureReadAbandoned) { throw error; }
+      throw new ExecutionAdmissionFailure(captureCode(error as Error, 'HARMONY_CAPTURE_PLATFORM_OPERATION_FAILED'));
+    }
   }
   hello(deviceId: string): NativeHello {
     if (deviceId !== this.config.deviceId) { throw new ExecutionAdmissionFailure('NATIVE_DEVICE_CHANGED'); }
-    return { protocolVersion: '2.0.0', deviceId: deviceId, platform: 'harmony',
+    const result: NativeHello = { protocolVersion: '2.0.0', deviceId: deviceId, platform: 'harmony',
       session: this.session.status(), capabilities: this.executor.capabilities() };
+    const boot = runtimeBootIdentity();
+    if (boot !== undefined) { result.bootIdentity = boot; }
+    return result;
   }
   status(id: string): NativeExecutionStatus { this.session.requireSession(id); return this.session.status(); }
   stop(id: string): NativeSessionStopResult { return this.session.stop(id); }
@@ -49,7 +82,7 @@ export class NativeRuntime {
     try {
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
-      this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver);
+      this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver, this.output);
       this.actions.clear();
       return this.hello(this.config.deviceId);
     } catch (error) {
@@ -81,7 +114,7 @@ export class NativeRuntime {
     try {
       const params: Record<string, Object> = {};
       const command: NativeCommand = { protocolVersion: request.protocolVersion, requestId: request.actionId,
-        sessionId: request.sessionId, sequence: request.sequence, operation: 'act', params: params };
+        sessionId: request.sessionId, sequence: request.sequence, timeoutMs: request.timeoutMs, operation: 'act', params: params };
       task = this.session.begin(command);
       task.deadline = actNow() + request.timeoutMs;
     } catch (error) {
@@ -125,20 +158,25 @@ export class NativeRuntime {
   }
   async execute(command: NativeCommand): Promise<NativeExecutionReply> {
     let task: ExecutionTask;
-    try { task = this.session.begin(command); }
+    try {
+      task = this.session.begin(command);
+      task.deadline = actNow() + command.timeoutMs;
+    }
     catch (error) {
       const code = error instanceof ExecutionAdmissionFailure ? error.code : 'NATIVE_REQUEST_INVALID';
       return this.session.reply(command, 'rejected', code);
     }
     let result: NativeExecutionReply;
     let uncertain = false;
-    try { result = await this.executor.execute(command, task); }
+    try { this.session.check(task); result = await this.executor.execute(command, task); }
     catch (error) {
-      uncertain = task.inFlight;
+      uncertain = task.inFlight || task.resourceUncertain;
+      const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
       const stopped = this.session.status().state === 'stopping';
       result = this.session.reply(command, uncertain || stopped ? 'interrupted' : task.completedEffects > 0 ? 'failed' : 'rejected',
-        uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
+        uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : timedOut ? 'TIMEOUT' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
     }
+    uncertain = uncertain || task.resourceUncertain;
     if (!uncertain) {
       try { await this.driver.cleanup(true); }
       catch (error) {
@@ -148,6 +186,9 @@ export class NativeRuntime {
     }
     if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
       result = this.session.reply(command, 'interrupted', 'NATIVE_SESSION_STOPPING', task.completedEffects > 0);
+    }
+    if (!uncertain && result.status === 'completed' && actNow() >= task.deadline!) {
+      result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
     }
     this.session.finish(task, uncertain);
     return result;
@@ -183,8 +224,8 @@ export class NativeRuntime {
   async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
     return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);
   }
-  async candidate(id: string, current?: () => void): Promise<NativeCandidate> {
-    return this.read(id, (check: () => void) => this.executor.candidate(check), current);
+  async candidate(id: string, fields: Array<string>, current?: () => void): Promise<NativeCandidate> {
+    return this.read(id, (check: () => void) => this.executor.candidate(fields, check), current);
   }
   async appContext(id: string, current?: () => void): Promise<NativeAppContext> {
     const app = await this.read(id, async (check: () => void) => {

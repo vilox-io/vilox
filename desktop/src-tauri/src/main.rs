@@ -7,6 +7,7 @@ mod entry_state;
 mod generated_limits;
 mod picker;
 mod report_save;
+mod report_archive;
 mod tray;
 use bytes::Bytes;
 use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
@@ -200,6 +201,7 @@ async fn events_stop(
 async fn engine_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Bridge>>,
+    explicit: bool,
 ) -> Result<(), engine_startup::Failure> {
     let runtime = app
         .path()
@@ -216,6 +218,9 @@ async fn engine_start(
         .arg(&state.root)
         .args(["engine", "start", "--runtime"])
         .arg(&runtime);
+    if !explicit {
+        command.arg("--if-needed");
+    }
     let manifest: Value =
         serde_json::from_str(include_str!("../../../contracts/generated/manifest.json"))
             .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
@@ -289,6 +294,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(picker::Pickers::default())
         .manage(report_save::Saves::default())
+        .manage(report_archive::Archives::default())
         .setup(|app| {
             let selected = entry_state::resolve(
                 app.path().data_dir()?.join("dev.vilox.studio"),
@@ -316,7 +322,7 @@ fn main() {
                 .iter()
                 .find(|window| window.label == "main")
                 .ok_or_else(|| std::io::Error::other("main window configuration missing"))?;
-            let downloads = download::Downloads::new(app.path().download_dir().ok());
+            let downloads = Arc::new(download::Downloads::new());
             let mut builder = tauri::WebviewWindowBuilder::from_config(app, window)?;
             if let Some(title) = title {
                 builder = builder.title(title);
@@ -344,9 +350,26 @@ fn main() {
                         }
                     }
                     tauri::webview::DownloadEvent::Finished { url, path, success } => {
-                        if let Some(feedback) = downloads.finish(&url, path.as_deref(), success) {
-                            let _ = webview.emit_to("main", download::EVENT, feedback);
-                        }
+                        let downloads = Arc::clone(&downloads);
+                        let app = webview.app_handle().clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            if let Some(feedback) = downloads.finish(
+                                &url,
+                                path.as_deref(),
+                                success,
+                                |name| {
+                                    let window = app
+                                        .get_webview_window("main")
+                                        .ok_or("DOWNLOAD_DIALOG_UNAVAILABLE")?;
+                                    download::selected_path(&window, name)
+                                },
+                                |feedback| {
+                                    let _ = app.emit_to("main", download::EVENT, feedback);
+                                },
+                            ) {
+                                let _ = app.emit_to("main", download::EVENT, feedback);
+                            }
+                        });
                         true
                     }
                     _ => false,
@@ -369,6 +392,9 @@ fn main() {
             engine_status,
             report_save::report_save,
             report_save::report_cancel,
+            report_archive::report_archive_open,
+            report_archive::report_archive_evidence,
+            report_archive::report_archive_close,
             picker::studio_pick,
             tray::studio_tray_status
         ])

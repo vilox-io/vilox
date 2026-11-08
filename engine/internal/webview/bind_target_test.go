@@ -31,12 +31,12 @@ func (b staleListingBrowser) Targets(ctx context.Context) (Inventory, error) {
 	return value, nil
 }
 
-func (b *staleListingBrowser) Attach(ctx context.Context, id string) (Page, error) {
+func (b *staleListingBrowser) Attach(ctx context.Context, inventory Inventory, id string) (Page, error) {
 	b.attachments++
 	if b.attachments > 1 {
 		return nil, errors.New("page already has a debugger connection")
 	}
-	return b.Browser.Attach(ctx, id)
+	return b.Browser.Attach(ctx, inventory, id)
 }
 
 func TestExplicitPageBindingChecksLiveDocumentDespiteStaleDiscoveryURL(t *testing.T) {

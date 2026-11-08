@@ -108,6 +108,9 @@ func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID 
 		if listener.workspaceID != workspace || listener.closing || listener.retiring {
 			continue
 		}
+		if isHostRouteCapture(listener.session) && listener.current != nil && listener.current.Info.BindingID == bindingID && listener.current.Info.OwnerScope == "run" {
+			binding = listener.current
+		}
 		for _, endpoint := range listener.endpoints {
 			candidate := endpoint.current
 			if !endpoint.closing && candidate != nil && candidate.Info.BindingID == bindingID && candidate.Info.OwnerScope == "run" && candidate.Info.AttemptID == endpoint.info.AttemptID {
@@ -123,7 +126,7 @@ func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID 
 	binding.admission.Lock()
 	n.mu.Unlock()
 	guards, err := n.attemptScopeGuards(ctx, workspace, binding)
-	if err != nil || binding.ctx.Err() != nil || binding.Info.State != "active" || !binding.Info.Ready {
+	if err != nil || binding.admissionClosed || binding.ctx.Err() != nil || binding.Info.State != "active" || !binding.Info.Ready {
 		binding.admission.Unlock()
 		if err == nil {
 			err = errors.New("NETWORK_BINDING_SEALED")
@@ -150,7 +153,17 @@ func (n *Netplane) attemptScopeGuards(ctx context.Context, workspace string, bin
 	if run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, attempt.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
-	return []store.Doc{{Kind: "attempt", ID: attempt.AttemptID, Workspace: workspace, Expected: &ar, ReadOnly: true}, {Kind: "run", ID: attempt.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true}}, nil
+	docs := []store.Doc{{Kind: "attempt", ID: attempt.AttemptID, Workspace: workspace, Expected: &ar, ReadOnly: true}, {Kind: "run", ID: attempt.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true}}
+	if source, rev, e := n.hostRouteAttempt(ctx, workspace, attempt.AttemptID); e == nil {
+		if source.State != "active" || source.BindingID != binding.Info.BindingID || source.RunID != attempt.RunID {
+			return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
+		}
+		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: workspace, Expected: &rev, ReadOnly: true})
+		docs = append(docs, n.HostRoutes.CaptureLeaseGuards(source.Selection, source.LeaseID)...)
+	} else if !errors.Is(e, store.ErrNotFound) {
+		return nil, e
+	}
+	return docs, nil
 }
 
 func composeAttemptRules(binding *runtimeBinding, parts []*attemptRulePart) (*admittedRules, attemptRuleSnapshot) {

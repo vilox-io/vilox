@@ -37,7 +37,22 @@ func attemptNetworkSetupContext(ctx context.Context, def workersup.Definition, d
 // Finish has no live author context. Classify the exact durable binding before
 // allocating a fresh cleanup deadline. Netplane owns the original Stop intent:
 // a later invocation cannot replace its recorded timeout or dispatch it again.
-func (o *Orchestrator) closeAttemptNetwork(r contracts.Run, def workersup.Definition, attempt contracts.Attempt) error {
+func (o *Orchestrator) closeAttemptNetwork(r contracts.Run, def workersup.Definition, attempt contracts.Attempt) (resultErr error) {
+	defer func() {
+		if attempt.BindingID == "" {
+			return
+		}
+		// CloseAttempt drains real host producers before the normal handoff.
+		// If it fails, preserve the checked committed prefix without claiming
+		// the source or missing future bytes are complete.
+		refs, err := o.Net.TransportEvidenceRefs(context.Background(), r.WorkspaceID, attempt.BindingID,
+			r.NetworkSessions[attempt.DeviceID], attempt.DeviceID, r.RunID, attempt.AttemptID)
+		var handoffErr error
+		if len(refs) > 0 {
+			handoffErr = o.addAttemptEvidence(context.Background(), r.WorkspaceID, attempt.AttemptID, refs)
+		}
+		resultErr = errors.Join(resultErr, err, handoffErr)
+	}()
 	ctx := context.Background()
 	if attempt.BindingID != "" {
 		required, err := o.Net.AttemptCaptureRequired(ctx, r.WorkspaceID, attempt.BindingID)

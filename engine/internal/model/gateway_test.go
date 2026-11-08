@@ -41,7 +41,7 @@ func TestModelInvalidOutputDoesNotTriggerHiddenRetries(t *testing.T) {
 		if json.NewDecoder(request.Body).Decode(&input) != nil {
 			t.Error("bad request")
 		}
-		json.NewEncoder(response).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "not schema JSON"}}}})
+		json.NewEncoder(response).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": "not schema JSON"}}}})
 	}))
 	defer server.Close()
 	config := Config{WorkspaceID: w, ConnectionID: "primary", Protocol: "chat-completions", Provider: "local", Endpoint: server.URL, Model: "isolated-fake"}
@@ -92,7 +92,7 @@ func TestPlannerRequestsOnlyStructuredAuthorPlan(t *testing.T) {
 		if err := json.Unmarshal(request.Messages[0].Content, &system); err != nil || !strings.Contains(system, "structured AuthorPlan") || strings.Contains(system, "YAML Flow with required checks") || strings.Contains(strings.Split(system, "Authoritative output JSON Schema")[0], `"source":`) {
 			t.Error("planner was instructed to generate an obsolete author language", system, err)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "fixture", "choices": []any{map[string]any{"message": map[string]any{"content": `{"title":"Inspect supplied state","plan":{"options":{"requires":{}},"setup":[],"steps":[],"cleanup":[]},"publicExplanation":"Draft only"}`}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "fixture", "choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": `{"title":"Inspect supplied state","plan":{"options":{"requires":{}},"setup":[],"steps":[],"cleanup":[]},"publicExplanation":"Draft only"}`}}}})
 	}))
 	defer server.Close()
 	config := boundaryConfig(workspace, server.URL)

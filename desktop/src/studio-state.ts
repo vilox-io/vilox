@@ -3,7 +3,6 @@ import {
   cacheReport,
   cachedReport,
   ReportCacheWriteError,
-  type Report,
 } from "./cache";
 import type {
   Workspace,
@@ -12,7 +11,9 @@ import type {
   Hold,
   PreparationSummary,
   Run,
+  RunReport,
   CaseVersion,
+  StudioRejectedDocument,
 } from "./generated/protocol";
 import type { Draft, Session } from "./types";
 import type { CaseDraftOpenRequest } from "./features/Cases";
@@ -22,9 +23,10 @@ export type { StudioSnapshot, StudioHistoryPage } from "./generated/protocol";
 export type HistoryState = Partial<
   Record<
     StudioCollection,
-    { revision: string; nextCursor?: string; count: number }
+    { revision: string; nextCursor?: string; count: number; rejected: StudioRejectedDocument[]; stale: boolean }
   >
 >;
+export type StudioConnection = "connecting" | "online" | "failed";
 export interface StudioState {
   workspaces: Workspace[];
   workspace: string;
@@ -40,7 +42,7 @@ export interface StudioState {
   history: HistoryState;
   loadingPages: StudioCollection[];
   historyError: string;
-  online: boolean;
+  connection: StudioConnection;
   snapshotAsOf: string;
   busy: boolean;
   error: string;
@@ -48,7 +50,7 @@ export interface StudioState {
   notice: string;
   downloads: DownloadFeedback[];
   dialog: "workspace" | "run" | "explore" | null;
-  report: Report | null;
+  report: RunReport | null;
   exploreDevices: string[];
   selectedRun: Run | null;
   attention: Device | null;
@@ -56,8 +58,10 @@ export interface StudioState {
   connectionRevision: number;
   runActivity: Record<string, string>;
   startupComplete: boolean;
+  selectedDeviceId: string;
   workbenchDefinition: string;
   workbenchDevices: string[];
+  workbenchNetworkSessions: Record<string, string>;
 }
 export type StudioUpdate<T> = T | ((before: T) => T);
 export function createStudioStore(workspace: string, startupComplete: boolean) {
@@ -77,7 +81,7 @@ export function createStudioStore(workspace: string, startupComplete: boolean) {
     history: {},
     loadingPages: [],
     historyError: "",
-    online: false,
+    connection: "connecting",
     snapshotAsOf: "0",
     busy: false,
     error: "",
@@ -92,8 +96,10 @@ export function createStudioStore(workspace: string, startupComplete: boolean) {
     search: false,
     connectionRevision: 0,
     runActivity: {},
+    selectedDeviceId: "",
     workbenchDefinition: "",
     workbenchDevices: [],
+    workbenchNetworkSessions: {},
   };
   const listeners = new Set<() => void>();
   const setters = new Map<keyof StudioState, unknown>();
@@ -162,7 +168,7 @@ export async function openCurrentReport(
     runId: string;
     online: boolean;
     current: () => boolean;
-    opened: (report: Report) => void;
+    opened: (report: RunReport) => void;
     unavailable: (message: string) => void;
     cacheUnavailable: (message: string) => void;
   },

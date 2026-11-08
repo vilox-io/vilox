@@ -116,6 +116,9 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 		if !supports(connection.Protocol, GenerateCapability) && !supports(connection.Protocol, DecideCapability) && !supports(connection.Protocol, ReadTextCapability) {
 			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
 		}
+		if connection.OutputTokenLimit != 0 && connection.Protocol != "anthropic-messages" {
+			return Settings{}, errors.New("MODEL_OUTPUT_TOKEN_LIMIT_UNSUPPORTED")
+		}
 		if connection.ExperimentalImages && connection.Protocol != "typesafe-systemone" {
 			return Settings{}, errors.New("MODEL_EXPERIMENTAL_IMAGES_UNSUPPORTED")
 		}

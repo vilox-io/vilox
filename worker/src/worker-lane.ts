@@ -24,7 +24,8 @@ export async function runLane(): Promise<void> {
     const worker = new Worker(new URL("attempt-isolate.js", import.meta.url), {
       workerData: { snapshotPath: frame.snapshotPath, testId: frame.testId },
       env: { ...process.env, VILOX_SOCKET: frame.socket, VILOX_ATTEMPT_TOKEN: frame.token,
-        VILOX_ATTEMPT_ID: frame.attemptId, VILOX_DEVICE_ID: frame.deviceId, VILOX_DEVICE_PLATFORM: frame.platform, VILOX_DEBUG: frame.debug === true ? "1" : "0", VILOX_WORKSPACE: frame.workspaceId },
+        VILOX_ATTEMPT_ID: frame.attemptId, VILOX_DEVICE_ID: frame.deviceId, VILOX_DEVICE_PLATFORM: frame.platform, VILOX_DEBUG: frame.debug === true ? "1" : "0", VILOX_WORKSPACE: frame.workspaceId,
+        VILOX_EXECUTION_TIMINGS: frame.executionTimings === true ? "1" : "0" },
     });
     const threadId = worker.threadId;
     let response: { result?: unknown; error?: string; authorError?: unknown } | undefined;

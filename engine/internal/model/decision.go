@@ -152,8 +152,8 @@ func decisionBody(c Config, request DecisionRequest) (map[string]any, error) {
 		}
 	}
 	state, err := json.Marshal(request.State)
-	if err != nil || len(state) > 256<<10 {
-		return nil, errors.New("MODEL_DECISION_STATE_TOO_LARGE")
+	if err != nil {
+		return nil, err
 	}
 	if c.Protocol == "openai-responses" {
 		return responsesDecisionBody(c, request)

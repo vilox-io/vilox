@@ -97,7 +97,8 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	case "open-url":
 		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
 	case "launch":
-		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", user, r.AppID})
+		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", user,
+			"-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", r.AppID})
 		if err != nil {
 			return "", providers.RejectApp(err)
 		}
@@ -114,7 +115,10 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if component == "" {
 			return "", providers.RejectApp(errors.New("ANDROID_APP_NOT_LAUNCHABLE"))
 		}
-		args = []string{"am", "start", "-W", "--user", user, "-n", component}
+		// Preserve the Home launcher intent, including task-reset semantics.
+		// A component-only start changes the Intent received by the App.
+		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.MAIN",
+			"-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", component}
 	}
 	raw, err := commands.Run(ctx, appShellCommand(t, args, 30*time.Second))
 	if err != nil {

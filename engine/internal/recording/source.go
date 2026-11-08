@@ -74,7 +74,15 @@ func Source(title string, steps []contracts.RecordedStep) string {
 		case "swipe":
 			lines = append(lines, "await context.ui.swipe("+literal(p)+");")
 		case "launch", "terminate":
-			lines = append(lines, "await context.app."+step.Operation+"("+literal(p)+");")
+			options := make(map[string]any, len(p))
+			for key, value := range p {
+				if key == "app" {
+					options["expectedApp"] = value
+				} else {
+					options[key] = value
+				}
+			}
+			lines = append(lines, "await context.app."+step.Operation+"("+literal(options)+");")
 		case "app.sdk.call":
 			lines = append(lines, "await context.app.sdk.call("+literal(p)+");")
 		case "assert":
@@ -147,16 +155,11 @@ func normalize(operation string, params map[string]any, observation contracts.Ob
 		}
 		node := resolved.Nodes[0]
 		candidates := []map[string]any{}
-		if authored, ok := requested.(map[string]any); ok {
-			portable := len(authored) > 0
-			for key := range authored {
-				if key != "id" && key != "text" {
-					portable = false
-				}
-			}
-			if portable {
-				candidates = append(candidates, authored)
-			}
+		// Keep the author's complete portable intent, including role/label and
+		// structural scopes. Capture-local node IDs are the only selectors
+		// that need replacement with identity derived from this observation.
+		if authored, ok := requested.(map[string]any); ok && uiselect.ValidatePortable(authored) == nil {
+			candidates = append(candidates, authored)
 		}
 		if node.ID != "" {
 			candidates = append(candidates, map[string]any{"id": node.ID})
@@ -166,6 +169,16 @@ func normalize(operation string, params map[string]any, observation contracts.Ob
 			if node.ID != "" {
 				candidates = append(candidates, map[string]any{"id": node.ID, "text": node.Text})
 			}
+		}
+		if node.Label != nil && *node.Label != "" {
+			candidate := map[string]any{"label": *node.Label}
+			if node.Role != nil && *node.Role != "" {
+				candidate["role"] = *node.Role
+			}
+			candidates = append(candidates, candidate)
+		}
+		if node.Placeholder != nil && *node.Placeholder != "" {
+			candidates = append(candidates, map[string]any{"placeholder": *node.Placeholder})
 		}
 		var portable map[string]any
 		for _, candidate := range candidates {

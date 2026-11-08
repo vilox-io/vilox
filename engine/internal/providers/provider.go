@@ -33,8 +33,9 @@ type ResetRequest struct{ Mode, App, Artifact string }
 // CaptureOptions carries the consumer's read requirements. Value-only reads
 // need neither unrelated native attributes nor a separate keyboard inventory.
 type CaptureOptions struct {
-	Keyboard bool
-	Fields   []string
+	Keyboard  bool
+	Fields    []string
+	Selectors []contracts.Selector
 }
 
 // CandidateFields is explicit on the wire, including the ordinary complete

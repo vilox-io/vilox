@@ -12,6 +12,7 @@ type AppRetirement struct {
 	AppID          string   `json:"appId"`
 	InputID        string   `json:"inputId"`
 	WebInputs      []string `json:"webInputs"`
+	SourceClients  []string `json:"sourceClients,omitempty"`
 }
 
 func AppRetirementResourceID(hold string) string { return hold + ":app_execution" }

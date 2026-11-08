@@ -2,6 +2,7 @@ import {AILockError} from "./ai-lock.js";
 import {DefinitionMismatchError} from "./author-error.js";
 import {UnsafeJSONInteger} from "./json.js";
 import http from "node:http";
+import {randomUUID} from "node:crypto";
 import type {DebugCheckpointReply} from "./generated/protocol.js";
 import {INPUT_OPERATIONS} from "./generated/protocol.js";
 import type {OperationArgs} from "./operation-contract.js";
@@ -110,12 +111,39 @@ export async function sendOperation<T>(
     if (readSignal?.aborted) throw readSignal.reason;
     if (nativeInput && r.fenced) throw new OpError("INPUT_FENCED",{notAdmitted:true});
   }
+  const timings = operation === "debug.checkpoint" ? undefined : r.rpcTimings;
+  // attempt.op is mutation-journal free. A fresh correlation ID never changes
+  // input ownership, provides no replay key, and is absent when tracing is off.
+  const requestId = timings ? `${Date.now()}:worker_${randomUUID().replaceAll("-", "")}` : undefined;
   const payload = JSON.stringify({
+    requestId,
     method: "attempt.op",
     workspaceId: r.workspaceId,
     params: { attemptId: r.attemptId, operation, params:wireParams },
   });
-  return await new Promise<T>((res, rej) => {
+  const sequence = timings ? ++timings.started : undefined;
+  let responseReceived = false;
+  const inputRefs: string[] = [];
+  let omittedInputRefs = 0;
+  // Serialization, author work and debug pauses precede this transport boundary.
+  const started = timings ? process.hrtime.bigint() : undefined;
+  const recordTiming = (outcome: "success" | "engine_error" | "transport_error" | "cancelled") => {
+    if (!timings || started === undefined || sequence === undefined || !requestId) return;
+    const finished = process.hrtime.bigint();
+    const startNs = Number(started - timings.origin);
+    const endNs = Number(finished - timings.origin);
+    const durationNs = Number(finished - started);
+    timings.finished++;
+    // Keep the existing framed result bounded. Every omitted record/reference
+    // remains explicit diagnostic missing data, never a zero-duration sample.
+    if (timings.records.length >= 1024 || ![startNs, endNs, durationNs].every(Number.isSafeInteger)) {
+      timings.dropped++;
+      return;
+    }
+    timings.records.push({ sequence, operation, requestId, startNs, endNs, durationNs,
+      roundTripNs: responseReceived ? durationNs : null, outcome, inputRefs, omittedInputRefs });
+  };
+  const result = new Promise<T>((res, rej) => {
     let complete = false;
     const fail = (error: unknown) => {
       if (complete) return;
@@ -168,9 +196,34 @@ export async function sendOperation<T>(
                 ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED", "APP_SDK_UNCONFIRMED"].includes(result.error.code)
               )
                 r.fenced = true;
+              responseReceived = true;
               complete = true;
               rej(new OpError(result.error.code, result.error.data, result.error.message));
-            } else { complete = true; res(result.result as T); }
+            } else {
+              // Only known Engine native results contribute input receipts.
+              // A backend payload cannot claim similarly named references.
+              const value = result.result as Record<string, unknown> | undefined;
+              const refs = r.inputRefs ??= new Set<string>();
+              const addInputRef = (id: string) => {
+                refs.add(id);
+                if (timings) {
+                  if (inputRefs.length < 64 && id.length <= 128) inputRefs.push(id);
+                  else omittedInputRefs++;
+                }
+              };
+              if (value && typeof value === "object") {
+                if ((INPUT_OPERATIONS as readonly string[]).includes(operation) || operation === "agent.targetInput") {
+                  if (typeof value.inputId === "string") addInputRef(value.inputId);
+                } else if (["native.action", "native.scroll", "native.collect"].includes(operation) && Array.isArray(value.inputRefs)) {
+                  for (const id of value.inputRefs) if (typeof id === "string") addInputRef(id);
+                } else if (operation === "agent.act" && Array.isArray(value.inputs)) {
+                  for (const input of value.inputs) if (input && typeof input.inputId === "string") addInputRef(input.inputId);
+                }
+              }
+              responseReceived = true;
+              complete = true;
+              res(result.result as T);
+            }
           } catch (e) {
             fail(e);
           }
@@ -180,6 +233,15 @@ export async function sendOperation<T>(
     // The attempt and native operation own their deadlines. Adding an HTTP
     // timer here would also impose a hidden deadline on model operations.
     req.on("error", fail);
+    if (operation !== "debug.checkpoint") r.rpcCount = (r.rpcCount ?? 0) + 1;
     req.end(payload);
+  });
+  if (!timings) return await result;
+  return await result.then(value => {
+    recordTiming("success");
+    return value;
+  }, error => {
+    recordTiming(responseReceived ? "engine_error" : readSignal?.aborted ? "cancelled" : "transport_error");
+    throw error;
   });
 }

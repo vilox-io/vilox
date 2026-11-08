@@ -14,14 +14,15 @@ import (
 )
 
 var errDeviceFactsBusy = errors.New("DEVICE_FACTS_BUSY")
-var errInventoryRefreshBusy = errors.New("INVENTORY_REFRESH_BUSY")
 
 // Discovery records presence. It never selects a replacement carrier, retires
 // a producer, releases ownership or settles a dispatched input.
 func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device, error) {
 	if refresh {
-		if !a.discovery.TryLock() {
-			return nil, errInventoryRefreshBusy
+		// A foreground caller waits for its own complete refresh. The current
+		// owner may be a scoped monitor, whose result cannot satisfy this call.
+		if err := a.discovery.LockContext(ctx); err != nil {
+			return nil, err
 		}
 		err := a.refreshInventory(ctx, nil)
 		a.discovery.Unlock()

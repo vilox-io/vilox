@@ -95,9 +95,9 @@ fun MediaScreen() {
         }
         Text("Image: $imageState", Modifier.id("lab-media-image-state"))
         AndroidView(
-            factory = { ctx -> ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "Local poster" } },
+            factory = { ctx -> ImageView(ctx).apply { id("lab-media-image"); scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "Local poster" } },
             update = { it.setImageBitmap(image) },
-            modifier = Modifier.fillMaxWidth().height(112.dp).id("lab-media-image"),
+            modifier = Modifier.fillMaxWidth().height(112.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
@@ -121,6 +121,7 @@ fun MediaScreen() {
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
+                    id("lab-media-video")
                     contentDescription = "Local video"
                     setOnPreparedListener {
                         if (videoState == "paused") seekTo(pausedPosition)
@@ -147,7 +148,7 @@ fun MediaScreen() {
                 view.stopPlayback()
                 video = null
             },
-            modifier = Modifier.fillMaxWidth().height(160.dp).id("lab-media-video"),
+            modifier = Modifier.fillMaxWidth().height(160.dp),
         )
     }
 }

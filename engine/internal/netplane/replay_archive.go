@@ -98,6 +98,8 @@ func (n *Netplane) recordedEntry(ctx context.Context, workspace string, flow con
 			entry.EvidenceRefs = append(entry.EvidenceRefs, ref)
 		}
 	}
+	// Incomplete members also retain their already committed stream evidence.
+	entry.EvidenceRefs = append(entry.EvidenceRefs, flow.StreamEvidenceRefs...)
 	if flow.Lifecycle == "open" || flow.Lifecycle == "" || flow.Incomplete || flow.Truncated || flow.Error != "" || !flow.RequestComplete || flow.Status == http.StatusSwitchingProtocols || flow.ExchangeRef == "" {
 		return entry, false, nil
 	}

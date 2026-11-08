@@ -49,6 +49,7 @@ final class LabState: ObservableObject {
     @Published var hybridFromWeb: String?
     @Published var resumes = 0
     var startupPending = LabConfig.startup
+    let rotation = LabRotationState()
     let coldStarts: Int
     let crashSource = UserDefaults.standard.string(forKey: "labCrashSource") ?? "none"
 

@@ -42,6 +42,28 @@ type Doc struct {
 	CreateOnly          bool
 	ReadOnly            bool
 	Delete              bool
+	// Check validates the current body of a read-only guard in the write
+	// transaction. It must be pure: no IO, Store calls or mutations.
+	Check func(json.RawMessage) error `json:"-"`
+	// OwnerGuard binds an existing global document to its current workspace
+	// owner. Its pure check and the Expected CAS run in the same write transaction.
+	OwnerGuard *DocumentOwnerGuard
+}
+
+type DocumentOwnerGuard struct {
+	Workspace string
+	Check     func(json.RawMessage) error `json:"-"`
+}
+
+// GuardedWorkspace grants no creation, deletion or unguarded global write.
+// The owner check must establish this workspace from the current document body.
+func (d Doc) GuardedWorkspace() string {
+	if d.OwnerGuard == nil || d.OwnerGuard.Workspace == "" || d.OwnerGuard.Check == nil || d.Workspace != "" ||
+		d.Kind == "" || d.ID == "" || d.Expected == nil || d.CreateOnly || d.Delete ||
+		d.ReadOnly && d.Value != nil || !d.ReadOnly && d.Value == nil {
+		return ""
+	}
+	return d.OwnerGuard.Workspace
 }
 
 func ID(prefix string) string {
@@ -119,6 +141,10 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = s.installAppInstallHistoryIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.installRunTrace(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -148,6 +174,10 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	if err = s.installEvidenceIndex(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installNetworkTransportEvidenceReferences(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}

@@ -10,9 +10,11 @@ changed by planning, material generation, the tests or `build.py`.
 
 The public authority must supply every field of `Binding` from the actual
 `NetworkSession`, exact listener and route owner, current device identity/boot/
-connection and workspace public CA. `ProxyAddress` is the listener's already
+connection and host public CA. `ProxyAddress` is the listener's already
 bound device-reachable address, never a guessed LAN address. `CADER` is the
-existing workspace CA certificate (not its private key and not Lab fixture TLS).
+existing host CA certificate (not its private key and not Lab fixture TLS).
+The local Engine store owns one CA across workspaces and capture windows;
+workspace authorization still controls access to each session and preparation.
 Planning checks its complete DER, current validity, self-signature, CA usage and
 SHA-256. The simulator endpoint is explicit loopback; physical requires an
 explicit non-loopback IP.
@@ -97,7 +99,7 @@ The service API is `Plan(ctx, workspace, sessionID, IOSPreparationPlanOptions)`,
 supply a fabricated Binding or CA. The adapter pins the actual workspace App
 scope, present iOS Device identity/boot/connection, active unborrowed manual
 session, session generation, live listener lifetime nonce, manual binding,
-exact ready direct route and route closure, and current listener/workspace CA.
+exact ready direct route and route closure, and current listener/host CA.
 SQLite revision guards cover all these owner documents at resource Claim.
 New Apply is refused after a Store durability failure; cleanup still runs.
 

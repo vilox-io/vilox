@@ -79,6 +79,7 @@ func ViloxTunnelStart(fd C.int, raw *C.char, token C.uintptr_t, errorOut **C.cha
 	})
 	tunnel, closed, err := vpntunnel.AdoptFD(context.Background(), int(fd), vpntunnel.Config{
 		OpenTCP: vpntunnel.ProxyConnector(config.ProxyAddress, dial), DialContext: dial, DNSAddress: config.DNSAddress,
+		VirtualDNSAddresses: vpntunnel.AdvertisedDNSAddresses(),
 		OnEvent: func(event vpntunnel.Event) error {
 			raw, err := json.Marshal(struct {
 				vpntunnel.Event

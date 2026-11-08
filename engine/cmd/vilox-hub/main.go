@@ -64,7 +64,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: vilox-hub version|serve|agent|rpc [explicit configuration]")
+		return fmt.Errorf("usage: vilox-hub version|serve|agent|notify|rpc|asset [explicit configuration]")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -77,6 +77,74 @@ func run(args []string) error {
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	configPath := f.String("config", "", "absolute private configuration path")
 	switch args[0] {
+	case "asset":
+		return assetCommand(ctx, args[1:])
+	case "notify":
+		once := f.Bool("once", false, "consume one pass of authorized project notifications")
+		status := f.Bool("status", false, "print retained notification delivery/ACK records without sending")
+		retryUnknown := f.Bool("retry-unknown", false, "explicitly authorize one resend of ambiguous deliveries, retaining their delivery IDs")
+		state := f.String("state-root", "", "absolute private notification consumer directory; retain across restarts")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		if f.NArg() != 0 || *retryUnknown && (!*once || *status) || *once && *status {
+			return fmt.Errorf("notify accepts no positional arguments; retry-unknown requires once; status cannot send")
+		}
+		var cfg hub.NotificationConfig
+		if err := configFile(*configPath, &cfg); err != nil {
+			return err
+		}
+		token, err := privateFile(cfg.TokenFile)
+		if err != nil {
+			return err
+		}
+		client, err := hub.NewClient(cfg.HubURL, strings.TrimSpace(string(token)), cfg.Schema)
+		if err != nil {
+			return err
+		}
+		for i := range cfg.Targets {
+			if cfg.Targets[i].TokenFile == "" {
+				continue
+			}
+			secret, readErr := privateFile(cfg.Targets[i].TokenFile)
+			if readErr != nil {
+				return readErr
+			}
+			cfg.Targets[i].BearerToken = strings.TrimSpace(string(secret))
+			if cfg.Targets[i].BearerToken == "" || strings.ContainsAny(cfg.Targets[i].BearerToken, "\r\n") {
+				return fmt.Errorf("notification target token must be nonempty and contain no line breaks")
+			}
+		}
+		notifier, err := hub.OpenNotifier(cfg, client, *state)
+		if err != nil {
+			return err
+		}
+		defer notifier.Close()
+		if *status {
+			return notifier.Status(os.Stdout)
+		}
+		for {
+			result, tickErr := notifier.Tick(ctx, *retryUnknown)
+			if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+				return err
+			}
+			if tickErr != nil {
+				return tickErr
+			}
+			if *once {
+				if result.Failed > 0 || result.Unknown > 0 {
+					return fmt.Errorf("notification delivery is incomplete; inspect notify --status before any ambiguous resend")
+				}
+				return nil
+			}
+			timer := time.NewTimer(time.Duration(cfg.PollSeconds) * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		}
 	case "serve":
 		if err := f.Parse(args[1:]); err != nil {
 			return err
@@ -136,6 +204,9 @@ func run(args []string) error {
 		}
 		if cfg.PollSeconds < 1 || !filepath.IsAbs(*state) {
 			return fmt.Errorf("positive pollSeconds and explicit absolute --state-root are required")
+		}
+		if err := cfg.ValidateDeviceIDs(); err != nil {
+			return err
 		}
 		if err := os.MkdirAll(*state, 0700); err != nil {
 			return err

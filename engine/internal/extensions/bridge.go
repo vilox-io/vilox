@@ -252,7 +252,7 @@ func (b *Bridge) Call(ctx context.Context, request BridgeRequest, progress func(
 		return response, errors.New("PLUGIN_BRIDGE_REQUEST_ID_REQUIRED")
 	}
 	switch request.Operation {
-	case "connect", "discover", "call", "close":
+	case "connect", "discover", "call", "lookup", "close":
 	default:
 		return response, errors.New("PLUGIN_BRIDGE_OPERATION_INVALID")
 	}
@@ -346,7 +346,7 @@ func (b *Bridge) Call(ctx context.Context, request BridgeRequest, progress func(
 			}
 			continue
 		}
-		if request.Operation == "call" {
+		if request.Operation == "call" || request.Operation == "lookup" {
 			switch next.Settlement {
 			case "completed", "unknown", "not_dispatched":
 			default:

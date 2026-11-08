@@ -17,6 +17,24 @@ export class StudioError extends Error {
     super(message);
   }
 }
+// Engine RPC can dispatch a mutation before its encoded/durable response fails.
+// These codes come from api/rpc.go, store.BeginRequest, and this transport.
+export function requestResultUnconfirmed(error: unknown): boolean {
+  return !(error instanceof StudioError) || [
+    "STUDIO_UNREACHABLE", "MUTATION_RESULT_ENCODING_FAILED",
+    "MUTATION_RESULT_NOT_DURABLE", "REQUEST_PENDING_RECONCILIATION",
+  ].includes(error.code);
+}
+export async function readOriginalRequest(reference: StudioRequestReference): Promise<APIResponse> {
+  const record = await call("request.status", reference.workspaceId, {
+    method: reference.method, requestId: reference.requestId,
+  });
+  if (record.status !== "complete" || !record.result)
+    throw new StudioError("REQUEST_PENDING_RECONCILIATION", "原请求尚无完整回执；保留原定位符，没有重新派发。", undefined, reference);
+  if (record.result.error?.code && requestResultUnconfirmed(new StudioError(record.result.error.code, record.result.error.message)))
+    throw new StudioError(record.result.error.code, record.result.error.message, record.result.error.data, reference);
+  return record.result;
+}
 export interface StudioRequestReference {
   method: string;
   workspaceId: string;
@@ -102,7 +120,7 @@ export async function subscribe(
   return () => events.close();
 }
 
-export async function startEngine(): Promise<void> {
+export async function startEngine(explicit: boolean): Promise<void> {
   if (!native())
     throw new StudioError(
       "STUDIO_MANAGED_EXTERNALLY",
@@ -110,11 +128,12 @@ export async function startEngine(): Promise<void> {
     );
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("engine_start");
+    await invoke("engine_start", { explicit });
   } catch (error) {
     const messages: Record<string, string> = {
       STUDIO_RUNTIME_UNAVAILABLE: "Vilox 安装包缺少可用的配套运行组件，请检查应用是否完整。",
       STUDIO_ENGINE_START_FAILED: "无法启动本机 Vilox Engine，请检查应用是否完整及本机执行权限。",
+      STUDIO_ENGINE_STOPPED: "执行引擎已由你停止。需要继续执行时，请点击“启动本机服务”。",
       STUDIO_ENGINE_START_TIMEOUT: "本机 Vilox Engine 未在启动时限内确认就绪，请重新连接检查服务状态。",
       STUDIO_ENGINE_EXITED: "本机 Vilox Engine 在就绪前已退出。",
       STUDIO_UNSUPPORTED_STATE_FORMAT: "当前本机数据库格式不受此版本支持，执行引擎已退出；原数据库未更改。请保留原数据库并确认后续处理方式。",

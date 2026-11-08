@@ -115,9 +115,19 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	n := netplane.New(db, ev)
+	a.PreparationSources = n
+	n.CloseCaptureSource = a.ClosePreparationCaptureSource
+	n.FenceCaptureSource = a.FencePreparationCaptureSource
 	for _, provider := range ps {
 		if adapter, ok := provider.(providers.NetworkCaptureAdapter); ok {
-			if err := n.ConfigureAndroidCapture(netplane.AndroidCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID}); err != nil {
+			var err error
+			switch provider.Platform() {
+			case "android":
+				err = n.ConfigureAndroidCapture(netplane.AndroidCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
+			case "harmony":
+				err = n.ConfigureHarmonyCapture(netplane.HarmonyCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -142,6 +152,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
+	n.HostRoutes = hostRoutes
 	if err := startup.run(ctx, "host_routes.recover", hostRoutes.Recover); err != nil {
 		return err
 	}
@@ -163,6 +174,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			_, err := n.AndroidCapture.RecoverReadOnly(ctx)
 			return err
 		}); e != nil {
+			return e
+		}
+	}
+	if n.HarmonyCapture != nil {
+		if e = startup.run(ctx, "harmony_capture.recover", n.HarmonyCapture.RecoverReadOnly); e != nil {
 			return e
 		}
 	}
@@ -313,12 +329,17 @@ func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *aut
 	if orch.SDK != nil {
 		sdkErr = orch.SDK.Close(ctx)
 	}
+	// Capture retirement needs the current native control source. Keep it
+	// available until Netplane confirms that its host producers have closed.
+	if networkErr := n.Close(); networkErr != nil {
+		return errors.Join(runErr, sdkErr, networkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
+	}
 	if err := a.CloseIdlePreparations(ctx); err != nil {
 		// Pending device resources stay in the store and the stopped instance
 		// receipt. Actual host producers and unsealed runs still prevent exit.
 		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
 	}
-	return errors.Join(runErr, sdkErr, n.Close(), a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
+	return errors.Join(runErr, sdkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 }
 
 func checkRunShutdown(ctx context.Context, db *store.Store) error {

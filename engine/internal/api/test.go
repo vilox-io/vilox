@@ -6,6 +6,7 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/orchestrator"
 )
 
 func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -20,6 +21,12 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return s.Orchestrator.ReviewAILock(ctx, ws, str(x, "proposalId"), revision)
 	case "run.triage":
 		return s.Orchestrator.TriageFailure(ctx, ws, str(x, "runId"), str(x, "attemptId"))
+	case "case.prepareDraft":
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.PrepareDraft(ctx, ws, str(x, "caseId"), revision, str(x, "kind"), str(x, "project"))
 	case "case.qualify":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
@@ -29,7 +36,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		return s.Orchestrator.QualifyDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions, str(x, "project"))
+		return s.Orchestrator.QualifyDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions, str(x, "project"), str(x, "definitionHash"))
 	case "case.tryDraft":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
@@ -39,7 +46,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions, str(x, "project"))
+		return s.Orchestrator.TryDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions, str(x, "project"), str(x, "definitionHash"))
 	case "case.planDraft":
 		return s.Orchestrator.PlanDraft(ctx, ws, str(x, "goal"), s.Model)
 	case "case.get":
@@ -119,7 +126,25 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			return nil, err
 		}
 		return s.Orchestrator.ExportDraft(ctx, ws, str(x, "caseId"), revision)
+	case "run.assign":
+		revision, err := decodeParams[int64](x["expectedAssignmentRevision"])
+		if err != nil {
+			return nil, err
+		}
+		assignments, err := decodeParams[[]contracts.RunAssignmentChange](x["assignments"])
+		if err != nil {
+			return nil, err
+		}
+		sessions, err := s.selectedNetworkSessions(ctx, p, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.Assign(ctx, ws, str(x, "runId"), revision, assignments, sessions)
 	case "run.start":
+		targets, err := decodeParams[[]contracts.RunCoverageTarget](x["coverageTargets"])
+		if err != nil {
+			return nil, err
+		}
 		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
 		if selectionErr != nil {
 			return nil, selectionErr
@@ -128,9 +153,13 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if kind == "" {
 			kind = "regression"
 		}
-		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, boolean(x, "allowFlaky"), networkSessions, boolean(x, "debug"))
+		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, orchestrator.StartOptions{CoverageTargets: targets, AllowFlaky: boolean(x, "allowFlaky"), NetworkSessions: networkSessions, Debug: boolean(x, "debug"), SourceRunID: str(x, "sourceRunId")})
 	case "run.list":
-		return s.Store.List(ctx, "run", ws)
+		limit, err := decodeParams[int](x["limit"])
+		if err != nil {
+			return nil, err
+		}
+		return s.studioPage(ctx, ws, "runs", str(x, "cursor"), limit)
 	case "run.details":
 		return s.Orchestrator.Details(ctx, ws, str(x, "runId"))
 	case "run.trace":
@@ -155,16 +184,18 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return s.Model.Configuration(ctx, ws)
 	case "model.configure":
 		return s.Model.Configure(ctx, ws, x)
+	case "explore.prepare":
+		goal, err := decodeParams[contracts.ExplorationSpec](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.PrepareExploration(ctx, ws, stringsParam(x, "deviceIds"), goal)
 	case "explore.start":
 		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
 		if selectionErr != nil {
 			return nil, selectionErr
 		}
-		goal, err := decodeParams[contracts.GoalSpec](x)
-		if err != nil {
-			return nil, err
-		}
-		return s.Orchestrator.Explore(ctx, ws, stringsParam(x, "deviceIds"), goal, networkSessions)
+		return s.Orchestrator.Explore(ctx, ws, str(x, "definitionHash"), networkSessions)
 	case "model.review":
 		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), s.Model)
 	default:

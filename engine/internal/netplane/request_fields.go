@@ -23,22 +23,21 @@ type requestField struct {
 	tokens   []string
 	expected any
 }
+type requestArray struct {
+	tokens   []string
+	minItems int64
+	fields   []requestField
+}
 type requestMatcher struct {
-	fields  []requestField
-	message protoreflect.MessageDescriptor
+	fields      []requestField
+	arrays      []requestArray
+	message     protoreflect.MessageDescriptor
+	specificity int
 }
 
 func compileRequestMatcher(rule Rule, schemas *Schemas) (*requestMatcher, error) {
 	if rule.RequestBody == nil {
 		return nil, nil
-	}
-	value, err := strictJSON(rule.RequestBody.Fields)
-	if err != nil {
-		return nil, err
-	}
-	fields, ok := value.(map[string]any)
-	if !ok {
-		return nil, errors.New("REQUEST_FIELDS_REQUIRED")
 	}
 	m := &requestMatcher{}
 	if rule.RequestBody.MessageType != "" {
@@ -49,61 +48,125 @@ func compileRequestMatcher(rule Rule, schemas *Schemas) (*requestMatcher, error)
 		if err != nil {
 			return nil, err
 		}
+		var ok bool
 		m.message, ok = desc.(protoreflect.MessageDescriptor)
 		if !ok {
 			return nil, errors.New("REQUEST_MESSAGE_TYPE_REQUIRED")
 		}
+	}
+	if len(rule.RequestBody.Fields) != 0 {
+		fields, err := compileRequestFields(rule.RequestBody.Fields)
+		if err != nil {
+			return nil, err
+		}
+		if m.message != nil {
+			for _, field := range fields {
+				if err = validateProtoFieldPath(m.message, field.tokens); err != nil {
+					return nil, err
+				}
+			}
+		}
+		m.fields = fields
+		m.specificity = len(fields) * 2
+	}
+	for _, array := range rule.RequestBody.Arrays {
+		tokens, err := pointerTokens(array.Path)
+		if err != nil {
+			return nil, err
+		}
+		fields, err := compileRequestFields(array.Fields)
+		if err != nil {
+			return nil, err
+		}
+		if m.message != nil {
+			fd, collection, err := protoPathDescriptor(m.message, tokens)
+			if err != nil {
+				return nil, err
+			}
+			if fd == nil || !collection || !fd.IsList() || fd.IsMap() {
+				return nil, errors.New("REQUEST_FIELD_ARRAY_REQUIRED")
+			}
+			for _, field := range fields {
+				if fd.Message() != nil {
+					if err = validateProtoFieldPath(fd.Message(), field.tokens); err != nil {
+						return nil, err
+					}
+				} else if len(field.tokens) != 0 {
+					return nil, errors.New("REQUEST_FIELD_NOT_A_MESSAGE")
+				}
+			}
+		}
+		m.arrays = append(m.arrays, requestArray{tokens: tokens, minItems: array.MinItems, fields: fields})
+		// Specificity describes the declaration, never the observed batch size.
+		m.specificity += (1 + len(fields)) * 2
+	}
+	return m, nil
+}
+
+func compileRequestFields(raw json.RawMessage) ([]requestField, error) {
+	value, err := strictJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("REQUEST_FIELDS_REQUIRED")
 	}
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	compiled := make([]requestField, 0, len(fields))
 	for _, key := range keys {
 		tokens, err := pointerTokens(key)
 		if err != nil {
 			return nil, err
 		}
-		if m.message != nil {
-			if err = validateProtoFieldPath(m.message, tokens); err != nil {
-				return nil, err
-			}
-		}
-		m.fields = append(m.fields, requestField{tokens: tokens, expected: fields[key]})
+		compiled = append(compiled, requestField{tokens: tokens, expected: fields[key]})
 	}
-	return m, nil
+	return compiled, nil
 }
 
 // Paths use canonical protobuf field names. Getter defaults (including an empty
 // pagination cursor) come from the descriptor, not guessed business defaults.
 func validateProtoFieldPath(md protoreflect.MessageDescriptor, tokens []string) error {
+	fd, collection, err := protoPathDescriptor(md, tokens)
+	if err != nil {
+		return err
+	}
+	if fd == nil || collection || fd.Message() != nil {
+		return errors.New("REQUEST_FIELD_SCALAR_REQUIRED")
+	}
+	return nil
+}
+
+// collection distinguishes a repeated/map field itself from an indexed element.
+func protoPathDescriptor(md protoreflect.MessageDescriptor, tokens []string) (protoreflect.FieldDescriptor, bool, error) {
 	for len(tokens) > 0 {
 		fd := md.Fields().ByName(protoreflect.Name(tokens[0]))
 		if fd == nil {
-			return errors.New("REQUEST_FIELD_UNKNOWN")
+			return nil, false, errors.New("REQUEST_FIELD_UNKNOWN")
 		}
 		tokens = tokens[1:]
+		if len(tokens) == 0 {
+			return fd, fd.IsList() || fd.IsMap(), nil
+		}
 		if fd.IsList() || fd.IsMap() {
-			if len(tokens) == 0 {
-				return errors.New("REQUEST_FIELD_SCALAR_REQUIRED")
-			}
 			tokens = tokens[1:]
 			if fd.IsMap() {
 				fd = fd.MapValue()
 			}
 		}
 		if len(tokens) == 0 {
-			if fd.Message() != nil {
-				return errors.New("REQUEST_FIELD_SCALAR_REQUIRED")
-			}
-			return nil
+			return fd, false, nil
 		}
 		md = fd.Message()
 		if md == nil {
-			return errors.New("REQUEST_FIELD_NOT_A_MESSAGE")
+			return nil, false, errors.New("REQUEST_FIELD_NOT_A_MESSAGE")
 		}
 	}
-	return errors.New("REQUEST_FIELD_SCALAR_REQUIRED")
+	return nil, false, nil
 }
 
 func protobufScalar(value protoreflect.Value, fd protoreflect.FieldDescriptor) any {
@@ -148,27 +211,32 @@ func protobufScalar(value protoreflect.Value, fd protoreflect.FieldDescriptor) a
 }
 
 func protobufField(message protoreflect.Message, tokens []string) (any, bool) {
+	value, fd, collection, found := protobufPath(message, tokens)
+	if !found || collection {
+		return nil, false
+	}
+	return protobufScalar(value, fd), true
+}
+
+func protobufPath(message protoreflect.Message, tokens []string) (protoreflect.Value, protoreflect.FieldDescriptor, bool, bool) {
 	for len(tokens) > 0 {
 		fd := message.Descriptor().Fields().ByName(protoreflect.Name(tokens[0]))
 		if fd == nil {
-			return nil, false
+			return protoreflect.Value{}, nil, false, false
 		}
 		tokens = tokens[1:]
 		value := message.Get(fd)
+		if len(tokens) == 0 {
+			return value, fd, fd.IsList() || fd.IsMap(), true
+		}
 		if fd.IsList() {
-			if len(tokens) == 0 {
-				return nil, false
-			}
 			index, err := arrayIndex(tokens[0], value.List().Len(), false)
 			if err != nil {
-				return nil, false
+				return protoreflect.Value{}, nil, false, false
 			}
 			value = value.List().Get(index)
 			tokens = tokens[1:]
 		} else if fd.IsMap() {
-			if len(tokens) == 0 {
-				return nil, false
-			}
 			key := tokens[0]
 			tokens = tokens[1:]
 			var mk protoreflect.MapKey
@@ -177,53 +245,53 @@ func protobufField(message protoreflect.Message, tokens []string) (any, bool) {
 				mk = protoreflect.ValueOfString(key).MapKey()
 			case protoreflect.BoolKind:
 				if key != "true" && key != "false" {
-					return nil, false
+					return protoreflect.Value{}, nil, false, false
 				}
 				mk = protoreflect.ValueOfBool(key == "true").MapKey()
 			case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 				n, err := strconv.ParseInt(key, 10, 32)
 				if err != nil || strconv.FormatInt(n, 10) != key {
-					return nil, false
+					return protoreflect.Value{}, nil, false, false
 				}
 				mk = protoreflect.ValueOfInt32(int32(n)).MapKey()
 			case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
 				n, err := strconv.ParseInt(key, 10, 64)
 				if err != nil || strconv.FormatInt(n, 10) != key {
-					return nil, false
+					return protoreflect.Value{}, nil, false, false
 				}
 				mk = protoreflect.ValueOfInt64(n).MapKey()
 			case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
 				n, err := strconv.ParseUint(key, 10, 32)
 				if err != nil || strconv.FormatUint(n, 10) != key {
-					return nil, false
+					return protoreflect.Value{}, nil, false, false
 				}
 				mk = protoreflect.ValueOfUint32(uint32(n)).MapKey()
 			default:
 				n, err := strconv.ParseUint(key, 10, 64)
 				if err != nil || strconv.FormatUint(n, 10) != key {
-					return nil, false
+					return protoreflect.Value{}, nil, false, false
 				}
 				mk = protoreflect.ValueOfUint64(n).MapKey()
 			}
 			if !value.Map().Has(mk) {
-				return nil, false
+				return protoreflect.Value{}, nil, false, false
 			}
 			value = value.Map().Get(mk)
 			fd = fd.MapValue()
 		}
 		if len(tokens) == 0 {
-			return protobufScalar(value, fd), true
+			return value, fd, false, true
 		}
 		if fd.Message() == nil {
-			return nil, false
+			return protoreflect.Value{}, nil, false, false
 		}
 		message = value.Message()
 	}
-	return nil, false
+	return protoreflect.Value{}, nil, false, false
 }
 
-func (m *requestMatcher) matches(decoded any) (bool, error) {
-	for _, field := range m.fields {
+func matchRequestFields(fields []requestField, decoded any) (bool, error) {
+	for _, field := range fields {
 		var actual any
 		var found bool
 		var err error
@@ -240,6 +308,61 @@ func (m *requestMatcher) matches(decoded any) (bool, error) {
 		}
 		equal, err := jsonEqual(actual, field.expected)
 		if err != nil || !equal {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (array *requestArray) matches(decoded any) (bool, error) {
+	if message, ok := decoded.(protoreflect.Message); ok {
+		value, fd, collection, found := protobufPath(message, array.tokens)
+		if !found || !collection || !fd.IsList() || fd.IsMap() {
+			return false, nil
+		}
+		items := value.List()
+		if int64(items.Len()) < array.minItems {
+			return false, nil
+		}
+		for i := 0; i < items.Len(); i++ {
+			var item any
+			if fd.Message() != nil {
+				item = items.Get(i).Message()
+			} else {
+				item = protobufScalar(items.Get(i), fd)
+			}
+			matched, err := matchRequestFields(array.fields, item)
+			if err != nil || !matched {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	value, found, err := readJSONField(decoded, array.tokens)
+	if err != nil || !found {
+		return false, err
+	}
+	items, ok := value.([]any)
+	if !ok || int64(len(items)) < array.minItems {
+		return false, nil
+	}
+	for _, item := range items {
+		matched, err := matchRequestFields(array.fields, item)
+		if err != nil || !matched {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (m *requestMatcher) matches(decoded any) (bool, error) {
+	matched, err := matchRequestFields(m.fields, decoded)
+	if err != nil || !matched {
+		return false, err
+	}
+	for i := range m.arrays {
+		matched, err = m.arrays[i].matches(decoded)
+		if err != nil || !matched {
 			return false, err
 		}
 	}
@@ -362,7 +485,7 @@ func (p *rulePlan) selectBody(ctx context.Context, match *requestMatch, scope *r
 			if !matched {
 				continue
 			}
-			score += len(matcher.fields) * 2
+			score += matcher.specificity
 		}
 		if score > best {
 			selected, best = rule, score

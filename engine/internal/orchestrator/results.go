@@ -8,9 +8,13 @@ import (
 )
 
 type CaseResult struct {
+	CellID             string                      `json:"cellId"`
+	Platform           string                      `json:"platform"`
+	RuntimeKind        string                      `json:"runtimeKind"`
+	RequiredDeviceID   string                      `json:"requiredDeviceId,omitempty"`
 	TestID             string                      `json:"testId"`
 	Title              string                      `json:"title"`
-	DeviceID           string                      `json:"deviceId"`
+	DeviceID           string                      `json:"deviceId,omitempty"`
 	Applicable         bool                        `json:"applicable"`
 	Status             string                      `json:"status"`
 	Verdict            contracts.Verdict           `json:"verdict"`
@@ -20,14 +24,15 @@ type CaseResult struct {
 func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []CaseResult {
 	out := []CaseResult{}
 	for _, cell := range plan.Cells {
-		result := CaseResult{TestID: cell.TestID, Title: cell.Title, DeviceID: cell.DeviceID, Applicable: cell.Applicable}
+		assignment, _ := assignmentFor(r, cell.CellID)
+		result := CaseResult{CellID: cell.CellID, RequiredDeviceID: cell.RequiredDeviceID, Platform: cell.Platform, RuntimeKind: cell.RuntimeKind, TestID: cell.TestID, Title: cell.Title, DeviceID: assignment.DeviceID, Applicable: cell.Applicable}
 		if !cell.Applicable {
 			result.Status = "skip"
 			result.Verdict = contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"platform_not_applicable"}, Flags: []string{}}
 		} else {
 			chain := []contracts.Attempt{}
 			for _, attempt := range attempts {
-				if attempt.TestID == cell.TestID && attempt.DeviceID == cell.DeviceID {
+				if attempt.CellID == cell.CellID {
 					chain = append(chain, attempt)
 				}
 			}
@@ -37,14 +42,16 @@ func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []
 			if len(chain) == 0 {
 				result.Status = "not_started"
 				reason := "not_started"
-				if r.CancelRequested || contains(r.CancelledDeviceIDs, cell.DeviceID) {
+				if r.CancelRequested || contains(r.CancelledDeviceIDs, assignment.DeviceID) {
 					reason = "cancelled_before_start"
 					result.Verdict.Flags = []string{"cancelled"}
+				} else if assignment.DeviceID == "" {
+					reason = "waiting_for_device_assignment"
 				} else if r.Lifecycle == "host_interrupted" {
 					reason = "host_interrupted_before_start"
 				} else {
 					for _, failure := range r.DeviceFailures {
-						if failure.DeviceID == cell.DeviceID && failure.Stage != "network" {
+						if failure.DeviceID == assignment.DeviceID {
 							result.PreparationFailure = &failure
 							reason = "prepare_failed"
 							break

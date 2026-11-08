@@ -11,8 +11,9 @@ import (
 )
 
 // One frozen App is retired after its input producers have ended when it owns
-// delivered proxy endpoints or an interrupted DOM command. A normal UI-only run
-// leaves the App running. No data is cleared and no interrupted input is replayed.
+// delivered proxy endpoints, route sources or an interrupted DOM command. A
+// normal UI-only run leaves the App running. No data is cleared and no
+// interrupted input is replayed.
 func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device string, hold contracts.Hold) error {
 	endpoints, err := o.Net.RunEndpoints(ctx, r.WorkspaceID, r.RunID, device)
 	if err != nil {
@@ -22,6 +23,16 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 	for _, e := range endpoints {
 		if e.Delivered && e.RetirementStatus != "reclaimable" {
 			delivered = append(delivered, e)
+		}
+	}
+	sources, err := o.Net.RunSourceClients(ctx, r.WorkspaceID, r.RunID, device)
+	if err != nil {
+		return err
+	}
+	ownedSources := []lifecycle.SourceClient{}
+	for _, source := range sources {
+		if source.RetirementStatus != "reclaimable" {
+			ownedSources = append(ownedSources, source)
 		}
 	}
 	inputs, err := o.Authority.Inputs(ctx, r.RunID)
@@ -42,8 +53,12 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		app = value
 		web = append(web, input)
 	}
-	if len(delivered) == 0 && len(web) == 0 {
-		return o.Net.ReclaimRunEndpoints(ctx, r.WorkspaceID, r.RunID, device, "")
+	if len(delivered) == 0 && len(web) == 0 && len(ownedSources) == 0 {
+		err := o.Net.ReclaimRunEndpoints(ctx, r.WorkspaceID, r.RunID, device, "")
+		if len(sources) > 0 {
+			err = errors.Join(err, o.Net.ReclaimSourceClients(ctx, r.WorkspaceID, r.RunID, device, ""))
+		}
+		return err
 	}
 	// Read the authoritative frozen definition rather than a caller's earlier
 	// run snapshot. The holder identity stays pinned throughout finalization.
@@ -55,6 +70,12 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 			return errors.New("APP_RETIREMENT_OWNER_UNCONFIRMED")
 		}
 		app = e.AppID
+	}
+	for _, source := range ownedSources {
+		if source.AppID == "" || app != "" && source.AppID != app || source.DefinitionHash != r.DefinitionHash || source.ClientGeneration != hold.HoldID || source.State != "closed" || source.ProofRef == "" {
+			return errors.New("APP_RETIREMENT_OWNER_UNCONFIRMED")
+		}
+		app = source.AppID
 	}
 	current, err := o.Authority.Device(ctx, device)
 	if err != nil {
@@ -68,6 +89,10 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		plan.WebInputs = append(plan.WebInputs, input.InputID)
 	}
 	sort.Strings(plan.WebInputs)
+	for _, source := range ownedSources {
+		plan.SourceClients = append(plan.SourceClients, source.SourceID)
+	}
+	sort.Strings(plan.SourceClients)
 	// Reuse an actual last termination only if no later admitted input could have
 	// restarted the App. This also avoids an unnecessary SDK call in normal runs.
 	state, err := o.Store.InputState(ctx, r.RunID, device)
@@ -122,6 +147,16 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		}
 		plan.InputID = id
 	}
+	if len(ownedSources) > 0 {
+		id, err := o.Net.ClaimSourceRetirementInput(ctx, r.WorkspaceID, r.RunID, device, plan.InputID)
+		if err != nil {
+			return err
+		}
+		if id != plan.InputID && (readErr == nil || len(delivered) > 0) {
+			return errors.New("APP_RETIREMENT_INPUT_CHANGED")
+		}
+		plan.InputID = id
+	}
 	if errors.Is(readErr, store.ErrNotFound) {
 		if err := o.Store.Batch(ctx, []store.Doc{{Kind: "app_retirement", ID: hold.HoldID, Workspace: r.WorkspaceID, Value: plan, CreateOnly: true}}, "app.retirement_planned", r.RunID, nil); err != nil {
 			return err
@@ -138,6 +173,9 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		if failure != nil {
 			resource.Status, resource.ProofRef, resource.Reason = "unresolved", "", failure.Error()
 			failure = errors.Join(failure, o.Net.MarkClientRetirementUnresolved(persist, r.WorkspaceID, r.RunID, device))
+			if len(sources) > 0 {
+				failure = errors.Join(failure, o.Net.MarkSourceClientRetirementUnresolved(persist, r.WorkspaceID, r.RunID, device))
+			}
 		}
 		return errors.Join(failure, o.Store.Put(persist, "closure", resource.ResourceID, r.WorkspaceID, resource))
 	}
@@ -149,6 +187,9 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 	}
 	for _, input := range web {
 		attempts[input.AttemptID] = true
+	}
+	for _, source := range ownedSources {
+		attempts[source.AttemptID] = true
 	}
 	for attempt := range attempts {
 		for _, kind := range []struct{ suffix, kind string }{{"worker", "worker_context"}, {"operations", "attempt_operations"}} {
@@ -170,5 +211,9 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 	if err != nil || input.Settlement != "settled_ok" {
 		return finish(errors.Join(err, errors.New("APP_RETIREMENT_TERMINATION_UNCONFIRMED")))
 	}
-	return finish(o.Net.ReclaimRunEndpoints(ctx, r.WorkspaceID, r.RunID, device, input.InputID))
+	reclaimErr := o.Net.ReclaimRunEndpoints(ctx, r.WorkspaceID, r.RunID, device, input.InputID)
+	if len(sources) > 0 {
+		reclaimErr = errors.Join(reclaimErr, o.Net.ReclaimSourceClients(ctx, r.WorkspaceID, r.RunID, device, input.InputID))
+	}
+	return finish(reclaimErr)
 }

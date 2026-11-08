@@ -252,7 +252,7 @@ func TestRunPersistsExplicitSelectionAndNeverBorrowsUnselectedSession(t *testing
 				}
 				selection = map[string]string{"fake-device": first.SessionID}
 			}
-			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, selection, false)
+			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", StartOptions{NetworkSessions: selection})
 			if err != nil {
 				t.Fatal(err)
 			}

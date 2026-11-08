@@ -1,68 +1,71 @@
 package dev.vilox.mobile
 
 import android.view.accessibility.AccessibilityEvent
-import java.util.concurrent.atomic.AtomicLong
 
 /** Selection offsets are not capture facts; input preflight reads the live caret. */
 internal class CaptureGeneration {
-    class Invalidated(val before: Long, val after: Long) : StableCapture.Changed("events=$before->$after")
-    private val sequence = AtomicLong()
-    fun get(): Long = sequence.get()
-    fun record(eventType: Int): Boolean {
+    data class Event(val generation: Long, val type: Int, val windowId: Int, val contentChanges: Int, val timeMs: Long)
+    class Invalidated(val before: Long, val event: Event) : StableCapture.Changed("events=$before->${event.generation}") {
+        val after: Long get() = event.generation
+    }
+    @Volatile private var latest = Event(0, 0, -1, 0, 0)
+    fun get(): Long = latest.generation
+    fun latestEvent(): Event = latest
+    fun record(eventType: Int, windowId: Int, contentChanges: Int, timeMs: Long): Boolean {
         if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
-        sequence.incrementAndGet()
+        synchronized(this) {
+            // Publish one immutable record. A generation must never be paired
+            // with another event's window/type while a read is being discarded.
+            latest = Event(latest.generation + 1, eventType, windowId, contentChanges, timeMs)
+        }
         return true
     }
 }
 
-/** Resample only invalidated reads; successful reads never wait for a quiet interval. */
-internal class CaptureRead(private val now: () -> Long, private val wait: (Long) -> Unit) {
-    fun <Value> read(timeoutMillis: Long, sample: (() -> Long) -> Value): Value {
-        require(timeoutMillis in 1..5000)
-        val deadline = now() + timeoutMillis
-        var lastChange: StableCapture.Changed? = null
-        fun remaining(): Long = (deadline - now()).also { if (it <= 0) throw StableCapture.Unavailable(lastChange) }
-        while (now() < deadline) {
+/** The caller owns cancellation/deadlines; only invalidated reads are resampled. */
+internal class CaptureRead(private val current: () -> Unit, private val wait: (Long) -> Unit) {
+    fun <Value> read(sample: () -> Value): Value {
+        while (true) {
+            current()
             try {
-                return sample(::remaining)
-            } catch (change: StableCapture.Changed) {
-                lastChange = change
+                return sample()
+            } catch (_: StableCapture.Changed) {
                 // Invalidated reads have no native effect. Transport, cancellation
                 // and SDK errors propagate; only the next sample is attempted.
             }
-            wait(minOf(25, remaining()))
+            current()
+            wait(25)
         }
-        throw StableCapture.Unavailable(lastChange)
     }
 }
 
 /** Only reads are repeated. A changing capture never admits or repeats an input. */
 internal class StableCapture<State : Any, Image : Any>(
-    private val now: () -> Long,
+    private val current: () -> Unit,
     private val wait: (Long) -> Unit,
-    private val sample: (Long) -> State,
+    private val sample: () -> State,
     private val screenshot: () -> Image,
     private val same: (State, State) -> Boolean,
     private val releaseState: (State) -> Unit,
     private val releaseImage: (Image) -> Unit,
 ) {
     open class Changed(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
-    class Unavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_NOT_STABLE", cause)
+    class Unavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_UNAVAILABLE", cause)
     data class Result<State, Image, Peer>(val state: State, val image: Image, val peer: Peer)
 
-    fun <Peer : Any> read(timeoutMillis: Long, projectBefore: (State) -> Peer): Result<State, Image, Peer> {
-        return CaptureRead(now, wait).read(timeoutMillis) capture@ { remaining ->
+    fun <Peer : Any> read(projectBefore: (State) -> Peer): Result<State, Image, Peer> {
+        return CaptureRead(current, wait).read capture@ {
             var before: State? = null
             var after: State? = null
             var image: Image? = null
             var accepted = false
             try {
-                before = sample(remaining())
-                remaining()
+                before = sample()
+                current()
                 image = screenshot()
-                remaining()
-                after = sample(remaining())
-                remaining()
+                current()
+                after = sample()
+                current()
                 if (same(before, after)) {
                     // Freeze only the accepted before sample's value evidence;
                     // its native handles are still released by this scope.
@@ -107,4 +110,16 @@ internal data class CaptureFingerprint(
     val windows: List<CaptureWindow>,
     val nodeValues: String,
     val nodeIdentities: Map<String, Any>,
-)
+) {
+    // Diagnostic projection of data-class equality. It never replaces the
+    // acceptance comparison or reads native nodes again.
+    fun changedFields(other: CaptureFingerprint): List<String> = buildList {
+        if (sessionId != other.sessionId) add("sessionId")
+        if (app != other.app) add("app")
+        if (activeWindowId != other.activeWindowId) add("activeWindowId")
+        if (eventGeneration != other.eventGeneration) add("eventGeneration")
+        if (windows != other.windows) add("windows")
+        if (nodeValues != other.nodeValues) add("nodeValues")
+        if (nodeIdentities != other.nodeIdentities) add("nodeIdentities")
+    }
+}

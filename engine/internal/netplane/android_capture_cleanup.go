@@ -45,17 +45,18 @@ func (s *AndroidCaptureService) RecoverReadOnly(ctx context.Context) ([]contract
 }
 
 // Close's first native Stop uses the caller's explicit remaining budget. No
-// deadline means zero wait, not an invented task timeout. Subsequent closes
-// reconcile that exact admission and can never retransmit it.
+// deadline means zero native admission wait, not an invented task timeout.
+// Settlement observes that original request with the caller's cancellation;
+// subsequent closes can never retransmit it.
 func (n *Netplane) closeAndroidCapture(ctx context.Context, workspace, sessionID string, shutdown bool) error {
 	n.mu.Lock()
 	var session Session
 	rev, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session)
-	if err != nil || session.AndroidCaptureID == "" {
+	if err != nil || session.Capture.Facts.Platform != "android" || session.Capture.Facts.NativeCaptureID == "" {
 		n.mu.Unlock()
 		return err
 	}
-	if !shutdown && session.BorrowedBy != "" {
+	if !shutdown && session.Owner.RunID != "" {
 		n.mu.Unlock()
 		return errors.New("SESSION_BORROWED")
 	}
@@ -64,7 +65,7 @@ func (n *Netplane) closeAndroidCapture(ctx context.Context, workspace, sessionID
 		return errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
 	}
 	s := n.AndroidCapture
-	r, _, err := s.record(ctx, workspace, session.AndroidCaptureID)
+	r, _, err := s.record(ctx, workspace, session.Capture.Facts.NativeCaptureID)
 	if err == nil && (r.Capture.SessionID != sessionID || r.Capture.Owner.DeviceID != session.DeviceID) {
 		err = errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
 	}
@@ -99,7 +100,7 @@ func (n *Netplane) closeAndroidCapture(ctx context.Context, workspace, sessionID
 func (s *AndroidCaptureService) closeCapture(ctx context.Context, r androidCaptureRecord) error {
 	workspace := r.Capture.WorkspaceID
 	if r.Capture.StopIntent.RequestID != "" {
-		c, err := s.status(ctx, workspace, r.Capture.CaptureID, r.Capture.StopIntent.RequestID)
+		c, err := s.waitStatus(ctx, workspace, r.Capture.CaptureID, r.Capture.StopIntent.RequestID)
 		if err != nil {
 			return err
 		}
@@ -108,8 +109,8 @@ func (s *AndroidCaptureService) closeCapture(ctx context.Context, r androidCaptu
 		}
 		return nil
 	}
-	if r.Pending || r.Plan.PlanHash == "" {
-		c, err := s.status(ctx, workspace, r.Capture.CaptureID, r.LastRequestID)
+	if (r.Pending && r.LastKind != "consent") || r.Plan.PlanHash == "" {
+		c, err := s.waitStatus(ctx, workspace, r.Capture.CaptureID, r.LastRequestID)
 		if err != nil {
 			return err
 		}

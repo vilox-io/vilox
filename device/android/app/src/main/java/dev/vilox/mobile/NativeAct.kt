@@ -15,7 +15,7 @@ internal data class ActFrame(
 ) : java.io.Closeable { override fun close() = closeFrame() }
 internal data class ActScreenshot(val screenshot: String, val captureSeq: String, val app: String)
 internal data class ActTarget(val frame: ActFrame, val node: JSONObject?, val point: Pair<Float, Float>?, val bounds: TouchRect?,
-                              val allowDescendantHit: Boolean = false) {
+                              val allowDescendantHit: Boolean = false, val textInput: Boolean = false) {
     val ref: String? get() = node?.getString("nodeId")
     fun info() = bounds?.let { NativeActTargetInfo(it.toArray().map(Int::toLong), if (node == null) 0 else 1,
         ref, point?.let { listOf(it.first.toDouble(), it.second.toDouble()) }) }
@@ -32,6 +32,9 @@ internal interface ActDriver {
 /** One deadline and one owned input path. Only observation is retried. */
 internal class NativeAct(private val driver: ActDriver, private val now: () -> Long = SystemClock::uptimeMillis) {
     private data class Ready(val frame: ActFrame, val target: ActTarget?, val destination: ActTarget? = null)
+    private data class SelectionTrace(val frame: ActFrame, val matchCount: Int, val nodeRef: String?)
+    private data class ScrollFact(val identity: Any, val bounds: TouchRect, val values: List<String?>)
+    private data class ScrollObservation(val region: ActTarget, val facts: Set<ScrollFact>, val completedInputs: Long)
     fun run(requested: NativeActRequest, current: () -> Unit): NativeActResult {
         // Schema defaults describe semantic input durations; JSON validation
         // does not populate omitted fields. Normalize once before the driver.
@@ -53,7 +56,18 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
         var lastScrollFrame: JSONObject? = null
+        var scrollBaseline: ScrollObservation? = null
+        var noNewObservationRounds = 0
         var terminalFailure: String? = null
+        var firstSample: ActFrame? = null
+        var lastSample: ActFrame? = null
+        var firstSampleAt: Long? = null
+        var lastSampleAt: Long? = null
+        var firstSelection: SelectionTrace? = null
+        var lastSelection: SelectionTrace? = null
+        var sampleCount = 0L
+        var lastReadiness: JSONObject? = null
+        val readinessDecisions = linkedMapOf<String, Long>()
         val retained = mutableListOf<ActFrame>()
         var invalidatedReads = 0L
         var phase = "resolve"
@@ -66,12 +80,17 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         fun sample(pointer: Boolean): ActFrame {
             check()
             return driver.sample(pointer, deadline, ::check).also { frame ->
+                sampleCount++
+                val sampledAt = now()
+                if (firstSample == null) { firstSample = frame; firstSampleAt = sampledAt }
+                lastSample = frame
+                lastSampleAt = sampledAt
                 invalidatedReads += frame.invalidatedReads
                 retained.add(frame)
                 // Keep the two compared samples and the original live handle
                 // used for readback, rather than every observation until timeout.
                 retained.toList().dropLast(2).forEach { old ->
-                    if (old !== chosen?.frame && old !== destination?.frame) { retained.remove(old); old.close() }
+                    if (old !== chosen?.frame && old !== destination?.frame && old !== scrollBaseline?.region?.frame) { retained.remove(old); old.close() }
                 }
                 if (frame.app != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
             }
@@ -89,6 +108,9 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             }
             val selector = JSONObject(requireNotNull(spec.selector).toString())
             val matches = select(frame, selector)
+            val selection = SelectionTrace(frame, matches.size, matches.singleOrNull()?.getString("nodeId"))
+            if (firstSelection == null) firstSelection = selection
+            lastSelection = selection
             if (matches.size > 1) {
                 targetInfo = NativeActTargetInfo(listOf(0, 0, 0, 0), matches.size.toLong())
                 candidates = matches.take(16).mapNotNull { node ->
@@ -112,7 +134,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             }
             val rawBounds = bounds(node)
             targetInfo = NativeActTargetInfo(rawBounds.toArray().map(Int::toLong), 1, node.getString("nodeId"))
-            if (!knownBoolean(node, "visible") || !rawBounds.nonempty) return null
+            val textInput = request.action.kind == "type"
+            // An editor that already owns input focus can remain the text
+            // destination behind the IME. Acquiring focus still needs visibility.
+            val focusedEditor = textInput && knownBoolean(node, "editable") && knownBoolean(node, "focused")
+            if ((!knownBoolean(node, "visible") && !focusedEditor) || !rawBounds.nonempty) return null
             if (!knownBoolean(node, "enabled")) return null
             // A directional gesture uses its declared region, including custom
             // views without AX scroll actions. Its safe point and its whole
@@ -125,7 +151,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 geometry.point(box)
             } catch (error: NativePreflight.Rejected) { throw NativeActAbort("TARGET_FACT_UNAVAILABLE") }
                 catch (_: Exception) { throw NativeActAbort("TARGET_COVERED") } else null
-            return ActTarget(frame, node, point, box, allowDescendantHit = scrollContainer)
+            return ActTarget(frame, node, point, box, allowDescendantHit = scrollContainer, textInput = textInput)
         }
         fun equivalent(a: ActTarget, b: ActTarget): Boolean {
             if (a.frame.width != b.frame.width || a.frame.height != b.frame.height || a.frame.windowId != b.frame.windowId) return false
@@ -144,19 +170,47 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             }
         }
         fun presented(a: ActTarget, b: ActTarget): Boolean {
+            // Native selectors are admitted by equivalent target identity,
+            // facts and routed geometry, followed by a live refresh/hit guard.
+            // Optional window performance statistics do not prove a node hit.
+            if (a.node != null && b.node != null) return true
             val before = a.frame.presentation ?: return false
             val after = b.frame.presentation ?: return false
-            // FrameStats belongs to the entire window. A completed newer
-            // frame can be an unrelated animation; it cannot replace target
-            // identity, geometry, selector resolution or the live input guard.
             // A point has no native identity, so retain its window-wide guard.
-            return after >= before && (a.node != null && b.node != null || after == before)
+            return after == before
+        }
+        fun readiness(reason: String, frame: ActFrame, next: ActFrame? = null,
+                      first: ActTarget? = null, second: ActTarget? = null,
+                      sameTarget: Boolean? = null, sameDestination: Boolean? = null) {
+            readinessDecisions[reason] = (readinessDecisions[reason] ?: 0L) + 1L
+            // Freeze the compared facts only. This diagnostic performs no AX
+            // reads and never includes selected text or changes admission.
+            lastReadiness = JSONObject().put("reason", reason).put("captureSeq", frame.captureSeq)
+                .put("nextCaptureSeq", next?.captureSeq ?: JSONObject.NULL)
+                .put("windowId", frame.windowId).put("nextWindowId", next?.windowId ?: JSONObject.NULL)
+                .put("generation", frame.generation).put("nextGeneration", next?.generation ?: JSONObject.NULL)
+                .put("presentationBeforeNs", frame.presentation ?: JSONObject.NULL)
+                .put("presentationAfterNs", next?.presentation ?: JSONObject.NULL)
+                .put("targetEquivalent", sameTarget ?: JSONObject.NULL)
+                .put("destinationEquivalent", sameDestination ?: JSONObject.NULL)
+                .put("matchCount", lastSelection?.matchCount ?: JSONObject.NULL)
+                .put("targetIdentityEqual", if (first?.ref != null && second?.ref != null)
+                    first.frame.identities[first.ref] == second.frame.identities[second.ref] else JSONObject.NULL)
+                .put("targetChangedFields", JSONArray(if (first != null && second != null)
+                    NativeNodeFacts.targetFields.filter { field ->
+                        first.node?.let { NativeNodeFacts.value(it, field) }?.toString() !=
+                            second.node?.let { NativeNodeFacts.value(it, field) }?.toString()
+                    } else emptyList<String>()))
+                .put("targetBounds", first?.bounds?.let { JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
+                .put("nextTargetBounds", second?.bounds?.let { JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
+                .put("targetRef", first?.ref ?: JSONObject.NULL).put("nextTargetRef", second?.ref ?: JSONObject.NULL)
         }
         fun scrollVisible(frame: ActFrame): Boolean {
             val summary = JSONObject().put("event", "scroll_until_frame").put("phase", "predicate")
                 .put("actionId", request.actionId).put("sessionId", request.sessionId).put("sequence", request.sequence)
                 .put("captureSeq", frame.captureSeq).put("timeMs", now()).put("viewport", JSONArray(listOf(frame.width, frame.height)))
                 .put("regionMatchCount", JSONObject.NULL).put("untilMatchCount", JSONObject.NULL).put("nativeVisible", JSONObject.NULL)
+                .put("regionBounds", JSONObject.NULL).put("untilBounds", JSONObject.NULL)
                 .put("ancestorClip", JSONObject.NULL).put("effectiveRect", JSONObject.NULL).put("clipEvaluated", false)
                 // ActFrame owns routing geometry, but does not expose an IME identity or rectangle.
                 .put("keyboardKnown", false).put("keyboardVisible", JSONObject.NULL).put("keyboardRects", JSONObject.NULL)
@@ -173,11 +227,13 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     summary.put("regionMatchCount", regions.size)
                     if (regions.size > 1) throw NativeActAbort("AMBIGUOUS")
                     if (regions.isEmpty()) { summary.put("decision", "continue"); return false }
+                    summary.put("regionBounds", NativeNodeFacts.value(regions.single(), "bounds") ?: JSONObject.NULL)
                 }
                 val found = select(frame, selector)
                 summary.put("untilMatchCount", found.size)
                 if (found.size > 1) throw NativeActAbort("AMBIGUOUS")
                 val node = found.singleOrNull() ?: run { summary.put("decision", "continue"); return false }
+                summary.put("untilBounds", NativeNodeFacts.value(node, "bounds") ?: JSONObject.NULL)
                 val visible = knownBoolean(node, "visible")
                 summary.put("nativeVisible", visible)
                 if (!visible) { summary.put("decision", "continue"); return false }
@@ -193,6 +249,29 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 } catch (_: IllegalArgumentException) { summary.put("decision", "continue"); false } // No uncovered owned intersection.
             } finally { Log.i("ViloxTiming", summary.toString()) }
         }
+        fun scrollObservation(region: ActTarget): ScrollObservation? {
+            // A point/window gesture has no declared native region identity.
+            // Keep its existing input path, without inventing progress proof.
+            val node = region.node ?: return null
+            val clip = region.bounds ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            val facts = mutableSetOf<ScrollFact>()
+            fun visit(node: JSONObject, ancestorClip: TouchRect) {
+                check()
+                if (!knownBoolean(node, "visible")) return
+                val visibleBounds = ancestorClip.intersect(bounds(node)) ?: return
+                val identity = region.frame.identities[node.getString("nodeId")]
+                    ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                // Native identity alone can be reused by a virtualized row.
+                // Freeze its already captured public semantics as well; no
+                // capture-local path, extra AX read or entered value is logged.
+                val values = NativeNodeFacts.targetFields.filter { it != "bounds" }.map { NativeNodeFacts.value(node, it)?.toString() }
+                facts.add(ScrollFact(identity, visibleBounds, values))
+                val children = node.getJSONArray("children")
+                for (index in 0 until children.length()) visit(children.getJSONObject(index), visibleBounds)
+            }
+            visit(node, clip)
+            return ScrollObservation(region, facts, scrollInputsCompleted)
+        }
         fun ready(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
                   to: NativeActTarget? = null): Ready {
             var frame = initial
@@ -205,6 +284,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     // Both samples synchronize the input surface, clear AX
                     // caches and compare the selected native target itself.
                     val invalidationsBeforeSample = invalidatedReads
+                    readiness("awaiting_second_sample", frame, first = first)
                     val nextFrame = sample(pointer)
                     if (request.action.kind == "scrollUntil" && scrollVisible(nextFrame)) return Ready(nextFrame, null)
                     val next = target(nextFrame, spec, pointer)
@@ -212,17 +292,65 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     val oldDestination = to?.let { target(frame, it, pointer) }
                     val newDestination = to?.let { target(nextFrame, it, pointer) }
                     val sameDestination = to == null || oldDestination != null && newDestination != null && equivalent(oldDestination, newDestination)
-                    if (next != null && equivalent(first, next) && sameDestination && (!pointer ||
-                            presented(first, next) && (to == null || presented(oldDestination!!, newDestination!!))))
+                    val sameTarget = next != null && equivalent(first, next)
+                    if (request.action.kind == "scrollUntil" && !sameTarget) {
+                        scrollBaseline = null; noNewObservationRounds = 0
+                    }
+                    val admitted = sameTarget && sameDestination && (!pointer ||
+                        presented(first, next!!) && (to == null || presented(oldDestination!!, newDestination!!)))
+                    val reason = when {
+                        next == null -> "next_target_unavailable"
+                        !sameTarget -> "target_changed"
+                        !sameDestination -> "destination_changed"
+                        admitted -> "admitted"
+                        first.frame.presentation == null || next.frame.presentation == null -> "presentation_missing"
+                        next.frame.presentation < first.frame.presentation -> "presentation_regressed"
+                        !presented(first, next) -> "point_presentation_changed"
+                        else -> "destination_presentation_changed"
+                    }
+                    readiness(reason, frame, nextFrame, first, next, sameTarget, sameDestination)
+                    if (admitted)
                         return Ready(nextFrame, next, newDestination)
                     frame = nextFrame
                     // A target changed across an invalidated read. Its event
                     // already happened: rebuild the pair without waiting for
                     // another event. Equal live target facts need no such wait.
                     if (invalidatedReads != invalidationsBeforeSample) continue
+                } else {
+                    if (request.action.kind == "scrollUntil") { scrollBaseline = null; noNewObservationRounds = 0 }
+                    readiness("target_unavailable", frame)
                 }
                 driver.awaitChange(frame.generation, deadline, ::check)
                 frame = sample(pointer)
+            }
+        }
+        fun admit(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
+                  to: NativeActTarget? = null): Ready {
+            var frame = initial
+            while (true) {
+                val resolved = ready(frame, spec, pointer, to)
+                try {
+                    resolved.target?.let {
+                        if (request.action.kind != "setChecked" || checked(it) != request.action.checked)
+                            driver.check(it, ::check)
+                    }
+                    resolved.destination?.let { driver.check(it, ::check) }
+                    return resolved
+                } catch (error: NativeActAbort) {
+                    // Only this explicit live-fact mismatch is a stale read.
+                    // InputSequence has not been invoked; never catch around input.
+                    if (error.code != "TARGET_NOT_STABLE") throw error
+                    if (request.action.kind == "scrollUntil") { scrollBaseline = null; noNewObservationRounds = 0 }
+                    readiness("live_guard_changed", resolved.frame, first = resolved.target)
+                    Log.i("ViloxTiming", JSONObject().put("event", "act_preinput_changed")
+                        .put("actionId", request.actionId).put("sessionId", request.sessionId)
+                        .put("phase", phase).put("reason", error.code)
+                        .put("captureSeq", resolved.frame.captureSeq).toString())
+                    check()
+                    // Neither earlier sample can seed a fresh pair after the
+                    // live guard observed newer facts. Keep the original deadline.
+                    frame = sample(pointer)
+                }
             }
         }
         try {
@@ -261,14 +389,12 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             val waiting = now()
             phase = "wait"; phaseStarted = waiting
             if ((kind != "key" || inputTarget != null) && (kind != "scrollUntil" || scrollNeedsInput)) {
-                val resolved = ready(frame, inputTarget!!, pointer, if (kind == "drag" || kind == "swipe") request.action.to else null)
+                val resolved = admit(frame, inputTarget!!, pointer, if (kind == "drag" || kind == "swipe") request.action.to else null)
                 frame = resolved.frame; chosen = resolved.target; destination = resolved.destination
                 targetInfo = chosen?.info()
             }
             waitMs = now() - waiting
             check()
-            chosen?.let { if (kind != "setChecked" || checked(it) != request.action.checked) driver.check(it, ::check) }
-            destination?.let { driver.check(it, ::check) }
             val acting = now()
             phase = "act"; phaseStarted = acting
             try {
@@ -280,26 +406,82 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         if (scrollVisible(searchFrame)) break
                         if (request.action.maxSwipes != null && swipes >= request.action.maxSwipes) throw NativeActAbort("SCROLL_EXHAUSTED")
                         if (chosen?.frame !== searchFrame || chosen?.point == null) {
-                            val resolved = ready(sample(true), inputTarget!!, true)
+                            // A completed swipe changes scroll content, not
+                            // necessarily its selected container. The previous
+                            // admitted container and the synchronized post-swipe
+                            // sample already form a pair: resolve it again and
+                            // compare the same identity, facts, geometry and
+                            // completed presentation used by ready(). A changed
+                            // container still needs a new readiness pair.
+                            val previous = chosen
+                            val next = if (previous?.point != null) target(searchFrame, inputTarget!!, true) else null
+                            val resolved = if (previous != null && next != null && equivalent(previous, next) && presented(previous, next))
+                                Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true)
                             chosen = resolved.target; searchFrame = resolved.frame
                             targetInfo = chosen?.info()
                             continue
                         }
-                        driver.check(chosen!!, ::check)
-                        scrollInputAttempts++
-                        val completion = driver.input(request.action.copy(kind = "swipe"), chosen, null, ::check)
-                        if (completion.effect != "not_applied") effect = completion.effect
-                        if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
-                        scrollInputsCompleted++
-                        swipes++
-                        searchFrame = sample(false)
+                        val observed = scrollObservation(chosen!!)
+                        val previousObservation = scrollBaseline
+                        val comparable = observed != null && previousObservation != null &&
+                            observed.completedInputs == previousObservation.completedInputs + 1 &&
+                            previousObservation.region.frame.captureSeq != searchFrame.captureSeq &&
+                            previousObservation.region.frame.app == searchFrame.app &&
+                            equivalent(previousObservation.region, observed.region)
+                        val newFacts = observed?.let { observation ->
+                            if (comparable) observation.facts.count { it !in previousObservation!!.facts } else observation.facts.size
+                        }
+                        noNewObservationRounds = if (comparable && newFacts == 0) noNewObservationRounds + 1 else 0
+                        // These handles belong to the retained frame. Replace
+                        // the bounded baseline each round and keep it alive
+                        // until comparison; recycled AX handles are not IDs.
+                        scrollBaseline = observed
+                        lastScrollFrame?.put("noNewObservationRounds", noNewObservationRounds)
+                            ?.put("scopedFactCount", observed?.facts?.size ?: JSONObject.NULL)
+                            ?.put("newScopedFactCount", newFacts ?: JSONObject.NULL)
+                        // This is an incomplete search observation, not an end
+                        // boundary or a claim that rendering physically stopped.
+                        // Both rounds follow separate confirmed swipes and the
+                        // existing synchronized, fresh post-input capture path.
+                        if (noNewObservationRounds >= 2) throw NativeActAbort("SCROLL_NO_PROGRESS")
+                        val inputCapture = searchFrame.captureSeq
+                        val cycleStarted = SystemClock.elapsedRealtimeNanos()
+                        var checkNs: Long? = null; var inputNs: Long? = null; var sampleNs: Long? = null
+                        var inputStatus: String? = null
+                        var nextCapture: String? = null
+                        var stageStarted = cycleStarted
+                        try {
+                            try { driver.check(chosen!!, ::check) }
+                            finally { checkNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                            scrollInputAttempts++
+                            stageStarted = SystemClock.elapsedRealtimeNanos()
+                            val completion = try { driver.input(request.action.copy(kind = "swipe"), chosen, null, ::check) }
+                                finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                            inputStatus = completion.status
+                            if (completion.effect != "not_applied") effect = completion.effect
+                            if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
+                            scrollInputsCompleted++
+                            swipes++
+                            stageStarted = SystemClock.elapsedRealtimeNanos()
+                            try { searchFrame = sample(true); nextCapture = searchFrame.captureSeq }
+                            finally { sampleNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                        } finally {
+                            // Guard, input (including SDK completion), and the
+                            // next sample are disjoint costs of this real swipe.
+                            Log.i("ViloxTiming", JSONObject().put("event", "scroll_until_cycle_timing")
+                                .put("actionId", request.actionId).put("sessionId", request.sessionId).put("sequence", request.sequence)
+                                .put("inputCaptureSeq", inputCapture).put("nextCaptureSeq", nextCapture ?: JSONObject.NULL)
+                                .put("inputAttemptCount", scrollInputAttempts).put("inputCount", scrollInputsCompleted)
+                                .put("checkNs", checkNs ?: JSONObject.NULL).put("inputNs", inputNs ?: JSONObject.NULL)
+                                .put("sampleNs", sampleNs ?: JSONObject.NULL).put("inputStatus", inputStatus ?: JSONObject.NULL)
+                                .put("totalNs", SystemClock.elapsedRealtimeNanos() - cycleStarted).toString())
+                        }
                     }
                 } else if (kind == "setChecked" && checked(chosen) == request.action.checked) {
                     // Ensuring an already-held state needs no input event.
                 } else {
                     if (kind == "setChecked" && chosen!!.point == null) {
-                        chosen = ready(sample(true), request.target!!, true).target
-                        driver.check(chosen!!, ::check)
+                        chosen = admit(sample(true), request.target!!, true).target
                     }
                     val completion = driver.input(request.action, chosen, destination, ::check)
                     effect = completion.effect
@@ -379,6 +561,13 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 else -> "TARGET_NOT_STABLE"
             }
             terminalFailure = failure
+            // Keep the native failure category without logging exception
+            // messages, which can contain entered text or provider data.
+            Log.i("ViloxTiming", JSONObject().put("event", "act_failure").put("phase", phase)
+                .put("actionId", request.actionId).put("sessionId", request.sessionId).put("sequence", request.sequence)
+                .put("failure", failure).put("exceptionType", error.javaClass.name)
+                .put("preflightCode", (error as? NativePreflight.Rejected)?.code?.name ?: JSONObject.NULL)
+                .put("effect", effect).put("inputAttemptCount", scrollInputAttempts).put("inputCount", scrollInputsCompleted).toString())
             return NativeActResult(request.actionId, request.sessionId, effect, failure, targetInfo, candidates,
                 NativeActTiming(resolveMs, waitMs, actMs, verifyMs), after)
         } finally {
@@ -388,7 +577,57 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     .put("inputCount", scrollInputsCompleted).put("effect", effect).put("failure", terminalFailure ?: JSONObject.NULL)
                 Log.i("ViloxTiming", terminal.toString())
             }
-            retained.forEach { it.close() }
+            try {
+                Log.i("ViloxTiming", JSONObject().put("event", "act_readiness_terminal")
+                    .put("actionId", request.actionId).put("sessionId", request.sessionId).put("sequence", request.sequence)
+                    .put("phase", phase).put("kind", request.action.kind).put("sampleCount", sampleCount)
+                    .put("invalidatedReads", invalidatedReads).put("decisions", JSONObject(readinessDecisions as Map<*, *>))
+                    .put("lastReadiness", lastReadiness ?: JSONObject.NULL)
+                    .put("effect", effect).put("failure", terminalFailure ?: JSONObject.NULL).toString())
+                // Frozen values only: even an already released first sample's
+                // JSON remains readable. No SDK handles, text or new reads are
+                // used, and logging happens after all contacts have closed.
+                val frames = linkedMapOf<String, Pair<ActFrame, MutableList<String>>>()
+                fun keep(frame: ActFrame?, role: String) {
+                    frame ?: return
+                    frames.getOrPut(frame.captureSeq) { frame to mutableListOf() }.second.add(role)
+                }
+                keep(firstSample, "first_sample"); keep(lastSample, "last_sample")
+                keep(chosen?.frame, "input"); keep(destination?.frame, "destination")
+                keep(firstSelection?.frame, "first_selection"); keep(lastSelection?.frame, "last_selection")
+                fun record(event: String) = JSONObject().put("event", event).put("actionId", request.actionId)
+                    .put("sessionId", request.sessionId).put("sequence", request.sequence).put("kind", request.action.kind)
+                for ((frame, roles) in frames.values) {
+                    Log.i("ViloxTiming", record("act_frame").put("captureSeq", frame.captureSeq).put("roles", JSONArray(roles))
+                        .put("app", frame.app).put("windowId", frame.windowId).put("generation", frame.generation)
+                        .put("sampledAtMs", (if (frame === firstSample) firstSampleAt else if (frame === lastSample) lastSampleAt else null) ?: JSONObject.NULL)
+                        .put("presentationNs", frame.presentation ?: JSONObject.NULL).put("viewport", JSONArray(listOf(frame.width, frame.height)))
+                        .put("sampleCount", sampleCount).put("invalidatedReads", frame.invalidatedReads)
+                        .put("nodeCount", frame.identities.size).put("effect", effect).put("failure", terminalFailure ?: JSONObject.NULL).toString())
+                    // Successful actions need only the small identity/target
+                    // summaries. Failed actions retain their actual page
+                    // structure, one node per line to avoid logcat truncation.
+                    fun nodes(values: JSONArray, parent: String?) {
+                        for (index in 0 until values.length()) {
+                            val node = values.getJSONObject(index)
+                            val ref = node.getString("nodeId")
+                            val output = record("act_frame_node").put("captureSeq", frame.captureSeq)
+                                .put("nodeRef", ref).put("parentRef", parent ?: JSONObject.NULL).put("index", index)
+                            for (field in listOf("id", "class", "role", "bounds", "visible", "enabled", "clickable", "scrollable", "editable", "focused", "unavailableFields"))
+                                if (node.has(field)) output.put(field, node.get(field))
+                            Log.i("ViloxTiming", output.toString())
+                            nodes(node.getJSONArray("children"), ref)
+                        }
+                    }
+                    if (terminalFailure != null) nodes(frame.nodes, null)
+                }
+                for ((position, selection) in listOf("first" to firstSelection, "last" to lastSelection)) {
+                    selection ?: continue
+                    Log.i("ViloxTiming", record("act_selection").put("position", position)
+                        .put("captureSeq", selection.frame.captureSeq).put("matchCount", selection.matchCount)
+                        .put("nodeRef", selection.nodeRef ?: JSONObject.NULL).toString())
+                }
+            } finally { retained.forEach { it.close() } }
         }
     }
     private fun inputFailure(completion: InputCompletion): String = when (completion.code) {

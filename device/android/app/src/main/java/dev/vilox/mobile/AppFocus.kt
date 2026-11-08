@@ -75,7 +75,9 @@ internal class AppFocus(private val ui: UiAutomation, private val userId: Int, p
     fun current(check: () -> Unit): String? {
         check()
         val bytes = ByteArrayOutputStream()
-        ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys -t 1 window")).use { input ->
+        // WindowState emits its ActivityRecord/token only in the full dump.
+        // The parser needs that ownership link, including for arbitrary popup titles.
+        ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys -t 1 window -a")).use { input ->
             val buffer = ByteArray(8192)
             while (true) {
                 check()

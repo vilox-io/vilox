@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { call } from "../bridge";
+import { call, StudioError } from "../bridge";
+import { useCaseRunSubmission } from "../run-submission";
+import { DraftRunPreparation, preparedDraftApps } from "./DraftRunPreparation";
 import { Verification } from "./Verification";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 import { CaseIterationDiff } from "./CaseIterationDiff";
+import { BaselineAssets } from "./BaselineAssets";
+import { CoverageAssets } from "./CoverageAssets";
 import { appendPickedPaths, PathPicker } from "../native-picker";
 import { parseEditorJSON } from "../editor-json";
 import type { Perform, Draft, Session } from "../types";
@@ -19,12 +23,12 @@ import type {
   CaseDraftBase,
   MethodParams,
   CollectedManifestTest,
+  CollectedDefinition,
 } from "../generated/protocol";
 import {
   Badge,
   Empty,
   Modal,
-  DeviceChoices,
   date,
   json,
   names,
@@ -38,7 +42,11 @@ function parseMockScopes(source: string): NonNullable<Draft["mockScopes"]> {
       throw new Error("每个 Mock scope 必须命名，并包含非空规则数组。");
   return value as NonNullable<Draft["mockScopes"]>;
 }
+type CaseReview = { draft: Draft; visit: number; edit: number; project: string } & (
+  { action: "freeze" } | { action: "trial" | "qualify"; definition: CollectedDefinition; apps: Record<string, string> }
+);
 type CaseArchive = { archiveBase64: string; fileName: string; contentType: "application/zip" };
+type DraftConflict = { expectedRevision: number; loading: boolean; current?: Draft; error?: string };
 type CaseInvoke = (method: "case.get", workspace: string, params: {caseId: string}) => Promise<Draft>;
 export type CaseDraftOpenRequest = CaseDraftBase & { workspaceId: string; request: number };
 export async function readDraftReference(workspace: string, reference: CaseDraftBase, invoke: CaseInvoke = call): Promise<Draft | undefined> {
@@ -92,6 +100,7 @@ export function CaseEditor({
   workspaceRoot = "",
   devices,
   drafts,
+  sessions,
   versions,
   online,
   perform,
@@ -104,6 +113,7 @@ export function CaseEditor({
   workspaceRoot?: string;
   devices: Device[];
   drafts: Draft[];
+  sessions: import("../types").Session[];
   versions: CaseVersion[];
   online: boolean;
   perform: Perform;
@@ -122,11 +132,14 @@ export function CaseEditor({
   const [savedDraft, setSavedDraft] = useState<Draft>();
   const [dirty, setDirty] = useState(true);
   const [draftOpening, setDraftOpening] = useState<{ reference: CaseDraftBase; workspaceId: string; current?: Draft; message: string }>();
+  const [conflict, setConflict] = useState<DraftConflict>();
   const draftOpenRequest = useRef(0);
   const editorContext = useRef({ workspace, online });
   editorContext.current = { workspace, online };
   const reviewPending = useRef(false);
   const [submittingReview, setSubmittingReview] = useState(false);
+  const preparationPending = useRef(false);
+  const [preparingReview, setPreparingReview] = useState(false);
   const [title, setTitle] = useState("登录后首页");
   const [source, setSource] = useState(initialSource);
   const [tab, setTab] = useState("source");
@@ -139,7 +152,8 @@ export function CaseEditor({
   const [matrix, setMatrix] = useState<
     Array<Pick<CollectedManifestTest, "testId" | "title" | "row">>
   >([]);
-  const [review, setReview] = useState<{ action: "trial" | "freeze" | "qualify"; draft: Draft; visit: number; edit: number; project: string }>();
+  const [review, setReview] = useState<CaseReview>();
+  const submission = useCaseRunSubmission(workspace, perform, run => { setReview(undefined); openRun(run); });
   const [mockSource, setMockSource] = useState("{}");
   const [explanation, setExplanation] = useState("");
   function invalidateCollection() {
@@ -166,7 +180,7 @@ export function CaseEditor({
     setEntries(""); invalidateCollection(); setReview(undefined);
     setProject(""); setCollectionProject("");
     setMockSource("{}"); setExplanation("");
-    setSavedDraft(undefined); setDirty(true); setDraftOpening(undefined);
+    setSavedDraft(undefined); setDirty(true); setDraftOpening(undefined); setConflict(undefined);
     return () => { editorVisit.current++; collectionRequest.current++; draftOpenRequest.current++; };
   }, [workspace]);
   function loadDraft(draft: Draft) {
@@ -186,7 +200,7 @@ export function CaseEditor({
     setSource(draft.source);
     setEntries("");
     setTab("source");
-    setSavedDraft(draft); setDirty(false); setReview(undefined); setDraftOpening(undefined);
+    setSavedDraft(draft); setDirty(false); setReview(undefined); setDraftOpening(undefined); setConflict(undefined);
     invalidateCollection();
   }
   async function openDraftReference(reference: CaseDraftBase, expectedWorkspace = workspace) {
@@ -199,7 +213,7 @@ export function CaseEditor({
       return;
     }
     if (!online) {
-      setDraftOpening({ reference, workspaceId: expectedWorkspace, message: "执行引擎离线，无法核对当前草稿；未载入缓存或其他同名用例。" });
+      setDraftOpening({ reference, workspaceId: expectedWorkspace, message: "执行引擎连接尚未就绪，无法核对当前草稿；未载入缓存或其他同名用例。" });
       return;
     }
     setDraftOpening({ reference, workspaceId: expectedWorkspace, message: "正在核对草稿的当前版本…" });
@@ -217,9 +231,30 @@ export function CaseEditor({
   useEffect(() => {
     if (openRequest) void openDraftReference(openRequest, openRequest.workspaceId);
   }, [openRequest, workspace]);
+  async function readConflict(expectedRevision: number) {
+    const visit = editorVisit.current;
+    setConflict({ expectedRevision, loading: true });
+    try {
+      const current = await readDraftReference(workspace, { caseId: id, revision: expectedRevision });
+      if (visit !== editorVisit.current) return;
+      setConflict({ expectedRevision, loading: false, current,
+        ...(!current ? { error: "当前草稿已不存在；本地编辑仍保留。" } : {}) });
+    } catch (error) {
+      if (visit === editorVisit.current) setConflict({ expectedRevision, loading: false,
+        error: error instanceof Error ? error.message : "当前版本读取失败；本地编辑未改变。" });
+    }
+  }
   async function saveCurrent() {
     if (savePending.current) throw new Error("草稿正在保存，请等待本次回执。");
+    if (conflict) throw new Error("请先核对草稿冲突并选择后续编辑版本。");
     const visit = editorVisit.current, edit = editSequence.current;
+    if (!dirty) {
+      if (!savedDraft || savedDraft.workspaceId !== workspace || editorContext.current.workspace !== workspace ||
+          savedDraft.caseId !== id || savedDraft.revision !== revision || !Number.isSafeInteger(revision) || revision! < 1)
+        throw new Error("已保存草稿的身份或版本与编辑器不一致，请重新读取草稿后审阅。");
+      // An unchanged draft already names the persisted revision to review.
+      return { saved: savedDraft, current: true };
+    }
     savePending.current = true; setSaving(true);
     try {
       const saved = await call("case.save", workspace, caseSaveParams({ caseId: id, revision, title,
@@ -231,19 +266,50 @@ export function CaseEditor({
       setId(saved.caseId); setRevision(saved.revision); setSavedDraft(saved);
       if (edit !== editSequence.current) return { saved, current: false };
       setDirty(false);
+      setConflict(undefined);
       setTitle(saved.title); setSource(saved.source);
       setMockSource(JSON.stringify(saved.mockScopes ?? {}, null, 2));
       setExplanation(saved.publicExplanation ?? "");
       return { saved, current: true };
+    } catch (error) {
+      if (error instanceof StudioError && error.code === "REVISION_CONFLICT" && visit === editorVisit.current)
+        await readConflict(revision!);
+      throw error;
     } finally {
       savePending.current = false;
       setSaving(false);
     }
   }
   async function reviewCurrent(action: "trial" | "freeze" | "qualify") {
-    const result = await saveCurrent();
-    if (!result.current) throw new Error("该版本已保存，但编辑器已有后续修改或已切换用例；请重新保存并审阅。");
-    setReview({ action, draft: result.saved, visit: editorVisit.current, edit: editSequence.current, project });
+    if (preparationPending.current) return;
+    preparationPending.current = true; setPreparingReview(true); setReview(undefined);
+    const visit = editorVisit.current, edit = editSequence.current;
+    const current = () => visit === editorVisit.current && edit === editSequence.current &&
+      editorContext.current.workspace === workspace && editorContext.current.online;
+    try {
+      const result = await saveCurrent();
+      if (!result.current || !current())
+        throw new Error("编辑器已有后续修改或已切换用例／项目，请重新核对保存版本并审阅。");
+      if (action === "freeze") {
+        setReview({ action, draft: result.saved, visit, edit, project });
+        return;
+      }
+      const definition = await call("case.prepareDraft", workspace, {
+        caseId: result.saved.caseId, expectedRevision: result.saved.revision,
+        kind: action === "qualify" ? "qualification" : "draft", ...(project ? { project } : {}),
+      });
+      if (!current()) throw new Error("草稿定义已准备，但编辑器或项目已改变；原准备不能用于当前编辑，请重新保存并准备。");
+      if (!definition || definition.workspaceId !== workspace || !definition.definitionHash || !Array.isArray(definition.manifest))
+        throw new Error("草稿执行定义的工作区或不可变身份不一致，未进入执行准备。");
+      setReview({ action, draft: result.saved, visit, edit, project, definition, apps: preparedDraftApps(definition) });
+    } finally {
+      preparationPending.current = false; setPreparingReview(false);
+    }
+  }
+  function reviewIsCurrent(selected: CaseReview) {
+    return selected.visit === editorVisit.current && selected.edit === editSequence.current && !dirty &&
+      editorContext.current.workspace === workspace && editorContext.current.online && selected.project === project &&
+      selected.draft.workspaceId === workspace && selected.draft.caseId === id && selected.draft.revision === revision;
   }
   const sourceReady = tab === "source";
 
@@ -251,6 +317,8 @@ export function CaseEditor({
     <div className="editor-layout">
       <section className="panel case-list">
         <h2>用例</h2>
+        <BaselineAssets workspace={workspace} online={online} />
+        <CoverageAssets workspace={workspace} workspaceRoot={workspaceRoot} online={online} openReport={openReport} />
         <label>vilox.config.ts 项目名（可选，精确名称）
           <input aria-label="Vilox 项目名" value={project} disabled={!online || submittingReview} placeholder="例如 android-debug；未配置 projects 时可留空"
             onChange={event => {
@@ -275,7 +343,7 @@ export function CaseEditor({
             setSource(initialSource);
             setTab("source");
             setEntries("");
-            setSavedDraft(undefined); setDirty(true); setReview(undefined); setDraftOpening(undefined);
+            setSavedDraft(undefined); setDirty(true); setReview(undefined); setDraftOpening(undefined); setConflict(undefined);
             invalidateCollection();
           }}
         >
@@ -300,6 +368,35 @@ export function CaseEditor({
         ))}
       </section>
       <section className="panel editor">
+        {submission.pending && <div role="status" className="notice notice-block">
+          <p>原运行提交尚未确认；只能读取原请求，不能再次启动运行。切换草稿不会清除此记录。</p>
+          <p><code>{submission.pending.workspaceId} · {submission.pending.method} · {submission.pending.requestId}</code></p>
+          <button type="button" disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原运行提交</button>
+        </div>}
+        {submission.error && <p role="alert">{submission.error}</p>}
+        {preparingReview && <p role="status">正在保存并准备本次精确草稿版本，请等待准备回执。</p>}
+        {conflict && <section className="notice notice-block" aria-label="草稿编辑冲突" role="alert">
+          <h3>草稿已被其他入口修改</h3>
+          <p>本地编辑基于 r{conflict.expectedRevision}，未覆盖当前草稿。本地标题、源码和 Mock 编辑均保留。</p>
+          {conflict.loading && <p role="status">正在读取当前版本进行对比…</p>}
+          {conflict.error && <p>{conflict.error}</p>}
+          {conflict.current && <>
+            <p>当前已保存 r{conflict.current.revision} · <code>{conflict.current.caseId}</code></p>
+            <table aria-label="本地与当前标题对比"><thead><tr><th>字段</th><th>本地未保存</th><th>当前 r{conflict.current.revision}</th></tr></thead>
+              <tbody><tr><th>标题{title === conflict.current.title ? "（相同）" : "（不同）"}</th><td>{title}</td><td>{conflict.current.title}</td></tr></tbody></table>
+            {source === conflict.current.source ? <p>TypeScript 源码相同。</p> : <details><summary>TypeScript 源码不同：查看两份完整内容</summary>
+              <h4>本地未保存源码</h4><pre>{source}</pre><h4>当前 r{conflict.current.revision} 源码</h4><pre>{conflict.current.source}</pre>
+            </details>}
+            {mockSource === JSON.stringify(conflict.current.mockScopes ?? {}, null, 2) ? <p>Mock scopes 相同。</p> : <details><summary>Mock scopes 文本不同：查看两份完整内容</summary>
+              <h4>本地未保存 Mock scopes</h4><pre>{mockSource}</pre><h4>当前 r{conflict.current.revision} Mock scopes</h4><pre>{JSON.stringify(conflict.current.mockScopes ?? {}, null, 2)}</pre>
+            </details>}
+            <button type="button" disabled={!online || saving || conflict.loading} onClick={() => {
+              setRevision(conflict.current!.revision); setSavedDraft(conflict.current); setConflict(undefined); markEdited();
+            }}>已核对差异，保留本地内容继续编辑（基于 r{conflict.current.revision}）</button>
+            <button type="button" disabled={!online || saving || conflict.loading} onClick={() => loadDraft(conflict.current!)}>放弃本地编辑，打开当前 r{conflict.current.revision}</button>
+          </>}
+          <button type="button" disabled={!online || saving || conflict.loading} onClick={() => void readConflict(conflict.expectedRevision)}>重新读取当前版本</button>
+        </section>}
         {draftOpening && <div className="notice notice-block" role="status">
           <p>打开来源草稿 <code>{draftOpening.reference.caseId}</code> · 原 r{draftOpening.reference.revision}</p>
           <p>{draftOpening.message}</p>
@@ -318,6 +415,11 @@ export function CaseEditor({
           />
           <span className="draft-label">草稿{dirty ? " · 未保存" : ` · r${revision}`}</span>
         </div>
+        {savedDraft?.workspaceId === workspace && savedDraft.caseId === id && savedDraft.revision === revision && savedDraft.goal && <section aria-label="原始需求目标">
+          <h3>原始需求目标</h3>
+          <pre>{savedDraft.goal}</pre>
+          <p className="muted">已保存草稿 r{savedDraft.revision} 的只读需求溯源；标题和源码编辑不会改写此处原文。</p>
+        </section>}
         <CaseIterationDiff draft={savedDraft} dirty={dirty} />
         {savedDraft?.explorationOrigin && <section aria-label="探索来源">
           <p>此用例由探索生成 · 原始 r{savedDraft.explorationOrigin.recordedRevision} · 当前已保存 r{savedDraft.revision}</p>
@@ -460,16 +562,16 @@ export function CaseEditor({
         )}
         <div className="editor-footer">
           <button
-            disabled={!online || saving || !sourceReady || !id}
+            disabled={!online || saving || preparingReview || submission.blocked || !!conflict || !sourceReady || !id}
             onClick={() => void perform(() => reviewCurrent("trial"))}
           >
             在设备上试跑草稿
           </button>
-          <button disabled={!online || saving || dirty || !sourceReady || !id} onClick={() => void perform(() => reviewCurrent("qualify"))}>
+          <button disabled={!online || saving || preparingReview || submission.blocked || !!conflict || !sourceReady || !id} onClick={() => void perform(() => reviewCurrent("qualify"))}>
             验证无需模型复跑
           </button>
           <button
-            disabled={!online || saving || !sourceReady}
+            disabled={!online || saving || !!conflict || !sourceReady}
             onClick={() =>
               void perform(async () => {
                 await saveCurrent();
@@ -480,7 +582,7 @@ export function CaseEditor({
           </button>
           {id && sourceReady && (
             <button
-              disabled={!online || saving || !sourceReady}
+              disabled={!online || saving || !!conflict || !sourceReady}
               onClick={() =>
                 void perform(async () => {
                   const { saved, current } = await saveCurrent();
@@ -495,12 +597,12 @@ export function CaseEditor({
           )}
           <button
             className="primary"
-            disabled={!online || saving || collecting || !sourceReady}
+            disabled={!online || saving || preparingReview || collecting || !!conflict || !sourceReady}
             onClick={() => void perform(() => reviewCurrent("freeze"))}
           >
             冻结为新版本
           </button>
-          <button disabled={!online || saving || !id || !sourceReady}
+          <button disabled={!online || saving || !!conflict || !id || !sourceReady}
             title="先保存当前编辑，再以该精确版本继续生成待审草稿。"
             onClick={() => void perform(async () => {
               const { saved, current } = await saveCurrent();
@@ -514,45 +616,43 @@ export function CaseEditor({
           <CaseIterationDiff draft={review.draft} />
           <p>本次只{review.action === "trial" ? "试跑" : review.action === "qualify" ? "验证无需模型复跑" : "冻结"} <code>{review.draft.caseId}</code> · r{review.draft.revision}。修改编辑内容后须重新保存、审阅。</p>
           <p>本次源码项目：<code>{review.project || "未指定（由 Engine 校验配置）"}</code></p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              const visit = editorVisit.current;
+          <details><summary>审阅本次保存的源码与 Mock</summary><pre>{review.draft.source}</pre><pre>{json(review.draft.mockScopes)}</pre></details>
+          <p className="muted">{review.action === "trial" ? "仍走同一输入准入、网络冲突和证据管线。" : review.action === "qualify" ? "每台设备执行两次完整新尝试，禁止模型调用；资格以报告为准，不自动修复、冻结或接受基线。源码依赖不透明或缺少前后置条件的用例不能授予资格。" : "冻结不会自动执行，也不代表设备验证通过。"}</p>
+          {review.action === "freeze" ? <form onSubmit={event => {
+            event.preventDefault();
+            const selected = review;
+            if (reviewPending.current) return;
+            reviewPending.current = true; setSubmittingReview(true);
+            void perform(async () => {
+              try {
+                if (!reviewIsCurrent(selected)) throw new Error("审阅后内容或项目已变化，请重新保存并查看差异。");
+                await call("case.freeze", workspace, {
+                  caseId: selected.draft.caseId, expectedRevision: selected.draft.revision,
+                  ...(selected.project ? { project: selected.project } : {}),
+                });
+                if (selected.visit === editorVisit.current) setReview(undefined);
+              } finally {
+                reviewPending.current = false; setSubmittingReview(false);
+              }
+            }, "已冻结该版本；历史结果不会改变。");
+          }}>
+            <button className="primary" disabled={!online || submittingReview}>冻结 r{review.draft.revision}</button>
+          </form> : <DraftRunPreparation key={JSON.stringify([workspace, review.draft.caseId, review.draft.revision, review.action, review.definition.definitionHash])}
+            workspace={workspace} definition={review.definition} apps={review.apps} devices={devices} sessions={sessions}
+            online={online} perform={perform} blocked={submission.blocked} action={review.action} revision={review.draft.revision}
+            submit={(deviceIds, networkSessions) => {
               const selected = review;
-              if (reviewPending.current) return;
-              reviewPending.current = true; setSubmittingReview(true);
-              void perform(async () => {
-                try {
-                  if (visit !== selected.visit || editSequence.current !== selected.edit || dirty)
-                    throw new Error("审阅后内容已变化，请重新保存并查看差异。");
-                  const params = { caseId: selected.draft.caseId, expectedRevision: selected.draft.revision, ...(selected.project ? { project: selected.project } : {}) };
-                  if (selected.action === "freeze") {
-                    await call("case.freeze", workspace, params);
-                    if (visit === editorVisit.current) setReview(undefined);
-                    return;
-                  }
-                  const run = selected.action === "qualify"
-                    ? await call("case.qualify", workspace, { ...params, deviceIds: form.getAll("devices").map(String) })
-                    : await call("case.tryDraft", workspace, { ...params, deviceIds: form.getAll("devices").map(String) });
-                  if (visit === editorVisit.current) {
-                    setReview(undefined);
-                    openRun(run);
-                  }
-                } finally {
-                  reviewPending.current = false; setSubmittingReview(false);
-                }
-              }, selected.action === "trial" ? "已提交该版本的草稿试验。" : "已冻结该版本；历史结果不会改变。");
-            }}
-          >
-            {review.action !== "freeze" && <DeviceChoices devices={devices} />}
-            <p className="muted">
-              {review.action === "trial" ? "仍走同一输入准入、网络冲突和证据管线。" : review.action === "qualify" ? "每台设备执行两次完整新尝试，禁止模型调用；不自动修复或接受基线。源码依赖不透明或缺少前后置条件的用例不能授予资格。" : "冻结不会自动执行，也不代表设备验证通过。"}
-            </p>
-            <button className="primary" disabled={!online || submittingReview}>
-              {review.action === "trial" ? `试跑 r${review.draft.revision}（所选设备）` : review.action === "qualify" ? `验证 r${review.draft.revision}（所选设备）` : `冻结 r${review.draft.revision}`}
-            </button>
-          </form>
+              if (!reviewIsCurrent(selected)) {
+                void perform(async () => { throw new Error("审阅后内容或项目已变化；原网络准备不能提交，请重新保存并准备。"); });
+                return;
+              }
+              void submission.submit(selected.action === "qualify" ? "case.qualify" : "case.tryDraft", {
+                caseId: selected.draft.caseId, expectedRevision: selected.draft.revision,
+                definitionHash: selected.definition.definitionHash, ...(selected.project ? { project: selected.project } : {}),
+                deviceIds, networkSessions,
+              });
+            }} />}
+
         </Modal>
       )}
       <aside className="panel inspector">
@@ -582,7 +682,7 @@ export function CaseEditor({
             <p className="muted">有给定 Mock、操作路径或明确需求/协议依据时，使用下方智能验证提交完整上下文。</p>
           </form>
         </details>
-        <Verification workspace={workspace} workspaceRoot={workspaceRoot} devices={devices} online={online} asOf={asOf}
+        <Verification sessions={sessions} workspace={workspace} workspaceRoot={workspaceRoot} devices={devices} online={online} asOf={asOf}
           project={project}
           baseCase={verificationBase} clearBase={() => setVerificationBase(undefined)}
           mockSource={mockSource} perform={perform} loadDraft={(draft) => void openDraftReference(draft, draft.workspaceId)} openRun={openRun} openReport={openReport} />

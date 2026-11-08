@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
 	"net"
 	"strconv"
@@ -98,14 +99,17 @@ func checkedRouteAddress(session contracts.NetworkSession, device contracts.Devi
 		if device.Kind == "simulator" && !advertised.IsLoopback() || device.Kind == "physical" && advertised.IsLoopback() || device.Kind != "simulator" && device.Kind != "physical" {
 			return "", Reject("IOS_PROXY_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 		}
-	} else if advertised.IsLoopback() {
+	} else if advertised.IsLoopback() && !(device.Platform == "harmony" && device.Kind == "simulator") {
+		// The official Harmony emulator proxy is a host-side setting: its
+		// loopback endpoint belongs to this Mac. Device-side loopback still
+		// requires an explicit reverse route.
 		return "", Reject("PROXY_ROUTE_REVERSE_REQUIRED_FOR_DEVICE_LOOPBACK")
 	}
 	return net.JoinHostPort(advertised.String(), rawPort), nil
 }
 
 func (m *Manager) Prepare(ctx context.Context, session contracts.NetworkSession, device contracts.Device, request Request) (Route, error) {
-	return m.prepare(ctx, session, device, request, nil)
+	return m.prepare(ctx, session, device, request, nil, nil)
 }
 
 // PrepareEndpoint preserves the borrowed manual route. The child route and its
@@ -124,7 +128,7 @@ func (m *Manager) PrepareEndpoint(ctx context.Context, session contracts.Network
 	if err != nil {
 		return Route{}, Reject("PROXY_ENDPOINT_ADDRESS_INVALID")
 	}
-	return m.prepare(ctx, session, device, request, &endpoint)
+	return m.prepare(ctx, session, device, request, &endpoint, nil)
 }
 
 func (m *Manager) OccupiedPorts(ctx context.Context, route Route) (map[int]bool, error) {
@@ -138,16 +142,22 @@ func (m *Manager) OccupiedPorts(ctx context.Context, route Route) (map[int]bool,
 	return adapter.ProxyPorts(ctx, Device(route))
 }
 
-func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession, device contracts.Device, request Request, endpoint *contracts.NetworkAttemptEndpoint) (Route, error) {
+func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession, device contracts.Device, request Request, endpoint *contracts.NetworkAttemptEndpoint, carrier *contracts.NetworkCaptureCarrier) (Route, error) {
 	unlock := m.lock(session.SessionID)
 	defer unlock()
 	if m.claim == nil || m.verifyListener == nil || m.studio == "" || session.SessionID == "" || session.WorkspaceID == "" || session.DeviceID != device.DeviceID || device.PlatformIdentityRef == "" || device.DebugTarget == "" {
 		return Route{}, Reject("PROXY_ROUTE_OWNER_REQUIRED")
 	}
-	if endpoint == nil && session.State != "active" || endpoint != nil && (session.State != "paused" || session.BorrowedBy != endpoint.RunID || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
+	if carrier == nil && endpoint == nil && session.State != "active" || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || session.Owner.RunID != endpoint.RunID || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
 		return Route{}, Reject("PROXY_ROUTE_SESSION_NOT_AVAILABLE")
 	}
+	if carrier != nil && (carrier.Owner.NetworkSessionID != session.SessionID || carrier.WorkspaceID != session.WorkspaceID || carrier.Owner.DeviceID != device.DeviceID || carrier.PlatformIdentityRef != device.PlatformIdentityRef || carrier.State != "planned" || carrier.AttemptID != "" && (session.Owner.Kind != "run" || session.Owner.RunID != carrier.RunID) || carrier.AttemptID == "" && session.Owner.Kind != "manual") {
+		return Route{}, Reject("PROXY_CARRIER_OWNER_CHANGED")
+	}
 	transportSession := session
+	if carrier != nil {
+		transportSession.Address = carrier.HostAddress
+	}
 	if endpoint != nil {
 		transportSession.Address = endpoint.HostAddress
 	}
@@ -170,6 +180,9 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if endpoint != nil {
 		route.EndpointID, route.RunID, route.AttemptID = endpoint.EndpointID, endpoint.RunID, endpoint.AttemptID
 	}
+	if carrier != nil {
+		route.CarrierID, route.RunID, route.AttemptID = carrier.CarrierID, carrier.RunID, carrier.AttemptID
+	}
 	if route.Metadata == nil {
 		route.Metadata = map[string]string{}
 	}
@@ -179,6 +192,12 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Critical: true, RequiredForVerdict: false, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
 	if endpoint != nil {
 		resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", endpoint.AttemptID, true
+	}
+	if carrier != nil {
+		resource.OwnerScope = "network_session"
+		if carrier.AttemptID != "" {
+			resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", carrier.AttemptID, true
+		}
 	}
 	if err := m.claim(ctx, session, route, resource); err != nil {
 		return route, store.DeviceRoutePortError(err)
@@ -230,7 +249,7 @@ func (m *Manager) receipt(route *Route, resource contracts.ResourceClosure) erro
 	}
 	var previousResource contracts.ResourceClosure
 	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", resource.ResourceID, route.WorkspaceID, &previousResource)
-	if err != nil || !routeOwnsResource(*route, previousResource) || previousResource.DeviceID != route.DeviceID || previousResource.Kind != "proxy_route" {
+	if err != nil || !OwnsResource(*route, previousResource) {
 		return errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
 	docs := []store.Doc{}
@@ -269,7 +288,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	}
 	var resource contracts.ResourceClosure
 	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
-	if err != nil || resource.ResourceID != route.ResourceID || !routeOwnsResource(route, resource) || resource.DeviceID != route.DeviceID || resource.Kind != "proxy_route" {
+	if err != nil || !OwnsResource(route, resource) {
 		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
 	if route.State == "closed" {
@@ -279,35 +298,101 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 		return route, nil
 	}
 	adapter := m.adapters[route.Platform]
-	proof := ""
 	if adapter == nil {
-		err = errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
-	} else if route.Kind == "reverse" && (route.StudioInstance != m.studio || route.State == "unresolved" && route.ErrorCode == "PROXY_ROUTE_CLOSE_UNCONFIRMED") {
-		proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
-	} else {
-		proof, err = adapter.CloseProxyRoute(ctx, route)
+		return route, errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
 	}
-	// Keep the revisions captured before carrier I/O. Re-reading a replacement
-	// owner's revision here would turn a late result into permission to overwrite.
+	if contracts.Validate("ProxyRoute", route) != nil || resource.Metadata["routeId"] != route.RouteID || resource.Metadata["sessionId"] != route.SessionID || resource.Metadata["direction"] != route.Kind {
+		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
+	}
+	// An explicitly unknown prior close remains read-only. A fresh intent does
+	// not turn that operation's missing result into permission to remove again.
+	readOnly := route.CloseIntent.State == "dispatched" || route.ErrorCode == "PROXY_ROUTE_CLOSE_UNCONFIRMED"
+	if route.CloseIntent.State == "completed" {
+		return route, errors.New("PROXY_ROUTE_CLOSURE_UNCONFIRMED")
+	}
+	if !readOnly && route.CloseIntent.RequestID == "" {
+		next := route
+		next.CloseIntent = contracts.ProxyRouteCloseIntent{RequestID: store.ID("route_close"), State: "planned", CreatedAt: store.Now()}
+		next.UpdatedAt = store.Now()
+		docs := closeOwnerDocuments(route)
+		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true},
+			store.Doc{Kind: "proxy_route", ID: id, Workspace: workspace, Value: next, Expected: &routeRevision})
+		if err = m.db.Batch(ctx, docs, "network.route_close_planned", id, map[string]any{"requestId": next.CloseIntent.RequestID}); err != nil {
+			return route, err
+		}
+		route, routeRevision = next, routeRevision+1
+	}
+	// Keep the revisions from before I/O (including our own intent transition).
+	// A late result cannot inherit a concurrent replacement owner's revision.
 	persist := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		route.UpdatedAt = store.Now()
-		return m.db.Batch(ctx, []store.Doc{
-			{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Value: route, Expected: &routeRevision},
-			{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision},
-		}, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
+		docs := closeOwnerDocuments(route)
+		docs = append(docs,
+			store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Value: route, Expected: &routeRevision},
+			store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision},
+		)
+		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State, "closeIntent": route.CloseIntent})
+	}
+	beforeDispatch := func(device contracts.Device) func() error {
+		return func() error {
+			if route.CloseIntent.State != "planned" {
+				return errors.New("PROXY_ROUTE_CLOSE_ALREADY_DISPATCHED")
+			}
+			next := route
+			next.CloseIntent.State, next.CloseIntent.DispatchedAt, next.UpdatedAt = "dispatched", store.Now(), store.Now()
+			docs := closeOwnerDocuments(route)
+			docs = append(docs, store.Doc{Kind: "device", ID: route.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+				var current contracts.Device
+				if contracts.DecodeJSON(raw, &current) != nil || !closeDeviceMatches(route, current) || current.BootIdentity != device.BootIdentity || current.PreparationID != device.PreparationID || current.ConnectionGeneration != device.ConnectionGeneration {
+					return errors.New("PROXY_ROUTE_DEVICE_CHANGED")
+				}
+				return nil
+			}}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true},
+				store.Doc{Kind: "proxy_route", ID: id, Workspace: workspace, Value: next, Expected: &routeRevision})
+			if err := m.db.Batch(ctx, docs, "network.route_close_dispatched", id, map[string]any{"requestId": next.CloseIntent.RequestID}); err != nil {
+				return err
+			}
+			route, routeRevision = next, routeRevision+1
+			return nil
+		}
+	}
+	proof := ""
+	if readOnly {
+		proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
+	} else {
+		var device contracts.Device
+		var observationErr error
+		if route.Kind == "reverse" {
+			_, observationErr = m.db.Get(ctx, "device", route.DeviceID, &device)
+			if observationErr == nil && !closeDeviceMatches(route, device) {
+				observationErr = Reject("PROXY_ROUTE_DEVICE_CHANGED")
+			}
+		}
+		if observationErr != nil {
+			// Lack of an original-boot controller prohibits removal. The exact
+			// original mapping may nevertheless already be absent.
+			proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
+			if err != nil {
+				err = errors.Join(observationErr, err)
+			}
+		} else {
+			proof, err = adapter.CloseProxyRoute(ctx, route, device, beforeDispatch(device))
+		}
 	}
 	if err != nil || proof == "" {
 		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_CLOSE_UNCONFIRMED"
-		var rejected *Error
-		if errors.As(err, &rejected) && rejected.BeforeEffect {
+		if route.CloseIntent.State == "planned" {
 			route.ErrorCode = "PROXY_ROUTE_CLOSE_NOT_DISPATCHED"
 		}
 		resource.Status, resource.Reason = "unresolved", "proxy route closure or ownership unconfirmed"
 		return route, errors.Join(err, errors.New(route.ErrorCode), persist())
 	}
 	route.State, route.ProofRef, route.ErrorCode = "closed", proof, ""
+	if route.CloseIntent.RequestID != "" {
+		route.CloseIntent.State = "completed"
+	}
 	resource.Status, resource.ProofRef, resource.Reason = "closed", proof, ""
 	return route, persist()
 }
@@ -329,7 +414,7 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 	}
 	var resource contracts.ResourceClosure
 	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
-	if err != nil || resource.Kind != "proxy_route" || resource.DeviceID != route.DeviceID || resource.Status != "pending" || !routeOwnsResource(route, resource) || resource.ProofRef != route.ProofRef {
+	if err != nil || resource.Status != "pending" || !OwnsResource(route, resource) || resource.ProofRef != route.ProofRef {
 		return Route{}, errors.New("PROXY_ROUTE_RESOURCE_CHANGED")
 	}
 	if m.verifyListener == nil {
@@ -360,4 +445,21 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 		return Route{}, &Error{Code: "PROXY_ROUTE_PUBLICATION_CHANGED", Cause: err}
 	}
 	return route, nil
+}
+
+func (m *Manager) PrepareCarrier(ctx context.Context, session contracts.NetworkSession, device contracts.Device, carrier contracts.NetworkCaptureCarrier) (Route, error) {
+	request := Request{Kind: carrier.Kind}
+	host, port, err := net.SplitHostPort(carrier.DeviceAddress)
+	if err != nil {
+		return Route{}, Reject("PROXY_CARRIER_ADDRESS_INVALID")
+	}
+	if carrier.Kind == "reverse" {
+		request.DevicePort, err = strconv.ParseInt(port, 10, 64)
+	} else {
+		request.AdvertiseHost = host
+	}
+	if err != nil {
+		return Route{}, Reject("PROXY_CARRIER_ADDRESS_INVALID")
+	}
+	return m.prepare(ctx, session, device, request, nil, &carrier)
 }

@@ -1,8 +1,9 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { call, startEngine } from "./bridge";
-import { Empty, Modal, DeviceChoices, json } from "./components/ui";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { call } from "./bridge";
+import { Empty, Modal, json } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
 import { DeviceWorkspace } from "./features/DeviceWorkspace";
+import { GoalExecution } from "./features/GoalExecution";
 import { AgentSessions } from "./features/AgentSessions";
 import { Debug } from "./features/Debug";
 import { updateTray } from "./native-tray";
@@ -11,16 +12,75 @@ import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
-import { LiveRun } from "./features/LiveRun";
+import { LiveRun, PendingRunAssignments } from "./features/LiveRun";
 import { Workbench, InputRecovery } from "./features/Workbench";
 import { downloadMessage } from "./native-download";
-import { PAGES, routeTarget } from "./navigation";
-import type { StudioCollection } from "./snapshot-refresh";
+import { openReportArchive, closeReportArchive, type ReportArchiveSource } from "./report-archive";
+import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
+import { STUDIO_COLLECTIONS, type StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
 export { openCurrentReport } from "./studio-state";
+const collectionLabels: Record<StudioCollection, string> = { runs: "运行", drafts: "草稿", versions: "冻结版本", sessions: "网络会话" };
 
 export function App() {
-  const studio = useStudioController();
+  const [archive, setArchive] = useState<ReportArchiveSource | null>(null);
+  const studio = useStudioController(!!archive);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const archiveOwner = useRef<ReportArchiveSource | null>(null);
+  const archiveVisit = useRef({ revision: 0, pending: "", mounted: true });
+  function archiveFailure(error: unknown) {
+    if (archiveVisit.current.mounted) setArchiveError(error instanceof Error ? error.message : "报告归档关闭失败。");
+  }
+  function cancelArchiveOpen() {
+    const reader = archiveVisit.current.pending;
+    archiveVisit.current.revision++;
+    archiveVisit.current.pending = "";
+    setArchiveBusy(false);
+    if (reader) void closeReportArchive(reader).catch(archiveFailure);
+  }
+  function closeImportedReport() {
+    cancelArchiveOpen();
+    const owner = archiveOwner.current;
+    archiveOwner.current = null;
+    setArchive(null);
+    if (owner) void owner.close().catch(archiveFailure);
+  }
+  async function importReport() {
+    if (archiveVisit.current.pending) return;
+    const readerId = "report-reader-" + crypto.randomUUID();
+    const revision = ++archiveVisit.current.revision;
+    archiveVisit.current.pending = readerId;
+    setArchiveBusy(true); setArchiveError("");
+    const current = () => archiveVisit.current.mounted && archiveVisit.current.revision === revision;
+    try {
+      const imported = await openReportArchive(readerId);
+      if (!current()) { if (imported) await imported.close(); return; }
+      if (!imported) return;
+      const previous = archiveOwner.current;
+      archiveOwner.current = imported;
+      setArchive(imported); studio.setReport(null); studio.setPage("runs");
+      if (previous) await previous.close();
+    } catch (error) { if (current()) archiveFailure(error); }
+    finally {
+      if (archiveVisit.current.pending === readerId) archiveVisit.current.pending = "";
+      if (current()) setArchiveBusy(false);
+    }
+  }
+  useEffect(() => {
+    archiveVisit.current.mounted = true;
+    return () => {
+      archiveVisit.current.mounted = false;
+      archiveVisit.current.revision++;
+      const pending = archiveVisit.current.pending;
+      archiveVisit.current.pending = "";
+      if (pending) void closeReportArchive(pending).catch(archiveFailure);
+      const owner = archiveOwner.current;
+      archiveOwner.current = null;
+      if (owner) void owner.close().catch(archiveFailure);
+    };
+  }, []);
+  const [rerunSource, setRerunSource] = useState<{ workspaceId: string; runId: string }>();
   const hash = useSyncExternalStore(listener => {
     window.addEventListener("hashchange", listener); window.addEventListener("popstate", listener);
     return () => { window.removeEventListener("hashchange", listener); window.removeEventListener("popstate", listener); };
@@ -42,6 +102,7 @@ export function App() {
     loadingPages,
     historyError,
     online,
+    connection,
     snapshotAsOf,
     busy,
     error,
@@ -64,7 +125,8 @@ export function App() {
     setAttention,
     search,
     setSearch,
-    setConnectionRevision,
+    reconnect,
+    startLocalEngine,
     runActivity,
     page,
     setPage,
@@ -72,9 +134,13 @@ export function App() {
     refresh,
     loadMore,
     perform,
-    openReport,
+    openReport: openLocalReport,
     openDraft,
   } = studio;
+  function openReport(id: string) { closeImportedReport(); return openLocalReport(id); }
+  useEffect(() => {
+    if (dialog !== "run" || rerunSource?.workspaceId !== workspace) setRerunSource(undefined);
+  }, [dialog, workspace, rerunSource?.workspaceId]);
   useEffect(() => {
     if (["inspect", "record", "debug"].includes(target.page) && target.workspaceId && target.workspaceId !== workspace &&
         workspaces.some(item => item.workspaceId === target.workspaceId)) chooseWorkspace(target.workspaceId);
@@ -82,20 +148,29 @@ export function App() {
   function historyControls(collection: StudioCollection, label: string) {
     const state = history[collection];
     return <div className="actions" aria-label={label + "分页"}>
-      <span className="muted">{label}：已加载 {state?.count ?? 0} 条{state && !state.nextCursor ? " · 已全部加载" : ""}</span>
-      {state?.nextCursor && <button type="button" disabled={!online || loadingPages.includes(collection)} onClick={() => void loadMore(collection)}>
+      <span className="muted">{label}：已加载 {state?.count ?? 0} 条{state?.stale ? " · 列表已变化，待刷新" : state && !state.nextCursor ? " · 已全部加载" : ""}{state && state.rejected.length > 0 ? ` · ${state.rejected.length} 条历史记录无法读取` : ""}</span>
+      {state?.nextCursor && <button type="button" disabled={!online || state.stale || loadingPages.includes(collection)} onClick={() => void loadMore(collection)}>
         {loadingPages.includes(collection) ? "正在加载…" : "加载更多" + label}
       </button>}
     </div>;
   }
+  const rejectedDocuments = STUDIO_COLLECTIONS.flatMap(collection => {
+    const state = history[collection];
+    return state ? state.rejected.map(document => ({ collection, ...document })) : [];
+  });
   const activeWorkspace = workspaces.find((w) => w.workspaceId === workspace);
   const loadedActiveRuns = runs.filter(run => !run.sealedAt).length;
   useEffect(() => {
+    // Preserve the native tray's unconfirmed state until a connection is checked.
+    if (connection === "connecting") return;
     let active = true;
     void updateTray({ online, workspace: activeWorkspace?.name ?? "", devices: devices.length, loadedActiveRuns })
       .catch(() => { if (active) setError("菜单栏状态更新失败；请以 Studio 当前工作区画面为准。"); });
     return () => { active = false; };
-  }, [online, activeWorkspace?.name, devices.length, loadedActiveRuns]);
+  }, [connection, online, activeWorkspace?.name, devices.length, loadedActiveRuns]);
+  useEffect(() => {
+    if (page !== "runs" && archiveOwner.current) closeImportedReport();
+  }, [page]);
   const problem = devices.filter((d) => d.fenced);
   return (
     <StudioContext.Provider value={studio}><div className="app">
@@ -128,7 +203,7 @@ export function App() {
           ＋ 新建工作区
         </button>
         <nav aria-label="主要导航">
-          {PAGES.filter(item => item.id !== "settings").map(
+          {MAIN_PAGES.filter(item => item.id !== "settings").map(
             ({ id: name, label, icon }, i) => (
               <button
                 key={name}
@@ -160,8 +235,10 @@ export function App() {
       <section className="shell">
         <header className="topbar">
           <div>
-            <span className={"status-dot " + (online ? "ready" : "offline")} />
-            {online ? "这台 Mac · 执行引擎在线" : "执行引擎离线 · 已保存报告只读"}
+            <span className={"status-dot " + (!archive && online ? "ready" : "")} />
+            {archive ? "报告归档 · 只读查看" : connection === "connecting"
+              ? "正在连接本机执行引擎…" : online
+                ? "这台 Mac · 执行引擎在线" : "执行引擎连接失败 · 已保存报告只读"}
           </div>
           <div className="top-actions">
             <button className="subtle" onClick={() => setSearch(true)}>
@@ -169,30 +246,29 @@ export function App() {
             </button>
             <button
               className={problem.length ? "attention-button" : "subtle"}
-              disabled={!problem.length}
+              disabled={!!archive || !problem.length}
               onClick={() => setAttention(problem[0])}
             >
               ! 需要处理 {problem.length}
             </button>
           </div>
         </header>
-        {!online && (
+        {(archive || !online) && (
           <div className="offline-banner" role="status">
-            Vilox 服务未运行。仅显示本机已保存并校验的报告；执行操作不可用。
+            {archive ? "正在只读查看报告归档；无需连接 Vilox 服务。" : connection === "connecting"
+              ? "正在启动或连接本机执行引擎，确认就绪前执行操作不可用。"
+              : "尚未建立可用的执行引擎连接。可打开报告 ZIP 或本机已保存并校验的报告；执行操作不可用。"}
+            {!archive && connection === "failed" && <>
             <button
               disabled={busy}
-              onClick={() =>
-                void perform(async () => {
-                  await startEngine();
-                  setConnectionRevision((v) => v + 1);
-                }, "已启动本机新服务。")
-              }
+              onClick={() => void startLocalEngine()}
             >
               启动本机服务
             </button>
-            <button onClick={() => setConnectionRevision((v) => v + 1)}>
+            <button disabled={busy} onClick={reconnect}>
               重新连接
             </button>
+            </>}
           </div>
         )}
         {error && (
@@ -204,6 +280,15 @@ export function App() {
           </div>
         )}
         {historyError && <div className="error-banner" role="alert">{historyError}</div>}
+        {rejectedDocuments.length > 0 && <section className="notice notice-block" role="status" aria-label="无法读取的历史记录">
+          <p>有 {rejectedDocuments.length} 条历史记录不符合当前数据格式，无法读取或操作。原始记录仍保留，其他记录可以继续使用。</p>
+          <details>
+            <summary>查看记录 ID 与错误码</summary>
+            <ul>{rejectedDocuments.map(document => <li key={document.collection + ":" + document.documentId}>
+              {collectionLabels[document.collection]} · <code>{document.documentId}</code> · <code>{document.code}</code>
+            </li>)}</ul>
+          </details>
+        </section>}
         {notice && (
           <div className="notice" role="status">
             {notice}
@@ -227,10 +312,14 @@ export function App() {
         <main>
           <div className="page-title">
             <div>
-              <p className="eyebrow">{activeWorkspace?.name ?? "VILOX"}</p>
-              <h1>{report ? "诊断报告" : PAGES.find(item => item.id === page)!.label}</h1>
+              <p className="eyebrow">{archive ? "报告归档" : activeWorkspace?.name ?? "VILOX"}</p>
+              <h1>{archive || report ? "诊断报告" : PAGES.find(item => item.id === page)!.label}</h1>
             </div>
             <div className="actions">
+              <button disabled={archiveBusy} onClick={() => void importReport()}>
+                {archiveBusy ? "正在校验报告归档…" : "打开报告 ZIP"}
+              </button>
+              {archiveBusy && <button onClick={cancelArchiveOpen}>取消打开报告</button>}
               {page === "devices" && (
                 <button
                   disabled={!online || busy}
@@ -248,7 +337,7 @@ export function App() {
                 <>
                   <button
                     disabled={!online || !workspace}
-                    onClick={() => { setExploreDevices([]); setDialog("explore"); }}
+                    onClick={() => { setExploreDevices(studio.selectedDeviceId ? [studio.selectedDeviceId] : []); setDialog("explore"); }}
                   >
                     ◇ 自然语言探索
                   </button>
@@ -261,7 +350,7 @@ export function App() {
                   </button>
                 </>
               )}
-              {page === "runs" && !report && (
+              {page === "runs" && !report && !archive && (
                 <button
                   className="primary"
                   disabled={!online || !workspace}
@@ -272,7 +361,14 @@ export function App() {
               )}
             </div>
           </div>
-          {!workspace && online && page !== "devices" && page !== "settings" && (
+          {CONTEXT_PAGES.has(page) && <div className="actions context-navigation" aria-label="任务上下文">
+            <button onClick={() => setPage("overview")}>← 返回任务工作台</button>
+            <button onClick={() => setPage("devices")}>设备与 App</button>
+            <button onClick={() => setPage("runs")}>运行与证据</button>
+          </div>}
+          {archiveError && <div className="error-banner" role="alert">{archiveError}<button aria-label="关闭报告归档提示" onClick={() => setArchiveError("")}>×</button></div>}
+          {!archive && workspace && <PendingRunAssignments key={workspace} workspace={workspace} online={online} perform={perform} />}
+          {!archive && !workspace && online && !["devices", "settings", "plugins", "overview"].includes(page) && (
             <Empty
               title="建立第一个工作区"
               detail="为同一个被测产品声明三端 App、用例和证据策略。"
@@ -290,7 +386,7 @@ export function App() {
               initialView={page === "inspect" ? "inspector" : page === "record" ? "recording" : "control"} />}
           {["inspect", "record", "debug"].includes(page) && target.workspaceId && target.workspaceId !== workspace &&
             <p role="alert">正在查找请求的工作区 {target.workspaceId}；工作区未匹配前不会打开设备控制或运行。</p>}
-          {page === "overview" && workspace && <Workbench key={workspace} />}
+          {page === "overview" && <Workbench key={workspace} />}
           {page === "agents" && workspace && <AgentSessions key={workspace} />}
           {page === "debug" && workspace && (!target.workspaceId || target.workspaceId === workspace) && <Debug key={workspace + ":" + target.runId} runId={target.runId} />}
           {page === "cases" && workspace && (<>
@@ -301,6 +397,7 @@ export function App() {
               workspaceRoot={activeWorkspace?.root ?? ""}
               devices={devices}
               drafts={drafts}
+              sessions={sessions}
               versions={versions}
               online={online}
               perform={perform}
@@ -310,17 +407,31 @@ export function App() {
               openRequest={draftOpenRequest}
             />
           </>)}
-          {page === "runs" &&
+          {page === "runs" && archive && <ReportView
+            key={archive.readerId} report={archive.report} archive={archive}
+            workspace={archive.report.workspaceId} sessions={[]} online={false}
+            perform={perform} back={closeImportedReport}
+          />}
+          {page === "runs" && !archive &&
             workspace &&
             (report ? (
               <ReportView
                 key={report.run.runId}
                 report={report}
+                runs={runs}
+                sessions={sessions}
                 online={online}
                 workspace={workspace}
                 perform={perform}
                 back={() => setReport(null)}
                 openDraft={openDraft}
+                prepareRerun={(run) => {
+                  setRerunSource({ workspaceId: workspace, runId: run.runId });
+                  studio.setWorkbenchDefinition(run.definitionHash);
+                  studio.setWorkbenchDevices(run.deviceIds);
+                  studio.setWorkbenchNetworkSessions(run.networkSessions ?? {});
+                  setDialog("run");
+                }}
               />
             ) : (
               <>
@@ -333,6 +444,7 @@ export function App() {
                       selectedRun
                     }
                     devices={devices}
+                    sessions={sessions}
                     workspace={workspace}
                     online={online}
                     perform={perform}
@@ -342,6 +454,7 @@ export function App() {
                 {historyControls("runs", "运行")}
                 <RunTable
                   runs={runs}
+                  devices={devices}
                   open={(r) => {
                     setSelectedRun(r);
                     if (r.sealedAt) void openReport(r.runId);
@@ -356,6 +469,8 @@ export function App() {
               workspace={workspace}
               devices={devices}
               sessions={sessions}
+              deviceId={studio.selectedDeviceId}
+              deviceApps={Object.fromEntries(devices.flatMap(device => activeWorkspace?.apps[device.platform] ? [[device.deviceId, activeWorkspace.apps[device.platform]]] : []))}
               online={online}
               perform={perform}
             />
@@ -367,6 +482,7 @@ export function App() {
             <Settings
               key={workspace}
               workspace={workspace}
+              settingsTab={target.settingsTab}
               current={activeWorkspace}
               online={online}
               perform={perform}
@@ -374,7 +490,8 @@ export function App() {
           )}
         </main>
         <footer>
-          <span>{online ? "由本机执行引擎管理" : "只读缓存"}</span>
+          <span>{archive ? "报告归档 · 只读" : connection === "connecting"
+            ? "正在连接执行引擎" : online ? "由本机执行引擎管理" : "只读缓存"}</span>
           <span aria-live="polite">
             {busy ? "正在处理…" : "预览、回执和业务检查分别记录"}
           </span>
@@ -406,73 +523,31 @@ export function App() {
           ) : dialog === "run" ? (<>
             {historyControls("versions", "冻结版本")}{historyControls("sessions", "网络会话")}
             <RunForm
+              key={workspace + ":" + (rerunSource?.workspaceId === workspace ? rerunSource.runId : "")}
+              workspace={workspace}
+              sourceRunId={rerunSource?.workspaceId === workspace ? rerunSource.runId : undefined}
+              online={online}
+              perform={perform}
+              deviceApps={Object.fromEntries(devices.flatMap(device => activeWorkspace?.apps[device.platform] ? [[device.deviceId, activeWorkspace.apps[device.platform]]] : []))}
               devices={devices}
               versions={versions}
               sessions={sessions}
-              submit={async (params) => {
-                const r = await perform(() =>
-                  call("run.start", workspace, params),
-                );
-                if (r) {
-                  setDialog(null);
-                  setSelectedRun(r);
-                  setReport(null);
-                  setPage("runs");
-                }
+              initialNetworkSessions={studio.workbenchNetworkSessions}
+              initialDefinition={studio.workbenchDefinition}
+              initialDevices={studio.workbenchDevices.length ? studio.workbenchDevices : studio.selectedDeviceId ? [studio.selectedDeviceId] : []}
+              onStarted={run => {
+                studio.setWorkbenchDefinition(run.definitionHash);
+                studio.setWorkbenchDevices(run.deviceIds);
+                studio.setWorkbenchNetworkSessions(run.networkSessions ?? {});
+                setDialog(null); setSelectedRun(run); setReport(null); setPage("runs");
               }}
             />
           </>) : (<>
             {historyControls("sessions", "网络会话")}
-            <form
-              onChange={(event) => setExploreDevices(new FormData(event.currentTarget).getAll("devices").map(String))}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                const deviceIds = form.getAll("devices").map(String);
-                const networkSessions = Object.fromEntries(deviceIds.flatMap(deviceId => {
-                  const sessionId = String(form.get("network:" + deviceId) ?? "");
-                  return sessionId ? [[deviceId, sessionId]] : [];
-                }));
-                void perform(() =>
-                  call("explore.start", workspace, {
-                    goal: String(form.get("goal") ?? ""),
-                    deviceIds,
-                    networkSessions,
-                  }),
-                ).then((value) => {
-                  if (value) {
-                    setDialog(null);
-                    setPage("runs");
-                  }
-                });
-              }}
-            >
-              <label>
-                探索目标
-                <textarea
-                  name="goal"
-                  required
-                  placeholder="例如：探索登录后的资料编辑流程，并记录异常。"
-                />
-              </label>
-              <DeviceChoices devices={devices} />
-              {devices.filter(device => exploreDevices.includes(device.deviceId)).map(device => {
-                const available = sessions.filter(session => session.deviceId === device.deviceId && session.state === "active" && !session.borrowedBy);
-                return <label key={device.deviceId}>{device.alias ?? device.model ?? device.deviceId} 的网络会话
-                  <select name={"network:" + device.deviceId} defaultValue="">
-                    <option value="">不借用手工会话</option>
-                    {available.map(session => <option key={session.sessionId} value={session.sessionId}>{session.address} · {session.sessionId}</option>)}
-                  </select>
-                </label>;
-              })}
-              <p className="muted">仅借用明确选择的会话；未选择时使用本次探索自己的网络环境。</p>
-              <p className="muted">
-                模型必须已配置。所有动作经过相同输入准入；只生成草稿与发现。
-              </p>
-              <button className="primary" disabled={busy}>
-                开始探索
-              </button>
-            </form>
+            <GoalExecution embedded workspace={workspace} devices={devices} sessions={sessions} online={online}
+              perform={perform} initialDevices={exploreDevices} openRun={run => {
+                setSelectedRun(run); setReport(null); setDialog(null); setPage("runs");
+              }} />
           </>)}
         </Modal>
       )}
@@ -482,7 +557,7 @@ export function App() {
           close={() => setAttention(null)}
         >
           <p>先核对原操作与连接，再决定是否恢复设备。历史输入不会重放。</p>
-          <InputRecovery key={workspace + ":" + attention.deviceId + ":" + attention.sessionId + ":" + attention.activeInputId} device={attention} />
+          <InputRecovery key={workspace + ":" + attention.deviceId} device={attention} />
           <button disabled={!online} onClick={() => void perform(
             () => call("device.resetExecution", workspace, { deviceId: attention.deviceId }),
             "设备恢复请求已完成，请核对更新后的连接与占用状态。",

@@ -13,12 +13,9 @@ import (
 // FrozenAsset never consults a live author path. Both the definition envelope
 // and the selected asset are verified against the already accepted snapshot.
 func (o *Orchestrator) FrozenAsset(ctx context.Context, workspace string, a contracts.Attempt, assetPath string) ([]byte, error) {
-	var def workersup.Definition
-	if _, err := o.Store.GetInWorkspace(ctx, "definition", a.DefinitionHash, workspace, &def); err != nil {
+	def, err := o.attemptExecutionDefinition(ctx, workspace, a)
+	if err != nil {
 		return nil, err
-	}
-	if def.DefinitionHash != a.DefinitionHash || def.WorkspaceID != workspace || workersup.DefinitionIdentity(def.WorkspaceID, def.SnapshotHash, def.Config["frozenInstallArtifacts"]) != a.DefinitionHash {
-		return nil, errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	raw, err := os.ReadFile(def.SnapshotPath)
 	if err != nil {

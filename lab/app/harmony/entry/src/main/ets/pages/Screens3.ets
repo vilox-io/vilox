@@ -248,7 +248,7 @@ export struct StartupScreen {
           Text('App startup splash').fontColor(Color.White)
           Button('Skip').id('lab-startup-skip').onClick(() => { this.cancelTimer(); this.startupStatus = 'skipped'; })
         }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#172554')
-          .id('lab-startup-overlay').hitTestBehavior(HitTestMode.Block).onClick(() => {})
+          .id('lab-startup-overlay').hitTestBehavior(HitTestMode.Default).onClick(() => {})
       }
     }.width('100%').height('100%')
   }

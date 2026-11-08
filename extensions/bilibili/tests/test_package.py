@@ -107,7 +107,7 @@ class BilibiliPackageTest(unittest.TestCase):
         self.assertEqual(self.package["kind"], "cli")
         with zipfile.ZipFile(self.archive) as archive:
             self.assertEqual(set(archive.namelist()),
-                             {"README.md", "vilox-plugin.json", "vilox-bilibili",
+                             {"README.md", "vilox-plugin.json", "package.json", "vilox-bilibili",
                               "flow.schema.json", "flow.ts", "sdk.schema.json", "context.schema.json", "business.ts", "examples/flow-request.json",
                               "examples/flow-response.json"})
             manifest = json.loads(archive.read("vilox-plugin.json"))

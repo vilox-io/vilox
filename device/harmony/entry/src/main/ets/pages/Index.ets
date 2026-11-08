@@ -1,5 +1,6 @@
 import common from '@ohos.app.ability.common';
 import { LocalRuntime } from '../native/LocalRuntime';
+import { CapturePanel } from '../networkcapture/CapturePanel';
 
 @Entry
 @Component
@@ -24,8 +25,9 @@ struct Index {
         Text(this.message).fontSize(22).width('100%').accessibilityText(this.message);
         Text('连接 USB，或在电脑配置 Wi-Fi 调试后，在 Vilox Studio 中选择本机并准备测试。保持手机解锁。')
           .fontSize(16).width('100%');
-        Text('设备权限和测试程序由 Studio 检查；此页面无需单独连接或授权。').fontSize(16).width('100%');
-        Text('执行和停止由电脑端统一管理。').fontSize(14).fontColor('#4F5662').width('100%');
+        Text('设备测试程序由 Studio 检查，网络捕获需按系统提示授权。').fontSize(16).width('100%');
+        Text('测试执行由电脑管理；网络捕获也可在本机停止。').fontSize(14).fontColor('#4F5662').width('100%');
+        CapturePanel();
         Button('本机诊断').type(ButtonType.Normal).backgroundColor(Color.Transparent).fontColor('#176B83')
           .onClick(() => { this.diagnostics = !this.diagnostics; this.refreshDiagnostic(); });
         if (this.diagnostics) { Text(this.localDiagnostic).fontSize(14).width('100%'); }

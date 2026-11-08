@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -152,19 +153,19 @@ func TestNativeReadQueryRequirementsSelectFullFactsBeforeReading(t *testing.T) {
 	}
 }
 
-func TestNativeReadDiscardsOnlyProvenChangedCapturesWithinTheSharedLimit(t *testing.T) {
+func TestNativeReadResamplesChangedCapturesOnlyWithinCallerDeadline(t *testing.T) {
 	changed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
 	failed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_FAILED")
-	for _, mode := range []string{"changed", "exhausted", "permanent", "untrusted-message"} {
+	for _, mode := range []string{"changed", "no-deadline", "permanent", "untrusted-message"} {
 		t.Run(mode, func(t *testing.T) {
 			a, p, hold := compoundFixture(t)
 			p.candidate = func(_ context.Context, call int, value *contracts.NativeCandidate) error {
 				switch mode {
 				case "changed":
-					if call < contracts.ObservationCaptureAttempts {
+					if call <= 2 {
 						return changed
 					}
-				case "exhausted":
+				case "no-deadline":
 					return changed
 				case "permanent":
 					return failed
@@ -174,7 +175,13 @@ func TestNativeReadDiscardsOnlyProvenChangedCapturesWithinTheSharedLimit(t *test
 				value.Tree[0].Text = "confirmed native value"
 				return nil
 			}
-			result, release, err := a.ReadNative(context.Background(), "w", hold.HoldID, "", contracts.NativeReadRequest{Property: "text", Selector: map[string]any{"id": "login"}})
+			ctx := context.Background()
+			if mode == "changed" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+			}
+			result, release, err := a.ReadNative(ctx, "w", hold.HoldID, "", contracts.NativeReadRequest{Property: "text", Selector: map[string]any{"id": "login"}})
 			if release != nil {
 				defer release()
 			}
@@ -184,7 +191,7 @@ func TestNativeReadDiscardsOnlyProvenChangedCapturesWithinTheSharedLimit(t *test
 				}
 			} else {
 				want := "OBSERVATION_NATIVE_CAPTURE_FAILED"
-				if mode == "exhausted" {
+				if mode == "no-deadline" {
 					want = "OBSERVATION_CAPTURE_CHANGED"
 				}
 				if ObservationFailureCode(err) != want || release != nil || len(result.EvidenceRefs) != 0 {
@@ -192,8 +199,8 @@ func TestNativeReadDiscardsOnlyProvenChangedCapturesWithinTheSharedLimit(t *test
 				}
 			}
 			reads := int32(1)
-			if mode == "changed" || mode == "exhausted" {
-				reads = contracts.ObservationCaptureAttempts
+			if mode == "changed" {
+				reads = 3
 			}
 			if p.candidates.Load() != reads || p.full.Load() != 0 || len(p.inputs()) != 0 {
 				t.Fatal("property read retried input or changed its selected source", p.candidates.Load(), p.full.Load(), p.inputs())

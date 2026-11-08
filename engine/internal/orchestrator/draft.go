@@ -18,6 +18,7 @@ import (
 
 type collectionDraft struct {
 	WorkspaceID, Title, Source, SourceKind string
+	Goal                                   string
 	MockScopes                             map[string]any
 	Expected                               map[string]any
 	UserPath, ContextDigest                string
@@ -38,7 +39,17 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	if draft.MockScopes != nil {
 		config["mockScopes"] = draft.MockScopes
 	}
+	planningContext := map[string]any{}
+	if draft.Goal != "" {
+		planningContext["goal"] = draft.Goal
+		if draft.BaseCase != nil {
+			planningContext["baseCase"] = draft.BaseCase
+		}
+		config["planningContext"] = planningContext
+	}
 	if draft.ContextDigest == "" {
+		// The original task survives author edits; an invalidated planning
+		// snapshot does not become valid merely because that task is retained.
 		return config, nil
 	}
 	if draft.ContextRefs == nil || len(draft.ContextRefs) > maxContextFiles {
@@ -58,16 +69,19 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	if err != nil || workersup.Hash(raw) != draft.ContextDigest {
 		return nil, errors.New("DRAFT_CONTEXT_DIGEST_MISMATCH")
 	}
-	config["planningContext"] = map[string]any{"contextDigest": draft.ContextDigest, "contextRefs": draft.ContextRefs, "expected": draft.Expected, "userPath": draft.UserPath, "baseCase": draft.BaseCase, "documentRefs": draft.DocumentRefs}
+	planningContext["contextDigest"], planningContext["contextRefs"] = draft.ContextDigest, draft.ContextRefs
+	planningContext["expected"], planningContext["userPath"] = draft.Expected, draft.UserPath
+	planningContext["baseCase"], planningContext["documentRefs"] = draft.BaseCase, draft.DocumentRefs
+	config["planningContext"] = planningContext
 	return config, nil
 }
 
 func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string, project string) (contracts.Run, error) {
-	collected, err := o.collectDraftDefinition(ctx, workspace, caseID, expectedRevision, project)
-	if err != nil {
-		return contracts.Run{}, err
-	}
-	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", false, networkSessions, &runAdmission{draft: &collected}, false)
+	return o.TryDraftPrepared(ctx, workspace, caseID, expectedRevision, devices, networkSessions, project, "")
+}
+
+func (o *Orchestrator) TryDraftPrepared(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string, project, definitionHash string) (contracts.Run, error) {
+	return o.startDraftDefinition(ctx, workspace, caseID, expectedRevision, "draft", devices, networkSessions, project, definitionHash)
 }
 
 type collectedDraftDefinition struct {
@@ -110,20 +124,7 @@ func (o *Orchestrator) readCollectionDraft(ctx context.Context, workspace, caseI
 }
 
 func (o *Orchestrator) collectDraftDefinition(ctx context.Context, workspace, caseID string, expectedRevision int64, project string) (collectedDraftDefinition, error) {
-	draft, snapshot, revision, err := o.readCollectionDraft(ctx, workspace, caseID, expectedRevision)
-	if err != nil {
-		return collectedDraftDefinition{}, err
-	}
-	config, e := draftCollectionConfig(draft)
-	if e != nil {
-		return collectedDraftDefinition{}, e
-	}
-	definition, e := o.CollectSource(ctx, workspace, draft.Source, config, project)
-	if e != nil {
-		return collectedDraftDefinition{}, e
-	}
-	return collectedDraftDefinition{definition: definition, snapshot: snapshot,
-		guard: store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil
+	return o.collectDraftDefinitionKind(ctx, workspace, caseID, expectedRevision, "draft", project)
 }
 func (o *Orchestrator) PlanDraft(ctx context.Context, workspace, goal string, gateway *model.Gateway) (any, error) {
 	return o.PlanDraftWithContext(ctx, workspace, goal, nil, nil, "", nil, nil, gateway)
@@ -196,7 +197,8 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 		return nil, errors.New("CASE_PLAN_CONTEXT_INVALID")
 	}
 	const reference = "Network rules: exactly one rule is selected per request, by the most specific matching method/host/path, request headers, query and request-body fields; declaration order breaks ties. Rules are alternatives, not a pipeline: a mock response is not subsequently processed by a separate jsonPatch rule. For a fully mocked response, put the final expected JSON directly in the mock body. Use response jsonPatch to modify a real upstream response. Identical predicates make the later rule unreachable; represent sequential responses in one rule state.sequence. Native scroll uses a portable target and optional direction through native.scroll; native.action with action scroll moves one explicit container. UI text, visible and checked are separate matchers; an empty text check still requires an actual readable element. "
-	prompt := reference + "根据目标和显式上下文返回 PlannedCase 的 AuthorPlan 结构化草稿。不能输出 JavaScript、TypeScript、imports 或字符串程序。系统只把声明的 AuthorPlanStep 静态编译成真实 @vilox/test TypeScript API 调用，不解释运行计划。App 由工作区授权，原生动作使用 native.action/scroll/collect 与 portable selector；禁止捕获局部 nodeId/坐标冒充稳定目标。options.requires 必须声明检查来源，setup/cleanup 是完整前后置步骤，模型操作只用 agent.act 且不能代替业务检查。固定输入直接放 params.text，固定期望放 expected，不使用 inputs/valueFrom。用户提供的 Mock 必须原样保留；可以基于显式协议资料提议缺失规则，不能捏造接口已存在或捕获已发生。续写必须保留完整底稿的既有检查与触发位置；修改旧判据会产生待审差异，不能自动通过。只读取本次显式文档和上下文，不读取被测 App 源码或研发知识库，不把观察值变成业务预期。\n目标：" + goal + "\n上下文：" + string(contextPayload)
+	const interruptionReference = "Interruption handling: emit ui.handleInterruption only when the supplied goal, user path, documents or base draft explicitly describe that popup and its task relevance. Params declare id, source, blocking and policy; App sources also require a portable blocker selector. For source.kind app, source.app must remain within workspace authorization: blocking true allows wait-until-hidden for an expected temporary blocker or tap-once with an explicitly supplied portable policy.target; both confirm the blocker disappears. Blocking false permits observe-only and sends no input. A tap is sent once; never add catch-and-retry or replay unknown input. For source.kind system, declare description, blocking true and a manual policy with actionable instructions; this raises a needs-manual error without clicking system UI or expanding permission. Do not invent system permission actions, claim automatic popup discovery, or assume an arbitrary custom mask is detectable. Do not infer a dismiss target from its position or label alone. Interruption handling is not a business assertion; retain the explicit business checks. "
+	prompt := reference + interruptionReference + "根据目标和显式上下文返回 PlannedCase 的 AuthorPlan 结构化草稿。不能输出 JavaScript、TypeScript、imports 或字符串程序。系统只把声明的 AuthorPlanStep 静态编译成真实 @vilox/test TypeScript API 调用，不解释运行计划。App 由工作区授权，原生动作使用 native.action/scroll/collect 与 portable selector；禁止捕获局部 nodeId/坐标冒充稳定目标。options.requires 必须声明检查来源，setup/cleanup 是完整前后置步骤，模型操作只用 agent.act 且不能代替业务检查。固定输入直接放 params.text，固定期望放 expected，不使用 inputs/valueFrom。用户提供的 Mock 必须原样保留；可以基于显式协议资料提议缺失规则，不能捏造接口已存在或捕获已发生。续写必须保留完整底稿的既有检查与触发位置；修改旧判据会产生待审差异，不能自动通过。只读取本次显式文档和上下文，不读取被测 App 源码或研发知识库，不把观察值变成业务预期。\n目标：" + goal + "\n上下文：" + string(contextPayload)
 	value, e := gateway.Generate(ctx, workspace, workspace, config, session, "PlannedCase", nil, prompt)
 	if e != nil {
 		return nil, e
@@ -240,7 +242,7 @@ func (o *Orchestrator) PlanDraftWithContext(ctx context.Context, workspace, goal
 	if expected == nil {
 		expected = map[string]any{}
 	}
-	metadata := map[string]any{"publicExplanation": value["publicExplanation"], "expected": expected, "userPath": userPath, "contextDigest": bundle.Digest, "contextRefs": bundle.Documents, "documentRefs": append([]string{}, documentRefs...)}
+	metadata := map[string]any{"goal": goal, "publicExplanation": value["publicExplanation"], "expected": expected, "userPath": userPath, "contextDigest": bundle.Digest, "contextRefs": bundle.Documents, "documentRefs": append([]string{}, documentRefs...)}
 	if base != nil {
 		metadata["baseCase"] = *base
 	}

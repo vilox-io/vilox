@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"dev.vilox/engine/internal/contracts"
 )
 
 type fixture struct {
@@ -222,7 +224,7 @@ func TestAtomicConcurrentClaimLeaseExpiryUnknownAndOriginalSettlement(t *testing
 	rejected(t, a, team, project, "tasks.renew", "HUB_TASK_STATE", map[string]any{"taskId": bound.ID, "leaseId": bound.Lease.ID})
 	rejected(t, a, team, project, "tasks.complete", "HUB_ENGINE_RUN_MISMATCH", map[string]any{"taskId": bound.ID, "leaseId": bound.Lease.ID, "engineRequestId": bound.Lease.EngineRequestID, "runId": "replacement-run", "outcome": "completed", "result": map[string]any{}})
 	rejected(t, a, team, project, "tasks.complete", "HUB_ENGINE_PROOF_REQUIRED", map[string]any{"taskId": bound.ID, "leaseId": bound.Lease.ID, "engineRequestId": bound.Lease.EngineRequestID, "runId": "original-run", "outcome": "completed", "result": map[string]any{"proof": "an arbitrary agent assertion is not an Engine result"}})
-	proof := map[string]any{"runId": "original-run", "workspaceId": bound.Lease.WorkspaceID, "definitionHash": bound.Lease.DefinitionHash, "deviceIds": []string{bound.Lease.DeviceID}, "kind": "regression", "lifecycle": "sealed", "attemptIds": []string{}, "createdAt": "2026-10-31T12:00:00Z", "sealedAt": "2026-10-31T12:00:01Z", "verdict": map[string]any{"headline": "fail", "exitCode": 1, "reasons": []string{"fixture failure"}, "flags": []string{}}, "cleanup": []any{}}
+	proof := map[string]any{"runId": "original-run", "workspaceId": bound.Lease.WorkspaceID, "definitionHash": bound.Lease.DefinitionHash, "deviceIds": []string{bound.Lease.DeviceID}, "kind": "regression", "lifecycle": "finished", "attemptIds": []string{}, "createdAt": "2026-10-31T12:00:00Z", "sealedAt": "2026-10-31T12:00:01Z", "verdict": map[string]any{"headline": "fail", "exitCode": 1, "reasons": []string{"fixture failure"}, "flags": []string{}}, "cleanup": []contracts.ResourceClosure{{ResourceID: "fixture-hold:original-run", Kind: "device_hold", OwnerScope: "run", OwnerID: "original-run", DeviceID: bound.Lease.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: "fixture-release:original-run"}}}
 	finished := call[Task](t, a, team, project, "tasks.complete", "original-settlement", map[string]any{"taskId": bound.ID, "leaseId": bound.Lease.ID, "engineRequestId": bound.Lease.EngineRequestID, "runId": "original-run", "outcome": "failed", "result": map[string]any{"run": proof}})
 	if finished.State != "finished" {
 		t.Fatal(finished)

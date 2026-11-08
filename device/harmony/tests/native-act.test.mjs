@@ -198,7 +198,7 @@ test('Act admits any explicitly allowed foreground application and rejects other
   for (const [requestedApp, focusedApp, expected] of [[secondary, secondary, undefined], [secondary, app, 'APP_NOT_FOREGROUND'], ['dev.vilox.outside', 'dev.vilox.outside', 'APP_OUT_OF_SCOPE']]) {
     const h = harness(); h.state.app = focusedApp;
     h.fixture.layout = () => { const layout = nativeLayout(h.state); layout.children[0].attributes.bundleName = focusedApp; return layout; };
-    const runtime = new source.NativeRuntime({ ...h.config, allowedApps: [app, secondary] }, h.driver);
+    const runtime = new source.NativeRuntime({ ...h.config, allowedApps: [app, secondary] }, h.driver, h.files, h.diagnostic);
     const result = await runtime.act(request(h, { sessionId: runtime.hello('device').session.sessionId, app: requestedApp }));
     assert.equal(result.failure, expected); assert.equal(result.effect, expected ? 'not_applied' : 'applied');
     assert.deepEqual(h.mutations, expected ? [] : ['component.click']);
@@ -225,7 +225,7 @@ test('session lifetime retention exceeds 256 actions and sequence cannot be repl
   assert.equal(replay.effect, 'not_applied'); assert.equal(replay.failure, 'SEQUENCE_CONSUMED');
 });
 test('the actual HTTP dispatcher validates Act before SDK access and serves query results', async () => {
-  const h = harness(), server = new source.NativeServer(h.config, '/native-act-test', schema, h.driver);
+  const h = harness(), server = new source.NativeServer(h.config, '/native-act-test', schema, h.driver, h.diagnostic);
   const action = { ...request(h), sessionId: server.runtime.hello('device').session.sessionId };
   await assert.rejects(server.handle('/v2/act', JSON.stringify({ ...action, unexpected: true })));
   assert.equal(h.calls.length, 0);
@@ -260,9 +260,9 @@ test('semantic gestures and text call the existing real SDK primitives', async (
   }
 });
 test('swipe to uses the requested coordinate endpoints rather than a default direction', async () => {
-  for (const [target, expectedStart, expectedBindings] of [
-    [{ point: [40.75, 650.5] }, [40, 650], []],
-    [undefined, [200, 130], ['42']],
+  for (const [target, expectedStart] of [
+    [{ point: [40.75, 650.5] }, [40, 650]],
+    [undefined, [200, 130]],
   ]) {
     const h = harness();
     const result = await h.runtime.act(request(h, {
@@ -271,27 +271,22 @@ test('swipe to uses the requested coordinate endpoints rather than a default dir
     assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
     assert.deepEqual(h.mutations, ['swipe']);
     assert.deepEqual(h.calls.find(call => call.name === 'swipe').args.slice(0, 4), [...expectedStart, 301, 620]);
-    assert.deepEqual(h.calls.filter(call => call.name === 'findComponents').map(call => call.args[0]), expectedBindings);
+    assert.equal(h.calls.some(call => call.name === 'findComponents'), false);
   }
 });
-test('swipe to binds both native endpoints and re-resolves a confirmed stale destination before one input', async () => {
+test('swipe to checks both native endpoints and re-resolves a confirmed stale destination before one input', async () => {
   const h = harness(); let reads = 0; let moved = false;
   h.fixture.layout = () => {
     const layout = nativeLayout(h.state), destination = structuredClone(layout.children[0]);
     Object.assign(destination.attributes, { id: 'swipe-end', accessibilityId: '43', hashcode: moved ? 'destination-new' : 'destination-old', bounds: moved ? '[280,600][360,680]' : '[280,400][360,480]' });
     layout.children.push(destination); return layout;
   };
-  const lookup = h.driver.findComponents;
-  h.driver.findComponents = async (id, ...args) => {
-    const targets = await lookup(id, ...args);
-    return id === '43' ? [{ ...targets[0], async getId() { return 43; } }] : targets;
-  };
-  h.fixture.hook = async name => { if (name === 'layout' && ++reads === 4) moved = true; };
+  h.fixture.hook = async name => { if (name === 'layout' && ++reads === 2) moved = true; };
   const result = await h.runtime.act(request(h, { action: { kind: 'swipe', to: { selector: { id: 'swipe-end' } }, durationMs: 500 } }));
   assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
   assert.deepEqual(h.mutations, ['swipe']);
   assert.deepEqual(h.calls.find(call => call.name === 'swipe').args.slice(0, 4), [200, 130, 320, 640]);
-  assert.deepEqual(h.calls.filter(call => call.name === 'findComponents').map(call => call.args[0]), ['42', '42', '43']);
+  assert.equal(h.calls.some(call => call.name === 'findComponents'), false);
 });
 test('swipe to rejects an unbindable destination before any input', async () => {
   const h = harness();

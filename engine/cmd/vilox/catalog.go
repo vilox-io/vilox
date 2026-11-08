@@ -45,7 +45,7 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 		return "", nil, nil
 	}
 	params := map[string]any{}
-	schema := contracts.MethodParameters(method)
+	schema := commandParameterSchema(method)
 	props, _ := schema["properties"].(map[string]any)
 	for index := count; index < len(args); index++ {
 		flag := args[index]
@@ -63,7 +63,7 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 		key := ""
 		var definition map[string]any
 		for candidate, raw := range props {
-			property, _ := raw.(map[string]any)
+			property := resolveCLIParameter(raw.(map[string]any), schema)
 			if flag == "--"+parameterFlag(candidate, property) {
 				key, definition = candidate, property
 				break
@@ -118,7 +118,7 @@ func catalogHelp(output io.Writer, args []string) int {
 		return 0
 	}
 	if query == "" || query == "test" {
-		fmt.Fprintln(output, "vilox test [files] --device ID | --project NAME [--device ID] [--shard i/n] [--watch] [--debug] [--reporter junit,html,trace] [--output DIR] [--timeout duration]\n  --project selects a declared vilox.config.ts project; targets come from its deviceIds or explicit --device. --definition requires explicit devices and cannot select a project.\n  Collect, freeze and run tests; watch reruns after source/data changes. Reporters publish original sealed verdicts and captured trace evidence. Interruption retains the run ID.")
+		fmt.Fprintln(output, "vilox test [files] --coverage PLATFORM:RUNTIME [--coverage PLATFORM:RUNTIME] [--device ID] [--project NAME] [--shard i/n] [--watch] [--debug] [--source-run RUN] [--network-sessions JSON] [--reporter junit,html,trace] [--output DIR] [--timeout duration]\n  --coverage explicitly declares generic platform/runtime targets in the fixed coverage denominator (android|ios|harmony:simulator|physical); it does not pin a target to an exact device. --device and project deviceIds supply candidates only and never define coverage. Missing candidates remain waiting_for_devices and can be explicitly assigned with test assign. --project selects a declared vilox.config.ts project; --definition cannot select a project. --source-run records a sealed source run from the same workspace; it does not reuse its ownership or permissions. --network-sessions explicitly maps selected device IDs to already prepared/approved capture Session IDs; Engine validates the exact frozen scope and does not grant permissions automatically.\n  Collect, freeze and run tests; watch reruns after source/data changes. The run.started JSON event on stderr provides the Run ID and initial coverage/assignment snapshot before waiting; use test status/details to read current state. Reporters publish original sealed verdicts and captured trace evidence. Interruption retains the Run ID and last observed snapshot without cancelling the Engine-owned run.")
 	}
 	if query == "" || query == "inspect" || query == "record" {
 		fmt.Fprintln(output, "vilox inspect|record --workspace ID --device ID\n  Open the selected device in Studio for inspection or recording. Device interaction starts only from the explicit Studio controls.")
@@ -149,7 +149,7 @@ func catalogHelp(output io.Writer, args []string) int {
 		if info.CLI != query {
 			continue
 		}
-		schema := contracts.MethodParameters(method)
+		schema := commandParameterSchema(method)
 		props, _ := schema["properties"].(map[string]any)
 		required := map[string]bool{}
 		if keys, ok := schema["required"].([]any); ok {
@@ -163,17 +163,25 @@ func catalogHelp(output io.Writer, args []string) int {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			property, _ := props[key].(map[string]any)
+			property := resolveCLIParameter(props[key].(map[string]any), schema)
 			kind := "optional"
 			if required[key] {
 				kind = "required"
 			}
-			fmt.Fprintf(output, "  --%s <%v> (%s)\n", parameterFlag(key, property), property["type"], kind)
+			valueType := property["type"]
+			if valueType == nil {
+				valueType = "JSON"
+			}
+			fmt.Fprintf(output, "  --%s <%v> (%s)\n", parameterFlag(key, property), valueType, kind)
+			if description, ok := property["description"].(string); ok {
+				fmt.Fprintf(output, "    %s\n", description)
+			}
 		}
 		fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
 		if method == "network.recording.export" {
 			fmt.Fprintln(output, "  --output <new file> (required): preserve the exact complete replay archive; existing files are never overwritten.")
 		}
+		networkCaptureHelp(output, method)
 		if info.Human {
 			fmt.Fprintln(output, "  Requires a human in an interactive terminal.")
 		}

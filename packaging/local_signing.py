@@ -6,11 +6,148 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import stat
 import subprocess
 import sys
 
 PRODUCT_ID = 'dev.vilox.studio'
+
+
+def signing_selection(identity=None, unsigned=False):
+    if identity and unsigned:
+        raise ValueError('Choose an explicit --sign-identity or --unsigned development candidate')
+    if identity:
+        if identity == '-' or not identity.strip():
+            raise ValueError('--sign-identity requires a persistent certificate identity')
+        return {'mode': 'certificate', 'source': 'explicit --sign-identity', 'identity': identity}
+    return {'mode': 'unsigned', 'source': 'explicit --unsigned' if unsigned else 'development API default'}
+
+
+def signature(path, *, verify=True):
+    """Read embedded identity; candidates must also pass signature verification."""
+    path = Path(path).absolute()
+    if path.is_symlink() or not path.exists():
+        raise ValueError('A real existing code-signature subject is required: ' + str(path))
+    if sys.platform != 'darwin':
+        return {'path': str(path), 'mode': 'unsigned', 'signature': 'not-applicable'}
+    result = subprocess.run(['codesign', '-d', '-r-', '--verbose=2', str(path)],
+                            capture_output=True, text=True)
+    output = result.stdout + result.stderr
+    if result.returncode:
+        if result.returncode == 1 and 'code object is not signed at all' in output:
+            return {'path': str(path), 'mode': 'unsigned'}
+        raise subprocess.CalledProcessError(result.returncode, result.args,
+                                            output=result.stdout, stderr=result.stderr)
+    if verify:
+        subprocess.run(['codesign', '--verify', '--strict', str(path)], check=True)
+    fields = dict(line.split('=', 1) for line in output.splitlines()
+                  if line.startswith(('Identifier=', 'TeamIdentifier=')))
+    requirement = next((line for line in output.splitlines() if line.startswith('designated => ')), '')
+    team = fields.get('TeamIdentifier', '')
+    if 'Signature=adhoc' in output:
+        return {'path': str(path), 'mode': 'unsigned', 'signature': 'ad-hoc'}
+    if (fields.get('Identifier') != PRODUCT_ID or not team or team == 'not set'
+            or not requirement or 'cdhash ' in requirement):
+        raise RuntimeError('Cannot establish persistent Vilox signing identity: ' + str(path))
+    return {'path': str(path), 'mode': 'certificate', 'teamIdentifier': team,
+            'designatedRequirement': requirement}
+
+
+def verify_binaries(directory, selection=None):
+    directory = Path(directory)
+    paths = [directory / name for name in ('vilox-engine', 'vilox')]
+    if (directory / 'vilox-ui-bridge').exists():
+        paths.append(directory / 'vilox-ui-bridge')
+    receipts = [signature(path) for path in paths]
+    modes = {row['mode'] for row in receipts}
+    if len(modes) != 1 or selection and modes != {selection['mode']}:
+        raise RuntimeError('Engine and CLI do not match the selected signing mode')
+    result = {'mode': receipts[0]['mode'], 'path': str(paths[0].absolute()),
+              'paths': [str(path.absolute()) for path in paths]}
+    if result['mode'] == 'certificate':
+        identities = {(row['teamIdentifier'], row['designatedRequirement']) for row in receipts}
+        if len(identities) != 1:
+            raise RuntimeError('Engine and CLI have different signing identities')
+        result.update(teamIdentifier=receipts[0]['teamIdentifier'],
+                      designatedRequirement=receipts[0]['designatedRequirement'])
+    if selection:
+        result.update({key: selection[key] for key in ('source', 'identity') if key in selection})
+    return result
+
+
+def runtime_signing(runtime):
+    runtime = Path(runtime)
+    path = runtime / 'local-signing.json'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Runtime signing provenance local-signing.json is required as a real file')
+    selection = json.loads(path.read_text())
+    if not isinstance(selection, dict):
+        raise RuntimeError('Runtime signing provenance must be an object')
+    expected = signing_selection(selection.get('identity'), selection.get('source') == 'explicit --unsigned')
+    fields = set(expected) | ({'teamIdentifier', 'designatedRequirement'} if expected['mode'] == 'certificate' else set())
+    if set(selection) != fields or any(selection.get(key) != value for key, value in expected.items()):
+        raise RuntimeError('Runtime signing provenance is not an explicit selection')
+    actual = verify_binaries(runtime / 'bin', selection)
+    if any(actual.get(key) != value for key, value in selection.items()):
+        raise RuntimeError('Runtime signing provenance differs from its embedded signatures')
+    return actual
+
+
+def require_signature_update(candidate, previous):
+    """A certificate-backed local client can only be replaced by its identity."""
+    if sys.platform != 'darwin':
+        return
+    for path in dict.fromkeys(Path(value).absolute() for value in previous):
+        if not path.exists() and not path.is_symlink():
+            continue
+        # A broken installed bundle still supplies its old privacy identity.
+        # Requiring its resource seal to be intact would prevent repairing it;
+        # every candidate is verified against that requirement below.
+        old = signature(path, verify=False)
+        if old['mode'] != 'certificate':
+            continue
+        if candidate['mode'] != 'certificate':
+            raise RuntimeError('Refusing unsigned replacement of certificate-backed Vilox: ' + str(path))
+        try:
+            for subject in candidate.get('paths', [candidate['path']]):
+                subprocess.run(['codesign', '--verify', '--strict', '-R',
+                                '=' + old['designatedRequirement'].removeprefix('designated => '),
+                                subject], check=True)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError('Candidate does not satisfy the existing Vilox signing requirement: ' + str(path)) from error
+
+
+def require_local_update(candidate):
+    if sys.platform != 'darwin':
+        return
+    import pwd
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    root = home / 'Library/Application Support/dev.vilox.runtime'
+    previous = [root / 'Vilox Engine']
+    active = root / 'active.json'
+    if active.exists():
+        record = json.loads(active.read_text())
+        expected = root / 'versions' / (record['version'] + '-' + record['installationId']) / 'manifest.json'
+        if (not record['installationId'] or Path(record['manifest']) != expected
+                or expected != expected.resolve(strict=True)):
+            raise RuntimeError('Cannot establish installed runtime signing subjects')
+        previous.extend(expected.parent / 'bin' / name for name in ('vilox-engine', 'vilox'))
+    require_signature_update(candidate, previous)
+
+
+def cli_signing_subject(destination):
+    """Follow only the exact wrapper format owned by install-cli."""
+    destination = Path(destination)
+    with destination.open('rb') as stream:
+        wrapper = stream.read(len(b'#!/bin/sh\nexec ')) == b'#!/bin/sh\nexec '
+    if not wrapper:
+        return destination
+    lines = destination.read_text().splitlines()
+    command = shlex.split(lines[1]) if len(lines) == 2 else []
+    if len(command) != 3 or command[0] != 'exec' or command[2] != '$@' or not Path(command[1]).is_absolute():
+        raise RuntimeError('Cannot establish the existing Vilox CLI wrapper signing subject')
+    return Path(command[1])
 
 
 def _mapped_files(raw):
@@ -139,15 +276,10 @@ def _sign(path, identity):
     # Keep the product's explicit Apple identity stable across local rebuilds.
     subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', PRODUCT_ID,
                     '--timestamp=none', str(path)], check=True)
-    subprocess.run(['codesign', '--verify', '--strict', str(path)], check=True)
-    result = subprocess.run(['codesign', '-d', '-r-', '--verbose=2', str(path)],
-                            check=True, capture_output=True, text=True)
-    output = result.stdout + result.stderr
-    requirement = next((line for line in output.splitlines() if line.startswith('designated => ')), '')
-    team = next((line.split('=', 1)[1] for line in output.splitlines() if line.startswith('TeamIdentifier=')), '')
-    if not team or team == 'not set' or not requirement or 'cdhash ' in requirement:
+    result = signature(path)
+    if result['mode'] != 'certificate':
         raise RuntimeError('A persistent certificate-backed signing identity is required')
-    return {'path': str(path), 'teamIdentifier': team, 'designatedRequirement': requirement}
+    return result
 
 
 def sign_binaries(directory, identity):
@@ -173,6 +305,9 @@ def sign_app(app, identity):
             raise ValueError('Exact Vilox Studio candidate application required')
     # Runtime binaries were signed before their immutable manifest was made.
     # Only seal the outer application here; do not rewrite the selected runtime.
+    runtime = runtime_signing(app / 'Contents/Resources/runtime')
+    if runtime['mode'] != 'certificate':
+        raise RuntimeError('Certificate-signed Studio requires the same signed Engine and CLI')
     require_idle(directories=[app])
     result = _sign(app, identity)
     for name in ('vilox-engine', 'vilox'):

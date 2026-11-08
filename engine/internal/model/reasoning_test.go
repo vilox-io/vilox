@@ -86,9 +86,9 @@ func TestReasoningEffortIsSentInEachProvidersNativeFormat(t *testing.T) {
 						if body["max_tokens"] != float64(123456) {
 							t.Error("reasoning replaced provider output capacity")
 						}
-						_, _ = w.Write([]byte(`{"model":"actual","content":[{"type":"thinking","thinking":"not the answer"},{"type":"text","text":"{\"value\":true}"}]}`))
+						_, _ = w.Write([]byte(`{"model":"actual","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"not the answer"},{"type":"text","text":"{\"value\":true}"}]}`))
 					default:
-						_, _ = w.Write([]byte(`{"model":"actual","choices":[{"message":{"content":"{\"value\":true}"}}]}`))
+						_, _ = w.Write([]byte(`{"model":"actual","choices":[{"finish_reason":"stop","message":{"content":"{\"value\":true}"}}]}`))
 					}
 				}))
 				defer server.Close()

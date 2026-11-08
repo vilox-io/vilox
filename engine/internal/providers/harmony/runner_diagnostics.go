@@ -1,0 +1,193 @@
+package harmony
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+)
+
+type runnerDiagnosticOwner struct {
+	PreparationID       string `json:"preparationId"`
+	DeviceID            string `json:"deviceId"`
+	PlatformIdentityRef string `json:"platformIdentityRef"`
+	StudioInstance      string `json:"studioInstance"`
+	ProcessKey          string `json:"processKey"`
+}
+
+func diagnosticOwner(r contracts.PreparationRecord) runnerDiagnosticOwner {
+	return runnerDiagnosticOwner{r.PreparationID, r.DeviceID, r.BaseDevice.PlatformIdentityRef, r.StudioInstance, providers.ProcessKey(r)}
+}
+
+type runnerTerminal struct {
+	Version          string                `json:"version"`
+	Owner            runnerDiagnosticOwner `json:"owner"`
+	State            string                `json:"state"`
+	ProducerClosed   bool                  `json:"producerClosed"`
+	At               string                `json:"at"`
+	Error            string                `json:"error,omitempty"`
+	StdoutCloseError string                `json:"stdoutCloseError,omitempty"`
+	StderrCloseError string                `json:"stderrCloseError,omitempty"`
+}
+
+func (p *Provider) runnerDiagnosticDir(r contracts.PreparationRecord) string {
+	return filepath.Join(providers.PreparationDir(p.Registry, r), "runner-diagnostics")
+}
+
+// Match the preparation diagnostic receipt/checkpoint used by the iOS runner.
+func writeRunnerReceipt(path string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".receipt-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) error {
+	dir := p.runnerDiagnosticDir(r)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(filepath.Join(dir, "stdout.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	diagnostic, err := os.OpenFile(filepath.Join(dir, "stderr.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return errors.Join(err, out.Close())
+	}
+	owner := diagnosticOwner(r)
+	if err = writeRunnerReceipt(filepath.Join(dir, "intent.json"), owner); err != nil {
+		return errors.Join(err, out.Close(), diagnostic.Close())
+	}
+	save := func(waitErr error, started bool) error {
+		// StartObserved invokes this only after Wait has drained both streams.
+		// Return persistence/close errors so the owned child cannot retire silently.
+		outErr := errors.Join(out.Sync(), out.Close())
+		diagnosticErr := errors.Join(diagnostic.Sync(), diagnostic.Close())
+		receipt := runnerTerminal{Version: "1", Owner: owner, State: "exited",
+			ProducerClosed: outErr == nil && diagnosticErr == nil, At: time.Now().UTC().Format(time.RFC3339Nano)}
+		if !started {
+			receipt.State = "not_started"
+		}
+		if waitErr != nil {
+			receipt.Error = waitErr.Error()
+		}
+		if outErr != nil {
+			receipt.StdoutCloseError = outErr.Error()
+		}
+		if diagnosticErr != nil {
+			receipt.StderrCloseError = diagnosticErr.Error()
+		}
+		return errors.Join(outErr, diagnosticErr, writeRunnerReceipt(filepath.Join(dir, "terminal.json"), receipt))
+	}
+	if err = p.Registry.Processes.StartObserved(providers.ProcessKey(r), p.Tool, args, out, diagnostic,
+		func(waitErr error) error { return save(waitErr, true) }); err != nil {
+		return errors.Join(err, save(err, false))
+	}
+	return nil
+}
+
+func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (providers.PreparationDiagnostics, error) {
+	var result providers.PreparationDiagnostics
+	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" || resource.OwnerID != r.PreparationID || resource.OwnerScope != "studio" || resource.DeviceID != r.DeviceID {
+		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
+	}
+	for _, res := range r.Resources {
+		if res.Kind != "private_material" && (res.Status != "closed" || res.ProofRef == "") {
+			return result, errors.New("HARMONY_RUNNER_PRODUCER_NOT_RETIRED")
+		}
+	}
+	owner := diagnosticOwner(r)
+	dir := p.runnerDiagnosticDir(r)
+	diagnostic := map[string]any{"version": "1", "owner": owner}
+	metadata := map[string]string{"preparationId": r.PreparationID, "deviceId": r.DeviceID,
+		"platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": owner.ProcessKey}
+	raw, err := os.ReadFile(filepath.Join(dir, "intent.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		// Preparations that failed before launch or predate capture have no
+		// recoverable output. Preserve that gap instead of inventing an empty log.
+		diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_SOURCE_MISSING"
+	} else {
+		if err != nil {
+			return result, err
+		}
+		var intent runnerDiagnosticOwner
+		if err = contracts.DecodeJSON(raw, &intent); err != nil {
+			return result, err
+		}
+		if intent != owner {
+			return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_OWNER_MISMATCH")
+		}
+		raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
+		if err != nil {
+			return result, err
+		}
+		var terminal runnerTerminal
+		if err = contracts.DecodeJSON(raw, &terminal); err != nil {
+			return result, err
+		}
+		if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" || (terminal.State != "exited" && terminal.State != "not_started") {
+			return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
+		}
+		diagnostic["terminal"] = terminal
+		for _, stream := range []string{"stdout", "stderr"} {
+			if err = ctx.Err(); err != nil {
+				return result, err
+			}
+			raw, err = os.ReadFile(filepath.Join(dir, stream+".log"))
+			if err != nil {
+				return result, err
+			}
+			diagnostic[stream+"Bytes"] = len(raw)
+			if len(raw) > 0 {
+				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: raw, Metadata: metadata})
+			}
+		}
+	}
+	raw, err = json.Marshal(diagnostic)
+	if err != nil {
+		return result, err
+	}
+	result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-diagnostic", Bytes: raw, Metadata: metadata})
+	result.ProducerClosed = true
+	return result, nil
+}
+
+func requireRunnerDiagnosticCheckpoint(r contracts.PreparationRecord, resource contracts.ResourceClosure) error {
+	raw, err := json.Marshal(resource.Metadata["diagnosticEvidence"])
+	var refs []providers.PreparationDiagnosticReference
+	if err != nil || contracts.DecodeJSON(raw, &refs) != nil {
+		return errors.New("HARMONY_RUNNER_DIAGNOSTICS_NOT_PERSISTED")
+	}
+	for _, ref := range refs {
+		if ref.Kind == "harmony-runner-diagnostic" && ref.EvidenceID != "" && len(ref.SHA256) == 64 && ref.Metadata["preparationId"] == r.PreparationID && ref.Metadata["deviceId"] == r.DeviceID && ref.Metadata["processKey"] == providers.ProcessKey(r) {
+			return nil
+		}
+	}
+	return errors.New("HARMONY_RUNNER_DIAGNOSTICS_NOT_PERSISTED")
+}

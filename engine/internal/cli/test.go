@@ -26,8 +26,11 @@ func usage(format string, args ...any) error { return &UsageError{fmt.Sprintf(fo
 type TestOptions struct {
 	Files                  []string
 	Devices                []string
+	CoverageTargets        []contracts.RunCoverageTarget
 	Project                string
 	Definition             string
+	SourceRun              string
+	NetworkSessions        map[string]string
 	ShardIndex, ShardCount int
 	AllowFlaky             bool
 	Watch                  bool
@@ -36,7 +39,7 @@ type TestOptions struct {
 }
 
 func ParseTest(args []string) (TestOptions, error) {
-	o := TestOptions{}
+	o := TestOptions{Devices: []string{}}
 	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -63,10 +66,10 @@ func ParseTest(args []string) (TestOptions, error) {
 			}
 			continue
 		}
-		if key != "--device" && key != "--project" && key != "--definition" && key != "--shard" && key != "--reporter" {
+		if key != "--device" && key != "--coverage" && key != "--project" && key != "--definition" && key != "--source-run" && key != "--network-sessions" && key != "--shard" && key != "--reporter" {
 			return o, usage("unknown test option: %s", key)
 		}
-		if key != "--device" && seen[key] {
+		if key != "--device" && key != "--coverage" && seen[key] {
 			return o, usage("duplicate test option: %s", key)
 		}
 		seen[key] = true
@@ -81,6 +84,18 @@ func ParseTest(args []string) (TestOptions, error) {
 			return o, usage("empty value for %s", key)
 		}
 		switch key {
+		case "--coverage":
+			platform, runtimeKind, ok := strings.Cut(value, ":")
+			target := contracts.RunCoverageTarget{Platform: platform, RuntimeKind: runtimeKind}
+			if !ok || contracts.Validate("RunCoverageTarget", target) != nil {
+				return o, usage("--coverage requires android|ios|harmony:simulator|physical")
+			}
+			for _, previous := range o.CoverageTargets {
+				if previous == target {
+					return o, usage("duplicate coverage target: %s", value)
+				}
+			}
+			o.CoverageTargets = append(o.CoverageTargets, target)
 		case "--reporter":
 			for _, reporter := range strings.Split(value, ",") {
 				if reporter != "junit" && reporter != "html" && reporter != "trace" {
@@ -104,6 +119,17 @@ func ParseTest(args []string) (TestOptions, error) {
 			o.Project = value
 		case "--definition":
 			o.Definition = value
+		case "--source-run":
+			o.SourceRun = value
+		case "--network-sessions":
+			if err := json.Unmarshal([]byte(value), &o.NetworkSessions); err != nil || o.NetworkSessions == nil {
+				return o, usage("--network-sessions requires a JSON object mapping device IDs to session IDs")
+			}
+			for device, session := range o.NetworkSessions {
+				if strings.TrimSpace(device) == "" || strings.TrimSpace(session) == "" {
+					return o, usage("--network-sessions requires non-empty device IDs and session IDs")
+				}
+			}
 		case "--shard":
 			a, b, ok := strings.Cut(value, "/")
 			o.ShardIndex, _ = strconv.Atoi(a)
@@ -114,12 +140,25 @@ func ParseTest(args []string) (TestOptions, error) {
 		}
 	}
 	if o.Definition != "" && (len(o.Files) > 0 || o.ShardCount > 0 || o.Watch || o.Project != "") {
-		return o, usage("--definition requires explicit --device and cannot be combined with files, --project, --shard or --watch")
+		return o, usage("--definition cannot be combined with files, --project, --shard or --watch")
 	}
-	if len(o.Devices) == 0 && o.Project == "" {
-		return o, usage("test requires --device or --project")
+	if len(o.CoverageTargets) == 0 {
+		return o, usage("test requires explicit --coverage platform:runtimeKind; --device selects candidates, not coverage")
 	}
 	return o, nil
+}
+
+func validateNetworkSessionDevices(devices []string, sessions map[string]string) error {
+	for device := range sessions {
+		selected := false
+		for _, id := range devices {
+			selected = selected || id == device
+		}
+		if !selected {
+			return usage("--network-sessions device %q is not selected by --device or --project", device)
+		}
+	}
+	return nil
 }
 
 // StartTest freezes the exact collected definition before starting a run. It never
@@ -128,8 +167,19 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 	if workspace == "" {
 		return nil, usage("--workspace is required for test")
 	}
-	if o.Definition != "" && (o.Project != "" || len(o.Devices) == 0) {
-		return nil, usage("--definition requires explicit --device and cannot be combined with --project")
+	if o.Definition != "" && o.Project != "" {
+		return nil, usage("--definition cannot be combined with --project")
+	}
+	if len(o.CoverageTargets) == 0 {
+		return nil, usage("test requires explicit --coverage platform:runtimeKind; --device selects candidates, not coverage")
+	}
+	if o.Devices == nil {
+		o.Devices = []string{}
+	}
+	if o.Project == "" {
+		if err := validateNetworkSessionDevices(o.Devices, o.NetworkSessions); err != nil {
+			return nil, err
+		}
 	}
 	var w contracts.Workspace
 	if o.Definition == "" && len(o.Files) == 0 {
@@ -150,9 +200,6 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		if w.WorkspaceID == "" {
 			return nil, usage("workspace not found: %s", workspace)
 		}
-	}
-	if len(o.Devices) == 0 && o.Project == "" {
-		return nil, usage("test requires --device or --project")
 	}
 	hash := o.Definition
 	if hash == "" {
@@ -220,9 +267,6 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 			if len(o.Devices) == 0 {
 				o.Devices = append([]string{}, project.DeviceIDs...)
 			}
-			if len(o.Devices) == 0 {
-				return nil, usage("project %q requires explicit --device; no deviceIds are declared", o.Project)
-			}
 			if len(project.DeviceIDs) > 0 {
 				for _, device := range o.Devices {
 					allowed := false
@@ -233,6 +277,9 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 						return nil, usage("device %q is outside project %q deviceIds", device, o.Project)
 					}
 				}
+			}
+			if err := validateNetworkSessionDevices(o.Devices, o.NetworkSessions); err != nil {
+				return nil, err
 			}
 		}
 		if o.ShardCount > 0 {
@@ -284,7 +331,13 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		}
 		hash = version.DefinitionHash
 	}
-	params := map[string]any{"definitionHash": hash, "deviceIds": o.Devices, "allowFlaky": o.AllowFlaky}
+	params := map[string]any{"definitionHash": hash, "deviceIds": o.Devices, "coverageTargets": o.CoverageTargets, "allowFlaky": o.AllowFlaky}
+	if len(o.NetworkSessions) > 0 {
+		params["networkSessions"] = o.NetworkSessions
+	}
+	if o.SourceRun != "" {
+		params["sourceRunId"] = o.SourceRun
+	}
 	if o.Debug {
 		params["debug"] = true
 	}

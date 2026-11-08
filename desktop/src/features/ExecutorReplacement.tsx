@@ -362,7 +362,7 @@ export function ExecutorReplacement({
         关闭原宿主执行源，核对当前 Android 用户下的 dev.vilox.mobile
         卸载终态，再用已校验的 APK 重新接入。不会更改历史未知输入的结果。
       </p>
-      {!online && <p role="alert">引擎离线；保留原定位符，不派发。</p>}
+      {!online && <p role="alert">执行引擎连接尚未就绪；保留原定位符，不派发。</p>}
       {current && view.storageError && (
         <p role="alert">本机定位符不可用：{view.storageError}</p>
       )}

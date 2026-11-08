@@ -140,7 +140,7 @@ test('stop during asynchronous clipboard write retains the lane until completion
 });
 
 test('production HTTP framing assembles every split UTF-8 byte and query does not duplicate literal paste', async () => {
-  const h = literalHarness(), server = new source.NativeServer(h.config, '/diagnostic', schema, h.driver);
+  const h = literalHarness(), server = new source.NativeServer(h.config, '/diagnostic', schema, h.driver, h.diagnostic);
   const sessionId = server.runtime.hello('device').session.sessionId, action = {...request(h), sessionId};
   async function exchange(route, value) {
     const callbacks = new Map(), sent = [];

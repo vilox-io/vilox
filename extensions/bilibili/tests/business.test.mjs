@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import manifest from '../vilox-plugin.json' with { type: 'json' }
 import { createBilibili, neuronEvents, advertisingReports, wiseFeedExpected, wisePopularExpected } from '../business.ts'
 const neuron = { flowId: 'flow-neuron', status: 'decoded', sections: [{ kind: 'neuron', status: 'decoded', data: { batch: { events: [{ event: { event_id: 'batch', app_exposure_info: { content_infos: [{ event_id: 'fixture.show', extended_fields: { epid: '96852', extra: 'kept' } }] } } }], issues: [], errors: [] } } }] }
 test('real decode adapter, batched Neuron, evidence proof and incomplete rejection', async () => {
@@ -9,7 +10,7 @@ test('real decode adapter, batched Neuron, evidence proof and incomplete rejecti
   assert.equal(result.evidenceId, 'decode-evidence')
   assert.equal(result.matches.length, 1)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].decoder.pluginVersion, '1.1.2')
+  assert.equal(calls[0].decoder.pluginVersion, manifest.version)
   assert.throws(() => neuronEvents({ ...neuron, sections: [{ ...neuron.sections[0], status: 'partial' }] }, 'fixture.show'), /INCOMPLETE/)
   await assert.rejects(business.flow('foreign-flow').neuron.event('fixture.show').toHaveBeenReported(), /FLOW_ID_MISMATCH/)
 })
@@ -20,7 +21,7 @@ test('all ad uploads correlation and precision guard', () => {
   assert.throws(() => advertisingReports(details, 'billing', 'fixture'), /UNSAFE_JSON_INTEGER/)
 })
 test('feed expectation uses real legacy null versus absent semantics', () => {
-  assert.deepEqual(wiseFeedExpected({ source: 1, resource: 'resource', client_ip: '192.0.2.1', index: null, extra: null }), { src_id: 1, resource_id: 'resource', ip: '192.0.2.1', network: 'wifi', is_ad: '1', card_index: -1, server_type: -1 })
+  assert.deepEqual(wiseFeedExpected({ source: 1, resource: 'resource', client_ip: '192.0.2.1', index: null, extra: null }), { src_id: 1, resource_id: 'resource', ip: '192.0.2.1', network: 'wifi', is_ad: '1', card_index: '-1', server_type: '-1' })
 })
 test('event-backed live Neuron resolves pending, advances private cursor and deduplicates flow publications', async () => {
  const cursors = [], decodes = []
@@ -35,7 +36,7 @@ test('event-backed live Neuron resolves pending, advances private cursor and ded
   },
   async decode(id) { decodes.push(id); return {output:neuron,evidenceId:'live-proof'} },
  })
- const result = await business.neuron.event('fixture.show').toHaveBeenReported({afterSeq:0,times:1,extendedFields:{epid:'96852'}})
+ const result = await business.neuron.event('fixture.show').toHaveBeenReported({afterSeq:0,extendedFields:{epid:'96852'}})
  assert.deepEqual(cursors,[0,2])
  assert.deepEqual(decodes,['flow-neuron'])
  assert.equal(result.afterSeq,4)
@@ -43,10 +44,10 @@ test('event-backed live Neuron resolves pending, advances private cursor and ded
  assert.deepEqual(result.pendingFlowIds,[])
 })
 test('terminal incomplete permits proven positive but never an exact-count success', async () => {
- const adapter = { async observe(){return {afterSeq:1,pendingFlowIds:[],resolvedFlowIds:[],requests:[{flow:{flowId:'flow-neuron'}}],complete:false}}, async decode(){return {output:neuron,evidenceId:'positive-proof'}} }
+ const adapter = { request(match){return {async wait({recordingId}){return {bindingId:'binding',readAt:'closed-fixture',requests:[],count:0,complete:false,window:{recordingId,afterSeq:0,throughSeq:1,match,evidenceRefs:[]}}}}}, async observe(){return {afterSeq:1,pendingFlowIds:[],resolvedFlowIds:[],requests:[{flow:{flowId:'flow-neuron'}}],complete:false}}, async decode(){return {output:neuron,evidenceId:'positive-proof'}} }
  const result = await createBilibili(adapter).neuron.event('fixture.show').toHaveBeenReported({afterSeq:0})
  assert.equal(result.complete,false)
- await assert.rejects(createBilibili(adapter).neuron.event('fixture.show').toHaveBeenReported({afterSeq:0,times:1,timeoutMs:0}), /TIMEOUT/)
+ await assert.rejects(createBilibili(adapter).neuron.event('fixture.show').toHaveBeenReported({recordingId:'closed-neuron',times:1}), /RECORDING_INCOMPLETE/)
 })
 test('descriptor context asset is explicit and forwarded unchanged', async () => {
  let selected
@@ -80,6 +81,7 @@ function adDetails(reports, kind = 'billing', flowId = 'popular-report') {
 }
 function observed(reports, { complete = true, pending = [], resolved = [], afterSeq = 1, kind = 'billing' } = {}) {
   return {
+    request(match) { return { async wait({recordingId}) { return { bindingId:'binding',readAt:'fixture-read',requests:[{flow:{flowId:'popular-report'}}],count:1,complete:complete && pending.length===0,window:{recordingId,afterSeq:0,throughSeq:afterSeq,match,evidenceRefs:[]} } } } },
     async observe() { return { bindingId: 'binding', readAt: 'fixture-read', afterSeq, requests: [{ flow: { flowId: 'popular-report' } }], complete, pendingFlowIds: pending, resolvedFlowIds: resolved } },
     async decode() { return { output: adDetails(reports, kind), evidenceId: 'fixture-decode-evidence' } },
   }
@@ -139,8 +141,8 @@ test('declared fields, correlation and event each constrain decoded reports', as
   const expected = wisePopularExpected(popularAdInfo)
   for (const reports of [[], [{ ...correlatedShow, src_id: 9999 }], [{ ...correlatedShow, ad_cb: 'FOREIGN_CASE' }], [{ ...correlatedShow, event: 'click' }], [{ ad_cb: 'TEST_IDENTIFIER', event: 'show' }]]) {
     const business = createBilibili(observed(reports))
-    await assert.rejects(business.flow('popular-report').ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ expected }), /REPORT_COUNT/)
-    await assert.rejects(business.ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, times: 1, timeoutMs: 0, expected }), /REPORT_TIMEOUT/)
+    await assert.rejects(business.flow('popular-report').ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ expected }), /REPORT_COUNT|EXPECTED_FIELDS_MISMATCH/)
+    await assert.rejects(business.ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ recordingId:'closed-popular', times:1, expected }), /REPORT_COUNT|EXPECTED_FIELDS_MISMATCH/)
   }
 })
 test('empty advertising comparisons fail before observing or decoding for both endpoints', async () => {
@@ -156,7 +158,7 @@ test('omitting expected preserves count-only advertising assertions and Neuron e
   for (const kind of ['billing', 'ui']) {
     const business = createBilibili(observed([correlatedShow], { kind }))
     assert.equal((await business.flow('popular-report').ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported()).matches.length, 1)
-    assert.equal((await business.ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, times: 1 })).matches.length, 1)
+    assert.equal((await business.ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ recordingId:'closed-count-only', times: 1 })).matches.length, 1)
   }
   assert.equal(neuronEvents(neuron, 'fixture.show', {}).length, 1)
   assert.equal(neuronEvents(neuron, 'foreign.event', {}).length, 0)
@@ -165,28 +167,38 @@ test('Popular exact counts reject terminal gaps or pending windows while proven 
   const expected = wisePopularExpected(popularAdInfo)
   for (const state of [{ complete: false }, { pending: ['unresolved-other-flow'] }]) {
     const business = createBilibili(observed([correlatedShow], state))
-    await assert.rejects(business.ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, times: 1, timeoutMs: 0, expected }), /REPORT_TIMEOUT/)
+    await assert.rejects(business.ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ recordingId:'closed-incomplete', times:1, expected }), /RECORDING_INCOMPLETE/)
   }
   const positive = await createBilibili(observed([correlatedShow], { complete: false })).ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, expected })
   assert.equal(positive.complete, false)
   assert.equal(positive.matches.length, 1)
 })
-test('Popular exact count waits for pending resolution and advances its independent cursor', async () => {
-  const cursors = []
-  let index = 0
-  const business = createBilibili({
-    async observe(params) {
-      cursors.push(params.afterSeq)
-      return [
-        { afterSeq: 8, complete: true, pendingFlowIds: ['other-upload'], resolvedFlowIds: [], requests: [{ flow: { flowId: 'popular-report' } }] },
-        { afterSeq: 9, complete: true, pendingFlowIds: [], resolvedFlowIds: ['other-upload'], requests: [] },
-      ][index++]
+test('Popular exact count consumes its original recording after trigger and stop', async () => {
+  const lifecycle = []
+  let closed = false
+  const net = {
+    async record() {
+      lifecycle.push('record')
+      return {recordingId:'popular-recording',async stop(){lifecycle.push('stop');closed=true}}
     },
-    async decode() { return { output: adDetails([correlatedShow]), evidenceId: 'popular-fields-proof' } },
-  })
-  const result = await business.ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 7, times: 1, expected: wisePopularExpected(popularAdInfo) })
-  assert.deepEqual(cursors, [7, 8])
-  assert.equal(result.afterSeq, 9)
-  assert.equal(result.matches.length, 1)
-  assert.deepEqual(result.pendingFlowIds, [])
+    request(match) {
+      return {async wait({recordingId}) {
+        lifecycle.push('read')
+        assert.equal(closed,true)
+        return {bindingId:'binding',readAt:'closed-fixture',requests:[{flow:{flowId:'popular-report'}},{flow:{flowId:'other-report'}}],count:2,complete:true,window:{recordingId,afterSeq:7,throughSeq:9,match,evidenceRefs:['closed-window-proof']}}
+      }}
+    },
+    async decode(flowId) {
+      lifecycle.push('decode')
+      return {output:adDetails(flowId==='popular-report'?[correlatedShow]:[{...correlatedShow,ad_cb:'OTHER_CASE'}],'billing',flowId),evidenceId:flowId+'-proof'}
+    },
+  }
+  const recording = await net.record()
+  lifecycle.push('trigger')
+  await recording.stop()
+  const result = await createBilibili(net).ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ recordingId:recording.recordingId, times:1, expected:wisePopularExpected(popularAdInfo) })
+  assert.deepEqual(lifecycle,['record','trigger','stop','read','decode','decode'])
+  assert.deepEqual(result.window,{recordingId:'popular-recording',afterSeq:7,throughSeq:9,match:{host:'cm.bilibili.com',path:'/cm/api/fees/wise'},evidenceRefs:['closed-window-proof']})
+  assert.equal(result.matches.length,1)
+  assert.deepEqual(result.flowIds,['popular-report','other-report'])
 })

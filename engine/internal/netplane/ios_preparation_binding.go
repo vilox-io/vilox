@@ -3,8 +3,6 @@ package netplane
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"slices"
 
@@ -25,7 +23,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 		return empty, nil, nil, e
 	}
 	l := s.n.listeners[sessionID]
-	if s.n.shuttingDown || session.SessionID != sessionID || session.WorkspaceID != workspace || session.DeviceID == "" || session.State != "active" || session.BorrowedBy != "" || !listenerLive(l) || l.captureRestoring || !sameSession(l.session, session) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != sessionID || l.current.Info.BindingID != session.BindingID {
+	if s.n.shuttingDown || session.SessionID != sessionID || session.WorkspaceID != workspace || session.DeviceID == "" || session.State != "active" || session.Owner.RunID != "" || !listenerLive(l) || l.captureRestoring || !sameSession(l.session, session) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != sessionID || l.current.Info.BindingID != session.BindingID {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_ACTIVE_MANUAL_SESSION_REQUIRED")
 	}
 	var ws contracts.Workspace
@@ -33,7 +31,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	if app == "" || ws.Apps["ios"] != app && !slices.Contains(ws.AllowedApps["ios"], app) {
+	if app != "" && ws.Apps["ios"] != app && !slices.Contains(ws.AllowedApps["ios"], app) {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_APP_SCOPE_REQUIRED")
 	}
 	var device contracts.Device
@@ -68,26 +66,17 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if binding.BindingID != session.BindingID || binding.SessionID != sessionID || binding.DeviceID != device.DeviceID || binding.OwnerScope != "manual" || binding.OwnerID != sessionID || binding.State != "active" || !binding.Ready {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_BINDING_CHANGED")
 	}
-	var savedCA struct {
-		Certificate string `json:"certificate"`
-		PrivateKey  string `json:"privateKey"`
-	}
-	cr, e := s.n.DB.GetInWorkspace(ctx, "network_ca", "ca/"+workspace, workspace, &savedCA)
+	ca, cr, e := hostCA(ctx, s.n.DB, false)
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	block, rest := pem.Decode([]byte(savedCA.Certificate))
-	if block == nil || len(bytes.TrimSpace(rest)) != 0 || block.Type != "CERTIFICATE" {
-		return empty, nil, nil, errors.New("IOS_PREPARATION_CA_INVALID")
-	}
-	cert, e := x509.ParseCertificate(block.Bytes)
-	if e != nil || l.CA == nil || l.CA.Cert == nil || !bytes.Equal(cert.Raw, l.CA.Cert.Raw) {
+	if l.CA == nil || l.CA.Cert == nil || !bytes.Equal(ca.Cert.Raw, l.CA.Cert.Raw) {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_LISTENER_CA_CHANGED")
 	}
 	if l.iosLifetimeID == "" {
 		l.iosLifetimeID = store.ID("ios_listener")
 	}
-	b := iospreparation.Binding{EngineInstance: s.config.EngineInstance, WorkspaceID: workspace, SessionID: sessionID, ListenerID: l.iosLifetimeID, HostAddress: session.Address, SessionGeneration: session.Generation, NetworkBindingID: session.BindingID, RouteID: route.RouteID, DeviceID: device.DeviceID, PlatformIdentity: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, AppID: app, RuntimeKind: device.Kind, ProxyAddress: route.ProxyAddress, CASHA256: digest.Hash(cert.Raw)}
+	b := iospreparation.Binding{EngineInstance: s.config.EngineInstance, WorkspaceID: workspace, SessionID: sessionID, ListenerID: l.iosLifetimeID, HostAddress: session.Address, SessionGeneration: session.Generation, NetworkBindingID: session.BindingID, RouteID: route.RouteID, DeviceID: device.DeviceID, PlatformIdentity: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, AppID: app, RuntimeKind: device.Kind, ProxyAddress: route.ProxyAddress, CASHA256: digest.Hash(ca.Cert.Raw)}
 	if expected != nil && b != *expected {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_OWNER_CHANGED")
 	}
@@ -98,15 +87,44 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 		{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Expected: &rr, ReadOnly: true},
 		{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Expected: &rcr, ReadOnly: true},
 		{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true},
-		{Kind: "network_ca", ID: "ca/" + workspace, Workspace: workspace, Expected: &cr, ReadOnly: true},
+		{Kind: "network_ca", ID: hostCARecordID, Expected: &cr, ReadOnly: true},
 	}
-	return b, append([]byte(nil), cert.Raw...), docs, nil
+	return b, append([]byte(nil), ca.Cert.Raw...), docs, nil
 }
 
 func (s *IOSPreparationService) validateLive(ctx context.Context, b iospreparation.Binding) error {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
-	_, _, _, e := s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID, &b)
+	// Once claimed, this resource belongs to Session/listener/device/CA, not
+	// the first rule Binding. An attempt or manual return changes that Binding
+	// without changing the approved shared-host resource or original values.
+	rows, e := s.n.iosPreparationDocuments(ctx, b.WorkspaceID, b.SessionID)
+	if e != nil {
+		return e
+	}
+	for _, d := range rows {
+		if !d.Claimed || d.Record.Plan.Binding != b {
+			continue
+		}
+		var session Session
+		if _, e = s.n.DB.GetInWorkspace(ctx, "network_session", b.SessionID, b.WorkspaceID, &session); e != nil {
+			return e
+		}
+		l := s.n.listeners[b.SessionID]
+		if s.n.shuttingDown || !listenerLive(l) || l.iosLifetimeID != b.ListenerID || session.DeviceID != b.DeviceID || session.Capture.Facts.IosPlanID != d.Record.Plan.ID && session.Handover.ManualCapture.Facts.IosPlanID != d.Record.Plan.ID || l.CA == nil || l.CA.Cert == nil || digest.Hash(l.CA.Cert.Raw) != b.CASHA256 {
+			return errors.New("IOS_PREPARATION_OWNER_CHANGED")
+		}
+		var device contracts.Device
+		if _, e = s.n.DB.Get(ctx, "device", b.DeviceID, &device); e != nil {
+			return e
+		}
+		if device.PlatformIdentityRef != b.PlatformIdentity || device.DebugTarget != b.DebugTarget || device.BootIdentity != b.BootIdentity || device.ConnectionGeneration != b.ConnectionGeneration {
+			return errors.New("IOS_PREPARATION_DEVICE_IDENTITY_REQUIRED")
+		}
+		_, _, _, _, e = s.cleanupDocumentsLocked(ctx, d.Record)
+		return e
+	}
+	_, _, _, e = s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID, &b)
 	return e
 }
 

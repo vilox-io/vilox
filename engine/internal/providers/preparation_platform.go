@@ -171,6 +171,9 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 	}
 	next := r.BaseDevice
+	// A fresh preparation admits current hardware, rather than claiming that
+	// its predecessor's optional boot observation is still current.
+	next.BootIdentity = ""
 	if err := ValidateHello(hello, next); err != nil {
 		return PreparationResult{}, err
 	}
@@ -197,11 +200,17 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		"native":  {Status: "ready", Basis: "native capabilities reported"},
 		"proxy":   {Status: "unknown", Basis: "independent traffic configuration"},
 	}
-	binding := map[string]any{"endpoint": endpoint, "sessionId": next.SessionID}
+	binding := p.observeRuntimeBoot(ctx, &next, hello)
+	binding["endpoint"], binding["sessionId"] = endpoint, next.SessionID
+	if err := ctx.Err(); err != nil {
+		return PreparationResult{Binding: binding}, err
+	}
 	if err = p.Registry.Bind(next, agent); err != nil {
 		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
+	next.ConnectionGeneration = agent.ConnectionGeneration()
+	binding["connectionGeneration"] = next.ConnectionGeneration
 	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-session:"+next.SessionID, true)}, nil
 }
 

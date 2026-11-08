@@ -122,8 +122,9 @@ type StudioPosition struct {
 	ID      string `json:"id"`
 }
 type StudioRows struct {
-	Items []json.RawMessage
-	Next  *StudioPosition
+	Items       []json.RawMessage
+	DocumentIDs []string // Same order as Items; from storage, never from document bodies.
+	Next        *StudioPosition
 }
 
 const studioPageSQL = `SELECT created,id,length(body),CASE WHEN length(body)<=? THEN body ELSE NULL END FROM docs INDEXED BY docs_studio_page WHERE kind=? AND workspace=?`
@@ -131,7 +132,7 @@ const studioPageSQL = `SELECT created,id,length(body),CASE WHEN length(body)<=? 
 // StudioRows reads only a keyset page, never historical rows before the cursor.
 // Oversized documents are detected by SQL without materializing their bodies.
 func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *StudioPosition, limit, maxBytes int) (StudioRows, error) {
-	result := StudioRows{Items: []json.RawMessage{}}
+	result := StudioRows{Items: []json.RawMessage{}, DocumentIDs: []string{}}
 	if !studioHistoryKind(kind) || workspace == "" || limit < 1 || limit > 100 || maxBytes < 4096 {
 		return result, errors.New("STUDIO_PAGE_INVALID")
 	}
@@ -172,7 +173,13 @@ func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *S
 			result.Next = &previous
 			break
 		}
-		encodedSize := studioJSONSize(body)
+		encodedID, err := json.Marshal(position.ID)
+		if err != nil {
+			return result, err
+		}
+		// A rejected document returns its storage ID instead of its body. Both
+		// forms must fit even when malformed JSON is smaller than its ID.
+		encodedSize := max(studioJSONSize(body), len(encodedID)+64)
 		if encodedSize > maxBytes-overhead {
 			if len(result.Items) == 0 {
 				return result, errors.New("STUDIO_PAGE_ITEM_TOO_LARGE")
@@ -184,10 +191,8 @@ func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *S
 			result.Next = &previous
 			break
 		}
-		if !json.Valid(body) {
-			return result, errors.New("STUDIO_PAGE_DOCUMENT_INVALID")
-		}
 		result.Items = append(result.Items, json.RawMessage(body))
+		result.DocumentIDs = append(result.DocumentIDs, position.ID)
 		used += encodedSize + 1
 		previous = position
 	}

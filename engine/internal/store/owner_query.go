@@ -12,6 +12,7 @@ import (
 func (s *Store) installOwnerIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
 CREATE INDEX IF NOT EXISTS docs_input_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='input';
+CREATE INDEX IF NOT EXISTS docs_input_unsettled ON docs(json_extract(body,'$.ownerId'),json_extract(body,'$.deviceId'),created,id) WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running','interrupted');
 CREATE INDEX IF NOT EXISTS docs_closure_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='closure';
 CREATE INDEX IF NOT EXISTS docs_goal_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='goal';`)
 	return err

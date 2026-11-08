@@ -94,7 +94,12 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	var routeErr *routePreparationError
 	if errors.As(e, &routeErr) {
 		code = "PROXY_ROUTE_PREPARATION_FAILED"
-		data = map[string]any{"sessionId": routeErr.sessionID, "route": routeErr.route}
+		data = map[string]any{"sessionId": routeErr.sessionID, "route": routeErr.route, "causeCode": routeErr.causeCode()}
+	}
+	var captureErr *netplane.CapturePreparationError
+	if errors.As(e, &captureErr) {
+		code = captureErr.Code
+		data = map[string]any{"session": captureErr.Session}
 	}
 	var a *authority.Error
 	if errors.As(e, &a) {
@@ -117,6 +122,7 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 }
 func publicMessage(code string) string {
 	messages := map[string]string{"DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS": "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。", "INVALID_EXPLICIT_ASSET_CLOSURE": "assets 必须是工作区内文件路径组成的数组。", "NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "INPUT_FENCED": "设备已隔离，未准入本次输入。", "MANUAL_NETWORK_BUSY": "手工网络会话占用中。", "CAPABILITY_UNVERIFIED": "原生能力尚未通过设备验证。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
+	messages["HOLD_NOT_ACTIVE"] = "当前控制会话未处于活动状态，无法执行本次操作。请检查并重新获取控制。"
 	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
 	messages["CASE_DRAFT_REVISION_REQUIRED"] = "请先读取当前草稿版本，再试跑、导出或冻结。"
 	messages["CASE_CONTEXT_DECLARATIONS_REQUIRED"] = "草稿缺少源码和知识库的引用声明，请重新保存后继续。"
@@ -125,6 +131,30 @@ func publicMessage(code string) string {
 	messages["INVALID_MOCK_SCOPES"] = "Mock scopes 必须是具名规则数组组成的对象，规则必须是对象。"
 	messages["INVALID_MOCK_CONFIG"] = "项目和请求配置必须是对象。"
 	messages["INVALID_MOCKSET"] = "MockSet 的根节点必须是对象。"
+	messages["BASELINE_SOURCE_INVALID"] = "基线来源文件、原批准引用或截图字节不一致；未批准或导入。"
+	messages["BASELINE_RECORD_INVALID"] = "当前本地基线记录或原截图引用无效；未生成来源文件。"
+	messages["COVERAGE_PATH_INVALID"] = "请选择当前项目内的 coverage JSON 文件。"
+	messages["COVERAGE_SOURCE_READ_FAILED"] = "无法读取项目中的覆盖来源文件，请检查路径与访问权限。"
+	messages["COVERAGE_SOURCE_MUST_BE_FILE"] = "覆盖来源必须是可读取的普通文件。"
+	messages["COVERAGE_BUDGET_EXCEEDED"] = "覆盖来源超过当前文档读取容量，请按需求范围拆分来源文件。"
+	messages["COVERAGE_MANIFEST_INVALID"] = "覆盖 JSON 格式无效，请核对字段、类型和重复键。"
+	messages["COVERAGE_MANIFEST_DUPLICATE_ID"] = "覆盖来源、需求或同一需求下的变体 ID 重复。"
+	messages["COVERAGE_MANIFEST_SOURCE_REF_INVALID"] = "需求引用了未声明的来源 ID。"
+	messages["COVERAGE_MANIFEST_PARENT_INVALID"] = "需求引用了不存在的父需求 ID。"
+	messages["COVERAGE_MANIFEST_PARENT_CYCLE"] = "需求的父子引用形成了循环。"
+	messages["COVERAGE_READINESS_REASON_REQUIRED"] = "待确认、冲突或不适用的变体必须说明原因。"
+	messages["COVERAGE_SOURCE_CHANGED"] = "覆盖源文件已在预览后变化，请重新预览并核对。"
+	messages["COVERAGE_REVISION_CONFLICT"] = "覆盖索引已有新版本，请重新预览版本差异后再导入。"
+	messages["COVERAGE_REVISION_INVALID"] = "覆盖索引版本记录不完整或不一致，请保留原记录并检查。"
+	messages["COVERAGE_RUN_SCOPE_INVALID"] = "所选运行不属于当前工作区，未关联到覆盖矩阵。"
+	messages["COVERAGE_RUN_SELECTION_INVALID"] = "所选运行记录无效，请核对明确的 run IDs。"
+	messages["HOST_CA_NOT_CONFIGURED"] = "本机测试 CA 尚未创建；建立网络会话时才会创建，读取证书不会创建它。"
+	messages["IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED"] = "当前 iOS 模拟器尚不支持独立代理接入；不会改用 Mac 共享网络。UI 测试和原会话收尾可独立继续。"
+	messages["HOST_CA_CORRUPT"] = "本机测试 CA 无效；原证书记录保留，未自动替换。"
+	messages["HOST_CA_NOT_YET_VALID"] = "本机测试 CA 尚未到生效时间，不能用于 HTTPS 捕获。"
+	messages["HOST_CA_EXPIRED"] = "本机测试 CA 已过期，不能用于 HTTPS 捕获；未自动更换证书。"
+	messages["HOST_CA_KEY_UNSUPPORTED"] = "本机测试 CA 的密钥类型不受支持，未自动替换。"
+	messages["HOST_CA_KEY_MISMATCH"] = "本机测试 CA 的证书与密钥不匹配，未自动替换。"
 	if m := messages[code]; m != "" {
 		return m
 	}

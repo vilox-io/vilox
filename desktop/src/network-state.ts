@@ -2,9 +2,11 @@ import type { NetworkMockResponse, NetworkMockStatePin, NetworkMockStateSelectio
 import { parseEditorJSON } from "./editor-json";
 import { parseNetworkRules } from "./network-rules";
 
-const responseFields = ["status", "headers", "body", "bodyBase64", "messageType", "schemaSources", "schemaRoots", "grpc", "trailers", "grpcTrailersOnly"] as const;
+const responseFields = ["status", "headers", "body", "bodyBase64", "messageType", "schemaSources", "schemaRoots", "schemaDescriptorBase64", "grpc", "trailers", "grpcTrailersOnly"] as const;
+const schemaFields: ReadonlyArray<keyof NetworkMockResponse> = ["schemaSources", "schemaRoots", "schemaDescriptorBase64"];
 export function mockResponse(rule: NetworkRule): NetworkMockResponse {
-  return Object.fromEntries(responseFields.filter(key => Object.hasOwn(rule, key)).map(key => [key, rule[key]])) as unknown as NetworkMockResponse;
+  return Object.fromEntries(responseFields.filter(key => Object.hasOwn(rule, key) && (rule.messageType || !schemaFields.includes(key)))
+    .map(key => [key, rule[key]])) as unknown as NetworkMockResponse;
 }
 
 export function configureMockSequence(source: string, id: string, stateId: string, exhaustion: string, sequenceJSON: string): string {
@@ -22,7 +24,10 @@ export function configureMockSequence(source: string, id: string, stateId: strin
     Object.keys(step.response).some(key => !(responseFields as readonly string[]).includes(key))))
     throw new Error("响应序列需要 1–128 段，每段包含正整数 count 与显式 response；状态码为 200–599。");
   const rule = { ...selected[0] };
-  for (const key of responseFields) delete rule[key];
+  for (const key of responseFields) {
+    if (rule.requestBody?.messageType && schemaFields.includes(key)) continue;
+    delete rule[key];
+  }
   rule.state = { ...(stateId ? { stateId } : {}), sequence, exhaustion: exhaustion as NetworkMockStateSpec["exhaustion"] };
   return JSON.stringify(rules.map(item => item.id === id ? rule : item), null, 2);
 }

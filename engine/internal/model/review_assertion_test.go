@@ -92,7 +92,7 @@ func TestModelReviewScreenshotMetadataBindsExpectedAndActualImages(t *testing.T)
 			t.Error("expected and actual refs not independently mapped", seen)
 		}
 		output, _ := json.Marshal(map[string]any{"status": "unverified", "publicExplanation": "explicit image identities checked", "evidenceRefs": []string{baseline, actual}})
-		_ = json.NewEncoder(rw).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(output)}}}})
+		_ = json.NewEncoder(rw).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": string(output)}}}})
 	}))
 	defer server.Close()
 	c := boundaryConfig(w, server.URL)

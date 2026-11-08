@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,12 @@ func (n *Netplane) VerifyProxyListener(ctx context.Context, workspace, sessionID
 	if l.session.Address == address {
 		return nil
 	}
+	for _, carrier := range n.carriers {
+		c := carrier.info
+		if c.Owner.NetworkSessionID == sessionID && c.WorkspaceID == workspace && c.Owner.DeviceID == deviceID && c.HostAddress == address && !carrier.closing && carrier.net != nil {
+			return nil
+		}
+	}
 	for _, e := range l.endpoints {
 		if !e.closing && e.info.HostAddress == address && (e.info.State == "planned" || e.info.State == "active") {
 			select {
@@ -60,6 +67,9 @@ func (n *Netplane) VerifyProxyListener(ctx context.Context, workspace, sessionID
 // ClaimProxyRoute runs before a platform mutation. The exact session snapshot,
 // route plan and cleanup obligation are published as one transaction.
 func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route contracts.ProxyRoute, closure contracts.ResourceClosure) error {
+	if route.CarrierID != "" {
+		return n.claimCarrierRoute(ctx, expected, route, closure)
+	}
 	if route.EndpointID != "" {
 		return n.claimEndpointRoute(ctx, expected, route, closure)
 	}
@@ -71,14 +81,14 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 		return err
 	}
 	l := n.listeners[current.SessionID]
-	if n.shuttingDown || !sameSession(current, expected) || current.State != "active" || current.BorrowedBy != "" || !listenerLive(l) ||
+	if n.shuttingDown || !sameSession(current, expected) || current.State != "active" || current.Owner.RunID != "" || !listenerLive(l) ||
 		l.session.SessionID != current.SessionID || !sameSession(l.session, current) ||
 		route.WorkspaceID != current.WorkspaceID || route.SessionID != current.SessionID || route.DeviceID != current.DeviceID || route.HostAddress != current.Address ||
 		route.State != "planned" || route.RouteID == "" || route.ResourceID == "" || closure.ResourceID != route.ResourceID || closure.OwnerID != current.SessionID ||
 		closure.OwnerScope != "manual" || closure.DeviceID != current.DeviceID || closure.Kind != "proxy_route" || closure.Status != "pending" {
 		return errors.New("PROXY_ROUTE_SESSION_CHANGED")
 	}
-	docs, err := n.androidCaptureAdmissionLocked(ctx, current)
+	docs, err := n.captureAdmissionLocked(ctx, current)
 	if err != nil {
 		return err
 	}
@@ -103,7 +113,7 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 			}
 			var priorClosure contracts.ResourceClosure
 			closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, previous.WorkspaceID, &priorClosure)
-			if err != nil || priorClosure.Kind != "proxy_route" || priorClosure.OwnerID != previous.SessionID || priorClosure.Status != "closed" || priorClosure.ProofRef != previous.ProofRef {
+			if err != nil || !proxyroute.OwnsResource(previous, priorClosure) || priorClosure.Status != "closed" || priorClosure.ProofRef != previous.ProofRef {
 				return errors.New("PROXY_ROUTE_PORT_CLOSURE_UNCONFIRMED")
 			}
 			docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: previous.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
@@ -118,7 +128,7 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 		}
 		var oldClosure contracts.ResourceClosure
 		closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, current.WorkspaceID, &oldClosure)
-		if err != nil || oldClosure.OwnerID != current.SessionID || oldClosure.Kind != "proxy_route" || oldClosure.Status != "closed" || oldClosure.ProofRef == "" || oldClosure.ProofRef != previous.ProofRef {
+		if err != nil || !proxyroute.OwnsResource(previous, oldClosure) || oldClosure.OwnerScope != "manual" || oldClosure.OwnerID != current.SessionID || oldClosure.Status != "closed" || oldClosure.ProofRef == "" || oldClosure.ProofRef != previous.ProofRef {
 			return errors.New("PROXY_ROUTE_PREVIOUS_CLOSURE_UNCONFIRMED")
 		}
 		docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: current.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
@@ -155,6 +165,14 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 // ProxyEndpoint is an attempt-owned view of an already prepared route. It
 // performs no route creation and never changes proxy authentication policy.
 func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
+	var sourceSession Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
+		return contracts.NetworkProxyEndpoint{}, err
+	}
+	if isHostRouteCapture(sourceSession) {
+		return contracts.NetworkProxyEndpoint{}, errors.New("SOURCE_HAS_NO_PROXY_ENDPOINT")
+	}
+
 	if n.Routes == nil {
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_NOT_ADMITTED")
 	}
@@ -204,5 +222,5 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 }
 
 func runEndpointMatches(l *listener, workspace, runID, bindingID string) bool {
-	return listenerLive(l) && l.session.WorkspaceID == workspace && l.session.State == "paused" && l.session.BorrowedBy == runID && l.current != nil && l.current.Info.BindingID == bindingID && l.current.Info.OwnerScope == "run" && l.current.Info.OwnerID == runID && l.current.Info.AttemptID != "" && l.current.Info.EndpointID != "" && l.current.Info.Ready && l.current.Info.State == "active"
+	return listenerLive(l) && l.session.WorkspaceID == workspace && l.session.State == "paused" && l.session.Owner.RunID == runID && l.current != nil && l.current.Info.BindingID == bindingID && l.current.Info.OwnerScope == "run" && l.current.Info.OwnerID == runID && l.current.Info.AttemptID != "" && l.current.Info.EndpointID != "" && l.current.Info.Ready && l.current.Info.State == "active"
 }

@@ -15,6 +15,7 @@ import (
 )
 
 const TunnelProtocolHeader = "Vilox-Tunnel-Protocol"
+const TunnelConnectionHeader = "Vilox-Tunnel-Connection-Id"
 
 // A cancel/negotiation failure and the relay may all retire the same carrier.
 // Close is attempted once and its original result remains authoritative.
@@ -60,6 +61,9 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 		if target.Protocol != "http" && target.Protocol != "tls" && target.Protocol != "opaque" {
 			return nil, errors.New("VPN_TCP_PROTOCOL_UNSUPPORTED")
 		}
+		if !validNativeConnectionID(target.NativeConnectionID) {
+			return nil, errors.New("VPN_NATIVE_CONNECTION_ID_REQUIRED")
+		}
 		rawConn, err := dial(ctx, "tcp", proxy)
 		if err != nil {
 			return nil, err
@@ -80,7 +84,7 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 				}
 			}
 		}()
-		request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target.OriginalDestination}, Host: target.OriginalDestination, Header: http.Header{TunnelProtocolHeader: {target.Protocol}}}
+		request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target.OriginalDestination}, Host: target.OriginalDestination, Header: http.Header{TunnelProtocolHeader: {target.Protocol}, TunnelConnectionHeader: {target.NativeConnectionID}}}
 		if err := request.Write(conn); err != nil {
 			return nil, err
 		}
@@ -95,6 +99,10 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 		values := response.Header.Values(TunnelProtocolHeader)
 		if len(values) != 1 || values[0] != target.Protocol {
 			return nil, errors.New("TRANSPARENT_PROXY_PROTOCOL_UNCONFIRMED")
+		}
+		identities := response.Header.Values(TunnelConnectionHeader)
+		if len(identities) != 1 || identities[0] != target.NativeConnectionID {
+			return nil, errors.New("TRANSPARENT_PROXY_CONNECTION_UNCONFIRMED")
 		}
 		buffered := make([]byte, reader.Buffered())
 		if _, err := io.ReadFull(reader, buffered); err != nil {

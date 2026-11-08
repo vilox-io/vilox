@@ -32,7 +32,7 @@ func (iosPreparationAPIRoute) PlanProxyRoute(context.Context, contracts.Device, 
 func (iosPreparationAPIRoute) OpenProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
 	return proxyroute.Proof("api-fixture-descriptor-ready", r), nil
 }
-func (iosPreparationAPIRoute) CloseProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
+func (iosPreparationAPIRoute) CloseProxyRoute(_ context.Context, r proxyroute.Route, _ contracts.Device, _ func() error) (string, error) {
 	return proxyroute.Proof("api-fixture-descriptor-closed", r), nil
 }
 func (iosPreparationAPIRoute) ConfirmProxyRouteAbsent(_ context.Context, r proxyroute.Route) (string, error) {

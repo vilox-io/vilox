@@ -214,19 +214,34 @@ func nativeAuthorEvidence(body []byte, kind string, attempt contracts.Attempt) b
 		HoldID   string          `json:"holdId"`
 		Request  json.RawMessage `json:"request"`
 		Source   struct {
-			CaptureSeq   string `json:"captureSeq"`
-			TreeComplete *bool  `json:"treeComplete"`
+			CaptureSeq      string `json:"captureSeq"`
+			TreeComplete    *bool  `json:"treeComplete"`
+			KeyboardVisible *bool  `json:"keyboardVisible"`
 		} `json:"source"`
 	}
-	if contracts.DecodeJSON(body, &proof) != nil || proof.DeviceID != attempt.DeviceID || proof.HoldID != attempt.HoldID || proof.Source.CaptureSeq == "" || proof.Source.TreeComplete == nil || !*proof.Source.TreeComplete {
+	if contracts.DecodeJSON(body, &proof) != nil || proof.DeviceID != attempt.DeviceID || proof.HoldID != attempt.HoldID || proof.Source.CaptureSeq == "" {
 		return false
 	}
+	completeTree := proof.Source.TreeComplete != nil && *proof.Source.TreeComplete
 	if kind == "native-read" {
 		var request contracts.NativeReadRequest
-		return contracts.DecodeJSON(proof.Request, &request) == nil && contracts.Validate("NativeReadRequest", request) == nil
+		if contracts.DecodeJSON(proof.Request, &request) != nil || contracts.Validate("NativeReadRequest", request) != nil {
+			return false
+		}
+		if request.Property == "keyboardVisible" {
+			return proof.Source.KeyboardVisible != nil
+		}
+		return completeTree
 	}
 	var request contracts.NativeWaitRequest
 	if contracts.DecodeJSON(proof.Request, &request) != nil || contracts.Validate("NativeWaitRequest", request) != nil {
+		return false
+	}
+	if request.Condition == "keyboardVisible" {
+		if proof.Source.KeyboardVisible == nil {
+			return false
+		}
+	} else if !completeTree {
 		return false
 	}
 	for _, check := range attempt.Checks {

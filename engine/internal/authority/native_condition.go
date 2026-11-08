@@ -9,6 +9,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/executiontrace"
+	"dev.vilox/engine/internal/providers"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 )
@@ -21,7 +22,17 @@ type NativeConditionRead struct {
 	Matched      bool
 	ConditionErr error
 	EvidenceRefs []string
+	Deadline     *NativeConditionDeadline
 }
+
+// Deadline is a failed eventual predicate, not a current observation. Its last
+// completed sample explains what was seen before this assertion cancelled a
+// later read. It grants no input permission and does not hide the read error.
+type NativeConditionDeadline struct {
+	LastCompleted contracts.Observation
+}
+
+var errNativeConditionDeadline = errors.New("NATIVE_CONDITION_DEADLINE")
 
 // CheckNativeCondition uses the same semantic reader as property reads. An
 // explicit timeout waits for the predicate; zero keeps a one-sample check.
@@ -30,14 +41,18 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	if err := contracts.Validate("NativeWaitRequest", request); err != nil {
 		return result, nil, err
 	}
-	if err := uiselect.ValidatePortable(request.Selector); err != nil {
-		return result, nil, err
+	queries := []any{}
+	if request.Condition != "keyboardVisible" {
+		if err := uiselect.ValidatePortable(request.Selector); err != nil {
+			return result, nil, err
+		}
+		queries = append(queries, request.Selector)
 	}
 	bounded := ctx
 	if request.TimeoutMs != 0 {
 		var cancel context.CancelFunc
 		var err error
-		bounded, cancel, err = nativeBudget(ctx, request.TimeoutMs, 10000)
+		bounded, cancel, err = nativeBudgetWithCause(ctx, request.TimeoutMs, 10000, errNativeConditionDeadline)
 		if err != nil {
 			return result, nil, err
 		}
@@ -53,15 +68,25 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	if condition == "" {
 		condition = "visible"
 	}
-	policy, err := scope.readiness([]any{request.Selector}, "visible", condition)
+	policy, err := scope.readiness(queries, condition)
 	if err != nil {
 		return result, nil, err
 	}
 	policy.capture.Fields = policy.readFields
+	policy.capture.Keyboard = condition == "keyboardVisible"
 	var source json.RawMessage
 	var capturedAt, invalidatedAt string
 	publish := func(readErr error, stage, readStartedAt, failedAt string) (NativeConditionRead, func(), error) {
 		if readErr != nil {
+			// Only this assertion's own deadline may conclude an eventual
+			// mismatch from its last validated sample. Caller cancellation,
+			// transport failure and invalidated captures remain unavailable.
+			var interrupted *nativeReadInterrupted
+			drained := !errors.As(readErr, &interrupted) || interrupted.drain == nil
+			if errors.Is(readErr, errNativeConditionDeadline) && nativeConditionDeadlineOnly(readErr) && ctx.Err() == nil && drained &&
+				invalidatedAt == "" && result.State.CaptureSeq != "" && !result.Matched && result.ConditionErr == nil {
+				result.Deadline = &NativeConditionDeadline{LastCompleted: result.State}
+			}
 			// The retained sample is diagnostic history, never the state after
 			// an interrupted read or a changed capture.
 			result.State, result.Matched, result.ConditionErr = contracts.Observation{}, false, nil
@@ -82,6 +107,11 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 			if invalidatedAt != "" {
 				body["sourceInvalidated"] = map[string]any{"code": "OBSERVATION_CAPTURE_CHANGED", "at": invalidatedAt}
 			}
+			if result.Deadline != nil {
+				deadline, _ := bounded.Deadline()
+				body["predicateOutcome"] = map[string]any{"status": "not-observed-before-deadline",
+					"deadline": deadline.UTC().Format(time.RFC3339Nano), "lastCompletedAt": capturedAt}
+			}
 			// Reuse the bounded settlement convention for already completed
 			// evidence only. No native read inherits this detached context.
 			var cancel context.CancelFunc
@@ -90,18 +120,22 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 		}
 		item, release, evidenceErr := a.Evidence.PutPinned(persist, workspace, "native-condition", evidence.JSON(body))
 		if evidenceErr != nil {
+			result.Deadline = nil
 			return result, nil, errors.Join(readErr, evidenceErr)
 		}
 		result.EvidenceRefs = []string{item.EvidenceID}
 		return result, release, readErr
 	}
 	for {
+		if err := bounded.Err(); err != nil {
+			return publish(errors.Join(err, context.Cause(bounded)), "deadline", "", store.Now())
+		}
 		started := time.Now()
 		state, readErr := scope.readFacts(bounded, policy.complete, policy.capture)
 		finishedAt := store.Now()
 		if readErr != nil {
-			result.State = contracts.Observation{}
-			if ObservationFailureCode(readErr) == "OBSERVATION_CAPTURE_CHANGED" {
+			if nativeConditionCaptureInvalidated(readErr) {
+				result.State = contracts.Observation{}
 				invalidatedAt = finishedAt
 			}
 			if request.TimeoutMs == 0 || ObservationFailureCode(readErr) != "OBSERVATION_CAPTURE_CHANGED" {
@@ -112,7 +146,7 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 			capturedAt, invalidatedAt = finishedAt, ""
 			source = evidence.JSON(map[string]any{"captureSeq": state.CaptureSeq, "appContext": state.AppContext,
 				"sessionId": state.SessionID, "viewport": state.Viewport, "tree": state.Tree,
-				"treeStructure": state.TreeStructure, "treeComplete": state.TreeComplete,
+				"treeStructure": state.TreeStructure, "treeComplete": state.TreeComplete, "keyboardVisible": state.KeyboardVisible,
 				"captureStartedAt": started.UTC().Format(time.RFC3339Nano), "capturedAt": capturedAt})
 			predicate := executiontrace.Stage(bounded, "selector.predicate")
 			result.Matched, result.ConditionErr = NativeCondition(state, request)
@@ -124,18 +158,59 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 			}
 		}
 		if err := waitNativePoll(bounded, started); err != nil {
-			// A completed nonmatching sample can prove a failed condition. A
-			// cancelled caller or a discarded capture cannot provide that proof.
-			if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || result.State.CaptureSeq == "" {
-				return publish(err, "poll", started.UTC().Format(time.RFC3339Nano), store.Now())
-			}
-			break
+			return publish(errors.Join(err, context.Cause(bounded)), "poll", started.UTC().Format(time.RFC3339Nano), store.Now())
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return publish(err, "completion", "", store.Now())
 	}
 	return publish(nil, "", "", "")
+}
+
+// Resampling may end with cancellation or another read failure after a proven
+// changed capture. Retain that invalidation without changing the outer failure
+// code, which determines whether the caller may continue reading.
+func nativeConditionCaptureInvalidated(err error) bool {
+	if failure, ok := err.(*providers.NativeReadFailure); ok && providers.NativeReadFailureCode(failure) == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+		return true
+	}
+	switch typed := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, cause := range typed.Unwrap() {
+			if nativeConditionCaptureInvalidated(cause) {
+				return true
+			}
+		}
+	case interface{ Unwrap() error }:
+		return nativeConditionCaptureInvalidated(typed.Unwrap())
+	}
+	return false
+}
+
+// A coincident deadline cannot replace an independent read failure. Transparent
+// wrappers retain their causes; every leaf must belong to this cancellation.
+func nativeConditionDeadlineOnly(err error) bool {
+	if err == errNativeConditionDeadline || err == context.DeadlineExceeded {
+		return true
+	}
+	switch typed := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := typed.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !nativeConditionDeadlineOnly(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		if cause := typed.Unwrap(); cause != nil {
+			return nativeConditionDeadlineOnly(cause)
+		}
+	}
+	return false
 }
 
 func nativeConditionErrorCauses(err error) []string {

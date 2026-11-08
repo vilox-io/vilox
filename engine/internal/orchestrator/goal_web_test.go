@@ -24,7 +24,9 @@ type goalWebBrowser struct {
 	sends int
 }
 
-func (b *goalWebBrowser) Attach(context.Context, string) (webview.Page, error) { return b, nil }
+func (b *goalWebBrowser) Attach(context.Context, webview.Inventory, string) (webview.Page, error) {
+	return b, nil
+}
 func (b *goalWebBrowser) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	if mutation {
 		args := params["arguments"].([]any)

@@ -4,14 +4,14 @@ import { FrozenMockStates, MockSequenceEditor, MockStatePanel } from "./NetworkS
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../bridge";
 import { deviceLabel } from "../device-state";
-import { appendNetworkRuleDraft, flowJSONPatchRule } from "../network-rules";
+import { appendNetworkRuleDraft, flowJSONPatchRule, flowProtoPatchRule } from "../network-rules";
 import { networkReviewLoss, networkReviewMatches, reviewNetworkDraft, type NetworkReviewDraft, type ReviewedNetworkDraft } from "../network-review";
 import { flowMockRule } from "../network-flow-mock";
 import { flowLifecycleLabel, readSavedFlowMetadata, savedStreamEncoding, type SavedFlowMetadata } from "../network-inspection";
 import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectNetworkTarget, type NetworkApplyResult, type NetworkTarget } from "../network-targets";
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
 import { NetworkDecoderPanel } from "./NetworkDecoder";
-import { IOSNetworkPreparation, IOSPreparationHistory } from "./IOSNetworkPreparation";
+import { NetworkCaptureControls, NetworkCaptureStatus } from "./NetworkCapture";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -25,6 +25,8 @@ import type {
   Flow,
   EvidencePayload,
   JSONPatchOperation,
+  ProtoDecodeParams,
+  ProtoPatch,
   ProxyRoute,
   ProxyRouteRequest,
   NetworkReview,
@@ -160,12 +162,16 @@ export function NetworkPage({
   sessions,
   online,
   perform,
+  deviceId = "",
+  deviceApps,
 }: {
   workspace: string;
   devices: Device[];
   sessions: Session[];
   online: boolean;
   perform: Perform;
+  deviceId?: string;
+  deviceApps: Record<string, string>;
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [flowResult, setFlowResult] = useState<{ key: string; flows: NetworkFlowSummary[]; nextCursor: string; highWatermark: string }>({ key: "", flows: [], nextCursor: "", highWatermark: "0" });
@@ -231,7 +237,9 @@ export function NetworkPage({
   const rulesOmitted = currentSession?.rulesOmitted === true;
   applyScope.current = [workspace, snapshotId, currentSession?.sessionId, online, ruleDraftVersion.current].join("\n");
   const draftRevision = useMemo(() => { try { return reusableRuleRevision(workspace, rules, currentSession, savedDraft); } catch { return ""; } }, [workspace, rules, currentSession?.sessionId, currentSession?.ruleRevision, currentSession?.rulesHash, savedDraft]);
-  const selectionKey = [workspace, snapshotId, currentSession?.sessionId, currentSession?.generation, currentSession?.bindingId, currentSession?.borrowedBy, online].join("\n");
+  const selectionKey = [workspace, snapshotId, currentSession?.sessionId, currentSession?.generation, currentSession?.bindingId, currentSession?.owner.kind + ":" + currentSession?.owner.runId, online].join("\n");
+  const protoDraftScope = useRef(selectionKey);
+  protoDraftScope.current = selectionKey;
   const selectedTargets = targetSelection.key === selectionKey ? targetSelection.targets : [];
   const staleTargets = selectedTargets.some((target) => networkTargetChanged(target, sessions, workspace));
   useEffect(() => {
@@ -342,6 +350,24 @@ export function NetworkPage({
     if (!active()) return;
     setRuleDraft(appendNetworkRuleDraft(rulesRef.current, rule));
     setDraftNotice("JSON patch 已写入规则草稿；请复核操作顺序和匹配条件，保存修订后明确应用到所选会话。");
+    setDetail(null);
+  }
+  async function addProtoPatchDraft(flow: Flow, params: ProtoDecodeParams, patches: readonly ProtoPatch[]) {
+    if (!online || snapshotId || currentSession?.workspaceId !== workspace)
+      throw new Error("仅能在当前工作区在线会话中写入字段规则草稿；历史快照只读。");
+    if (!rawAvailable.current) throw new Error(rulesUnavailable);
+    const version = scope.current.version, generation = detailGeneration.current, owner = selectionKey;
+    const active = () => current(version) && generation === detailGeneration.current && detailId.current === flow.flowId &&
+      rawAvailable.current && protoDraftScope.current === owner;
+    const rule = await flowProtoPatchRule(flow, workspace, async (reference) => {
+      if (!active()) throw new Error("流量、会话或读取权限已变化，已丢弃旧的 Protobuf 编辑读取。");
+      const value = await call("evidence.read", workspace, { evidenceId: reference });
+      if (!active()) throw new Error("流量、会话或读取权限已变化，已丢弃旧的 Protobuf 编辑读取。");
+      return value;
+    }, params, patches);
+    if (!active()) throw new Error("流量、会话或读取权限已变化，未写入旧的 Protobuf 字段操作。");
+    setRuleDraft(appendNetworkRuleDraft(rulesRef.current, rule));
+    setDraftNotice("Protobuf 字段操作已按顺序写入规则草稿；请复核消息类型、字段路径和匹配条件，保存、审查后明确应用到所选会话。尚未应用或发送流量。");
     setDetail(null);
   }
   useEffect(() => {
@@ -542,14 +568,14 @@ export function NetworkPage({
               {s.address} · {names[s.state] ?? s.state} · 修订 {s.generation}
             </small>
             <span>
-              {s.state === "ended" ? "会话已关闭" : s.state === "paused" ? "监听已暂停" : s.borrowedBy
-                ? "已借给运行 · 等待关键资源闭合后恢复"
+              {s.state === "ended" ? "会话已关闭" : s.state === "paused" ? "监听已暂停" : s.owner.kind === "run"
+                ? "运行持有 · 正在执行或收尾"
                 : "操作者持有 · 保持开启"}
             </span>
             {s.rulesOmitted && <small>规则正文未提供</small>}
           </button>
         ))}
-        <details>
+        <details open={!sessions.length}>
           <summary>＋ 新建会话</summary>
           <form
             onSubmit={(e) => {
@@ -581,7 +607,7 @@ export function NetworkPage({
           >
             <label>
               关联设备（可选）
-              <select name="device" defaultValue="">
+              <select key={deviceId} name="device" defaultValue={deviceId}>
                 <option value="">无关联设备 / 电脑客户端</option>
                 {devices.map((d) => (
                   <option value={d.deviceId} key={d.deviceId}>
@@ -627,13 +653,14 @@ export function NetworkPage({
             {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
             <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
           </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
-          {!snapshotId && currentSession.workspaceId === workspace && currentSession.state === "active" && !currentSession.borrowedBy &&
-            route?.workspaceId === workspace && route.sessionId === currentSession.sessionId && route.routeId === currentSession.routeId && route.deviceId === currentSession.deviceId && route.platform === "ios" && route.state === "ready" &&
-            devices.filter(device => device.deviceId === currentSession.deviceId && device.platform === "ios").map(device =>
-              <IOSNetworkPreparation key={JSON.stringify([workspace,currentSession.sessionId,currentSession.generation,currentSession.bindingId,route.routeId,device.deviceId,device.bootIdentity,device.connectionGeneration])}
-                workspace={workspace} session={currentSession} device={device} route={route} online={online}/>) }
+          {!snapshotId && currentSession.workspaceId === workspace && <NetworkCaptureControls
+            key={JSON.stringify([workspace, currentSession.sessionId])} workspace={workspace} session={currentSession}
+            devices={devices} online={online} perform={perform} closable
+            appIds={currentSession.capture?.scope.requested.appIds ?? (currentSession.deviceId && deviceApps[currentSession.deviceId] ? [deviceApps[currentSession.deviceId]] : [])}
+            authority={currentSession.capture?.scope.authority ?? { kind: "manual", principalId: currentSession.owner.principalId }}
+            manualPrincipalId={currentSession.owner.kind === "manual" ? currentSession.owner.principalId : undefined}
+            onChange={setSession} />}
         </div>}
-        <IOSPreparationHistory key={workspace} workspace={workspace} online={online}/>
         <button
           disabled={!online}
           onClick={() =>
@@ -646,9 +673,12 @@ export function NetworkPage({
             })
           }
         >
-          查看工作区 CA
+          查看本机测试 CA
         </button>
-        {ca && <textarea readOnly aria-label="工作区 CA 公共证书" value={ca} />}
+        {ca && <>
+          <p className="muted">同一台 Mac 的工作区与抓包窗口共用此测试 CA。读取证书不会安装或信任它，目标 App 是否接受 HTTPS 仍需实际验证。</p>
+          <textarea readOnly aria-label="本机测试 CA 公共证书" value={ca} />
+        </>}
         <div className="panel-heading">
           <h3>历史快照</h3>
           <button className="subtle" disabled={!online} onClick={() => setHistoryRevision((value) => value + 1)}>刷新历史</button>
@@ -674,7 +704,7 @@ export function NetworkPage({
           {snapshotId && <button disabled={!online || pageBusy} onClick={() => void perform(async () => { setHistoryRevision(value => value + 1); await refreshFlows(); })}>刷新此快照</button>}
           {!snapshotId && <div className="actions">
             <button disabled={!online || !session || capturing} onClick={() => void perform(() => refreshFlows())}>刷新流量</button>
-            <button disabled={!online || !session || capturing || !!session.borrowedBy} onClick={() => void perform(captureSnapshot, "已保存当前时点的流量快照。")}>{capturing ? "正在保存…" : "保存快照"}</button>
+            <button disabled={!online || !session || capturing || session.owner.kind === "run"} onClick={() => void perform(captureSnapshot, "已保存当前时点的流量快照。")}>{capturing ? "正在保存…" : "保存快照"}</button>
           </div>}
         </div>
         <p className="muted">
@@ -781,7 +811,9 @@ export function NetworkPage({
             </dl>
             {metadataResult && <SavedMetadataInspector key={"metadata:" + workspace + ":" + snapshotId + ":" + detail.flowId} metadata={metadataResult} />}
             <FlowEvidenceInspector key={"evidence:" + workspace + ":" + snapshotId + ":" + detail.flowId} flow={detail} snapshotId={snapshotId} workspace={workspace} online={online && !rulesOmitted} payloads={rulesOmitted ? {} : evidence} loading={evidenceLoading} read={readEvidence} />
-            {!rulesOmitted && <ProtoInspector key={detail.flowId} flow={detail} workspace={workspace} online={online} />}
+            {!rulesOmitted && <ProtoInspector key={"proto:" + selectionKey + ":" + detail.flowId} flow={detail} workspace={workspace} online={online}
+              add={!snapshotId && currentSession?.workspaceId === workspace
+                ? (params, patches) => addProtoPatchDraft(detail, params, patches) : undefined} />}
             {!snapshotId && !rulesOmitted && <JSONPatchEditor key={detail.flowId + ":json"} flow={detail} online={online} add={(direction, patches) => addJSONPatchDraft(detail, direction, patches)} />}
             </>}
           </>
@@ -789,6 +821,7 @@ export function NetworkPage({
           <>
             <p className="muted">历史快照只读；查看它不会恢复监听、修改规则或证明设备 CA 信任。</p>
             {snapshot && <details><summary>快照诊断详情</summary><pre>{json({ snapshotId: snapshot.snapshotId, sessionId: snapshot.sessionId, deviceId: snapshot.deviceId, bindingId: snapshot.bindingId, generation: snapshot.generation, reason: snapshot.reason, state: snapshot.state, borrowedBy: snapshot.borrowedBy, expiresAt: snapshot.expiresAt })}</pre></details>}
+            {currentSession && <NetworkCaptureStatus session={currentSession} device={devices.find(device => device.deviceId === currentSession.deviceId)} />}
             {session && <button onClick={() => { setSnapshotId(""); setRuleDraft(session.rulesOmitted ? "" : json(session.rules)); setDetail(null); }}>返回当前会话</button>}
           </>
         ) : (
@@ -811,37 +844,7 @@ export function NetworkPage({
             {selectionNotice && <p className="warning-text" role="status">{selectionNotice}</p>}
             {staleTargets && <p className="warning-text" role="status">所选会话的修订、绑定或可用状态已变化；请清除旧目标并重新选择。</p>}
             {bulkResult?.workspace === workspace && bulkResult.sourceId === session?.sessionId && <NetworkApplyReceipt result={bulkResult.result} devices={devices} sessions={sessions} />}
-            {session?.state === "paused" && (
-              <button
-                disabled={!online}
-                onClick={() =>
-                  void perform(
-                    () =>
-                      call("network.resume", workspace, {
-                        sessionId: session.sessionId,
-                        expectedGeneration: session.generation,
-                      }),
-                    "恢复回执已登记。",
-                  )
-                }
-              >
-                恢复最新修订
-              </button>
-            )}
-            <button
-              className="danger"
-              disabled={!online || !session || session.state === "ended" || !!session.borrowedBy}
-              onClick={() => {
-                if (!session) return;
-                const sessionId = session.sessionId;
-                void perform(
-                  () => call("network.close", workspace, { sessionId }),
-                  "手工网络会话已显式结束。",
-                );
-              }}
-            >
-              结束此会话
-            </button>
+
           </>
         )}
       </aside>

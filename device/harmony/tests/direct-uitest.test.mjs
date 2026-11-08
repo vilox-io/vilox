@@ -66,7 +66,7 @@ function harness({ partial = false, capture = async () => true, remove = () => {
 
 test('observation facades share one SDK session and read exact original files including partial reads', async () => {
   const h = harness({ partial: true }), backend = h.backend();
-  assert.equal(await backend.forObservation(() => {}).layout(), '{"complete":"原文"}');
+  assert.deepEqual(await backend.forObservation(() => {}).layout('screen'), {text:'{"complete":"原文"}',basis:'merged'});
   assert.deepEqual(new Uint8Array(await backend.forObservation(() => {}).screenshot()), new Uint8Array(24).fill(7));
   assert.deepEqual(h.instances(), { drivers: 1, ax: 1 });
   assert.notEqual(h.calls[0][1], h.calls[1][1]);
@@ -101,7 +101,7 @@ test('abandoned observation waits actual native completion and removes its file 
   const pause = deferred(), entered = deferred(); let abandoned = false, completed = false;
   const h = harness({ capture: async () => { entered.resolve(); await pause.promise; return true; } });
   const owner = h.backend(), observation = owner.forObservation(() => { if (abandoned) throw new source.NativeReadAbandoned(); });
-  const pending = observation.layout().then(() => { completed = true; }, error => { completed = true; throw error; });
+  const pending = observation.layout('screen').then(() => { completed = true; }, error => { completed = true; throw error; });
   await entered.promise; abandoned = true;
   await assert.rejects(owner.cleanup(true), /still active/);
   assert.equal(completed, false); assert.equal(fs.readdirSync(h.cache).length, 1);
@@ -120,7 +120,7 @@ test('false SDK capture is rejected once and its owned file is closed and remove
 test('a denied file removal stays in the cleanup ledger rather than pretending completion', async () => {
   let denied = true;
   const h = harness({ remove: () => { if (denied) throw new Error('denied'); } }), backend = h.backend();
-  await assert.rejects(backend.layout(), /denied/);
+  await assert.rejects(backend.layout('screen'), /denied/);
   await assert.rejects(backend.cleanup(true), /denied/);
   assert.equal(h.descriptors.size, 0); assert.equal(fs.readdirSync(h.cache).length, 1);
   denied = false; await backend.cleanup(true); assert.deepEqual(fs.readdirSync(h.cache), []);

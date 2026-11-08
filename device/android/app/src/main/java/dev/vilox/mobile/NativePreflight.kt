@@ -3,7 +3,7 @@ package dev.vilox.mobile
 /** Fixed diagnostic codes only; native exceptions may contain entered text. */
 internal object NativePreflight {
     enum class Code {
-        GEOMETRY, EDITABLE_TARGET, TARGET_POINT, TEXT_VALUE,
+        APP_OUT_OF_SCOPE, GEOMETRY, EDITABLE_TARGET, TARGET_POINT, TEXT_VALUE,
         SELECTOR_NOT_UNIQUE, TARGET_NOT_ENABLED, TARGET_NOT_VISIBLE,
         TARGET_HANDLE_MISSING, TARGET_HANDLE_EXPIRED, TARGET_NOT_EDITABLE,
         TARGET_APP_CHANGED, TEXT_ACTION_UNSUPPORTED, TARGET_STATE_CHANGED,

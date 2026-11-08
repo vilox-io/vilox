@@ -25,7 +25,7 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 		return r, nil, err
 	}
 	l := s.n.listeners[sessionID]
-	if s.n.shuttingDown || !listenerLive(l) || l.captureRestoring || !sameSession(l.session, session) || session.WorkspaceID != workspace || session.SessionID != sessionID || session.DeviceID == "" || session.State != "active" || session.BorrowedBy != "" || session.PrincipalID != p.ID || l.current == nil || l.current.Info.BindingID != session.BindingID || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != sessionID {
+	if s.n.shuttingDown || !listenerLive(l) || l.captureRestoring || !sameSession(l.session, session) || session.WorkspaceID != workspace || session.SessionID != sessionID || session.DeviceID == "" || session.State != "active" || session.Owner.RunID != "" || sessionPrincipal(session) != p.ID || l.current == nil || l.current.Info.BindingID != session.BindingID || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != sessionID {
 		return r, nil, errors.New("ANDROID_CAPTURE_ACTIVE_OWNED_MANUAL_SESSION_REQUIRED")
 	}
 	previous, err := s.n.androidCaptureProofLocked(ctx, session)
@@ -88,11 +88,11 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	}
 	now, id := store.Now(), store.ID("android_capture")
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: device.PreparationID, NetworkSessionID: sessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
-	q := contracts.NativeNetworkCapturePrepareRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, nil, err
 	}
-	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: p.ID, EngineInstance: s.config.EngineInstance, SessionID: sessionID, BindingID: binding.BindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Device: device, Plan: providers.NetworkCapturePlan{Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: dns, UnderlyingNetworkHandle: underlying}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
+	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: p.ID, EngineInstance: s.config.EngineInstance, SessionID: sessionID, BindingID: binding.BindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Device: device, Plan: providers.NetworkCapturePlan{Platform: "android", Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: dns, UnderlyingNetworkHandle: underlying}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
 	r.Ownership = androidCaptureOwnership{Kind: "manual", BindingID: binding.BindingID, RouteID: route.RouteID}
 	r.Route = route
 	var deviceOwner androidCaptureOwner
@@ -107,7 +107,7 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	} else {
 		ownerDoc.Expected = &or
 	}
-	session.AndroidCaptureID = id
+	session.Capture.Facts.NativeCaptureID = id
 	docs := append(previous, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "preparation", ID: preparation.PreparationID, Workspace: workspace, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true}, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Expected: &rr, ReadOnly: true}, store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true}, store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, Value: session}, store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true}, store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true}, ownerDoc)
 	return r, docs, nil
 }
@@ -141,13 +141,13 @@ func (n *Netplane) androidCaptureAdmissionLocked(ctx context.Context, session Se
 // newly claimed device owner. Admission and cleanup therefore use separate
 // guards while sharing the exact original capture/closure proof check.
 func (n *Netplane) androidCaptureProofLocked(ctx context.Context, session Session) ([]store.Doc, error) {
-	if session.AndroidCaptureID == "" {
+	if session.Capture.Facts.Platform != "android" || session.Capture.Facts.NativeCaptureID == "" {
 		return nil, nil
 	}
 	if n.AndroidCapture == nil {
 		return nil, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
 	}
-	r, revision, err := n.AndroidCapture.record(ctx, session.WorkspaceID, session.AndroidCaptureID)
+	r, revision, err := n.AndroidCapture.record(ctx, session.WorkspaceID, session.Capture.Facts.NativeCaptureID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (s *AndroidCaptureService) operationGuardsLocked(ctx context.Context, r and
 	if err != nil {
 		return nil, err
 	}
-	if session.AndroidCaptureID != c.CaptureID || session.DeviceID != c.Owner.DeviceID || session.BindingID != c.BindingID || session.RouteID != c.Owner.RouteID || session.BorrowedBy != "" || session.PrincipalID != c.PrincipalID {
+	if session.Capture.Facts.NativeCaptureID != c.CaptureID || session.DeviceID != c.Owner.DeviceID || session.RouteID != c.Owner.RouteID || session.Owner.RunID != "" || sessionPrincipal(session) != c.PrincipalID {
 		return nil, errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	docs = append(docs, store.Doc{Kind: "network_session", ID: c.SessionID, Workspace: c.WorkspaceID, Expected: &sr, ReadOnly: true})

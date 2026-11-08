@@ -7,6 +7,7 @@ import { appendPickedPaths, PathPicker } from "../native-picker";
 import { CaseIterationDiff } from "./CaseIterationDiff";
 import { parseEditorJSON } from "../editor-json";
 import { GoalExecution } from "./GoalExecution";
+import { TaskErrorActions, taskErrorMessage } from "./TaskErrorActions";
 
 export type VerificationLocator = { verificationId: string } | { request: StudioRequestReference };
 export type VerificationStatus = {
@@ -89,7 +90,7 @@ export function createVerification(
     update({ locator, status: result, report: undefined, requestState: undefined });
     return result.draft;
   }
-  function errorText(error: unknown) { return error instanceof StudioError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : "验证状态读取失败"; }
+
   async function refresh() {
     if (!context().online || !view.locator) return;
     if (view.busy) { refreshWanted = true; return; }
@@ -140,7 +141,7 @@ export function createVerification(
         update({ report });
       }
     } catch (error) {
-      if (current()) update({ error: errorText(error) });
+      if (current()) update({ error: taskErrorMessage(error) });
     } finally {
       if (current()) {
         update({ busy: false });
@@ -167,8 +168,8 @@ export function createVerification(
     } catch (error) {
       if (!current()) return;
       const data = error instanceof StudioError ? error.data as Partial<VerificationStatus> | undefined : undefined;
-      if (verificationID(data?.verificationId)) { adopt(data as VerificationStatus); submissionError = errorText(error); }
-      update({ error: errorText(error) });
+      if (verificationID(data?.verificationId)) { adopt(data as VerificationStatus); submissionError = taskErrorMessage(error); }
+      update({ error: taskErrorMessage(error) });
     } finally {
       if (current()) {
         update({ busy: false });
@@ -192,10 +193,10 @@ export function VerificationDetails({ view, online, loadDraft, openRun, openRepo
         提交请求 <code>{view.locator.request.requestId}</code> · {view.requestState ?? "回执待确认"}
         <p>保持原请求身份，只读回状态，不会自动重新提交。</p>
       </>}
-      {!online && <p>服务离线；保留任务定位符，以下为上次读回状态。</p>}
+      {!online && <p>执行引擎连接尚未就绪；保留任务定位符，以下为上次读回状态。</p>}
       {status && <p>状态：{status.state === "review_required" ? "待审阅" : names[status.state] ?? status.state}{run?.sealedAt && run.verdict ? ` · ${names[run.verdict.headline] ?? run.verdict.headline}` : ""}</p>}
       {status?.state === "review_required" && <p>候选已保存；原有检查已改变或差异无法可靠计算，尚未自动执行。请查看差异，再明确试跑该版本。</p>}
-      {status?.error && <p className="warning-text">任务错误：{status.error}</p>}
+      {status?.error && <><p className="warning-text">任务错误：{status.error}</p><TaskErrorActions error={status.error} /></>}
       {run && <p>运行 <code>{run.runId}</code> <button type="button" onClick={() => openRun(run)}>查看运行</button></p>}
       {view.report?.reportAvailable && run?.sealedAt ? <button type="button" onClick={() => openReport(run.runId)}>打开封存报告</button> :
         status && <p>尚无可读取的封存报告；草稿与执行状态不代表业务通过。</p>}
@@ -205,12 +206,12 @@ export function VerificationDetails({ view, online, loadDraft, openRun, openRepo
         <button type="button" disabled={!online} onClick={() => loadDraft(status.draft!)}>核对并载入生成草稿 r{status.draft.revision}</button>
       </>}
     </div>}
-    {view.error && <p className="warning-text" role="alert">{view.error}</p>}
+    {view.error && <><p className="warning-text" role="alert">{view.error}</p><TaskErrorActions error={view.error} /></>}
   </>;
 }
 
-export function Verification({ workspace, workspaceRoot = "", devices, online, asOf, mockSource, project = "", baseCase, clearBase, perform, loadDraft, openRun, openReport }: {
-  workspace: string; devices: Device[]; online: boolean; asOf: string; mockSource: string; perform: Perform;
+export function Verification({ workspace, sessions, workspaceRoot = "", devices, online, asOf, mockSource, project = "", baseCase, clearBase, perform, loadDraft, openRun, openReport }: {
+  workspace: string; sessions: import("../types").Session[]; devices: Device[]; online: boolean; asOf: string; mockSource: string; perform: Perform;
   workspaceRoot?: string;
   project?: string;
   baseCase?: CaseDraftBase; clearBase?: () => void;
@@ -222,6 +223,7 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
   }, [storageKey, workspace]);
   const [view, setView] = useState<VerificationView>({ busy: false, error: "", locator: initial });
   const [formError, setFormError] = useState("");
+  const [submissionMode, setSubmissionMode] = useState("run");
   const [mock, setMock] = useState("");
   const [documentRefs, setDocumentRefs] = useState("");
   const context = useRef({ workspace, online });
@@ -231,11 +233,14 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
   useEffect(() => { controller.invalidate(); return () => controller.invalidate(); }, [controller, online]);
   useEffect(() => { void controller.refresh(); }, [controller, online, asOf]);
   useEffect(() => { setMock(""); setFormError(""); setDocumentRefs(""); }, [baseCase?.caseId, baseCase?.revision]);
-  return <><GoalExecution key={workspace} workspace={workspace} devices={devices} online={online} perform={perform} openRun={openRun} /><details open={!!view.locator || !!baseCase}>
+  return <><GoalExecution sessions={sessions} key={workspace} workspace={workspace} devices={devices} online={online} perform={perform} openRun={openRun} /><details open={!!view.locator || !!baseCase}>
     <summary>智能验证 · 需求、Mock 与操作路径</summary>
     {baseCase && <p className="notice" role="status">续写用例 <code>{baseCase.caseId}</code> · 草稿 revision {baseCase.revision}。
       规划期间原稿被修改将报冲突；旧冻结版本和运行结果不变。
       <button type="button" onClick={clearBase}>改为创建新用例</button></p>}
+    {!online && <p role="status">执行引擎连接尚未就绪，提交不可用。<a href="#/settings?tab=engine">检查引擎设置</a>；保留原任务定位符，连接恢复后读回。</p>}
+    {online && !devices.length && <p role="status">当前没有已发现的设备。<a href="#/devices">接入与准备设备</a>，或选择“只生成待复核草稿”；草稿不代表执行通过。</p>}
+    <p className="muted">生成草稿需要生成模型。<a href="#/settings?tab=models">打开设置，配置模型连接与用途</a>；用到业务扩展时在<a href="#/plugins">插件页</a>检查对应能力，普通 App 无需业务扩展。</p>
     <form key={baseCase ? `${baseCase.caseId}:${baseCase.revision}` : "new"} onSubmit={(event) => {
       event.preventDefault();
       try {
@@ -254,13 +259,13 @@ export function Verification({ workspace, workspaceRoot = "", devices, online, a
       {baseCase && <label><input type="checkbox" name="clearDocumentRefs" />不继承原显式文件引用（上面填写新路径仍会使用）</label>}
       <PathPicker mode="document" root={workspaceRoot} scope={workspace} enabled={online && !view.busy}
         onPick={(paths) => setDocumentRefs((current) => appendPickedPaths(current, paths))}>添加需求/协议资料</PathPicker>
-      <p className="muted">支持 Markdown、TXT、CSV、XLSX、DOCX、XMind 及 JSON/YAML/Protobuf 协议说明；每个文件不超过 512 KiB，总原文与提取文本各不超过 4 MiB。文件须已在 Engine 工作区内；这里只引用路径，不上传附件。</p>
+      <p className="muted">支持 Markdown、TXT、CSV、XLSX、DOCX、XMind 及 JSON/YAML/Protobuf 协议说明。文本文件及每份提取文本不超过 512 KiB，提取文本合计不超过 4 MiB；原文件合计不超过 64 MiB，压缩附件展开后也不超过 64 MiB。文件须已在 Engine 工作区内；模型只接收提取文本，图片等附件保留引用与指纹，未提取的内容会单独标明。</p>
       <DeviceChoices devices={devices} />
-      <label>提交方式<select name="execute"><option value="run">生成草稿并验证</option><option value="draft">只生成待复核草稿</option></select></label>
+      <label>提交方式<select name="execute" value={submissionMode} onChange={event => setSubmissionMode(event.target.value)}><option value="run">生成草稿并验证</option><option value="draft">只生成待复核草稿</option></select></label>
       <p className="muted">只生成待复核草稿时无需选择设备；实际执行验证时必须选择设备。草稿不会产生测试通过结论。</p>
       <p className="muted">上下文均可不填。给定 Mock 会保留在本次草稿快照中；不会自动应用到其他手工抓包会话。业务通过由 UI、网络、后端和视觉检查项决定。</p>
       {formError && <p className="warning-text" role="alert">{formError}</p>}
-      <button className="primary" disabled={!online || view.busy || !!view.locator && "request" in view.locator && view.requestState !== "complete"}>提交智能验证</button>
+      <button className="primary" disabled={!online || view.busy || submissionMode === "run" && !devices.length || !!view.locator && "request" in view.locator && view.requestState !== "complete"}>提交智能验证</button>
     </form>
     <VerificationDetails view={view} online={online} loadDraft={loadDraft} openRun={openRun} openReport={openReport} />
     {view.locator && <button type="button" disabled={!online || view.busy} onClick={() => void controller.refresh()}>读回当前任务状态</button>}

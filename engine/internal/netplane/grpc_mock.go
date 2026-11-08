@@ -108,7 +108,8 @@ func validateGRPCMock(rule Rule) error {
 			}
 		}
 	}
-	if *rule.GrpcTrailersOnly && (rule.Body != "" || rule.BodyBase64 != "" || rule.MessageType != "" || len(rule.SchemaSources) != 0 || len(rule.SchemaRoots) != 0 || len(rule.Patches) != 0) {
+	responseSchema := (len(rule.SchemaSources) != 0 || len(rule.SchemaRoots) != 0 || rule.SchemaDescriptorBase64 != "") && (rule.RequestBody == nil || rule.RequestBody.MessageType == "")
+	if *rule.GrpcTrailersOnly && (rule.Body != "" || rule.BodyBase64 != "" || rule.MessageType != "" || responseSchema || len(rule.Patches) != 0) {
 		return errors.New("trailers-only gRPC mock requires no message payload")
 	}
 	return nil

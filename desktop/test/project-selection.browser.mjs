@@ -30,8 +30,8 @@ before(async () => {
       const perform=async fn=>{setError('');try{return await fn();}catch(e){setError(e.message);}};
       const draft={caseId:'shared',workspaceId:workspace,revision:1,title:'Shared source',sourceKind:'typescript',source:"import {test} from '@vilox/test';test('source',{requires:{}},async()=>{});",mockScopes:{},draft:true};
       return <main><label>工作区<select aria-label="测试工作区" value={workspace} onChange={e=>setWorkspace(e.target.value)}><option>A</option><option>B</option></select></label>
-        {error&&<p role="alert">{error}</p>}<CaseEditor key={workspace} workspace={workspace} workspaceRoot="/fixture" devices={[device]} drafts={[draft]} versions={[]} online perform={perform} asOf="1" openRun={()=>{}} openReport={()=>{}}/>
-        <details><summary>冻结 definition 运行</summary><RunForm devices={[device]} versions={[{caseId:'fixed',version:1,title:'Fixed project',definitionHash:'frozen-A'}]} sessions={[]} submit={value=>perform(()=>call('run.start',workspace,value))}/></details></main>;
+        {error&&<p role="alert">{error}</p>}<CaseEditor key={workspace} workspace={workspace} workspaceRoot="/fixture" devices={[device]} drafts={[draft]} versions={[]} sessions={[]} online perform={perform} asOf="1" openRun={()=>{}} openReport={()=>{}}/>
+        <details><summary>冻结 definition 运行</summary><RunForm key={workspace} workspace={workspace} online perform={perform} deviceApps={{}} initialDefinition='frozen-A' devices={[device]} versions={[{caseId:'fixed',version:1,title:'Fixed project',definitionHash:'frozen-A'}]} sessions={[]} onStarted={()=>{}}/></details></main>;
     }createRoot(document.getElementById('root')).render(<App/>);`,
       resolveDir: resolve("."),
       loader: "tsx",
@@ -85,7 +85,7 @@ before(async () => {
           method === "case.qualify" ||
           method === "run.start"
         )
-          result = { runId: "fixture-run", workspaceId };
+          result = { ...params, runId: "fixture-run", workspaceId };
         else if (
           method === "verification.submit" ||
           method === "verification.status"
@@ -279,7 +279,7 @@ test("HTTP collection keeps its selected identity while live project and workspa
           response.url().endsWith("/__vilox/rpc") &&
           response.request().postDataJSON().method === "run.start",
       ),
-      form.getByRole("button").click(),
+      form.getByRole("button", { name: "发起回归", exact: true }).click(),
     ]);
     assert.equal(
       Object.hasOwn(

@@ -170,9 +170,17 @@ func (s *nativeScope) candidateStateLocked(ctx context.Context, received time.Ti
 // Facts are transient native state, never a retained input Observation. The
 // plan chooses candidate or complete tree facts before any I/O; both sources
 // use the same ownership, cancellation and changed-capture boundary.
-func (s *nativeScope) readFacts(ctx context.Context, complete bool, options providers.CaptureOptions) (contracts.Observation, error) {
+func (s *nativeScope) readFacts(ctx context.Context, complete bool, options providers.CaptureOptions) (result contracts.Observation, readErr error) {
 	ctx = executiontrace.Bind(ctx, s.attempt, s.device.DeviceID)
 	defer executiontrace.Stage(ctx, "capture.facts")()
+	defer func() {
+		// Local admission and acceptance reads may return only ctx.Err().
+		// Preserve their cancellation owner without attributing wrapped native
+		// failures or independent domain errors to this context's deadline.
+		if readErr != nil && readErr == ctx.Err() {
+			readErr = errors.Join(readErr, context.Cause(ctx))
+		}
+	}()
 	releaseNative, err := s.authority.nativeTurn(ctx, s.device.DeviceID)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -212,7 +220,7 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 		}
 	}
 	candidate, err := readNativeCapture(ctx, s.authority, s.workspace, s.hold.HoldID, s.device, method, func() (contracts.NativeCandidate, error) {
-		return readConnected(ctx, s.authority, s.workspace, s.device, reader)
+		return readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, method, reader)
 	})
 	received := time.Now()
 	if err != nil {
@@ -333,6 +341,10 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 }
 
 func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Context, context.CancelFunc, error) {
+	return nativeBudgetWithCause(ctx, milliseconds, fallback, context.DeadlineExceeded)
+}
+
+func nativeBudgetWithCause(ctx context.Context, milliseconds, fallback int64, cause error) (context.Context, context.CancelFunc, error) {
 	if milliseconds == 0 {
 		milliseconds = fallback
 	}
@@ -341,7 +353,7 @@ func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Co
 	if milliseconds < 1 || milliseconds > int64((1<<63-1)/time.Millisecond) {
 		return nil, nil, errors.New("NATIVE_WAIT_BUDGET_INVALID")
 	}
-	bounded, cancel := context.WithTimeout(ctx, time.Duration(milliseconds)*time.Millisecond)
+	bounded, cancel := context.WithTimeoutCause(ctx, time.Duration(milliseconds)*time.Millisecond, cause)
 	return bounded, cancel, nil
 }
 
@@ -431,6 +443,16 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 // NativeCondition evaluates one actual capture. Only complete selector
 // resolution can prove absence; unavailable native facts remain unknown.
 func NativeCondition(observation contracts.Observation, request contracts.NativeWaitRequest) (bool, error) {
+	if request.Condition == "keyboardVisible" {
+		expected, ok := request.Expected.(bool)
+		if !ok {
+			return false, errors.New("UI_KEYBOARD_EXPECTATION_REQUIRED")
+		}
+		if observation.KeyboardVisible == nil {
+			return false, errors.New("KEYBOARD_STATE_UNAVAILABLE")
+		}
+		return *observation.KeyboardVisible == expected, nil
+	}
 	matches, err := uiselect.CompleteResolve(observation, request.Selector)
 	if err != nil {
 		return false, err
@@ -442,14 +464,11 @@ func NativeCondition(observation contracts.Observation, request contracts.Native
 		return (request.Condition == "" || request.Condition == "visible") && request.Expected == false, nil
 	}
 	node := matches[0]
-	if node.Visible == nil || containsString(node.UnavailableFields, "visible") {
-		return false, errors.New("VISIBLE_STATE_UNAVAILABLE")
-	}
 	if request.Condition == "" || request.Condition == "visible" {
+		if node.Visible == nil || containsString(node.UnavailableFields, "visible") {
+			return false, errors.New("VISIBLE_STATE_UNAVAILABLE")
+		}
 		return Visible(node) == (request.Expected != false), nil
-	}
-	if !Visible(node) {
-		return false, nil
 	}
 	switch request.Condition {
 	case "text":
@@ -479,8 +498,12 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if err := contracts.Validate("NativeWaitRequest", request); err != nil {
 		return result, errors.New("NATIVE_WAIT_REQUEST_INVALID")
 	}
-	if err := uiselect.ValidatePortable(request.Selector); err != nil {
-		return result, err
+	queries := []any{}
+	if request.Condition != "keyboardVisible" {
+		if err := uiselect.ValidatePortable(request.Selector); err != nil {
+			return result, err
+		}
+		queries = append(queries, request.Selector)
 	}
 	bounded, cancel, err := nativeBudget(ctx, request.TimeoutMs, 10000)
 	if err != nil {
@@ -495,10 +518,11 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if condition == "" {
 		condition = "visible"
 	}
-	policy, err := scope.readiness([]any{request.Selector}, condition)
+	policy, err := scope.readiness(queries, condition)
 	if err != nil {
 		return result, err
 	}
+	policy.capture.Keyboard = condition == "keyboardVisible"
 	observation, err := scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
 		matched, err := NativeCondition(obs, request)
 		return "condition", matched, err

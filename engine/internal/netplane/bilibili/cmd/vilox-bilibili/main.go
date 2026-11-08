@@ -33,20 +33,36 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	streamEncoding := flags.String("encoding", "identity", "stream transport encoding for moss stream")
 	descriptor := flags.String("descriptor", "", "optional local FileDescriptorSet (.desc)")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "vilox bilibili [--descriptor file.desc] <command> <operation>")
+		fmt.Fprintln(diagnostics, "vilox bilibili <command> <operation> [options]")
 		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, export curl/grpcurl, image preview, bsr fetch/references, descriptor bapis/import, sdk serve, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream")
 		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream and sdk serve use JSONL; moss stream reads framed bytes.")
 		flags.PrintDefaults()
 	}
-	if err := flags.Parse(args); err != nil {
+	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+		flags.Usage()
+		return 0
+	}
+	if len(args) < 2 {
+		flags.Usage()
+		return 64
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		flags.Usage()
+		return 0
+	}
+	if strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
+		flags.Usage()
+		return 64
+	}
+	command := strings.Join(args[:2], " ")
+	if err := flags.Parse(args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 64
 	}
-	command := strings.Join(flags.Args(), " ")
-	if command == "" {
-		flags.Usage()
+	if flags.NArg() != 0 {
+		fmt.Fprintln(diagnostics, "BILIBILI_UNEXPECTED_POSITIONAL_ARGUMENT:", strings.Join(flags.Args(), " "))
 		return 64
 	}
 	if command == "flow stream" {

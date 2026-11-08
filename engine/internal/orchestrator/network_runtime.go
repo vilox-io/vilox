@@ -56,6 +56,9 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 			if value.ArchiveEvidenceID != "" {
 				refs = append(refs, value.ArchiveEvidenceID)
 			}
+			if value.Replay != nil && value.Replay.Status == "available" {
+				refs = append(refs, value.Replay.ArchiveEvidenceID)
+			}
 			if err := o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, refs); err != nil {
 				return nil, err
 			}
@@ -101,6 +104,9 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 			var value contracts.NetworkRequestResult
 			value, err = o.Net.RequestAttempt(ctx, w.WorkspaceID, a.BindingID, q)
 			result, request = value, &q
+			if value.Window != nil {
+				refs = append(refs, value.Window.EvidenceRefs...)
+			}
 			for _, captured := range value.Requests {
 				refs = append(refs, captured.EvidenceRefs...)
 			}
@@ -124,8 +130,8 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Capture the exact matcher/rules and the as-of result together. The saved
-	// record has no verdict yet: a verdict is committed by recordCheck below.
+	// Capture the exact matcher and result together, including any recording's
+	// closed membership window. A verdict is committed by recordCheck below.
 	data, err := json.Marshal(map[string]any{"operation": operation, "params": params, "bindingId": a.BindingID, "result": result})
 	if err != nil {
 		return nil, err
@@ -148,18 +154,28 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 				strength = "target-app"
 			}
 		}
-		if value.Complete {
-			matched := value.Count >= 1
-			if request.Times != nil {
-				matched = value.Count == *request.Times
+		if request.Times == nil {
+			// Proven positive matches stand on their own evidence; Complete
+			// still describes coverage of the entire observed range.
+			if value.Count > 0 {
+				status = "pass"
+			} else if value.Complete {
+				status = "fail"
 			}
+		} else if value.Window != nil && value.Complete {
 			status = "fail"
-			if matched {
+			if value.Count == *request.Times {
 				status = "pass"
 			}
 		}
+		message := fmt.Sprintf("%d matching requests observed at %s; complete=%t", value.Count, value.ReadAt, value.Complete)
+		if window := value.Window; window != nil {
+			message = fmt.Sprintf("%d matching requests in closed recording %s, first-publication sequence (%d, %d]; read at %s; complete=%t", value.Count, window.RecordingID, window.AfterSeq, window.ThroughSeq, value.ReadAt, value.Complete)
+		} else if request.Times != nil {
+			message += "; exact count unverified without a closed recording window"
+		}
 		check, err := o.recordCheck(ctx, w, a, request.ObligationID, "network", strength, status, refs,
-			fmt.Sprintf("%d matching requests as of %s; complete=%t", value.Count, value.ReadAt, value.Complete), executedCheckRequest{operation, params})
+			message, executedCheckRequest{operation, params})
 		if err != nil {
 			return nil, err
 		}

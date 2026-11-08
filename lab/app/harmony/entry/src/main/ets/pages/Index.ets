@@ -1,7 +1,8 @@
 import notificationManager from '@ohos.notificationManager';
 import common from '@ohos.app.ability.common';
 import { BusinessError } from '@ohos.base';
-import { labGet, labPost, labServer, labWsEcho, labSse, labGrpcEcho, NetResult } from './LabNet';
+import { KeyboardAvoidMode } from '@ohos.arkui.UIContext';
+import { labGet, labPost, labServer, labWsEcho, labSse, labGrpcEcho, labGrpcFacts, NetResult, LabRequestCancellation, LabBodyFixture, labBodyFixture, labBodyLabel } from './LabNet';
 import {
   AnimScreen, DupScreen, GestureScreen, KeyboardScreen, HybridScreen, LifecycleScreen, DelayScreen,
   ShopScreen, DetailScreen, CartScreen, OrdersScreen,
@@ -223,6 +224,21 @@ struct LoginScreen {
   @State bio: string = '';
   @State error: string = '';
   @State welcome: string = '';
+  private previousKeyboardAvoidMode?: KeyboardAvoidMode;
+
+  aboutToAppear(): void {
+    const ui = this.getUIContext();
+    this.previousKeyboardAvoidMode = ui.getKeyboardAvoidMode();
+    // Resize the percentage-based form viewport so keyboard coverage creates
+    // a real scroll range instead of only hiding the bottom controls.
+    ui.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+  }
+
+  aboutToDisappear(): void {
+    if (this.previousKeyboardAvoidMode !== undefined) {
+      this.getUIContext().setKeyboardAvoidMode(this.previousKeyboardAvoidMode);
+    }
+  }
 
   async submit(): Promise<void> {
     this.error = '';
@@ -366,8 +382,11 @@ struct OverlayScreen {
   @State toast: boolean = false;
   @State overlayVisible: boolean = true;
   @State maskedTaps: number = 0;
+  @State temporaryOverlayVisible: boolean = false;
+  @State temporaryTaps: number = 0;
   @State permission: string = 'unknown';
   private toastTimer: number = -1;
+  private temporaryOverlayTimer: number = -1;
   private options: number[] = [0, 1, 2];
 
   async requestPermission(): Promise<void> {
@@ -397,7 +416,19 @@ struct OverlayScreen {
     this.toastTimer = setTimeout(() => { this.toast = false; this.toastTimer = -1; }, 2000);
   }
 
-  aboutToDisappear(): void { if (this.toastTimer >= 0) { clearTimeout(this.toastTimer); } }
+  showTemporaryOverlay(): void {
+    this.temporaryOverlayVisible = true;
+    if (this.temporaryOverlayTimer >= 0) { clearTimeout(this.temporaryOverlayTimer); }
+    this.temporaryOverlayTimer = setTimeout(() => {
+      this.temporaryOverlayVisible = false;
+      this.temporaryOverlayTimer = -1;
+    }, 3000);
+  }
+
+  aboutToDisappear(): void {
+    if (this.toastTimer >= 0) { clearTimeout(this.toastTimer); }
+    if (this.temporaryOverlayTimer >= 0) { clearTimeout(this.temporaryOverlayTimer); }
+  }
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -410,7 +441,7 @@ struct OverlayScreen {
           Text('Sheet: ' + this.sheetResult).id('lab-overlay-sheet-result')
           Button('Show toast').id('lab-overlay-show-toast').onClick(() => { this.showToast(); })
           Stack() {
-            Button('Masked action').id('lab-overlay-masked').onClick(() => { this.maskedTaps++; })
+            Button('Masked action').width('100%').height('100%').id('lab-overlay-masked').onClick(() => { this.maskedTaps++; })
             if (this.overlayVisible) {
               // Translucent layer that swallows taps aimed at the button below.
               Column().width('100%').height('100%').backgroundColor('#66000000')
@@ -418,13 +449,23 @@ struct OverlayScreen {
                 .hitTestBehavior(HitTestMode.Block)
                 .onClick(() => {})
             }
-          }
+          }.width('100%').height(56)
           Text('Masked taps: ' + this.maskedTaps).id('lab-overlay-masked-count')
           Button('Remove mask').id('lab-overlay-unmask').onClick(() => { this.overlayVisible = false; })
           Button('Request permission').id('lab-overlay-permission').onClick(() => { this.requestPermission(); })
           Text('Permission: ' + this.permission).id('lab-overlay-permission-result')
+          Button('Show temporary mask').id('lab-overlay-temporary-show').onClick(() => { this.showTemporaryOverlay(); })
+          Text('Temporary taps: ' + this.temporaryTaps).id('lab-overlay-temporary-count')
+          Stack() {
+            Button('Temporary action').width('100%').height('100%').id('lab-overlay-temporary-target')
+              .onClick(() => { this.temporaryTaps++; })
+            if (this.temporaryOverlayVisible) {
+              Column().width('100%').height('100%').backgroundColor('#66000000')
+                .id('lab-overlay-temporary-mask').hitTestBehavior(HitTestMode.Block).onClick(() => {})
+            }
+          }.width('100%').height(56)
         }.padding(16).alignItems(HorizontalAlign.Start).width('100%')
-      }.height('100%')
+      }.height('100%').id('lab-overlay-scroll')
       if (this.toast) {
         Text('已保存').fontColor(Color.White).backgroundColor('#DD333333')
           .padding({ left: 16, right: 16, top: 8, bottom: 8 }).margin(32).id('lab-toast')
@@ -452,8 +493,18 @@ struct NetworkScreen {
   @State inFlight: number = 0;
   @State rest: string = '';
   @State grpc: string = '';
+  @State grpcFacts: string = '';
   @State ws: string = '';
   @State sse: string = '';
+  @State longSse: string = '';
+  @State longSseFacts: string = '';
+  @State longSseRunning: boolean = false;
+  @State bodyAscii: string = '';
+  @State bodyAsciiFacts: string = '';
+  @State bodyBinary: string = '';
+  @State bodyBinaryFacts: string = '';
+  private requests: Map<string, LabRequestCancellation> = new Map();
+  private requestSequence: number = 0;
   @State h2: string = '';
   @State slow: string = '';
   @State drop: string = '';
@@ -461,9 +512,51 @@ struct NetworkScreen {
   @State retryOk: boolean = false;
   private flakyKey: string = Math.floor(Math.random() * 0xFFFFFFFF).toString(16);
 
-  async track(work: () => Promise<void>): Promise<void> {
+  async track(work: (cancellation: LabRequestCancellation) => Promise<void>, key: string = ''): Promise<void> {
+    const ownedKey = key.length > 0 ? key : 'request-' + (++this.requestSequence);
+    if (this.requests.has(ownedKey)) { return; }
+    const cancellation = new LabRequestCancellation();
+    this.requests.set(ownedKey, cancellation);
     this.inFlight++;
-    try { await work(); } finally { this.inFlight--; }
+    try { await work(cancellation); } finally { this.inFlight--; this.requests.delete(ownedKey); }
+  }
+
+  aboutToDisappear(): void { this.requests.forEach((request: LabRequestCancellation) => { request.cancel(); }); }
+
+  async doBody(fixture: LabBodyFixture, cancellation: LabRequestCancellation): Promise<void> {
+    if (fixture === LabBodyFixture.ASCII) { this.bodyAscii = labBodyLabel(fixture) + ': pending'; this.bodyAsciiFacts = ''; }
+    else { this.bodyBinary = labBodyLabel(fixture) + ': pending'; this.bodyBinaryFacts = ''; }
+    try {
+      const result = await labBodyFixture(fixture, cancellation);
+      if (fixture === LabBodyFixture.ASCII) { this.bodyAscii = result.summary; this.bodyAsciiFacts = result.facts; }
+      else { this.bodyBinary = result.summary; this.bodyBinaryFacts = result.facts; }
+    } catch (error) {
+      const result = labBodyLabel(fixture) + (cancellation.cancelled ? ': cancelled' : ': error: ' + (error as Error).message);
+      if (fixture === LabBodyFixture.ASCII) { this.bodyAscii = result; } else { this.bodyBinary = result; }
+    }
+  }
+
+  async doLongSse(cancellation: LabRequestCancellation): Promise<void> {
+    let received = 0;
+    let ordered = true;
+    this.longSseRunning = true;
+    this.longSseFacts = '';
+    this.longSse = 'Long SSE: receiving, received=0';
+    try {
+      const end = await labSse('/api/sse?count=100&intervalMs=100', (tick: string) => {
+        received++;
+        ordered = ordered && tick === 'tick-' + received;
+        this.longSse = 'Long SSE: receiving, received=' + received;
+      }, cancellation);
+      const complete = received === 100 && ordered && end.doneObserved && end.eofObserved;
+      this.longSseFacts = JSON.stringify({ received: received, ordered: ordered,
+        doneObserved: end.doneObserved, eofObserved: end.eofObserved, complete: complete });
+      this.longSse = 'Long SSE: ' + (complete ? 'complete' : 'incomplete') + ', received=' + received +
+        ', done=' + end.doneObserved + ', eof=' + end.eofObserved;
+    } catch (error) {
+      this.longSse = 'Long SSE: ' + (cancellation.cancelled ? 'cancelled' : 'error') + ', received=' + received +
+        (cancellation.cancelled ? '' : ': ' + (error as Error).message);
+    } finally { this.longSseRunning = false; }
   }
 
   async flaky(retry: boolean): Promise<void> {
@@ -500,7 +593,15 @@ struct NetworkScreen {
   }
 
   async doGrpc(): Promise<void> {
-    try { this.grpc = 'gRPC: ' + await labGrpcEcho('hello'); } catch (e) { this.grpc = 'gRPC: error'; }
+    this.grpcFacts = 'gRPC wire facts: pending';
+    try {
+      const reply = await labGrpcEcho('hello');
+      this.grpc = 'gRPC: ' + reply.message;
+      this.grpcFacts = labGrpcFacts(reply);
+    } catch (e) {
+      this.grpc = 'gRPC: error';
+      this.grpcFacts = 'gRPC wire facts: decode/request failed: ' + (e as Error).message;
+    }
   }
 
   async doH2(): Promise<void> {
@@ -532,10 +633,25 @@ struct NetworkScreen {
         if (this.rest.length > 0) { Text(this.rest).id('lab-net-rest-result') }
         Button('gRPC').id('lab-net-grpc').onClick(() => { this.track(() => this.doGrpc()); })
         if (this.grpc.length > 0) { Text(this.grpc).id('lab-net-grpc-result') }
+        if (this.grpcFacts.length > 0) { Text(this.grpcFacts).id('lab-net-grpc-facts') }
         Button('WebSocket').id('lab-net-ws').onClick(() => { this.track(() => this.doWs()); })
         if (this.ws.length > 0) { Text(this.ws).id('lab-net-ws-result') }
         Button('SSE').id('lab-net-sse').onClick(() => { this.track(() => this.doSse()); })
         if (this.sse.length > 0) { Text(this.sse).id('lab-net-sse-result') }
+        Button('Long SSE').id('lab-net-sse-long').enabled(!this.longSseRunning)
+          .onClick(() => { this.track((cancellation: LabRequestCancellation) => this.doLongSse(cancellation), 'sse-long'); })
+        if (this.longSse.length > 0) { Text(this.longSse).id('lab-net-sse-long-result') }
+        Button('Cancel long SSE').id('lab-net-sse-long-cancel').enabled(this.longSseRunning)
+          .onClick(() => { this.requests.get('sse-long')?.cancel(); })
+        if (this.longSseFacts.length > 0) { Text(this.longSseFacts).id('lab-net-sse-long-facts') }
+        Button('Large body').id('lab-net-body-ascii')
+          .onClick(() => { this.track((cancellation: LabRequestCancellation) => this.doBody(LabBodyFixture.ASCII, cancellation), 'body-ascii'); })
+        if (this.bodyAscii.length > 0) { Text(this.bodyAscii).id('lab-net-body-ascii-result') }
+        if (this.bodyAsciiFacts.length > 0) { Text(this.bodyAsciiFacts).id('lab-net-body-ascii-facts') }
+        Button('Binary body').id('lab-net-body-binary')
+          .onClick(() => { this.track((cancellation: LabRequestCancellation) => this.doBody(LabBodyFixture.BINARY, cancellation), 'body-binary'); })
+        if (this.bodyBinary.length > 0) { Text(this.bodyBinary).id('lab-net-body-binary-result') }
+        if (this.bodyBinaryFacts.length > 0) { Text(this.bodyBinaryFacts).id('lab-net-body-binary-facts') }
         Button('HTTP/2').id('lab-net-h2').onClick(() => { this.track(() => this.doH2()); })
         if (this.h2.length > 0) { Text(this.h2).id('lab-net-h2-result') }
         Button('Slow').id('lab-net-slow').onClick(() => { this.track(() => this.doSlow()); })

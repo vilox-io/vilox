@@ -43,7 +43,7 @@ func (a *Authority) ReconcileInput(ctx context.Context, workspace, principalID, 
 	if _, err := a.Store.GetInWorkspace(ctx, "hold", input.HoldID, workspace, &holder); err != nil {
 		return empty, err
 	}
-	if _, err := a.authorizeActReconciliation(ctx, workspace, principalID, input, holder); err != nil {
+	if _, err := a.authorizeInputReconciliation(ctx, workspace, principalID, input, holder); err != nil {
 		return empty, err
 	}
 	query := contracts.NativeActQuery{ActionID: input.InputID, SessionID: input.SessionID, WaitMs: waitMs}
@@ -225,7 +225,7 @@ func (a *Authority) persistActReconciliationLocked(ctx context.Context, workspac
 	if err != nil {
 		return err
 	}
-	principalGuards, err := a.authorizeActReconciliation(ctx, workspace, principalID, input, holder)
+	principalGuards, err := a.authorizeInputReconciliation(ctx, workspace, principalID, input, holder)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func (a *Authority) persistActReconciliationLocked(ctx context.Context, workspac
 	return a.Store.Batch(ctx, docs, "input.reconciled", input.InputID, record.Proof)
 }
 
-func (a *Authority) authorizeActReconciliation(ctx context.Context, workspace, principalID string, input contracts.NativeInput, holder contracts.Hold) ([]store.Doc, error) {
+func (a *Authority) authorizeInputReconciliation(ctx context.Context, workspace, principalID string, input contracts.NativeInput, holder contracts.Hold) ([]store.Doc, error) {
 	forbidden := errors.New("INPUT_RECONCILIATION_FORBIDDEN")
 	if principalID == "" || holder.DeviceID != input.DeviceID || holder.OwnerID != input.OwnerID {
 		return nil, forbidden

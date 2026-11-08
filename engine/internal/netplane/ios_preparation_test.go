@@ -199,7 +199,7 @@ func TestIOSPreparationRealOwnerClaimRestoreBeforeListener(t *testing.T) {
 	var ca struct {
 		Certificate string `json:"certificate"`
 	}
-	if _, e := n.DB.Get(ctx, "network_ca", "ca/w", &ca); e != nil {
+	if _, e := n.DB.Get(ctx, "network_ca", hostCARecordID, &ca); e != nil {
 		t.Fatal(e)
 	}
 	p.beforeWrite = func(count int, _ iospreparation.Swap) {
@@ -478,18 +478,21 @@ func TestIOSPreparationDeviceCAAndSessionChangesRejectNewApply(t *testing.T) {
 					t.Fatal(e)
 				}
 			case "ca":
-				other, e := EnsureCA(n.DB, "other-workspace")
+				fixtureDB, e := store.Open(t.TempDir())
 				if e != nil {
 					t.Fatal(e)
 				}
+				defer fixtureDB.Close()
+				if _, e = EnsureHostCA(fixtureDB); e != nil {
+					t.Fatal(e)
+				}
 				var saved map[string]any
-				if _, e = n.DB.Get(ctx, "network_ca", "ca/other-workspace", &saved); e != nil {
+				if _, e = fixtureDB.Get(ctx, "network_ca", hostCARecordID, &saved); e != nil {
 					t.Fatal(e)
 				}
-				if e = n.DB.Put(ctx, "network_ca", "ca/w", "w", saved); e != nil {
+				if e = n.DB.Put(ctx, "network_ca", hostCARecordID, "", saved); e != nil {
 					t.Fatal(e)
 				}
-				_ = other
 			case "session":
 				n.mu.Lock()
 				var current Session

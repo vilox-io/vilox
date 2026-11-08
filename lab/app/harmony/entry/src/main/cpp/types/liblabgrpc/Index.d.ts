@@ -1,7 +1,22 @@
-export interface LabGrpcHeaders {
-  begin(token: string, url: string): void;
-  read(token: string): Array<string>;
-  drop(token: string): void;
+export interface LabGrpcProxy {
+  host: string;
+  port: number;
+  exclusionList: Array<string>;
+  username?: string;
+  password?: string;
 }
-declare const headers: LabGrpcHeaders;
-export default headers;
+export interface LabGrpcResponse {
+  responseCode: number;
+  httpVersion: string;
+  requestCount: number;
+  headers: Record<string, string>;
+  trailers: Record<string, string>;
+  body: ArrayBuffer;
+}
+export interface LabGrpcTransport {
+  post(token: string, url: string, headers: Record<string, string>, body: ArrayBuffer,
+    proxy: LabGrpcProxy): Promise<LabGrpcResponse>;
+  cancel(token: string): void;
+}
+declare const transport: LabGrpcTransport;
+export default transport;

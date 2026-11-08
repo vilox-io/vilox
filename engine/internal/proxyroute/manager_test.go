@@ -30,7 +30,12 @@ func (p *routeProbe) OpenProxyRoute(_ context.Context, route Route) (string, err
 	}
 	return Proof("route-open", route), nil
 }
-func (p *routeProbe) CloseProxyRoute(_ context.Context, route Route) (string, error) {
+func (p *routeProbe) CloseProxyRoute(_ context.Context, route Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
+	if route.Kind == "reverse" {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	p.close++
 	if p.closing != nil {
 		return p.closing(route)

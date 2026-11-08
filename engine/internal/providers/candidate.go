@@ -25,7 +25,9 @@ func ValidateCandidate(c contracts.NativeCandidate, d contracts.Device, options 
 	if err != nil {
 		return err
 	}
-	return validateNativeTree(c.Tree, c.TreeStructure, width, height, options.NeedsVisibility())
+	// A scoped query needs complete structure, not visibility for unrelated nodes.
+	// The selector and requested value still reject unknown facts at consumption.
+	return validateNativeTree(c.Tree, c.TreeStructure, width, height, options.NeedsVisibility() && len(options.Selectors) == 0)
 }
 
 func validateViewport(view map[string]any) (int, int, error) {

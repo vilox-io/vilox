@@ -23,6 +23,7 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 	encoder := json.NewEncoder(output)
 	var client *appsdk.Client
 	var session string
+	var sessionManifestHash string
 	var discovery appsdk.Discovery
 	var paired bool
 	defer func() {
@@ -59,6 +60,11 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 				break
 			}
 			var err error
+			sessionManifestHash, err = sdkManifestHash()
+			if err != nil {
+				fail(err.Error())
+				break
+			}
 			switch request.Mode {
 			case "dial":
 				client, err = appsdk.Dial(ctx, request.Address)
@@ -123,15 +129,27 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 			session = hex.EncodeToString(id[:])
 			response.SessionID = session
 			fillDiscovery(&response, discovery, paired)
+			response.Identity["manifestHash"] = sessionManifestHash
 		case "discover":
 			if client == nil || request.SessionID != session {
 				fail("APP_SDK_SESSION_NOT_CONNECTED")
 				break
 			}
 			fillDiscovery(&response, discovery, paired)
-		case "call":
-			if client == nil || request.SessionID != session {
-				fail("APP_SDK_SESSION_NOT_CONNECTED")
+			response.Identity["manifestHash"] = sessionManifestHash
+		case "call", "lookup":
+			response.SessionID = request.SessionID
+			if request.Operation == "lookup" || client == nil || request.SessionID != session {
+				response.Settlement, response.Dispatched = "unknown", true
+			}
+			if request.Operation == "lookup" {
+				if request.ExpectedSDKDeviceID == "" {
+					fail("APP_SDK_EXPECTED_DEVICE_ID_REQUIRED")
+					break
+				}
+			}
+			if request.SessionID == "" || request.Tool == "" {
+				fail("APP_SDK_RECEIPT_IDENTITY_MISMATCH")
 				break
 			}
 			var params map[string]any
@@ -139,6 +157,47 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 			decoder.UseNumber()
 			if decoder.Decode(&params) != nil || params == nil || decoder.Decode(new(any)) != io.EOF {
 				fail("APP_SDK_PARAMETERS_INVALID")
+				break
+			}
+			manifestHash, err := sdkManifestHash()
+			if err != nil {
+				fail(err.Error())
+				break
+			}
+			deviceID := request.ExpectedSDKDeviceID
+			if request.Operation == "call" && request.SessionID == session {
+				deviceID = discovery.DeviceID
+				response.Identity = map[string]any{"deviceId": deviceID, "manifestHash": manifestHash}
+				if manifestHash != sessionManifestHash || request.ExpectedSDKDeviceID != "" && request.ExpectedSDKDeviceID != deviceID {
+					fail("APP_SDK_RECEIPT_IDENTITY_MISMATCH")
+					break
+				}
+			}
+			if deviceID == "" {
+				fail("APP_SDK_SESSION_NOT_CONNECTED")
+				break
+			}
+			journal, err := newSDKReceiptJournal(request, params, manifestHash, deviceID)
+			if err != nil {
+				fail(err.Error())
+				break
+			}
+			if request.Operation == "lookup" || client == nil || request.SessionID != session {
+				response, err = journal.lookup()
+				if err != nil {
+					fail(err.Error())
+				}
+				break
+			}
+			admission, saved, err := journal.admit()
+			if saved != nil {
+				response = *saved
+			}
+			if err != nil {
+				fail(err.Error())
+				break
+			}
+			if saved != nil {
 				break
 			}
 			result := client.Invoke(ctx, request.RequestID, request.Tool, params)
@@ -151,6 +210,10 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 				client = nil
 				response.State = "closed"
 			}
+			if err := admission.complete(response); err != nil {
+				response = journal.unknown(deviceID)
+			}
+			admission.close()
 		case "close":
 			if client == nil || request.SessionID != session {
 				fail("APP_SDK_SESSION_NOT_CONNECTED")

@@ -27,8 +27,9 @@ func AdoptFD(ctx context.Context, fd int, config Config) (*Tunnel, bool, error) 
 	packets := os.NewFile(uintptr(fd), "vilox-tun")
 	tunnel, err := New(ctx, packets, config)
 	if err != nil {
-		closed := packets.Close()
-		return nil, closed == nil, errors.Join(err, closed)
+		var failure *ConstructionError
+		closed := errors.As(err, &failure) && failure.PacketClosed && failure.ProducersRetired
+		return nil, closed, err
 	}
 	return tunnel, false, nil
 }

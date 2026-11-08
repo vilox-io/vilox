@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/workersup"
+	"errors"
 )
 
 func interruptedAttempt(attempt contracts.Attempt) bool {
@@ -20,9 +22,11 @@ func interruptedAttempt(attempt contracts.Attempt) bool {
 	return attempt.Lifecycle == "interrupted"
 }
 
-// Each iteration launches a complete author process with fresh fixtures, hooks,
-// node handles and Mock state. Recovery never resumes an instruction offset.
-func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network attemptNetwork) bool {
+// runCase reports whether the device queue may advance, independently of the
+// sealed case verdict. Each iteration launches a complete author process with
+// fresh fixtures, hooks, node handles and Mock state. Recovery never resumes an
+// instruction offset.
+func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network attemptNetwork, assignment contracts.RunCellAssignment) bool {
 	assertionRetries, recoveries := 0, 0
 	qualificationPasses := 0
 	previous, reason := "", ""
@@ -35,8 +39,17 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 		if err != nil || currentHold.State != "active" {
 			return false
 		}
-		attempt := o.runAttempt(ctx, run, definition, test, current, currentHold, network, index, previous, reason)
+		attempt, attemptErr := o.runAttempt(ctx, run, definition, test, current, currentHold, network, index, previous, reason, assignment)
+		if attemptErr != nil {
+			var admission *authority.Error
+			// This candidate never registered, dispatched or wrote an Attempt. Its
+			// assignment changed concurrently; take fresh work without inventing a fail.
+			return index == 0 && errors.As(attemptErr, &admission) && admission.Code == "RUN_ASSIGNMENT_CHANGED" && admission.NotAdmitted && admission.Settlement == "not_sent"
+		}
 		if ctx.Err() != nil || attempt.SealedAt == "" {
+			return false
+		}
+		if contains(attempt.Verdict.Flags, "producer_facts_unavailable") {
 			return false
 		}
 		// RequiredForVerdict preserves business/fixture cleanup failures in the
@@ -47,8 +60,13 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 			}
 		}
 		if run.Kind == "qualification" {
-			if attempt.Lifecycle != "completed" || attempt.Verdict.Headline != "pass" || interruptedAttempt(attempt) {
+			if interruptedAttempt(attempt) {
 				return false
+			}
+			// A settled failure ends this case's qualification without retrying it;
+			// its sealed result does not prevent independent cases from running.
+			if attempt.Lifecycle != "completed" || attempt.Verdict.Headline != "pass" {
+				return true
 			}
 			qualificationPasses++
 			if qualificationPasses < 2 {

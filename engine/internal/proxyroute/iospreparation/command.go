@@ -13,7 +13,14 @@ import (
 // Command invokes a prebuilt ProxyPreferences component by absolute path, without
 // a shell, sudo, AppleScript or runtime compilation. Component packaging remains
 // an explicit integration obligation. Nothing mutates merely by constructing it.
-type Command struct{ Executable string }
+type Command struct {
+	Executable   string
+	transactions *commandTransactions
+}
+
+func NewCommand(executable, journalRoot string) Command {
+	return Command{Executable: executable, transactions: &commandTransactions{root: journalRoot, active: map[string]*commandTransaction{}}}
+}
 
 func (c Command) invoke(ctx context.Context, op string, in, out any) error {
 	if !filepath.IsAbs(c.Executable) {
@@ -47,6 +54,11 @@ func (c Command) invoke(ctx context.Context, op string, in, out any) error {
 	return nil
 }
 func (c Command) Read(ctx context.Context) (s Snapshot, e error) {
+	if c.transactions != nil {
+		if e = c.transactions.settle(ctx); e != nil {
+			return
+		}
+	}
 	e = c.invoke(ctx, "read", nil, &s)
 	return
 }
@@ -55,7 +67,10 @@ func (c Command) Swap(ctx context.Context, s Swap) (r SwapReceipt, e error) {
 	if err != nil {
 		return SwapReceipt{Outcome: "rejected", Code: err.Error()}, nil
 	}
-	e = c.invoke(ctx, "swap", request, &r)
+	if c.transactions == nil {
+		return r, errors.New("IOS_PROXY_TRANSACTION_COMPONENT_REQUIRED")
+	}
+	r, e = c.transactionSwap(ctx, request)
 	return
 }
 func (c Command) SystemAuthorizationRequired() bool { return true }

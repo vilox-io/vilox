@@ -11,9 +11,38 @@ import (
 
 // PlatformProvider uses official platform tools. Unverified input stays unavailable.
 type PlatformProvider struct {
-	Name, Tool string
-	Registry   *AgentRegistry
-	DialAgent  func(context.Context, contracts.Device, string) (*Agent, error)
+	Name, Tool  string
+	Registry    *AgentRegistry
+	DialAgent   func(context.Context, contracts.Device, string) (*Agent, error)
+	RuntimeBoot func(context.Context, contracts.Device, contracts.NativeHello) (RuntimeBootIdentity, error)
+}
+
+// A runtime boot is separate from the execution session and the host's Agent.
+// Source records which platform fact produced the opaque identity.
+type RuntimeBootIdentity struct {
+	Value, Source string
+}
+
+func (p *PlatformProvider) observeRuntimeBoot(ctx context.Context, d *contracts.Device, hello contracts.NativeHello) map[string]any {
+	d.BootIdentity = ""
+	var proof RuntimeBootIdentity
+	err := errors.New("DEVICE_BOOT_IDENTITY_UNAVAILABLE")
+	if p.RuntimeBoot != nil {
+		proof, err = p.RuntimeBoot(ctx, *d, hello)
+	}
+	if err == nil && (proof.Value == "" || proof.Source == "") {
+		err = errors.New("DEVICE_BOOT_IDENTITY_UNCONFIRMED")
+	}
+	if d.Readiness == nil {
+		d.Readiness = map[string]contracts.Readiness{}
+	}
+	if err != nil {
+		d.Readiness["boot"] = contracts.Readiness{Status: "unavailable", Basis: err.Error(), CheckedAt: store.Now()}
+		return map[string]any{"bootIdentity": "", "bootIdentitySource": "", "bootIdentityError": err.Error()}
+	}
+	d.BootIdentity = proof.Value
+	d.Readiness["boot"] = contracts.Readiness{Status: "ready", Basis: proof.Source, CheckedAt: store.Now()}
+	return map[string]any{"bootIdentity": proof.Value, "bootIdentitySource": proof.Source, "bootIdentityError": ""}
 }
 
 func (p *PlatformProvider) openAgent(ctx context.Context, d contracts.Device, endpoint string) (*Agent, error) {
@@ -135,6 +164,9 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 	if err != nil {
 		return err
 	}
+	if agent.ConnectionGeneration() != d.ConnectionGeneration {
+		return ErrNativeControlIdentityChanged
+	}
 	var hello contracts.NativeHello
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
 		var protocol *ProtocolError
@@ -224,6 +256,8 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 		return d, e
 	}
 	retained = true
+	d.ConnectionGeneration = agent.ConnectionGeneration()
+	p.observeRuntimeBoot(ctx, &d, hello)
 	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
 	return d, nil
 }

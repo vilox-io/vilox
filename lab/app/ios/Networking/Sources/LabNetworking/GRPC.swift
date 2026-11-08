@@ -30,45 +30,133 @@ public struct LabGRPCResponse: Sendable {
     public let body: Data
 
     public func echoMessage() throws -> String {
+        try echoReply().message
+    }
+
+    public func echoReply() throws -> LabEchoReply {
         guard status == 0 else { throw LabGRPCError.status(status, statusMessage, trailers) }
         let bytes = Array(body)
         guard bytes.count >= 5, bytes[0] == 0 else { throw LabGRPCError.invalidResponse("missing or compressed unary message") }
         let length = bytes[1...4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         guard Int(length) == bytes.count - 5 else { throw LabGRPCError.invalidResponse("unary frame length") }
-        var offset = 5, message = ""
-        func varint() throws -> UInt64 {
-            var value: UInt64 = 0
-            for shift in stride(from: 0, to: 70, by: 7) {
-                guard offset < bytes.count else { throw LabGRPCError.truncated }
-                let byte = bytes[offset]; offset += 1
-                guard shift != 63 || byte <= 1 else { throw LabGRPCError.invalidResponse("protobuf varint overflow") }
-                value |= UInt64(byte & 127) << shift
-                if byte < 128 { return value }
+        return try LabEchoReply.decode(Array(bytes.dropFirst(5)))
+    }
+}
+
+// Mirrors the canonical lab/proto/lab.proto. nil represents actual wire absence.
+public struct LabEchoChild: Sendable {
+    public var label: String?
+    public var retained = ""
+    public var stable = ""
+}
+
+public enum LabEchoSelection: Sendable {
+    case selected(LabEchoChild)
+    case alternate(String)
+}
+
+public struct LabEchoReply: Sendable {
+    public var message = ""
+    public var count: Int64 = 0
+    public var explicitEmpty: String?
+    public var selection: LabEchoSelection?
+    public var child: LabEchoChild?
+
+    fileprivate static func decode(_ bytes: [UInt8]) throws -> LabEchoReply {
+        var reader = EchoProtoReader(bytes: bytes)
+        var reply = LabEchoReply()
+        while reader.hasNext {
+            let tag = try reader.tag()
+            switch tag.field {
+            case 1: reply.message = try reader.string(tag)
+            case 2: reply.count = Int64(bitPattern: try reader.int64(tag))
+            case 3: reply.explicitEmpty = try reader.string(tag)
+            case 4:
+                // Same message member merges; a different active oneof member is replaced.
+                let previous: LabEchoChild
+                if case .selected(let child) = reply.selection { previous = child }
+                else { previous = LabEchoChild() }
+                reply.selection = .selected(try decodeChild(reader.message(tag), previous: previous))
+            case 5: reply.selection = .alternate(try reader.string(tag))
+            case 6: reply.child = try decodeChild(reader.message(tag), previous: reply.child ?? LabEchoChild())
+            default: try reader.skip(tag)
             }
-            throw LabGRPCError.invalidResponse("protobuf varint")
         }
-        while offset < bytes.count {
-            let tag = try varint()
-            guard tag >> 3 > 0 else { throw LabGRPCError.invalidResponse("protobuf field zero") }
-            var skip = 0
-            switch tag & 7 {
-            case 0: _ = try varint()
-            case 1: skip = 8
-            case 5: skip = 4
-            case 2:
-                let count = try varint()
-                guard count <= UInt64(bytes.count - offset) else { throw LabGRPCError.truncated }
-                skip = Int(count)
-                if tag >> 3 == 1 {
-                    guard let text = String(bytes: bytes[offset..<offset + skip], encoding: .utf8) else { throw LabGRPCError.invalidResponse("protobuf UTF-8") }
-                    message = text
-                }
-            default: throw LabGRPCError.invalidResponse("protobuf wire type")
+        return reply
+    }
+
+    private static func decodeChild(_ bytes: [UInt8], previous: LabEchoChild) throws -> LabEchoChild {
+        var reader = EchoProtoReader(bytes: bytes)
+        var child = previous
+        while reader.hasNext {
+            let tag = try reader.tag()
+            switch tag.field {
+            case 1: child.label = try reader.string(tag)
+            case 2: child.retained = try reader.string(tag)
+            case 3: child.stable = try reader.string(tag)
+            default: try reader.skip(tag)
             }
-            guard skip <= bytes.count - offset else { throw LabGRPCError.truncated }
-            offset += skip
         }
-        return message
+        return child
+    }
+}
+
+private struct EchoProtoReader {
+    struct Tag { let field: Int; let wire: UInt64 }
+    let bytes: [UInt8]
+    private var offset = 0
+    init(bytes: [UInt8]) { self.bytes = bytes }
+    var hasNext: Bool { offset < bytes.count }
+
+    mutating func tag() throws -> Tag {
+        let value = try varint(), field = value >> 3
+        guard field > 0, field <= 0x1FFFFFFF else { throw LabGRPCError.invalidResponse("protobuf field tag") }
+        return Tag(field: Int(field), wire: value & 7)
+    }
+    mutating func int64(_ tag: Tag) throws -> UInt64 {
+        try requireWire(tag, 0)
+        return try varint()
+    }
+    mutating func string(_ tag: Tag) throws -> String {
+        guard let value = String(bytes: try message(tag), encoding: .utf8) else {
+            throw LabGRPCError.invalidResponse("protobuf UTF-8")
+        }
+        return value
+    }
+    mutating func message(_ tag: Tag) throws -> [UInt8] {
+        try requireWire(tag, 2)
+        let length = try varint()
+        guard length <= UInt64(bytes.count - offset) else { throw LabGRPCError.truncated }
+        let end = offset + Int(length)
+        defer { offset = end }
+        return Array(bytes[offset..<end])
+    }
+    mutating func skip(_ tag: Tag) throws {
+        switch tag.wire {
+        case 0: _ = try varint()
+        case 1: try advance(8)
+        case 2: _ = try message(tag)
+        case 5: try advance(4)
+        default: throw LabGRPCError.invalidResponse("protobuf wire type")
+        }
+    }
+    private func requireWire(_ tag: Tag, _ wire: UInt64) throws {
+        guard tag.wire == wire else { throw LabGRPCError.invalidResponse("wire type for protobuf field \(tag.field)") }
+    }
+    private mutating func advance(_ count: Int) throws {
+        guard count <= bytes.count - offset else { throw LabGRPCError.truncated }
+        offset += count
+    }
+    private mutating func varint() throws -> UInt64 {
+        var value: UInt64 = 0
+        for shift in stride(from: 0, to: 70, by: 7) {
+            guard hasNext else { throw LabGRPCError.truncated }
+            let byte = bytes[offset]; offset += 1
+            guard shift != 63 || byte <= 1 else { throw LabGRPCError.invalidResponse("protobuf varint overflow") }
+            value |= UInt64(byte & 127) << shift
+            if byte < 128 { return value }
+        }
+        throw LabGRPCError.invalidResponse("protobuf varint")
     }
 }
 

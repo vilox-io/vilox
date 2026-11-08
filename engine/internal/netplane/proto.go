@@ -3,6 +3,8 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/protodescriptor"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +30,20 @@ var protoCompileMemory = newCaptureMemory(128<<20, 128<<20)
 // Input limits and conservative descriptor/AST reservations bound admitted
 // compiler work. The charge covers both compilation and retained descriptors;
 // it is not a claim that source bytes measure exact Go heap usage.
-func protoSchemaCharge(sources map[string]string, roots []string) (int, error) {
+func protoSchemaCharge(sources map[string]string, roots []string, descriptorBase64 string) (int, error) {
+	if descriptorBase64 != "" {
+		if sources != nil || roots != nil {
+			return 0, errors.New("PROTO_SCHEMA_SOURCE_EXCLUSIVE")
+		}
+		if len(descriptorBase64) > base64.StdEncoding.EncodedLen(16<<20) {
+			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+		charge := 1<<20 + base64.StdEncoding.DecodedLen(len(descriptorBase64))*64 + 32<<10
+		if charge > 128<<20 {
+			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+		return charge, nil
+	}
 	if len(sources) == 0 || len(sources) > 256 || len(roots) == 0 || len(roots) > 256 {
 		return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
 	}
@@ -51,10 +66,41 @@ func protoSchemaCharge(sources map[string]string, roots []string) (int, error) {
 }
 
 func CompileProto(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
-	charge, err := protoSchemaCharge(sources, roots)
+	charge, err := protoSchemaCharge(sources, roots, "")
 	if err != nil {
 		return nil, err
 	}
+	return withProtoAdmission(ctx, charge, func(ctx context.Context) (*Schemas, error) {
+		return compileProtoSources(ctx, sources, roots)
+	})
+}
+
+// LoadProto accepts one frozen schema closure: text sources with roots, or an
+// encoded FileDescriptorSet. Both consume the same bounded loader admission.
+func LoadProto(ctx context.Context, sources map[string]string, roots []string, descriptorBase64 string) (*Schemas, error) {
+	if descriptorBase64 == "" {
+		return CompileProto(ctx, sources, roots)
+	}
+	charge, err := protoSchemaCharge(sources, roots, descriptorBase64)
+	if err != nil {
+		return nil, err
+	}
+	return withProtoAdmission(ctx, charge, func(ctx context.Context) (*Schemas, error) {
+		data, err := base64.StdEncoding.Strict().DecodeString(descriptorBase64)
+		if err != nil || base64.StdEncoding.EncodeToString(data) != descriptorBase64 {
+			return nil, errors.New("PROTO_DESCRIPTOR_BASE64_INVALID")
+		}
+		if len(data) > 16<<20 {
+			return nil, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return DescriptorSet(data)
+	})
+}
+
+func withProtoAdmission(ctx context.Context, charge int, load func(context.Context) (*Schemas, error)) (*Schemas, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	select {
@@ -67,6 +113,14 @@ func CompileProto(ctx context.Context, sources map[string]string, roots []string
 		return nil, errors.New("PROTO_COMPILE_MEMORY_BUDGET_EXCEEDED")
 	}
 	defer protoCompileMemory.release("compiler", charge)
+	schemas, err := load(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return schemas, err
+}
+
+func compileProtoSources(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
 	for n := range sources {
 		if path.Clean(n) != n || strings.HasPrefix(n, "/") || strings.HasPrefix(n, "../") || strings.Contains(n, "\\") {
 			return nil, errors.New("schema import outside frozen asset closure")
@@ -103,11 +157,7 @@ func CompileProto(ctx context.Context, sources map[string]string, roots []string
 	return &Schemas{files}, e
 }
 func DescriptorSet(b []byte) (*Schemas, error) {
-	var set descriptorpb.FileDescriptorSet
-	if e := proto.Unmarshal(b, &set); e != nil {
-		return nil, e
-	}
-	f, e := protodesc.NewFiles(&set)
+	f, e := protodescriptor.Parse(b)
 	if e != nil {
 		return nil, e
 	}
@@ -116,6 +166,16 @@ func DescriptorSet(b []byte) (*Schemas, error) {
 
 // Patch is the generated protocol DTO. The network implementation does not maintain a second patch contract.
 type Patch = contracts.ProtoPatch
+
+func requireExplicitOneofSwitch(target protoreflect.Message, field protoreflect.FieldDescriptor, operation string) error {
+	if one := field.ContainingOneof(); one != nil && !one.IsSynthetic() {
+		active := target.WhichOneof(one)
+		if active != nil && active.Number() != field.Number() && operation != "switchOneof" {
+			return errors.New("oneof change requires switchOneof")
+		}
+	}
+	return nil
+}
 
 func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, error) {
 	value, err := s.patchMessage(message, raw, patches)
@@ -156,6 +216,10 @@ func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (pro
 				absentParent = absentParent || !target.Has(field)
 				target = target.Get(field).Message()
 			} else {
+				// Mutable can switch an enclosing oneof before reaching the leaf.
+				if err := requireExplicitOneofSwitch(target, field, p.Op); err != nil {
+					return nil, err
+				}
 				target = target.Mutable(field).Message()
 			}
 		}
@@ -169,11 +233,8 @@ func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (pro
 				target.Clear(field)
 			}
 		case "set", "switchOneof":
-			if one := field.ContainingOneof(); one != nil && !one.IsSynthetic() {
-				active := target.WhichOneof(one)
-				if active != nil && active.Number() != field.Number() && p.Op != "switchOneof" {
-					return nil, errors.New("oneof change requires switchOneof")
-				}
+			if err := requireExplicitOneofSwitch(target, field, p.Op); err != nil {
+				return nil, err
 			}
 			value := p.Value
 			if !json.Valid(value) {

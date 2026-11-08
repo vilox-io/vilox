@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from "node:url";
-import { collect } from "./runner-collect.js";
+import { collect, projectRunConfiguration } from "./runner-collect.js";
 import { attempt } from "./runner-attempt.js";
 import { runLane } from "./worker-lane.js";
 import {AuthorRuntimeError,authorErrorEnvelope} from "./author-error.js";
@@ -14,8 +14,9 @@ async function main() {
   process.on("SIGTERM", () => abort.abort());
   process.on("SIGINT", () => abort.abort());
   if (mode === "collect" && input && output) return collect(input, output, abort.signal);
+  if (mode === "project-config" && input && output) return projectRunConfiguration(input, output, abort.signal);
   if (mode === "attempt" && input && output) return attempt(input, output, abort.signal);
-  throw new Error("Usage: vilox-worker collect INPUT_JSON SNAPSHOT_JSON | attempt SNAPSHOT_JSON TEST_ID | lane");
+  throw new Error("Usage: vilox-worker collect INPUT_JSON SNAPSHOT_JSON | project-config INPUT_JSON CONFIG_JSON | attempt SNAPSHOT_JSON TEST_ID | lane");
 }
 
 // CLI output remains available to authors. Engine results always use the
@@ -31,7 +32,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       if ((value as { status?: string }).status === "error") process.exitCode = 1;
     }
   }).catch(error => {
-    const code = publicWorkerError(error instanceof AuthorRuntimeError ? error.cause : error, process.argv[2] === "collect");
+    const code = publicWorkerError(error instanceof AuthorRuntimeError ? error.cause : error, ["collect", "project-config"].includes(process.argv[2]));
     result(error instanceof AuthorRuntimeError ? { ...authorErrorEnvelope(error), error: code === "WORKER_FAILED" ? error.code : code } : { error: code });
     process.exitCode = 65;
   });

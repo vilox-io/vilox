@@ -283,9 +283,13 @@ bool Serve(int client) {
     alarm(25);
     bool ok = false;
     std::string body;
-    if (request.line == "GET " + route + "layout HTTP/1.1" && request.body.empty()) {
+    const bool windowLayout = request.line == "GET " + route + "window-layout HTTP/1.1";
+    if ((request.line == "GET " + route + "layout HTTP/1.1" || windowLayout) && request.body.empty()) {
         layout.clear(); captured = false;
-        const int result = functions.startCapture(Text{"dumpLayout", 10}, ReceiveLayout, Text{"{}", 2});
+        // Editor identity inventory excludes neighboring-window occlusion;
+        // pointer visibility still comes only from the merged layout route.
+        const std::string options = windowLayout ? "{\"mergeWindow\":\"false\"}" : "{}";
+        const int result = functions.startCapture(Text{"dumpLayout", 10}, ReceiveLayout, Text{options.data(), options.size()});
         ok = result == RETCODE_SUCCESS && captured;
         if (ok) body = "\"layout\":" + layout;
         layout.clear();

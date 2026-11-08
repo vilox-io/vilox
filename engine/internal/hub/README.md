@@ -80,7 +80,7 @@ recorded separately. No client automatically retries mutations.
 | `tasks.claim/owned/dispatch/renew/bind/cancelDispatch/complete` | Only the registered owning machine. Claim is atomic, ordered by priority descending then submission time/id, and requires a fresh device report, matching capabilities/platform/hardware and a deployed case version. |
 | `artifacts.put/get` | Only the original lease's agent uploads; authorized project readers download original bytes and integrity metadata. No public artifact URL or unauthenticated bucket. |
 | `requests.get` | Reads only this principal's original receipt and rechecks current team/project permissions. Site owner may omit team/project to recover a lost `teams.create` receipt. |
-| `outbox.list/ack` | Project readers inspect immutable task-transition snapshots; editors acknowledge. No notification is sent externally. |
+| `outbox.list/ack` | Project readers inspect immutable task-transition snapshots; editors acknowledge. Optional `notify` explicitly delivers these snapshots to configured webhook targets before acknowledging them. |
 | `reports.daily` | Counts the current states/outcomes of tasks **created on the requested UTC day** in the authorized project. It is not a count of runs completed during that day. |
 
 Provisioning order is `teams.create`, `projects.create`, `members.put` and
@@ -118,6 +118,7 @@ behalf, and does not prove source equivalence from a configured hash.
   "schema": "/absolute/checkout/contracts/hub.schema.json",
   "teamId": "team_id_from_create",
   "engineSocket": "/absolute/operator-owned/engine.operator.sock",
+  "deviceIds": ["exact_device_id_from_that_engine"],
   "projects": {
     "project_id_from_create": {
       "workspaceId": "this_machine_local_workspace",
@@ -142,6 +143,21 @@ of the original request ownership, not a disposable cache. `--once` performs one
 and leaves active work owned for later reconciliation. An error exits visibly;
 restart with the same mapping/credentials to read original work. A deployment
 mapping change cannot silently rebind an active lease.
+
+`deviceIds` explicitly selects this node's Engine device IDs before readiness
+filtering. A selected device that is absent, busy, fenced or not ready is not
+advertised; the selection does not invent device facts. An empty list, empty ID,
+surrounding whitespace or duplicate ID is a local configuration error. Omit the
+field to retain the whole-Engine inventory mode. Two agents sharing an Engine
+must use distinct agent credentials, private state roots and disjoint explicit
+device selections; separate state roots alone do not partition its inventory.
+Each agent can also select its own Engine socket. No second Mac is required by
+this local process model, but two agents on one Mac do not prove cross-Mac use.
+
+The selection applies only to newly reported inventory and subsequent claims.
+Previously owned tasks still reconcile their original lease, device, workspace
+and frozen definition even if their device is no longer selected. Changing the
+selection neither releases existing ownership nor replays or reassigns a Run.
 
 The agent talks only to the existing local public Engine operator UDS:
 `device.list`, `run.start`, `request.status`, `run.status`, `run.cancel`,
@@ -236,10 +252,100 @@ is no automatic re-export after expiration and no fake successful archive when
 the explicit state directory is absent. All Hub artifact reads still require
 the original team/project permission and verify the stored bytes' hash.
 
+## Authorized notifications
+
 The durable outbox contains original task transition snapshots, including an
-expired unknown state even after later settlement. It is ready for an explicitly
-configured authorized notification consumer. This implementation never calls
-WeCom, webhooks, email or any other external notification system.
+expired unknown state even after later settlement. Starting `serve` or `agent`
+does not send notifications. The separate `notify` command requires a private,
+explicit configuration for one authorized project and its fixed webhook targets.
+It never takes destination URLs from task payloads. Remote targets require
+HTTPS; literal loopback HTTP is supported for local receivers. Redirects are
+not followed. This is a generic JSON webhook sender, not a WeCom/email adapter.
+
+Create a mode-0600 configuration file at an absolute path, for example
+`/private/vilox/notifications.json`:
+
+```json
+{
+  "hubUrl": "https://hub.example.com",
+  "tokenFile": "/private/vilox/editor.token",
+  "schema": "/absolute/vilox/contracts/hub.schema.json",
+  "teamId": "team_returned_by_hub",
+  "projectId": "project_returned_by_hub",
+  "pollSeconds": 30,
+  "timeoutSeconds": 15,
+  "targets": [
+    {
+      "targetId": "authorized-test-results",
+      "url": "https://receiver.example.com/vilox",
+      "tokenFile": "/private/vilox/receiver.token"
+    }
+  ]
+}
+```
+
+Use the original returned team/project IDs and a principal permitted to read
+and acknowledge that project's outbox. Token files also require absolute paths
+and mode 0600. Target `tokenFile` is optional; when present it supplies a Bearer
+token. The configuration authorizes all initially unacknowledged events in that
+project for every listed target, including historical events. Already
+acknowledged events are not newly imported.
+
+```sh
+# Continuously consume only this configured project and target set.
+vilox-hub notify --config /private/vilox/notifications.json \
+  --state-root /private/vilox/notification-consumer
+
+# Alternatively, perform one pass and exit; incomplete delivery exits nonzero.
+vilox-hub notify --config /private/vilox/notifications.json \
+  --state-root /private/vilox/notification-consumer --once
+
+# Inspect retained attempts, HTTP failures, unknown sends and ACK state.
+# This does not poll the Hub, send messages or retry acknowledgements.
+vilox-hub notify --config /private/vilox/notifications.json \
+  --state-root /private/vilox/notification-consumer --status
+
+# After inspecting unknown outcomes, explicitly authorize one resend of all
+# retained ambiguous deliveries in this consumer, using the same delivery IDs.
+vilox-hub notify --config /private/vilox/notifications.json \
+  --state-root /private/vilox/notification-consumer --once --retry-unknown
+```
+
+Retain **one notification consumer state root per project**. The existing
+outbox acknowledgement is project-global, not a subscription cursor; independent
+consumer roots or concurrent manual acknowledgements do not provide coordinated
+fan-out. Configure multiple destinations in the same consumer instead. Its
+state directory has an exclusive process lock and durable SQLite journal. The
+source, project, target URLs and credential fingerprints are bound to that
+journal. A changed authorization is rejected rather than silently rebinding
+pending deliveries; preserve the original configuration and state while work is
+unresolved. Credential/target migration requires a deliberate operational plan.
+
+Each target receives `application/json` with `protocol: "vilox-notification/1"`,
+`deliveryId`, `targetId`, `teamId`, `projectId` and the original `event` snapshot.
+The stable delivery ID is also sent as `Idempotency-Key`. A sending attempt is
+persisted before HTTP dispatch. A 2xx receipt records endpoint acceptance;
+non-2xx status records `failed` and is retried on a later consumption pass.
+Delivered targets are not sent again when another target fails or after restart.
+Only after every configured target is recorded as delivered does the consumer
+acknowledge the event. An ACK with a lost response retains its request ID and
+recovers the original Hub receipt through `requests.get` before continuing.
+
+A transport failure or process interruption without a receipt remains `unknown`;
+reopening the journal records interrupted sends as unknown. Normal consumption
+does not resend them. The explicit one-pass retry above retains the original
+delivery ID and previous attempts. Go transport replay and HTTP redirects are
+disabled for notification sends. HTTP 2xx does not prove that a human read the
+message, and even an explicit retry may duplicate remote effects unless the
+receiver deduplicates `Idempotency-Key`. Network exactly-once delivery is not
+claimed. Status output omits tokens, target URLs and task payloads; the private
+journal retains authorized target bindings and original snapshots.
+
+Owned loopback acceptance exercised a real Hub, two HTTP receivers and three
+events: 503 failure/restart continuation, interrupted send remaining unknown,
+explicit resend with the same delivery ID, lost ACK response recovery, and
+target-change rejection. Six retained target deliveries required eight HTTP
+attempts. No external notification destination or shared Engine/device was used.
 
 ## Verification and remaining delivery evidence
 

@@ -41,7 +41,7 @@ func equalJSON(a, b json.RawMessage) bool {
 
 func newPlan(req Request, snap Snapshot) (Plan, error) {
 	b := req.Binding
-	for _, v := range []string{b.EngineInstance, b.WorkspaceID, b.SessionID, b.ListenerID, b.HostAddress, b.SessionGeneration, b.NetworkBindingID, b.RouteID, b.DeviceID, b.PlatformIdentity, b.DebugTarget, b.BootIdentity, b.ConnectionGeneration, b.AppID} {
+	for _, v := range []string{b.EngineInstance, b.WorkspaceID, b.SessionID, b.ListenerID, b.HostAddress, b.SessionGeneration, b.NetworkBindingID, b.RouteID, b.DeviceID, b.PlatformIdentity, b.DebugTarget, b.BootIdentity, b.ConnectionGeneration} {
 		if strings.TrimSpace(v) == "" {
 			return Plan{}, ErrInvalid
 		}

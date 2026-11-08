@@ -679,8 +679,8 @@ func TestTransparentTLSNoSNIOverrideUsesHTTPAuthorityAndKeepsIPValidation(t *tes
 	}
 }
 
-func TestTransparentH2CExplicitlyUnavailableWithoutInventingHTTPFlow(t *testing.T) {
-	for _, wire := range []string{"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", "GET / HTTP/1.1\r\nHost: h2c.invalid\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n"} {
+func TestTransparentH2CUpgradeExplicitlyUnavailableWithoutInventingHTTPFlow(t *testing.T) {
+	for _, wire := range []string{"GET / HTTP/1.1\r\nHost: h2c.invalid\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n"} {
 		t.Run(strings.SplitN(wire, " ", 2)[0], func(t *testing.T) {
 			n := setupNet(t)
 			s, binding, _ := transparentSession(t, n)

@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -48,6 +47,8 @@ type Orchestrator struct {
 	deviceExecutions map[string]*deviceExecution
 	attemptLocks     sync.Map
 	attemptOps       sync.Map
+	assignmentWake   sync.Map
+	assignmentLanes  sync.Map
 	stepTraces       sync.Map
 	modelSessions    sync.Map
 	agentActions     sync.Map
@@ -58,6 +59,7 @@ type Orchestrator struct {
 type agentModelSession struct {
 	config  model.Config
 	session *model.Session
+	err     error
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping
@@ -75,7 +77,7 @@ func (o *Orchestrator) agentModelCapability(ctx context.Context, workspace, atte
 	key := attemptID + ":" + role
 	if current, ok := o.modelSessions.Load(key); ok {
 		entry := current.(agentModelSession)
-		return entry.config, entry.session, nil
+		return entry.config, entry.session, entry.err
 	}
 	config, session, err := o.Model.Start(ctx, workspace, role)
 	if err != nil {
@@ -84,7 +86,7 @@ func (o *Orchestrator) agentModelCapability(ctx context.Context, workspace, atte
 	actual, loaded := o.modelSessions.LoadOrStore(key, agentModelSession{config: config, session: session})
 	if loaded {
 		entry := actual.(agentModelSession)
-		return entry.config, entry.session, nil
+		return entry.config, entry.session, entry.err
 	}
 	return config, session, nil
 }
@@ -159,7 +161,9 @@ func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, titl
 				return nil, errors.New("MOCK_SCOPE_INVALID")
 			}
 		}
-		for _, key := range []string{"documentRefs"} {
+		// Task provenance survives source edits independently of the model's
+		// explanation and planning snapshot. New planner metadata replaces it.
+		for _, key := range []string{"documentRefs", "goal"} {
 			if value, ok := existing[key]; ok && value != nil {
 				d[key] = value
 			}
@@ -351,12 +355,20 @@ func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, co
 	return sameVerificationSnapshot(snapshots[0], snapshots[1]), nil
 }
 
-func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, debug bool) (contracts.Run, error) {
-	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, networkSessions, nil, debug)
+type StartOptions struct {
+	CoverageTargets []contracts.RunCoverageTarget
+	AllowFlaky      bool
+	NetworkSessions map[string]string
+	Debug           bool
+	SourceRunID     string
 }
 
-func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky bool, networkSessions map[string]string, admission *runAdmission, debug bool) (contracts.Run, error) {
-	networkSessions = maps.Clone(networkSessions)
+func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, options StartOptions) (contracts.Run, error) {
+	return o.startRun(ctx, workspace, definition, devices, kind, options, nil)
+}
+
+func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, options StartOptions, admission *runAdmission) (contracts.Run, error) {
+	networkSessions := maps.Clone(options.NetworkSessions)
 	runID := store.ID("run")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -371,13 +383,26 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if err := o.Store.DispatchError(); err != nil {
 		return contracts.Run{}, err
 	}
-	if len(devices) == 0 {
-		return contracts.Run{}, errors.New("select explicit devices")
+	if options.SourceRunID != "" {
+		var source map[string]any
+		if _, err := o.Store.Get(ctx, "report", options.SourceRunID, &source); err != nil {
+			return contracts.Run{}, err
+		}
+		if source["workspaceId"] != workspace {
+			return contracts.Run{}, errors.New("FORBIDDEN")
+		}
+		if _, err := verifiedReport(workspace, options.SourceRunID, source); err != nil {
+			return contracts.Run{}, err
+		}
+	}
+
+	if err := validateCoverageTargets(options.CoverageTargets); err != nil {
+		return contracts.Run{}, err
 	}
 	seen := map[string]bool{}
 	for _, d := range devices {
 		if seen[d] {
-			return contracts.Run{}, errors.New("duplicate device selection")
+			return contracts.Run{}, errors.New("DUPLICATE_DEVICE")
 		}
 		seen[d] = true
 	}
@@ -395,12 +420,30 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e := o.validateDeviceAdmission(ctx, def, devices, networkSessions); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, Debug: debug, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}}
-	plan, e := o.planRun(ctx, r, def)
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
+	plan, e := makeRunPlan(r, def)
+	if e != nil {
+		return contracts.Run{}, e
+	}
+	targets := map[string]contracts.Device{}
+	guards := []store.Doc{}
+	snapshots := []store.Doc{}
+	for _, id := range devices {
+		device, guard, err := o.assignmentDevice(ctx, r, id)
+		if err != nil {
+			return contracts.Run{}, err
+		}
+		targets[id] = device
+		snapshots = append(snapshots, selectionDeviceSnapshotDocument(r, device))
+		guards = append(guards, guard)
+	}
+	r.Assignments, e = initialRunAssignments(plan, devices, targets)
 	if e != nil {
 		return contracts.Run{}, e
 	}
 	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
+	docs = append(docs, snapshots...)
+	docs = append(docs, guards...)
 	if admission != nil {
 		linked, err := o.runAdmissionDocuments(ctx, r, *admission)
 		if err != nil {
@@ -421,19 +464,17 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	return result, nil
 }
 func (o *Orchestrator) Status(ctx context.Context, workspace, id string) (contracts.Run, error) {
-	var r contracts.Run
-	_, e := o.Store.Get(ctx, "run", id, &r)
-	if e == nil && r.WorkspaceID != workspace {
-		e = errors.New("FORBIDDEN")
-	}
-	return r, e
+	run, _, err := o.storedRun(ctx, workspace, id)
+	return run, err
 }
+
 func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contracts.Run, error) {
 	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: "cancel"})
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
 	o.StopDebugRun(id)
+	o.notifyAssignments(id)
 	o.runMu.Lock()
 	active, exists := o.active[id]
 	o.runMu.Unlock()
@@ -452,25 +493,17 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		o.reportSealFailed(r, fmt.Errorf("read execution plan: %w", err))
 		return
 	}
-	devices := []string{}
-	applicable := map[string]map[string]bool{}
-	for _, cell := range plan.Cells {
-		if !cell.Applicable {
-			continue
-		}
-		if applicable[cell.DeviceID] == nil {
-			applicable[cell.DeviceID] = map[string]bool{}
-			devices = append(devices, cell.DeviceID)
-		}
-		applicable[cell.DeviceID][cell.TestID] = true
-	}
-	sort.Strings(devices)
 	final := []contracts.Verdict{}
 	cleanupFailures := []contracts.ResourceClosure{}
-	var resultMu sync.Mutex
 	finish := func() {
 		// Every acquired device is finalized by its own lane. This barrier only
 		// gathers authoritative closure records and the fixed result matrix.
+		latest, readErr := o.Status(context.Background(), workspace, r.RunID)
+		if readErr != nil {
+			o.reportSealFailed(r, readErr)
+			return
+		}
+		r = latest
 		cleanup := o.closeRunDevices(context.Background(), r, nil)
 		known := map[string]bool{}
 		for _, resource := range cleanup {
@@ -509,21 +542,8 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		return
 	}
 	r = current
-	var group sync.WaitGroup
-	for _, device := range devices {
-		group.Add(1)
-		go func(device string) {
-			defer group.Done()
-			verdicts, failure := o.executeRunDevice(ctx, r, def, plan, device, applicable[device])
-			resultMu.Lock()
-			final = append(final, verdicts...)
-			if failure != nil {
-				cleanupFailures = append(cleanupFailures, *failure)
-			}
-			resultMu.Unlock()
-		}(device)
-	}
-	group.Wait()
+	final, cleanupFailures = o.executeAssignments(ctx, r, def, plan)
+
 	finish()
 }
 func contains(xs []string, x string) bool {
@@ -606,16 +626,51 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	if err := o.Store.DispatchError(); err != nil {
 		return err
 	}
+	if r.SealedAt == "" || r.Lifecycle == "waiting_for_devices" {
+		return errors.New("REPORT_REQUIRES_TERMINAL_RUN")
+	}
 	attempts := []contracts.Attempt{}
 	for _, id := range r.AttemptIDs {
 		var a contracts.Attempt
 		if _, e := o.Store.Get(ctx, "attempt", id, &a); e != nil {
 			return e
 		}
-		if a.SealedAt == "" || a.RunID != r.RunID {
+		if a.SealedAt == "" || a.RunID != r.RunID || a.AttemptID != id {
 			return errors.New("REPORT_REQUIRES_SEALED_ATTEMPTS")
 		}
+		assignment, exists := assignmentFor(r, a.CellID)
+		if !exists || assignment.DeviceID != a.DeviceID || assignment.AssignmentRevision != a.AssignmentRevision || !contains(assignment.AttemptIDs, a.AttemptID) {
+			return errors.New("REPORT_ATTEMPT_ASSIGNMENT_MISMATCH")
+		}
 		attempts = append(attempts, a)
+	}
+	for i := range r.Assignments {
+		cell := &r.Assignments[i]
+		if len(cell.AttemptIDs) > 0 {
+			cell.State = "finished"
+			continue
+		}
+		if cell.State != "pending" {
+			continue
+		}
+		cell.State = "not_run"
+		if cell.Reason != "" {
+			continue
+		}
+		switch {
+		case r.CancelRequested || contains(r.CancelledDeviceIDs, cell.DeviceID):
+			cell.Reason = "cancelled_before_start"
+		case r.Lifecycle == "host_interrupted":
+			cell.Reason = "host_interrupted_before_start"
+		default:
+			cell.Reason = "run_finished_before_attempt_registration"
+			for _, failure := range r.DeviceFailures {
+				if failure.DeviceID == cell.DeviceID {
+					cell.Reason = "device_" + failure.Stage + "_failed_before_start"
+					break
+				}
+			}
+		}
 	}
 	nativeScope, nativeInputs, nativeOrigins, nativeRetries, err := o.nativeReport(ctx, r, attempts)
 	if err != nil {
@@ -638,13 +693,13 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		}
 		r.Verdict = Aggregate(values)
 	}
-	devices := []contracts.Device{}
-	for _, id := range r.DeviceIDs {
-		device, e := o.Authority.Device(ctx, id)
-		if e != nil {
-			return e
-		}
-		devices = append(devices, device)
+	devices, deviceSnapshots, err := o.reportDeviceSnapshots(ctx, r, attempts)
+	if err != nil {
+		return err
+	}
+	appReceipts, err := o.reportAppReceipts(ctx, r, attempts)
+	if err != nil {
+		return err
 	}
 	manifest := []contracts.EvidenceItem{}
 	issues := []map[string]any{}
@@ -737,6 +792,8 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		report["executionPlan"] = plan
 	}
 	report["devices"] = devices
+	report["deviceSnapshots"] = deviceSnapshots
+	report["appReceipts"] = appReceipts
 	report["nativeScope"] = nativeScope
 	report["nativeInputs"] = nativeInputs
 	report["nativeInputOrigins"] = nativeOrigins
@@ -791,58 +848,32 @@ func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {
 	}
 }
 func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID string) (string, error) {
-	report, e := o.Report(ctx, workspace, runID)
-	if e != nil {
-		return "", e
-	}
-	w, e := o.Workspace(ctx, workspace)
-	if e != nil {
-		return "", e
-	}
-	dir := filepath.Join(w.Root, ".vilox", "briefs")
-	if e = os.MkdirAll(dir, 0700); e != nil {
-		return "", e
-	}
-	resolved, e := filepath.EvalSymlinks(dir)
-	if e != nil {
-		return "", e
-	}
-	root, e := filepath.EvalSymlinks(w.Root)
-	if e != nil {
-		return "", e
-	}
-	rel, e := filepath.Rel(root, resolved)
-	if e != nil || rel != ".vilox/briefs" {
-		return "", errors.New("BRIEF_PATH_ESCAPES_WORKSPACE")
-	}
-	_, guard, e := o.workspaceBoundary(ctx, workspace)
-	if e != nil {
-		return "", e
-	}
-	report, e = verifiedReport(workspace, runID, report)
-	if e != nil {
-		return "", e
-	}
-	b, e := json.MarshalIndent(report, "", "  ")
-	if e != nil {
-		return "", e
-	}
-	text := "# Vilox 修复提案\n\n此文件只描述问题，不修改源码或历史结论。\n\n运行：" + runID + "\n尝试：" + attemptID + "\n\n```json\n" + string(b) + "\n```\n"
-	path := filepath.Join(dir, store.ID("brief")+".md")
-	if e = o.checkWorkspaceRevision(ctx, guard); e != nil {
-		return "", e
-	}
-	return path, os.WriteFile(path, []byte(text), 0600)
+	return o.writeBrief(ctx, workspace, runID, attemptID)
 }
+
 func (o *Orchestrator) Recover(ctx context.Context) error {
 	rows, e := o.Store.RunsForRecovery(ctx)
 	if e != nil {
 		return e
 	}
-	for _, raw := range rows {
+	for _, source := range rows {
 		var r contracts.Run
-		if e = json.Unmarshal(raw, &r); e != nil {
-			return e
+		decodeErr := json.Unmarshal(source.Body, &r)
+		documentID, code := "", ""
+		if decodeErr != nil || r.RunID != source.ID || r.WorkspaceID != source.Workspace {
+			documentID, code = source.ID, "STORED_RUN_INVALID"
+		} else {
+			var validationErr error
+			documentID, code, validationErr = o.validateRecoveryRun(ctx, source.Body, r)
+			if validationErr != nil {
+				return validationErr
+			}
+		}
+		if code != "" {
+			if err := o.rejectRecoveryRun(ctx, source, documentID, code); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := o.recoverExecutionResources(ctx, r); err != nil {
 			return err
@@ -913,7 +944,7 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 					return err
 				}
 			}
-			key := attempt.DeviceID + "/" + attempt.TestID
+			key := attempt.CellID
 			chains[key] = append(chains[key], attempt)
 		}
 		for _, chain := range chains {
@@ -944,6 +975,45 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			}
 		}
 		r.Verdict = Aggregate(verdicts)
+		pending := false
+		for i := range r.Assignments {
+			assignment := &r.Assignments[i]
+			if len(assignment.AttemptIDs) > 0 {
+				assignment.State = "finished"
+			} else if assignment.State == "pending" && !r.CancelRequested {
+				pending = true
+			}
+		}
+		if pending && r.Kind != "exploration" {
+			// A process exit cannot authorize new device work. Retain every original
+			// attempt, and await an explicit assignment for the never-started cells.
+			r.AssignmentRevision++
+			for i := range r.Assignments {
+				if r.Assignments[i].State == "pending" {
+					r.Assignments[i].DeviceID = ""
+					r.Assignments[i].AssignmentRevision = r.AssignmentRevision
+					r.Assignments[i].Reason = "host_interrupted_before_start"
+				}
+			}
+			r.SealedAt = ""
+			r.Lifecycle = "waiting_for_devices"
+			if e = o.Store.Put(ctx, "run", r.RunID, r.WorkspaceID, r); e != nil {
+				return e
+			}
+			var definition workersup.Definition
+			if _, e = o.Store.GetInWorkspace(ctx, "definition", r.DefinitionHash, r.WorkspaceID, &definition); e != nil {
+				return e
+			}
+			_, runCtx, finish, err := o.admitRun(ctx, r.WorkspaceID, r.RunID)
+			if err != nil {
+				return err
+			}
+			go func(run contracts.Run, definition workersup.Definition) {
+				defer finish()
+				o.execute(runCtx, run, definition)
+			}(r, definition)
+			continue
+		}
 		if e = o.sealReport(ctx, r); e != nil {
 			return e
 		}
@@ -995,6 +1065,7 @@ func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id,
 		return r, err
 	}
 	o.StopDebugDevice(id, device)
+	o.notifyAssignments(id)
 	o.mu.Lock()
 	execution := o.deviceExecutions[id+"/"+device]
 	o.mu.Unlock()

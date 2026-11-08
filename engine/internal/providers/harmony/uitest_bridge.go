@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/elf"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
 	"encoding/hex"
 	"encoding/json"
@@ -174,6 +175,43 @@ func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, ope
 	}
 	return value, nil
 }
+
+// The failed step receipt checkpoints only safe diagnostics. Keep the original
+// cause available to internal consumers without putting command output, argv or
+// transport URLs into either the public error text or the preparation binding.
+func uiTestBridgeStartFailure(ctx context.Context, phase, code string, cause error, expectedPID, actualPID int) (providers.PreparationResult, error) {
+	if code == "" {
+		code = errs.CodeOf(cause)
+		if code == "" {
+			code = "HARMONY_UITEST_BRIDGE_START_UNCONFIRMED"
+		}
+	}
+	diagnostic := map[string]any{
+		"phase": phase, "code": code, "causeCodes": providers.FailureCodes(cause),
+		"expectedPID": expectedPID, "actualPID": actualPID,
+		"causeContextCode": uiTestBridgeContextCode(cause), "stepContextCode": uiTestBridgeContextCode(ctx.Err()),
+	}
+	var command *providers.CommandError
+	if errors.As(cause, &command) {
+		diagnostic["commandExitCode"] = command.ExitCode
+		diagnostic["commandSignaled"] = command.Signal != nil
+		diagnostic["commandOutputComplete"] = command.OutputComplete
+		diagnostic["commandContextCode"] = uiTestBridgeContextCode(command.ContextErr)
+	}
+	return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestStartFailure": diagnostic}},
+		&providers.PrepareError{Code: code, Cause: cause}
+}
+
+func uiTestBridgeContextCode(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "CONTEXT_DEADLINE_EXCEEDED"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "CONTEXT_CANCELLED"
+	}
+	return ""
+}
+
 func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
 	name, err := uiTestBridgeName(r)
 	if err != nil {
@@ -186,7 +224,7 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		return providers.PreparationResult{}, err
 	}
 	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
-		return providers.PreparationResult{}, err
+		return uiTestBridgeStartFailure(ctx, "launch", "", err, 0, 0)
 	}
 	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -197,16 +235,22 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		}
 		select {
 		case <-ready.Done():
-			return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_START_UNCONFIRMED")
+			return uiTestBridgeStartFailure(ctx, "hello_readiness", "HARMONY_UITEST_BRIDGE_START_UNCONFIRMED", errors.Join(err, ready.Err()), 0, 0)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	process, err := p.uiTestBridgeProcess(ready, r, r.BaseDevice)
-	if err != nil || process.PID != identity.PID {
-		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED")
+	// The child deadline bounds only hello readiness. Process and hardware
+	// identity reads retain the caller's original preparation-step lifetime.
+	cancel()
+	process, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
+	if err != nil {
+		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", err, identity.PID, process.PID)
 	}
-	if err = p.verifyPreparationIdentity(ready, r); err != nil {
-		return providers.PreparationResult{}, err
+	if process.PID != identity.PID {
+		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.New("HARMONY_UITEST_BRIDGE_PID_MISMATCH"), identity.PID, process.PID)
+	}
+	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
+		return uiTestBridgeStartFailure(ctx, "postlaunch_hardware_identity", "", err, identity.PID, process.PID)
 	}
 	return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestPID": process.PID, "harmonyUiTestProcessStart": process.Start}, Resources: providers.FinishedResources(r, index, "pinned-uitest-bridge:"+r.PreparationID, true)}, nil
 }

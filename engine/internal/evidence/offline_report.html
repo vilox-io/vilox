@@ -17,6 +17,7 @@
 <div id="content" class="hidden">
 <section class="summary" id="overview" aria-label="运行概览"></section>
 <section class="card"><div id="run-meta"></div><div id="notice" class="notice muted"></div><details id="run-records"><summary>运行级清理、输入和证据问题</summary><div id="run-record-body"></div></details></section>
+<section class="card"><h2>原设备阶段事实</h2><p class="muted">冻结时间是 Engine 保存已有事实的时间，各项事实保留自己的观察时间；不代表重新查询了设备。选择阶段和尝试开始阶段分别记录，不互相替代。</p><div id="device-snapshots"></div></section>
 <section class="card hidden" id="native-reconciliation"><h2>原生 Act 晚到证明</h2><p class="muted">此补充记录封存之后查询到的原生事实。原运行判定与 Unknown 输入保持封存时状态。</p><div id="native-reconciliation-meta"></div><a class="download" href="native-reconciliation.json" download>下载独立补充记录</a><div id="native-reconciliation-body"></div></section>
 <section class="card"><h2>测试矩阵</h2><div class="toolbar"><label>用例<input id="title-filter" type="search" placeholder="搜索标题或 Test ID"></label><label>设备<select id="device-filter"><option value="">全部设备</option></select></label><label>结果<select id="result-filter"><option value="">全部结果</option></select></label></div><p id="matrix-count" class="muted" aria-live="polite"></p><div class="layout"><div><div class="table-wrap"><table><thead><tr><th scope="col">用例</th><th scope="col">设备</th><th scope="col">适用性 / 状态</th><th scope="col">原始判定</th></tr></thead><tbody id="matrix-body"></tbody></table></div><div class="pager"><button id="matrix-prev" type="button">上一页</button><span id="matrix-page" aria-live="polite"></span><button id="matrix-next" type="button">下一页</button></div></div><section id="detail" class="card" aria-label="所选用例详情"><p class="muted">选择一个用例和设备，查看实际执行记录。</p></section></div></section>
 </div>
@@ -65,7 +66,7 @@
     const box = byId('error'); box.classList.remove('hidden'); box.textContent = '无法读取离线报告：' + String(error.message || error); return;
   }
   const run = object(report.run), definition = object(report.definition);
-  const devices = records(report.devices), matrix = records(report.matrix), attempts = records(report.attempts);
+  const devices = records(report.devices), matrix = records(report.matrix), attempts = records(report.attempts), deviceSnapshots = records(report.deviceSnapshots), appReceipts = records(report.appReceipts);
   const deviceIndex = new Map(devices.filter(device => typeof device.deviceId === 'string').map(device => [device.deviceId, device]));
   const titleIndex = new Map(records(definition.manifest).map(test => [test.testId, test.title]));
   const evidenceIndex = new Map(records(report.evidenceManifest).map(item => [item.evidenceId, item]));
@@ -158,10 +159,29 @@
     rawDetails(row, '清理元数据', item.metadata); parent.append(row);
   }
   function nativeInput(parent, input) {
-    const receipt = object(input.receipt), row = element('div', undefined, 'record');
+    const row = element('div', undefined, 'record');
     row.append(element('strong', input.operation), document.createTextNode(' '), badge(input.settlement));
-    fields(row, [['Input ID', input.inputId], ['设备', input.deviceId], ['创建时间', input.createdAt], ['确定性模式', input.certaintyMode], ['原生结果', receipt.outcome], ['结算依据', receipt.terminalBasis], ['回执来源', receipt.source], ['回执时间', receipt.at], ['原生日志序号', receipt.seq]]);
-    rawDetails(row, '输入参数', input.payload); rawDetails(row, '完整原生回执', input.receipt); parent.append(row);
+    fields(row, [['Input ID', input.inputId], ['设备', input.deviceId], ['创建时间', input.createdAt], ['确定性模式', input.certaintyMode]]);
+    if (input.execution !== undefined) {
+      const execution = object(input.execution), act = object(execution.act);
+      fields(row, [['原生执行状态', execution.status], ['原始 Request ID', execution.requestId], ['原始 Session ID', execution.sessionId]]);
+      if (execution.code !== undefined) fields(row, [['原生错误码', execution.code]]);
+      if (execution.act !== undefined) {
+        fields(row, [['动作效果', act.effect]]);
+        if (act.failure !== undefined) fields(row, [['动作失败原因', act.failure]]);
+        if (act.timing !== undefined) {
+          const timing = object(act.timing);
+          fields(row, [['定位耗时 ms', timing.resolve], ['等待耗时 ms', timing.wait], ['操作耗时 ms', timing.act], ['验证耗时 ms', timing.verify]]);
+        }
+      }
+      rawDetails(row, '完整原生执行记录', input.execution);
+    }
+    if (input.receipt !== undefined) {
+      const receipt = object(input.receipt);
+      fields(row, [['原生结果', receipt.outcome], ['结算依据', receipt.terminalBasis], ['回执来源', receipt.source], ['回执时间', receipt.at], ['原生日志序号', receipt.seq]]);
+      rawDetails(row, '完整原生回执', input.receipt);
+    }
+    rawDetails(row, '输入参数', input.payload); parent.append(row);
   }
   function check(parent, item) {
     const row = element('div', undefined, 'record'); row.append(element('strong', item.obligationId), document.createTextNode(' '), badge(item.status));
@@ -170,10 +190,34 @@
     const refs = evidenceRefs(list(item.evidenceRefs)); if (refs.length) section(row, '检查证据', refs, evidence, 5);
     parent.append(row);
   }
+  function appReceipt(parent, item) {
+    const row = element('div', undefined, 'record');
+    row.append(element('strong', item.targetAppId || '未记录目标 App'), document.createTextNode(' '), badge(item.status));
+    fields(row, [['Attempt', item.attemptId], ['设备', item.deviceId], ['平台', item.platform], ['阶段', item.phase], ['冻结时间', item.capturedAt], ['说明', item.reason], ['设备当前包字节', item.devicePackageBytes]]);
+    if (item.status === 'recorded') {
+      const source = object(item.sourceKind === 'native' ? item.nativeSource : item.source);
+      fields(row, [['安装来源类型', item.sourceKind], ['提交包 SHA-256', source.artifactHash], ['提交包字节数', source.artifactSize], ['平台身份', source.platformIdentityRef]]);
+      if (item.sourceKind === 'native') {
+        fields(row, [['原生来源类型', source.originKind], ['原安装 Input', object(item.nativeInput).inputId], ['原输入结算', object(item.nativeInput).settlement], ['原终态依据', object(source.receipt).terminalBasis]]);
+        if (source.originKind === 'lifecycle_source') fields(row, [['原 LifecycleSource ID', source.sourceId], ['回执来源', '原关闭检查（inspection）保留']]);
+        else if (source.originKind === 'frozen_definition') {
+          const artifact = object(source.frozenArtifact);
+          fields(row, [['原安装 Run', source.runId], ['原固定 Definition', source.definitionHash], ['原冻结包平台', artifact.platform], ['原冻结包设备类型', list(artifact.runtimeKinds).join(', ')], ['原冻结包文件类型', artifact.extension]]);
+          row.append(element('p', '此来源关联原安装输入回执与原冻结 definition；该安装链没有 LifecycleSource inspection，不证明已读回设备整包字节。'));
+        }
+      }
+      else fields(row, [['原来源 ID', source.sourceId], ['原安装 Operation', object(item.operation).operationId], ['原安装回执', object(item.receipt).receiptId], ['原安装终态', object(item.receipt).outcome]]);
+    }
+    rawDetails(row, '完整原安装历史与来源回执', item); parent.append(row);
+  }
   function attempt(parent, item) {
     const node = element('div', undefined, 'record'); node.append(element('h3', '执行记录 ' + text(item.index)), badge(object(item.verdict).headline));
-    fields(node, [['Attempt ID', item.attemptId], ['生命周期', item.lifecycle], ['开始', item.startedAt], ['完成', item.finishedAt], ['封存', item.sealedAt], ['证据完整', item.evidenceComplete], ['错误', item.error || item.failure]]);
+    fields(node, [['Attempt ID', item.attemptId], ['生命周期', item.lifecycle], ['开始', item.startedAt], ['完成', item.finishedAt], ['封存', item.sealedAt], ['原会话', item.sessionIdAtStart], ['原 epoch', item.epochAtStart], ['证据完整', item.evidenceComplete], ['错误', item.error || item.failure]]);
     rawDetails(node, '执行判定', item.verdict); rawDetails(node, '用例义务', item.obligations); rawDetails(node, '执行错误', item.error || item.failure);
+    node.append(element('p', '安装历史仅表达本次原生操作前已有的 Engine 回执；不证明设备当前整包字节或版本，不能据此推断后续 reinstall 后的包。', 'muted'));
+    const installations = appReceipts.filter(snapshot => snapshot.attemptId === item.attemptId && snapshot.deviceId === item.deviceId);
+    if (!installations.length) node.append(element('p', '原报告未记录本次尝试开始时的 App 安装历史，来源未知。', 'muted'));
+    else section(node, '开始时已有的 App 安装历史', installations, appReceipt);
     section(node, '检查项', records(item.checks), check);
     section(node, '原生输入结算', records(item.inputs), nativeInput);
     section(node, '资源清理', records(item.cleanup), cleanup);
@@ -183,8 +227,31 @@
   byId('run-id').textContent = text(run.runId);
   const overview = [['原始判定', object(run.verdict).headline], ['运行状态', run.lifecycle], ['矩阵格数', matrix.length], ['实际执行记录', attempts.length]];
   for (const [name, value] of overview) { const card = element('div', undefined, 'card'); card.append(element('div', name, 'muted'), element('div', value, 'metric')); byId('overview').append(card); }
-  fields(byId('run-meta'), [['Workspace', report.workspaceId || run.workspaceId], ['运行类型', run.kind], ['创建', run.createdAt], ['封存', report.sealedAt || run.sealedAt], ['Definition', definition.definitionHash || run.definitionHash], ['Manifest hash', report.manifestHash]]);
+  fields(byId('run-meta'), [['Workspace', report.workspaceId || run.workspaceId], ['运行类型', run.kind], ['显式复跑来源', run.sourceRunId || '未记录来源'], ['创建', run.createdAt], ['封存', report.sealedAt || run.sealedAt], ['Definition', definition.definitionHash || run.definitionHash], ['Manifest hash', report.manifestHash]]);
   rawDetails(byId('run-meta'), '原始运行判定', run.verdict);
+  const deviceFacts = byId('device-snapshots');
+  const selectedDevices = list(run.deviceIds).filter(id => typeof id === 'string');
+  const phaseNames = {selection: '选择阶段', attempt_start: '尝试开始阶段（本次尝试原生操作前）'};
+  const deviceIds = [...new Set([...selectedDevices, ...deviceSnapshots.map(item => object(item.device).deviceId).filter(id => typeof id === 'string')])];
+  if (!deviceIds.length) deviceFacts.append(element('p', '原报告未提供设备阶段事实，设备状态未知。', 'muted'));
+  paged(deviceFacts, deviceIds, (parent, id) => {
+    const row = element('section', undefined, 'detail-section'); row.append(element('h3', id));
+    const snapshots = deviceSnapshots.filter(item => object(item.device).deviceId === id);
+    if (!snapshots.some(item => item.phase === 'selection')) row.append(element('p', '选择阶段未记录；不能使用封存设备列表补充选择时的状态。', 'muted'));
+    const deviceAttempts = attempts.filter(item => item.deviceId === id);
+    if (!deviceAttempts.length) row.append(element('p', '此设备没有已提供的尝试记录，不能据选择记录推断已经执行。', 'muted'));
+    for (const item of deviceAttempts) {
+      if (!snapshots.some(snapshot => snapshot.phase === 'attempt_start' && snapshot.attemptId === item.attemptId)) row.append(element('p', '尝试 ' + text(item.attemptId) + ' 的开始阶段未记录；原生操作前的设备状态未知。', 'muted'));
+    }
+    paged(row, snapshots, (container, snapshot) => {
+      const device = object(snapshot.device), facts = element('div', undefined, 'record');
+      facts.append(element('strong', phaseNames[snapshot.phase] || snapshot.phase));
+      fields(facts, [['冻结时间', snapshot.capturedAt], ['关联尝试', snapshot.attemptId || (snapshot.phase === 'selection' ? '选择阶段不绑定单次尝试' : '未记录')], ['平台', device.platform], ['环境', device.kind], ['系统', device.osVersion], ['该快照中的会话', device.sessionId], ['该快照中的 epoch', device.epoch], ['该快照中的控制连接', object(device.control).status], ['该快照中的程序就绪状态', object(object(device.readiness).program).status]]);
+      rawDetails(facts, '原始阶段记录及各项观察时间', snapshot); container.append(facts);
+    }, '阶段记录');
+    parent.append(row);
+  }, '设备');
+  rawDetails(deviceFacts, '封存原设备列表（未注明阶段时不作为时态证明）', report.devices);
   byId('notice').textContent = text(report.notice);
   let runRendered = false;
   byId('run-records').addEventListener('toggle', () => {

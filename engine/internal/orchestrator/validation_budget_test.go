@@ -118,7 +118,7 @@ func TestRealProjectBudgetsFreezeAndStartWithoutBusinessCeilings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			run, err := o.Start(t.Context(), "w", version.DefinitionHash, []string{"fake-device"}, "regression", false, nil, false)
+			run, err := o.Start(t.Context(), "w", version.DefinitionHash, []string{"fake-device"}, "regression", StartOptions{})
 			if err != nil {
 				t.Fatal("real run.start rejected declared budgets", err)
 			}
@@ -181,7 +181,7 @@ func TestRealCollectedDurationOverflowRejectsStartBeforeAnyHoldOrInput(t *testin
 				}
 			}
 			d := collectBudgetProject(t, o, use, run)
-			if _, err := o.Start(t.Context(), "w", d.DefinitionHash, []string{"fake-device"}, "regression", false, nil, false); err == nil || err.Error() != want {
+			if _, err := o.Start(t.Context(), "w", d.DefinitionHash, []string{"fake-device"}, "regression", StartOptions{}); err == nil || err.Error() != want {
 				t.Fatal("overflow reached admission", field, err, want)
 			}
 			for _, kind := range []string{"hold", "input", "attempt", "run"} {

@@ -156,7 +156,7 @@ func shutdownAttempt(t *testing.T, o *Orchestrator, run contracts.Run) contracts
 
 func TestCloseCancelsRealWorkerAndWaitsForAcceptedOperations(t *testing.T) {
 	o, _, definition, started, stopped := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,14 +201,14 @@ func TestCloseCancelsRealWorkerAndWaitsForAcceptedOperations(t *testing.T) {
 	if err != nil || run.SealedAt == "" || run.Verdict.ExitCode == 0 {
 		t.Fatal("cancelled run was not honestly sealed", run, err)
 	}
-	if _, err = o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil, false); !errors.Is(err, ErrStopping) {
+	if _, err = o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", StartOptions{}); !errors.Is(err, ErrStopping) {
 		t.Fatal("shutdown reopened admission", err)
 	}
 }
 
 func TestCloseTimeoutPreservesUnknownInputAndLiveSource(t *testing.T) {
 	o, provider, definition, started, stopped := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestStopAdmissionAtomicallyExcludesNewRuns(t *testing.T) {
 	if err := o.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Start(ctx, "w", "unread", []string{"unread"}, "draft", false, nil, false); !errors.Is(err, ErrStopping) {
+	if _, err := o.Start(ctx, "w", "unread", []string{"unread"}, "draft", StartOptions{}); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
 	if _, err := o.Explore(ctx, "w", []string{"unread"}, contracts.GoalSpec{Goal: "unread"}, nil); !errors.Is(err, ErrStopping) {
@@ -459,7 +459,7 @@ func TestCloseDistinguishesSealedCriticalProducerFromUncertainRemoteResult(t *te
 
 func TestCloseCallerTimeoutAllowsConcurrentWaitersToObserveCompletion(t *testing.T) {
 	o, _, definition, started, stopped := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

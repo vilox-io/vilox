@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"dev.vilox/engine/internal/client"
@@ -61,11 +63,16 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// EnsureStarted holds only the bootstrap lock while waiting for a new instance.
-// The child takes the independent engine lock before opening state. No transport
-// failure or launch timeout kills/replays an existing Engine or native input.
+// EnsureStarted bootstraps an absent instance and reuses a ready instance.
+// A persisted explicit stop requires Start; a client's connection attempt cannot
+// override that intent.
 func (l Launch) EnsureStarted(ctx context.Context) (Status, error) {
-	return l.start(ctx, "", "")
+	return l.start(ctx, "", "", false)
+}
+
+// Start is the operator's explicit request to start the shared Engine.
+func (l Launch) Start(ctx context.Context) (Status, error) {
+	return l.start(ctx, "", "", true)
 }
 
 // Recover restarts only the explicitly named, exited Engine. Native inputs and
@@ -75,10 +82,13 @@ func (l Launch) Recover(ctx context.Context, expectedRuntimeID, source string) (
 	if expectedRuntimeID == "" {
 		return Status{}, errors.New("RUNTIME_RECOVERY_ID_REQUIRED")
 	}
-	return l.start(ctx, expectedRuntimeID, source)
+	return l.start(ctx, expectedRuntimeID, source, true)
 }
 
-func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, error) {
+// Only the bootstrap lock is held while waiting for a new instance. The child
+// takes the engine lock before opening state. No failed connection or launch
+// timeout kills or replays an existing Engine or native input.
+func (l Launch) start(ctx context.Context, recoveryID, source string, explicit bool) (Status, error) {
 	var err error
 	l.State, err = filepath.Abs(l.State)
 	if err != nil {
@@ -140,6 +150,12 @@ func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, e
 		// explicit restart must first reconcile this exact persisted instance.
 		return Status{Instance: prior}, statusErr
 	}
+	if !explicit && readErr == nil && prior.Phase == "stopped" {
+		if statusErr != nil {
+			return Status{Instance: prior}, statusErr
+		}
+		return status, errors.New("ENGINE_STOPPED")
+	}
 	engineLock, err := l.Paths.Lock(context.Background(), "engine", false)
 	if err != nil {
 		return Status{}, err
@@ -171,8 +187,14 @@ func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, e
 		if l.WebAssets == "" {
 			l.WebAssets = filepath.Join(base, "web")
 		}
-		if l.WebListen == "" {
-			l.WebListen = "127.0.0.1:0"
+	}
+	if l.WebAssets != "" && l.WebListen == "" {
+		l.WebListen = "127.0.0.1:0"
+		if readErr == nil && prior.WebURL != "" {
+			l.WebListen, err = publishedWebListen(prior.WebURL)
+			if err != nil {
+				return Status{Instance: prior}, err
+			}
 		}
 	}
 	if l.Binary == "" {
@@ -249,6 +271,22 @@ func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, e
 		}
 		return status, err
 	}
+}
+
+// A published endpoint owns the default Web origin across runtime replacement.
+// Port zero belongs only to first launch, never to an already published origin.
+func publishedWebListen(value string) (string, error) {
+	endpoint, err := url.Parse(value)
+	if err != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
+		return "", errors.New("RUNTIME_WEB_ENDPOINT_INVALID")
+	}
+	host, port, err := net.SplitHostPort(endpoint.Host)
+	address := net.ParseIP(host)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || address == nil || !address.IsLoopback() || portErr != nil || number == 0 {
+		return "", errors.New("RUNTIME_WEB_ENDPOINT_INVALID")
+	}
+	return endpoint.Host, nil
 }
 
 // NotifyReady is a one-shot notification, not the Engine's lifetime owner.

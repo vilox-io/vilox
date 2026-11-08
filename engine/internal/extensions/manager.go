@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -117,7 +118,7 @@ func (m Manager) List() ([]Installed, error) {
 			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" && r.Kind != "testing" {
 				return nil, errors.New("PLUGIN_REGISTRY_INVALID")
 			}
-			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
+			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Enabled: r.Enabled, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
 		}
 		if m.Kind == "" || p.Kind == m.Kind {
 			result = append(result, p)
@@ -187,12 +188,22 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err != nil {
 		return Installed{}, err
 	}
+	contributions := []Installed{{Manifest: p}}
 	for id, r := range values {
 		if id == p.ID && r.Kind != p.Kind {
 			return Installed{}, errors.New("PLUGIN_KIND_CHANGED")
 		}
 		if id != p.ID && p.Kind == "cli" && r.Command == p.Command {
-			return Installed{}, errors.New("PLUGIN_COMMAND_CONFLICT")
+			installed, err := m.installed(id, r)
+			if err != nil {
+				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s: %w", id, err)
+			}
+			contributions = append(contributions, installed)
+		}
+	}
+	if p.Kind == "cli" {
+		if _, err = CLICommandOwners(contributions, p.Command); err != nil {
+			return Installed{}, err
 		}
 	}
 	destination := filepath.Join(m.directory(), "packages", p.ID, p.Version)

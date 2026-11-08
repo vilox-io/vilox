@@ -342,7 +342,7 @@ func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *na
 	}))
 	t.Cleanup(server.Close)
 	sup.Socket = server.URL
-	run, err := o.Start(ctx, "w", definition.DefinitionHash, devices, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition.DefinitionHash, devices, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

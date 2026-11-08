@@ -13,8 +13,7 @@ import (
 func (o *Orchestrator) transitionRun(ctx context.Context, workspace, id string, event lifecycle.RunEvent) (contracts.Run, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var r contracts.Run
-	revision, err := o.Store.Get(ctx, "run", id, &r)
+	r, revision, err := o.storedRun(ctx, workspace, id)
 	if err != nil {
 		return r, err
 	}
@@ -31,7 +30,11 @@ func (o *Orchestrator) transitionRun(ctx context.Context, workspace, id string, 
 		resource := lifecycle.AttemptOperationsResource(event.Attempt)
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource})
 	}
-	return r, o.Store.Batch(ctx, docs, "run."+event.Kind, id, map[string]any{"deviceId": event.DeviceID, "attemptId": event.Attempt.AttemptID})
+	cellID := event.CellID
+	if cellID == "" {
+		cellID = event.Attempt.CellID
+	}
+	return r, o.Store.Batch(ctx, docs, "run."+event.Kind, id, map[string]any{"deviceId": event.DeviceID, "attemptId": event.Attempt.AttemptID, "cellId": cellID, "assignmentRevision": r.AssignmentRevision})
 }
 func (o *Orchestrator) registerAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt) error {
 	_, err := o.transitionRun(ctx, r.WorkspaceID, r.RunID, lifecycle.RunEvent{Kind: "register_attempt", DeviceID: a.DeviceID, Attempt: a})

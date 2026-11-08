@@ -18,25 +18,33 @@ import (
 )
 
 type Request struct {
-	RouteID    string `json:"routeId"`
-	DeviceID   string `json:"deviceId"`
-	HostOrigin string `json:"hostOrigin"`
-	Kind       string `json:"kind"`
-	DevicePort int64  `json:"devicePort,omitempty"`
+	RouteID     string                    `json:"routeId"`
+	DeviceID    string                    `json:"deviceId"`
+	HostOrigin  string                    `json:"hostOrigin"`
+	Kind        string                    `json:"kind"`
+	DevicePort  int64                     `json:"devicePort,omitempty"`
+	UpstreamTLS *contracts.HostServiceTLS `json:"upstreamTls,omitempty"`
 }
 
 type record struct {
 	contracts.HostServiceRoute
-	PayloadHash string `json:"payloadHash"`
+	PayloadHash    string `json:"payloadHash"`
+	CarrierAddress string `json:"carrierAddress,omitempty"`
+	RelayID        string `json:"relayId,omitempty"`
 }
 
 type receiptVersion struct{ route, closure int64 }
 
 type Manager struct {
-	db       *store.Store
-	adapters map[string]Adapter
-	studio   string
-	locks    sync.Map
+	db         *store.Store
+	adapters   map[string]Adapter
+	studio     string
+	locks      sync.Map
+	mu         sync.Mutex
+	relays     map[string]*relay
+	closing    bool
+	creating   int
+	createIdle chan struct{}
 }
 
 func New(db *store.Store, adapters map[string]Adapter, studio string) (*Manager, error) {
@@ -46,7 +54,29 @@ func New(db *store.Store, adapters map[string]Adapter, studio string) (*Manager,
 	if err := db.EnsureDeviceRoutePortIndex(context.Background()); err != nil {
 		return nil, err
 	}
-	return &Manager{db: db, adapters: adapters, studio: studio}, nil
+	idle := make(chan struct{})
+	close(idle)
+	return &Manager{db: db, adapters: adapters, studio: studio, relays: map[string]*relay{}, createIdle: idle}, nil
+}
+
+func (m *Manager) admitCreate() (func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return nil, errors.New("DEVICE_ROUTE_HOST_STOPPING")
+	}
+	if m.creating == 0 {
+		m.createIdle = make(chan struct{})
+	}
+	m.creating++
+	return func() {
+		m.mu.Lock()
+		m.creating--
+		if m.creating == 0 {
+			close(m.createIdle)
+		}
+		m.mu.Unlock()
+	}, nil
 }
 
 func (m *Manager) lock(ctx context.Context, id string) (func(), error) {
@@ -107,8 +137,10 @@ func addresses(device contracts.Device, request Request) (string, string, string
 		u.Host = deviceAddress
 		return host, deviceAddress, u.String(), nil
 	}
+	// The simulator shares the host network, so either an explicit loopback or
+	// interface address is valid. A physical device cannot use the host loopback.
 	if device.Platform != "ios" || request.Kind != "direct" || request.DevicePort != 0 ||
-		device.Kind == "simulator" && !ip.IsLoopback() || device.Kind == "physical" && ip.IsLoopback() || device.Kind != "simulator" && device.Kind != "physical" {
+		device.Kind == "physical" && ip.IsLoopback() || device.Kind != "simulator" && device.Kind != "physical" {
 		return "", "", "", Reject("DEVICE_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 	}
 	return host, host, request.HostOrigin, nil
@@ -116,15 +148,12 @@ func addresses(device contracts.Device, request Request) (string, string, string
 
 // The host socket (and HTTPS trust) is checked. This cannot prove a phone has
 // connected; direct routes create only a scoped, validated address descriptor.
-func verifyHost(ctx context.Context, origin, address string) error {
+func verifyHost(ctx context.Context, address string, config *tls.Config) error {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	u, err := url.Parse(origin)
-	if err != nil {
-		return err
-	}
 	var connection net.Conn
-	if u.Scheme == "https" {
-		connection, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: u.Hostname()}}).DialContext(ctx, "tcp", address)
+	var err error
+	if config != nil {
+		connection, err = (&tls.Dialer{NetDialer: dialer, Config: config.Clone()}).DialContext(ctx, "tcp", address)
 	} else {
 		connection, err = dialer.DialContext(ctx, "tcp", address)
 	}
@@ -150,17 +179,61 @@ func binding(route contracts.HostServiceRoute) Binding {
 		DeviceAddress: route.DeviceAddress, Metadata: route.Metadata}
 }
 
-func (m *Manager) Create(ctx context.Context, workspace string, request Request) (contracts.HostServiceRoute, error) {
+func (r record) carrierBinding() Binding {
+	b := binding(r.HostServiceRoute)
+	if r.CarrierAddress != "" {
+		b.HostAddress = r.CarrierAddress
+	}
+	return b
+}
+
+// Inventory refreshes change presence and diagnostics without changing this
+// route's carrier. Validate only admission facts, atomically with publication.
+func admissionGuards(route contracts.HostServiceRoute) []store.Doc {
+	return []store.Doc{
+		{Kind: "workspace", ID: route.WorkspaceID, Workspace: route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current contracts.Workspace
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if current.WorkspaceID != route.WorkspaceID || !authorized(current, route.HostOrigin) {
+				return errors.New("DEVICE_ROUTE_ORIGIN_NOT_AUTHORIZED")
+			}
+			return nil
+		}},
+		{Kind: "device", ID: route.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current contracts.Device
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if current.DeviceID != route.DeviceID || current.Platform != route.Platform || current.Kind != route.RuntimeKind || current.PlatformIdentityRef != route.PlatformIdentityRef || current.DebugTarget != route.DebugTarget || current.BootIdentity != route.BootIdentity || current.ConnectionGeneration != route.ConnectionGeneration {
+				return errors.New("DEVICE_ROUTE_DEVICE_CHANGED")
+			}
+			return nil
+		}},
+	}
+}
+
+func (m *Manager) Create(ctx context.Context, workspace string, request Request) (resultRoute contracts.HostServiceRoute, resultErr error) {
 	if err := contracts.Validate("method:device.route.create", request); err != nil {
 		return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_REQUEST_INVALID")
 	}
+	tlsConfig, err := UpstreamTLSConfig(request.HostOrigin, request.UpstreamTLS)
+	if err != nil {
+		return contracts.HostServiceRoute{}, err
+	}
+	finished, err := m.admitCreate()
+	if err != nil {
+		return contracts.HostServiceRoute{}, err
+	}
+	defer finished()
 	unlock, err := m.lock(ctx, request.RouteID)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
 	defer unlock()
 	var ws contracts.Workspace
-	wsRevision, err := m.db.Get(ctx, "workspace", workspace, &ws)
+	_, err = m.db.Get(ctx, "workspace", workspace, &ws)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
@@ -178,6 +251,9 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		if previous.PayloadHash != payload {
 			return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_ID_PAYLOAD_MISMATCH")
 		}
+		if previous.State == "closed" {
+			return m.Get(ctx, workspace, request.RouteID)
+		}
 		return previous.HostServiceRoute, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return contracts.HostServiceRoute{}, err
@@ -186,7 +262,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		return contracts.HostServiceRoute{}, err
 	}
 	var device contracts.Device
-	deviceRevision, err := m.db.Get(ctx, "device", request.DeviceID, &device)
+	_, err = m.db.Get(ctx, "device", request.DeviceID, &device)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
@@ -201,7 +277,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	if adapter == nil {
 		return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_ADAPTER_UNSUPPORTED")
 	}
-	if err := verifyHost(ctx, request.HostOrigin, host); err != nil {
+	if err := verifyHost(ctx, host, tlsConfig); err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
 	if request.Kind == "reverse" {
@@ -217,7 +293,26 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 			return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_PORT_BUSY")
 		}
 	}
-	metadata, err := adapter.PlanHostRoute(ctx, device, host, request.DevicePort)
+	// The logical service destination stays immutable. Only the owned reverse
+	// carrier points at this relay; direct routes cannot be interposed here.
+	var ingress *relay
+	carrier := host
+	if request.Kind == "reverse" {
+		ingress, err = m.reserveRelay(ctx, host)
+		if err != nil {
+			return contracts.HostServiceRoute{}, err
+		}
+		carrier = ingress.listener.Addr().String()
+	}
+	retained := false
+	defer func() {
+		if ingress != nil && !retained {
+			if err := ingress.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
+	metadata, err := adapter.PlanHostRoute(ctx, device, carrier, request.DevicePort)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
@@ -230,29 +325,40 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		ConnectionGeneration: device.ConnectionGeneration, Kind: request.Kind, State: "planned", Operation: "create", HostAddress: host,
 		DeviceAddress: destination, HostOrigin: request.HostOrigin, DeviceOrigin: origin, ResourceID: request.RouteID + ":host_service_route",
 		StudioInstance: m.studio, Metadata: metadata, CreatedAt: now, UpdatedAt: now}
+	if request.UpstreamTLS != nil {
+		route.UpstreamTls = *request.UpstreamTLS
+	}
 	if err := contracts.Validate("HostServiceRoute", route); err != nil {
 		return route, Reject("DEVICE_ROUTE_PLAN_INVALID")
 	}
 	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "host_service_route", OwnerScope: "management", OwnerID: route.RouteID,
 		DeviceID: route.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": route.RouteID}}
 	stored := record{HostServiceRoute: route, PayloadHash: payload}
-	err = m.db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true},
-		{Kind: "device", ID: device.DeviceID, Expected: &deviceRevision, ReadOnly: true},
-		{Kind: "host_service_route", ID: route.RouteID, Workspace: workspace, Value: stored, CreateOnly: true},
-		{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true}}, "device.route_planned", route.RouteID, nil)
+	if ingress != nil {
+		stored.CarrierAddress, stored.RelayID = carrier, ingress.id
+	}
+	documents := append(admissionGuards(route),
+		store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: workspace, Value: stored, CreateOnly: true},
+		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true})
+	if ingress != nil {
+		documents = append(documents, relayDoc(stored))
+	}
+	err = m.db.Batch(ctx, documents, "device.route_planned", route.RouteID, nil)
 	if err != nil {
 		return route, store.DeviceRoutePortError(err)
 	}
-	if err := ctx.Err(); err != nil {
-		route.State, route.ErrorCode, route.ProofRef = "closed", "DEVICE_ROUTE_NOT_DISPATCHED", "host-route-not-dispatched:"+route.RouteID
-		return route, errors.Join(err, m.receipt(&route, payload, "closed", "", receiptVersion{1, 1}))
+	if ingress != nil {
+		m.startRelay(stored, ingress)
+		retained = true
 	}
-	proof, err := adapter.OpenHostRoute(ctx, binding(route))
+	if err := ctx.Err(); err != nil {
+		return m.notDispatched(route, stored, err, "DEVICE_ROUTE_NOT_DISPATCHED")
+	}
+	proof, err := adapter.OpenHostRoute(ctx, stored.carrierBinding())
 	if err != nil {
 		var failure *Error
 		if errors.As(err, &failure) && failure.BeforeEffect {
-			route.State, route.ErrorCode, route.ProofRef = "closed", failure.Code, "host-route-not-dispatched:"+route.RouteID
-			return route, errors.Join(err, m.receipt(&route, payload, "closed", "", receiptVersion{1, 1}))
+			return m.notDispatched(route, stored, err, failure.Code)
 		}
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
 		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, payload, "unresolved", "create dispatch or readback unconfirmed", receiptVersion{1, 1}))
@@ -260,7 +366,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	if proof == "" {
 		err = errors.New("DEVICE_ROUTE_CARRIER_RECEIPT_MISSING")
 	} else {
-		err = verifyHost(ctx, route.HostOrigin, route.HostAddress)
+		err = verifyHost(ctx, route.HostAddress, tlsConfig)
 	}
 	if err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
@@ -272,6 +378,15 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		return route, errors.Join(err, m.receipt(&route, payload, "unresolved", "carrier completed; ready publication unconfirmed", receiptVersion{1, 1}))
 	}
 	return route, nil
+}
+
+func (m *Manager) notDispatched(route contracts.HostServiceRoute, stored record, cause error, code string) (contracts.HostServiceRoute, error) {
+	if err := m.retireRelay(context.Background(), stored); err != nil {
+		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"
+		return route, errors.Join(cause, err, m.receipt(&route, stored.PayloadHash, "unresolved", "carrier not dispatched; owned relay retirement unconfirmed", receiptVersion{1, 1}))
+	}
+	route.State, route.ErrorCode, route.ProofRef = "closed", code, "host-route-not-dispatched:"+route.RouteID
+	return route, errors.Join(cause, m.receipt(&route, stored.PayloadHash, "closed", "", receiptVersion{1, 1}))
 }
 
 func (m *Manager) load(ctx context.Context, workspace, id string) (record, contracts.ResourceClosure, int64, int64, error) {
@@ -298,33 +413,36 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, payload, status, re
 	if revision != expected.route || closureRevision != expected.closure || previous.PayloadHash != payload || previous.ResourceID != route.ResourceID || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
 		return errors.New("DEVICE_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
+	if route.State == "closed" {
+		if err := m.relayRetired(ctx, previous); err != nil {
+			return err
+		}
+	}
 	docs := []store.Doc{}
 	if route.State == "ready" {
-		var ws contracts.Workspace
-		var device contracts.Device
-		wr, err := m.db.Get(ctx, "workspace", route.WorkspaceID, &ws)
-		if err != nil || !authorized(ws, route.HostOrigin) {
-			return errors.New("DEVICE_ROUTE_ORIGIN_NOT_AUTHORIZED")
-		}
-		dr, err := m.db.Get(ctx, "device", route.DeviceID, &device)
-		if err != nil || device.PlatformIdentityRef != route.PlatformIdentityRef || device.DebugTarget != route.DebugTarget || device.BootIdentity != route.BootIdentity || device.ConnectionGeneration != route.ConnectionGeneration {
-			return errors.New("DEVICE_ROUTE_DEVICE_CHANGED")
-		}
-		docs = append(docs, store.Doc{Kind: "workspace", ID: route.WorkspaceID, Workspace: route.WorkspaceID, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "device", ID: route.DeviceID, Expected: &dr, ReadOnly: true})
+		docs = admissionGuards(*route)
 	}
 	resource.Status, resource.ProofRef, resource.Reason = status, route.ProofRef, reason
 	route.UpdatedAt = store.Now()
-	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: record{HostServiceRoute: *route, PayloadHash: payload}, Expected: &revision},
+	previous.HostServiceRoute = *route
+	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: previous, Expected: &revision},
 		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Value: resource, Expected: &closureRevision})
 	return m.db.Batch(ctx, docs, "device.route_updated", route.RouteID, map[string]any{"state": route.State, "operation": route.Operation})
 }
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
 	r, resource, _, _, err := m.load(ctx, workspace, id)
-	if err == nil && r.State == "closed" && (resource.Status != "closed" || resource.ProofRef != r.ProofRef || r.ProofRef == "") {
-		err = errors.New("DEVICE_ROUTE_CLOSURE_UNCONFIRMED")
+	if err == nil && r.State == "closed" {
+		err = m.closed(ctx, r, resource)
 	}
 	return r.HostServiceRoute, err
+}
+
+func (m *Manager) closed(ctx context.Context, route record, resource contracts.ResourceClosure) error {
+	if resource.Status != "closed" || resource.ProofRef != route.ProofRef || route.ProofRef == "" {
+		return errors.New("DEVICE_ROUTE_CLOSURE_UNCONFIRMED")
+	}
+	return m.relayRetired(ctx, route)
 }
 
 func (m *Manager) List(ctx context.Context, workspace string) ([]contracts.HostServiceRoute, error) {
@@ -337,6 +455,11 @@ func (m *Manager) List(ctx context.Context, workspace string) ([]contracts.HostS
 		var r record
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
+		}
+		if r.State == "closed" {
+			if _, err := m.Get(ctx, r.WorkspaceID, r.RouteID); err != nil {
+				return nil, err
+			}
 		}
 		routes = append(routes, r.HostServiceRoute)
 	}
@@ -356,10 +479,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 	version := receiptVersion{routeRevision, closureRevision}
 	route := r.HostServiceRoute
 	if route.State == "closed" {
-		if resource.Status != "closed" || resource.ProofRef != route.ProofRef || route.ProofRef == "" {
-			return route, errors.New("DEVICE_ROUTE_CLOSURE_UNCONFIRMED")
-		}
-		return route, nil
+		return route, m.closed(ctx, r, resource)
 	}
 	adapter := m.adapters[route.Platform]
 	if adapter == nil {
@@ -369,10 +489,10 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 	// A new host, or a prior uncertain remove, may only inspect absence.
 	readonly := route.StudioInstance != m.studio || route.Operation == "close"
 	if readonly {
-		proof, err = adapter.ConfirmHostRouteAbsent(ctx, binding(route))
+		proof, err = adapter.ConfirmHostRouteAbsent(ctx, r.carrierBinding())
 	} else if route.State != "ready" {
-		if err = adapter.VerifyHostRoute(ctx, binding(route)); err != nil {
-			proof, err = adapter.ConfirmHostRouteAbsent(ctx, binding(route))
+		if err = adapter.VerifyHostRoute(ctx, r.carrierBinding()); err != nil {
+			proof, err = adapter.ConfirmHostRouteAbsent(ctx, r.carrierBinding())
 			readonly = true
 		}
 	}
@@ -386,7 +506,14 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 		}
 		version.route++
 		version.closure++
-		proof, err = adapter.CloseHostRoute(ctx, binding(route))
+		// Fence admission while holding the listener's port. Its exact reverse
+		// mapping must be absent before the OS can give the port to a new owner.
+		if err = m.fenceRelay(ctx, r); err == nil {
+			proof, err = adapter.CloseHostRoute(ctx, r.carrierBinding())
+		}
+	}
+	if err == nil && proof != "" {
+		err = m.retireRelay(ctx, r)
 	}
 	if err != nil || proof == "" {
 		var failure *Error
@@ -412,7 +539,13 @@ func (m *Manager) Recover(ctx context.Context) error {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
-		if r.State == "closed" || r.StudioInstance == m.studio {
+		if r.State == "closed" {
+			if _, err := m.Get(ctx, r.WorkspaceID, r.RouteID); err != nil {
+				return err
+			}
+			continue
+		}
+		if r.StudioInstance == m.studio {
 			continue
 		}
 		_, _, rr, cr, err := m.load(ctx, r.WorkspaceID, r.RouteID)
@@ -428,11 +561,18 @@ func (m *Manager) Recover(ctx context.Context) error {
 }
 
 func (m *Manager) CloseOwned(ctx context.Context) error {
-	routes, err := m.List(ctx, "")
-	if err != nil {
-		return err
+	m.mu.Lock()
+	m.closing = true
+	idle := m.createIdle
+	m.mu.Unlock()
+	var result error
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		result = ctx.Err()
 	}
-	var failures []error
+	routes, err := m.List(ctx, "")
+	failures := []error{result, err}
 	for _, route := range routes {
 		if route.StudioInstance != m.studio || route.State == "closed" {
 			continue
@@ -440,6 +580,23 @@ func (m *Manager) CloseOwned(ctx context.Context) error {
 		if _, err := m.Close(ctx, route.WorkspaceID, route.RouteID); err != nil {
 			failures = append(failures, err)
 		}
+	}
+	// The in-memory producers still belong to this Engine when a route row,
+	// adapter readback, or closure publication failed. Always stop and join them.
+	m.mu.Lock()
+	live := make([]*relay, 0, len(m.relays))
+	for _, r := range m.relays {
+		live = append(live, r)
+	}
+	m.mu.Unlock()
+	for _, r := range live {
+		unlock, err := m.lock(ctx, r.selection.Route.RouteID)
+		if err != nil {
+			failures = append(failures, err, r.forceStop(ctx))
+			continue
+		}
+		failures = append(failures, r.stop(ctx))
+		unlock()
 	}
 	return errors.Join(failures...)
 }

@@ -2,17 +2,21 @@ package workersup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
 )
@@ -275,7 +279,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 			return nil, err
 		}
 	}
-	request := map[string]any{"type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "debug": debug, "workspaceId": workspace, "token": token, "socket": s.Socket}
+	request := map[string]any{"type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "debug": debug, "workspaceId": workspace, "token": token, "socket": s.Socket, "executionTimings": executiontrace.Enabled()}
 	err = writeWorkerFrame(lane.control, request)
 	var frame map[string]any
 	if err == nil {
@@ -341,6 +345,11 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 		}
 	}
 	result, _ := frame["result"].(map[string]any)
+	if frame["type"] == "attemptResult" && frame["attemptId"] == attemptID && validPID && pid == int64(lane.cmd.Process.Pid) && validThread && threadID > 0 {
+		logWorkerRPCTimings(ctx, attemptID, deviceID, result)
+	} else {
+		logWorkerRPCTimings(ctx, attemptID, deviceID, nil)
+	}
 	if err == nil {
 		if code, _ := frame["error"].(string); code != "" {
 			author, envelopeErr := authorEnvelope(frame, "registration")
@@ -427,3 +436,118 @@ func (s *Supervisor) CleanupAttempt(attemptID string) error {
 	}
 	return os.RemoveAll(filepath.Join(s.Store.Root, "attempt-workers", attemptID))
 }
+
+// Only the optional diagnostic field is consumed here. Author result/retirement
+// errors, native input settlement and operation replay semantics stay unchanged.
+func logWorkerRPCTimings(ctx context.Context, attempt, device string, result map[string]any) {
+	if !executiontrace.Enabled() {
+		return
+	}
+	var operationCount *int64
+	if count, ok := contracts.JSONInteger(result["operationCount"]); ok && count >= 0 {
+		operationCount = &count
+	}
+	missing := func(state string) {
+		executiontrace.WorkerRPCSummary(ctx, attempt, device, state, nil, nil, nil, operationCount)
+	}
+	if result["rpcTimings"] == nil {
+		missing("missing_result_diagnostics")
+		return
+	}
+	var packet struct {
+		Version  int                            `json:"version"`
+		Clock    string                         `json:"clock"`
+		Started  int64                          `json:"started"`
+		Finished int64                          `json:"finished"`
+		Dropped  int64                          `json:"dropped"`
+		Records  []executiontrace.WorkerRPCSpan `json:"records"`
+	}
+	fields, _ := result["rpcTimings"].(map[string]any)
+	required := func(object map[string]any, names ...string) bool {
+		for _, name := range names {
+			if object[name] == nil {
+				return false
+			}
+		}
+		return true
+	}
+	if !required(fields, "version", "clock", "started", "finished", "dropped", "records") {
+		missing("invalid_result_diagnostics")
+		return
+	}
+	rawRecords, ok := fields["records"].([]any)
+	if !ok {
+		missing("invalid_result_diagnostics")
+		return
+	}
+	raw, err := json.Marshal(result["rpcTimings"])
+	if err != nil || len(raw) > 2<<20 || contracts.DecodeJSON(raw, &packet) != nil ||
+		packet.Version != 1 || packet.Clock != "worker_monotonic" || packet.Started < 0 ||
+		packet.Finished < 0 || packet.Finished > packet.Started || packet.Dropped < 0 ||
+		int64(len(packet.Records))+packet.Dropped != packet.Finished || len(packet.Records) > 1024 {
+		missing("invalid_result_diagnostics")
+		return
+	}
+	sequences, requests := map[int64]bool{}, map[string]bool{}
+	for index := range packet.Records {
+		span := &packet.Records[index]
+		fields, _ := rawRecords[index].(map[string]any)
+		_, roundTripPresent := fields["roundTripNs"]
+		valid := required(fields, "sequence", "operation", "requestId", "startNs", "endNs", "durationNs", "outcome", "inputRefs", "omittedInputRefs") && roundTripPresent && span.Sequence > 0 && span.Sequence <= packet.Started && !sequences[span.Sequence] &&
+			workerRPCRequestID.MatchString(span.RequestID) && !requests[span.RequestID] &&
+			span.StartNS >= 0 && span.EndNS >= span.StartNS && span.DurationNS == span.EndNS-span.StartNS &&
+			span.EndNS <= 9007199254740991 && len(span.InputRefs) <= 64 && span.OmittedInputRefs >= 0
+		switch span.Outcome {
+		case "success", "engine_error":
+			valid = valid && span.RoundTripNS != nil && *span.RoundTripNS == span.DurationNS
+		case "transport_error", "cancelled":
+			valid = valid && span.RoundTripNS == nil
+		default:
+			valid = false
+		}
+		for _, input := range span.InputRefs {
+			valid = valid && len(input) > 0 && len(input) <= 128 && workerRPCInputID.MatchString(input)
+		}
+		if !valid {
+			missing("invalid_result_diagnostics")
+			return
+		}
+		sequences[span.Sequence], requests[span.RequestID] = true, true
+		// An invalid author operation cannot put arbitrary request text in logs.
+		if !workerRPCOperations()[span.Operation] {
+			span.Operation = "unknown"
+		}
+	}
+	for _, span := range packet.Records {
+		executiontrace.WorkerRPC(ctx, attempt, device, span)
+	}
+	state := "complete"
+	if packet.Dropped != 0 || packet.Finished != packet.Started {
+		state = "partial"
+	}
+	executiontrace.WorkerRPCSummary(ctx, attempt, device, state, &packet.Started, &packet.Finished, &packet.Dropped, operationCount)
+}
+
+var workerRPCRequestID = regexp.MustCompile(`^[0-9]{13,16}:worker_[0-9a-f]{32}$`)
+var workerRPCInputID = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+var workerRPCOperations = sync.OnceValue(func() map[string]bool {
+	schema := contracts.MethodSchema("attempt.op")
+	definitions, _ := schema["$defs"].(map[string]any)
+	request, _ := definitions["AttemptOperationRequest"].(map[string]any)
+	branches, _ := request["oneOf"].([]any)
+	names := map[string]bool{}
+	for _, branch := range branches {
+		ref, _ := branch.(map[string]any)["$ref"].(string)
+		name, ok := strings.CutPrefix(ref, "#/$defs/")
+		if !ok {
+			continue
+		}
+		definition, _ := definitions[name].(map[string]any)
+		properties, _ := definition["properties"].(map[string]any)
+		operation, _ := properties["operation"].(map[string]any)
+		if name, _ := operation["const"].(string); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+})

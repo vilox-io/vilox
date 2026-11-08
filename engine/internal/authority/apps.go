@@ -75,6 +75,23 @@ func (a *Authority) AppInventory(ctx context.Context, device string) (contracts.
 	}
 	return p.Apps(ctx, d)
 }
+
+// InspectApp is a platform metadata read, independent of UI execution and App
+// management ownership. It cannot launch or authorize a native action.
+func (a *Authority) InspectApp(ctx context.Context, device, appID string) (contracts.AppInspection, error) {
+	if !providers.ValidAppID(appID) {
+		return contracts.AppInspection{}, errors.New("APP_ID_INVALID")
+	}
+	d, err := a.Device(ctx, device)
+	if err != nil {
+		return contracts.AppInspection{}, err
+	}
+	p, ok := a.providers[d.Platform].(providers.AppInspector)
+	if !ok {
+		return contracts.AppInspection{}, errors.New("APP_INSPECTION_UNSUPPORTED")
+	}
+	return p.InspectApp(ctx, d, appID)
+}
 func (a *Authority) AppOperation(ctx context.Context, workspace, id string) (contracts.AppOperation, error) {
 	var op contracts.AppOperation
 	_, err := a.Store.GetInWorkspace(ctx, "app_operation", id, workspace, &op)

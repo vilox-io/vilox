@@ -101,9 +101,9 @@ test('malformed identities/attributes/hierarchy cannot create partial capture or
 
 function captureHarness(){
  const h=executionHarness();let snapshots=[layout(),layout()];
- const original=h.driver.layout;h.driver.layout=async()=>JSON.stringify(snapshots.shift()??layout());
+ const original=h.driver.layout;h.driver.layout=async purpose=>({text:JSON.stringify(snapshots.shift()??layout()),basis:'merged'});
  h.state.width=100;h.state.height=200;
- h.driver.forObservation=check=>({...h.driver,forObservation:h.driver.forObservation,layout:async()=>{check();const value=await h.driver.layout();check();return value;}});
+ h.driver.forObservation=check=>({...h.driver,forObservation:h.driver.forObservation,layout:async purpose=>{check();const value=await h.driver.layout(purpose);check();return value;}});
  return{...h,setSnapshots(value){snapshots=value;},original};
 }
 test('capture uses two hierarchical snapshots around one screenshot and commits only after cleanup',async()=>{

@@ -88,7 +88,13 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, docume
 			file.Close()
 			return ContextBundle{}, errors.New("CONTEXT_DOCUMENT_MUST_BE_FILE")
 		}
-		content, readErr := io.ReadAll(io.LimitReader(file, maxContextFileBytes+1))
+		// Archive media is not model text. Bound its original bytes separately
+		// so an embedded image cannot consume the extracted-document allowance.
+		fileLimit := maxContextFileBytes
+		if attachment && !strings.EqualFold(filepath.Ext(declared), ".csv") {
+			fileLimit = maxContextArchiveBytes
+		}
+		content, readErr := io.ReadAll(io.LimitReader(file, int64(fileLimit)+1))
 		closeErr := file.Close()
 		if readErr != nil || closeErr != nil {
 			return ContextBundle{}, errors.Join(readErr, closeErr)
@@ -97,15 +103,17 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, docume
 			return ContextBundle{}, errors.New("CONTEXT_DOCUMENT_EMPTY")
 		}
 		total += len(content)
-		if len(content) > maxContextFileBytes || total > maxContextBytes {
+		if len(content) > fileLimit || total > maxContextArchiveBytes {
 			return ContextBundle{}, errors.New("CONTEXT_BUDGET_EXCEEDED")
 		}
-		body := string(content)
+		var body string
 		if attachment {
 			body, err = contextAttachmentText(ctx, declared, content)
 			if err != nil {
 				return ContextBundle{}, err
 			}
+		} else {
+			body = string(content)
 		}
 		totalText += len(body)
 		if len(body) > maxContextFileBytes || totalText > maxContextBytes {

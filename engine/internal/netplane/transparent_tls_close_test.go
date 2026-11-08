@@ -86,7 +86,7 @@ func TestTunnelHTTPConnectionCloseDrainsReciprocalTLSNotifyBeforeSocketClose(t *
 
 func testTunnelHTTPConnectionCloseDrainsReciprocalTLSNotifyBeforeSocketClose(t *testing.T, version uint16) {
 	n := setupNet(t)
-	ca, err := EnsureCA(n.DB, "w")
+	ca, err := EnsureHostCA(n.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestTunnelHTTP2RetirementJoinsFrameReaderBeforeDrainingTLS(t *testing.T) {
 	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
 		t.Run(tls.VersionName(version), func(t *testing.T) {
 			n := setupNet(t)
-			ca, err := EnsureCA(n.DB, "w")
+			ca, err := EnsureHostCA(n.DB)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,10 +12,10 @@ import (
 	"dev.vilox/engine/internal/extensions"
 )
 
-// These plugin operations accept only testing contributions. Explicit decoder
-// contributions use the separate network catalog and invocation boundary.
+// Package management covers every installed extension. Asset and template
+// operations acquire only testing contributions; CLI execution remains separate.
 func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
-	m := extensions.Manager{Root: s.Store.Root, Kind: "testing"}
+	m := extensions.Manager{Root: s.Store.Root}
 	x := r.Params
 	switch r.Method {
 	case "plugin.deviceBridges":
@@ -23,14 +23,14 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 	case "plugin.list":
 		return m.List()
 	case "plugin.install":
-		return m.Install(ctx, str(x, "source"), contracts.CommandNamespaces())
+		return m.Install(ctx, str(x, "source"), append(contracts.CommandNamespaces(), "test", "doctor", "record", "inspect"))
 	case "plugin.enable":
 		return m.Enable(str(x, "id"), boolean(x, "enabled"))
 	case "plugin.remove":
 		err := m.Remove(str(x, "id"))
 		return map[string]any{"removed": err == nil, "id": str(x, "id")}, err
 	case "plugin.readAsset", "plugin.copyAsset":
-		p, release, err := m.Acquire(str(x, "id"), str(x, "version"))
+		p, release, err := (extensions.Manager{Root: s.Store.Root, Kind: "testing"}).Acquire(str(x, "id"), str(x, "version"))
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +94,7 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 		}
 		return nil, errors.New("PLUGIN_ASSET_NOT_FOUND")
 	case "plugin.createCase":
-		p, release, err := m.Acquire(str(x, "id"), str(x, "version"))
+		p, release, err := (extensions.Manager{Root: s.Store.Root, Kind: "testing"}).Acquire(str(x, "id"), str(x, "version"))
 		if err != nil {
 			return nil, err
 		}

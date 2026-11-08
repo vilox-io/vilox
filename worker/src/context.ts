@@ -10,6 +10,7 @@ import {Agent} from "./agent.js";
 import {createLockedAI,type LockedAI} from "./ai-lock.js";
 import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
+import {handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
@@ -52,6 +53,7 @@ export interface TestContext {
     read: (request: NativeReadRequest, options?: { signal?: AbortSignal }) => Promise<NativeReadResult>;
     keyboardVisible: () => Promise<boolean>;
     wait: (s: Selector, timeoutMs?: number) => Promise<unknown>;
+    handleInterruption: (request: InterruptionRequest) => Promise<InterruptionResult>;
     resolve: (params: AttemptResolveParams) => Promise<AttemptResolveResult>;
     getByRole: (role: string, options?: RoleLocatorOptions) => Locator;
     getByLabel: (value: string | RegExp, options?: TextLocatorOptions) => Locator;
@@ -179,6 +181,7 @@ export async function makeContext(
         return result.value;
       },
       wait: (selector, timeoutMs = 10000) => op("wait", { selector, timeoutMs }),
+      handleInterruption: request => handleInterruption(context,request),
       resolve: params => op<AttemptResolveResult>("resolve", params),
       ...locators,
     },

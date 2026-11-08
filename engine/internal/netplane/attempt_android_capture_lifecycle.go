@@ -16,6 +16,21 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
 		return false, err
 	}
+	var sourceSession Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &sourceSession); err != nil {
+		return false, err
+	}
+	if source, _, err := n.hostRouteAttempt(ctx, workspace, binding.AttemptID); err == nil {
+		if source.BindingID != "" && source.BindingID != bindingID {
+			return true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
+		}
+		return true, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return true, err
+	}
+	if isHostRouteCapture(sourceSession) {
+		return true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
+	}
 	var endpoint contracts.NetworkAttemptEndpoint
 	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", binding.EndpointID, workspace, &endpoint); err != nil {
 		return false, err
@@ -44,7 +59,29 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	return route.Platform == "android", nil
+	var harmony struct {
+		CaptureID string `json:"captureId"`
+		BindingID string `json:"bindingId"`
+		RunID     string `json:"runId"`
+	}
+	_, err = n.DB.GetInWorkspace(ctx, "harmony_attempt_capture", binding.AttemptID, workspace, &harmony)
+	if err == nil {
+		if n.HarmonyCapture == nil {
+			return true, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
+		}
+		r, _, readErr := n.HarmonyCapture.record(ctx, workspace, harmony.CaptureID)
+		if readErr != nil {
+			return true, readErr
+		}
+		if harmony.BindingID != bindingID || harmony.RunID != binding.OwnerID || r.AttemptID != binding.AttemptID || r.BindingID != bindingID || r.Plan.Owner.RouteID != route.RouteID || route.Platform != "harmony" {
+			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
+		}
+		return true, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	return route.Platform == "android" || route.Platform == "harmony", nil
 }
 
 // SyncAttemptCapture reads the original native operation once, then drains
@@ -53,6 +90,32 @@ func (n *Netplane) SyncAttemptCapture(ctx context.Context, workspace, bindingID 
 	required, err := n.AttemptCaptureRequired(ctx, workspace, bindingID)
 	if err != nil || !required {
 		return err
+	}
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
+		return err
+	}
+	if source, _, err := n.hostRouteAttempt(ctx, workspace, binding.AttemptID); err == nil {
+		return n.syncHostRouteAttempt(ctx, workspace, binding, source)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	var endpoint contracts.NetworkAttemptEndpoint
+	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", binding.EndpointID, workspace, &endpoint); err != nil {
+		return err
+	}
+	var route contracts.ProxyRoute
+	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", endpoint.RouteID, workspace, &route); err != nil {
+		return err
+	}
+	if route.Platform == "harmony" {
+		if handled, err := n.syncProxyAttachment(ctx, workspace, bindingID); handled || err != nil {
+			return err
+		}
+		if n.HarmonyCapture == nil {
+			return errors.New("HARMONY_CAPTURE_UNAVAILABLE")
+		}
+		return n.HarmonyCapture.SyncAttempt(ctx, workspace, bindingID)
 	}
 	if n.AndroidCapture == nil {
 		return errors.New("ANDROID_CAPTURE_UNAVAILABLE")
@@ -74,7 +137,7 @@ func (s *AndroidCaptureService) SyncAttempt(ctx context.Context, workspace, bind
 	if err != nil {
 		return err
 	}
-	c, err := s.status(ctx, workspace, r.Capture.CaptureID, r.LastRequestID)
+	c, err := s.waitStatus(ctx, workspace, r.Capture.CaptureID, r.LastRequestID)
 	if err != nil {
 		return err
 	}

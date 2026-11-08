@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 
-	"dev.vilox/engine/internal/authority"
 	uiselect "dev.vilox/engine/internal/selector"
 )
 
@@ -36,12 +35,11 @@ func goalDecisionState(observation contracts.Observation, history publicActionHi
 	// headings, status, and other non-clickable content. It grants no targets.
 	texts, seen := []string{}, map[string]bool{}
 	unshown := []goalUnshownElement{}
-	var visit func([]contracts.UINode, []int64, []string) []contracts.UINode
-	visit = func(nodes []contracts.UINode, parentBounds []int64, ancestorIDs []string) []contracts.UINode {
+	var visit func([]contracts.UINode, []string) []contracts.UINode
+	visit = func(nodes []contracts.UINode, ancestorIDs []string) []contracts.UINode {
 		visible := []contracts.UINode{}
 		for _, node := range nodes {
-			bounds := uiselect.Intersect(parentBounds, node.Bounds)
-			shown := authority.Visible(node) && uiselect.ValidBounds(bounds)
+			bounds, shown := goalShownBounds(layout.Viewport, node)
 			if shown {
 				values := []string{node.Text}
 				if node.Label != nil {
@@ -57,9 +55,9 @@ func goalDecisionState(observation contracts.Observation, history publicActionHi
 			if node.ID != "" {
 				childAncestors = append(append([]string(nil), ancestorIDs...), node.ID)
 			}
-			children := visit(node.Children, bounds, childAncestors)
+			children := visit(node.Children, childAncestors)
 			if shown {
-				// Keep actual hierarchy, clipped positions and exposed states.
+				// Keep actual hierarchy, screen positions and exposed states.
 				// Capture-local handles are not model action addresses.
 				node.NodeID, node.Bounds, node.Children = "", bounds, children
 				visible = append(visible, node)
@@ -75,7 +73,7 @@ func goalDecisionState(observation contracts.Observation, history publicActionHi
 		}
 		return visible
 	}
-	state["visibleTree"] = visit(observation.Tree, layout.Viewport, nil)
+	state["visibleTree"] = visit(observation.Tree, nil)
 	state["unshownElements"] = unshown
 	state["viewport"], state["treeStructure"], state["treeComplete"] = observation.Viewport, observation.TreeStructure, observation.TreeComplete
 	state["visibleText"], state["keyboardVisible"] = texts, observation.KeyboardVisible

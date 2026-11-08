@@ -59,12 +59,14 @@ func (b *browserSet) owner(owners []Owner) (Owner, error) {
 func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
 	out := []Target{}
 	owners := make([]Owner, 0, len(b.members))
+	inventories := make([]Inventory, 0, len(b.members))
 	for _, member := range b.members {
 		inventory, err := member.Browser.Targets(ctx)
 		if err != nil {
 			return Inventory{}, err
 		}
 		owners = append(owners, inventory.Owner)
+		inventories = append(inventories, inventory)
 		for _, target := range inventory.Targets {
 			if target.App != inventory.Owner.App {
 				return Inventory{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
@@ -89,9 +91,14 @@ func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
 			return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 		}
 	}
-	return Inventory{Owner: owner, Targets: out}, nil
+	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+		return b.attach(ctx, inventories, id)
+	}}, nil
 }
-func (b *browserSet) Attach(ctx context.Context, id string) (Page, error) {
+func (b *browserSet) Attach(ctx context.Context, inventory Inventory, id string) (Page, error) {
+	return inventory.attachPage(ctx, b, id)
+}
+func (b *browserSet) attach(ctx context.Context, inventories []Inventory, id string) (Page, error) {
 	parts := strings.SplitN(id, "/", 2)
 	if len(parts) != 2 {
 		return nil, errors.New("WEBVIEW_TARGET_INVALID")
@@ -100,9 +107,9 @@ func (b *browserSet) Attach(ctx context.Context, id string) (Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, member := range b.members {
+	for i, member := range b.members {
 		if member.Key == string(key) {
-			return member.Browser.Attach(ctx, parts[1])
+			return member.Browser.Attach(ctx, inventories[i], parts[1])
 		}
 	}
 	return nil, errors.New("WEBVIEW_TARGET_NOT_OWNED")

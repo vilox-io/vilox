@@ -8,12 +8,14 @@ import { LocalRuntime } from './LocalRuntime';
 import { SchemaValidator } from './SchemaValidator';
 import { Bootstrap } from './Connection';
 import { UiTestBackend } from './UiTestBackend';
-import { NativeObservationFailure } from './NativeReadError';
+import { NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
 import { NativeReadAbandoned } from './NativeUiTest';
+import { CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
 interface ResponseError { code: string; method: string; }
-interface RequestFields { deviceId: string; sessionId: string; projection: string; }
+interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
+  if (path.startsWith('/v2/network-capture/')) { return path.substring('/v2/'.length); }
   switch (path) {
     case '/v2/hello': return 'hello';
     case '/v2/session/open': return 'session_open';
@@ -30,17 +32,20 @@ function requestMethod(path: string): string {
 }
 export class NativeServer {
   private stopped?: () => void;
+  private captureReadsClosed: boolean = false;
+  private captureReadClosers: Set<() => void> = new Set<() => void>();
   async waitUntilClosed(): Promise<void> { await new Promise<void>((resolve) => { this.stopped = resolve; }); }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
   private runtime: NativeRuntime;
   private config: Bootstrap;
   private validator: SchemaValidator;
   private files: string;
-  constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend) {
+  constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
+    output: (message: string) => void) {
     this.config = config;
     this.files = files;
     this.validator = new SchemaValidator(schema);
-    this.runtime = new NativeRuntime(config, driver);
+    this.runtime = new NativeRuntime(config, driver, files, output);
     LocalRuntime.record(this.files, 'prepared');
   }
   async start(): Promise<void> {
@@ -56,12 +61,25 @@ export class NativeServer {
     let data = new Uint8Array(0);
     let handling = false;
     let unavailable = false;
-    const closed = (): void => { unavailable = true; if (!handling) { close(); } };
-    const failed = (error: BusinessError): void => { unavailable = true; if (!handling) { close(); } };
+    const captureReadClosers: Set<() => void> = new Set<() => void>();
+    const abandonCaptureReads = (): void => {
+      unavailable = true;
+      Array.from(captureReadClosers).forEach((listener: () => void): void => { listener(); });
+    };
+    const captureLifetime: CaptureStatusLifetime = {
+      current: (): void => { if (unavailable || this.captureReadsClosed) { throw new CaptureReadAbandoned(); } },
+      onAbandon: (listener: () => void): () => void => {
+        if (unavailable || this.captureReadsClosed) { listener(); return (): void => {}; }
+        captureReadClosers.add(listener); this.captureReadClosers.add(listener);
+        return (): void => { captureReadClosers.delete(listener); this.captureReadClosers.delete(listener); };
+      }
+    };
+    const closed = (): void => { abandonCaptureReads(); if (!handling) { close(); } };
+    const failed = (error: BusinessError): void => { abandonCaptureReads(); if (!handling) { close(); } };
     connection.on('close', closed);
     connection.on('error', failed);
     const close = async (): Promise<void> => {
-      unavailable = true;
+      abandonCaptureReads();
       connection.off('close', closed); connection.off('error', failed);
       try { await connection.close(); }
       catch (error) { console.error('VILOX_NATIVE_RESPONSE_CLOSE_FAILED'); }
@@ -111,36 +129,42 @@ export class NativeServer {
         handling = true;
         const method = requestMethod(first[1]);
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
-        const keep = !connectionClose && !pureRead;
+        const captureRead = method === 'network-capture/status' && readLifetime === 'connection';
+        const keep = !connectionClose && !pureRead && !captureRead;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
         } : undefined;
         let stage: RequestStage = RequestStage.Handle;
-        this.handle(first[1], body, current).then(async (result: Object) => {
+        this.handle(first[1], body, current, captureRead ? captureLifetime : undefined).then(async (result: Object) => {
           if (current) { current(); }
+          if (captureRead) { captureLifetime.current(); }
           stage = RequestStage.Send;
           await respond('200 OK', result, keep);
           handling = false;
           if (keep && !unavailable) { pump(); } else { await close(); }
         }).catch(async (error: Error) => {
-          if (error instanceof NativeReadAbandoned) { await close(); return; }
+          if (error instanceof NativeReadAbandoned || error instanceof CaptureReadAbandoned) { await close(); return; }
           const failedStage = stage;
           console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage);
+          let readFailure: NativeObservationFailure | undefined;
+          if (pureRead && !(error instanceof ExecutionAdmissionFailure) && !(error instanceof ExecutionStopped)) {
+            readFailure = error instanceof NativeObservationFailure ? error :
+              new NativeObservationFailure(ObservationFailureCode.CaptureFailed);
+          }
           try {
-            if (stage === RequestStage.Handle && !(error instanceof NativeObservationFailure)) {
+            if (stage === RequestStage.Handle && readFailure === undefined && !(error instanceof NativeObservationFailure)) {
               const failure: ResponseError = { code: error instanceof ExecutionAdmissionFailure ? error.code :
-                error instanceof ExecutionStopped ? 'NATIVE_SESSION_STOPPING' :
-                (method === 'observe' || method === 'candidate' || method === 'app-context') ? 'NATIVE_OBSERVATION_REQUEST_INVALID' : 'NATIVE_REQUEST_INVALID', method: method };
+                error instanceof ExecutionStopped ? 'NATIVE_SESSION_STOPPING' : 'NATIVE_REQUEST_INVALID', method: method };
               await respond('400 Bad Request', failure, false);
             }
-            if (stage === RequestStage.Handle && (method === 'observe' || method === 'candidate' || method === 'app-context') && error instanceof NativeObservationFailure) {
-              for (const diagnostic of error.diagnostics) {
+            if (stage === RequestStage.Handle && readFailure !== undefined) {
+              for (const diagnostic of readFailure.diagnostics) {
                 console.error('VILOX_NATIVE_CAPTURE_FAILED stage=' + diagnostic.stage + (diagnostic.sdkCode === undefined ? '' : ' sdkCode=' + String(diagnostic.sdkCode)));
               }
-              const failure: ResponseError = { code: error.code, method: method };
+              const failure: ResponseError = { code: readFailure.code, method: method };
               const status = ['NATIVE_OBSERVATION_BUSY', 'NATIVE_OBSERVATION_SESSION_CHANGED', 'NATIVE_OBSERVATION_SESSION_STOPPING',
-                'NATIVE_OBSERVATION_CAPTURE_CHANGED'].includes(error.code) ? '409 Conflict' :
-                error.code === 'NATIVE_OBSERVATION_REQUEST_INVALID' ? '400 Bad Request' : '500 Internal Server Error';
+                'NATIVE_OBSERVATION_CAPTURE_CHANGED'].includes(readFailure.code) ? '409 Conflict' :
+                readFailure.code === 'NATIVE_OBSERVATION_REQUEST_INVALID' ? '400 Bad Request' : '500 Internal Server Error';
               if (!current || !unavailable) { await respond(status, failure, false); }
             }
           } catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send); }
@@ -157,8 +181,35 @@ export class NativeServer {
       pump();
     });
   }
-  private async handle(path: string, body: string, current?: () => void): Promise<Object> {
-    const request = JSON.parse(body) as RequestFields;
+  private async handle(path: string, body: string, current?: () => void, captureLifetime?: CaptureStatusLifetime): Promise<Object> {
+    const readSchema: string | undefined = path === '/v2/observe' ? 'NativeObservationRequest' :
+      path === '/v2/candidate' ? 'NativeCandidateRequest' : path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
+    let request: RequestFields;
+    try {
+      request = JSON.parse(body) as RequestFields;
+      if (readSchema !== undefined) { this.validator.validate(readSchema, request); }
+    } catch (error) {
+      // Only decoding and schema validation establish an invalid read request.
+      if (readSchema !== undefined) { throw new NativeObservationFailure(ObservationFailureCode.RequestInvalid); }
+      throw error as Error;
+    }
+    if (path.startsWith('/v2/network-capture/')) {
+      const method = path.substring('/v2/network-capture/'.length);
+      let schema: string = '';
+      switch (method) {
+        case 'routing': schema = 'NativeNetworkCaptureRoutingRequest'; break;
+        case 'prepare': schema = 'NativeNetworkCapturePrepareRequest'; break;
+        case 'consent': case 'start': schema = 'NativeNetworkCaptureMutationRequest'; break;
+        case 'stop': schema = 'NativeNetworkCaptureStopRequest'; break;
+        case 'status': schema = 'NativeNetworkCaptureStatusRequest'; break;
+        case 'events': schema = 'NativeNetworkCaptureEventsRequest'; break;
+        case 'fence': schema = 'NativeNetworkCaptureSourceFenceRequest'; break;
+        case 'retire-source': schema = 'NativeNetworkCaptureSourceRetirementRequest'; break;
+      }
+      if (!schema) { throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED'); }
+      this.validator.validate(schema, request);
+      return this.runtime.networkCapture(method, request, captureLifetime);
+    }
     if (path === '/v2/hello') {
       this.validator.validate('NativeHelloRequest', request);
       return this.runtime.hello(request.deviceId);
@@ -179,16 +230,18 @@ export class NativeServer {
       this.validator.validate('NativeActQuery', query);
       return this.runtime.queryAct(query);
     }
-    this.validator.validate(path === '/v2/observe' ? 'NativeObservationRequest' : path === '/v2/candidate' ? 'NativeCandidateRequest' : 'NativeSessionRequest', request);
+    if (readSchema === undefined) { this.validator.validate('NativeSessionRequest', request); }
     if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }
     if (path === '/v2/session/stop') { return this.runtime.stop(request.sessionId); }
     if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }
     if (path === '/v2/app-context') { return this.runtime.appContext(request.sessionId, current); }
     if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, request.projection, current); }
-    if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, current); }
+    if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, request.fields, current); }
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }
   async close(): Promise<void> {
+    this.captureReadsClosed = true;
+    Array.from(this.captureReadClosers).forEach((listener: () => void): void => { listener(); });
     await this.server.close();
     LocalRuntime.record(this.files, 'closed');
     if (this.stopped) { this.stopped(); }

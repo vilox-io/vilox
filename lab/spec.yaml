@@ -18,7 +18,7 @@ app:
     - pattern: "viloxlab://screen/{screen}"
       behaviour: Open the screen with that id on top of home. Unknown screen ids open home.
     - pattern: "viloxlab://screen/hybrid?from={value}"
-      behaviour: Open hybrid and set lab-hybrid-native-result to "From web: {value}".
+      behaviour: "Open hybrid and set lab-hybrid-native-result to \"From web: {value}\"."
   launchArguments:
     labServer:
       description: Base URL of lab/server.
@@ -160,7 +160,7 @@ screens:
       - { id: lab-carousel, kind: horizontal-scroll, behaviour: "First item of lab-list. 30 cards lab-card-0..29, virtualized." }
       - { id: "lab-card-{n}", kind: text, text: "Card {n}" }
       - { id: "lab-row-{n}", kind: button, text: "Row {n}", behaviour: "n in 0..999. Tapping sets lab-list-selected." }
-      - { id: lab-list-selected, kind: text, text: "Selected: {n}", behaviour: Outside the scrolling list. Initially "Selected: none". }
+      - { id: lab-list-selected, kind: text, text: "Selected: {n}", behaviour: "Outside the scrolling list. Initially \"Selected: none\"." }
       - { id: lab-list-footer, kind: text, text: "Loaded {n}/1000", behaviour: "Last item of lab-list. Shows End of list when all 1000 are loaded." }
     behaviour:
       - Starts with rows 0..99. When the footer becomes visible the next 100 rows load after 300 ms, until 1000.
@@ -175,11 +175,24 @@ screens:
     title: Animations
     elements:
       - { id: lab-anim-enter, kind: button, text: "Tap me", behaviour: Slides in from 300 points right of its final position and fades in over 1200 ms on every screen entry. }
-      - { id: lab-anim-spinner, kind: progress, behaviour: Spins forever, directly next to lab-anim-enter. }
+      - { id: lab-anim-spinner, kind: progress, behaviour: "Spins forever, directly next to lab-anim-enter." }
       - { id: lab-anim-count, kind: text, text: "Taps: {n}" }
       - { id: lab-anim-push, kind: button, text: "Open detail", behaviour: Shows the detail panel with a 600 ms slide transition. }
       - { id: lab-anim-detail-confirm, kind: button, text: "Confirm", behaviour: Inside the detail panel. }
       - { id: lab-anim-detail-result, kind: text, text: "Confirmed: {n}" }
+      - { id: lab-rotation-open, kind: button, text: "Rotation fixture", behaviour: "Opens a process-owned fixture over the Animations page; existing animation controls remain mounted." }
+      - { id: lab-rotation-zone, kind: container, behaviour: "300 logical units wide and 160 high. Two real 140 by 144 buttons occupy x=0 and x=160; target is left in portrait and right in landscape. Native observed bounds, not these design dimensions, are the acceptance geometry." }
+      - { id: lab-rotation-target, kind: button, text: "Target", behaviour: "Increments only the target counter and stops automatic alternation." }
+      - { id: lab-rotation-neighbor, kind: button, text: "Neighbor", behaviour: "Increments only the neighbor counter and stops automatic alternation." }
+      - { id: lab-rotation-target-count, kind: text, text: "Target taps: {n}" }
+      - { id: lab-rotation-neighbor-count, kind: text, text: "Neighbor taps: {n}" }
+      - { id: lab-rotation-arm-landscape, kind: button, text: "Rotate landscape", behaviour: "Starts a new episode and requests real owning Activity/scene/window landscape orientation. API success alone is never layout completion." }
+      - { id: lab-rotation-arm-portrait, kind: button, text: "Rotate portrait", behaviour: "Starts a new episode and requests real portrait orientation." }
+      - { id: lab-rotation-alternate, kind: button, text: "Alternate for 8s", behaviour: "Requests the opposite orientation, then alternates only after confirmed real layout plus 250 ms of explicit fixture dwell. Monotonic 8000 ms bound; stops on either target activation. Does not generate inputs or change executor deadlines. A pending final rotation remains pending, never fabricated ready." }
+      - { id: lab-rotation-reset, kind: button, text: "Reset portrait", behaviour: "Cancels owned timers, explicitly clears both counters, starts a new episode, and requests portrait. Ready requires actual portrait layout." }
+      - { id: lab-rotation-close, kind: button, text: "Close rotation fixture", behaviour: "Preserves counters and journal, cancels owned timers, requests portrait, and closes only after actual portrait layout. Leaving the page cancels the episode and requests portrait without claiming completion." }
+      - { id: lab-rotation-status, kind: text, behaviour: "Pinned compact diagnostics; the complete JSON remains native text in both orientations. JSON processId/episode/phase/requested/actual/window dimensions with explicit px or pt units/layoutEpoch/monotonic auto deadline/error. Actual dimensions and actual laid-out target order must agree before layout_confirmed. Normal Android Activity recreation preserves route, episode and counters; lost process state is invalid, not reset-success." }
+      - { id: lab-rotation-journal, kind: text, behaviour: "Pinned single visual line with complete native text/accessibility value (visual ellipsis does not trim the JSON). Last 32 JSON request/layout/error/reset/activation events with monotonic uptimeMs and independent counters. Counters persist within the process until explicit Reset; process identity separates cold launches." }
     traps:
       - Tapping while the button is still moving hits the wrong coordinates
       - A forever-running animation means the screen never becomes "idle"
@@ -188,6 +201,7 @@ screens:
   overlay:
     title: Overlays
     elements:
+      - { id: lab-overlay-scroll, kind: scroll-container, behaviour: Contains the overlay controls; explicit scope for scroll preparation. }
       - { id: lab-overlay-open-dialog, kind: button, text: "Open dialog" }
       - { id: lab-dialog, kind: dialog, text: "确认删除？" }
       - { id: lab-dialog-confirm, kind: button, text: "确定" }
@@ -205,6 +219,10 @@ screens:
       - { id: lab-overlay-unmask, kind: button, text: "Remove mask", behaviour: Not covered by the mask. Hides lab-overlay-mask. }
       - { id: lab-overlay-permission, kind: button, text: "Request permission", behaviour: "Requests the notification permission (system dialog)." }
       - { id: lab-overlay-permission-result, kind: text, text: "Permission: unknown | granted | denied" }
+      - { id: lab-overlay-temporary-target, kind: button, text: "Temporary action", behaviour: Covered only while lab-overlay-temporary-mask is present. }
+      - { id: lab-overlay-temporary-mask, kind: overlay, behaviour: Swallows touches and disappears after 3000ms of App time. }
+      - { id: lab-overlay-temporary-show, kind: button, text: "Show temporary mask", behaviour: Shows the temporary mask without covering this trigger. }
+      - { id: lab-overlay-temporary-count, kind: text, text: "Temporary taps: {n}" }
     traps:
       - The masked button is visible through the mask but not hittable
       - System permission dialog belongs to another process
@@ -227,8 +245,8 @@ screens:
     elements:
       - { id: "lab-reorder-{letter}", kind: draggable, text: "{letter}", behaviour: "Letters A..E, 56 dp rows. Dragging a row vertically moves it to the drop position." }
       - { id: lab-reorder-order, kind: text, text: "Order: A,B,C,D,E" }
-      - { id: lab-gesture-image, kind: image, behaviour: Pinch-zoomable, scale clamped to 0.5..4.0. }
-      - { id: lab-gesture-scale, kind: text, text: "Scale: {x.x}", behaviour: One decimal place, initially 1.0. }
+      - { id: lab-gesture-image, kind: image, behaviour: "Pinch-zoomable, scale clamped to 0.5..4.0." }
+      - { id: lab-gesture-scale, kind: text, text: "Scale: {x.x}", behaviour: "One decimal place, initially 1.0." }
       - { id: lab-gesture-press, kind: button, text: "Long press me", behaviour: Long press opens lab-menu; a plain tap does nothing. }
       - { id: lab-menu-copy, kind: menu-item, text: "复制" }
       - { id: lab-menu-share, kind: menu-item, text: "分享" }

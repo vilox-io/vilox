@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, requestReference, StudioError, type StudioRequestReference } from "../bridge";
-import type { AppInventory, AppOperation, Device, MethodParams } from "../generated/protocol";
+import type { AppInspection, AppInventory, AppOperation, Device, MethodParams } from "../generated/protocol";
 import { Modal } from "../components/ui";
 
 type Action = AppOperation["action"];
@@ -174,22 +174,57 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
   const [view, setView] = useState<AppManagementView>({ deviceId: "", busy: false, error: "" });
   const [appId, setAppId] = useState("");
   const [file, setFile] = useState("");
-  const [ability, setAbility] = useState("");
-  const [module, setModule] = useState("");
+  const [inspection, setInspection] = useState<{ owner: string; revision: number; busy: boolean; value?: AppInspection }>();
+  const [target, setTarget] = useState("");
+  const inspectionRevision = useRef(0);
   const [confirm, setConfirm] = useState<{ deviceId: string; appId: string }>();
   const [release, setRelease] = useState<{ deviceId: string; operationId: string }>();
   const [formError, setFormError] = useState("");
   const [picking, setPicking] = useState(false);
   const context = useRef({ deviceId, online }); context.current = { deviceId, online };
+  const selected = devices.find(device => device.deviceId === deviceId);
+  const inspectionKey = JSON.stringify([deviceId, appId, online, selected?.platform, selected?.platformIdentityRef,
+    selected?.epoch, selected?.connectionGeneration]);
+  const inspectionOwner = useRef(inspectionKey); inspectionOwner.current = inspectionKey;
   const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   const controller = useMemo(() => createAppManagement(() => context.current, setView, {
     getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value),
   }), []);
   useEffect(() => { if (!devices.some(device => device.deviceId === deviceId)) setDeviceId(devices[0]?.deviceId ?? ""); }, [devices, deviceId]);
   useEffect(() => { setAppId(""); setConfirm(undefined); setRelease(undefined); setFormError(""); controller.select(); return controller.invalidate; }, [controller, deviceId, online]);
-  const selected = devices.find(device => device.deviceId === deviceId);
+  useEffect(() => {
+    clearInspection();
+    return () => { inspectionRevision.current++; };
+  }, [deviceId, online, selected?.platform, selected?.platformIdentityRef, selected?.epoch, selected?.connectionGeneration]);
   const owns = view.deviceId === deviceId;
   const blocked = !online || !selected || !owns || view.busy || picking || view.storageUnconfirmed || !!view.locator && !terminalLocator(view.locator, view.operation);
+  const currentInspection = inspection?.owner === inspectionKey && inspection.revision === inspectionRevision.current ? inspection : undefined;
+  const launchTarget = target === "" ? undefined : currentInspection?.value?.launchTargets?.[Number(target)];
+  const effectBlocked = blocked || !!currentInspection?.busy;
+  function clearInspection() {
+    inspectionRevision.current++; setInspection(undefined); setTarget("");
+  }
+  function selectApp(value: string) {
+    clearInspection(); setAppId(value); setFormError("");
+  }
+  async function inspectApp() {
+    if (blocked || currentInspection?.busy || selected?.platform !== "harmony" || !text(appId)) return;
+    const owner = inspectionKey, revision = ++inspectionRevision.current;
+    const current = () => revision === inspectionRevision.current && inspectionOwner.current === owner && context.current.online;
+    setInspection({ owner, revision, busy: true }); setTarget(""); setFormError("");
+    try {
+      const value = await call("device.app.inspect", "", { deviceId, appId });
+      if (!current()) return;
+      if (!value || value.deviceId !== deviceId || value.platform !== "harmony" || value.app?.appId !== appId ||
+          value.app.name !== undefined && typeof value.app.name !== "string" || value.app.version !== undefined && typeof value.app.version !== "string" ||
+          !text(value.source) || !text(value.observedAt) || value.launchTargets !== undefined &&
+          (!Array.isArray(value.launchTargets) || value.launchTargets.some(entry => !entry || !text(entry.ability) || !text(entry.module))))
+        throw new Error("App 入口响应的设备、App 或组件信息无效；没有选择或启动任何入口。");
+      setInspection({ owner, revision, busy: false, value });
+    } catch (error) {
+      if (current()) { setInspection(undefined); setFormError(error instanceof Error ? error.message : "读取 App 入口失败；没有启动任何入口。"); }
+    }
+  }
   async function perform(action: () => Promise<unknown>) {
     setFormError(""); try { await action(); } catch (error) { setFormError(message(error)); }
   }
@@ -207,28 +242,39 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
   const labels: Record<AppOperation["state"], string> = { preparing: "准备中", dispatching: "已派发", settled_ok: "已完成", settled_error: "已结束，操作失败", rejected_before_effect: "未派发", unknown: "结果未知" };
   return <section className="panel" aria-label="App 管理">
     <h2>App 管理</h2><p>可独立查看、安装和管理 App，无需创建测试工作区或接入界面执行器。</p>
-    <label>设备<select value={deviceId} disabled={!online || view.busy || picking} onChange={event => setDeviceId(event.target.value)}>
+    <label>设备<select value={deviceId} disabled={!online || view.busy || picking} onChange={event => { clearInspection(); setDeviceId(event.target.value); }}>
       {!devices.length && <option value="">尚无设备</option>}
       {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.alias || device.model || device.deviceId} · {device.platform}</option>)}
     </select></label>
     <button disabled={!online || !selected || view.busy} onClick={() => void controller.list()}>读取已安装 App</button>
     {owns && view.inventory && <details open><summary>已安装 {view.inventory.apps.length} 个 · {view.inventory.complete ? "完整清单" : "平台可见范围"} · {view.inventory.scope}</summary>
-      <select aria-label="选择已安装 App" value={appId} onChange={event => setAppId(event.target.value)} disabled={blocked}>
+      <select aria-label="选择已安装 App" value={appId} onChange={event => selectApp(event.target.value)} disabled={blocked}>
         <option value="">选择 App</option>{view.inventory.apps.map(app => <option value={app.appId} key={app.appId}>{app.name || app.appId}{app.version ? " · " + app.version : ""}</option>)}
       </select><p className="muted">{view.inventory.source} · {view.inventory.observedAt}</p>
     </details>}
     <form onSubmit={event => { event.preventDefault(); void perform(() => controller.execute("install", { file })); }}>
-      <label>安装包本地绝对路径<input aria-label="安装包本地绝对路径" value={file} disabled={blocked} onChange={event => setFile(event.target.value)} placeholder="/Users/…/app.apk / app.ipa / app.hap" /></label>
-      {native ? <button type="button" disabled={blocked} onClick={() => void pick()}>{picking ? "正在选择…" : "选择安装包"}</button>
+      <label>安装包本地绝对路径<input aria-label="安装包本地绝对路径" value={file} disabled={effectBlocked} onChange={event => setFile(event.target.value)} placeholder="/Users/…/app.apk / app.ipa / app.hap" /></label>
+      {native ? <button type="button" disabled={effectBlocked} onClick={() => void pick()}>{picking ? "正在选择…" : "选择安装包"}</button>
         : <p className="muted">填写 Vilox Engine 所在 Mac 的文件路径；网页不会上传浏览器文件或使用 fakepath。</p>}
-      <button type="submit" disabled={blocked || !file}>安装 App</button>
+      <button type="submit" disabled={effectBlocked || !file}>安装 App</button>
     </form>
-    <label>App ID<input value={appId} disabled={blocked} onChange={event => setAppId(event.target.value)} placeholder="dev.example.app" /></label>
-    {selected?.platform === "harmony" && <><label>Ability<input value={ability} disabled={blocked} onChange={event => setAbility(event.target.value)} /></label><label>Module<input value={module} disabled={blocked} onChange={event => setModule(event.target.value)} /></label></>}
+    <label>App ID<input value={appId} disabled={blocked} onChange={event => selectApp(event.target.value)} placeholder="dev.example.app" /></label>
+    {selected?.platform === "harmony" && <div>
+      <button disabled={blocked || currentInspection?.busy || !appId} onClick={() => void inspectApp()}>{currentInspection?.busy ? "正在读取 App 入口…" : "读取 App 入口"}</button>
+      {currentInspection?.value && <>
+        <p>{currentInspection.value.app.name || currentInspection.value.app.appId}{currentInspection.value.app.version ? " · " + currentInspection.value.app.version : ""}</p>
+        {currentInspection.value.launchTargets?.length ? <label>启动入口<select aria-label="选择 App 启动入口" value={target} disabled={blocked} onChange={event => setTarget(event.target.value)}>
+          <option value="">选择已声明的入口</option>
+          {currentInspection.value.launchTargets.map((entry, index) => <option key={index} value={String(index)}>{entry.module} / {entry.ability}</option>)}
+        </select></label> : <p role="status">系统未声明可直接选择的主界面入口；无法从这里启动。</p>}
+        <p className="muted">{currentInspection.value.source} · {currentInspection.value.observedAt}</p>
+      </>}
+      {!currentInspection?.value && !currentInspection?.busy && <p className="muted">读取系统为所选 App 声明的主界面入口，再选择 Module / Ability。</p>}
+    </div>}
     <div className="actions">
-      <button disabled={blocked || !appId || selected?.platform === "harmony" && (!ability || !module)} onClick={() => void perform(() => controller.execute("launch", { appId, ...(selected?.platform === "harmony" ? { ability, module } : {}) }))}>启动 App</button>
-      <button disabled={blocked || !appId} onClick={() => void perform(() => controller.execute("terminate", { appId }))}>关闭 App</button>
-      <button disabled={blocked || !appId} onClick={() => setConfirm({ deviceId, appId })}>卸载 App…</button>
+      <button disabled={effectBlocked || !appId || selected?.platform === "harmony" && !launchTarget} onClick={() => void perform(() => controller.execute("launch", { appId, ...(selected?.platform === "harmony" ? launchTarget : {}) }))}>启动 App</button>
+      <button disabled={effectBlocked || !appId} onClick={() => void perform(() => controller.execute("terminate", { appId }))}>关闭 App</button>
+      <button disabled={effectBlocked || !appId} onClick={() => setConfirm({ deviceId, appId })}>卸载 App…</button>
     </div>
     {owns && view.locator && <div role="status"><p>{view.locator.admissionRejected ? "未派发" : view.operation ? labels[view.operation.state] : "响应未确认"} · {view.locator.action} · {view.locator.operationId || view.locator.request.requestId}</p>
       {view.locator.admissionRejected && <p>{view.locator.errorCode}</p>}
@@ -251,7 +297,7 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
       }}>保留未知结果并释放占用</button>
     </Modal>}
     {confirm && <Modal title="确认卸载 App" close={() => setConfirm(undefined)}><p>将从 {devices.find(device => device.deviceId === confirm.deviceId)?.model || confirm.deviceId} 卸载 <strong>{confirm.appId}</strong> 并删除这个 App 的本地数据。</p>
-      <button disabled={blocked || confirm.deviceId !== deviceId} onClick={() => {
+      <button disabled={effectBlocked || confirm.deviceId !== deviceId} onClick={() => {
         const confirmed = confirm; setConfirm(undefined);
         if (context.current.deviceId !== confirmed.deviceId) { setFormError("所选设备已变化，没有卸载 App。"); return; }
         void perform(() => controller.execute("uninstall", { appId: confirmed.appId }, true));

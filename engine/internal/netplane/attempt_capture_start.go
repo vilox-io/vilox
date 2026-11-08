@@ -31,7 +31,7 @@ func (n *Netplane) reuseAndroidAttemptBinding(ctx context.Context, workspace str
 		return info, false, err
 	}
 	l := n.listeners[info.SessionID]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.State != "paused" || l.session.BorrowedBy != info.OwnerID || l.current != b || l.endpoints[info.AttemptID] != endpoint || endpoint.closing || endpoint.info.State != "active" || info.State != "active" || !info.Ready || b.ctx.Err() != nil {
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.State != "paused" || l.session.Owner.RunID != info.OwnerID || l.current != b || l.endpoints[info.AttemptID] != endpoint || endpoint.closing || endpoint.info.State != "active" || info.State != "active" || !info.Ready || b.ctx.Err() != nil {
 		return info, false, errors.New("ANDROID_CAPTURE_ACTIVE_ATTEMPT_REQUIRED")
 	}
 	if info.RuleRevision != revision || info.ScopeHash != scopeHash {
@@ -48,6 +48,20 @@ func (n *Netplane) reuseAndroidAttemptBinding(ctx context.Context, workspace str
 }
 
 func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, binding contracts.Binding) error {
+	var sourceSession Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &sourceSession); err != nil {
+		return err
+	}
+	if isHostRouteCapture(sourceSession) {
+		return n.startHostRouteAttempt(ctx, workspace, binding)
+	}
+
+	if handled, err := n.startIOSAttemptCapture(ctx, workspace, binding); handled || err != nil {
+		return err
+	}
+	if handled, err := n.startHarmonyAttemptCapture(ctx, workspace, binding); handled || err != nil {
+		return err
+	}
 	required, err := n.AttemptCaptureRequired(ctx, workspace, binding.BindingID)
 	if err != nil || !required {
 		return err
@@ -88,6 +102,24 @@ func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, bi
 // Absence of this indexed admission proves there was no native Prepare. An
 // existing index can be retired only by the shared native state machine.
 func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) (bool, error) {
+	var harmony struct {
+		CaptureID string `json:"captureId"`
+		BindingID string `json:"bindingId"`
+		RunID     string `json:"runId"`
+	}
+	_, harmonyErr := n.DB.GetInWorkspace(ctx, "harmony_attempt_capture", endpoint.AttemptID, workspace, &harmony)
+	if harmonyErr == nil {
+		if n.HarmonyCapture == nil {
+			return true, errors.New("HARMONY_CAPTURE_CLEANUP_REQUIRED")
+		}
+		if harmony.BindingID != endpoint.BindingID || harmony.RunID != endpoint.RunID {
+			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
+		}
+		return true, n.HarmonyCapture.Close(ctx, workspace, harmony.CaptureID)
+	}
+	if !errors.Is(harmonyErr, store.ErrNotFound) {
+		return true, harmonyErr
+	}
 	var index androidAttemptCapture
 	_, err := n.DB.GetInWorkspace(ctx, "android_attempt_capture", endpoint.AttemptID, workspace, &index)
 	if errors.Is(err, store.ErrNotFound) {
@@ -151,7 +183,7 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 		n.mu.Unlock()
 		return err
 	}
-	if !shutdown && session.BorrowedBy != "" {
+	if !shutdown && session.Owner.RunID != "" {
 		n.mu.Unlock()
 		return errors.New("SESSION_BORROWED")
 	}

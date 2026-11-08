@@ -5,8 +5,12 @@ import Foundation
 final class ExecutionSession {
     final class Task {
         let requestId: String?
+        let deadline: UInt64?
         fileprivate var actionId: String?
-        fileprivate init(requestId: String? = nil) { self.requestId = requestId }
+        fileprivate var completedEffect = false
+        fileprivate init(requestId: String? = nil, deadline: UInt64? = nil) {
+            self.requestId = requestId; self.deadline = deadline
+        }
     }
 
     enum Admission {
@@ -15,6 +19,7 @@ final class ExecutionSession {
     }
 
     enum Failure: Error { case changed, stopping, busy }
+    struct DeadlineExpired: Error {}
 
     let id: String
     private let lock = NSLock()
@@ -34,13 +39,19 @@ final class ExecutionSession {
 
     init(id: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")) { self.id = id }
 
-    func begin(requestId: String, sessionId: String, sequence: String) -> Admission {
-        lock.lock()
-        defer { lock.unlock() }
-        return admit(requestId: requestId, sessionId: sessionId, sequence: sequence)
+    static func deadline(started: UInt64, timeoutMs: Int64) -> UInt64 {
+        let budget = UInt64(clamping: timeoutMs).multipliedReportingOverflow(by: 1_000_000)
+        let end = started.addingReportingOverflow(budget.partialValue)
+        return budget.overflow || end.overflow ? UInt64.max : end.partialValue
     }
 
-    private func admit(requestId: String, sessionId: String, sequence: String) -> Admission {
+    func begin(requestId: String, sessionId: String, sequence: String, deadline: UInt64) -> Admission {
+        lock.lock()
+        defer { lock.unlock() }
+        return admit(requestId: requestId, sessionId: sessionId, sequence: sequence, deadline: deadline)
+    }
+
+    private func admit(requestId: String, sessionId: String, sequence: String, deadline: UInt64? = nil) -> Admission {
         func reject(_ code: String) -> Admission {
             .rejected(NativeExecutionReply(requestId: requestId, sessionId: sessionId,
                 status: "rejected", code: code, partial: nil))
@@ -54,7 +65,8 @@ final class ExecutionSession {
         // command after the caller has already received a rejection.
         highWater = next
         guard active == nil else { return reject("NATIVE_EXECUTOR_BUSY") }
-        let task = Task(requestId: requestId)
+        if let deadline, DispatchTime.now().uptimeNanoseconds >= deadline { return reject("TIMEOUT") }
+        let task = Task(requestId: requestId, deadline: deadline)
         active = task
         state = "running"
         return .accepted(task)
@@ -157,6 +169,15 @@ final class ExecutionSession {
         defer { lock.unlock() }
         guard active === task else { throw Failure.changed }
         guard state == "running" else { throw Failure.stopping }
+        if let deadline = task.deadline, DispatchTime.now().uptimeNanoseconds >= deadline { throw DeadlineExpired() }
+    }
+
+    // Completion is a native fact, independent of a later deadline or stop.
+    // Expiry never releases the slot while an SDK call/callback is outstanding.
+    func recordCompletedEffect(_ task: Task) {
+        lock.lock()
+        defer { lock.unlock() }
+        task.completedEffect = true
     }
 
     func checkReadable() throws {
@@ -169,11 +190,20 @@ final class ExecutionSession {
         lock.lock()
         defer { lock.unlock() }
         guard active === task, let requestId = task.requestId else { return nil }
+        var settledStatus = status, settledCode = code
+        if status == "completed" {
+            if state == "stopping" {
+                settledStatus = "failed"; settledCode = "NATIVE_SESSION_STOPPING"
+            } else if let deadline = task.deadline, DispatchTime.now().uptimeNanoseconds >= deadline {
+                settledStatus = "failed"; settledCode = "TIMEOUT"
+            }
+        }
+        let settledPartial = partial || (settledStatus != "completed" && task.completedEffect)
         active = nil
         stopHandler = nil
-        state = status == "interrupted" ? "restart_required" : state == "stopping" ? "stopped" : "idle"
-        return NativeExecutionReply(requestId: requestId, sessionId: id, status: status,
-            code: code, partial: partial ? true : nil)
+        state = settledStatus == "interrupted" ? "restart_required" : state == "stopping" ? "stopped" : "idle"
+        return NativeExecutionReply(requestId: requestId, sessionId: id, status: settledStatus,
+            code: settledCode, partial: settledPartial ? true : nil)
     }
 
     /// A read remains in the same slot until the synchronous SDK call and its

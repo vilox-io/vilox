@@ -325,9 +325,18 @@ func (a *Authority) ClosePreparationResources(ctx context.Context, workspace, id
 	return a.closePreparation(ctx, workspace, id, preparationClosure{}, map[string]bool{}, nil)
 }
 
+func (a *Authority) ClosePreparationCaptureSource(ctx context.Context, workspace, id string, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error) {
+	if authorization.WorkspaceID != workspace || authorization.PreparationID != id || a.PreparationSources == nil {
+		return contracts.PreparationRecord{}, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+	}
+	return a.closePreparation(ctx, workspace, id, preparationClosure{sourceTermination: &authorization}, map[string]bool{}, nil)
+}
+
 type preparationClosure struct {
-	holdID        string
-	retainBinding bool // Executor replacement must record closure before publishing its new session, including when idle.
+	holdID            string
+	retainBinding     bool // Executor replacement must record closure before publishing its new session, including when idle.
+	hostOnly          bool // Shutdown may drain local producers while preserving an unresolved shared device source.
+	sourceTermination *providers.SourceRetirementAuthorization
 }
 
 func (a *Authority) closePreparation(ctx context.Context, workspace, id string, owner preparationClosure, seen map[string]bool, carrier *contracts.Device) (contracts.PreparationRecord, error) {
@@ -425,6 +434,11 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	if adapter == nil {
 		return r, errors.New("PROVIDER_UNAVAILABLE")
 	}
+	if a.PreparationSources != nil && !owner.hostOnly {
+		if err := a.PreparationSources.BeforePreparationClose(bound, r, d, owner.sourceTermination); err != nil {
+			return r, err
+		}
+	}
 	// Keep the current wireless carrier and credentials alive until all earlier
 	// native producers retire. The carrier is an explicit pinned candidate, never
 	// an address discovered as a fallback during cleanup.
@@ -462,7 +476,15 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	}
 	for index := len(r.Resources) - 1; index >= 0; index-- {
 		resource := r.Resources[index]
+		if owner.hostOnly && resource.Kind != "native_transport" && resource.Kind != "native_launcher" && resource.Kind != "package_install_session" {
+			continue
+		}
 		if resource.Status == "closed" {
+			if a.PreparationSources != nil {
+				if err := a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination); err != nil {
+					return r, err
+				}
+			}
 			continue
 		}
 		dispatched := false
@@ -497,7 +519,17 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				}
 			}
 			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material"
-			if carrier != nil && remote {
+			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {
+				closer, ok := adapter.(providers.PreparationCaptureSourceCloser)
+				if !ok || a.Evidence == nil {
+					return r, errors.New("NETWORK_CAPTURE_SOURCE_CLOSER_UNAVAILABLE")
+				}
+				selected := d
+				if carrier != nil {
+					selected = *carrier
+				}
+				r, resource, proof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
+			} else if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
 				if !ok {
 					closeErr = errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
@@ -536,12 +568,21 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		if proof == "" {
 			return r, errors.New("PREPARATION_CLOSURE_UNCONFIRMED")
 		}
+		if a.PreparationSources != nil {
+			if err := a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination); err != nil {
+				return r, err
+			}
+		}
 	}
 	lock.Lock()
 	defer lock.Unlock()
 	revision, err = a.Store.Get(ctx, "preparation", id, &r)
 	if err != nil {
 		return r, err
+	}
+	if owner.hostOnly {
+		r.State, r.UpdatedAt = "needs_attention", store.Now()
+		return r, a.commitPreparation(ctx, r, revision, nil, "device.preparation_host_producers_closed")
 	}
 	r.State = "resources_closed"
 	event := "device.preparation_resources_closed"

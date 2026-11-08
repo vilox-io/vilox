@@ -321,11 +321,11 @@ function createOwner(scope: Scope) {
     pause();
     update({ stopRequested: true });
     if (!connected) {
-      update({ error: "离线，原会话关闭未确认；请回到此流量核查并停止原会话" });
+      update({ error: "执行引擎连接尚未就绪，原会话关闭未确认；请回到此流量核查并停止原会话" });
       try {
         save();
       } catch {
-        update({ error: "离线且原会话定位信息未保存；进程关闭未确认" });
+        update({ error: "执行引擎连接尚未就绪且原会话定位信息未保存；进程关闭未确认" });
       }
       return;
     }
@@ -586,7 +586,7 @@ export function StreamDecoder({
             </div>
           )}
           {view.error && <p role="alert">{view.error}</p>}
-          {!online && <p>引擎离线，已停止显示旧读取回执；原请求仍保留。</p>}
+          {!online && <p>执行引擎连接尚未就绪，已停止显示旧读取回执；原请求仍保留。</p>}
           <ol className="trace-timeline">
             {view.records.map((record) => (
               <li key={record.sequence} data-stream-record={record.sequence}>

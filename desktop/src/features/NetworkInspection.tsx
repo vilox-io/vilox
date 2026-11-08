@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../bridge";
-import type { Flow, JSONPatchOperation, NetworkRule, NetworkStreamChunk, NetworkStreamPage } from "../generated/protocol";
-import { editGRPCMockTerminal, JSON_PATCH_OPERATIONS, makeJSONPatchOperation, parseNetworkRules } from "../network-rules";
+import type { Flow, JSONPatchOperation, NetworkRule, NetworkStreamChunk, NetworkStreamPage, ProtoDecodeParams, ProtoPatch } from "../generated/protocol";
+import { editGRPCMockTerminal, JSON_PATCH_OPERATIONS, makeJSONPatchOperation, makeProtoPatchOperation, parseNetworkRules } from "../network-rules";
 import type { FlowEvidence } from "../network-flow-mock";
 import { flowLifecycleLabel, protoDecodeParams, savedBytePreview, savedEvidenceBytes, savedFlowBodies, savedWebSocketFrames, savedStreamBytes, readCommittedStreamPage, savedMetadataPreview, savedMetadataValuePreview, savedStreamEncoding, createSavedByteDownload, type SavedFlowBody, type SavedFlowMetadata } from "../network-inspection";
 
@@ -199,7 +199,10 @@ export function JSONPatchEditor({ flow, online, add }: {
   </details>;
 }
 
-export function ProtoInspector({ flow, workspace, online }: { flow: Flow; workspace: string; online: boolean }) {
+export function ProtoInspector({ flow, workspace, online, add }: {
+  flow: Flow; workspace: string; online: boolean;
+  add?: (params: ProtoDecodeParams, patches: readonly ProtoPatch[]) => Promise<void>;
+}) {
   const choices = savedFlowBodies(flow).filter((body) => body.direction);
   const preferred = choices.find((body) => body.direction === "response" && body.decoded) ??
     choices.find((body) => body.direction === "response") ?? choices[0];
@@ -210,65 +213,125 @@ export function ProtoInspector({ flow, workspace, online }: { flow: Flow; worksp
   const [messageType, setMessageType] = useState("");
   const [encoding, setEncoding] = useState("identity");
   const [framed, setFramed] = useState(!!flow.grpc);
-  const [result, setResult] = useState("");
+  const [decoded, setDecoded] = useState<{ key: string; params: ProtoDecodeParams; json: string } | null>(null);
+  const [patches, setPatches] = useState<ProtoPatch[]>([]);
+  const [op, setOp] = useState<ProtoPatch["op"]>("set");
+  const [path, setPath] = useState("");
+  const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const generation = useRef(0);
   const mounted = useRef(true);
+  const selectionKey = JSON.stringify([workspace, flow.flowId, flow.lifecycle, flow.incomplete, flow.truncated,
+    choices.map((body) => [body.reference, body.direction, body.decoded]), evidenceId, sources, roots, messageType, encoding, framed, !!add, online]);
+  const selection = useRef(selectionKey);
+  selection.current = selectionKey;
+  const result = decoded?.key === selectionKey ? decoded : null;
+  const complete = flow.lifecycle === "closed" && !flow.truncated && !flow.incomplete;
+  function active(version: number, key: string) { return mounted.current && generation.current === version && selection.current === key; }
+  function changed() {
+    generation.current++;
+    setDecoded(null); setPatches([]); setPath(""); setValue(""); setOp("set");
+    setError(""); setNotice(""); setBusy(false); setAdding(false);
+  }
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; generation.current++; };
   }, []);
-  function changed() { generation.current++; setResult(""); setError(""); setNotice(""); }
+  useEffect(() => { changed(); }, [selectionKey]);
   return <details>
-    <summary>Protobuf / gRPC 消息解析</summary>
-    <p className="muted">使用你明确提供的 .proto 源码和消息类型解析已保存消息；不推测 descriptor，不修改流量或 Mock 规则。</p>
+    <summary>Protobuf / gRPC 消息解析与字段编辑</summary>
+    <p className="muted">使用你明确提供的 .proto 源码和消息类型解析已保存消息；解析结果只读。字段操作可写入同一规则草稿，随后仍需保存、审查并明确应用。</p>
+    {!add && <p className="muted">此视图只读，仅能解析和复制消息。</p>}
     <form onSubmit={(event) => {
       event.preventDefault();
-      if (busy) return;
-      const version = ++generation.current;
-      setBusy(true); setError(""); setResult(""); setNotice("");
+      if (busy || adding || !online || !complete || !choices.length) return;
+      const version = ++generation.current, key = selectionKey;
+      setBusy(true); setError(""); setDecoded(null); setPatches([]); setNotice("");
       void (async () => {
         try {
           const params = protoDecodeParams(flow, evidenceId, sources, roots, messageType, encoding, framed);
           const value = await call("network.decodeProto", workspace, params);
-          if (!mounted.current || generation.current !== version) return;
-          if (value.evidenceId !== evidenceId || value.messageType !== params.messageType || typeof value.json !== "string")
+          if (!active(version, key)) return;
+          if (value.evidenceId !== params.evidenceId || value.messageType !== params.messageType || typeof value.json !== "string")
             throw new Error("解析结果与选择的消息体或类型不一致。");
-          setResult(value.json);
+          setDecoded({ key, params, json: value.json });
         } catch (error) {
-          if (mounted.current && generation.current === version) setError(error instanceof Error ? error.message : "消息解析失败");
-        } finally { if (mounted.current) setBusy(false); }
+          if (active(version, key)) setError(error instanceof Error ? error.message : "消息解析失败");
+        } finally { if (active(version, key)) setBusy(false); }
       })();
     }}>
-      <label>已保存消息体<select value={evidenceId} onChange={(event) => { changed(); setEvidenceId(event.target.value); }}>
-        {choices.map((body) => <option key={body.reference} value={body.reference}>{body.label}</option>)}
-      </select></label>
-      <label>完整消息类型<input value={messageType} placeholder="package.SearchResponse" required onChange={(event) => { changed(); setMessageType(event.target.value); }} /></label>
-      <label>导入 .proto 文件（导入路径可在下方调整）<input type="file" accept=".proto" multiple onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        if (!files.length) return;
-        const version = ++generation.current;
-        setError(""); setResult(""); setNotice("");
-        void Promise.all(files.map(async (file) => [file.webkitRelativePath || file.name, await file.text()] as const)).then((entries) => {
-          if (!mounted.current || generation.current !== version) return;
-          if (new Set(entries.map(([name]) => name)).size !== entries.length) throw new Error("导入文件名重复，请在源码 JSON 中明确各自的导入路径。");
-          setSources(JSON.stringify(Object.fromEntries(entries), null, 2));
-          setRoots(entries.map(([name]) => name).join("\n"));
-        }).catch((error) => { if (mounted.current && generation.current === version) setError(error instanceof Error ? error.message : "文件导入失败"); });
-      }} /></label>
-      <label>.proto 源码 JSON（路径 → 完整源码）<textarea className="code-editor" value={sources} spellCheck={false} onChange={(event) => { changed(); setSources(event.target.value); }} /></label>
-      <label>入口 .proto 路径（每行一个）<textarea value={roots} onChange={(event) => { changed(); setRoots(event.target.value); }} /></label>
-      <label className="check-label"><input type="checkbox" checked={framed} onChange={(event) => { changed(); setFramed(event.target.checked); if (!event.target.checked) setEncoding("identity"); }} />消息体包含 gRPC 5 字节帧头（仅 unary）</label>
-      <label>消息压缩（以实际 grpc-encoding 为准）<select value={encoding} disabled={!framed} onChange={(event) => { changed(); setEncoding(event.target.value); }}><option value="identity">identity</option><option value="gzip">gzip</option></select></label>
-      <button disabled={!online || busy || !choices.length || flow.lifecycle !== "closed" || !!flow.truncated || !!flow.incomplete}>{busy ? "正在解析…" : "按 descriptor 解析消息"}</button>
+      <fieldset disabled={adding}>
+        <label>已保存消息体<select value={evidenceId} onChange={(event) => { changed(); setEvidenceId(event.target.value); }}>
+          {choices.map((body) => <option key={body.reference} value={body.reference}>{body.label}</option>)}
+        </select></label>
+        <label>完整消息类型<input value={messageType} placeholder="package.SearchResponse" required onChange={(event) => { changed(); setMessageType(event.target.value); }} /></label>
+        <label>导入 .proto 文件（导入路径可在下方调整）<input type="file" accept=".proto" multiple onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (!files.length) return;
+          changed();
+          const version = generation.current, key = selectionKey;
+          setBusy(true);
+          void Promise.all(files.map(async (file) => [file.webkitRelativePath || file.name, await file.text()] as const)).then((entries) => {
+            if (!active(version, key)) return;
+            if (new Set(entries.map(([name]) => name)).size !== entries.length) throw new Error("导入文件名重复，请在源码 JSON 中明确各自的导入路径。");
+            setSources(JSON.stringify(Object.fromEntries(entries), null, 2));
+            setRoots(entries.map(([name]) => name).join("\n"));
+          }).catch((error) => { if (active(version, key)) setError(error instanceof Error ? error.message : "文件导入失败"); })
+            .finally(() => { if (active(version, key)) setBusy(false); });
+        }} /></label>
+        <label>.proto 源码 JSON（路径 → 完整源码）<textarea className="code-editor" value={sources} spellCheck={false} onChange={(event) => { changed(); setSources(event.target.value); }} /></label>
+        <label>入口 .proto 路径（每行一个）<textarea value={roots} onChange={(event) => { changed(); setRoots(event.target.value); }} /></label>
+        <label className="check-label"><input type="checkbox" checked={framed} onChange={(event) => { changed(); setFramed(event.target.checked); if (!event.target.checked) setEncoding("identity"); }} />消息体包含 gRPC 5 字节帧头（仅 unary）</label>
+        <label>消息压缩（以实际 grpc-encoding 为准）<select value={encoding} disabled={!framed} onChange={(event) => { changed(); setEncoding(event.target.value); }}><option value="identity">identity</option><option value="gzip">gzip</option></select></label>
+        <button disabled={!online || busy || !choices.length || !complete}>{busy ? "正在读取或解析…" : "按 descriptor 解析消息"}</button>
+      </fieldset>
     </form>
-    {error && <p className="warning-text" role="alert">{error}</p>}
+    {adding && <p className="muted">正在读取原消息证据并写入草稿；完成前消息选择保持锁定。</p>}
+    {!complete && <p className="muted">只能解析已结束且完整保存的消息；未完成或截断的 Flow 不能生成字段规则。</p>}
     {result && <>
-      <label>解析结果 JSON<textarea readOnly className="code-editor" rows={14} value={result} /></label>
-      <button onClick={() => { void navigator.clipboard.writeText(result).then(() => setNotice("解析结果已复制。")).catch((error) => setError(error instanceof Error ? error.message : "复制失败")); }}>复制 JSON</button>
+      <p>成功解析的消息：<code>{result.params.evidenceId}</code> · <code>{result.params.messageType}</code></p>
+      <label>解析结果 JSON<textarea readOnly className="code-editor" rows={14} value={result.json} /></label>
+      <button onClick={() => {
+        const version = generation.current, key = selectionKey;
+        void navigator.clipboard.writeText(result.json).then(() => { if (active(version, key)) setNotice("解析结果已复制。"); })
+          .catch((error) => { if (active(version, key)) setError(error instanceof Error ? error.message : "复制失败"); });
+      }}>复制 JSON</button>
+      {add && <>
+        <p className="muted">按 .proto 原字段名填写点路径，例如 payload.title；不使用 JSON Pointer、camelCase 转换或数组索引。set 设置字段，clear 清除字段 presence（不填写 value），switchOneof 显式选择 oneof 成员字段。</p>
+        <p className="muted">value 使用 ProtoJSON；字符串需双引号，int64／uint64 必须使用带双引号的十进制字符串。null 不代表 clear。操作按列表顺序执行；不将上方展示 JSON 整体重写为消息，未修改的 unknown 字段由 Engine 保留。</p>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || adding || !online || !complete) return;
+          try {
+            const patch = makeProtoPatchOperation(op, path, value);
+            setPatches((previous) => [...previous, patch]); setError(""); setNotice("");
+          } catch (error) { setError(error instanceof Error ? error.message : "字段操作无效"); }
+        }}><fieldset disabled={busy || adding || !online || !complete}>
+          <label>字段操作<select value={op} onChange={(event) => setOp(event.target.value as ProtoPatch["op"])}><option value="set">set · 设置字段</option><option value="clear">clear · 清除 presence</option><option value="switchOneof">switchOneof · 显式切换成员</option></select></label>
+          <label>.proto 字段点路径<input required value={path} placeholder="payload.title" onChange={(event) => setPath(event.target.value)} /></label>
+          {op !== "clear" && <label>ProtoJSON value<textarea required className="code-editor" value={value} spellCheck={false} placeholder={'"新的值"'} onChange={(event) => setValue(event.target.value)} /></label>}
+          <button>添加字段操作</button>
+        </fieldset></form>
+        <ol aria-label="按顺序执行的 Protobuf 字段操作草稿">{patches.map((patch, index) => <li key={index}>
+          <code>{patch.op} {patch.path.join(".")}{patch.op === "clear" ? "" : " = " + JSON.stringify(patch.value)}</code>
+          <button disabled={adding || index === 0} onClick={() => setPatches((previous) => { const next = [...previous]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>上移第 {index + 1} 项</button>
+          <button disabled={adding || index === patches.length - 1} onClick={() => setPatches((previous) => { const next = [...previous]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}>下移第 {index + 1} 项</button>
+          <button disabled={adding} onClick={() => setPatches((previous) => previous.filter((_, position) => position !== index))}>移除第 {index + 1} 项</button>
+        </li>)}</ol>
+        <button disabled={busy || adding || !online || !complete || !patches.length} onClick={() => {
+          if (busy || adding || !online || !complete || !patches.length) return;
+          const version = generation.current, key = selectionKey;
+          setAdding(true); setError(""); setNotice("");
+          void add(result.params, patches).then(() => { if (active(version, key)) setPatches([]); })
+            .catch((error) => { if (active(version, key)) setError(error instanceof Error ? error.message : "无法写入规则草稿"); })
+            .finally(() => { if (active(version, key)) setAdding(false); });
+        }}>{adding ? "正在写入草稿…" : "将有序字段操作写入规则草稿（不应用）"}</button>
+      </>}
     </>}
+    {error && <p className="warning-text" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
   </details>;
 }

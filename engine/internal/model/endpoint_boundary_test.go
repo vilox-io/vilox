@@ -23,7 +23,7 @@ func boundaryConfig(w, endpoint string) Config {
 	return Config{WorkspaceID: w, ConnectionID: "primary", Protocol: "chat-completions", Provider: "local", Endpoint: endpoint, Model: "isolated-test"}
 }
 func finishResponse(w http.ResponseWriter) {
-	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"value":null,"publicExplanation":"checked","evidenceRefs":[]}`}}}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": `{"value":null,"publicExplanation":"checked","evidenceRefs":[]}`}}}})
 }
 func decide(g *Gateway, w string, c Config, refs []string, goal string) error {
 	_, err := g.Generate(context.Background(), w, "test", c, &Session{Started: time.Now()}, "AgentQuery", refs, goal)

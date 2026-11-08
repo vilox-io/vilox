@@ -11,6 +11,7 @@ export function locatorId(selector: Selector): string {
 }
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
 export interface NativeReadOptions { timeoutMs?: number }
+export interface NativeWaitOptions { state?: "visible" | "hidden"; timeoutMs?: number }
 export interface TextLocatorOptions { exact?: boolean }
 export interface RoleLocatorOptions { name?: string | RegExp; exact?: boolean }
 export interface LocatorFilter { hasText?: string | RegExp; hasNotText?: string | RegExp; has?: Locator; hasNot?: Locator }
@@ -125,15 +126,19 @@ export class Locator {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "pinch", selector: this.selector, scale,
       durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
-  async waitFor(timeoutMs = 10000): Promise<unknown> { return this.context.ui.wait(this.selector, timeoutMs); }
+  async waitFor(options: NativeWaitOptions = {}): Promise<unknown> {
+    const state = options.state ?? "visible";
+    if (state !== "visible" && state !== "hidden") throw new SelectorError("NATIVE_WAIT_STATE_INVALID");
+    return op("wait", { selector: this.selector, condition: "visible", expected: state === "visible", timeoutMs: options.timeoutMs ?? 10000 });
+  }
   async scroll(direction: "up" | "down" | "left" | "right", options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "scroll", selector: this.selector, direction,
       ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }), timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
   }
   /** Scrolls under the operation deadline (30 seconds by default); maxSwipes is optional and has no hidden default. */
-  async scrollIntoViewIfNeeded(options: NativeActionOptions & { direction?: "up" | "down" | "left" | "right"; container?: Locator; maxSwipes?: number } = {}): Promise<void> {
+  async scrollIntoViewIfNeeded(options: NativeActionOptions & { direction?: "up" | "down" | "left" | "right"; container?: Locator; maxSwipes?: number } = {}): Promise<NativeOperationOutcome> {
     if (options.container !== undefined && (!(options.container instanceof Locator) || options.container.context !== this.context)) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
-    await this.native("native.scroll", { ...options, container: options.container?.selector, operationId: randomUUID(), selector: this.selector,
+    return this.native("native.scroll", { ...options, container: options.container?.selector, operationId: randomUUID(), selector: this.selector,
       direction: options.direction ?? "up",
       ...(options.maxSwipes === undefined ? {} : { maxSwipes: options.maxSwipes }), timeoutMs: options.timeoutMs ?? 30000 });
   }

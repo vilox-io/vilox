@@ -126,7 +126,7 @@ async function harness({ pauseAt, beforeMessage, cleanupFailure = false, lostFir
   vm.runInNewContext(bundle.outputFiles[0].text, { fixture, module, exports: module.exports, Uint8Array, ArrayBuffer,
     setTimeout, performance, console: { error: value => logs.push(value), info() {} } });
   const { NativeServer, NativeIdentity, NativeUiTest } = module.exports; nativeIdentity = NativeIdentity;
-  const server = new NativeServer({ deviceId: 'test-device', preparationId: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', nativeSchema, new NativeUiTest(binding));
+  const server = new NativeServer({ deviceId: 'test-device', preparationId: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', nativeSchema, new NativeUiTest(binding), message => logs.push(message));
   await server.start();
   async function request(route = '/v2/observe', { lifetime = true, body, projection = 'combined', headers = '' } = {}) {
     if (body === undefined) body = { sessionId: server.runtime.hello('test-device').session.sessionId, ...(route === '/v2/observe' ? { projection } : route === '/v2/candidate' ? { fields: ['id', 'text', 'visible', 'keyboardVisible'] } : {}) };

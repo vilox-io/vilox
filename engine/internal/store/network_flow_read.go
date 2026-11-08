@@ -14,7 +14,7 @@ import (
 // List projection runs inside SQLite: a large accepted header document must not
 // enter the process merely to display a row or block its adjacent traffic.
 func flowSummarySQL(source string) string {
-	fields := []string{"flowId", "sessionId", "bindingId", "deviceId", "generation", "status", "sourceLevel", "at", "protocol", "grpc", "lifecycle", "incomplete", "truncated", "exchangeRef", "streamChunkCount", "url", "method", "ruleId"}
+	fields := []string{"flowId", "sessionId", "bindingId", "deviceId", "generation", "status", "sourceLevel", "at", "protocol", "grpc", "lifecycle", "incomplete", "truncated", "exchangeRef", "streamChunkCount", "url", "method", "ruleId", "hostRouteSource"}
 	paths, pairs := []string{}, []string{}
 	for index, field := range fields {
 		paths = append(paths, "'$."+field+"'")
@@ -31,6 +31,8 @@ func flowSummarySQL(source string) string {
 			pairs = append(pairs, "'"+field+"Preview',COALESCE(substr("+value+",1,"+fmt.Sprint(bound)+"),'')", "'"+field+"Truncated',json(CASE WHEN length("+value+")>"+fmt.Sprint(bound)+" THEN 'true' ELSE 'false' END)")
 		case "grpc", "incomplete", "truncated":
 			pairs = append(pairs, "'"+field+"',json(CASE WHEN "+value+" THEN 'true' ELSE 'false' END)")
+		case "hostRouteSource":
+			pairs = append(pairs, "'"+field+"',json("+value+")")
 		default:
 			pairs = append(pairs, "'"+field+"',"+value)
 		}

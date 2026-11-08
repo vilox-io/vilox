@@ -2,25 +2,36 @@ package authority
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers"
 )
 
-// A read may be repeated after reconnecting the same executor session. It keeps
-// the original caller budget and never adopts another source's retained nodes.
-func readConnected[T any](ctx context.Context, a *Authority, workspace string, d contracts.Device, read func(context.Context, contracts.Device) (T, error)) (T, error) {
-	value, err := read(ctx, d)
-	if err == nil || ctx.Err() != nil || providers.NativeReadFailureCode(err) != "NATIVE_OBSERVATION_TRANSPORT_FAILED" {
-		return value, err
+// Action/scroll preflight owns the same native lane as a capture, including SDK
+// settlement after cancellation. It releases that lane before finishAct takes
+// the input turn; the fact remains bound to this scope's owner and input state.
+func (s *nativeScope) readAppContext(ctx context.Context) (string, error) {
+	leave, err := s.authority.nativeTurn(ctx, s.device.DeviceID)
+	if err != nil {
+		return "", err
 	}
-	attached, reconnectErr := a.Reattach(ctx, workspace, d)
-	if reconnectErr != nil {
-		return value, &observationError{"OBSERVATION_CONNECTION_INTERRUPTED", reconnectErr}
+	defer leave()
+	if _, err = s.candidateState(ctx, time.Time{}); err != nil {
+		return "", err
 	}
-	value, err = read(ctx, attached)
-	if providers.NativeReadFailureCode(err) == "NATIVE_OBSERVATION_TRANSPORT_FAILED" {
-		return value, &observationError{"OBSERVATION_CONNECTION_INTERRUPTED", err}
+	provider := s.authority.providers[s.device.Platform]
+	if provider == nil {
+		return "", errors.New("PROVIDER_UNAVAILABLE")
 	}
-	return value, err
+	app, err := readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, "app-context", func(ctx context.Context, d contracts.Device) (string, error) {
+		return provider.AppContext(ctx, d)
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err = s.candidateState(ctx, time.Now()); err != nil {
+		return "", err
+	}
+	return app, nil
 }

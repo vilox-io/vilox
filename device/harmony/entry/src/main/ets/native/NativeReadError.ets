@@ -17,6 +17,14 @@ export enum CaptureStage {
 interface SDKFailure { code?: number; }
 export interface CaptureDiagnostic { stage: CaptureStage; sdkCode?: number; }
 
+export enum ComponentLookupShape {
+  Null = 'null', Undefined = 'undefined', Invalid = 'invalid', TooMany = 'too_many'
+}
+export class NativeComponentLookupFailure extends Error {
+  readonly shape: ComponentLookupShape;
+  constructor(shape: ComponentLookupShape) { super('native component lookup response invalid'); this.shape = shape; }
+}
+
 // SDK and framework error descriptions can contain App data. Only a checked
 // numeric SDK code may cross the local diagnostic boundary.
 export function nativeSDKCode(error: Object): number | undefined {

@@ -18,10 +18,10 @@ export function savedFlowBodies(flow: Flow): SavedFlowBody[] {
     { reference: flow.exchangeRef, label: "原始地址、请求头与响应头", kind: "network_exchange" },
     { reference: flow.requestBodyRef, label: "原始请求体", kind: "request_body", direction: "request" },
     { reference: flow.requestDecodedBodyRef, label: "HTTP 解压请求体", kind: "decoded_request_body", direction: "request", decoded: true },
-    { reference: flow.forwardedRequestBodyRef, label: "发送给服务端的请求体（修改后）", kind: "forwarded_request_body", direction: "request", decoded: true },
+    { reference: flow.forwardedRequestBodyRef, label: "发送给服务端的请求体", kind: "forwarded_request_body", direction: "request", decoded: true },
     { reference: flow.responseBodyRef, label: "原始响应体", kind: "response_body", direction: "response" },
     { reference: flow.responseDecodedBodyRef, label: "HTTP 解压响应体", kind: "decoded_response_body", direction: "response", decoded: true },
-    { reference: flow.deliveredResponseBodyRef, label: "交付给设备的响应体（修改后）", kind: "delivered_response_body", direction: "response", decoded: true },
+    { reference: flow.deliveredResponseBodyRef, label: "交付给设备的响应体", kind: "delivered_response_body", direction: "response", decoded: true },
   ].filter((body) => !!body.reference) as SavedFlowBody[];
 }
 export function savedEvidenceBytes(payload: FlowEvidence, workspace: string, body: SavedFlowBody): Uint8Array {

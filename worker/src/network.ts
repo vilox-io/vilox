@@ -4,11 +4,15 @@ import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
 import type { AttemptNetRequestParams, AttemptNetCaptureParams, CheckResult, NetworkCapturedRequest, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetDecodeParams,NetworkFlowDecodeResult,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
 
-export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal }
-export type NetworkRequestMatcher = Pick<NetworkRequestMatch, "query" | "headers" | "body" | "schemaSources" | "schemaRoots">;
+/** Live waits stop after at least times matches; they do not prove an exact count. */
+export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal; recordingId?: never }
+/** Reads the original fixed window only after recording.stop() has completed. */
+export interface NetworkRecordedRequestOptions { recordingId: string; times?: number; signal?: AbortSignal; timeoutMs?: never }
+export type NetworkAssertionOptions = (Omit<NetworkWaitOptions, "times"> & { times?: never }) | NetworkRecordedRequestOptions;
+export type NetworkRequestMatcher = Pick<NetworkRequestMatch, "query" | "headers" | "body" | "schemaSources" | "schemaRoots" | "schemaDescriptorBase64">;
 export interface NetworkRequestAssertion {
-  toHaveBeenCalled(options?: NetworkWaitOptions): Promise<CheckResult>;
-  toHaveBeenCalledWith(matcher: NetworkRequestMatcher, options?: NetworkWaitOptions): Promise<CheckResult>;
+  toHaveBeenCalled(options?: NetworkAssertionOptions): Promise<CheckResult>;
+  toHaveBeenCalledWith(matcher: NetworkRequestMatcher, options?: NetworkAssertionOptions): Promise<CheckResult>;
 }
 export interface NetworkMockHandle extends NetworkMockRegistration { stop(): Promise<NetworkMockMutation> }
 export interface NetworkRecordingHandle extends NetworkRecording { stop(options?: {signal?: AbortSignal}): Promise<NetworkRecording> }
@@ -17,16 +21,17 @@ function readSignal(signal?: AbortSignal): AbortSignal {
 }
 export class NetworkRequestExpectation {
   constructor(readonly match: NetworkRequestMatch, readonly obligationId = `network-${randomUUID()}`) {}
-  wait(options: NetworkWaitOptions = {}): Promise<NetworkRequestResult> { return this.read(this.match, options); }
-  private read(match: NetworkRequestMatch, options: NetworkWaitOptions, obligationId?: string): Promise<NetworkRequestResult> {
+  wait(options: NetworkWaitOptions | NetworkRecordedRequestOptions = {}): Promise<NetworkRequestResult> { return this.read(this.match, options); }
+  private read(match: NetworkRequestMatch, options: NetworkWaitOptions | NetworkRecordedRequestOptions, obligationId?: string): Promise<NetworkRequestResult> {
     const params: AttemptNetRequestParams = {match,
       ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}),
       ...(options.times === undefined ? {} : {times: options.times}),
+      ...(options.recordingId === undefined ? {} : {recordingId: options.recordingId}),
       ...(obligationId === undefined ? {} : {obligationId})};
     return ownOperation(() => sendOperation<NetworkRequestResult>("net.request", params, readSignal(options.signal)));
   }
   assertion(obligationId = this.obligationId): NetworkRequestAssertion {
-    const check = (match: NetworkRequestMatch, options: NetworkWaitOptions = {}) => ownOperation(async () => {
+    const check = (match: NetworkRequestMatch, options: NetworkAssertionOptions = {}) => ownOperation(async () => {
       const result = await this.read(match, options, obligationId);
       if (!result.check) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
       return result.check;

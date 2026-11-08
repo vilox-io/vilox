@@ -108,6 +108,10 @@ func (p *Provider) OpenHostRoute(ctx context.Context, route devicehostroute.Bind
 }
 
 func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Binding) (proof string, resultErr error) {
+	return p.closeHostRoute(ctx, route, nil)
+}
+
+func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Binding, beforeDispatch func() error) (proof string, resultErr error) {
 	dispatched := false
 	defer func() {
 		if resultErr != nil && !dispatched {
@@ -133,17 +137,25 @@ func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Bin
 		if err := proxyroute.HDCUnambiguous(mappings, route.DebugTarget, device, host); err != nil {
 			return "", err
 		}
-		dispatched = true
-		_, _ = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "fport", "rm", device, host}, Timeout: 10 * time.Second})
-		if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
+		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if beforeDispatch != nil {
+			if err := beforeDispatch(); err != nil {
+				return "", err
+			}
+		}
+		dispatched = true
+		_, removalErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "fport", "rm", device, host}, Timeout: 10 * time.Second})
+		if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
+			return "", errors.Join(removalErr, err)
 		}
 		mappings, err = p.proxyInventory(ctx, route.DebugTarget)
 		if err != nil {
-			return "", err
+			return "", errors.Join(removalErr, err)
 		}
 		if remains, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || remains {
-			return "", errors.New("HARMONY_PROXY_REVERSE_REMOVAL_UNCONFIRMED")
+			return "", errors.Join(removalErr, err, errors.New("HARMONY_PROXY_REVERSE_REMOVAL_UNCONFIRMED"))
 		}
 	}
 	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {

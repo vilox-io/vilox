@@ -1,5 +1,6 @@
-import type { Flow, JSONPatchOperation, NetworkRule } from "./generated/protocol";
+import type { Flow, JSONPatchOperation, NetworkRule, ProtoDecodeParams, ProtoPatch } from "./generated/protocol";
 import { exchangeIsGRPC, exchangeIsWebSocket, flowRequestMatcher, readFlowExchange, type ReadFlowEvidence } from "./network-flow-mock.ts";
+import { savedEvidenceBytes, savedFlowBodies } from "./network-inspection.ts";
 import { NETWORK_RULE_STRUCTURE } from "./generated/network-rule-schema.ts";
 import { matchesSchemaStructure } from "./schema-structure.ts";
 import { parseEditorJSON } from "./editor-json.ts";
@@ -46,9 +47,12 @@ export function editGRPCMockTerminal(source: string, id: string, status: string,
   const trailers: Record<string, string[]> = Object.fromEntries(fields);
   const updated = { ...matches[0], trailers, grpcTrailersOnly: trailersOnly };
   if (trailersOnly) {
-    // The form labels this explicit action as clearing the message. It never
-    // keeps hidden descriptor/wire data behind a bodyless response switch.
-    delete updated.bodyBase64; delete updated.messageType; delete updated.schemaSources; delete updated.schemaRoots; delete updated.patches;
+    // Clear the response payload while retaining a typed request predicate's
+    // descriptor, which still selects the request receiving this terminal error.
+    delete updated.bodyBase64; delete updated.messageType; delete updated.patches;
+    if (!updated.requestBody?.messageType) {
+      delete updated.schemaSources; delete updated.schemaRoots; delete updated.schemaDescriptorBase64;
+    }
     updated.body = "";
   }
   return JSON.stringify(rules.map((rule) => rule.id === id ? updated : rule), null, 2);
@@ -91,6 +95,62 @@ export async function flowJSONPatchRule(flow: Flow, workspace: string, read: Rea
   if (exchangeIsWebSocket(exchange)) throw new Error("原始流量为 WebSocket，不能使用 HTTP JSON patch 规则。");
   return { id: `json-${flow.flowId}-${direction}`, ...flowRequestMatcher(flow, exchange), action: "jsonPatch", direction,
     jsonPatches: [...patches], onError: "failClosed" };
+}
+const protoFieldName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export function makeProtoPatchOperation(op: ProtoPatch["op"], path: string, valueJSON = ""): ProtoPatch {
+  if (!["set", "clear", "switchOneof"].includes(op)) throw new Error("请选择 set、clear 或显式 switchOneof 操作。");
+  const fields = path.split(".");
+  if (fields.some((field) => !protoFieldName.test(field)))
+    throw new Error("path 必须是 .proto 原字段名的点路径，每段使用字段标识符；不接受数组索引，也不转换 camelCase。");
+  const patch: ProtoPatch = { op, path: fields };
+  if (op !== "clear") {
+    if (!valueJSON.trim()) throw new Error("此操作必须显式提供 ProtoJSON value；字符串需要双引号，int64／uint64 使用十进制字符串。");
+    try { patch.value = exactJSON(valueJSON); }
+    catch (error) { throw new Error("ProtoJSON value 无效：" + (error instanceof Error ? error.message : "无法解析")); }
+    if (patch.value === null) throw new Error("请用 clear 清除字段 presence，set／switchOneof 不接受 null。");
+  }
+  return patch;
+}
+export async function flowProtoPatchRule(flow: Flow, workspace: string, read: ReadFlowEvidence,
+  params: ProtoDecodeParams, patches: readonly ProtoPatch[]): Promise<NetworkRule> {
+  if (params.flowId !== flow.flowId) throw new Error("成功解析的消息不属于当前 Flow，请重新解析当前消息。");
+  const body = savedFlowBodies(flow).find((saved) => saved.reference === params.evidenceId && saved.direction);
+  if (!body?.direction) throw new Error("成功解析的证据必须是当前 Flow 明确方向的已保存消息体。");
+  if (!patches.length) throw new Error("请先添加至少一个 Protobuf 字段操作。");
+  const operations = patches.map((patch) => {
+    if (!patch.path.length || patch.path.some((field) => !protoFieldName.test(field)))
+      throw new Error("Protobuf patch path 必须逐段使用 .proto 原字段标识符。");
+    return makeProtoPatchOperation(patch.op, patch.path.join("."), patch.op === "clear" ? "" : JSON.stringify(patch.value));
+  });
+  const exchange = await readFlowExchange(flow, workspace, read);
+  if (flow.websocketFrameCount || flow.status === 101 || exchangeIsWebSocket(exchange))
+    throw new Error("WebSocket 流量不能生成普通 Protobuf patch 规则。");
+  const grpc = exchangeIsGRPC(exchange);
+  if (flow.grpc && !grpc || params.framed !== grpc)
+    throw new Error("成功解析的 gRPC framing 选择与原始流量协议不一致，不能生成规则。");
+  const payload = await read(body.reference);
+  const bytes = savedEvidenceBytes(payload, workspace, body);
+  if (payload.item.truncated || payload.item.expiresAt &&
+      (!Number.isFinite(Date.parse(payload.item.expiresAt)) || Date.parse(payload.item.expiresAt) <= Date.now()))
+    throw new Error("成功解析的消息体证据已截断或过期，不能从片段生成规则。");
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)),
+    (value) => value.toString(16).padStart(2, "0")).join("");
+  if (payload.item.size !== String(bytes.byteLength) || payload.item.hash !== hash)
+    throw new Error("成功解析的消息体证据长度或哈希校验失败。");
+  const original = [
+    { reference: flow.requestBodyRef, hash: flow.requestHash, size: flow.requestSize },
+    { reference: flow.responseBodyRef, hash: flow.responseHash, size: flow.responseSize },
+    { reference: flow.forwardedRequestBodyRef, hash: flow.forwardedRequestHash, size: flow.forwardedRequestSize },
+    { reference: flow.deliveredResponseBodyRef, hash: flow.deliveredResponseHash, size: flow.deliveredResponseSize },
+  ].find((saved) => saved.reference === body.reference);
+  if (original && (original.hash !== hash || original.size !== payload.item.size))
+    throw new Error("成功解析的消息体证据与当前 Flow 保存的正文长度或哈希不一致。");
+  return { id: `proto-${flow.flowId}-${body.direction}`, ...flowRequestMatcher(flow, exchange), action: "patch",
+    direction: body.direction, messageType: params.messageType,
+    ...(params.schemaSources === undefined ? {} : { schemaSources: { ...params.schemaSources } }),
+    ...(params.schemaRoots === undefined ? {} : { schemaRoots: [...params.schemaRoots] }),
+    ...(params.schemaDescriptorBase64 === undefined ? {} : { schemaDescriptorBase64: params.schemaDescriptorBase64 }),
+    patches: operations, grpc, onError: "failClosed" };
 }
 export function appendNetworkRuleDraft(source: string, rule: NetworkRule): string {
   const rules = parseNetworkRules(source);

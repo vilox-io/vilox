@@ -116,6 +116,7 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 	if err != nil {
 		return nil, err
 	}
+	activeRuns := map[string]bool{}
 	for _, raw := range runs {
 		var run contracts.Run
 		if err = json.Unmarshal(raw, &run); err != nil {
@@ -124,6 +125,7 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 		if run.SealedAt != "" {
 			continue
 		}
+		activeRuns[run.RunID] = true
 		for _, id := range run.AttemptIDs {
 			var attempt any
 			if _, err = s.DB.Get(ctx, "attempt", id, &attempt); err != nil {
@@ -131,6 +133,9 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 			}
 			findRefs(attempt, protected)
 		}
+	}
+	if err := s.protectTransportEvidence(ctx, workspace, activeRuns, protected); err != nil {
+		return nil, err
 	}
 	// All captures belong to their existing hold, including read-only waits
 	// and the final result-to-attempt handoff. No per-operation retention owner
@@ -247,6 +252,126 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 	}
 	return protected, nil
 }
+
+// Immutable transport events bridge publication to the existing attempt/report
+// owner. History is not a perpetual retention root: only an unsealed run or a
+// still-owned manual binding protects its exact event prefix. Afterwards the
+// ordinary evidence expiry/quota and explicit report-view leases apply.
+func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, activeRuns, protected map[string]bool) error {
+	bindings, err := s.DB.List(ctx, "binding", workspace)
+	if err != nil {
+		return err
+	}
+	for _, raw := range bindings {
+		var binding contracts.Binding
+		if err := contracts.DecodeJSON(raw, &binding); err != nil {
+			return err
+		}
+		active := binding.OwnerScope == "run" && activeRuns[binding.OwnerID]
+		manual := binding.OwnerScope == "manual" && binding.State != "sealed"
+		if !active && !manual {
+			continue
+		}
+		page, through, more, err := s.DB.NetworkTransportEvidencePage(ctx, workspace, binding.BindingID, 0, 0, 100)
+		if err != nil {
+			return err
+		}
+		gapRefs, err := s.captureGapEvidenceRefs(ctx, workspace, binding)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 && len(gapRefs) == 0 {
+			continue // Unrelated bindings introduce no new retention prerequisite.
+		}
+		if manual {
+			var session contracts.NetworkSession
+			if _, err := s.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &session); err != nil {
+				return err
+			}
+			active = session.SessionID == binding.SessionID && session.DeviceID == binding.DeviceID && binding.OwnerID == session.SessionID && session.State != "ended"
+		}
+		if !active {
+			continue
+		}
+		for _, ref := range gapRefs {
+			protected[ref] = true
+		}
+		var after int64
+		for {
+			for _, event := range page {
+				if !event.Record.MatchesBinding(workspace, binding) {
+					return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+				}
+				for _, ref := range event.Record.EvidenceRefs {
+					protected[ref] = true
+				}
+				after = event.Sequence
+			}
+			if !more {
+				break
+			}
+			page, _, more, err = s.DB.NetworkTransportEvidencePage(ctx, workspace, binding.BindingID, after, through, 100)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// A live binding must retain its original phase facts until a closed recording
+// can carry their refs. After the owner retires, sealed recordings and report
+// leases keep their ordinary explicit references; history is not a permanent root.
+func (s *Store) captureGapEvidenceRefs(ctx context.Context, workspace string, binding contracts.Binding) ([]string, error) {
+	sequence, err := s.DB.Seq(ctx)
+	if err != nil {
+		return nil, err
+	}
+	through, err := strconv.ParseInt(sequence, 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	refs := []string{}
+	var cursor int64
+	for {
+		page, err := s.DB.NetworkCaptureGapPage(ctx, workspace, binding.BindingID, 0, through, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range page {
+			cursor = event.Sequence
+			var gap struct {
+				SessionID         string `json:"sessionId"`
+				BindingID         string `json:"bindingId"`
+				DeviceID          string `json:"deviceId"`
+				Generation        string `json:"generation"`
+				EvidenceRef       string `json:"tlsPreapplicationEvidenceRef"`
+				NativeEvidenceRef string `json:"nativePreapplicationEvidenceRef"`
+				BindingRevision   string `json:"bindingRevision"`
+			}
+			if err := contracts.DecodeJSON(event.Body, &gap); err != nil {
+				return nil, err
+			}
+			if gap.EvidenceRef == "" && gap.NativeEvidenceRef == "" {
+				continue
+			}
+			if gap.SessionID != binding.SessionID || gap.BindingID != binding.BindingID || gap.DeviceID != binding.DeviceID ||
+				gap.EvidenceRef != "" && gap.Generation != binding.Revision || gap.NativeEvidenceRef != "" && gap.BindingRevision != binding.Revision {
+				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+			}
+			if gap.EvidenceRef != "" {
+				refs = append(refs, gap.EvidenceRef)
+			}
+			if gap.NativeEvidenceRef != "" {
+				refs = append(refs, gap.NativeEvidenceRef)
+			}
+		}
+		if len(page) < 100 {
+			return refs, nil
+		}
+	}
+}
+
 func (s *Store) makeRoom(ctx context.Context, workspace, incomingHash string, needed int64, now time.Time, force bool) error {
 	limits, err := s.limits(ctx, workspace)
 	if err != nil {

@@ -142,7 +142,12 @@ func (p *recoveryReverseProbe) OpenProxyRoute(_ context.Context, route proxyrout
 	p.present.Store(true)
 	return proxyroute.Proof("test-carrier-ready", route), nil
 }
-func (p *recoveryReverseProbe) CloseProxyRoute(_ context.Context, route proxyroute.Route) (string, error) {
+func (p *recoveryReverseProbe) CloseProxyRoute(_ context.Context, route proxyroute.Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
+	if p.present.Load() {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	p.close.Add(1)
 	p.present.Store(false)
 	return proxyroute.Proof("test-carrier-removed", route), nil

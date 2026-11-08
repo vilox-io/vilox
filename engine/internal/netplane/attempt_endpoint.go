@@ -67,7 +67,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	}
 	n.mu.Lock()
 	l := n.listeners[sessionID]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.DeviceID != device || l.session.State != "paused" || l.session.BorrowedBy != run {
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.DeviceID != device || l.session.State != "paused" || l.session.Owner.RunID != run {
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
@@ -131,7 +131,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		if occupied[port] || reserved["host:"+p] || route.Kind == "reverse" && reserved[route.PlatformIdentityRef+":"+candidate] || candidate == route.ProxyAddress {
 			continue
 		}
-		ln, err = net.Listen("tcp", net.JoinHostPort(host, p))
+		ln, err = listenAttemptEndpoint(ctx, net.JoinHostPort(host, p))
 		if err == nil {
 			proxy = candidate
 			break
@@ -172,7 +172,7 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[expected.SessionID]
-	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" || expected.BorrowedBy != route.RunID {
+	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" || expected.Owner.RunID != route.RunID {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	e := l.endpoints[route.AttemptID]

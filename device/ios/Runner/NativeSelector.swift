@@ -10,6 +10,8 @@ enum NativeActFailureError: Error {
 final class NativeSelector {
     private enum Truth { case yes, no, unknown }
     private struct Node { let value: [String: Any]; let parent: Int }
+    struct ReadMatch { let node: [String: Any]; let certain: Bool }
+    struct ReadPlan { let nativeFields: Set<String>; let requiresHostEvaluation: Bool }
     private var nodes: [Node] = []
     private let current: () throws -> Void
     private var work = 0
@@ -25,6 +27,28 @@ final class NativeSelector {
             } else if let array = value as? [Any] { for item in array { try walk(item, depth) } }
         }
         try walk(selector, 0)
+    }
+
+    // Schema validation owns the read IR shape; action admission's restrictions
+    // do not apply here. Walk every branch before I/O, including negative filters.
+    static func readPlan(_ selector: [String: Any]) -> ReadPlan {
+        // Identity/type capture and package/nodeId projection do not depend on
+        // requested attributes. Missing type-derived facts still stay unknown.
+        let names: Set<String> = ["text", "label", "placeholder", "visible", "clickable", "checked", "focused", "selected"]
+        var result = Set<String>()
+        var requiresHostEvaluation = false
+        func visit(_ value: Any) {
+            if let object = value as? [String: Any] {
+                if object["nodeId"] != nil || object["mode"] as? String == "regex" { requiresHostEvaluation = true }
+                result.formUnion(object.keys.filter { names.contains($0) })
+                for (key, child) in object {
+                    if key == "hasText" || key == "hasNotText" { result.insert("text") }
+                    visit(child)
+                }
+            } else if let array = value as? [Any] { for child in array { visit(child) } }
+        }
+        visit(selector)
+        return ReadPlan(nativeFields: result, requiresHostEvaluation: requiresHostEvaluation)
     }
 
     init(tree: [[String: Any]], current: @escaping () throws -> Void) throws {
@@ -85,6 +109,14 @@ final class NativeSelector {
         let values = try evaluate(selector, domain, 0)
         guard !values.values.contains(.unknown) else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
         return domain.filter { values[$0] == .yes }.map { nodes[$0].value }
+    }
+    // Planning keeps unknown candidates. Only the ordinary final resolver may
+    // decide whether the captured facts prove matches, ambiguity or absence.
+    // The caller selects this interpreter only for supported read plans.
+    func potentialMatches(_ selector: [String: Any]) throws -> [ReadMatch] {
+        let domain = Array(nodes.indices)
+        let values = try evaluate(selector, domain, 0)
+        return domain.filter { values[$0] != .no }.map { ReadMatch(node: nodes[$0].value, certain: values[$0] == .yes) }
     }
     private func evaluate(_ selector: [String: Any], _ domain: [Int], _ depth: Int) throws -> [Int: Truth] {
         try tick()

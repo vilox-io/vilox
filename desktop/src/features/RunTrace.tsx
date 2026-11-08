@@ -181,7 +181,7 @@ export function RunTrace({
       </p>
       {!online ? (
         <p role="status">
-          引擎离线，当前事实不可读取；封存输入仍可在报告时间线查看。
+          执行引擎连接尚未就绪，当前事实暂不可读取；封存输入仍可在报告时间线查看。
         </p>
       ) : null}
       <section aria-label="持久事件历史" aria-busy={history.busy}>

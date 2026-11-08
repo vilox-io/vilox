@@ -1,4 +1,5 @@
 import SwiftUI
+import LabNetworking
 import UserNotifications
 
 // ---- login ---------------------------------------------------------------
@@ -137,6 +138,8 @@ struct OverlayScreen: View {
     @State private var mask = true
     @State private var maskedTaps = 0
     @State private var permission = "unknown"
+    @State private var temporaryMask = false
+    @State private var temporaryTaps = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -164,10 +167,30 @@ struct OverlayScreen: View {
                     Button("Request permission") { Task { await requestPermission() } }
                         .accessibilityIdentifier("lab-overlay-permission")
                     Text("Permission: \(permission)").accessibilityIdentifier("lab-overlay-permission-result")
+                    Button("Temporary action") { temporaryTaps += 1 }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("lab-overlay-temporary-target")
+                        .overlay {
+                            if temporaryMask {
+                                Color.black.opacity(0.4)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {}
+                                    .accessibilityIdentifier("lab-overlay-temporary-mask")
+                                    .task {
+                                        do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+                                        catch { return }
+                                        temporaryMask = false
+                                    }
+                            }
+                        }
+                    Button("Show temporary mask") { temporaryMask = true }
+                        .accessibilityIdentifier("lab-overlay-temporary-show")
+                    Text("Temporary taps: \(temporaryTaps)").accessibilityIdentifier("lab-overlay-temporary-count")
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityIdentifier("lab-overlay-scroll")
             if toastToken > 0 {
                 Text("已保存")
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -227,7 +250,11 @@ struct OverlayScreen: View {
 
 struct NetworkScreen: View {
     @State private var inFlight = 0
+    @State private var tasks: [String: Task<Void, Never>] = [:]
+    @State private var longSseFacts: String?
+    @State private var bodyFacts: [String: String] = [:]
     @State private var results: [String: String] = [:]
+    @State private var grpcFacts: String?
     @State private var failed: String?
     @State private var retryOk = false
     @State private var flakyKey = String(UInt64.random(in: 0...UInt64.max), radix: 16)
@@ -248,13 +275,40 @@ struct NetworkScreen: View {
                     } catch { return "REST: network error" }
                 }
                 row("lab-net-grpc", "gRPC", "grpc") {
-                    do { return "gRPC: " + (try await Net.grpcEcho("hello")) } catch { return "gRPC: error" }
+                    grpcFacts = "gRPC wire facts: pending"
+                    do {
+                        let reply = try await Net.grpcEcho("hello")
+                        grpcFacts = grpcWireFacts(reply)
+                        return "gRPC: " + reply.message
+                    } catch is CancellationError {
+                        grpcFacts = "gRPC wire facts: cancelled"
+                        return "gRPC: error"
+                    } catch {
+                        grpcFacts = "gRPC wire facts: decode/request failed: \(error.localizedDescription)"
+                        return "gRPC: error"
+                    }
+                }
+                if let grpcFacts {
+                    Text(grpcFacts).accessibilityIdentifier("lab-net-grpc-facts")
                 }
                 row("lab-net-ws", "WebSocket", "ws") {
                     do { return "WebSocket: " + (try await Net.wsEcho("ping")) } catch { return "WebSocket: error" }
                 }
                 Button("SSE") { track { await sse() } }.accessibilityIdentifier("lab-net-sse")
                 if let r = results["sse"] { Text(r).accessibilityIdentifier("lab-net-sse-result") }
+                Button("Long SSE") { track(key: "sse-long") { await longSse() } }
+                    .accessibilityIdentifier("lab-net-sse-long").disabled(tasks["sse-long"] != nil)
+                if let r = results["sse-long"] { Text(r).accessibilityIdentifier("lab-net-sse-long-result") }
+                Button("Cancel long SSE") { tasks["sse-long"]?.cancel() }
+                    .accessibilityIdentifier("lab-net-sse-long-cancel").disabled(tasks["sse-long"] == nil)
+                if let longSseFacts { Text(longSseFacts).accessibilityIdentifier("lab-net-sse-long-facts") }
+                ForEach(Net.BodyFixture.allCases, id: \.rawValue) { fixture in
+                    let key = "body-" + fixture.rawValue
+                    Button(fixture.label) { track(key: key) { await bodyFixture(fixture) } }
+                        .accessibilityIdentifier("lab-net-" + key).disabled(tasks[key] != nil)
+                    if let r = results[key] { Text(r).accessibilityIdentifier("lab-net-" + key + "-result") }
+                    if let facts = bodyFacts[key] { Text(facts).accessibilityIdentifier("lab-net-" + key + "-facts") }
+                }
                 row("lab-net-h2", "HTTP/2", "h2") {
                     do {
                         let (_, data) = try await Net.get("/api/proto")
@@ -280,10 +334,70 @@ struct NetworkScreen: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onDisappear { tasks.values.forEach { $0.cancel() } }
     }
 
-    private func track(_ work: @escaping @MainActor () async -> Void) {
-        Task { @MainActor in inFlight += 1; await work(); inFlight -= 1 }
+    private func grpcWireFacts(_ reply: LabEchoReply) -> String {
+        func optional(_ value: String?) -> String {
+            if let value { return "present " + String(reflecting: value) }
+            return "absent"
+        }
+        func child(_ value: LabEchoChild) -> String {
+            "label=\(optional(value.label)), retained=\(String(reflecting: value.retained)), stable=\(String(reflecting: value.stable))"
+        }
+        let selection: String
+        switch reply.selection {
+        case nil: selection = "selection=absent"
+        case .alternate(let value): selection = "selection=alternate " + String(reflecting: value)
+        case .selected(let value): selection = "selection=selected {\(child(value))}"
+        }
+        let childFact: String
+        if let value = reply.child { childFact = "child=present {\(child(value))}" }
+        else { childFact = "child=absent" }
+        return ["gRPC wire facts: count=\(reply.count)", "explicit_empty=\(optional(reply.explicitEmpty))",
+                selection, childFact].joined(separator: "\n")
+    }
+
+    private func track(key: String = UUID().uuidString, _ work: @escaping @MainActor () async -> Void) {
+        guard tasks[key] == nil else { return }
+        tasks[key] = Task { @MainActor in
+            inFlight += 1
+            await work()
+            inFlight -= 1
+            tasks.removeValue(forKey: key)
+        }
+    }
+
+    @MainActor private func bodyFixture(_ fixture: Net.BodyFixture) async {
+        let key = "body-" + fixture.rawValue
+        bodyFacts.removeValue(forKey: key)
+        results[key] = fixture.label + ": pending"
+        do {
+            let result = try await Net.bodyFixture(fixture)
+            bodyFacts[key] = result.facts
+            results[key] = result.summary
+        } catch {
+            results[key] = fixture.label + (Task.isCancelled ? ": cancelled" : ": error: " + error.localizedDescription)
+        }
+    }
+
+    @MainActor private func longSse() async {
+        var received = 0
+        var ordered = true
+        longSseFacts = nil
+        results["sse-long"] = "Long SSE: receiving, received=0"
+        do {
+            let end = try await Net.sse("/api/sse?count=100&intervalMs=100") { tick in
+                received += 1
+                ordered = ordered && tick == "tick-\(received)"
+                results["sse-long"] = "Long SSE: receiving, received=\(received)"
+            }
+            let complete = received == 100 && ordered && end.doneObserved && end.eofObserved
+            longSseFacts = "{\"received\":\(received),\"ordered\":\(ordered),\"doneObserved\":\(end.doneObserved),\"eofObserved\":\(end.eofObserved),\"complete\":\(complete)}"
+            results["sse-long"] = "Long SSE: \(complete ? "complete" : "incomplete"), received=\(received), done=\(end.doneObserved), eof=\(end.eofObserved)"
+        } catch {
+            results["sse-long"] = "Long SSE: \(Task.isCancelled ? "cancelled" : "error"), received=\(received)" + (Task.isCancelled ? "" : ": " + error.localizedDescription)
+        }
     }
 
     @ViewBuilder private func row(_ id: String, _ label: String, _ key: String, _ work: @escaping @MainActor () async -> String) -> some View {

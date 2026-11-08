@@ -101,6 +101,8 @@ func TestUIConditionDiagnosticRetainsReadHistoryWithoutChangingCheckContract(t *
 				want := "unverified"
 				if mode == "success" {
 					want = "pass"
+				} else if mode == "deadline" {
+					want = "fail"
 				}
 				check := value.(contracts.CheckResult)
 				if check.Status != want || len(check.EvidenceRefs) != 1 || !slices.Contains(stored.EvidenceRefs, check.EvidenceRefs[0]) || !slices.Equal(check.EvidenceRefs, stored.Checks[0].EvidenceRefs) || stored.Checks[0].Status != want || strings.Contains(check.Message, private.Error()) {

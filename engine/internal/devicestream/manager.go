@@ -73,6 +73,21 @@ func sameDevice(r Record, d contracts.Device) bool {
 		d.BootIdentity == r.BootIdentity && d.ConnectionGeneration == r.ConnectionGeneration && d.Epoch == r.Epoch && d.SessionID == r.NativeSessionID
 }
 
+func deviceGuard(r Record) store.Doc {
+	// Presence and diagnostic refreshes do not replace the admitted carrier.
+	// Check its binding and owner in the publication transaction instead.
+	return store.Doc{Kind: "device", ID: r.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+		var current contracts.Device
+		if err := contracts.DecodeJSON(raw, &current); err != nil {
+			return err
+		}
+		if !sameDevice(r, current) || current.Fenced || current.HoldID != r.HoldID {
+			return store.ErrConflict
+		}
+		return nil
+	}}
+}
+
 func closureOwner(r Record) (string, string) {
 	if r.AttemptID != "" {
 		return "attempt", r.AttemptID
@@ -176,7 +191,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		return Record{}, err
 	}
 	var d contracts.Device
-	dr, err := m.db.Get(ctx, "device", request.DeviceID, &d)
+	_, err = m.db.Get(ctx, "device", request.DeviceID, &d)
 	if err != nil {
 		return Record{}, err
 	}
@@ -233,11 +248,16 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"streamId": r.StreamID, "holdId": r.HoldID}}
 	guards = append(guards, []store.Doc{
 		{Kind: "workspace", ID: workspace, Workspace: workspace, ReadOnly: true, Expected: &wr},
-		{Kind: "device", ID: d.DeviceID, ReadOnly: true, Expected: &dr},
+		deviceGuard(r),
 		{Kind: "device_stream", ID: r.StreamID, Workspace: workspace, Value: r, CreateOnly: true},
 		{Kind: "closure", ID: r.ResourceID, Workspace: workspace, Value: closure, CreateOnly: true},
 	}...)
 	if err := m.db.Batch(ctx, guards, "device.stream_planned", r.StreamID, nil); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			// The admission transaction rolled back; no carrier was opened and
+			// no stream identity exists for the caller to retire.
+			return Record{}, err
+		}
 		return r, store.DeviceRoutePortError(err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -331,7 +351,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 	docs := []store.Doc{}
 	if r.State == "ready" || r.State == "unpaired" {
 		var d contracts.Device
-		dr, err := m.db.Get(ctx, "device", r.DeviceID, &d)
+		_, err := m.db.Get(ctx, "device", r.DeviceID, &d)
 		if err != nil || !sameDevice(r, d) || d.Fenced {
 			return errors.New("DEVICE_STREAM_DEVICE_CHANGED")
 		}
@@ -340,7 +360,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 			return err
 		}
 		docs = append(docs, guards...)
-		docs = append(docs, store.Doc{Kind: "device", ID: r.DeviceID, ReadOnly: true, Expected: &dr})
+		docs = append(docs, deviceGuard(r))
 	}
 	c.Status, c.Reason, c.ProofRef = status, reason, r.ProofRef
 	r.UpdatedAt = store.Now()

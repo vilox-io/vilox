@@ -53,7 +53,7 @@ export function DeviceRecovery({ workspace, device, online }: { workspace: strin
   return <section aria-label="原操作与接入记录" style={{ overflowWrap: "anywhere" }}>
     <p>当前设备：<code>{device.deviceId}</code> · 当前项目：<code>{workspace || "未选择"}</code></p>
     <p className="muted">查询原记录不会重新接入设备或重放历史操作。关闭只处理原记录可确认归属的资源，不证明未知输入已经完成。</p>
-    {!online && <p role="alert">执行引擎离线；保留原请求，不派发恢复。</p>}
+    {!online && <p role="alert">执行引擎连接尚未就绪；保留原请求，不派发恢复。</p>}
     {current && view.error && <p role="alert" className="warning-text">{view.error}</p>}
     {current && view.storageError && <p role="alert">本机定位符读取失败：{view.storageError}。没有覆盖原记录或派发恢复。</p>}
     {current && view.locator && <aside className="diagnostic">

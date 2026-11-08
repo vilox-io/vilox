@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Darwin
 
 final class NativeServer {
   private struct Request {
@@ -70,6 +71,14 @@ final class NativeServer {
       guard phase == .reading else { return false }
       phase = .responding
       return true
+    }
+
+    // The read keeps its slot until synchronous AX work actually returns.
+    // Cancellation only prevents subsequent requests in a multi-target read.
+    func checkReading() throws {
+      lock.lock()
+      defer { lock.unlock() }
+      guard phase == .reading else { throw CancellationError() }
     }
 
     func finish() {
@@ -308,9 +317,28 @@ final class NativeServer {
     try jsonObject(JSONEncoder().encode(value))
   }
 
+  private func deviceBootIdentity() -> String? {
+    #if targetEnvironment(simulator)
+    // A simulator sees the host kernel. Its lifetime is bound by the Go provider.
+    return nil
+    #else
+    var bytes = [UInt8](repeating: 0, count: MemoryLayout<uuid_string_t>.size)
+    var length = bytes.count
+    let status = bytes.withUnsafeMutableBytes {
+      sysctlbyname("kern.bootsessionuuid", $0.baseAddress, &length, nil, 0)
+    }
+    guard status == 0, length == bytes.count, bytes.last == 0,
+          let identity = String(bytes: bytes.dropLast(), encoding: .utf8),
+          UUID(uuidString: identity) != nil else { return nil }
+    return identity
+    #endif
+  }
+
   private func hello(_ current: Runtime) throws -> [String: Any] {
-    ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
-     "session": try object(current.session.status()), "capabilities": current.capabilities]
+    var value: [String: Any] = ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
+      "session": try object(current.session.status()), "capabilities": current.capabilities]
+    if let identity = deviceBootIdentity() { value["bootIdentity"] = identity }
+    return value
   }
 
   private func currentRuntime(_ sessionId: String) throws -> Runtime {
@@ -381,6 +409,15 @@ final class NativeServer {
         }
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
         try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : request.path == "/v2/candidate" ? "NativeCandidateRequest" : "NativeSessionRequest", request.params)
+        if request.path == "/v2/candidate" {
+          guard let selectors = request.params["selectors"] as? [[String: Any]],
+                let fields = request.params["fields"] as? [String] else { throw ViloxError.invalid("candidate requirements required") }
+          for selector in selectors {
+            guard Set(fields).isSuperset(of: NativeSelector.readPlan(selector).nativeFields) else {
+              throw ViloxError.invalid("selector fields required")
+            }
+          }
+        }
         let current = try currentRuntime(required(request.params, "sessionId"))
         observe(connection, request: request, requestStreamComplete: requestStreamComplete,
                 current: current)
@@ -436,9 +473,12 @@ final class NativeServer {
   }
 
   private func execute(_ connection: Session, request: Request) throws {
+    let receivedAt = DispatchTime.now().uptimeNanoseconds
+    let command: NativeCommand
     do {
       try validator.validate("NativeCommand", request.params)
       try validator.validate("input:" + required(request.params, "operation"), request.params["params"] ?? NSNull())
+      command = try JSONDecoder().decode(NativeCommand.self, from: jsonBytes(request.params))
     } catch {
       let params = request.params
       if let requestId = params["requestId"] as? String, !requestId.isEmpty, requestId.count <= 200,
@@ -457,6 +497,7 @@ final class NativeServer {
     let sessionId = try required(request.params, "sessionId")
     let sequence = try required(request.params, "sequence")
     let queuedAt = DispatchTime.now().uptimeNanoseconds
+    let deadline = ExecutionSession.deadline(started: receivedAt, timeoutMs: command.timeoutMs)
     if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.enqueued", request.traceId) }
     // XCTest reads are synchronous on this queue. Transport abandonment does
     // not finish their SDK work; admission must run behind that actual work,
@@ -464,13 +505,19 @@ final class NativeServer {
     DispatchQueue.main.async {
       let started = DispatchTime.now().uptimeNanoseconds
       if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, started - queuedAt) }
-      switch current.session.begin(requestId: requestId, sessionId: sessionId, sequence: sequence) {
+      switch current.session.begin(requestId: requestId, sessionId: sessionId, sequence: sequence, deadline: deadline) {
       case .rejected(let reply):
         do { self.respond(connection, value: try self.object(reply)) }
         catch { connection.connection.cancel() }
       case .accepted(let task):
         // A disconnect loses only the response. A real outstanding mutation
         // still owns its slot and rejects competing inputs before effects.
+        let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
+        Thread.current.threadDictionary["ViloxExecutionTrace"] = request.traceId
+        defer {
+          if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
+          else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
+        }
         current.executor.execute(request.params, task: task) { reply in
           if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.execute duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - started) }
           do { self.respond(connection, value: try self.object(reply)) }
@@ -531,8 +578,9 @@ final class NativeServer {
           return value
         }
         if candidate {
-          guard let fields = request.params["fields"] as? [String] else { throw ViloxError.invalid("fields required") }
-          let value = try current.executor.candidate(fields: fields)
+          guard let fields = request.params["fields"] as? [String],
+                let selectors = request.params["selectors"] as? [[String: Any]] else { throw ViloxError.invalid("candidate requirements required") }
+          let value = try current.executor.candidate(fields: fields, selectors: selectors, current: read.checkReading)
           try self.validator.validate("NativeCandidate", value)
           return value
         }

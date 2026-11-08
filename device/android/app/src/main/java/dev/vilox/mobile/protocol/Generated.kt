@@ -13,6 +13,27 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `supportedKeys`: List<String>? = null,
   val `actSupport`: NativeActSupport? = null,
 )
+@Serializable data class CaptureAdmissionProof(
+  val `generation`: String,
+  val `planHash`: String,
+  val `stopRequestId`: String? = null,
+  val `basis`: String,
+  val `sourceTermination`: CaptureSourceTerminationProof? = null,
+)
+@Serializable data class CaptureSourceTerminationProof(
+  val `requestId`: String,
+  val `sourceResourceId`: String,
+  val `preparationId`: String,
+  val `connectionGeneration`: String,
+  val `fenceProofRef`: String,
+  val `terminationProofRef`: String,
+  val `platformStateProofRef`: String,
+  val `fenceSha256`: String,
+)
+@Serializable data class CaptureSystemConsent(
+  val `requestId`: String? = null,
+  val `state`: String,
+)
 @Serializable data class NativeActAction(
   val `kind`: String,
   val `text`: String? = null,
@@ -131,6 +152,7 @@ typealias NativeActFailure = String
   val `sessionId`: String,
 )
 @Serializable data class NativeCandidateRequest(
+  val `selectors`: List<Selector>,
   val `sessionId`: String,
   val `fields`: List<String>,
 )
@@ -157,6 +179,7 @@ typealias NativeActFailure = String
   val `params`: JsonElement,
   val `observation`: NativeCaptureRef? = null,
   val `targetGuard`: NativeTargetGuard? = null,
+  val `timeoutMs`: Long,
 )
 @Serializable data class NativeExecutionReply(
   val `requestId`: String,
@@ -177,13 +200,14 @@ typealias NativeActFailure = String
   val `platform`: String,
   val `session`: NativeExecutionStatus,
   val `capabilities`: Map<String, Capability>,
+  val `bootIdentity`: String? = null,
 )
 @Serializable data class NativeHelloRequest(
   val `deviceId`: String,
 )
 @Serializable data class NativeNetworkCaptureApp(
   val `appId`: String,
-  val `uid`: Long,
+  val `uid`: Long? = null,
 )
 @Serializable data class NativeNetworkCaptureEvent(
   val `sequence`: String,
@@ -229,7 +253,11 @@ typealias NativeActFailure = String
   val `appIds`: List<String>,
   val `proxyAddress`: String,
   val `dnsAddress`: String,
-  val `underlyingNetworkHandle`: String,
+  val `underlyingNetworkHandle`: String? = null,
+  val `platform`: String,
+  val `networkId`: Long? = null,
+  val `carrierAddress`: String? = null,
+  val `carrierToken`: String? = null,
 )
 @Serializable data class NativeNetworkCaptureResult(
   val `protocolVersion`: String,
@@ -245,12 +273,18 @@ typealias NativeActFailure = String
   val `proxyAddress`: String? = null,
   val `dnsAddress`: String? = null,
   val `underlyingNetworkHandle`: String? = null,
-  val `consentRequired`: Boolean,
   val `tunClosed`: Boolean,
   val `producersRetired`: Boolean,
   val `eventHighWatermark`: String,
   val `error`: String? = null,
   val `operation`: NativeNetworkCaptureOperation? = null,
+  val `platform`: String,
+  val `networkId`: Long? = null,
+  val `carrierAddress`: String? = null,
+  val `appScopeApplied`: Boolean,
+  val `permission`: String,
+  val `admissionProof`: CaptureAdmissionProof? = null,
+  val `systemConsent`: CaptureSystemConsent? = null,
 )
 @Serializable data class NativeNetworkCaptureRoutingRequest(
   val `protocolVersion`: String,
@@ -260,13 +294,45 @@ typealias NativeActFailure = String
 @Serializable data class NativeNetworkCaptureRoutingResult(
   val `deviceId`: String,
   val `preparationId`: String,
-  val `underlyingNetworkHandle`: String,
+  val `underlyingNetworkHandle`: String? = null,
   val `dnsAddress`: String,
+  val `platform`: String,
+  val `networkId`: Long? = null,
+  val `permission`: String,
+)
+@Serializable data class NativeNetworkCaptureSourceFenceRequest(
+  val `protocolVersion`: String,
+  val `requestId`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `stopRequestId`: String? = null,
+  val `controllerPreparationId`: String,
+)
+@Serializable data class NativeNetworkCaptureSourceFenceResult(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `stopRequestId`: String? = null,
+  val `controllerPreparationId`: String,
+  val `operation`: NativeNetworkCaptureOperation,
+  val `fenceSha256`: String,
+  val `eventHighWatermark`: String,
+  val `systemConsent`: CaptureSystemConsent,
+)
+@Serializable data class NativeNetworkCaptureSourceRetirementRequest(
+  val `protocolVersion`: String,
+  val `requestId`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `stopRequestId`: String? = null,
+  val `controllerPreparationId`: String,
+  val `sourceTermination`: CaptureSourceTerminationProof,
 )
 @Serializable data class NativeNetworkCaptureStatusRequest(
   val `protocolVersion`: String,
   val `owner`: NativeNetworkCaptureOwner,
   val `requestId`: String? = null,
+  val `waitForSettlement`: Boolean? = null,
 )
 @Serializable data class NativeNetworkCaptureStopRequest(
   val `protocolVersion`: String,

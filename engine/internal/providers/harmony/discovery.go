@@ -11,7 +11,6 @@ import (
 )
 
 var hardwareUDID = regexp.MustCompile(`(?m)^([A-Fa-f0-9]{64})\r?$`)
-var bootUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (p *Provider) hardwareIdentity(ctx context.Context, d contracts.Device) (string, error) {
 	out, err := p.shell(ctx, d, []string{"bm", "get", "--udid"})
@@ -118,18 +117,10 @@ func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.Pr
 	return nil
 }
 
-// A real boot nonce is required. Uptime, restart counters and process UUIDs are
-// not substitutes. Stock devices may deny this read and stay unverified.
+// Read the same public system-startup fact used by preparation's native hello.
+// Shell procfs access is not an authority to invent another boot identity.
 func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error) {
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return "", err
-	}
-	out, err := p.shell(ctx, d, []string{"cat", "/proc/sys/kernel/random/boot_id"})
-	boot := strings.ToLower(strings.TrimSpace(string(out)))
-	if err != nil || !bootUUID.MatchString(boot) {
-		return "", errors.New("HARMONY_BOOT_IDENTITY_UNCONFIRMED")
-	}
-	return boot, nil
+	return p.bootFromNative(ctx, d, false)
 }
 
 func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {

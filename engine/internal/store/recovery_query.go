@@ -90,15 +90,34 @@ const runsForRecoverySQL = `WITH owners(workspace,scope,owner) AS (
    SELECT 1 FROM docs report WHERE report.kind='report' AND report.id=r.id AND report.workspace=r.workspace
  )
 )
-SELECT r.body FROM candidates c JOIN docs r ON r.kind='run' AND r.id=c.id AND r.workspace=c.workspace
+SELECT r.id,r.workspace,r.body FROM candidates c JOIN docs r ON r.kind='run' AND r.id=c.id AND r.workspace=c.workspace
 ORDER BY r.created,r.id`
 
 // RunsForRecovery includes sealed runs with live owners or a missing report.
 // The missing-report anti-join visits run keys once; it never loads every
 // historical run body or repeats a workspace-wide resource scan per owner.
 // This exhaustive recovery query has no UI inventory limit.
-func (s *Store) RunsForRecovery(ctx context.Context) ([]json.RawMessage, error) {
-	return s.recoveryRows(ctx, runsForRecoverySQL)
+type RunRecoveryDocument struct {
+	ID        string
+	Workspace string
+	Body      json.RawMessage
+}
+
+func (s *Store) RunsForRecovery(ctx context.Context) ([]RunRecoveryDocument, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, runsForRecoverySQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []RunRecoveryDocument{}
+	for rows.Next() {
+		var document RunRecoveryDocument
+		if err := rows.Scan(&document.ID, &document.Workspace, &document.Body); err != nil {
+			return nil, err
+		}
+		result = append(result, document)
+	}
+	return result, rows.Err()
 }
 
 const pendingRecoveryClosuresSQL = `SELECT body FROM docs INDEXED BY docs_recovery_closure

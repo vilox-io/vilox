@@ -34,6 +34,8 @@ func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contract
 	switch r.Method {
 	case "device.app.list":
 		return s.Authority.AppInventory(ctx, str(r.Params, "deviceId"))
+	case "device.app.inspect":
+		return s.Authority.InspectApp(ctx, str(r.Params, "deviceId"), str(r.Params, "appId"))
 	case "device.app.recovery.plan":
 		return s.Authority.PlanAppRecovery(ctx, r.WorkspaceID, str(r.Params, "operationId"))
 	case "device.app.reconcile":
