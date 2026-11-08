@@ -1978,7 +1978,7 @@
         "M2-05"
       ],
       "implementationState": "partial",
-      "review": "partial",
+      "review": "verified_local",
       "evidence": [
         ".checks/goal-workflow-20261101/r76-independent-settings/parent-actual-review.json",
         ".checks/goal-workflow-20261101/r108-independent-text/parent-ios-text-runtime-review.json",
@@ -1993,7 +1993,8 @@
         ".checks/goal-workflow-20261101/r208-bilibili-release-install/parent-review.json",
         ".checks/goal-workflow-20261101/r209-bilibili-smoke/parent-smoke-review.json",
         ".checks/goal-workflow-20261101/r209-bilibili-smoke/r209-network-root-cause.json",
-        ".checks/goal-workflow-20261101/r214-m6-05-gap-audit/gap-review.json"
+        ".checks/goal-workflow-20261101/r214-m6-05-gap-audit/gap-review.json",
+        ".checks/goal-workflow-20261101/r227-bili-full-search-pass/parent-run-review.json"
       ],
       "existing": "视频、评论、激励/IAA历史提供不同交互和上报时序需求。",
       "changes": [
@@ -2008,8 +2009,8 @@
       "boundary": "不无限扩场景替代已选批次交付；不将所有历史业务改动都拉入本轮测试范围。",
       "checks": "至少一条动态业务链和独立App链完整完成；失败能按责任层定位并继续。；核心无被测App分支；能复用同一执行与网络能力。",
       "nextAction": "复用已通过的普通App文本和HTTP保存复跑证据，继续动态业务链、普通HTTPS及独立扩展安装范围；不把Browser HTTP通过推定为任意App完整网络能力。",
-      "actualChanges": "R76在独立Settings工作区实际执行General/About读取和返回：初版、类型收窄后的新冻结版及同一冻结版重放均7/7；所有原生输入settled_ok，所需资源有正式关闭proof，封存原字节匹配manifest。无Lab控件、SDK、Mock或模型动作，不改App设置；全局仍装有B站扩展但本工作区不使用，不能冒称卸载扩展验收。\nR108非Lab、无SDK的Android/iOS系统App文本操作完整闭合，外加iOS固定导航7/7回归；无底座业务包特例。Android作者必须显式指定已声明的跨App搜索页，未改冻结App默认安全语义。独立App抓包仍未由该UI样本证明。\nR132按明确授权正式卸载bilibili-cli1.2.3、bilibili-testing1.1.2、vilox-bilibili1.1.3后，在同一共享Engine启动独立Settings工作区：Android原11/11、iOS原7/7；11个原生输入全部settled_ok，4项运行资源正式关闭。封存SHA及原定义由父线程核对，随后经正式CLI逐包原版本恢复、75个内容文件一致并启用，Engine正常重启。仅证明这两条独立普通App流程，不推广为全产品或鸿蒙无扩展验收。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR214已复核动态Lab弹层/动画/重复控件与独立Settings App证据：局部运行均通过，但动态样本是UI-only且无完整业务网络/时序oracle，独立App样本也不含Harmony或动态业务链；因此保留M6-05 partial，不合并局部通过，不新增业务特例。",
-      "remaining": "普通HTTPS证书接受、解密、Mock交付和原生唯一token已有R140普通Android Browser实证，不能继续列为完全未验；尚需所选动态业务链完整闭环。该单端HTTPS证据不推广为三端/任意App。"
+      "actualChanges": "R76在独立Settings工作区实际执行General/About读取和返回：初版、类型收窄后的新冻结版及同一冻结版重放均7/7；所有原生输入settled_ok，所需资源有正式关闭proof，封存原字节匹配manifest。无Lab控件、SDK、Mock或模型动作，不改App设置；全局仍装有B站扩展但本工作区不使用，不能冒称卸载扩展验收。\nR108非Lab、无SDK的Android/iOS系统App文本操作完整闭合，外加iOS固定导航7/7回归；无底座业务包特例。Android作者必须显式指定已声明的跨App搜索页，未改冻结App默认安全语义。独立App抓包仍未由该UI样本证明。\nR132按明确授权正式卸载bilibili-cli1.2.3、bilibili-testing1.1.2、vilox-bilibili1.1.3后，在同一共享Engine启动独立Settings工作区：Android原11/11、iOS原7/7；11个原生输入全部settled_ok，4项运行资源正式关闭。封存SHA及原定义由父线程核对，随后经正式CLI逐包原版本恢复、75个内容文件一致并启用，Engine正常重启。仅证明这两条独立普通App流程，不推广为全产品或鸿蒙无扩展验收。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR214已复核动态Lab弹层/动画/重复控件与独立Settings App证据：局部运行均通过，但动态样本是UI-only且无完整业务网络/时序oracle，独立App样本也不含Harmony或动态业务链；因此保留M6-05 partial，不合并局部通过，不新增业务特例。\nR227补齐一条动态业务链：当前Release从首页真实搜索入口进入动态结果页，16/16变体、48输入、Mock命中、精确录制和评分/唯一性断言全部通过；与R132无业务扩展Settings App链合并，满足本卡当前本地验收条件。仍不外推为全产品、三端业务或全部动态场景通过。",
+      "remaining": "本卡当前本地动态业务链与独立App链已有完整回执；视频/暂停、评论/激励等其他场景及三端全覆盖仍归各自任务卡，不由本卡结果冒充完成。"
     },
     {
       "id": "M7-01",
