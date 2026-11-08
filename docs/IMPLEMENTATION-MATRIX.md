@@ -1255,7 +1255,7 @@ R221实际启动当前Release并读取App专属捕获：窗口未产生search/re
 R223用真实upstream gzip响应作为direct-upstream fixture，补齐search/recommend后台请求的严格Mock；当前9.19.0 Release从首页真实入口跑到结果/评分，7项检查与3个输入全部通过，录制窗口完整、资源关闭。该样本不替代其余变体或Wise/计费验收。
 R224使用真实upstream search/recommend fixture复跑16个冻结搜索变体：14个完整通过，2个仍因其他后台上游/长连接不完整而未决；所有未知输入为0、资源关闭。此结果不替代70格修订、Wise/计费和视觉完整验收。
 
-**尚缺：**当前覆盖修订5：70格，0pass/0fail/16notRun/54pending/0conflict。历史修订4的13pass和R104搜索加载16/16保留原Run证据，不自动归入新修订。当前9.19.0 Release实测16个搜索变体中10个录制完整性未决；视觉排列/留白、旧包受控对照和具体业务上报判据仍待；10项对应旧capture缺失不删分母。
+**尚缺：**当前覆盖修订5仍为70格，历史10项原capture缺失不删分母；当前9.19.0 Release在direct-upstream fixture下16个冻结搜索变体14个完整通过、2个因其他后台上游/长连接流不完整未决。视觉排列/留白、旧包受控对照、Wise/计费及原始业务判据仍待。
 
 ### M6-05 · 用不同日常场景证明通用性
 
