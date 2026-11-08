@@ -50,6 +50,11 @@ type Asset struct {
 	Path string `json:"path"`
 }
 
+type Family struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Manifest struct {
 	SchemaVersion int            `json:"schemaVersion"`
 	ID            string         `json:"id"`
@@ -57,6 +62,7 @@ type Manifest struct {
 	Version       string         `json:"version"`
 	Kind          string         `json:"kind"`
 	Description   string         `json:"description"`
+	Family        *Family        `json:"family,omitempty"`
 	Command       string         `json:"command,omitempty"`
 	Entrypoint    string         `json:"entrypoint,omitempty"`
 	Runtime       string         `json:"runtime,omitempty"`
@@ -99,10 +105,16 @@ func ReadManifest(directory string) (Manifest, error) {
 	if m.SchemaVersion != 1 || !identifier.MatchString(m.ID) || !version.MatchString(m.Version) || strings.TrimSpace(m.Name) == "" {
 		return m, errors.New("PLUGIN_MANIFEST_INVALID")
 	}
+	if m.Family != nil && (!identifier.MatchString(m.Family.ID) || strings.TrimSpace(m.Family.Name) == "") {
+		return m, errors.New("PLUGIN_FAMILY_INVALID")
+	}
 	switch m.Kind {
 	case "cli":
 		if !identifier.MatchString(m.Command) || strings.Contains(m.Command, ".") || !RelativePath(m.Entrypoint) || len(m.Templates) != 0 || len(m.Assets) != 0 || m.Runtime != "" && filepath.Base(m.Runtime) != m.Runtime {
 			return m, errors.New("PLUGIN_CLI_MANIFEST_INVALID")
+		}
+		if err = validateCommandNamespaces(m.Commands); err != nil {
+			return m, err
 		}
 		if err = regularFile(directory, m.Entrypoint); err != nil {
 			return m, err

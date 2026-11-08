@@ -178,12 +178,18 @@ type runnerSummary struct {
 	OutputComplete bool   `json:"outputComplete"`
 	ExitCode       *int   `json:"exitCode,omitempty"`
 }
+type runnerProducerClosure struct {
+	ResourceID string `json:"resourceId"`
+	Kind       string `json:"kind"`
+	ProofRef   string `json:"proofRef"`
+}
 type runnerDiagnostic struct {
-	Version  string                `json:"version"`
-	Owner    runnerDiagnosticOwner `json:"owner"`
-	Terminal *runnerTerminal       `json:"terminal,omitempty"`
-	Gap      string                `json:"gap,omitempty"`
-	Summary  runnerSummary         `json:"xcresultSummary"`
+	Version         string                  `json:"version"`
+	Owner           runnerDiagnosticOwner   `json:"owner"`
+	Terminal        *runnerTerminal         `json:"terminal,omitempty"`
+	Gap             string                  `json:"gap,omitempty"`
+	Summary         runnerSummary           `json:"xcresultSummary"`
+	ProducerClosure []runnerProducerClosure `json:"producerClosure"`
 }
 
 func (p *Provider) runnerSummary(ctx context.Context, r contracts.PreparationRecord) (runnerSummary, error) {
@@ -224,13 +230,20 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" || resource.OwnerID != r.PreparationID || resource.OwnerScope != "studio" || resource.DeviceID != r.DeviceID {
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	for _, res := range r.Resources {
-		if res.Kind != "private_material" && (res.Status != "closed" || res.ProofRef == "") {
-			return result, errors.New("IOS_RUNNER_PRODUCER_NOT_RETIRED")
-		}
-	}
 	owner := diagnosticOwner(r)
 	diagnostic := runnerDiagnostic{Version: "1", Owner: owner}
+	for _, res := range r.Resources {
+		if res.Kind == "private_material" {
+			continue
+		}
+		if res.OwnerID != r.PreparationID || res.OwnerScope != "studio" || res.DeviceID != r.DeviceID {
+			return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
+		}
+		if res.Status != "closed" || res.ProofRef == "" {
+			return result, errors.New("IOS_RUNNER_PRODUCER_NOT_RETIRED")
+		}
+		diagnostic.ProducerClosure = append(diagnostic.ProducerClosure, runnerProducerClosure{res.ResourceID, res.Kind, res.ProofRef})
+	}
 	var intent runnerDiagnosticOwner
 	err := readRunnerReceipt(diagnosticPath(p, r, "intent.json"), &intent)
 	if errors.Is(err, os.ErrNotExist) {
@@ -245,18 +258,26 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			return result, errors.New("IOS_RUNNER_DIAGNOSTIC_OWNER_MISMATCH")
 		}
 		var terminal runnerTerminal
-		if err = readRunnerReceipt(diagnosticPath(p, r, "terminal.json"), &terminal); err != nil {
-			return result, errors.Join(errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_UNAVAILABLE"), err)
-		}
-		if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || (terminal.State != "exited" && terminal.State != "not_started") {
-			return result, errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
-		}
-		for _, output := range []runnerOutput{terminal.Stdout, terminal.Stderr} {
-			if output.TotalBytes < int64(len(output.Tail)) || len(output.Tail) > runnerTailBytes || output.Truncated != (output.TotalBytes > int64(len(output.Tail))) || len(output.SHA256) != 64 {
-				return result, errors.New("IOS_RUNNER_DIAGNOSTIC_OUTPUT_INVALID")
+		err = readRunnerReceipt(diagnosticPath(p, r, "terminal.json"), &terminal)
+		if errors.Is(err, os.ErrNotExist) {
+			// Retirement is proven by the independently closed resources above.
+			// A missing terminal receipt cannot reconstruct output or an exit,
+			// but must not prevent checkpointing that exact diagnostic gap.
+			diagnostic.Gap = "IOS_RUNNER_DIAGNOSTIC_TERMINAL_MISSING"
+		} else {
+			if err != nil {
+				return result, errors.Join(errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_UNAVAILABLE"), err)
 			}
+			if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || (terminal.State != "exited" && terminal.State != "not_started") {
+				return result, errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
+			}
+			for _, output := range []runnerOutput{terminal.Stdout, terminal.Stderr} {
+				if output.TotalBytes < int64(len(output.Tail)) || len(output.Tail) > runnerTailBytes || output.Truncated != (output.TotalBytes > int64(len(output.Tail))) || len(output.SHA256) != 64 {
+					return result, errors.New("IOS_RUNNER_DIAGNOSTIC_OUTPUT_INVALID")
+				}
+			}
+			diagnostic.Terminal = &terminal
 		}
-		diagnostic.Terminal = &terminal
 	}
 	diagnostic.Summary, err = p.runnerSummary(ctx, r)
 	if err != nil {

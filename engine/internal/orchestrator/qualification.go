@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -26,24 +25,11 @@ func validateQualificationDefinition(definition workersup.Definition) error {
 }
 
 func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string, project string) (contracts.Run, error) {
-	draft, snapshot, actual, err := o.readCollectionDraft(ctx, workspace, caseID, revision)
-	if err != nil {
-		return contracts.Run{}, err
-	}
-	config, err := draftCollectionConfig(draft)
-	if err != nil {
-		return contracts.Run{}, err
-	}
-	config["qualification"] = map[string]any{"caseId": caseID, "revision": actual, "mode": "zero-model", "modelPolicy": "forbidden"}
-	definition, err := o.CollectSource(ctx, workspace, draft.Source, config, project)
-	if err != nil {
-		return contracts.Run{}, err
-	}
-	if err = validateQualificationDefinition(definition); err != nil {
-		return contracts.Run{}, err
-	}
-	collected := collectedDraftDefinition{definition: definition, snapshot: snapshot, guard: store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &actual, ReadOnly: true}}
-	return o.startRun(ctx, workspace, definition.DefinitionHash, devices, "qualification", false, sessions, &runAdmission{draft: &collected}, false)
+	return o.QualifyDraftPrepared(ctx, workspace, caseID, revision, devices, sessions, project, "")
+}
+
+func (o *Orchestrator) QualifyDraftPrepared(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string, project, definitionHash string) (contracts.Run, error) {
+	return o.startDraftDefinition(ctx, workspace, caseID, revision, "qualification", devices, sessions, project, definitionHash)
 }
 
 func qualificationProof(run contracts.Run, definition workersup.Definition, attempts []contracts.Attempt, matrix []CaseResult) (map[string]any, error) {
@@ -59,9 +45,9 @@ func qualificationProof(run contracts.Run, definition workersup.Definition, atte
 	}
 	for _, cell := range matrix {
 		count := 0
-		valid := cell.Applicable && cell.Verdict.Headline == "pass"
+		valid := cell.Applicable && cell.RequiredDeviceID != "" && cell.DeviceID == cell.RequiredDeviceID && cell.Verdict.Headline == "pass"
 		for _, attempt := range attempts {
-			if attempt.TestID == cell.TestID && attempt.DeviceID == cell.DeviceID {
+			if attempt.CellID == cell.CellID {
 				count++
 				valid = valid && attempt.Lifecycle == "completed" && attempt.Verdict.Headline == "pass" && !interruptedAttempt(attempt)
 			}
@@ -76,7 +62,7 @@ func qualificationProof(run contracts.Run, definition workersup.Definition, atte
 			state = "not_qualified"
 			status = "not_qualified"
 		}
-		coverage = append(coverage, map[string]any{"testId": cell.TestID, "deviceId": cell.DeviceID, "state": state, "attempts": count})
+		coverage = append(coverage, map[string]any{"cellId": cell.CellID, "platform": cell.Platform, "runtimeKind": cell.RuntimeKind, "requiredDeviceId": cell.RequiredDeviceID, "testId": cell.TestID, "deviceId": cell.DeviceID, "state": state, "attempts": count})
 	}
 	if applicable == 0 || runCleanupUnresolved(run.Cleanup) || run.Verdict.Headline != "pass" {
 		status = "not_qualified"

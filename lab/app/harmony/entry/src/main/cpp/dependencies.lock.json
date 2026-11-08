@@ -1,0 +1,20 @@
+[
+  {
+    "name": "curl",
+    "version": "8.23.0",
+    "extension": "tar.xz",
+    "tag": "curl-8_23_0",
+    "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+    "license": "curl",
+    "licenseFile": "COPYING"
+  },
+  {
+    "name": "nghttp2",
+    "version": "1.70.0",
+    "extension": "tar.xz",
+    "tag": "v1.70.0",
+    "sha256": "e05cb1388eaca3830aded4ccf20044b6e1ac1a61411dcca11b0437c4285c8bc2",
+    "license": "MIT",
+    "licenseFile": "COPYING"
+  }
+]

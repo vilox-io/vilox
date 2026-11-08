@@ -85,6 +85,15 @@ func (o *Orchestrator) stopOwnedRunHold(ctx context.Context, workspace string, h
 			return o.Authority.StopCancelledNetworkOwner(ctx, workspace, hold)
 		}
 	}
+	sources, err := o.Net.RunSourceClients(ctx, workspace, hold.OwnerID, hold.DeviceID)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if source.RetirementStatus != "reclaimable" {
+			return o.Authority.StopCancelledNetworkOwner(ctx, workspace, hold)
+		}
+	}
 	return o.Authority.StopOwned(ctx, workspace, hold)
 }
 

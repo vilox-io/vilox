@@ -9,7 +9,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func TestGoalContextPreservesVisibleHierarchyGeometryAndUnknownFields(t *testing.T) {
+func TestGoalContextPreservesNativeVisibleHierarchyGeometryAndUnknownFields(t *testing.T) {
 	yes, no := true, false
 	role := "checkbox"
 	observation := contracts.Observation{Projection: contracts.ObserveTree, TreeStructure: "hierarchical", TreeComplete: &yes,
@@ -30,8 +30,8 @@ func TestGoalContextPreservesVisibleHierarchyGeometryAndUnknownFields(t *testing
 	}
 	tree := state["visibleTree"].([]contracts.UINode)
 	list := tree[0].Children[0]
-	if len(list.Children) != 2 || list.Scrollable == nil || !*list.Scrollable || !reflect.DeepEqual(list.Children[0].Bounds, []int64{10, 100, 390, 140}) || !reflect.DeepEqual(list.Children[1].Bounds, []int64{20, 600, 380, 700}) {
-		t.Fatal("model lost the scroll container or actual clipped positions", tree)
+	if len(list.Children) != 3 || list.Scrollable == nil || !*list.Scrollable || !reflect.DeepEqual(list.Children[0].Bounds, []int64{0, 80, 400, 140}) || !reflect.DeepEqual(list.Children[1].Bounds, []int64{20, 600, 380, 750}) || !reflect.DeepEqual(list.Children[2].Bounds, []int64{20, 720, 380, 760}) {
+		t.Fatal("model lost native visibility or treated AX ancestry as a clipping region", tree)
 	}
 	if list.Children[0].Editable != nil || list.Children[1].Enabled || list.Children[1].Checked == nil || !*list.Children[1].Checked {
 		t.Fatal("unknown editability or the actual disabled/checked state was changed", list.Children)
@@ -41,15 +41,13 @@ func TestGoalContextPreservesVisibleHierarchyGeometryAndUnknownFields(t *testing
 		t.Fatal("current context exposed capture-local handles", string(raw), err)
 	}
 	unshown := state["unshownElements"].([]goalUnshownElement)
-	if len(unshown) != 2 {
+	if len(unshown) != 1 {
 		t.Fatal("captured nonvisible routes were dropped", unshown)
 	}
-	for index, nodeIndex := range []int{2, 3} {
-		original := observation.Tree[0].Children[0].Children[nodeIndex]
-		original.NodeID = ""
-		if !reflect.DeepEqual(unshown[index].Node, original) || !reflect.DeepEqual(unshown[index].AncestorIDs, []string{"page", "items"}) {
-			t.Fatal("read-only facts invented geometry, visibility or scroll ancestry", unshown[index], original)
-		}
+	original := observation.Tree[0].Children[0].Children[2]
+	original.NodeID = ""
+	if !reflect.DeepEqual(unshown[0].Node, original) || !reflect.DeepEqual(unshown[0].AncestorIDs, []string{"page", "items"}) {
+		t.Fatal("read-only facts invented geometry, visibility or scroll ancestry", unshown[0], original)
 	}
 	if observation.Tree[0].NodeID != "capture-root" || !reflect.DeepEqual(observation.Tree[0].Children[0].Children[0].Bounds, []int64{0, 80, 400, 140}) {
 		t.Fatal("model presentation changed the native observation")

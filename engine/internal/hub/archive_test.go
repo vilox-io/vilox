@@ -57,14 +57,15 @@ func configureArchivePeer(t *testing.T, peer *enginePeer, failed bool) (contract
 	peer.mu.Lock()
 	defer peer.mu.Unlock()
 	peer.archiveStore = ev
-	peer.run.Lifecycle, peer.run.SealedAt = "sealed", "2026-10-31T12:00:01Z"
-	peer.run.Cleanup = []contracts.ResourceClosure{}
-	peer.run.Verdict = contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}}
+	sealPeerRun(peer, "2026-10-31T12:00:01Z", contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}})
 	if failed {
 		peer.run.Verdict.Headline, peer.run.Verdict.ExitCode = "fail", 1
 	}
-	sealed := encode(map[string]any{"run": peer.run, "evidence": []string{item.EvidenceID}})
-	peer.report = encode(contracts.RunReport{Version: "fixture-real-engine-zip", WorkspaceID: peer.run.WorkspaceID, Run: peer.run, Attempts: []contracts.Attempt{}, SealedAt: peer.run.SealedAt, ManifestHash: digest(sealed), SealedPayloadBase64: base64.StdEncoding.EncodeToString(sealed), NativeScope: contracts.RunNativeScope{RunID: peer.run.RunID, WorkspaceID: peer.run.WorkspaceID, Holds: []map[string]any{}}, NativeInputs: []contracts.NativeInput{}, NativeInputOrigins: []contracts.NativeInputOrigin{}, RetryLinks: []contracts.NativeRetryLink{}, EvidenceManifest: []contracts.EvidenceItem{item}})
+	scope := contracts.RunNativeScope{RunID: peer.run.RunID, WorkspaceID: peer.run.WorkspaceID, Holds: []map[string]any{{"holdId": peer.run.Cleanup[0].ResourceID, "deviceId": peer.device.DeviceID, "epoch": peer.device.Epoch}}}
+	report := contracts.RunReport{Version: "fixture-real-engine-zip", WorkspaceID: peer.run.WorkspaceID, Run: peer.run, Attempts: []contracts.Attempt{}, SealedAt: peer.run.SealedAt, NativeScope: scope, NativeInputs: []contracts.NativeInput{}, NativeInputOrigins: []contracts.NativeInputOrigin{}, RetryLinks: []contracts.NativeRetryLink{}, EvidenceManifest: []contracts.EvidenceItem{item}}
+	sealed := encode(report)
+	report.ManifestHash, report.SealedPayloadBase64 = digest(sealed), base64.StdEncoding.EncodeToString(sealed)
+	peer.report = encode(report)
 	return item, body
 }
 

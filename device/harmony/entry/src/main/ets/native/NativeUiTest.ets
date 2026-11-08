@@ -1,7 +1,8 @@
-import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
+import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope,
+  LayoutReadPurpose, LayoutBasis, NativeLayoutRead, ComponentLookupStage } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
-import { NativeAPIFailure } from './NativeReadError';
+import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
 import deviceInfo from '@ohos.deviceInfo';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
@@ -132,12 +133,13 @@ export class NativeUiTest implements UiTestBackend {
   async waitForChange(generation: string, maximumMs: number): Promise<void> {
     await this.componentEvents(generation, maximumMs);
   }
-  async layout(): Promise<string> {
-    const value = (await this.request('layout', '')).layout;
+  async layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead> {
+    const editor = purpose === LayoutReadPurpose.Editor;
+    const value = (await this.request(editor ? 'window-layout' : 'layout', '')).layout;
     if (typeof value !== 'object' || value === null) { throw new Error('UiTest hierarchy unavailable'); }
     const bytes = JSON.stringify(value);
     if (bytes.length > 8 * 1024 * 1024) { throw new Error('UiTest hierarchy budget exceeded'); }
-    return bytes;
+    return { text: bytes, basis: editor ? LayoutBasis.WindowLocal : LayoutBasis.Merged };
   }
   async screenshot(): Promise<ArrayBuffer> {
     const value = (await this.request('screenshot', await this.driverRef())).screenshot;
@@ -153,20 +155,37 @@ export class NativeUiTest implements UiTestBackend {
     if (ref === null) { return null; }
     return new NativeWindow(this, this.handle(ref, 'UiWindow'));
   }
-  async findComponents(accessibilityId: string, app: string, current: () => void): Promise<Array<NativeComponent>> {
+  async findComponents(accessibilityId: string, app: string, current: () => void,
+    stage?: (value: ComponentLookupStage) => void): Promise<Array<NativeComponent>> {
     // The capture can contain uint64 Web AX IDs, but this official selector
     // consumes int32_t. Reject before any RPC; never truncate or substitute IDs.
+    stage?.(ComponentLookupStage.Identity);
     if (!/^(0|[1-9][0-9]{0,9})$/.test(accessibilityId) || Number(accessibilityId) > 2147483647) { throw new Error('UiTest selector cannot represent captured accessibility identity'); }
-    current();
-    const selector = this.handle(await this.call<string>('On.accessibilityId', 'On#seed', [Number(accessibilityId)]), 'On');
-    current();
-    const scoped = this.handle(await this.call<string>('On.inWindow', selector, [app]), 'On');
-    current();
+    stage?.(ComponentLookupStage.InitialCurrent); current();
+    stage?.(ComponentLookupStage.SelectorCreate);
+    const selectorRef = await this.call<string>('On.accessibilityId', 'On#seed', [Number(accessibilityId)]);
+    stage?.(ComponentLookupStage.SelectorHandle);
+    const selector = this.handle(selectorRef, 'On');
+    stage?.(ComponentLookupStage.SelectorCurrent); current();
+    stage?.(ComponentLookupStage.WindowScope);
+    const scopedRef = await this.call<string>('On.inWindow', selector, [app]);
+    stage?.(ComponentLookupStage.WindowScopeHandle);
+    const scoped = this.handle(scopedRef, 'On');
+    stage?.(ComponentLookupStage.WindowScopeCurrent); current();
+    stage?.(ComponentLookupStage.Driver);
     const driver = await this.driverRef();
-    current();
-    const values = await this.call<Array<string>>('Driver.findComponents', driver, [scoped]);
-    current();
-    if (!Array.isArray(values) || values.length > 10000) { throw new Error('UiTest component handles invalid'); }
+    stage?.(ComponentLookupStage.DriverCurrent); current();
+    stage?.(ComponentLookupStage.Lookup);
+    const values = await this.call<Array<string> | null>('Driver.findComponents', driver, [scoped]);
+    stage?.(ComponentLookupStage.FinalCurrent); current();
+    stage?.(ComponentLookupStage.Response);
+    // The successful SDK handler leaves its result null when no widgets match.
+    // call() has already rejected SDK exceptions and invalid reply envelopes.
+    if (values === null) { return []; }
+    if (values === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
+    if (!Array.isArray(values)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
+    if (values.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
+    stage?.(ComponentLookupStage.Materialize);
     return values.map((value: string) => new NativeComponent(this, this.handle(value, 'Component')));
   }
   async getDisplaySize(): Promise<Point> { return this.call<Point>('Driver.getDisplaySize', await this.driverRef(), []); }
@@ -175,6 +194,7 @@ export class NativeUiTest implements UiTestBackend {
   async longClick(x: number, y: number, durationMs: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.longClickAt', await this.driverRef(), [point, durationMs]); }
   async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
+  async pressHome(): Promise<void> { await this.call<Object>('Driver.pressHome', await this.driverRef(), []); }
   async triggerKey(code: number): Promise<void> { await this.call<Object>('Driver.triggerKey', await this.driverRef(), [code]); }
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.call<Object>('Driver.triggerCombineKeys', await this.driverRef(), [first, second]); }
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.swipe', await this.driverRef(), [x1, y1, x2, y2, speed]); }

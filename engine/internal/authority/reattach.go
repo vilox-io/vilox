@@ -134,7 +134,8 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 		lock.Unlock()
 		return current, errors.New("NATIVE_OWNER_CHANGED")
 	}
-	if _, e = a.completedPreparationBinding(ctx, current); e != nil {
+	source, e = a.completedPreparationBinding(ctx, current)
+	if e != nil {
 		lock.Unlock()
 		return current, e
 	}
@@ -142,8 +143,20 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 		current.Readiness = map[string]contracts.Readiness{}
 	}
 	current.Readiness["program"] = attached.Readiness["program"]
+	current.Readiness["boot"] = attached.Readiness["boot"]
+	current.BootIdentity, current.ConnectionGeneration = attached.BootIdentity, attached.ConnectionGeneration
 	current.Control = readyControl(current, "same executor reattached through its pinned native connection")
-	err := a.Store.Put(ctx, "device", d.DeviceID, "", current)
+	source.CandidateDevice = current
+	source.BindingProof["connectionGeneration"] = current.ConnectionGeneration
+	source.BindingProof["bootIdentity"] = current.BootIdentity
+	source.BindingProof["bootIdentitySource"] = ""
+	source.BindingProof["bootIdentityError"] = ""
+	if boot := current.Readiness["boot"]; boot.Status == "ready" {
+		source.BindingProof["bootIdentitySource"] = boot.Basis
+	} else {
+		source.BindingProof["bootIdentityError"] = boot.Basis
+	}
+	err := a.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: current.DeviceID, Value: current}, {Kind: "preparation", ID: source.PreparationID, Workspace: source.WorkspaceID, Value: source}}, "device.connection_changed", current.DeviceID, map[string]any{"connectionGeneration": current.ConnectionGeneration})
 	lock.Unlock()
 	if err != nil {
 		return current, err

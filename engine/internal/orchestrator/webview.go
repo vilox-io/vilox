@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/webview"
-	"dev.vilox/engine/internal/workersup"
 	"errors"
 	"strings"
 	"time"
@@ -29,10 +28,16 @@ func (o *Orchestrator) webScope(ctx context.Context, w contracts.Workspace, a co
 		return scope, d, err
 	}
 	if run.Kind == "exploration" {
-		return scope, d, nil
+		var exploration ExplorationDefinition
+		if _, err = o.Store.GetInWorkspace(ctx, "exploration_definition", a.DefinitionHash, w.WorkspaceID, &exploration); err != nil {
+			return scope, d, err
+		}
+		if exploration.Execution == nil {
+			return scope, d, nil
+		}
 	}
-	var definition workersup.Definition
-	if _, err = o.Store.Get(ctx, "definition", a.DefinitionHash, &definition); err != nil {
+	definition, err := o.attemptExecutionDefinition(ctx, w.WorkspaceID, a)
+	if err != nil {
 		return scope, d, err
 	}
 	apps, _ := definition.Config["app"].(map[string]any)

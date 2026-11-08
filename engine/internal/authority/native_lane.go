@@ -2,6 +2,9 @@ package authority
 
 import (
 	"context"
+	"errors"
+
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 )
 
@@ -11,6 +14,18 @@ import (
 type deviceLane struct {
 	state  deviceLock
 	native chan struct{}
+	// Guarded by state. A read may reopen only the fence it established.
+	stopVersion uint64
+	readOpening *readSessionOpening
+	// Guarded by the native token. A failed drain cannot admit another input.
+	readDrain *contracts.Device
+}
+
+type readSessionOpening struct {
+	from contracts.Device
+	to   string
+	done chan struct{}
+	err  error
 }
 
 // The state lane supports both opportunistic background facts and cancellable
@@ -54,12 +69,22 @@ func (a *Authority) nativeTurn(ctx context.Context, device string) (func(), erro
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	lane := a.deviceLane(device).native
+	owner := a.deviceLane(device)
+	lane := owner.native
 	select {
 	case lane <- struct{}{}:
 		if err := ctx.Err(); err != nil {
 			<-lane
 			return nil, err
+		}
+		if owner.readDrain != nil {
+			var closed contracts.ResourceClosure
+			_, err := a.Store.Get(ctx, "closure", sessionResourceID(device, owner.readDrain.SessionID), &closed)
+			if err != nil || closed.Status != "closed" || closed.ProofRef != "native-session-stopped:"+owner.readDrain.SessionID {
+				<-lane
+				return nil, errors.Join(errors.New("NATIVE_READ_NOT_DRAINED"), err)
+			}
+			owner.readDrain = nil
 		}
 		return func() { <-lane }, nil
 	case <-ctx.Done():

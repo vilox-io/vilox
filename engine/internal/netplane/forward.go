@@ -274,6 +274,7 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 	}
 	if requestDone {
 		record.flow.RequestComplete = record.requestComplete()
+		record.flow.Incomplete = record.flow.Incomplete || !record.flow.RequestComplete
 		record.flow.RequestHash = record.requestBody.digest()
 		record.flow.RequestSize = strconv.FormatInt(record.requestBody.total, 10)
 		record.flow.Truncated = record.flow.Truncated || record.requestBody.truncated
@@ -326,6 +327,11 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 		}
 		if record.forwardedKnown && writeComplete {
 			record.putBody("forwarded_request_body", record.forwardedBody, func(flow *contracts.Flow, id string) { flow.ForwardedRequestBodyRef = id }, &record.flow.ForwardedRequestHash, &record.flow.ForwardedRequestSize)
+		} else if writeComplete && record.flow.RequestComplete && !record.requestBody.truncated {
+			// The transport confirmed the unchanged upload. Preserve its actual
+			// effective body independently of the original request evidence, just
+			// as a rewritten upload has its own body/hash/size receipt.
+			record.putBody("forwarded_request_body", record.requestBody.prefix.Bytes(), func(flow *contracts.Flow, id string) { flow.ForwardedRequestBodyRef = id }, &record.flow.ForwardedRequestHash, &record.flow.ForwardedRequestSize)
 		}
 	}
 	if record.deliveredStatus > 0 {
@@ -481,6 +487,16 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
 	r.Header.Del("X-VILOX-Attempt")
 	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
+	if source := c.capture; source != nil {
+		// Only the authenticated in-process carrier can attach this owner.
+		// The policy and transport origin do not invent per-flow App identity.
+		if err := n.DB.Append(context.WithoutCancel(ctx), l.workspaceID, "network.capture_ingress", flow.FlowID, map[string]any{"flowId": flow.FlowID, "bindingId": flow.BindingID, "captureSourceId": source.Owner.CaptureID, "owner": source.Owner, "planHash": source.PlanHash, "carrierId": source.CarrierID, "sourceStrength": "connection"}); err != nil {
+			binding.stop()
+			http.Error(w, "capture provenance unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	flow.HostRouteSource = c.hostRoute
 	flow.TransportFacts = transparentRequestFacts(r)
 	flow.RuleRevision = binding.Info.RuleRevision
 	flow.RequestComplete = r.ContentLength == 0
@@ -806,6 +822,11 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	binding.environment.applyHeaders(outgoing.Header)
 	if compiled != nil && compiled.requestHeaders != nil {
 		compiled.requestHeaders.applyHeaders(outgoing.Header)
+	}
+	// A missing key makes Go's transports add their default User-Agent.
+	// A present nil value keeps it off the wire after explicit header rules.
+	if _, present := outgoing.Header["User-Agent"]; !present {
+		outgoing.Header["User-Agent"] = nil
 	}
 	capture.trace = newOutgoingTrace(binding)
 	outgoing = outgoing.WithContext(capture.trace.context(ctx))

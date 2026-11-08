@@ -19,9 +19,19 @@ func sameRecoveryGeneration(a, b contracts.Device) bool {
 }
 
 func (a *Authority) Stop(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
+	owner := a.deviceLane(expected.DeviceID)
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
+	opening := owner.readOpening
+	if opening != nil && !sameRecoveryGeneration(expected, opening.from) {
+		opening = nil
+	}
 	current, err := a.Device(ctx, expected.DeviceID)
+	// A Stop captured before a read's automatic session handoff still owns
+	// that exact handoff. It must not disappear merely because reopen won.
+	if err == nil && opening != nil && opening.to != "" && current.SessionID == opening.to {
+		expected.SessionID = opening.to
+	}
 	if err == nil && !sameRecoveryGeneration(expected, current) {
 		err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
 	}
@@ -29,11 +39,43 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 		_, err = a.Hold(ctx, current.HoldID, workspace)
 	}
 	if err == nil {
+		owner.stopVersion++
 		current, err = a.beginStopLocked(ctx, workspace, current)
 	}
 	lane.Unlock()
 	if err != nil {
 		return current, err
+	}
+	stopped, stopErr := a.finishStop(ctx, workspace, current)
+	if opening == nil {
+		return stopped, stopErr
+	}
+	// Stop already reached the control channel. If reopen was in flight, its
+	// new identity must also settle before this Stop can acknowledge closure.
+	select {
+	case <-ctx.Done():
+		return stopped, errors.Join(stopErr, ctx.Err())
+	case <-opening.done:
+	}
+	if opening.err != nil {
+		return stopped, errors.Join(stopErr, opening.err)
+	}
+	lane.Lock()
+	current, err = a.Device(ctx, expected.DeviceID)
+	if err == nil && opening.to != "" && current.SessionID == opening.to {
+		expected = opening.from
+		expected.SessionID = opening.to
+		if sameRecoveryGeneration(expected, current) {
+			current, err = a.beginStopLocked(ctx, workspace, current)
+		} else {
+			err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
+		}
+	} else if err == nil {
+		err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
+	}
+	lane.Unlock()
+	if err != nil {
+		return current, errors.Join(stopErr, err)
 	}
 	return a.finishStop(ctx, workspace, current)
 }
@@ -53,7 +95,11 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 		return d, err
 	}
 	if d.SessionID != "" {
-		closing := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID, Status: "closing"}
+		closing, err := a.nativeSessionClosure(ctx, d)
+		if err != nil {
+			return d, err
+		}
+		closing.Status, closing.ProofRef = "closing", ""
 		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
 	}
 	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
@@ -128,6 +174,15 @@ func sessionResourceID(device, session string) string {
 	return "execution-session:" + device + ":" + session
 }
 
+func (a *Authority) nativeSessionClosure(ctx context.Context, d contracts.Device) (contracts.ResourceClosure, error) {
+	resource := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID}
+	_, err := a.Store.Get(ctx, "closure", resource.ResourceID, &resource)
+	if errors.Is(err, store.ErrNotFound) {
+		err = nil
+	}
+	return resource, err
+}
+
 // Closing a session releases its input lane, not the business outcome of an
 // interrupted command. Historical steps and attempts remain interrupted.
 func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, expected contracts.Device) error {
@@ -152,7 +207,7 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 		if _, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &active); err != nil {
 			return err
 		}
-		externalUnresolved = sdkUnresolved(active)
+		externalUnresolved = sdkUnresolved(active) && !a.sdkReleaseResolved(ctx, active)
 	}
 	for _, raw := range rows {
 		var input contracts.NativeInput
@@ -163,14 +218,18 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 			input.Settlement, input.ErrorCode, input.FinishedAt = "interrupted", "NATIVE_SESSION_STOPPED", store.Now()
 			docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Value: input})
 		}
-		if sdkUnresolved(input) {
+		if sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
 			externalUnresolved = true
 		}
 	}
 	if !externalUnresolved {
 		d.ActiveInputID = ""
 	}
-	resource := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID, Status: "closed", ProofRef: "native-session-stopped:" + d.SessionID}
+	resource, err := a.nativeSessionClosure(ctx, d)
+	if err != nil {
+		return err
+	}
+	resource.Status, resource.ProofRef = "closed", "native-session-stopped:"+d.SessionID
 	docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err := a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID}); err != nil {
 		return err
@@ -183,7 +242,7 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 
 func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
 	if input.CertaintyMode == "app_sdk" {
-		return !sdkUnresolved(input)
+		return !sdkUnresolved(input) || a.sdkReleaseResolved(ctx, input)
 	}
 	if input.Settlement == "interrupted" && a.actReleaseResolved(ctx, input) {
 		return true
@@ -214,6 +273,14 @@ func (a *Authority) DrainExecution(ctx context.Context, workspace string, expect
 }
 
 func (a *Authority) ResumeExecution(ctx context.Context, workspace string, stopped contracts.Device) (contracts.Device, error) {
+	// Reopening replaces the UI executor. Serialize the entire identity handoff
+	// with a cancelled read's automatic reopen, which already owns this lane.
+	// Stop remains on its independent control channel throughout either path.
+	leave, err := a.nativeTurn(ctx, stopped.DeviceID)
+	if err != nil {
+		return stopped, err
+	}
+	defer leave()
 	p := a.providers[stopped.Platform]
 	status, err := p.SessionStatus(ctx, stopped)
 	if err != nil {
@@ -246,6 +313,10 @@ func (a *Authority) ResetExecution(ctx context.Context, workspace string, expect
 }
 
 func (a *Authority) publishSession(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
+	return a.publishSessionForRead(ctx, workspace, expected, hello, nil)
+}
+
+func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, readStopVersion *uint64) (contracts.Device, error) {
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -260,6 +331,10 @@ func (a *Authority) publishSession(ctx context.Context, workspace string, expect
 		return d, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
 	}
 	d.SessionID, d.NativeSequence, d.ActiveInputID, d.Fenced = hello.Session.SessionID, 0, "", false
+	if readStopVersion != nil {
+		owner := a.deviceLane(d.DeviceID)
+		d.Fenced = owner.stopVersion != *readStopVersion
+	}
 	d.Capabilities = providers.RuntimeCapabilities(d.Platform, hello.Capabilities)
 	d.Control = readyControl(d, "fresh native execution session")
 	var preparation contracts.PreparationRecord
@@ -281,7 +356,13 @@ func (a *Authority) publishSession(ctx context.Context, workspace string, expect
 		hold.SessionID = d.SessionID
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Value: hold})
 	}
-	return d, a.Store.Batch(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID})
+	err = a.Store.Batch(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID})
+	if err == nil && readStopVersion != nil {
+		if opening := a.deviceLane(d.DeviceID).readOpening; opening != nil && sameRecoveryGeneration(expected, opening.from) {
+			opening.to = d.SessionID
+		}
+	}
+	return d, err
 }
 
 func (a *Authority) restartExecutor(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {

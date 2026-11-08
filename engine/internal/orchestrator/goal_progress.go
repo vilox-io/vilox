@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	uiselect "dev.vilox/engine/internal/selector"
 )
 
@@ -12,30 +13,22 @@ import (
 // exhausts an edge; productive routes must remain available for backtracking.
 type goalEdge struct{ state, action string }
 
-type goalScene struct {
-	App             string               `json:"app,omitempty"`
-	URL             string               `json:"url,omitempty"`
-	VisibleText     []string             `json:"visibleText"`
-	KeyboardVisible *bool                `json:"keyboardVisible"`
-	VisibleTree     []contracts.UINode   `json:"visibleTree,omitempty"`
-	UnshownElements []goalUnshownElement `json:"unshownElements,omitempty"`
-	Viewport        map[string]any       `json:"viewport,omitempty"`
-}
-
 type goalObservedAction struct {
-	Action         string    `json:"action"`
-	Before         goalScene `json:"before"`
-	After          goalScene `json:"after"`
-	SemanticChange string    `json:"semanticChange"`
+	Action         string `json:"action"`
+	BeforeScene    string `json:"beforeScene"`
+	AfterScene     string `json:"afterScene"`
+	SemanticChange string `json:"semanticChange"`
 }
 
 type goalProgress struct {
-	noProgress    map[goalEdge]struct{}
-	last          goalEdge
-	pendingAction string
-	before        goalScene
-	current       goalScene
-	observed      []goalObservedAction
+	noProgress       map[goalEdge]struct{}
+	exhaustedCurrent bool
+	last             goalEdge
+	pendingAction    string
+	before           string
+	current          string
+	scenes           map[string]json.RawMessage
+	observed         []goalObservedAction
 }
 
 func semanticNodes(nodes []contracts.UINode) []contracts.UINode {
@@ -111,21 +104,33 @@ func (p *goalProgress) available(observation contracts.Observation, view contrac
 	if err != nil {
 		return nil, "", err
 	}
-	texts, _ := decisionState["visibleText"].([]string)
-	p.current = goalScene{App: observation.AppContext, VisibleText: append([]string{}, texts...), KeyboardVisible: observation.KeyboardVisible}
-	p.current.VisibleTree, _ = decisionState["visibleTree"].([]contracts.UINode)
-	p.current.UnshownElements, _ = decisionState["unshownElements"].([]goalUnshownElement)
-	p.current.Viewport = observation.Viewport
-	if request.Web.URL != "" {
-		p.current.VisibleTree, p.current.Viewport = nil, nil
-		p.current.UnshownElements = nil
-		p.current.URL, p.current.VisibleText = view.Binding.URL, []string{}
-		for _, element := range view.Elements {
-			if element.Visible && element.Text != "" {
-				p.current.VisibleText = append(p.current.VisibleText, element.Text)
-			}
+	// Freeze all scene facts before interning them. Public receipts have their
+	// own ordered history and do not change the identity of a captured scene.
+	scene := make(map[string]any, len(decisionState)+2)
+	for key, value := range decisionState {
+		if key != "recentPublicResults" {
+			scene[key] = value
 		}
 	}
+	scene["viewport"], scene["keyboardVisible"] = observation.Viewport, observation.KeyboardVisible
+	if request.Web.URL != "" {
+		texts := []string{}
+		for _, element := range view.Elements {
+			if element.Visible && element.Text != "" {
+				texts = append(texts, element.Text)
+			}
+		}
+		scene["url"], scene["webVisibleText"] = view.Binding.URL, texts
+	}
+	raw, err := json.Marshal(scene)
+	if err != nil {
+		return nil, "", err
+	}
+	p.current = digest.Hash(raw)
+	if p.scenes == nil {
+		p.scenes = make(map[string]json.RawMessage)
+	}
+	p.scenes[p.current] = raw
 	feedback := ""
 	if p.pendingAction != "" {
 		change := "unavailable"
@@ -141,10 +146,11 @@ func (p *goalProgress) available(observation contracts.Observation, view contrac
 				p.noProgress[p.last] = struct{}{}
 			}
 		}
-		p.observed = append(p.observed, goalObservedAction{Action: p.pendingAction, Before: p.before, After: p.current, SemanticChange: change})
+		p.observed = append(p.observed, goalObservedAction{Action: p.pendingAction, BeforeScene: p.before, AfterScene: p.current, SemanticChange: change})
 		p.pendingAction = ""
 	}
 	result := []goalCandidate{}
+	p.exhaustedCurrent = false
 	for _, candidate := range actions {
 		if state != "" && candidate.Operation != "vision" && candidate.Operation != "finish" && candidate.Operation != "none" {
 			var action string
@@ -159,6 +165,7 @@ func (p *goalProgress) available(observation contracts.Observation, view contrac
 			if action != "" {
 				candidate.edge = goalEdge{state: state, action: action}
 				if _, exhausted := p.noProgress[candidate.edge]; exhausted {
+					p.exhaustedCurrent = true
 					continue
 				}
 			}

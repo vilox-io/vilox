@@ -39,7 +39,7 @@ test('scroll logs consume the predicate frame, ancestor clip and completed SDK c
   const action = request(h), {result, frames} = await logged(() => h.runtime.act(action));
   assert.equal(result.failure, undefined); assert.equal(result.effect, 'applied');
   assert.equal(h.calls.filter(call => call.name === 'swipe').length, 1);
-  assert.equal(h.calls.filter(call => call.name === 'layout').length, 4);
+  assert.equal(h.calls.filter(call => call.name === 'layout').length, 3);
   const predicates = frames.filter(frame => frame.phase === 'predicate'), terminal = frames.at(-1);
   assert.equal(predicates.length, 2);
   assert.equal(predicates[0].decision, 'continue'); assert.equal(predicates[0].nativeVisible, true);

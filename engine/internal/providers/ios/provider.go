@@ -21,7 +21,9 @@ type Provider struct {
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	return &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", signTool: "codesign", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", signTool: "codesign", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
+	p.RuntimeBoot = p.runtimeBoot
+	return p
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Parameters == nil {

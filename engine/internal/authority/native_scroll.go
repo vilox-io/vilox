@@ -56,7 +56,7 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	}
 	app := request.App
 	if app == "" {
-		app, err = a.providers[operation.scope.device.Platform].AppContext(bounded, operation.scope.device)
+		app, err = operation.scope.readAppContext(bounded)
 		if err != nil {
 			return operation.finish(ctx, "failed", err)
 		}

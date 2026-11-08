@@ -17,6 +17,7 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import android.util.AtomicFile
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Capture resources belong to the App process/NetworkSession, never the UI session. */
@@ -30,13 +31,15 @@ internal class NativeNetworkCapture(
     private val preparationId = config.preparationId
     private val allowedApps = config.allowedApps.toSet()
 
-    fun request(path: String, input: JSONObject): JSONObject {
+    fun request(path: String, input: JSONObject, current: () -> Unit = {}): JSONObject {
         if (path.endsWith("/routing")) return routing(input)
         val owner = input.getJSONObject("owner")
         require(owner.getString("deviceId") == deviceId && owner.getString("preparationId") == preparationId) { "NETWORK_CAPTURE_BOOTSTRAP_CHANGED" }
         return when (path.substringAfterLast('/')) {
             "prepare" -> prepare(owner, input)
-            "status" -> status(owner, input.optString("requestId").takeIf { input.has("requestId") })
+            "status" -> {
+                status(owner, input.optString("requestId").takeIf { input.has("requestId") }, input.optBoolean("waitForSettlement"), current)
+            }
             "events" -> events(owner, input)
             "consent", "start", "stop" -> mutate(path.substringAfterLast('/'), owner, input)
             else -> error("NETWORK_CAPTURE_METHOD_UNSUPPORTED")
@@ -45,10 +48,19 @@ internal class NativeNetworkCapture(
 
     private fun routing(input: JSONObject): JSONObject {
         require(input.getString("deviceId") == deviceId && input.getString("preparationId") == preparationId) { "NETWORK_CAPTURE_BOOTSTRAP_CHANGED" }
-        val snapshot = VpnNetworkSnapshot.current(context)
+        val plan = controller.routingPlan()
+        val snapshot = if (plan == null) VpnNetworkSnapshot.current(context) else {
+            val owner = JSONObject().put("deviceId", deviceId).put("preparationId", preparationId)
+                .put("captureId", plan.captureId).put("generation", plan.generation)
+                .put("networkSessionId", plan.networkSessionId).put("routeId", plan.routeId)
+            val record = selected(owner) ?: error("NETWORK_CAPTURE_OWNER_UNKNOWN")
+            check(record.live === controller && record.plan == plan) { "NETWORK_CAPTURE_OWNER_CHANGED" }
+            controller.routingSnapshot(context, plan)
+        }
         numericEndpoint(snapshot.dnsAddress)
-        return JSONObject().put("deviceId", deviceId).put("preparationId", preparationId)
+        return JSONObject().put("deviceId", deviceId).put("preparationId", preparationId).put("platform", "android")
             .put("underlyingNetworkHandle", snapshot.underlyingNetworkHandle.toString()).put("dnsAddress", snapshot.dnsAddress)
+            .put("permission", currentPermission())
     }
 
     private fun authorize(appIds: List<String>) {
@@ -60,6 +72,7 @@ internal class NativeNetworkCapture(
     }
 
     private fun prepare(owner: JSONObject, input: JSONObject): JSONObject {
+        require(input.getString("platform") == "android") { "NETWORK_CAPTURE_PLATFORM_MISMATCH" }
         val appIds = input.getJSONArray("appIds").let { values -> List(values.length()) { values.getString(it) } }
         authorize(appIds)
         selected(owner)?.let { existing ->
@@ -77,7 +90,7 @@ internal class NativeNetworkCapture(
             @Suppress("DEPRECATION")
             AllowedCaptureApp(appId, context.packageManager.getApplicationInfo(appId, 0).uid)
         }
-        val nativePlan = JSONObject().put("owner", JSONObject(owner.toString()))
+        val nativePlan = JSONObject().put("owner", JSONObject(owner.toString())).put("platform", "android")
             .put("actualApps", JSONArray(apps.map { JSONObject().put("appId", it.packageName).put("uid", it.uid) }))
             .put("proxyAddress", proxy).put("dnsAddress", dns).put("underlyingNetworkHandle", handle.toString())
         val plan = VpnCapturePlan(owner.getString("captureId"), owner.getString("generation"), owner.getString("networkSessionId"), owner.getString("routeId"),
@@ -138,21 +151,45 @@ internal class NativeNetworkCapture(
         throw error
     }
 
-    private fun status(owner: JSONObject, requestId: String?): JSONObject {
-        val record = selected(owner)
-        if (record == null) return ownerResult(owner).put("state", "unknown").put("actualApps", JSONArray())
-            .put("consentRequired", false).put("tunClosed", false).put("producersRetired", false).put("eventHighWatermark", "0")
-        record.refresh()
-        return result(record, requestId)
+    private fun status(owner: JSONObject, requestId: String?, wait: Boolean, current: () -> Unit): JSONObject {
+        var stage = "lookup"
+        try {
+            val record = selected(owner)
+            if (record == null) return ownerResult(owner).put("state", "unknown").put("actualApps", JSONArray())
+                .put("appScopeApplied", false).put("permission", currentPermission()).put("tunClosed", false).put("producersRetired", false).put("eventHighWatermark", "0")
+            if (wait && record.live != null) {
+                stage = "operation_wait"
+                val operation = record.awaitOperation(requireNotNull(requestId), current)
+                val retired = record.latest?.let { it.tunClosed && it.producersRetired } == true
+                if (operation?.getString("state") == "completed" && record.failure == null && !retired) {
+                    stage = "lifecycle_wait"
+                    record.live?.awaitSettlement(record.plan.captureId, record.plan.generation, operation.getString("kind"), current)
+                }
+            }
+            stage = "refresh"
+            current()
+            record.refresh()
+            stage = "result"
+            return result(record, requestId)
+        } catch (error: Exception) {
+            android.util.Log.w("ViloxNative", "network_capture_status_failed stage=$stage category=${networkCaptureFailureCategory(error)}")
+            throw error
+        }
     }
 
     private fun result(record: CaptureRecord, requestId: String?): JSONObject = synchronized(record) {
         val receipt = record.latest
+        // The controller sets tunClosed=false only after Builder has allowed
+        // every validated App and establish() returned a real TUN. An active
+        // live controller proves that TUN is still owned; saved or unresolved
+        // receipts cannot assert that the OS currently applies the App scope.
+        val appScopeApplied = record.live != null && receipt?.state == "active" && !receipt.tunClosed
         val output = ownerResult(record.owner).put("planHash", record.plan.planHash)
             .put("actualApps", JSONArray(record.plan.apps.map { JSONObject().put("appId", it.packageName).put("uid", it.uid) }))
             .put("proxyAddress", record.plan.proxyAddress).put("dnsAddress", record.plan.dnsAddress)
             .put("underlyingNetworkHandle", record.plan.underlyingNetworkHandle.toString())
-            .put("state", receipt?.state ?: "unresolved").put("consentRequired", receipt?.state == "consent_required")
+            .put("state", receipt?.state ?: "unresolved").put("permission", currentPermission(record.live != null && receipt?.state == "consent_denied"))
+            .put("appScopeApplied", appScopeApplied)
             .put("tunClosed", receipt?.tunClosed ?: false).put("producersRetired", receipt?.producersRetired ?: false)
             .put("eventHighWatermark", record.highWatermark().toString())
         val failure = listOfNotNull(receipt?.error, record.failure, requestId?.let(record::operationError), if (receipt == null) "NETWORK_CAPTURE_PREPARATION_UNCONFIRMED" else null).distinct().joinToString("; ")
@@ -168,7 +205,13 @@ internal class NativeNetworkCapture(
         return record.events(after, input.getInt("limit"))
     }
 
-    private fun ownerResult(owner: JSONObject): JSONObject = JSONObject(owner.toString()).put("protocolVersion", "2.0.0")
+    private fun ownerResult(owner: JSONObject): JSONObject = JSONObject(owner.toString()).put("protocolVersion", "2.0.0").put("platform", "android")
+
+    private fun currentPermission(denied: Boolean = false): String = when {
+        android.net.VpnService.prepare(context) == null -> "granted"
+        denied -> "denied"
+        else -> "required"
+    }
 
     companion object {
         internal fun numericEndpoint(address: String) {
@@ -191,6 +234,16 @@ internal class NativeNetworkCapture(
     }
 }
 
+internal fun networkCaptureFailureCategory(error: Exception): String = when (error) {
+    is ReadAbandoned -> "connection_abandoned"
+    is InterruptedException -> "interrupted"
+    is org.json.JSONException -> "json"
+    is SecurityException -> "security"
+    is IllegalArgumentException -> "argument"
+    is IllegalStateException -> "state"
+    else -> "other"
+}
+
 internal fun captureHash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 private fun canonicalCaptureJSON(value: Any): String = when (value) {
@@ -203,10 +256,17 @@ private fun canonicalCaptureJSON(value: Any): String = when (value) {
 
 /** App-private append+sync journal with a disk cursor index; no history-sized memory list. */
 internal class CaptureRecord(val owner: JSONObject, val plan: VpnCapturePlan, private val directory: File) {
+    private class Operation(var value: JSONObject) {
+        val settled = CountDownLatch(if (value.getString("state") == "running") 1 else 0)
+    }
+    private val operations = linkedMapOf<String, Operation>()
     @Volatile var live: VpnCaptureController? = null
     @Volatile var latest: VpnCaptureReceipt? = null
     @Volatile var failure: String? = null
-    private val operations = linkedMapOf<String, JSONObject>()
+        set(value) = synchronized(this) {
+            field = value
+            if (value != null) operations.values.forEach { it.settled.countDown() }
+        }
     private val operationErrors = mutableMapOf<String, String>()
     private val payload = File(directory, "events.jsonl")
     private val index = File(directory, "events.index")
@@ -227,7 +287,7 @@ internal class CaptureRecord(val owner: JSONObject, val plan: VpnCapturePlan, pr
                 if (!complete) { failure = "NETWORK_CAPTURE_OPERATION_PARTIAL_FRAME"; break }
                 val operation = JSONObject(String(raw.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8))
                 val requestId = operation.getString("requestId")
-                operations[requestId] = operation
+                operations[requestId] = Operation(operation)
                 if (operation.has("error")) operationErrors[requestId] = operation.getString("error")
             }
         }
@@ -250,7 +310,7 @@ internal class CaptureRecord(val owner: JSONObject, val plan: VpnCapturePlan, pr
         check(failure == null) { "NETWORK_CAPTURE_JOURNAL_FAILED: $failure" }
         check(!operations.containsKey(requestId)) { "NETWORK_CAPTURE_REQUEST_ALREADY_ADMITTED" }
         val operation = JSONObject().put("requestId", requestId).put("kind", kind).put("state", "running")
-        operations[requestId] = operation
+        operations[requestId] = Operation(operation)
         try { append("operations.jsonl", operation) } catch (error: Exception) {
             failure = "NETWORK_CAPTURE_JOURNAL_FAILED: $error"
             throw error
@@ -260,19 +320,30 @@ internal class CaptureRecord(val owner: JSONObject, val plan: VpnCapturePlan, pr
     @Synchronized fun failed(requestId: String, error: String) = finish(requestId, "failed", error)
     private fun finish(requestId: String, state: String, error: String?) {
         check(failure == null) { "NETWORK_CAPTURE_JOURNAL_FAILED: $failure" }
-        val operation = JSONObject(requireNotNull(operations[requestId]).toString()).put("state", state)
+        val admitted = requireNotNull(operations[requestId])
+        val operation = JSONObject(admitted.value.toString()).put("state", state)
         val durable = JSONObject(operation.toString())
         if (error != null) durable.put("error", error)
         try { append("operations.jsonl", durable) } catch (failed: Exception) {
             failure = "NETWORK_CAPTURE_JOURNAL_FAILED: $failed"
             throw failed
         }
-        operations[requestId] = operation
+        admitted.value = operation
         if (error != null) operationErrors[requestId] = error
+        admitted.settled.countDown()
     }
     @Synchronized fun operationError(requestId: String): String? = operationErrors[requestId]
-    @Synchronized fun operation(requestId: String): JSONObject? = operations[requestId]?.let {
+    @Synchronized fun operation(requestId: String): JSONObject? = operations[requestId]?.value?.let {
         JSONObject().put("requestId", it.getString("requestId")).put("kind", it.getString("kind")).put("state", it.getString("state"))
+    }
+    fun awaitOperation(requestId: String, current: () -> Unit): JSONObject? {
+        val admitted = synchronized(this) { operations[requestId] } ?: return null
+        current()
+        // No record lock is held while the original mutation appends and
+        // syncs its completion. Interruption abandons only this observation.
+        admitted.settled.await()
+        current()
+        return operation(requestId)
     }
     @Synchronized fun update(receipt: VpnCaptureReceipt) {
         val value = JSONObject().put("state", receipt.state).put("tunClosed", receipt.tunClosed).put("producersRetired", receipt.producersRetired)

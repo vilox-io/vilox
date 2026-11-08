@@ -210,7 +210,7 @@ test('hierarchy and bounded screenshot are returned without any App file or shel
   const png = Buffer.alloc(24,5);
   const h = harness(route => response(route==='layout' ? {layout:{children:[]}} : route==='call/Driver.create'
     ? {reply:{result:'Driver#1'}} : {screenshot:png.toString('base64')}));
-  assert.deepEqual(JSON.parse(await h.bridge.layout()),{children:[]});
+  assert.deepEqual(await h.bridge.layout('screen'),{text:'{"children":[]}',basis:'merged'});
   assert.deepEqual(Buffer.from(await h.bridge.screenshot()),png);
   assert.equal(h.calls.at(-1).header['X-Vilox-Object'],'Driver#1');
   assert.equal(h.destroyed(),3);

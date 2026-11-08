@@ -56,11 +56,22 @@ type Owner struct {
 	Proof        string `json:"proof"`
 }
 
-// Inventory carries the owner verified around this exact target read. It is
-// internal evidence for Manager, not a second public target-list contract.
+// Inventory carries the owner verified around this exact target read and its
+// private attachment descriptors. Manager selects and attaches from one fresh
+// inventory while holding the browser owner lock, then verifies the owner after
+// document/root resolution. An inventory is never retained across operations.
 type Inventory struct {
 	Owner   Owner
 	Targets []Target
+	browser Browser
+	attach  func(context.Context, string) (Page, error)
+}
+
+func (i Inventory) attachPage(ctx context.Context, browser Browser, id string) (Page, error) {
+	if i.browser != browser || i.attach == nil {
+		return nil, errors.New("WEBVIEW_TARGET_NOT_OWNED")
+	}
+	return i.attach(ctx, id)
 }
 
 type Root = contracts.WebRoot
@@ -95,7 +106,11 @@ type FrameDocument struct {
 type Browser interface {
 	Verify(context.Context) (Owner, error)
 	Targets(context.Context) (Inventory, error)
-	Attach(context.Context, string) (Page, error)
+	// Attach consumes this browser's inventory within the same synchronous
+	// read/bind while the caller holds the browser owner mutex. The caller must
+	// freshly Verify the owner after attachment and document/root resolution
+	// before publishing a binding. Never persist or reuse it across operations.
+	Attach(context.Context, Inventory, string) (Page, error)
 	Close() error
 }
 

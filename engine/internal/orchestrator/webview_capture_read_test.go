@@ -36,8 +36,10 @@ func (b *captureReadBrowser) Targets(ctx context.Context) (webview.Inventory, er
 	}
 	return webview.Inventory{Owner: owner, Targets: []webview.Target{{TargetID: "page", App: "dev.vilox.fixture", URL: "https://fixture.invalid/", Title: "fixture"}}}, nil
 }
-func (b *captureReadBrowser) Attach(context.Context, string) (webview.Page, error) { return b, nil }
-func (b *captureReadBrowser) Close() error                                         { return nil }
+func (b *captureReadBrowser) Attach(context.Context, webview.Inventory, string) (webview.Page, error) {
+	return b, nil
+}
+func (b *captureReadBrowser) Close() error { return nil }
 func (b *captureReadBrowser) FrameDocument(context.Context, string) (webview.FrameDocument, error) {
 	return webview.FrameDocument{}, errors.New("frame unsupported by this read-only protocol fixture")
 }

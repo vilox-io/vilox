@@ -85,19 +85,29 @@ class ViloxInstrumentation : Instrumentation() {
                 val frame = NativeHttp.read(input) ?: return@use
                 val payload = JSONObject(frame.body.toString(Charsets.UTF_8))
                 val read = frame.path in setOf("/v2/observe", "/v2/candidate", "/v2/app-context")
-                val ownedConnection = read || frame.path == "/v2/act"
+                val captureWait = frame.path == "/v2/network-capture/status" && payload.optBoolean("waitForSettlement")
+                val ownedConnection = read || captureWait || frame.path == "/v2/act"
                 val close = frame.close || ownedConnection
                 connection.soTimeout = 0
                 // A read has one response per socket. Detect peer EOF while the
                 // UI read runs; abandonment cannot free its UI slot early.
                 val abandoned = AtomicBoolean()
+                val cancellation = Any()
+                var observationFinished = false
+                val observer = Thread.currentThread()
                 val watcher = if (ownedConnection) Thread({
                     try {
                         val extra = input.read()
                         // FIN is a legal HTTP half-close unless this caller
                         // explicitly bound its read to the connection lifetime.
-                        if (extra >= 0 || frame.connectionBound) abandoned.set(true)
-                    } catch (_: Exception) { abandoned.set(true) }
+                        if (extra >= 0 || frame.connectionBound) synchronized(cancellation) {
+                            abandoned.set(true)
+                            if (captureWait && !observationFinished) observer.interrupt()
+                        }
+                    } catch (_: Exception) { synchronized(cancellation) {
+                        abandoned.set(true)
+                        if (captureWait && !observationFinished) observer.interrupt()
+                    } }
                 }, "Vilox read cancellation").apply { isDaemon = true; start() } else null
                 try {
                     val result = runtime.request(frame.path, payload) { if (abandoned.get()) throw ReadAbandoned() }
@@ -118,7 +128,16 @@ class ViloxInstrumentation : Instrumentation() {
                     respond(connection, JSONObject().put("code", "NATIVE_REQUEST_INVALID").put("method", frame.path.substringAfterLast('/')), 400, true)
                     return@use
                 } finally {
-                    if (watcher != null) { connection.close(); watcher.join(1000) }
+                    if (watcher != null) {
+                        synchronized(cancellation) {
+                            observationFinished = true
+                            // The watcher interrupts only this status observer,
+                            // never the original capture producer or mutation.
+                            if (captureWait) Thread.interrupted()
+                        }
+                        connection.close()
+                        watcher.join(1000)
+                    }
                 }
                 if (close) return@use
             }

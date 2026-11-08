@@ -52,10 +52,11 @@ object LabState {
     val processId = "${android.os.Process.myPid()}:${java.util.UUID.randomUUID()}"
     var crashSource = "none"
     var processCounted = false
+    val rotation = LabRotationState()
 
     fun push(route: String, startupOnEntry: Boolean = false) { stack.add(Entry(route, nextId++, startupOnEntry)) }
-    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-    fun replaceWith(route: String?, startupOnEntry: Boolean = false) { stack.clear(); if (route != null) push(route, startupOnEntry) }
+    fun pop() { if (stack.lastOrNull()?.route == "anim") rotation.leave(); if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    fun replaceWith(route: String?, startupOnEntry: Boolean = false) { if (stack.lastOrNull()?.route == "anim") rotation.leave(); stack.clear(); if (route != null) push(route, startupOnEntry) }
 }
 
 /** Screen id -> title, in home-page order. */
@@ -100,7 +101,24 @@ class MainActivity : ComponentActivity() {
             LabState.coldStarts = n
         }
         if (savedInstanceState == null) applyLaunchNavigation(intent)
+        if (savedInstanceState?.getBoolean("labRotationPresented") == true &&
+            (savedInstanceState.getString("labRotationProcess") != LabState.processId || LabState.stack.lastOrNull()?.route != "anim")) {
+            LabState.replaceWith("anim")
+            LabState.rotation.invalidate()
+        }
+        LabState.rotation.attach(this)
         setContent { LabApp() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("labRotationPresented", LabState.rotation.presented)
+        outState.putString("labRotationProcess", LabState.processId)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        LabState.rotation.detach(this)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

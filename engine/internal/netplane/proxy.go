@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -29,6 +30,8 @@ import (
 
 type boundKey struct{}
 type boundConn struct {
+	capture   *captureIngressSource
+	hostRoute *contracts.HostRouteFlowSource
 	net.Conn
 	owner           *Netplane
 	listener        *listener
@@ -185,7 +188,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			if b.endpoint.closing || b.l.endpoints[b.endpoint.info.AttemptID] != b.endpoint {
 				current = nil
 			}
-		} else if current != nil && current.Info.OwnerScope != "manual" {
+		} else if current != nil && current.Info.OwnerScope != "manual" && !b.n.proxyAttachmentBindingLocked(b.l, current) {
 			current = nil
 		}
 		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {
@@ -515,11 +518,6 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		http.Error(w, "CONNECT requires explicit host:port", 400)
 		return
 	}
-	leaf, e := l.CA.Leaf(host)
-	if e != nil {
-		http.Error(w, "certificate unavailable", 502)
-		return
-	}
 	h, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "CONNECT unavailable", 500)
@@ -530,41 +528,123 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	defer raw.Close()
+	// Hijack's buffered reader still belongs to net/http: even a clean peer
+	// EOF cancels the outer request context. The binding owns this socket
+	// until the tunnel's protocol/drain owner has actually retired it.
+	tunnelCtx, cancelTunnel := context.WithCancel(c.binding.ctx)
+	defer cancelTunnel()
 	if _, e = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); e != nil {
 		return
 	}
 	if e = rw.Flush(); e != nil {
 		return
 	}
+	var tunnelTLS *tls.Conn
+	tunnelID := store.ID("tunnel")
+	var tlsPreapplication *tlsPreapplicationFailure
+	var clientHelloSeen bool
+	var clientHelloSNI string
+	var clientHelloSupportedVersions []uint16
+	recordGap := func(reason string, cause error) {
+		data := map[string]any{"reason": reason, "captureSourceId": tunnelID, "sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID, "deviceId": l.deviceID, "generation": c.binding.Info.Revision, "connectAuthority": r.Host}
+		if reason == "http_tunnel_tls_handshake_failed" && tlsPreapplication != nil {
+			data["tlsPreapplication"] = tlsPreapplication
+		}
+		if cause != nil {
+			data["error"] = cause.Error()
+		}
+		if clientHelloSeen {
+			data["clientHelloSNI"] = clientHelloSNI
+			data["clientHelloSupportedVersions"] = clientHelloSupportedVersions
+		}
+		if tunnelTLS != nil {
+			state := tunnelTLS.ConnectionState()
+			data["tlsVersion"] = state.Version
+			data["tlsCipherSuite"] = state.CipherSuite
+			data["tlsNegotiatedProtocol"] = state.NegotiatedProtocol
+			data["tlsHandshakeComplete"] = state.HandshakeComplete
+		}
+		var err error
+		if tlsPreapplication != nil && reason == "http_tunnel_tls_handshake_failed" {
+			err = n.publishTLSPreapplicationGap(l.workspaceID, c.binding.Info, data)
+		} else {
+			err = n.DB.Append(context.Background(), l.workspaceID, "network.capture_gap", c.binding.Info.BindingID, data)
+		}
+		if err != nil {
+			c.binding.stop()
+		}
+	}
 	source := net.Conn(&bufferedConn{Conn: raw, reader: rw.Reader})
-	tlsConn := tls.Server(source, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"h2", "http/1.1"}})
-	if e = tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
+	if e = source.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
+		recordGap("http_tunnel_protocol_deadline_failed", e)
 		return
 	}
-	if e = tlsConn.HandshakeContext(r.Context()); e != nil {
+	// CONNECT does not imply TLS. Peek through Hijack's existing reader so
+	// pipelined bytes reach the selected protocol owner without being consumed.
+	first, e := rw.Reader.Peek(1)
+	if e != nil {
+		recordGap("http_tunnel_protocol_read_failed", e)
 		return
 	}
-	if e = tlsConn.SetDeadline(time.Time{}); e != nil {
+	conn, scheme, useH2 := source, "http", false
+	if first[0] == 0x16 { // TLS handshake record; crypto/tls validates the rest.
+		leaf, err := l.CA.Leaf(host)
+		if err != nil {
+			recordGap("http_tunnel_certificate_unavailable", err)
+			return
+		}
+		tunnelTLS = tls.Server(source, &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{*leaf},
+			NextProtos:   []string{"h2", "http/1.1"},
+			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				clientHelloSeen = true
+				clientHelloSNI = hello.ServerName
+				clientHelloSupportedVersions = append([]uint16(nil), hello.SupportedVersions...)
+				// Observe the original hello without replacing configuration or
+				// changing crypto/tls's certificate and handshake decisions.
+				return nil, nil
+			},
+		})
+		if tlsPreapplication, e = handshakeTLSBeforeHTTP(tunnelCtx, tunnelTLS, tunnelID); e != nil {
+			recordGap("http_tunnel_tls_handshake_failed", e)
+			return
+		}
+		conn, scheme, useH2 = tunnelTLS, "https", tunnelTLS.ConnectionState().NegotiatedProtocol == "h2"
+	} else if !httpguts.ValidHeaderFieldName(string(first)) {
+		// An HTTP method starts with a token character. net/http validates the
+		// complete request; other tunnel protocols are never passed through.
+		recordGap("http_tunnel_protocol_unsupported", nil)
 		return
 	}
-	if e = n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true}); e != nil {
-		c.binding.stop()
+	if e = conn.SetDeadline(time.Time{}); e != nil {
+		recordGap("http_tunnel_protocol_deadline_failed", e)
 		return
+	}
+	if scheme == "https" {
+		if e = n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true}); e != nil {
+			c.binding.stop()
+			return
+		}
 	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		in.URL.Scheme = "https"
+		if scheme == "http" && (in.ProtoMajor != 1 || strings.EqualFold(in.Header.Get("Upgrade"), "h2c")) {
+			recordGap("http_tunnel_h2c_unsupported", nil)
+			out.Header().Set("Connection", "close")
+			out.Header().Set("X-Vilox-Error", "HTTP_TUNNEL_H2C_UNSUPPORTED")
+			http.Error(out, "HTTP_TUNNEL_H2C_UNSUPPORTED", http.StatusHTTPVersionNotSupported)
+			return
+		}
+		in.URL.Scheme = scheme
 		in.URL.Host = r.Host
 		if in.Host == "" {
 			in.Host = r.Host
 		}
 		n.forward(l, c, out, in)
 	})
-	retirement := n.serveTunnelHTTP(c, r.Context(), tlsConn, handler, tlsConn.ConnectionState().NegotiatedProtocol == "h2")
+	retirement := n.serveTunnelHTTP(c, tunnelCtx, conn, handler, useH2)
 	if retirement.drainErr != nil {
-		if err := n.DB.Append(context.Background(), l.workspaceID, "network.capture_gap", c.binding.Info.BindingID,
-			map[string]any{"reason": "http_tunnel_drain_failed", "sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID, "deviceId": l.deviceID, "generation": c.binding.Info.Revision}); err != nil {
-			c.binding.stop()
-		}
+		recordGap("http_tunnel_drain_failed", retirement.drainErr)
 	}
 	if retirement.actualCloseErr != nil {
 		c.binding.recordCleanupFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))

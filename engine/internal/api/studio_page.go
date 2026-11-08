@@ -14,6 +14,7 @@ import (
 )
 
 var studioCollections = map[string]string{"runs": "run", "drafts": "case_draft", "versions": "case_version", "sessions": "network_session"}
+var studioDefinitions = map[string]string{"runs": "Run", "drafts": "CaseDraft", "versions": "CaseVersion", "sessions": "NetworkSession"}
 var studioCollectionNames = []string{"runs", "drafts", "versions", "sessions"}
 
 const studioPageBytes = 8 << 20
@@ -86,15 +87,18 @@ func (s *Server) studioCollectionPage(ctx context.Context, workspace, collection
 	if err != nil {
 		return nil, err
 	}
-	if collection == "sessions" {
-		for _, raw := range rows.Items {
-			var session contracts.NetworkSession
-			if err := contracts.DecodeJSON(raw, &session); err != nil {
-				return nil, err
-			}
+	items := []json.RawMessage{}
+	rejected := []contracts.StudioRejectedDocument{}
+	for index, raw := range rows.Items {
+		if err := contracts.Validate(studioDefinitions[collection], raw); err != nil {
+			// Validation errors can include document values. Expose only the
+			// original storage ID and a fixed code, never the invalid body.
+			rejected = append(rejected, contracts.StudioRejectedDocument{DocumentID: rows.DocumentIDs[index], Code: "STUDIO_DOCUMENT_INVALID"})
+			continue
 		}
+		items = append(items, raw)
 	}
-	result := map[string]any{"collection": collection, "revision": revision, "unchanged": false, "items": rows.Items}
+	result := map[string]any{"collection": collection, "revision": revision, "unchanged": false, "items": items, "rejected": rejected}
 	if rows.Next != nil {
 		raw, err := json.Marshal(studioCursor{workspace, collection, revision, *rows.Next})
 		if err != nil {

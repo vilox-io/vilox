@@ -18,39 +18,46 @@ import (
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/mcpserver"
 	"dev.vilox/engine/internal/runtimecontrol"
 )
 
 // A downloaded plugin can bootstrap the shared installation without a Mac App
-// or global CLI. Installation is deferred until an actual Engine tool is used;
-// protocol initialization and capability discovery do not touch the registry.
+// or global CLI. Its bundled runtime is only a first-install seed; a client
+// never replaces an installation selected by the explicit installer. Bootstrap
+// is deferred until Engine use; protocol discovery does not touch the registry.
 func mcpCommand(input io.Reader, output io.Writer, root, socket, workspace string, args []string) int {
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	runtime := flags.String("runtime", "", "matching bundled payload to install on first Engine use")
+	runtime := flags.String("runtime", "", "bundled payload to seed an absent installation on first Engine use")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return 64
 	}
-	installed := false
+	bootstrapped := false
 	var installMu sync.Mutex
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serveMCPContext(ctx, input, output, func(ctx context.Context) (*client.Client, error) {
 		installMu.Lock()
 		defer installMu.Unlock()
-		if *runtime != "" && !installed {
+		if *runtime != "" && !bootstrapped {
 			paths, err := runtimecontrol.DefaultPaths()
 			if err != nil {
 				return nil, err
 			}
-			// Installation precedes process startup. connectEngine gives the
-			// actual launch its own readiness budget after the payload is ready.
-			if _, err = paths.Install(ctx, *runtime); err != nil {
+			// Existing active payloads are verified and reused, even when this
+			// long-lived adapter was launched from an older bundled payload.
+			// Actual launch keeps its own readiness budget after first install.
+			if _, err = paths.EnsureInstalled(ctx, *runtime); err != nil {
 				return nil, err
 			}
-			installed = true
+			bootstrapped = true
 		}
-		return connectEngineContext(ctx, root, socket, true)
+		c, err := connectEngineContext(ctx, root, socket, true)
+		if errs.HasCode(err, "RUNTIME_VERSION_CONFLICT") {
+			return nil, fmt.Errorf("%w: reconnect Vilox MCP using the matching installed plugin before selecting a workspace or dispatching tools", err)
+		}
+		return c, err
 	}, workspace)
 }
 
@@ -152,7 +159,7 @@ func (s *mcpConnection) selectWorkspace(ctx context.Context, workspace string) (
 		Schema   string `json:"schemaHash"`
 	}
 	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
-		return errors.New("STUDIO_SCHEMA_MISMATCH: install matching Vilox Engine and plugin artifacts")
+		return errors.New("STUDIO_SCHEMA_MISMATCH: reconnect Vilox MCP using matching installed Engine and plugin artifacts")
 	}
 	body, err = root.Call(ctx, "auth.delegateMcp", workspace, map[string]any{})
 	if err != nil {
@@ -209,7 +216,7 @@ func (s *mcpConnection) deviceConnection(ctx context.Context) (*client.Client, e
 		Schema   string `json:"schemaHash"`
 	}
 	if err == nil && (json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash) {
-		err = errors.New("STUDIO_SCHEMA_MISMATCH")
+		err = errors.New("STUDIO_SCHEMA_MISMATCH: reconnect Vilox MCP using matching installed Engine and plugin artifacts")
 	}
 	if err == nil {
 		body, err = root.Call(ctx, "auth.delegateDevice", "", map[string]any{})

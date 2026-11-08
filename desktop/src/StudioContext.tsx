@@ -32,7 +32,7 @@ import {
   type HistoryState,
 } from "./studio-state";
 
-export function useStudioController() {
+export function useStudioController(readOnlyReport = false) {
   const [store] = useState(() =>
     createStudioStore(
       localStorage.getItem("vilox:selected-workspace") ?? "",
@@ -61,7 +61,9 @@ export function useStudioController() {
   const historyCurrent = useRef<HistoryState>({});
   const [loadingPages, setLoadingPages] = binding("loadingPages");
   const [historyError, setHistoryError] = binding("historyError");
-  const [online, setOnline] = binding("online");
+  const [connection, setConnection] = binding("connection");
+  // Control is enabled only after a validated snapshot confirms the connection.
+  const online = connection === "online";
   const connectionOnline = useRef(online);
   connectionOnline.current = online;
   const [snapshotAsOf, setSnapshotAsOf] = binding("snapshotAsOf");
@@ -103,7 +105,7 @@ export function useStudioController() {
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let disposed = false;
-    void startEngine()
+    void startEngine(false)
       .catch((reason) => {
         if (!disposed)
           setError(
@@ -147,7 +149,7 @@ export function useStudioController() {
       return;
     }
     if (!connectionOnline.current) {
-      setError("执行引擎离线，暂时无法核对并打开当前草稿。");
+      setError("执行引擎连接尚未就绪，暂时无法核对并打开当前草稿。");
       return;
     }
     setDraftOpenRequest({
@@ -177,8 +179,10 @@ export function useStudioController() {
         }
         selectedWorkspace.current = next;
         setWorkspace(next);
+        store.set("selectedDeviceId", "");
         store.set("workbenchDefinition", "");
         store.set("workbenchDevices", []);
+        store.set("workbenchNetworkSessions", {});
         setManualHolds([]);
         setDevices([]);
         setPreparations([]);
@@ -247,7 +251,7 @@ export function useStudioController() {
             return;
           }
           if (
-            !Array.isArray(value.items) ||
+            !Array.isArray(value.items) || !Array.isArray(value.rejected) ||
             (value.nextCursor !== undefined &&
               (typeof value.nextCursor !== "string" || !value.nextCursor))
           )
@@ -258,6 +262,7 @@ export function useStudioController() {
           if (
             append &&
             (!previous ||
+              previous.stale ||
               previous.revision !== value.revision ||
               previous.nextCursor !== cursor)
           )
@@ -293,6 +298,8 @@ export function useStudioController() {
               revision: value.revision,
               nextCursor: value.nextCursor,
               count: (append ? previous!.count : 0) + value.items.length,
+              rejected: append ? [...previous!.rejected, ...value.rejected] : value.rejected,
+              stale: false,
             },
           };
           setHistory(historyCurrent.current);
@@ -382,7 +389,7 @@ export function useStudioController() {
                     (page.unchanged
                       ? historyCurrent.current[collection]?.revision !==
                         page.revision
-                      : !Array.isArray(page.items)) ||
+                      : !Array.isArray(page.items) || !Array.isArray(page.rejected)) ||
                     (page.nextCursor !== undefined &&
                       (typeof page.nextCursor !== "string" ||
                         !page.nextCursor)))
@@ -395,7 +402,7 @@ export function useStudioController() {
               for (const collection of job.collections)
                 if (snapshot.pages[collection])
                   publishPage(snapshot.pages[collection]!, false);
-              setOnline(true);
+              setConnection("online");
               setWorkspaces(snapshot.workspaces);
               setDevices(snapshot.devices);
               setCandidates(snapshot.candidates);
@@ -422,11 +429,16 @@ export function useStudioController() {
                     : "加载更多失败。",
               );
               if (code === "STUDIO_PAGE_STALE") {
-                const next = { ...historyCurrent.current };
-                delete next[job.collection];
-                historyCurrent.current = next;
-                setHistory(next);
-                // This collection changed; do not discard other page chains.
+                const previous = historyCurrent.current[job.collection];
+                if (previous) {
+                  historyCurrent.current = {
+                    ...historyCurrent.current,
+                    [job.collection]: { ...previous, nextCursor: undefined, stale: true },
+                  };
+                  setHistory(historyCurrent.current);
+                }
+                // Keep the loaded facts, including rejected records, until a
+                // successful read replaces this collection's old revision.
                 coordinator.invalidate([job.collection]);
               }
               return;
@@ -451,7 +463,7 @@ export function useStudioController() {
               workspace
             ) {
               chooseWorkspace("");
-              setOnline(true);
+              setConnection("online");
               return;
             }
             if (
@@ -461,9 +473,10 @@ export function useStudioController() {
               setHistoryError(
                 "单条历史记录无法放入 8 MiB 页面预算（含必要元数据），请缩小该用例或记录后重新载入；内容未截断。",
               );
+              if (store.read().connection !== "online") setConnection("failed");
               return;
             }
-            setOnline(false);
+            setConnection("failed");
             setDevices([]);
             setManualHolds([]);
             setPreparations([]);
@@ -487,6 +500,7 @@ export function useStudioController() {
     const owner = refreshOwner.current;
     if (
       !cursor ||
+      historyCurrent.current[collection]?.stale ||
       !owner ||
       !connectionOnline.current ||
       loadingPages.includes(collection)
@@ -521,7 +535,7 @@ export function useStudioController() {
       refreshOwner.current = null;
       stop?.();
       stop = undefined;
-      setOnline(false);
+      setConnection("failed");
       setDevices([]);
       setManualHolds([]);
       setPreparations([]);
@@ -587,8 +601,10 @@ export function useStudioController() {
         const value = await fn();
         if (!current()) return undefined;
         const refreshed = await refresh();
-        if (!refreshed || !current()) return undefined;
-        if (message) setNotice(message);
+        if (!current()) return undefined;
+        // A confirmed write keeps its operation/run identity even if the
+        // subsequent snapshot cannot be read. Refresh owns connection diagnostics.
+        if (message && refreshed) setNotice(message);
         return value;
       } catch (error) {
         if (current()) {
@@ -606,6 +622,27 @@ export function useStudioController() {
     },
     [refresh, workspace, visit],
   );
+  function reconnect() {
+    store.transaction(() => {
+      setConnection("connecting");
+      setError("");
+      setConnectionRevision((revision) => revision + 1);
+    });
+  }
+  async function startLocalEngine() {
+    if (!mounted.current) return;
+    setConnection("connecting");
+    setError("");
+    try {
+      await startEngine(true);
+      if (mounted.current) setConnectionRevision((revision) => revision + 1);
+    } catch (error) {
+      if (mounted.current) {
+        setConnection("failed");
+        setError(error instanceof Error ? error.message : "执行引擎启动结果未确认");
+      }
+    }
+  }
   async function openReport(id: string) {
     const request = ++reportRequest.current;
     await openCurrentReport({
@@ -654,6 +691,7 @@ export function useStudioController() {
       if (
         e.metaKey &&
         e.key === "." &&
+        !readOnlyReport &&
         stopRun &&
         !stopRun.sealedAt &&
         online
@@ -667,10 +705,11 @@ export function useStudioController() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [selectedRun, runs, page, online, workspace, perform]);
+  }, [selectedRun, runs, page, online, workspace, perform, readOnlyReport]);
 
   return {
     ...state,
+    online,
     page,
     setPage,
     chooseWorkspace,
@@ -689,9 +728,12 @@ export function useStudioController() {
     setSelectedRun,
     setAttention,
     setSearch,
-    setConnectionRevision,
+    reconnect,
+    startLocalEngine,
+    setSelectedDeviceId: store.setter("selectedDeviceId"),
     setWorkbenchDefinition: store.setter("workbenchDefinition"),
     setWorkbenchDevices: store.setter("workbenchDevices"),
+    setWorkbenchNetworkSessions: store.setter("workbenchNetworkSessions"),
   };
 }
 

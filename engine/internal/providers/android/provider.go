@@ -17,6 +17,10 @@ type Provider struct{ *providers.PlatformProvider }
 func New(tool string, r *providers.AgentRegistry) *Provider {
 	p := &Provider{&providers.PlatformProvider{Name: "android", Tool: tool, Registry: r}}
 	p.DialAgent = p.openNativeAgent
+	p.RuntimeBoot = func(ctx context.Context, device contracts.Device, _ contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
+		value, err := p.Boot(ctx, device)
+		return providers.RuntimeBootIdentity{Value: value, Source: "android kernel /proc/sys/kernel/random/boot_id over verified ADB carrier"}, err
+	}
 	return p
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {

@@ -323,7 +323,10 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			}
 		}
 		if page == nil {
-			page, err = browser.browser.Attach(ctx, targetID)
+			// The same owner-verified inventory supplies the private protocol
+			// descriptor. The final Verify below encloses actual attachment and
+			// document/root resolution before publishing this binding.
+			page, err = browser.browser.Attach(ctx, inventory, targetID)
 			if err != nil {
 				return Binding{}, err
 			}

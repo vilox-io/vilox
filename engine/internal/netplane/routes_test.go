@@ -33,7 +33,7 @@ func (p *directRouteProbe) OpenProxyRoute(_ context.Context, route proxyroute.Ro
 	}
 	return proxyroute.Proof("direct-ready", route), nil
 }
-func (p *directRouteProbe) CloseProxyRoute(_ context.Context, route proxyroute.Route) (string, error) {
+func (p *directRouteProbe) CloseProxyRoute(_ context.Context, route proxyroute.Route, _ contracts.Device, _ func() error) (string, error) {
 	p.closes.Add(1)
 	if p.closing != nil {
 		if err := p.closing(); err != nil {

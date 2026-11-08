@@ -9,6 +9,24 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
+// A connection can serve another workspace only when its prepared native App
+// scope already covers that workspace's effective policy. Ownership of setup
+// effects is separate; switching workspace never expands the native scope.
+func (a *Authority) requirePreparedAppScope(ctx context.Context, device contracts.Device, policy contracts.Workspace) error {
+	record, err := a.completedPreparationBinding(ctx, device)
+	if err != nil {
+		return err
+	}
+	allowed := providers.AllowedApps(record)
+	apps := append([]string{policy.Apps[device.Platform]}, policy.AllowedApps[device.Platform]...)
+	for _, app := range apps {
+		if app != "" && !containsString(allowed, app) {
+			return &Error{Code: "NATIVE_APP_SCOPE_PREPARATION_REQUIRED", NotAdmitted: true, Settlement: "not_sent"}
+		}
+	}
+	return nil
+}
+
 // Reuse is decided from the current source, package and workspace. Temporary
 // transport handles are never the reason to reinstall an already healthy app.
 func (a *Authority) currentPreparation(ctx context.Context, id string, requested providers.Preparation) (*providers.Prepared, error) {

@@ -1,12 +1,12 @@
 import { Driver, UiDriver, UiComponent, UiWindow, BY, PointerMatrix, UIEventObserver, UIElementInfo, ComponentEventType } from '@kit.TestKit';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
-import { NativeAPIFailure } from './NativeReadError';
+import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
 import { NativeReadAbandoned } from './NativeUiTest';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
-  NativePoint, NativePointers, AccessibilityScope } from './UiTestBackend';
+  NativePoint, NativePointers, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead } from './UiTestBackend';
 
 class DirectSession {
   readonly driver: Driver = Driver.create();
@@ -111,9 +111,11 @@ export class DirectUiTest implements UiTestBackend {
       return bytes;
     } finally { this.removeFile(path); }
   }
-  async layout(): Promise<string> {
+  async layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead> {
+    // The public API26 Driver has no window-local option. Editor reads retain
+    // its actual merged coverage; no second controller or fallback is used.
     const bytes = await this.capture('.json', 8 * 1024 * 1024, (path: string) => this.session.driver.dumpLayout(path, 0));
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(new Uint8Array(bytes));
+    return { text: util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(new Uint8Array(bytes)), basis: LayoutBasis.Merged };
   }
   async screenshot(): Promise<ArrayBuffer> {
     return this.capture('.png', 16 * 1024 * 1024, (path: string) => this.session.driver.screenCap(path, 0));
@@ -131,7 +133,10 @@ export class DirectUiTest implements UiTestBackend {
     // AX-only lookup: doing so could conceal a collision in another window.
     const targets = await this.invoke('UiDriver.findComponents', () => this.session.ax.findComponents(BY.id(Number(accessibilityId))));
     current();
-    if (!Array.isArray(targets) || targets.length > 10000) { throw new Error('official UiTest targets invalid'); }
+    if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
+    if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
+    if (!Array.isArray(targets)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
+    if (targets.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
     return targets.map((target: UiComponent) => new DirectComponent(this, target));
   }
   async getDisplaySize(): Promise<NativePoint> { return this.invoke('Driver.getDisplaySize', () => this.session.driver.getDisplaySize(0)); }
@@ -140,6 +145,7 @@ export class DirectUiTest implements UiTestBackend {
   async longClick(x: number, y: number, durationMs: number): Promise<void> { await this.invoke('Driver.longClickAt', () => this.session.driver.longClickAt({ x: x, y: y }, durationMs)); }
   async doubleClick(x: number, y: number): Promise<void> { await this.invoke('Driver.doubleClickAt', () => this.session.driver.doubleClickAt({ x: x, y: y })); }
   async pressBack(): Promise<void> { await this.invoke('Driver.pressBack', () => this.session.driver.pressBack()); }
+  async pressHome(): Promise<void> { await this.invoke('Driver.pressHome', () => this.session.driver.pressHome()); }
   async triggerKey(code: number): Promise<void> { await this.invoke('Driver.triggerKey', () => this.session.driver.triggerKey(code)); }
   async triggerCombineKeys(first: number, second: number): Promise<void> { await this.invoke('Driver.triggerCombineKeys', () => this.session.driver.triggerCombineKeys(first, second)); }
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.invoke('Driver.swipe', () => this.session.driver.swipe(x1, y1, x2, y2, speed)); }

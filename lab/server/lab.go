@@ -99,6 +99,8 @@ func NewLab() *Lab {
 	m.HandleFunc("GET /api/slow", l.slow)
 	m.HandleFunc("GET /api/flaky", l.flakyHandler)
 	m.HandleFunc("GET /api/drop", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	m.HandleFunc("GET /api/body/ascii", asciiBodyFixture)
+	m.HandleFunc("GET /api/body/binary", binaryBodyFixture)
 	m.HandleFunc("GET /api/sse", l.sse)
 	m.HandleFunc("GET /api/ws", l.websocket)
 	m.HandleFunc("POST /vilox.lab.v1.Lab/Echo", l.grpcEcho)

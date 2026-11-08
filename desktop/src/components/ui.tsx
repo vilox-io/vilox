@@ -136,7 +136,7 @@ export function Modal({
     </div>
   );
 }
-export function DeviceChoices({ devices }: { devices: Device[] }) {
+export function DeviceChoices({ devices, selected = [], allowUnready = false }: { devices: Device[]; selected?: string[]; allowUnready?: boolean }) {
   return (
     <fieldset>
       <legend>选择设备</legend>
@@ -146,13 +146,18 @@ export function DeviceChoices({ devices }: { devices: Device[] }) {
             name="devices"
             type="checkbox"
             value={d.deviceId}
-            disabled={d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "connected" || d.readiness.program?.status !== "ready"}
+            defaultChecked={selected.includes(d.deviceId)}
+            disabled={!allowUnready && (d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "connected" || d.readiness.program?.status !== "ready")}
           />
           {deviceLabel(d)} · {d.platform}
           {" · " + deviceState(d).label}
           {(d.holdId || d.activeInputId) && " · 已占用，请先结束当前控制或任务"}
         </label>
       ))}
+      {allowUnready && selected.filter(id => !devices.some(device => device.deviceId === id)).map(id => <label className="check-label" key={id}>
+        <input name="devices" type="checkbox" value={id} defaultChecked />
+        {deviceLabel(undefined, id)} · 原所选设备未出现在当前清单中；保留选择并记录准备结果，或明确取消。
+      </label>)}
     </fieldset>
   );
 }

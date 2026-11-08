@@ -66,9 +66,9 @@ func TestTextReaderPreservesOriginalImageTextAndProviderConfidence(t *testing.T)
 				if protocol == "openai-responses" {
 					json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{responseMessage(answer)}})
 				} else if protocol == "chat-completions" {
-					json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
+					json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": answer}}}})
 				} else {
-					json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": answer}}})
+					json.NewEncoder(w).Encode(map[string]any{"stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": answer}}})
 				}
 			}))
 			defer server.Close()

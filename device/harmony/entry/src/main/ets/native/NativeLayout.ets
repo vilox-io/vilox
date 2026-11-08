@@ -1,9 +1,11 @@
 import { UINode } from '../protocol/Generated';
 import { nativeEditable } from './NativeSemantics';
+import { LayoutBasis, NativeLayoutRead } from './UiTestBackend';
 
 interface LayoutNode { attributes: Record<string, string>; children: Array<LayoutNode>; }
 export interface LayoutIdentity { accessibilityId: string; windowId: string; hashcode: string; }
 export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; }
+export interface LayoutSnapshot extends LayoutCapture { basis: LayoutBasis; }
 
 function stringAttribute(attributes: Record<string, string>, name: string): string {
   const value = attributes[name];
@@ -33,10 +35,40 @@ export function sameLayoutIdentity(first: LayoutIdentity, second: LayoutIdentity
   return first.accessibilityId === second.accessibilityId && first.windowId === second.windowId && first.hashcode === second.hashcode;
 }
 
+export function parseNativeLayoutRead(read: NativeLayoutRead, app: string, sequence: string, width: number, height: number,
+  globalAccessibility: boolean, fields?: Array<string>): LayoutSnapshot {
+  const capture = parseNativeLayout(read.text, app, sequence, width, height, globalAccessibility, fields);
+  return { tree: capture.tree, nodes: capture.nodes, identities: capture.identities,
+    accessibilityCounts: capture.accessibilityCounts, basis: read.basis };
+}
+
+// Keep the inventory's actual hierarchy/order. Only merged visibility can
+// answer a portable visible predicate; a missing screen identity stays unknown.
+export function editorSelectorTree(editor: LayoutCapture, screen: LayoutCapture): Array<UINode> {
+  const key = (identity: LayoutIdentity): string => JSON.stringify([identity.windowId, identity.hashcode, identity.accessibilityId]);
+  const visible: Map<string, Array<UINode>> = new Map();
+  screen.nodes.forEach((node: UINode, index: number): void => {
+    const ref = key(screen.identities[index]);
+    const matches = visible.get(ref);
+    if (matches === undefined) { visible.set(ref, [node]); } else { matches.push(node); }
+  });
+  const identities: Map<string, LayoutIdentity> = new Map();
+  editor.nodes.forEach((node: UINode, index: number): void => { identities.set(node.nodeId, editor.identities[index]); });
+  const tree = JSON.parse(JSON.stringify(editor.tree)) as Array<UINode>;
+  const visit = (node: UINode): void => {
+    const matches = visible.get(key(identities.get(node.nodeId)!));
+    node.visible = matches?.length === 1 && !matches[0].unavailableFields?.includes('visible') ? matches[0].visible : undefined;
+    (node.children || []).forEach(visit);
+  };
+  tree.forEach(visit);
+  return tree;
+}
+
 // UiTest's dump contains a synthetic display root followed by real window roots.
 // Only those explicit window bundle names select the application. Parent/child
 // edges and native identities come directly from UiTest, never rectangles or ids.
-export function parseNativeLayout(text: string, app: string, sequence: string, width: number, height: number, globalAccessibility: boolean = false): LayoutCapture {
+export function parseNativeLayout(text: string, app: string, sequence: string, width: number, height: number, globalAccessibility: boolean = false,
+  fields?: Array<string>): LayoutCapture {
   const root = JSON.parse(text) as LayoutNode;
   if (!root || !Array.isArray(root.children) || root.children.length > 1000) { throw new Error('native layout window roots invalid'); }
   const result: LayoutCapture = { tree: [], nodes: [], identities: [], accessibilityCounts: {} };
@@ -45,13 +77,14 @@ export function parseNativeLayout(text: string, app: string, sequence: string, w
     if (globalAccessibility) { countAccessibilityIds(window, result.accessibilityCounts, allNodes, 0); }
     if (!window || !window.attributes || typeof window.attributes.bundleName !== 'string') { throw new Error('native layout window identity unavailable'); }
     if (window.attributes.bundleName !== app) { continue; }
-    result.tree.push(materialize(window, app, sequence, width, height, 0, result));
+    result.tree.push(materialize(window, app, sequence, width, height, 0, result, fields));
   }
   if (result.tree.length === 0) { throw new Error('focused application missing from native layout'); }
   return result;
 }
 
-function materialize(source: LayoutNode, app: string, sequence: string, width: number, height: number, depth: number, result: LayoutCapture): UINode {
+function materialize(source: LayoutNode, app: string, sequence: string, width: number, height: number, depth: number, result: LayoutCapture,
+  fields: Array<string> | undefined): UINode {
   if (!source || !source.attributes || !Array.isArray(source.children) || depth >= 100 || result.nodes.length >= 10000) { throw new Error('native layout hierarchy invalid or exceeds budget'); }
   const attributes = source.attributes;
   const rawId = stringAttribute(attributes, 'accessibilityId');
@@ -65,25 +98,43 @@ function materialize(source: LayoutNode, app: string, sequence: string, width: n
   if (!rawBounds) { throw new Error('native layout bounds invalid'); }
   const bounds = [Number(rawBounds[1]), Number(rawBounds[2]), Number(rawBounds[3]), Number(rawBounds[4])];
   if (!bounds.every((value: number) => Number.isSafeInteger(value)) || bounds[2] < bounds[0] || bounds[3] < bounds[1]) { throw new Error('native layout bounds invalid'); }
-  const type = stringAttribute(attributes, 'type');
-  const editable = nativeEditable(type);
+  const requested = (field: string): boolean => fields === undefined || fields.includes(field);
+  const type = requested('class') || requested('role') || requested('editable') || requested('inputProtection') ? stringAttribute(attributes, 'type') : undefined;
+  const editable = type === undefined ? undefined : nativeEditable(type);
   const children: Array<UINode> = [];
   const node: UINode = {
-    nodeId: sequence + ':' + String(result.nodes.length), id: stringAttribute(attributes, 'id'),
-    text: stringAttribute(attributes, 'text'), class: type, package: app,
+    // These four fields and actual child edges are required by UINode. Other
+    // properties are projected only when the reader requested them; a missing
+    // unrelated SDK attribute cannot invalidate a scalar text/ID read.
+    nodeId: sequence + ':' + String(result.nodes.length),
+    text: stringAttribute(attributes, 'text'),
     bounds: [Math.max(0, Math.min(width, bounds[0])), Math.max(0, Math.min(height, bounds[1])), Math.max(0, Math.min(width, bounds[2])), Math.max(0, Math.min(height, bounds[3]))],
-    enabled: booleanAttribute(attributes, 'enabled'), clickable: booleanAttribute(attributes, 'clickable'),
-    visible: booleanAttribute(attributes, 'visible'), focused: booleanAttribute(attributes, 'focused'),
-    selected: booleanAttribute(attributes, 'selected'),
-    scrollable: attributes['scrollable'] === undefined ? undefined : booleanAttribute(attributes, 'scrollable'),
-    label: stringAttribute(attributes, 'description'), hint: stringAttribute(attributes, 'hint'),
-    role: role(type), editable: editable, children: children
+    enabled: booleanAttribute(attributes, 'enabled'), children: children
   };
-  if (editable) { node.inputProtection = 'unknown'; }
-  if (booleanAttribute(attributes, 'checkable')) { node.checked = booleanAttribute(attributes, 'checked'); }
+  if (requested('id')) { node.id = stringAttribute(attributes, 'id'); }
+  if (requested('class')) { node.class = type; }
+  if (requested('package')) { node.package = app; }
+  if (requested('clickable')) { node.clickable = booleanAttribute(attributes, 'clickable'); }
+  // Candidate validation consumes node visibility for keyboardVisible reads,
+  // even when visible is absent from the scalar field projection.
+  if (requested('visible') || requested('keyboardVisible')) { node.visible = booleanAttribute(attributes, 'visible'); }
+  if (requested('focused')) { node.focused = booleanAttribute(attributes, 'focused'); }
+  if (requested('selected')) { node.selected = booleanAttribute(attributes, 'selected'); }
+  if (requested('scrollable') && attributes['scrollable'] !== undefined) { node.scrollable = booleanAttribute(attributes, 'scrollable'); }
+  if (requested('label')) { node.label = stringAttribute(attributes, 'description'); }
+  if (requested('hint')) { node.hint = stringAttribute(attributes, 'hint'); }
+  if (requested('role')) { node.role = role(type!); }
+  if (requested('editable')) { node.editable = editable; }
+  if (requested('inputProtection') && editable) { node.inputProtection = 'unknown'; }
+  if (requested('checked') && booleanAttribute(attributes, 'checkable')) { node.checked = booleanAttribute(attributes, 'checked'); }
+  // These optional wire fields decode into scalar Go members. Preserve their
+  // omitted status explicitly so projection never invents empty IDs or false
+  // clickability at the selector/property consumer.
+  const unavailable = ['id', 'class', 'package', 'clickable'].filter((field: string): boolean => !requested(field));
+  if (unavailable.length > 0) { node.unavailableFields = unavailable; }
   result.nodes.push(node);
   result.identities.push({ accessibilityId: rawId, windowId: windowId, hashcode: hashcode });
-  for (const child of source.children) { children.push(materialize(child, app, sequence, width, height, depth + 1, result)); }
+  for (const child of source.children) { children.push(materialize(child, app, sequence, width, height, depth + 1, result, fields)); }
   return node;
 }
 

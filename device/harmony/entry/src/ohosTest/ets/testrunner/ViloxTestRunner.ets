@@ -6,30 +6,78 @@ import deviceInfo from '@ohos.deviceInfo';
 import { UiTestBackend } from '../../../main/ets/native/UiTestBackend';
 import { NativeUiTest } from '../../../main/ets/native/NativeUiTest';
 import { Bootstrap } from '../../../main/ets/native/Connection';
+
+function sdkCode(error: Error): string {
+  const code = (error as BusinessError).code;
+  return typeof code === 'number' ? String(code) : 'unknown';
+}
+
+// The Runner owns the one aa-test output stream. Producers enqueue without
+// awaiting I/O on the input lane; only Runner retirement waits for the writes.
+class RunnerOutput {
+  private print: (message: string) => Promise<void>;
+  private pending: Promise<void> = Promise.resolve();
+  private queued: number = 0;
+  private printed: number = 0;
+  private failed: number = 0;
+  private firstFailure?: Error;
+  private firstFailedSource: string = '';
+  constructor(print: (message: string) => Promise<void>) { this.print = print; }
+  write(message: string): void {
+    console.info(message);
+    this.queued++;
+    this.pending = this.pending.then(async (): Promise<void> => {
+      await this.print(message);
+      this.printed++;
+    }).catch((error: Error): void => {
+      this.failed++;
+      if (this.firstFailure === undefined) {
+        this.firstFailure = error;
+        this.firstFailedSource = message.split(' ', 1)[0];
+      }
+    });
+  }
+  async drain(): Promise<void> {
+    let pending: Promise<void>;
+    do { pending = this.pending; await pending; } while (pending !== this.pending);
+  }
+  hasFailure(): boolean { return this.firstFailure !== undefined; }
+  summary(): string {
+    let value = 'outputDrained=true outputQueued=' + String(this.queued) +
+      ' outputPrinted=' + String(this.printed) + ' outputFailed=' + String(this.failed);
+    if (this.firstFailure !== undefined) {
+      value += ' outputSource=' + this.firstFailedSource + ' outputCode=' + sdkCode(this.firstFailure);
+    }
+    return value;
+  }
+}
+
 export default class ViloxTestRunner implements TestRunner {
   onPrepare(): void {}
   async onRun(): Promise<void> {
     const delegator = abilityDelegatorRegistry.getAbilityDelegator();
+    const output = new RunnerOutput((message: string): Promise<void> => delegator.print(message));
     let stage = 'arguments';
+    let preparation = '';
+    let failure: Error | undefined;
     try {
       const args = abilityDelegatorRegistry.getArguments();
       // aa test preserves the complete "-s <name>" key in the argument map.
-      const preparation = args.parameters['-s vilox_preparation'];
+      preparation = args.parameters['-s vilox_preparation'];
       if (typeof preparation !== 'string' || !/^prepare_[a-f0-9]{32}$/.test(preparation)) { throw new Error('preparation identity required'); }
       if (args.parameters['-m'] !== 'entry_test' || args.parameters['-s vilox_action'] !== 'serve') { throw new Error('explicit test module and action required'); }
-      const report = async (value: string): Promise<void> => {
+      const report = (value: string): void => {
         stage = value;
-        console.info('VILOX_STAGE ' + preparation + ' ' + value);
-        await delegator.print('VILOX_STAGE ' + preparation + ' ' + value);
+        output.write('VILOX_STAGE ' + preparation + ' ' + value);
       };
-      await report('module_context');
+      report('module_context');
       // The test module supplies resources. ApplicationContext storage is shared
       // with the local preparation UI; module-scoped filesDir is a different sandbox.
       const appContext = delegator.getAppContext().getApplicationContext();
       const testContext = await application.createModuleContext(appContext, 'entry_test');
       const context = appContext;
       if (!context.filesDir || !context.cacheDir) { throw new Error('entry module storage unavailable'); }
-      await report('bootstrap');
+      report('bootstrap');
       const value = args.parameters['-s vilox_connection'];
       if (typeof value !== 'string' || value.length > 65536) { throw new Error('public bootstrap missing'); }
       const bytes = new util.Base64Helper().decodeSync(value);
@@ -40,7 +88,7 @@ export default class ViloxTestRunner implements TestRunner {
           Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps'].includes(key))) {
         throw new Error('native bootstrap invalid');
       }
-      await report('schema');
+      report('schema');
       const schema = await testContext.resourceManager.getRawFileContent('schema.json');
       // The chosen platform backend uses one official UiTest session.
       // This process owns admission, local stop and the current SDK task.
@@ -54,20 +102,28 @@ export default class ViloxTestRunner implements TestRunner {
       } else {
         driver = new NativeUiTest(config.preparationId);
       }
-      const server = new native.NativeServer(config, context.filesDir, util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver);
-      await report('listen');
+      const server = new native.NativeServer(config, context.filesDir,
+        util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver,
+        (message: string): void => { output.write(message); });
+      report('listen');
       await server.start();
-      await report('serving');
+      report('serving');
       await server.waitUntilClosed();
-      await delegator.finishTest('VILOX_CLOSED ' + preparation, 0);
     } catch (error) {
       // An uncaught rejected Promise leaves aa test waiting without any result.
       // Stages and numeric SDK codes are safe; arbitrary messages can contain
       // bootstrap material and must never be printed.
-      const code = (error as BusinessError).code;
-      const failure = 'VILOX_FAILED stage=' + stage + ' code=' + (typeof code === 'number' ? String(code) : 'unknown');
-      console.error(failure);
-      await delegator.finishTest(failure, 1);
+      failure = error as Error;
+    }
+    await output.drain();
+    const failed = failure !== undefined || output.hasFailure();
+    const terminal = failure !== undefined ? 'VILOX_FAILED stage=' + stage + ' code=' + sdkCode(failure) :
+      output.hasFailure() ? 'VILOX_FAILED stage=diagnostic_output' : 'VILOX_CLOSED ' + preparation;
+    try {
+      await delegator.finishTest(terminal + ' ' + output.summary(), failed ? 1 : 0);
+    } catch (error) {
+      console.error('VILOX_FAILED stage=finish_test code=' + sdkCode(error as Error));
+      throw error as Error;
     }
   }
 }

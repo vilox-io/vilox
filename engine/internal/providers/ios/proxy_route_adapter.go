@@ -12,7 +12,7 @@ func (p *Provider) PlanProxyRoute(ctx context.Context, device contracts.Device, 
 func (p *Provider) OpenProxyRoute(ctx context.Context, route proxyroute.Route) (string, error) {
 	return p.OpenHostRoute(ctx, proxyroute.HostBinding(route))
 }
-func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route) (string, error) {
+func (p *Provider) CloseProxyRoute(ctx context.Context, route proxyroute.Route, _ contracts.Device, _ func() error) (string, error) {
 	return p.CloseHostRoute(ctx, proxyroute.HostBinding(route))
 }
 func (p *Provider) ConfirmProxyRouteAbsent(ctx context.Context, route proxyroute.Route) (string, error) {

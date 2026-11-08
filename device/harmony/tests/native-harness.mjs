@@ -14,7 +14,7 @@ const built=await build({stdin:{contents:`export {ExecutionSession,ExecutionStop
 export {NativeRuntime} from './NativeRuntime'; export {NativeServer} from './NativeServer';
 export {NativeExecutor} from './NativeExecutor'; export {parseNativeLayout} from './NativeLayout';
 export {abilityLaunchCommand,abilityCommandCompletion} from './AbilityLaunch';
-export {awaitAbilityForeground,awaitAbilityBackground} from './AbilityFocus';
+export {AbilityLifecycle} from './AbilityLifecycle';
 export {nativeEditable} from './NativeSemantics'; export {visualGuardBounds} from './VisualGuard';
 export {resolveNativeSelector,NativeSelectorUnavailable} from './NativeSelector';
 export {ComponentChanges} from './ComponentChanges';
@@ -42,15 +42,26 @@ export const source=await import(pathToFileURL(file).href);
 export const schema=fs.readFileSync(path.resolve(here,'../../../contracts/generated/native-schema.json'),'utf8');
 export const app='dev.vilox.demo';
 export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
+export function abilityLifecycleDump(state){return 'User ID #100\n  current mission lists:{\n'+(state===undefined?'':
+ '    Mission ID #157  mission name #[#'+app+':entry:'+state.abilityName+']  lockedState #0  mission affinity #[]\n'+
+ '      AbilityRecord ID #'+state.recordId+'\n        app name ['+app+']\n        main name ['+state.abilityName+']\n'+
+ '        bundle name ['+app+']\n        ability type [PAGE]\n        state #'+state.abilityState+'  start time ['+state.startTime+']\n'+
+ '        app state #FOREGROUND\n        ready #1  window attached #0  launcher #0\n')+' }\n';}
 export function nativeLayout(state){return{attributes:{},children:[{attributes:{bundleName:app,accessibilityId:'42',hostWindowId:'7',hashcode:state.hash,
  id:state.id,type:'TextInput',text:state.masked&&state.text!==''?'••••':state.text,description:'',hint:'',bounds:state.bounds,
  enabled:String(state.enabled),visible:String(state.visible),clickable:'true',focused:String(state.focused),selected:'false',
  scrollable:'false',checkable:'false',checked:'false'},children:[]}]};}
 export function harness(){
- const calls=[],mutations=[];
- const state={text:'',clipboard:'',caret:0,focused:false,selected:false,app,width:400,height:800,rotation:0,id:'vilox-input',hash:'7:42',bounds:'[20,100][380,160]',enabled:true,visible:true,masked:false};
+ const calls=[],mutations=[],diagnostics=[];
+ const diagnostic=message=>diagnostics.push(message),files='/diagnostic';
+ const state={text:'',clipboard:'',caret:0,focused:false,selected:false,app,width:400,height:800,rotation:0,id:'vilox-input',hash:'7:42',bounds:'[20,100][380,160]',enabled:true,visible:true,masked:false,
+  abilityName:'EntryAbility',abilityState:'FOREGROUND',recordId:'495',startTime:'73266703'};
  const fixture=globalThis.harmonyFixture={socketServer:{},now:()=>Date.now(),hook:async()=>{},after:async()=>{},
-  delegator:{async executeShellCommand(shell,timeout){return call('shell',[shell,timeout],()=>{state.app=shell.startsWith('aa force-stop')?'com.ohos.sceneboard':app;return{exitCode:0,stdResult:shell.startsWith('aa force-stop')?'force stop process successfully.\n':'start ability successfully.\n'};},true);}}};
+  delegator:{async executeShellCommand(shell,timeout){
+   if(shell==='aa dump -l')return call('lifecycleRead',[shell,timeout],()=>({exitCode:0,stdResult:fixture.lifecycleDump()}));
+   return call('shell',[shell,timeout],()=>{state.app=shell.startsWith('aa force-stop')?'com.ohos.sceneboard':app;state.abilityState=shell.startsWith('aa force-stop')?'INITIAL':'FOREGROUND';return{exitCode:0,stdResult:shell.startsWith('aa force-stop')?'force stop process successfully.\n':'start ability successfully.\n'};},true);
+  }}};
+ fixture.lifecycleDump=()=>abilityLifecycleDump(state);
  fixture.layout=()=>nativeLayout(state);
  fixture.writeClipboard=(text,shareOption,mimeType)=>call('clipboard.setData',[text,shareOption,mimeType],()=>{state.clipboard=text;},true);
  async function call(name,args,action,mutation=false,current){
@@ -68,7 +79,7 @@ export function harness(){
    cleanup:drain=>call('cleanup',[drain],()=>{}),
    changeGeneration:()=>call('changeGeneration',[],()=>fixture.events?.token(),false,current),
    waitForChange:(token,maximumMs)=>call('waitForChange',[token,maximumMs],()=>fixture.events.wait(token,maximumMs),false,current),
-   layout:()=>call('layout',[],()=>JSON.stringify(fixture.layout()),false,current),
+   layout:purpose=>call('layout',[purpose],()=>({text:JSON.stringify(fixture.layout()),basis:'merged'}),false,current),
    screenshot:()=>call('screenshot',[],()=>new ArrayBuffer(24),false,current),
    findWindow:filter=>call('findWindow',[filter],()=>filter.bundleName&&filter.bundleName!==state.app?null:{
     getBundleName:()=>call('window.getBundleName',[],()=>state.app,false,current),
@@ -86,16 +97,17 @@ export function harness(){
    },true,current),
    triggerKey:code=>call('triggerKey',[code],()=>{if(code===1)state.app='com.ohos.sceneboard';if(code===2055&&state.selected){state.text='';state.caret=0;state.selected=false;}},true,current),
    pressBack:()=>call('pressBack',[],()=>{},true,current),
+   pressHome:()=>call('pressHome',[],()=>{state.app='com.ohos.sceneboard';state.abilityState='BACKGROUND';},true,current),
    swipe:(...args)=>call('swipe',args,()=>{},true,current),drag:(...args)=>call('drag',args,()=>{},true,current),
    waitForIdle:(...args)=>call('waitForIdle',args,()=>true,false,current),
    createPointers:points=>call('createPointers',[points],()=>({inject:speed=>call('inject',[speed],()=>true,true,current)}),false,current),
   };
  }
  const driver=driverView();const config={deviceId:'device',preparationId:'prepare_'+'b'.repeat(32),allowedApps:[app],listenHost:'127.0.0.1',port:37191};
- const runtime=new source.NativeRuntime(config,driver);let sequence=0;
+ const runtime=new source.NativeRuntime(config,driver,files,diagnostic);let sequence=0;
  const id=()=>runtime.hello('device').session.sessionId;
  const command=(operation='type',params={},observation)=>({protocolVersion:'2.0.0',requestId:randomUUID(),sessionId:id(),sequence:String(++sequence),operation,params:{app,...params},...(params.selector?{targetGuard:{kind:'snapshot'}}:{}),...(observation?{observation:{captureSeq:observation.captureSeq,sessionId:observation.sessionId,appContext:observation.appContext,viewport:observation.viewport}}:{})});
- return{fixture,state,driver,config,runtime,calls,mutations,id,command,
+ return{fixture,state,driver,config,runtime,calls,mutations,diagnostics,diagnostic,files,id,command,
   observe:(projection="combined")=>runtime.observe(id(),projection),status:()=>runtime.status(id()),stop:()=>runtime.stop(id()),
   async type(text,replace=true){const observation=await runtime.observe(id(),"combined");return runtime.execute(command('type',{selector:{nodeId:observation.tree[0].nodeId},text,replace},observation));}};
 }

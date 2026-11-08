@@ -52,6 +52,8 @@ func (s *Server) evidenceOperation(ctx context.Context, p authz.Principal, r con
 			return nil, e
 		}
 		return ownedResponse{value: map[string]any{"item": item, "base64": base64.StdEncoding.EncodeToString(b)}, release: release}, nil
+	case "baseline.export", "baseline.import":
+		return s.baselineAssetOperation(ctx, p, r)
 	case "baseline.accept":
 		item := str(x, "evidenceId")
 		_, metadata, release, e := s.Evidence.ReadOwned(ctx, item, ws)

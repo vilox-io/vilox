@@ -66,6 +66,18 @@ test('遮挡：半透明遮罩下的按钮不可点，移除后可点', {
   await expect(id(context, 'lab-overlay-masked-count'), 'counted').toHaveText('Masked taps: 1');
 });
 
+test('遮挡：等待临时遮罩消失后重新定位并点击', {
+  requires: { counted: 'ui' },
+}, async context => {
+  await open(context, 'overlay');
+  await id(context, 'lab-overlay-temporary-target').scrollIntoViewIfNeeded({ container: id(context, 'lab-overlay-scroll') });
+  await id(context, 'lab-overlay-temporary-show').click();
+  await id(context, 'lab-overlay-temporary-mask').waitFor();
+  await id(context, 'lab-overlay-temporary-mask').waitFor({ state: 'hidden' });
+  await id(context, 'lab-overlay-temporary-target').click();
+  await expect(id(context, 'lab-overlay-temporary-count'), 'counted').toHaveText('Temporary taps: 1');
+});
+
 test('弹层：对话框、底部弹层与自动消失的 Toast', {
   requires: { dialog: 'ui', sheet: 'ui', toast: 'ui' },
 }, async context => {
@@ -118,22 +130,26 @@ test('手势：长按菜单与双击不被拆成两次单击', {
   await id(context, 'lab-menu-share').click();
   await expect(id(context, 'lab-gesture-menu-result'), 'menu').toHaveText('Menu: 分享');
   await id(context, 'lab-gesture-double').doubleTap();
-  await expect(id(context, 'lab-gesture-double-count'), 'doubles').toHaveText('Double taps: 1');
-  await expect(id(context, 'lab-gesture-single-count'), 'singles').toHaveText('Single taps: 0');
+  const doubles = id(context, 'lab-gesture-double-count');
+  await doubles.scrollIntoViewIfNeeded();
+  await expect(doubles, 'doubles').toHaveText('Double taps: 1');
+  const singles = id(context, 'lab-gesture-single-count');
+  await singles.scrollIntoViewIfNeeded();
+  await expect(singles, 'singles').toHaveText('Single taps: 0');
 });
 
 test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘', {
-  requires: { keyboard: 'value', sent: 'ui', hidden: 'value', focus: 'ui' },
+  requires: { keyboard: 'ui', sent: 'ui', hidden: 'ui', focus: 'ui' },
 }, async context => {
   await open(context, 'keyboard');
   const input = id(context, 'lab-kb-input');
   await input.click();
-  await expect(await context.ui.keyboardVisible(), 'keyboard').toEqual(true);
+  await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true);
   await input.fill('你好 Vilox');
   await context.ui.key('Enter');
   await expect(id(context, 'lab-kb-result'), 'sent').toHaveText('Sent: 你好 Vilox');
   await id(context, 'lab-kb-hide').click();
-  await expect(await context.ui.keyboardVisible(), 'hidden').toEqual(false);
+  await expect.uiState('hidden', { property: 'keyboardVisible' }).toEqual(false);
   await expect(id(context, 'lab-kb-focused'), 'focus').toHaveText('Focused: no');
 });
 

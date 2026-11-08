@@ -9,7 +9,13 @@ import (
 // changing the original input/action IDs, evidence or effect certainty.
 func NativeFailed(method string, raw json.RawMessage) bool {
 	switch method {
-	case "manual.action", "manual.scroll", "manual.wait", "manual.collect":
+	case "manual.wait":
+		var result contracts.NativeWaitResult
+		if json.Unmarshal(raw, &result) != nil || contracts.Validate("NativeWaitResult", raw) != nil {
+			return true
+		}
+		return result.Status != "matched"
+	case "manual.action", "manual.scroll", "manual.collect":
 		var outcome contracts.NativeOperationOutcome
 		if json.Unmarshal(raw, &outcome) != nil {
 			return true

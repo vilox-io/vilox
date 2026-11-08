@@ -69,7 +69,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			var selected contracts.NetworkSession
 			if _, readErr := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &selected); readErr != nil {
 				networkErr = readErr
-			} else if selected.BorrowedBy == r.RunID {
+			} else if selected.Owner.Kind == "run" && selected.Owner.RunID == r.RunID {
 				// Only the run that successfully borrowed a session may close its
 				// bindings. A failed borrow or another task's borrower is read-only
 				// state for this device lane.
@@ -133,22 +133,25 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	if session.DeviceID != device {
 		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + sessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "selected network session device identity changed"}
 	}
-	if session.BorrowedBy != r.RunID {
+	if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID {
 		// This run never owned the selected session (or it was borrowed by
 		// another run). Do not close or restore another task's network state.
 		return nil
 	}
-	if session.BorrowedBy == r.RunID {
-		_, restoreErr := o.resumeOwnedNetwork(ctx, r.WorkspaceID, session)
-		resource := contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + session.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "closed", ProofRef: "manual-session-restored:" + session.SessionID + ":" + session.Generation}
-		if restoreErr != nil {
-			resource.Status = "unresolved"
-			resource.ProofRef = ""
-			resource.Reason = "manual network restoration requires attention"
-		}
-		if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
-			return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore_receipt", Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "manual restoration receipt could not be persisted"}
-		}
+	restored, restoreErr := o.restoreOwnedNetwork(ctx, r.WorkspaceID, session)
+	resource := contracts.ResourceClosure{ResourceID: r.RunID + ":restore:" + session.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "closed", ProofRef: "manual-session-restored:" + restored.SessionID + ":" + restored.Generation}
+	if restoreErr == nil && restored.State == "ended" {
+		// A retired listener can prove restoration of the original environment,
+		// but cannot restart the old manual client's endpoint.
+		resource.ProofRef = "manual-network-environment-restored:" + restored.SessionID + ":" + restored.Generation
+	}
+	if restoreErr != nil {
+		resource.Status = "unresolved"
+		resource.ProofRef = ""
+		resource.Reason = "manual network restoration requires attention"
+	}
+	if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
+		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore_receipt", Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "manual restoration receipt could not be persisted"}
 	}
 	return nil
 }

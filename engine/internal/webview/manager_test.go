@@ -101,7 +101,7 @@ func (b *browserDouble) Targets(ctx context.Context) (Inventory, error) {
 	}
 	return Inventory{Owner: after, Targets: []Target{{TargetID: "page", App: b.owner.App, URL: "https://fixture.invalid/", Title: "fixture"}}}, nil
 }
-func (b *browserDouble) Attach(context.Context, string) (Page, error) {
+func (b *browserDouble) Attach(context.Context, Inventory, string) (Page, error) {
 	if b.attachPage != nil {
 		return b.attachPage(), nil
 	}

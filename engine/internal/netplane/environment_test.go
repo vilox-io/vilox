@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 )
 
 func closedEnvironmentFlow(t *testing.T, n *Netplane, binding string) contracts.Flow {
@@ -194,7 +195,12 @@ func TestNetworkEnvironmentActuallyRoutesBindingsAndPreservesOriginalFacts(t *te
 
 func TestNetworkEnvironmentTLSKeepsOriginalSNIAndValidationName(t *testing.T) {
 	n := setupNet(t)
-	ca, err := EnsureCA(n.DB, "upstream-fixture")
+	fixtureDB, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixtureDB.Close()
+	ca, err := EnsureHostCA(fixtureDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +235,7 @@ func TestNetworkEnvironmentTLSKeepsOriginalSNIAndValidationName(t *testing.T) {
 	locked.admission.Unlock()
 	client := proxyClient(t, session)
 	defer client.CloseIdleConnections()
-	proxyCA, err := ReadCA(n.DB, "w")
+	proxyCA, err := ReadHostCA(n.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

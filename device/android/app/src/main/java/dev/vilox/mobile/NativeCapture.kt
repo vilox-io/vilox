@@ -47,14 +47,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         UiAutomation::class.java.getMethod("syncInputTransactions") else null
     private val eventGeneration = CaptureGeneration()
     private val eventSignal = Object()
-    @Volatile private var lastEventType = 0
-    @Volatile private var lastEventWindow = -1
-    @Volatile private var lastContentChanges = 0
     init { ui.setOnAccessibilityEventListener { event ->
-        if (eventGeneration.record(event.eventType)) {
-            lastEventType = event.eventType
-            lastEventWindow = event.windowId
-            lastContentChanges = event.contentChangeTypes
+        if (eventGeneration.record(event.eventType, event.windowId, event.contentChangeTypes, event.eventTime)) {
             synchronized(eventSignal) { eventSignal.notifyAll() }
         }
     } }
@@ -63,6 +57,14 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                              val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray)
     private data class Snapshot(val fingerprint: CaptureFingerprint, val nodes: JSONArray,
                                 val targets: Map<String, AccessibilityNodeInfo>)
+    private class CaptureTiming(val captureSeq: String, val projection: String) {
+        var attempts = 0
+        var cacheNs = 0L; var rootNs = 0L; var treeNs = 0L; var windowsNs = 0L
+        var nodeCount = 0; var refreshCount = 0; var refreshNs = 0L
+        var childCount = 0; var childNs = 0L; var childMaxNs = 0L; val childBins = LongArray(5)
+        var screenshotCount = 0; var screenshotNs = 0L; var encodeCount = 0; var encodeNs = 0L
+        var stage = "start"
+    }
     internal inner class ActFrame internal constructor(
         val app: String, val width: Int, val height: Int, val windowId: Int,
         val windows: List<CaptureWindow>, val nodes: JSONArray,
@@ -76,38 +78,72 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     /** A completed native presentation timestamp is independent of AX cache equality. */
     private fun presented(windowId: Int): Long? {
         val stats = ui.getWindowContentFrameStats(windowId) ?: return null
-        if (stats.frameCount == 0) return null
-        return stats.endTimeNano.takeIf { it > 0 && it != android.view.FrameStats.UNDEFINED_TIME_NANO }
+        var latestCompleted = 0L
+        for (index in 0 until stats.frameCount) {
+            // The last slot can still be UNDEFINED while its frame is pending;
+            // it does not erase completed presentations in this same sample.
+            val presentedAt = stats.getFramePresentedTimeNano(index)
+            if (presentedAt > latestCompleted) latestCompleted = presentedAt
+        }
+        return latestCompleted.takeIf { it > 0 }
     }
 
     fun actFrame(deadline: Long, pointer: Boolean, current: () -> Unit): ActFrame {
         current()
         val capture = seq.incrementAndGet().toString()
-        if (pointer) syncInputSurface(capture, deadline, current)
         var invalidatedReads = 0L
-        while (true) {
+        var synchronizedSize: Point? = null
+        val started = SystemClock.elapsedRealtimeNanos()
+        val timing = CaptureTiming(capture, "act")
+        var completed = false
+        fun invalidated(reason: String, change: CaptureGeneration.Invalidated? = null) {
+            if (invalidatedReads++ == 0L || reason == "display-changed") android.util.Log.i("ViloxTiming",
+                "stage=act.capture-invalidated sessionId=${session.id} captureSeq=$capture reason=$reason" +
+                    (change?.let { " before=${it.before} after=${it.after}" } ?: ""))
+        }
+        try { while (true) {
             current()
             val size = displaySize()
-            val source = try { snapshot("act", (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1), current, forceRefresh = true) }
-            catch (change: CaptureGeneration.Invalidated) {
-                // Discarded AX reads own no published handles or input. Keep
-                // this frame's surface barrier: toggling the window observer
-                // again can itself invalidate every subsequent read.
-                if (invalidatedReads++ == 0L) android.util.Log.i("ViloxTiming",
-                    "stage=act.capture-invalidated sessionId=${session.id} captureSeq=$capture " +
-                        "reason=ax-generation before=${change.before} after=${change.after}")
+            if (pointer && synchronizedSize != size) {
+                // A changed display invalidates the old surface barrier. AX
+                // remeasurement alone does not: resetting its observer for
+                // every discarded tree would manufacture more invalidations.
+                syncInputSurface(capture, deadline, current)
+                synchronizedSize = size
+                if (size != displaySize()) { invalidated("display-changed"); continue }
+            }
+            val source = try { snapshot("act", deadline, current, timing = timing) }
+            catch (change: StableCapture.Changed) {
+                // Missing/replaced AX nodes and a remeasured window matrix are
+                // the same discarded read as an event-generation change.
+                // snapshot releases its unpublished handles before throwing.
+                invalidated(if (change is CaptureGeneration.Invalidated) "ax-generation" else "capture-changed",
+                    change as? CaptureGeneration.Invalidated)
                 continue
             }
             var retained = false
             try {
                 val presentation = if (pointer) presented(source.fingerprint.activeWindowId) else null
                 current()
-                if (size != displaySize()) throw StableCapture.Changed("display changed")
+                if (size != displaySize()) { invalidated("display-changed"); continue }
                 clipTree(source.nodes, size.x, size.y)
                 return ActFrame(source.fingerprint.app, size.x, size.y, source.fingerprint.activeWindowId,
                     source.fingerprint.windows, source.nodes, source.targets, presentation,
-                    source.fingerprint.eventGeneration, capture, invalidatedReads).also { retained = true }
+                    source.fingerprint.eventGeneration, capture, invalidatedReads).also { retained = true; completed = true }
             } finally { if (!retained) releaseTargets(source.targets) }
+        } } finally {
+            // Include discarded reads in the same sample's costs. Tree time
+            // includes refresh time; these are nested durations, not additive.
+            android.util.Log.i("ViloxTiming", JSONObject().put("event", "act_capture_timing")
+                .put("sessionId", session.id).put("captureSeq", capture).put("pointer", pointer)
+                .put("totalNs", SystemClock.elapsedRealtimeNanos() - started).put("completed", completed)
+                .put("snapshotAttempts", timing.attempts).put("invalidatedReads", invalidatedReads)
+                .put("cacheClearNs", timing.cacheNs).put("rootNs", timing.rootNs)
+                .put("treeNs", timing.treeNs).put("windowsNs", timing.windowsNs)
+                .put("visitedNodeCount", timing.nodeCount).put("nodeRefreshCount", timing.refreshCount)
+                .put("nodeRefreshNs", timing.refreshNs)
+                .put("childLookupCount", timing.childCount).put("childLookupNs", timing.childNs).put("childLookupMaxNs", timing.childMaxNs)
+                .put("childLookupBins", childLookupBins(timing.childBins)).toString())
         }
     }
 
@@ -120,22 +156,32 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
         if (pointer) {
             frame.geometry().requireUnchanged(windows())
+        }
+        if (pointer && !nativeTarget) {
             val livePresentation = presented(frame.windowId)
-            NativePreflight.require(frame.presentation != null && livePresentation != null &&
-                livePresentation >= frame.presentation && (nativeTarget || livePresentation == frame.presentation),
-                NativePreflight.Code.TARGET_STATE_CHANGED)
+            val presentationCurrent = frame.presentation != null && livePresentation != null &&
+                livePresentation == frame.presentation
+            if (!presentationCurrent) android.util.Log.i("ViloxTiming", JSONObject()
+                .put("event", "act_presentation_guard").put("sessionId", session.id)
+                .put("captureSeq", frame.captureSeq).put("windowId", frame.windowId)
+                .put("nativeTarget", nativeTarget)
+                .put("capturedPresentationNs", frame.presentation ?: JSONObject.NULL)
+                .put("livePresentationNs", livePresentation ?: JSONObject.NULL).toString())
+            NativePreflight.require(presentationCurrent, NativePreflight.Code.TARGET_STATE_CHANGED)
         }
         current()
     }
 
     fun waitActChange(generation: Long, deadline: Long, current: () -> Unit) {
         synchronized(eventSignal) {
-            while (eventGeneration.get() == generation) {
+            if (eventGeneration.get() == generation) {
                 current()
                 val remaining = deadline - SystemClock.uptimeMillis()
                 if (remaining <= 0) return
-                // A bounded control checkpoint keeps session cancellation timely;
-                // it does not manufacture a readiness sample or a quiet interval.
+                // Events accelerate the next condition read, but are not a
+                // prerequisite: AX can omit a later content notification.
+                // Return at the existing control checkpoint so the caller
+                // remeasures readiness instead of retaining an old frame.
                 eventSignal.wait(minOf(remaining, 50))
             }
         }
@@ -148,51 +194,97 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     private val frames = linkedMapOf<String, Frame>()
     private var frameBytes = 0L
     private fun bounds(node: AccessibilityNodeInfo) = Rect().also { node.getBoundsInScreen(it) }
-    private class Budget(var nodes: Int = 0)
+    private class Budget(var nodes: Int = 0, var refreshCount: Int = 0, var refreshNs: Long = 0) {
+        var childCount = 0; var childNs = 0L; var childMaxNs = 0L; val childBins = LongArray(5)
+        fun childLookup(durationNs: Long) {
+            childCount++; childNs += durationNs; childMaxNs = maxOf(childMaxNs, durationNs)
+            val bucket = when {
+                durationNs < 1_000_000 -> 0
+                durationNs < 10_000_000 -> 1
+                durationNs < 50_000_000 -> 2
+                durationNs < 250_000_000 -> 3
+                else -> 4
+            }
+            childBins[bucket]++
+        }
+    }
+
+    private fun childLookupBins(bins: LongArray) = JSONObject().put("lt1ms", bins[0]).put("1to10ms", bins[1])
+        .put("10to50ms", bins[2]).put("50to250ms", bins[3]).put("gte250ms", bins[4])
 
     private fun tree(node: AccessibilityNodeInfo?, width: Int, height: Int, capture: String,
                      path: String = "0", budget: Budget = Budget(), targets: MutableMap<String, AccessibilityNodeInfo>,
-                     fresh: Boolean = false, clip: Boolean = true, deadline: Long = Long.MAX_VALUE, current: () -> Unit = {},
-                     forceRefresh: Boolean = false): JSONArray {
+                     fresh: Boolean = false, clip: Boolean = true, deadline: Long? = null, current: () -> Unit = {},
+                     descendants: Boolean = true, fields: Set<String>? = null): JSONArray {
         val result = JSONArray()
         if (node == null) { current(); return result }
         budget.nodes++
         targets["$capture:$path"] = node
         current()
         require(budget.nodes <= 10000 && path.count { it == '/' } < 64) { "capture tree exceeds budget" }
-        if (fresh && SystemClock.uptimeMillis() >= deadline)
-            throw StableCapture.Unavailable(StableCapture.Changed("tree read exhausted: nodes=${budget.nodes} depth=${path.count { it == '/' }}"))
-        if (fresh && (forceRefresh || Build.VERSION.SDK_INT < 34) && !node.refresh()) throw StableCapture.Changed()
+        if (fresh && deadline != null && SystemClock.uptimeMillis() >= deadline)
+            throw StableCapture.Unavailable(IllegalStateException("tree read exhausted: nodes=${budget.nodes} depth=${path.count { it == '/' }}"))
+        if (fresh && Build.VERSION.SDK_INT < 34) {
+            val started = SystemClock.elapsedRealtimeNanos()
+            try { if (!node.refresh()) throw StableCapture.Changed("node_refresh_failed") }
+            finally { budget.refreshCount++; budget.refreshNs += SystemClock.elapsedRealtimeNanos() - started }
+        }
+        fun requested(field: String) = fields == null || field in fields || field == "text" || field == "enabled"
         val semantics = AccessibilityNodeInfoCompat.wrap(node)
-        val showingHint = semantics.isShowingHintText
-        val hint = semantics.hintText?.toString()
+        val showingHint = (requested("text") || requested("label")) && semantics.isShowingHintText
+        val hint = if (requested("hint") || requested("placeholder")) semantics.hintText?.toString() else null
+        val editable = node.isEditable
+        val password = (requested("label") || requested("inputProtection")) && node.isPassword
+        val text = if (requested("text") || requested("label")) node.text?.toString() else null
+        val className = if (requested("class") || requested("role")) node.className?.toString() else null
+        val packageName = if (requested("package")) node.packageName?.toString() else null
         val box = bounds(node)
         val clipped = if (clip) CaptureBounds.clip(box.left, box.top, box.right, box.bottom, width, height, node.isVisibleToUser)
             else CaptureBounds.Region(box.left, box.top, box.right, box.bottom, node.isVisibleToUser)
         val children = JSONArray()
-        for (index in 0 until node.childCount) {
-            val child = node.getChild(index)
-            if (fresh && child == null) throw StableCapture.Changed()
-            val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline, current, forceRefresh)
+        for (index in 0 until (if (descendants) node.childCount else 0)) {
+            val childStarted = SystemClock.elapsedRealtimeNanos()
+            // Measures the public lookup, including cache hits and SDK waiting;
+            // it is not a claim that each lookup caused a remote transaction.
+            val child = try { node.getChild(index) }
+                finally { budget.childLookup(SystemClock.elapsedRealtimeNanos() - childStarted) }
+            if (fresh && child == null) throw StableCapture.Changed("child_unavailable")
+            val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline, current,
+                fields = fields)
             for (child in 0 until found.length()) children.put(found.get(child))
         }
-        result.put(JSONObject().put("nodeId", "$capture:$path").put("id", node.viewIdResourceName ?: "")
-            .put("text", TextEdit.exposedValue(node.text?.toString(), node.isEditable, showingHint))
-            .put("class", node.className?.toString() ?: "").put("package", node.packageName?.toString() ?: "")
+        // UINode requires geometry, text and enabled even for projected reads.
+        // Other fields follow the consumer projection and preserve missing facts.
+        val value = JSONObject().put("nodeId", "$capture:$path")
             .put("bounds", JSONArray(listOf(clipped.left, clipped.top, clipped.right, clipped.bottom)))
-            .put("enabled", node.isEnabled).put("clickable", node.isClickable)
-            .put("visible", clipped.visible)
-            .put("focused", node.isFocused)
-            .put("label", NativeSemantics.label(node.contentDescription?.toString(), node.text?.toString(), node.isEditable, node.isPassword, showingHint))
-            .put("placeholder", hint)
-            .put("hint", hint)
-            .put("scrollable", node.isScrollable).put("selected", node.isSelected).put("editable", node.isEditable)
-            .put("children", children))
-        if (node.isEditable) result.getJSONObject(0).put("inputProtection", if (node.isPassword) "protected" else "public")
-        if (node.isCheckable) result.getJSONObject(0).put("checked", node.isChecked)
-        NativeSemantics.role(node.className?.toString() ?: "", node.isEditable)?.let { result.getJSONObject(0).put("role", it) }
-        val unavailable = listOfNotNull(if (node.className == null) "class" else null, if (node.packageName == null) "package" else null)
-        if (unavailable.isNotEmpty()) result.getJSONObject(0).put("unavailableFields", JSONArray(unavailable))
+            .put("visible", clipped.visible).put("children", children)
+        if (requested("id")) value.put("id", node.viewIdResourceName ?: "")
+        if (requested("text")) value.put("text", TextEdit.exposedValue(text, editable, showingHint))
+        if (requested("class")) value.put("class", className ?: "")
+        if (requested("package")) value.put("package", packageName ?: "")
+        if (requested("enabled")) value.put("enabled", node.isEnabled)
+        if (requested("clickable")) value.put("clickable", node.isClickable)
+        if (requested("focused")) value.put("focused", node.isFocused)
+        // A successful SDK read returning null means no accessible name/hint.
+        // JSONObject.put(null) would omit this known fact, making every unnamed
+        // container a possible match for a label selector. Unrequested fields
+        // remain omitted; editable/password values still cannot become names.
+        if (requested("label")) value.put("label", NativeSemantics.label(node.contentDescription?.toString(), text, editable, password, showingHint) ?: "")
+        if (requested("placeholder")) value.put("placeholder", hint ?: "")
+        if (requested("hint")) value.put("hint", hint ?: "")
+        if (requested("scrollable")) value.put("scrollable", node.isScrollable)
+        if (requested("selected")) value.put("selected", node.isSelected)
+        if (requested("editable")) value.put("editable", editable)
+        if (requested("inputProtection") && editable) value.put("inputProtection", if (password) "protected" else "public")
+        if (requested("checked") && node.isCheckable) value.put("checked", node.isChecked)
+        if (requested("role")) NativeSemantics.role(className ?: "", editable)?.let { value.put("role", it) }
+        // These optional Go fields decode to scalar zero values. Mark their
+        // omission explicitly so selector/property reads cannot invent facts.
+        val unavailable = listOf("id", "class", "package", "clickable").filter { !requested(it) } +
+            listOfNotNull(if (requested("class") && className == null) "class" else null,
+                if (requested("package") && packageName == null) "package" else null)
+        if (unavailable.isNotEmpty()) value.put("unavailableFields", JSONArray(unavailable))
+        result.put(value)
         return result
     }
 
@@ -206,9 +298,9 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     // Every getChild result belongs to this read. Retained frame handles are
     // borrowed by identity; neither successful nor failed traversal may recycle them.
     internal fun temporaryTree(node: AccessibilityNodeInfo?, width: Int, height: Int, capture: String,
-                               borrowed: Collection<AccessibilityNodeInfo> = emptyList()): JSONArray {
+                               borrowed: Collection<AccessibilityNodeInfo> = emptyList(), descendants: Boolean = true): JSONArray {
         val targets = linkedMapOf<String, AccessibilityNodeInfo>()
-        return try { tree(node, width, height, capture, targets = targets) }
+        return try { tree(node, width, height, capture, targets = targets, descendants = descendants) }
         finally { releaseTargets(targets, borrowed) }
     }
 
@@ -276,48 +368,155 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     }
 
     @Suppress("DEPRECATION")
-    private fun snapshot(capture: String, remaining: Long, current: () -> Unit, forceRefresh: Boolean = false): Snapshot {
+    private fun snapshot(capture: String, deadline: Long?, current: () -> Unit,
+                         fields: Set<String>? = null, timing: CaptureTiming? = null): Snapshot {
         current()
-        val deadline = SystemClock.uptimeMillis() + remaining
+        timing?.let { it.attempts++ }
+        val started = SystemClock.elapsedRealtimeNanos()
+        val budget = Budget()
+        val startedAtUptimeMs = SystemClock.uptimeMillis()
+        var outcome = "failed"
+        var invalidation: String? = null
+        var rootWindow: Int? = null
+        var invalidatingEvent: CaptureGeneration.Event? = null
+        var observedWindows: List<CaptureWindow>? = null
+        var windowsMeasuredAtNs: Long? = null
         val generation = eventGeneration.get()
         val sessionId = session.id
-        // Framework caches may still contain a dismissed dialog or pre-IME
-        // visibility. A fresh root uses batched prefetch after cache clearing;
-        // only older public APIs require explicit per-node refresh.
-        if (Build.VERSION.SDK_INT >= 34) ui.clearCache()
-        val root = ui.rootInActiveWindow ?: throw StableCapture.Changed()
+        // Stop a known-invalid read before more AX calls. The caller still
+        // owns resampling and must admit a complete, current input frame.
+        fun captureCurrent() {
+            current()
+            val event = eventGeneration.latestEvent()
+            if (generation != event.generation) throw CaptureGeneration.Invalidated(generation, event)
+        }
+        try {
+        // API 34+ clears this connection's AX cache before a new root/child
+        // lookup can use its batched prefetch. Per-node refresh bypasses that
+        // cache and disables prefetch, duplicating a native request per node.
+        // Older APIs retain per-node refresh. Generation checks still discard
+        // a changing traversal; input admission also refreshes the chosen node.
+        timing?.stage = "cache"
+        var stageStarted = SystemClock.elapsedRealtimeNanos()
+        try { if (Build.VERSION.SDK_INT >= 34) ui.clearCache() }
+        finally { timing?.let { it.cacheNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
+        stageStarted = SystemClock.elapsedRealtimeNanos()
+        timing?.stage = "root"
+        val root = try { ui.rootInActiveWindow }
+            finally { timing?.let { it.rootNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
+            ?: throw StableCapture.Changed("root_unavailable")
+        rootWindow = root.windowId
         val targets = mutableMapOf<String, AccessibilityNodeInfo>()
         var retained = false
         try {
-            val nodes = tree(root, 0, 0, capture, targets = targets, fresh = true, clip = false, deadline = deadline, current = current, forceRefresh = forceRefresh)
-            val windows = windows()
+            timing?.stage = "tree"
+            stageStarted = SystemClock.elapsedRealtimeNanos()
+            val nodes = try { tree(root, 0, 0, capture, budget = budget, targets = targets, fresh = true, clip = false,
+                deadline = deadline, current = ::captureCurrent, fields = fields) }
+            finally { timing?.let {
+                it.treeNs += SystemClock.elapsedRealtimeNanos() - stageStarted
+                it.nodeCount += budget.nodes; it.refreshCount += budget.refreshCount; it.refreshNs += budget.refreshNs
+                it.childCount += budget.childCount; it.childNs += budget.childNs; it.childMaxNs = maxOf(it.childMaxNs, budget.childMaxNs)
+                for (index in budget.childBins.indices) it.childBins[index] += budget.childBins[index]
+            } }
+            stageStarted = SystemClock.elapsedRealtimeNanos()
+            timing?.stage = "windows"
+            val windows = try { windows() }
+                finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
+            observedWindows = windows
+            windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
+            timing?.stage = "consistency"
             current()
-            val afterGeneration = eventGeneration.get()
-            if (windows.none { it.id == root.windowId } || sessionId != session.id)
-                throw StableCapture.Changed("capture=$capture rootWindow=${root.windowId} windows=${windows.map { it.id }} " +
-                    "events=$generation->$afterGeneration lastType=$lastEventType lastWindow=$lastEventWindow " +
-                    "contentChanges=$lastContentChanges sessionChanged=${sessionId != session.id}")
-            if (generation != afterGeneration) throw CaptureGeneration.Invalidated(generation, afterGeneration)
+            val afterEvent = eventGeneration.latestEvent()
+            val afterGeneration = afterEvent.generation
+            if (windows.none { it.id == root.windowId }) throw StableCapture.Changed("root_window_unavailable")
+            if (sessionId != session.id) throw StableCapture.Changed("session_changed")
+            if (generation != afterGeneration) throw CaptureGeneration.Invalidated(generation, afterEvent)
             val fingerprint = CaptureFingerprint(sessionId, root.packageName?.toString() ?: "unknown", root.windowId,
                 generation, windows, nodes.toString(), targets.toMap())
-            return Snapshot(fingerprint, nodes, targets.toMap()).also { retained = true }
+            return Snapshot(fingerprint, nodes, targets.toMap()).also { retained = true; outcome = "completed" }
         } finally {
             if (!retained) releaseTargets(targets)
         }
+        } catch (error: CaptureGeneration.Invalidated) {
+            outcome = "invalidated"; invalidation = "event_generation_changed"; invalidatingEvent = error.event; throw error
+        } catch (error: StableCapture.Changed) {
+            outcome = "invalidated"; invalidation = error.message; throw error
+        } catch (error: ReadAbandoned) { outcome = "abandoned"; throw error }
+        catch (error: ExecutionSession.Stopped) { outcome = "session_stopping"; throw error }
+        catch (error: NativeActAbort) { outcome = error.code; throw error }
+        finally {
+            val latest = eventGeneration.latestEvent()
+            android.util.Log.i("ViloxTiming", JSONObject().put("event", "capture_snapshot")
+                .put("sessionId", sessionId).put("captureSeq", timing?.captureSeq ?: capture)
+                .put("projection", timing?.projection ?: JSONObject.NULL).put("attempt", timing?.attempts ?: JSONObject.NULL)
+                .put("outcome", outcome).put("invalidation", invalidation ?: JSONObject.NULL)
+                .put("lastStage", timing?.stage ?: JSONObject.NULL).put("totalNs", SystemClock.elapsedRealtimeNanos() - started)
+                .put("generationBefore", generation).put("generationAfter", latest.generation).put("startedAtUptimeMs", startedAtUptimeMs)
+                .put("rootWindowId", rootWindow ?: JSONObject.NULL).put("visitedNodeCount", budget.nodes)
+                .put("childLookupCount", budget.childCount).put("childLookupNs", budget.childNs).put("childLookupMaxNs", budget.childMaxNs)
+                .put("childLookupBins", childLookupBins(budget.childBins))
+                .put("invalidatingGeneration", invalidatingEvent?.generation ?: JSONObject.NULL)
+                .put("invalidatingEventType", invalidatingEvent?.type ?: JSONObject.NULL)
+                .put("invalidatingEventWindow", invalidatingEvent?.windowId ?: JSONObject.NULL)
+                .put("invalidatingContentChanges", invalidatingEvent?.contentChanges ?: JSONObject.NULL)
+                .put("invalidatingEventTimeMs", invalidatingEvent?.timeMs ?: JSONObject.NULL)
+                // This matrix uses the existing post-tree query. An aborted
+                // traversal has no measured matrix; no diagnostic AX call is added.
+                .put("windowsMeasuredAtNs", windowsMeasuredAtNs ?: JSONObject.NULL)
+                .put("observedWindows", observedWindows?.let { captured -> JSONArray(captured.map { window ->
+                    JSONObject().put("id", window.id).put("type", window.type).put("parentId", window.parentId ?: JSONObject.NULL)
+                        .put("displayId", window.displayId).put("active", window.active).put("focused", window.focused)
+                }) } ?: JSONObject.NULL)
+                // Latest hints may be newer than the event captured at invalidation.
+                .put("latestEventType", latest.type).put("latestEventWindow", latest.windowId)
+                .put("latestContentChanges", latest.contentChanges).put("latestEventTimeMs", latest.timeMs).toString())
+        }
     }
 
-    private fun readSnapshot(capture: String, size: Point, current: () -> Unit): Snapshot = CaptureRead(
-        SystemClock::uptimeMillis,
+    private fun readSnapshot(capture: String, size: Point, current: () -> Unit, fields: Set<String>? = null,
+                             timing: CaptureTiming): Snapshot = CaptureRead(
+        current,
         { milliseconds -> current(); Thread.sleep(milliseconds); current() },
-    ).read(3000) { remaining ->
-        val source = snapshot(capture, remaining(), current)
+    ).read {
+        // The connection/session owner bounds this whole read. A private tree
+        // deadline would discard a valid slow traversal before its owner ends it.
+        val source = snapshot(capture, null, current, fields = fields, timing = timing)
         var accepted = false
         try {
             current()
-            remaining()
             if (size != displaySize() || source.fingerprint.sessionId != session.id) throw StableCapture.Changed()
             source.also { accepted = true }
         } finally { if (!accepted) releaseTargets(source.targets) }
+    }
+
+    private inline fun <Value> timedRead(projection: String, current: () -> Unit,
+                                         read: (String, CaptureTiming) -> Value): Value {
+        val capture = seq.incrementAndGet().toString()
+        val started = SystemClock.elapsedRealtimeNanos()
+        val timing = CaptureTiming(capture, projection)
+        var outcome = "failed"
+        try { current(); return read(capture, timing).also { outcome = "completed" } }
+        catch (error: ReadAbandoned) { outcome = "abandoned"; throw error }
+        catch (error: ExecutionSession.Stopped) { outcome = "session_stopping"; throw error }
+        catch (error: NativeActAbort) { outcome = error.code; throw error }
+        catch (error: StableCapture.Changed) { outcome = "capture_changed"; throw error }
+        catch (error: StableCapture.Unavailable) { outcome = "capture_unavailable"; throw error }
+        finally {
+            // Includes every discarded attempt. Refresh is nested in treeNs;
+            // screenshot and PNG encoding are separate from tree collection.
+            android.util.Log.i("ViloxTiming", JSONObject().put("event", "read_capture_timing")
+                .put("sessionId", session.id).put("captureSeq", capture).put("projection", projection)
+                .put("outcome", outcome).put("lastStage", timing.stage)
+                .put("totalNs", SystemClock.elapsedRealtimeNanos() - started)
+                .put("snapshotAttempts", timing.attempts).put("cacheClearNs", timing.cacheNs).put("rootNs", timing.rootNs)
+                .put("treeNs", timing.treeNs).put("windowsNs", timing.windowsNs)
+                .put("visitedNodeCount", timing.nodeCount).put("nodeRefreshCount", timing.refreshCount).put("nodeRefreshNs", timing.refreshNs)
+                .put("childLookupCount", timing.childCount).put("childLookupNs", timing.childNs).put("childLookupMaxNs", timing.childMaxNs)
+                .put("childLookupBins", childLookupBins(timing.childBins))
+                .put("screenshotCount", timing.screenshotCount).put("screenshotNs", timing.screenshotNs)
+                .put("encodeCount", timing.encodeCount).put("encodeNs", timing.encodeNs).toString())
+        }
     }
 
     private fun clipTree(nodes: JSONArray, width: Int, height: Int) {
@@ -333,24 +532,23 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     // Readiness does not retain native targets or pixels. Only observe() can
     // publish an input frame; the final input guard still checks that frame.
-    fun candidate(current: () -> Unit = {}): JSONObject {
-        current()
-        val capture = seq.incrementAndGet().toString()
+    fun candidate(current: () -> Unit, fields: Set<String>? = null): JSONObject = timedRead("candidate", current) { capture, timing ->
         val size = displaySize()
         require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
-        val source = readSnapshot(capture, size, current)
+        val source = readSnapshot(capture, size, current, fields, timing)
         try {
             current()
             val nodes = source.nodes
             clipTree(nodes, size.x, size.y)
-            return JSONObject().put("treeStructure", "hierarchical").put("treeComplete", true).put("tree", nodes)
+            timing.stage = "projection"
+            return@timedRead JSONObject().put("treeStructure", "hierarchical").put("treeComplete", true).put("tree", nodes)
                 .put("appContext", source.fingerprint.app).put("captureSeq", capture)
                 .put("sessionId", source.fingerprint.sessionId)
                 .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(size.x, size.y)))
                     .put("logicalSize", JSONArray(listOf(size.x, size.y)))
                     .put("orientation", if (size.x > size.y) "landscape" else "portrait")
                     .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
-                .apply { if (source.fingerprint.windows.isNotEmpty())
+                .apply { if ((fields == null || "keyboardVisible" in fields) && source.fingerprint.windows.isNotEmpty())
                     put("keyboardVisible", source.fingerprint.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) }
         } finally { releaseTargets(source.targets) }
     }
@@ -389,48 +587,119 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         return output.toByteArray().also { require(it.size <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" } }
     }
 
-    fun observe(projection: String, current: () -> Unit = {}): JSONObject {
+    private fun compareBookends(capture: String, before: Snapshot, after: Snapshot): Boolean {
+        // Preserve the exact existing admission predicate. Diagnostics operate
+        // only on retained snapshot values/identities and perform no AX reads.
+        val first = before.fingerprint
+        val last = after.fingerprint
+        val matched = first == last
+        val changed = first.changedFields(last)
+        val commonRefs = first.nodeIdentities.keys.intersect(last.nodeIdentities.keys)
+        val changedIdentities = commonRefs.filter { first.nodeIdentities[it] != last.nodeIdentities[it] }
+        val output = JSONObject().put("event", "capture_bookends").put("sessionId", session.id).put("captureSeq", capture)
+            .put("matched", matched).put("changedFields", JSONArray(changed))
+            .put("generationBefore", first.eventGeneration).put("generationAfter", last.eventGeneration)
+            .put("windowCountBefore", first.windows.size).put("windowCountAfter", last.windows.size)
+            .put("nodeCountBefore", first.nodeIdentities.size).put("nodeCountAfter", last.nodeIdentities.size)
+            .put("addedNodeRefCount", last.nodeIdentities.keys.count { it !in first.nodeIdentities })
+            .put("removedNodeRefCount", first.nodeIdentities.keys.count { it !in last.nodeIdentities })
+            .put("changedNativeIdentityCount", changedIdentities.size)
+            .put("firstChangedNativeIdentityRef", changedIdentities.firstOrNull() ?: JSONObject.NULL)
+        if ("nodeValues" in changed) {
+            fun flatten(nodes: JSONArray, result: MutableMap<String, JSONObject>) {
+                for (index in 0 until nodes.length()) {
+                    val node = nodes.getJSONObject(index)
+                    result[node.getString("nodeId")] = node
+                    flatten(node.getJSONArray("children"), result)
+                }
+            }
+            val oldNodes = linkedMapOf<String, JSONObject>().also { flatten(before.nodes, it) }
+            val newNodes = linkedMapOf<String, JSONObject>().also { flatten(after.nodes, it) }
+            val changedValueFields = linkedSetOf<String>()
+            var changedNodeCount = 0
+            for (ref in commonRefs) {
+                val old = oldNodes.getValue(ref)
+                val fresh = newNodes.getValue(ref)
+                val fields = (old.keys().asSequence().toSet() + fresh.keys().asSequence().toSet()) - "children"
+                val changedFields = fields.filter { old.opt(it)?.toString() != fresh.opt(it)?.toString() }
+                if (changedFields.isNotEmpty()) { changedNodeCount++; changedValueFields.addAll(changedFields) }
+            }
+            output.put("changedNodeValueCount", changedNodeCount).put("changedNodeValueFields", JSONArray(changedValueFields.toList()))
+        }
+        android.util.Log.i("ViloxTiming", output.toString())
+        return matched
+    }
+
+    private fun readScreenshot(current: () -> Unit, timing: CaptureTiming): android.graphics.Bitmap {
         current()
-        val capture = seq.incrementAndGet().toString()
+        timing.stage = "screenshot"
+        val started = SystemClock.elapsedRealtimeNanos()
+        timing.screenshotCount++
+        return try { ui.takeScreenshot() ?: error("screenshot unavailable") }
+        finally { timing.screenshotNs += SystemClock.elapsedRealtimeNanos() - started }
+    }
+
+    private fun encodeScreenshot(image: android.graphics.Bitmap, current: () -> Unit, timing: CaptureTiming): ByteArray {
+        current()
+        timing.stage = "png"
+        val started = SystemClock.elapsedRealtimeNanos()
+        timing.encodeCount++
+        val encoded = try { png(image) } finally { timing.encodeNs += SystemClock.elapsedRealtimeNanos() - started }
+        current()
+        return encoded
+    }
+
+    fun observe(projection: String, current: () -> Unit): JSONObject = timedRead(projection, current) { capture, timing ->
         val size = displaySize()
         require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
         if (projection == "tree") {
-            val source = readSnapshot(capture, size, current)
+            val source = readSnapshot(capture, size, current, timing = timing)
             var retained = false
             try {
                 current()
                 if (size != displaySize()) throw StableCapture.Changed()
                 clipTree(source.nodes, size.x, size.y)
-                return publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
+                timing.stage = "publish"
+                return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
                     source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf())).also { retained = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         }
         if (projection == "pixels") {
             val sessionId = session.id
-            val identity = ui.withActiveAccessibilityRoot { root ->
+            timing.stage = "root"
+            var rootStarted = SystemClock.elapsedRealtimeNanos()
+            val identity = try { ui.withActiveAccessibilityRoot { root ->
                 requireNotNull(root) { "active App unavailable" }
                 root.packageName.toString() to root.windowId
-            }
-            val windows = windows()
-            val image = ui.takeScreenshot() ?: error("screenshot unavailable")
+            } } finally { timing.rootNs += SystemClock.elapsedRealtimeNanos() - rootStarted }
+            timing.stage = "windows"
+            val windowsStarted = SystemClock.elapsedRealtimeNanos()
+            val windows = try { windows() } finally { timing.windowsNs += SystemClock.elapsedRealtimeNanos() - windowsStarted }
+            val image = readScreenshot(current, timing)
             try {
                 current()
-                val after = ui.withActiveAccessibilityRoot { root -> root?.packageName?.toString() to root?.windowId }
+                timing.stage = "root"
+                rootStarted = SystemClock.elapsedRealtimeNanos()
+                val after = try { ui.withActiveAccessibilityRoot { root -> root?.packageName?.toString() to root?.windowId } }
+                    finally { timing.rootNs += SystemClock.elapsedRealtimeNanos() - rootStarted }
+                timing.stage = "consistency"
                 if (identity != after || image.width != size.x || image.height != size.y || size != displaySize()) throw StableCapture.Changed()
-                return publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
-                    windows, JSONArray(), emptyMap(), png(image)))
+                val encoded = encodeScreenshot(image, current, timing)
+                timing.stage = "publish"
+                return@timedRead publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
+                    windows, JSONArray(), emptyMap(), encoded))
             } finally { image.recycle() }
         }
         require(projection == "combined") { "unknown observation projection" }
         val stable = StableCapture(
-            now = SystemClock::uptimeMillis,
+            current = current,
             wait = { milliseconds -> current(); Thread.sleep(milliseconds); current() },
-            sample = { remaining -> snapshot(capture, remaining, current) },
-            screenshot = { current(); ui.takeScreenshot() ?: error("screenshot unavailable") },
-            same = { before, after -> before.fingerprint == after.fingerprint },
+            sample = { snapshot(capture, null, current, timing = timing) },
+            screenshot = { readScreenshot(current, timing) },
+            same = { before, after -> compareBookends(capture, before, after) },
             releaseState = { releaseTargets(it.targets) },
             releaseImage = { it.recycle() },
-        ).read(3000) { it.fingerprint.nodeValues }
+        ).read { it.fingerprint.nodeValues }
         val source = stable.state
         val image = stable.image
         var retained = false
@@ -439,8 +708,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val peer = JSONArray(stable.peer)
             clipTree(source.nodes, image.width, image.height)
             clipTree(peer, image.width, image.height)
-            return publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
-                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, png(image)), peer).also { retained = true }
+            val encoded = encodeScreenshot(image, current, timing)
+            timing.stage = "publish"
+            return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
+                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded), peer).also { retained = true }
         } finally {
             image.recycle()
             if (!retained) releaseTargets(source.targets)
@@ -469,7 +740,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     fun validate(command: JSONObject, allowed: List<String>, current: () -> Unit) {
         val params = command.getJSONObject("params")
         val app = params.getString("app")
-        require(app in allowed) { "App outside explicit native scope" }
+        NativePreflight.require(app in allowed, NativePreflight.Code.APP_OUT_OF_SCOPE)
         val operation = command.getString("operation")
         if (params.has("visualGuard")) visualGuard(params, operation, null)
         if (operation in listOf("launch", "terminate")) return

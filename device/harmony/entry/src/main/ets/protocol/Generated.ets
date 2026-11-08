@@ -10,6 +10,27 @@ export interface Capability {
   supportedKeys?: Array<string>;
   actSupport?: NativeActSupport;
 }
+export interface CaptureAdmissionProof {
+  generation: string;
+  planHash: string;
+  stopRequestId?: string;
+  basis: string;
+  sourceTermination?: CaptureSourceTerminationProof;
+}
+export interface CaptureSourceTerminationProof {
+  requestId: string;
+  sourceResourceId: string;
+  preparationId: string;
+  connectionGeneration: string;
+  fenceProofRef: string;
+  terminationProofRef: string;
+  platformStateProofRef: string;
+  fenceSha256: string;
+}
+export interface CaptureSystemConsent {
+  requestId?: string;
+  state: string;
+}
 export interface NativeActAction {
   kind: string;
   text?: string;
@@ -128,6 +149,7 @@ export interface NativeCandidate {
   sessionId: string;
 }
 export interface NativeCandidateRequest {
+  selectors: Array<Selector>;
   sessionId: string;
   fields: Array<string>;
 }
@@ -154,6 +176,7 @@ export interface NativeCommand {
   params: Object;
   observation?: NativeCaptureRef;
   targetGuard?: NativeTargetGuard;
+  timeoutMs: number;
 }
 export interface NativeExecutionReply {
   requestId: string;
@@ -174,13 +197,14 @@ export interface NativeHello {
   platform: string;
   session: NativeExecutionStatus;
   capabilities: Record<string, Capability>;
+  bootIdentity?: string;
 }
 export interface NativeHelloRequest {
   deviceId: string;
 }
 export interface NativeNetworkCaptureApp {
   appId: string;
-  uid: number;
+  uid?: number;
 }
 export interface NativeNetworkCaptureEvent {
   sequence: string;
@@ -226,7 +250,11 @@ export interface NativeNetworkCapturePrepareRequest {
   appIds: Array<string>;
   proxyAddress: string;
   dnsAddress: string;
-  underlyingNetworkHandle: string;
+  underlyingNetworkHandle?: string;
+  platform: string;
+  networkId?: number;
+  carrierAddress?: string;
+  carrierToken?: string;
 }
 export interface NativeNetworkCaptureResult {
   protocolVersion: string;
@@ -242,12 +270,18 @@ export interface NativeNetworkCaptureResult {
   proxyAddress?: string;
   dnsAddress?: string;
   underlyingNetworkHandle?: string;
-  consentRequired: boolean;
   tunClosed: boolean;
   producersRetired: boolean;
   eventHighWatermark: string;
   error?: string;
   operation?: NativeNetworkCaptureOperation;
+  platform: string;
+  networkId?: number;
+  carrierAddress?: string;
+  appScopeApplied: boolean;
+  permission: string;
+  admissionProof?: CaptureAdmissionProof;
+  systemConsent?: CaptureSystemConsent;
 }
 export interface NativeNetworkCaptureRoutingRequest {
   protocolVersion: string;
@@ -257,13 +291,45 @@ export interface NativeNetworkCaptureRoutingRequest {
 export interface NativeNetworkCaptureRoutingResult {
   deviceId: string;
   preparationId: string;
-  underlyingNetworkHandle: string;
+  underlyingNetworkHandle?: string;
   dnsAddress: string;
+  platform: string;
+  networkId?: number;
+  permission: string;
+}
+export interface NativeNetworkCaptureSourceFenceRequest {
+  protocolVersion: string;
+  requestId: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  stopRequestId?: string;
+  controllerPreparationId: string;
+}
+export interface NativeNetworkCaptureSourceFenceResult {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  stopRequestId?: string;
+  controllerPreparationId: string;
+  operation: NativeNetworkCaptureOperation;
+  fenceSha256: string;
+  eventHighWatermark: string;
+  systemConsent: CaptureSystemConsent;
+}
+export interface NativeNetworkCaptureSourceRetirementRequest {
+  protocolVersion: string;
+  requestId: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  stopRequestId?: string;
+  controllerPreparationId: string;
+  sourceTermination: CaptureSourceTerminationProof;
 }
 export interface NativeNetworkCaptureStatusRequest {
   protocolVersion: string;
   owner: NativeNetworkCaptureOwner;
   requestId?: string;
+  waitForSettlement?: boolean;
 }
 export interface NativeNetworkCaptureStopRequest {
   protocolVersion: string;

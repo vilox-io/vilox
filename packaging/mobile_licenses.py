@@ -1,7 +1,8 @@
 """Observe resolved mobile artifacts, their POM inheritance and shipped notices."""
 from pathlib import Path
-import hashlib,io,json,subprocess,xml.etree.ElementTree as ET,zipfile
+import hashlib,io,json,re,shlex,subprocess,xml.etree.ElementTree as ET,zipfile
 from rust_licenses import fetch_verified
+from source_licenses import source_record
 
 APACHE_URL='https://www.apache.org/licenses/LICENSE-2.0.txt'
 APACHE_SHA='cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
@@ -69,17 +70,57 @@ def collect(root,output,cache):
                 elif not entry['observedLicenseFiles']:raise ValueError('No observed complete license terms')
             except Exception as error:missing.append({'name':entry['name'],'version':entry['version'],'reason':'Mobile license/source inventory incomplete','errorType':type(error).__name__})
             components.append(entry);observed[key]=entry
-    # Harmony templates import only official platform APIs. Dependencies stay
-    # explicit: a future package declaration cannot silently escape inventory.
+    def local_ohpm(manifest,seen):
+        resolved=[]
+        data=json.loads(manifest.read_text())
+        for name,spec in {**data.get('dependencies',{}),**data.get('dynamicDependencies',{})}.items():
+            try:
+                if not isinstance(spec,str) or not spec.startswith('file:'):
+                    raise ValueError('External OHPM dependency lacks resolved artifact and notices')
+                folder=(manifest.parent/spec[5:]).resolve()
+                if not folder.is_relative_to(root.resolve()):raise ValueError('Local OHPM source escapes repository')
+                package_file=folder/'oh-package.json5';package=json.loads(package_file.read_text())
+                if package.get('name')!=name:raise ValueError('Local OHPM package identity differs')
+                lock_file=manifest.parent/'oh-package-lock.json5';lock=json.loads(lock_file.read_text())
+                matches=[p for p in lock.get('packages',{}).values() if p.get('name')==name and p.get('registryType')=='local' and (manifest.parent/p.get('resolved','')).resolve()==folder]
+                if len(matches)!=1 or matches[0].get('version')!=package.get('version'):
+                    raise ValueError('Local OHPM locked identity differs')
+                resolved.append({'name':name,'version':package['version'],'sourcePath':folder.relative_to(root.resolve()).as_posix()})
+                if folder in seen:continue
+                seen.add(folder)
+                types=(folder/package['types']).resolve()
+                if not types.is_relative_to(folder) or not types.is_file():raise ValueError('Local OHPM types source unavailable')
+                sources=[package_file,types,manifest,lock_file]
+                native=re.fullmatch(r'lib(.+)\.so',name)
+                if native:
+                    profile=manifest.parent/'build-profile.json5'
+                    native_path=json.loads(profile.read_text())['buildOption']['externalNativeOptions']['path']
+                    cmake=(manifest.parent/native_path).resolve()
+                    if not cmake.is_relative_to(root.resolve()):raise ValueError('Native build source escapes repository')
+                    target=re.search(r'add_library\(\s*'+re.escape(native[1])+r'\s+SHARED\s+([^)]*)\)',cmake.read_text())
+                    if not target:raise ValueError('Local native package lacks its declared build target')
+                    sources += [profile,cmake]
+                    for value in shlex.split(target[1]):
+                        source=(cmake.parent/value).resolve()
+                        if not source.is_relative_to(root.resolve()) or not source.is_file():raise ValueError('Native target source unavailable')
+                        sources.append(source)
+                components.append({'name':name,'version':package['version'],'kind':'first-party-ohpm-native-binding' if native else 'first-party-ohpm-package',
+                    'declaredLicense':'Apache-2.0; source file notices apply','observedLicenseFiles':[document('repository '+p.name,p.read_bytes()) for p in [root/'LICENSE',root/'NOTICE']],
+                    'sourceProvenance':{'ownership':'repository-source','sourcePath':folder.relative_to(root.resolve()).as_posix(),'sources':[source_record(p,root) for p in sources]}})
+                resolved+=local_ohpm(package_file,seen)
+            except Exception as error:
+                missing.append({'name':name,'reason':'OHPM dependency source/license graph incomplete','declaredAt':manifest.relative_to(root).as_posix(),'errorType':type(error).__name__})
+        return resolved
+    # A file dependency must resolve to its declared, locked in-tree source;
+    # native bindings must also point to the actual configured CMake target.
     for relative in ['device/harmony','fixtures/harmony']:
-        project=root/relative;declarations=[]
+        project=root/relative;declarations=[];resolved=[];seen=set()
         for file in [project/'oh-package.json5',project/'entry/oh-package.json5']:
             data=json.loads(file.read_text());declarations.append(document(file.relative_to(root).as_posix(),file.read_bytes(),'provenance'))
-            if data.get('dependencies') or data.get('dynamicDependencies'):
-                missing.append({'name':relative,'reason':'OHPM runtime dependencies require resolved artifact/notice inventory'})
+            resolved+=local_ohpm(file,seen)
             if set(data.get('devDependencies',{}))-{'@ohos/hypium'}:
                 missing.append({'name':relative,'reason':'Unreviewed OHPM build dependency'})
         source='\n'.join(p.read_text() for folder in [project/'entry/src/main',project/'entry/src/ohosTest'] if folder.exists() for p in folder.rglob('*.ets'))
         if '@ohos/hypium' in source:missing.append({'name':relative,'reason':'Hypium import now participates in shipped native graph'})
-        components.append({'name':relative+' OHPM runtime graph','version':'1','kind':'ohpm-native-runtime-graph','resolvedRuntimePackages':[],'metadataProvenance':declarations,'excludedBuildOnlyPackages':[{'name':'@ohos/hypium','version':'1.0.18','basis':'devDependency; no source import in main or shipped test runner'}]})
+        components.append({'name':relative+' OHPM runtime graph','version':'1','kind':'ohpm-native-runtime-graph','resolvedRuntimePackages':resolved,'metadataProvenance':declarations,'excludedBuildOnlyPackages':[{'name':'@ohos/hypium','version':'1.0.18','basis':'devDependency; no source import in main or shipped test runner'}]})
     return components,missing

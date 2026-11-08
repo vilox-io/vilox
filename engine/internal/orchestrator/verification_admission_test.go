@@ -125,7 +125,7 @@ WHEN NEW.kind='run.queued' BEGIN
 			}
 			// No previously admitted request can acquire a second run, even if
 			// an internal caller reads the latest request instead of a stale copy.
-			_, err = o.startRun(ctx, "w", run.DefinitionHash, []string{"android"}, run.Kind, false, nil, &runAdmission{request: request}, false)
+			_, err = o.startRun(ctx, "w", run.DefinitionHash, []string{"android"}, run.Kind, StartOptions{}, &runAdmission{request: request})
 			if err == nil || err.Error() != "VERIFICATION_RUN_ALREADY_ADMITTED" {
 				t.Fatal("one verification acquired a second run", err)
 			}
@@ -230,7 +230,7 @@ func TestVerificationAdmissionRejectsChangedDraftAndTransactionalRevisionRaces(t
 					t.Fatal(err)
 				}
 			}
-			_, err = o.startRun(ctx, "w", collected.definition.DefinitionHash, []string{"android"}, "draft", false, nil, &runAdmission{request: request, draft: &collected}, false)
+			_, err = o.startRun(ctx, "w", collected.definition.DefinitionHash, []string{"android"}, "draft", StartOptions{}, &runAdmission{request: request, draft: &collected})
 			if mutation == "before-collection" {
 				if err == nil || err.Error() != "VERIFICATION_DRAFT_SNAPSHOT_CHANGED" {
 					t.Fatal("verification silently executed an edited draft", err)

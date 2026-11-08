@@ -6,11 +6,12 @@ export type {Source,TestOptions,Registration,AuthorHook,AuthorFailure,Asset,Runt
 export {test,beforeEach,afterEach,defineConfig,asset,data,executeRegistration,finalizeRegistrations} from "./author.js";
 export {OpError,op} from "./operation.js";
 export {Locator,locatorId} from "./locator.js";
-export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions} from "./locator.js";
+export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";
-export type {ValueAssertion,LocatorAssertion} from "./expect.js";
+export type {ValueAssertion,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
 export {fixture,makeContext} from "./context.js";
 export type {Fixture,TestContext,BackendOptions} from "./context.js";
+export type {InterruptionRequest,InterruptionSource,InterruptionPolicy,InterruptionCapture,InterruptionResult} from "./interruption.js";
 export {duration} from "./duration.js";
 export {CollectError} from "./collect.js";
 export type {CollectOptions,CollectResult,CollectField,CollectAttribute,CollectedRow} from "./collect.js";
@@ -27,8 +28,8 @@ export * from "./replay.js";
 export * from "./reporting.js";
 
 export {NetworkRequestExpectation} from "./network.js";
-export type {NetworkWaitOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle,NetworkRecordingHandle} from "./network.js";
-export type {NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment} from "./generated/protocol.js";
+export type {NetworkWaitOptions,NetworkRecordedRequestOptions,NetworkAssertionOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle,NetworkRecordingHandle} from "./network.js";
+export type {RequestBodyMatch,RequestBodyArrayMatch,NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment} from "./generated/protocol.js";
 
 export {AILockError} from "./ai-lock.js";
 export type {LockedAI} from "./ai-lock.js";

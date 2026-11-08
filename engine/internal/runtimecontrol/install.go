@@ -30,6 +30,38 @@ func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 	return p.install(ctx, source, "")
 }
 
+// EnsureInstalled lets an entry point supply a first-install seed. An existing
+// active installation belongs to the installer, not to the payload bundled with
+// a long-lived client. Select and validate it under the same bootstrap lock so
+// a concurrent installer cannot have its new selection replaced by that seed.
+func (p Paths) EnsureInstalled(ctx context.Context, source string) (Installed, error) {
+	lock, err := p.Lock(ctx, "bootstrap", true)
+	if err != nil {
+		return Installed{}, err
+	}
+	defer lock.Close()
+	var active Installed
+	if err = p.Read("active", &active); err == nil {
+		expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
+		if active.InstallationID == "" || active.Manifest != expected {
+			return Installed{}, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+		}
+		manifest, loadErr := payload.Load(active.Manifest)
+		if loadErr != nil {
+			return Installed{}, loadErr
+		}
+		if manifest.Version != active.Version || manifest.BuildID != active.BuildID || manifest.InstallationID != active.InstallationID {
+			return Installed{}, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+		}
+		// Reuse the installed manifest and signing checks; a broken active
+		// installation is an error, never permission to install the seed.
+		return p.install(ctx, filepath.Dir(active.Manifest), "")
+	} else if !os.IsNotExist(err) {
+		return Installed{}, err
+	}
+	return p.install(ctx, source, "")
+}
+
 // The caller holds bootstrap throughout selection and launch. Recovery also
 // requires the exact interrupted instance and the independent engine lock.
 func (p Paths) install(ctx context.Context, source, recoveryID string) (Installed, error) {
@@ -47,20 +79,31 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 	}
 	var active Installed
 	reuse := false
+	previousExecutables := []string{filepath.Join(p.Root, "Vilox Engine")}
 	if readErr := p.Read("active", &active); readErr == nil {
+		expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
+		if active.InstallationID == "" || active.Manifest != expected {
+			return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+		}
 		if active.BuildID == manifest.BuildID && active.Version == manifest.Version {
 			current, err := payload.Load(active.Manifest)
 			if err != nil {
 				return zero, err
 			}
-			expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
-			if active.InstallationID == "" || active.Manifest != expected || current.Version != active.Version || current.BuildID != active.BuildID || current.InstallationID != active.InstallationID {
+			if current.Version != active.Version || current.BuildID != active.BuildID || current.InstallationID != active.InstallationID {
 				return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
 			}
 			reuse = true
 		}
+		previousExecutables = append(previousExecutables, filepath.Join(filepath.Dir(active.Manifest), "bin", "vilox-engine"))
 	} else if !os.IsNotExist(readErr) {
 		return zero, readErr
+	}
+	if reuse {
+		base := filepath.Dir(active.Manifest)
+		if err = preserveSigningIdentity(ctx, []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}, previousExecutables...); err != nil {
+			return zero, err
+		}
 	}
 	if reuse && recoveryID == "" {
 		return active, nil
@@ -89,6 +132,19 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 	}
 	if reuse {
 		return active, nil
+	}
+	if manifest.InstallationID != "" {
+		// An explicitly selected installed payload already owns its durable files.
+		// Switching builds must not create another copy or installation identity.
+		expected := filepath.Join(p.Root, "versions", manifest.Version+"-"+manifest.InstallationID)
+		if source != expected {
+			return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+		}
+		if err = preserveSigningIdentity(ctx, []string{filepath.Join(source, "bin", "vilox-engine"), filepath.Join(source, "bin", "vilox")}, previousExecutables...); err != nil {
+			return zero, err
+		}
+		installed := Installed{Manifest: filepath.Join(source, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
+		return installed, p.Write("active", installed)
 	}
 	versions := filepath.Join(p.Root, "versions")
 	if err = os.MkdirAll(versions, 0700); err != nil {
@@ -125,6 +181,11 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		return zero, err
 	}
 	if _, err = payload.Load(filepath.Join(staging, "manifest.json")); err != nil {
+		return zero, err
+	}
+	// Reject an identity change before publishing active.json. Checking the
+	// copied files also covers Studio and direct CLI installs, not just Python.
+	if err = preserveSigningIdentity(ctx, []string{filepath.Join(staging, "bin", "vilox-engine"), filepath.Join(staging, "bin", "vilox")}, previousExecutables...); err != nil {
 		return zero, err
 	}
 	if err = syncDirectories(staging); err != nil {

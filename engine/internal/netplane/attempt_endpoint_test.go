@@ -419,9 +419,14 @@ func (p *controlledEndpointPorts) OpenProxyRoute(_ context.Context, route proxyr
 	p.routes[route.RouteID] = true
 	return proxyroute.Proof("controlled-reverse-ready", route), nil
 }
-func (p *controlledEndpointPorts) CloseProxyRoute(_ context.Context, route proxyroute.Route) (string, error) {
+func (p *controlledEndpointPorts) CloseProxyRoute(_ context.Context, route proxyroute.Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.routes[route.RouteID] {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	delete(p.routes, route.RouteID)
 	return proxyroute.Proof("controlled-reverse-closed", route), nil
 }

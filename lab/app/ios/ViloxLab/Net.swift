@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import LabNetworking
 
 /// Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
@@ -48,11 +49,11 @@ enum Net {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    static func grpcEcho(_ message: String) async throws -> String {
+    static func grpcEcho(_ message: String) async throws -> LabEchoReply {
         let response = try await LabGRPC.echo(url: url("/vilox.lab.v1.Lab/Echo"), message: message,
             headers: ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
                       "X-Lab-Server-Instance": LabConfig.serverInstance], fixtureTLS: fixtureTLS.get())
-        return try response.echoMessage()
+        return try response.echoReply()
     }
 
     static func wsEcho(_ text: String) async throws -> String {
@@ -69,16 +70,83 @@ enum Net {
         }
     }
 
+    enum BodyFixture: String, CaseIterable {
+        case ascii, binary
+        private static let asciiPattern = Array("0123456789abcdef\n".utf8)
+        var label: String { self == .ascii ? "Large body" : "Binary body" }
+        func byte(at offset: Int) -> UInt8 {
+            self == .ascii ? Self.asciiPattern[offset % 17] : UInt8(offset & 255)
+        }
+    }
+
+    struct BodyFixtureResult { let summary: String; let facts: String }
+
+    static func bodyFixture(_ fixture: BodyFixture) async throws -> BodyFixtureResult {
+        let expectedBytes = 3 * 1024 * 1024
+        let target = try url("/api/body/" + fixture.rawValue)
+        let (bytes, response) = try await session.get().bytes(from: target)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        var hash = SHA256()
+        var block = Data()
+        var received = 0
+        var firstMismatch: Int?
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if firstMismatch == nil && byte != fixture.byte(at: received) { firstMismatch = received }
+            received += 1
+            block.append(byte)
+            if block.count == 16 * 1024 { hash.update(data: block); block.removeAll(keepingCapacity: true) }
+        }
+        try Task.checkCancellation()
+        hash.update(data: block)
+        let sha256 = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        let headerHash = response.value(forHTTPHeaderField: "X-Lab-Body-SHA256")
+        let pattern = response.value(forHTTPHeaderField: "X-Lab-Body-Pattern")
+        let fixtureLength = response.value(forHTTPHeaderField: "X-Lab-Body-Length").flatMap(Int.init)
+        let lengthHeader = response.value(forHTTPHeaderField: "Content-Length")
+        let length = lengthHeader.flatMap(Int.init)
+        let transfer = response.value(forHTTPHeaderField: "Transfer-Encoding")
+        // URLSession exposes headers, not the negotiated HTTP version. Missing
+        // transfer metadata cannot overturn independently verified body bytes.
+        let framingVerification: String
+        if fixture == .ascii {
+            framingVerification = lengthHeader == nil ? "unknown" : (length == expectedBytes && transfer == nil ? "matched" : "mismatch")
+        } else {
+            framingVerification = lengthHeader == nil && transfer == nil ? "unknown" :
+                (lengthHeader == nil && transfer?.lowercased() == "chunked" ? "matched" : "mismatch")
+        }
+        let bodyComplete = received == expectedBytes && firstMismatch == nil
+        let complete = response.statusCode == 200 && bodyComplete && fixtureLength == expectedBytes &&
+            pattern == fixture.rawValue && headerHash == sha256
+        let facts: [String: Any] = ["pattern": fixture.rawValue, "url": target.absoluteString,
+            "status": response.statusCode, "expectedBytes": expectedBytes, "receivedBytes": received,
+            "contentLengthHeader": lengthHeader as Any? ?? NSNull(), "transferEncoding": transfer as Any? ?? NSNull(),
+            "framingVerification": framingVerification, "bodyComplete": bodyComplete,
+            "fixtureLength": fixtureLength as Any? ?? NSNull(), "sha256": sha256,
+            "headerSha256": headerHash as Any? ?? NSNull(), "headerPattern": pattern as Any? ?? NSNull(),
+            "firstMismatch": firstMismatch as Any? ?? NSNull(), "eofObserved": true, "complete": complete]
+        return BodyFixtureResult(summary: complete ? "\(fixture.label): \(received) bytes, SHA-256 \(sha256)" : "\(fixture.label): mismatch",
+            facts: String(decoding: try JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]), as: UTF8.self))
+    }
+
+    struct SseResult { let doneObserved: Bool; let eofObserved: Bool }
+
     /// Streams /api/sse; onTick runs on the main actor for every `event: tick`.
-    static func sse(_ path: String, onTick: @MainActor @escaping (String) -> Void) async throws {
+    @discardableResult
+    static func sse(_ path: String, onTick: @MainActor @escaping (String) -> Void) async throws -> SseResult {
         let (bytes, res) = try await session.get().bytes(from: url(path))
         guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         var event = "message"
+        var done = false
         for try await line in bytes.lines {
+            try Task.checkCancellation()
             if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
             else if line.hasPrefix("data: "), event == "tick" { let d = String(line.dropFirst(6)); await onTick(d) }
+            else if line == "data: done", event == "done" { done = true }
             // AsyncLineSequence skips blank lines, so reset after each data line.
             if line.hasPrefix("data: ") { event = "message" }
         }
+        try Task.checkCancellation()
+        return SseResult(doneObserved: done, eofObserved: true)
     }
 }

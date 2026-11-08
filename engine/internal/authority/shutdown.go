@@ -64,6 +64,13 @@ func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
 		owner := preparationClosure{holdID: ownerHold, retainBinding: ownerHold != ""}
 		if _, err := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", device.DeviceID, err))
+			// A remote capture can remain unresolved across an Engine update.
+			// Its Mobile source and remote obligations stay owned; the departing
+			// host still joins its own control clients and launcher processes.
+			owner.hostOnly, owner.retainBinding = true, true
+			if _, hostErr := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); hostErr != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", device.DeviceID, hostErr))
+			}
 		}
 	}
 	return errors.Join(failures...)

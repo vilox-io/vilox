@@ -12,7 +12,14 @@ export const PAGES = [
   { id: "settings", label: "设置", icon: "⚙" },
 ] as const;
 
+// These routes remain directly addressable from CLI and task context.
+export const CONTEXT_PAGES = new Set<string>(["inspect", "record", "debug", "agents"]);
+export const MAIN_PAGES = PAGES.filter(page => !CONTEXT_PAGES.has(page.id));
+
 export type Page = typeof PAGES[number]["id"];
+
+export const SETTINGS_TABS = { engine: "引擎", project: "项目", models: "模型", permissions: "权限与存储" } as const;
+export type SettingsTab = keyof typeof SETTINGS_TABS;
 
 export function pageFromHash(hash: string): Page {
   return PAGES.find(page => hash.split("?", 1)[0] === "#/" + page.id)?.id ?? "overview";
@@ -21,7 +28,9 @@ export function pageFromHash(hash: string): Page {
 export function routeTarget(hash: string) {
   const page = pageFromHash(hash);
   const query = new URLSearchParams(hash.split("?").slice(1).join("?"));
-  return { page, workspaceId: query.get("workspaceId") ?? "", deviceId: query.get("deviceId") ?? "", runId: query.get("runId") ?? "" };
+  const tab = query.get("tab");
+  const settingsTab = page === "settings" && tab !== null && Object.hasOwn(SETTINGS_TABS, tab) ? tab as SettingsTab : undefined;
+  return { page, settingsTab, workspaceId: query.get("workspaceId") ?? "", deviceId: query.get("deviceId") ?? "", runId: query.get("runId") ?? "" };
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {
@@ -33,6 +42,7 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
     if (["inspect", "record", "debug"].includes(route.page)) {
       for (const key of ["workspaceId", "deviceId", "runId"] as const) if (route[key]) query.set(key, route[key]);
     }
+    if (route.settingsTab) query.set("tab", route.settingsTab);
     const hash = "#/" + read() + (query.size ? "?" + query : "");
     if (browser.location.hash !== hash) browser.history.replaceState(null, "", hash);
   };

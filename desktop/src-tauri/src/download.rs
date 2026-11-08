@@ -1,13 +1,15 @@
+use crate::picker;
 use serde::Serialize;
 use std::{
-    collections::HashMap,
-    fs::{self, File},
-    io::{self, Read},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    collections::{HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, SeekFrom},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use tauri::Url;
+use tauri::{Manager, Url, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 pub const EVENT: &str = "vilox:download";
 const MAX_PENDING: usize = 32;
@@ -27,15 +29,46 @@ pub struct Feedback {
 
 struct Pending {
     id: String,
-    root: PathBuf,
-    directory: PathBuf,
-    stage: PathBuf,
-    target: PathBuf,
+    stage: Stage,
     file_name: String,
     kind: DownloadKind,
 }
 
-#[derive(Clone, Copy)]
+struct Stage {
+    directory: PathBuf,
+    path: PathBuf,
+}
+
+impl Stage {
+    fn create(root: &Path, id: &str, kind: DownloadKind) -> io::Result<Self> {
+        for suffix in 0..100 {
+            let directory = root.join(format!(".vilox-{id}-{suffix}"));
+            match fs::DirBuilder::new().mode(0o700).create(&directory) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: directory.join(kind.stage_name()),
+                        directory,
+                    })
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::other(
+            "download staging collision budget exceeded",
+        ))
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        // Only these two paths were created for this download. Never recursively remove a root.
+        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_dir(&self.directory);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum DownloadKind {
     Archive,
     Binary,
@@ -64,29 +97,20 @@ impl DownloadKind {
     }
 }
 
-impl Drop for Pending {
-    fn drop(&mut self) {
-        // Only these two paths were created for this download. Never recursively remove Downloads.
-        let _ = fs::remove_file(&self.stage);
-        let _ = fs::remove_dir(&self.directory);
-    }
-}
-
 #[derive(Default)]
 struct Registry {
     sequence: u64,
     pending: HashMap<String, Pending>,
+    active: HashSet<String>,
 }
 
 pub struct Downloads {
-    root: Option<PathBuf>,
     registry: Mutex<Registry>,
 }
 
 impl Downloads {
-    pub fn new(root: Option<PathBuf>) -> Self {
+    pub fn new() -> Self {
         Self {
-            root,
             registry: Mutex::new(Registry::default()),
         }
     }
@@ -123,61 +147,63 @@ impl Downloads {
             .ok_or_else(|| rejected("DOWNLOAD_NAME_REJECTED"))?;
         let kind =
             DownloadKind::from_name(name).ok_or_else(|| rejected("DOWNLOAD_NAME_REJECTED"))?;
-        if registry.pending.contains_key(url.as_str()) {
+        if registry.active.contains(url.as_str()) {
             return Err(rejected("DOWNLOAD_ALREADY_PENDING"));
         }
-        if registry.pending.len() >= MAX_PENDING {
+        if registry.active.len() >= MAX_PENDING {
             return Err(rejected("DOWNLOAD_BUDGET_EXCEEDED"));
         }
-        let root = self
-            .root
-            .as_ref()
-            .and_then(|root| root.canonicalize().ok())
-            .filter(|root| root.is_dir())
-            .ok_or_else(|| rejected("DOWNLOAD_DIRECTORY_UNAVAILABLE"))?;
-        let target = available_target(&root, name, &registry)
-            .map_err(|_| rejected("DOWNLOAD_DIRECTORY_UNAVAILABLE"))?;
-        // WKDownload chooses its destination before writing. A private staging directory plus
-        // atomic hard-link publication prevents overwriting a file created after this callback.
-        let mut directory = None;
-        for suffix in 0..100 {
-            let candidate = root.join(format!(".vilox-{id}-{suffix}"));
-            match fs::DirBuilder::new().mode(0o700).create(&candidate) {
-                Ok(()) => {
-                    directory = Some(candidate);
-                    break;
+        registry.active.insert(url.as_str().into());
+        drop(registry);
+        // Requested must return WKDownload's destination synchronously. Only create a private
+        // system-temp stage here; even inspecting Downloads can wait for a macOS permission prompt.
+        let stage = match Stage::create(&std::env::temp_dir(), &id, kind) {
+            Ok(stage) => stage,
+            Err(_) => {
+                if let Ok(mut registry) = self.registry.lock() {
+                    registry.active.remove(url.as_str());
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return Err(rejected("DOWNLOAD_DIRECTORY_UNAVAILABLE")),
+                return Err(rejected("DOWNLOAD_STAGE_UNAVAILABLE"));
             }
-        }
-        let directory = directory.ok_or_else(|| rejected("DOWNLOAD_DIRECTORY_UNAVAILABLE"))?;
-        let stage = directory.join(kind.stage_name());
+        };
+        let destination = stage.path.clone();
         let feedback = Feedback {
             download_id: id.clone(),
             status: "started",
-            file_name: target.file_name().map(|name| name.to_string_lossy().into()),
+            file_name: Some(name.into()),
             path: None,
             code: None,
         };
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| rejected("DOWNLOAD_UNAVAILABLE"))?;
         registry.pending.insert(
             url.as_str().into(),
             Pending {
                 id,
-                root,
-                directory,
-                stage: stage.clone(),
-                target,
+                stage,
                 file_name: name.into(),
                 kind,
             },
         );
-        Ok((stage, feedback))
+        Ok((destination, feedback))
     }
 
-    pub fn finish(&self, url: &Url, path: Option<&Path>, success: bool) -> Option<Feedback> {
-        let mut registry = self.registry.lock().ok()?;
-        let mut pending = registry.pending.remove(url.as_str())?;
+    // The blocking owner retains Pending and the active budget through the dialog, I/O and cleanup.
+    // Duplicate Finished events cannot claim the same operation; no filesystem work holds the lock.
+    pub fn finish(
+        &self,
+        url: &Url,
+        path: Option<&Path>,
+        success: bool,
+        select: impl FnOnce(&str) -> Result<Option<PathBuf>, &'static str>,
+        notify: impl Fn(&Feedback),
+    ) -> Option<Feedback> {
+        let pending = {
+            let mut registry = self.registry.lock().ok()?;
+            registry.pending.remove(url.as_str())?
+        };
         let mut feedback = Feedback {
             download_id: pending.id.clone(),
             status: "failed",
@@ -185,47 +211,113 @@ impl Downloads {
             path: None,
             code: Some("DOWNLOAD_FAILED"),
         };
-        // macOS reports no path. When a platform supplies one it must be our exact destination.
-        if !success || path.is_some_and(|path| path != pending.stage) {
-            return Some(feedback);
-        }
-        let result = (|| -> io::Result<PathBuf> {
-            if !fs::symlink_metadata(&pending.stage)?.file_type().is_file() {
-                return Err(io::Error::other("download is not a regular file"));
+        let result = (|| -> Result<Option<PathBuf>, &'static str> {
+            // macOS reports no path. Any supplied path must be this operation's exact temp stage.
+            if !success || path.is_some_and(|path| path != pending.stage.path) {
+                return Err("DOWNLOAD_FAILED");
             }
-            let mut file = File::open(&pending.stage)?;
-            if matches!(pending.kind, DownloadKind::Archive) {
-                let mut signature = [0; 4];
-                file.read_exact(&mut signature)?;
-                if signature != *b"PK\x03\x04" && signature != *b"PK\x05\x06" {
-                    return Err(io::Error::other("download is not a ZIP"));
-                }
-            }
-            // Preserve metadata and raw captures exactly, including empty bodies.
-            // No archive, metadata or raw byte download gains executable permissions.
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            file.sync_all()?;
-            for _ in 0..10_000 {
-                match fs::hard_link(&pending.stage, &pending.target) {
-                    Ok(()) => return Ok(pending.target.clone()),
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        pending.target =
-                            available_target(&pending.root, &pending.file_name, &registry)?;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            Err(io::Error::other("download collision budget exceeded"))
-        })();
-        if let Ok(target) = result {
-            feedback.status = "completed";
-            feedback.file_name = target.file_name().map(|name| name.to_string_lossy().into());
-            feedback.path = Some(target.to_string_lossy().into());
+            let mut file = pending
+                .validated_file()
+                .map_err(|_| "DOWNLOAD_CONTENT_INVALID")?;
+            feedback.status = "choosing";
             feedback.code = None;
-        } else {
-            feedback.code = Some("DOWNLOAD_SAVE_FAILED");
+            notify(&feedback);
+            let Some(selected) = select(&pending.file_name)? else {
+                return Ok(None);
+            };
+            let name = selected
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| {
+                    valid_name(name) && DownloadKind::from_name(name) == Some(pending.kind)
+                })
+                .ok_or("DOWNLOAD_NAME_REJECTED")?;
+            if !selected.is_absolute()
+                || selected.as_os_str().len() > 4096
+                || selected
+                    .to_str()
+                    .is_none_or(|path| path.chars().any(char::is_control))
+            {
+                return Err("DOWNLOAD_PATH_INVALID");
+            }
+            feedback.status = "saving";
+            feedback.file_name = Some(name.into());
+            notify(&feedback);
+            // Only now may we access the destination selected in the system Save panel.
+            // Do not inspect neighbouring names or silently change the selected filename.
+            let root = selected
+                .parent()
+                .ok_or("DOWNLOAD_PATH_INVALID")?
+                .canonicalize()
+                .map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            let target = root.join(name);
+            let publication = Stage::create(&root, &pending.id, pending.kind)
+                .map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            let mut saved = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&publication.path)
+                .map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            io::copy(&mut file, &mut saved).map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            saved
+                .set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            saved.sync_all().map_err(|_| "DOWNLOAD_SAVE_FAILED")?;
+            // The destination-side stage supports cross-volume downloads while the final
+            // publication is atomic and exclusive. An existing file (including a symlink) wins.
+            fs::hard_link(&publication.path, &target).map_err(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    "DOWNLOAD_FILE_EXISTS"
+                } else {
+                    "DOWNLOAD_SAVE_FAILED"
+                }
+            })?;
+            Ok(Some(target))
+        })();
+        match result {
+            Ok(Some(target)) => {
+                feedback.status = "completed";
+                feedback.file_name = target.file_name().map(|name| name.to_string_lossy().into());
+                feedback.path = Some(target.to_string_lossy().into());
+                feedback.code = None;
+            }
+            Ok(None) => {
+                feedback.status = "cancelled";
+                feedback.code = None;
+            }
+            Err(code) => {
+                feedback.status = "failed";
+                feedback.code = Some(code);
+            }
+        }
+        drop(pending);
+        if let Ok(mut registry) = self.registry.lock() {
+            registry.active.remove(url.as_str());
         }
         Some(feedback)
+    }
+
+    fn take_pending(&mut self) -> Vec<Pending> {
+        let registry = self
+            .registry
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner());
+        registry
+            .pending
+            .drain()
+            .map(|(_, pending)| pending)
+            .collect()
+    }
+}
+
+impl Drop for Downloads {
+    fn drop(&mut self) {
+        let pending = self.take_pending();
+        if !pending.is_empty() {
+            // A window may release its last owner on the UI thread. Cleanup belongs to a worker too.
+            tauri::async_runtime::spawn_blocking(move || drop(pending));
+        }
     }
 }
 
@@ -276,41 +368,52 @@ fn valid_name(name: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
 }
 
-fn available_target(root: &Path, name: &str, registry: &Registry) -> io::Result<PathBuf> {
-    let extension = if name.ends_with(".partial.bin") {
-        ".partial.bin"
-    } else if name.ends_with(".bin") {
-        ".bin"
-    } else if name.ends_with(".json") {
-        ".json"
-    } else {
-        ".zip"
-    };
-    for suffix in 0..10_000 {
-        let name = if suffix == 0 {
-            name.to_string()
-        } else {
-            format!(
-                "{} ({suffix}){extension}",
-                &name[..name.len() - extension.len()]
-            )
-        };
-        let target = root.join(name);
-        let occupied = match fs::symlink_metadata(&target) {
-            Ok(_) => true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error),
-        };
-        if !occupied
-            && !registry
-                .pending
-                .values()
-                .any(|pending| pending.target == target)
+impl Pending {
+    fn validated_file(&self) -> io::Result<File> {
+        if !fs::symlink_metadata(&self.stage.path)?
+            .file_type()
+            .is_file()
         {
-            return Ok(target);
+            return Err(io::Error::other("download is not a regular file"));
         }
+        let mut file = File::open(&self.stage.path)?;
+        if matches!(self.kind, DownloadKind::Archive) {
+            let mut signature = [0; 4];
+            file.read_exact(&mut signature)?;
+            if signature != *b"PK\x03\x04" && signature != *b"PK\x05\x06" {
+                return Err(io::Error::other("download is not a ZIP"));
+            }
+            file.seek(SeekFrom::Start(0))?;
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(file)
     }
-    Err(io::Error::other("download collision budget exceeded"))
+}
+
+// Called by the download's blocking owner. The existing dialog plugin schedules NSSavePanel
+// on the main thread; its real callback owns the shared picker reservation until dismissal.
+pub fn selected_path(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, &'static str> {
+    let reservation = window
+        .state::<picker::Pickers>()
+        .reserve()
+        .map_err(|_| "DOWNLOAD_PICKER_BUSY")?;
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let extension = name
+        .rsplit('.')
+        .next()
+        .expect("validated download extension");
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("保存导出文件（选择新文件）")
+        .set_file_name(name)
+        .add_filter("导出文件", &[extension])
+        .save_file(picker::completion(reservation, send));
+    tauri::async_runtime::block_on(receive)
+        .map_err(|_| "DOWNLOAD_DIALOG_UNAVAILABLE")?
+        .map(|path| path.into_path().map_err(|_| "DOWNLOAD_PATH_INVALID"))
+        .transpose()
 }
 
 #[cfg(test)]
@@ -333,7 +436,7 @@ mod tests {
             fs::create_dir(&root).unwrap();
             let root = root.canonicalize().unwrap();
             Self {
-                downloads: Downloads::new(Some(root.clone())),
+                downloads: Downloads::new(),
                 root,
             }
         }
@@ -345,6 +448,15 @@ mod tests {
                 .request(&page, &url, &self.root.join(name))
                 .unwrap();
             (url, path, feedback)
+        }
+        fn finish(&self, url: &Url, path: Option<&Path>, success: bool) -> Option<Feedback> {
+            self.downloads.finish(
+                url,
+                path,
+                success,
+                |name| Ok(Some(self.root.join(name))),
+                |_| {},
+            )
         }
     }
     impl Drop for Fixture {
@@ -361,7 +473,7 @@ mod tests {
         assert!(!fixture.root.join("flow.zip").exists());
         let bytes = b"PK\x03\x04exact archive bytes";
         fs::write(&stage, bytes).unwrap();
-        let done = fixture.downloads.finish(&url, None, true).unwrap();
+        let done = fixture.finish(&url, None, true).unwrap();
         assert_eq!(done.status, "completed");
         assert_eq!(
             done.path,
@@ -369,26 +481,28 @@ mod tests {
         );
         assert_eq!(fs::read(fixture.root.join("flow.zip")).unwrap(), bytes);
         assert!(!stage.parent().unwrap().exists());
-        assert!(fixture.downloads.finish(&url, None, true).is_none());
+        assert!(fixture.finish(&url, None, true).is_none());
         assert!(!serde_json::to_string(&done).unwrap().contains("blob:"));
     }
 
     #[test]
-    fn existing_pending_dangling_symlink_and_racing_files_are_not_overwritten() {
+    fn selected_existing_files_are_not_overwritten_or_automatically_renamed() {
         let fixture = Fixture::new();
         fs::write(fixture.root.join("flow.zip"), b"existing").unwrap();
         std::os::unix::fs::symlink("missing", fixture.root.join("flow (1).zip")).unwrap();
         let (first, stage_a, start_a) = fixture.request("first", "flow.zip");
         let (second, stage_b, start_b) = fixture.request("second", "flow.zip");
-        assert_eq!(start_a.file_name.as_deref(), Some("flow (2).zip"));
-        assert_eq!(start_b.file_name.as_deref(), Some("flow (3).zip"));
+        assert_eq!(start_a.file_name.as_deref(), Some("flow.zip"));
+        assert_eq!(start_b.file_name.as_deref(), Some("flow.zip"));
         fs::write(fixture.root.join("flow (2).zip"), b"racing file").unwrap();
         fs::write(&stage_a, b"PK\x03\x04first").unwrap();
         fs::write(&stage_b, b"PK\x03\x04second").unwrap();
-        let done_a = fixture.downloads.finish(&first, None, true).unwrap();
-        let done_b = fixture.downloads.finish(&second, None, true).unwrap();
-        assert_eq!(done_a.file_name.as_deref(), Some("flow (4).zip"));
-        assert_eq!(done_b.file_name.as_deref(), Some("flow (3).zip"));
+        let done_a = fixture.finish(&first, None, true).unwrap();
+        let done_b = fixture.finish(&second, None, true).unwrap();
+        assert_eq!(done_a.code, Some("DOWNLOAD_FILE_EXISTS"));
+        assert_eq!(done_b.code, Some("DOWNLOAD_FILE_EXISTS"));
+        assert!(!fixture.root.join("flow (3).zip").exists());
+        assert!(!fixture.root.join("flow (4).zip").exists());
         assert_eq!(
             fs::read(fixture.root.join("flow.zip")).unwrap(),
             b"existing"
@@ -418,14 +532,13 @@ mod tests {
         ] {
             let (url, stage, _) = fixture.request(id, &format!("{id}.zip"));
             fs::write(&stage, bytes).unwrap();
-            let failed = fixture.downloads.finish(&url, path, success).unwrap();
+            let failed = fixture.finish(&url, path, success).unwrap();
             assert_eq!(failed.status, "failed");
             assert!(failed.path.is_none());
             assert!(!fixture.root.join(format!("{id}.zip")).exists());
             assert!(!stage.parent().unwrap().exists());
         }
         assert!(fixture
-            .downloads
             .finish(
                 &Url::parse("blob:tauri://localhost/unowned").unwrap(),
                 None,
@@ -474,18 +587,6 @@ mod tests {
             &remote,
             &Url::parse("blob:https://example.test/id").unwrap()
         ));
-        let missing = Downloads::new(None);
-        assert_eq!(
-            missing
-                .request(
-                    &page,
-                    &Url::parse("blob:tauri://localhost/id").unwrap(),
-                    Path::new("flow.zip")
-                )
-                .unwrap_err()
-                .code,
-            Some("DOWNLOAD_DIRECTORY_UNAVAILABLE")
-        );
     }
 
     #[test]
@@ -501,7 +602,7 @@ mod tests {
         );
         fs::write(&stage, metadata.as_bytes()).unwrap();
         fs::set_permissions(&stage, fs::Permissions::from_mode(0o777)).unwrap();
-        let done = fixture.downloads.finish(&url, None, true).unwrap();
+        let done = fixture.finish(&url, None, true).unwrap();
         let published = fixture.root.join(name);
         assert_eq!(done.status, "completed");
         assert_eq!(done.file_name.as_deref(), Some(name));
@@ -515,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_json_collisions_preserve_extension_and_never_overwrite_other_files() {
+    fn metadata_json_existing_selection_never_overwrites_or_renames() {
         let fixture = Fixture::new();
         let name = "flow-saved-metadata.json";
         fs::write(fixture.root.join(name), b"existing").unwrap();
@@ -525,38 +626,26 @@ mod tests {
         let (second, second_stage, second_start) = fixture.request("metadata-second", name);
         assert_eq!(
             first_start.file_name.as_deref(),
-            Some("flow-saved-metadata (2).json")
+            Some("flow-saved-metadata.json")
         );
         assert_eq!(
             second_start.file_name.as_deref(),
-            Some("flow-saved-metadata (3).json")
+            Some("flow-saved-metadata.json")
         );
         let racing = fixture.root.join("flow-saved-metadata (2).json");
         fs::write(&racing, b"racing").unwrap();
         fs::write(&first_stage, b"{\"first\":true}\n").unwrap();
         fs::write(&second_stage, b"{\"second\":true}\n").unwrap();
-        let first_done = fixture.downloads.finish(&first, None, true).unwrap();
-        let second_done = fixture.downloads.finish(&second, None, true).unwrap();
-        assert_eq!(first_done.status, "completed");
-        assert_eq!(second_done.status, "completed");
-        assert_eq!(
-            first_done.file_name.as_deref(),
-            Some("flow-saved-metadata (4).json")
-        );
-        assert_eq!(
-            second_done.file_name.as_deref(),
-            Some("flow-saved-metadata (3).json")
-        );
+        let first_done = fixture.finish(&first, None, true).unwrap();
+        let second_done = fixture.finish(&second, None, true).unwrap();
+        assert_eq!(first_done.status, "failed");
+        assert_eq!(second_done.status, "failed");
+        assert_eq!(first_done.code, Some("DOWNLOAD_FILE_EXISTS"));
+        assert_eq!(second_done.code, Some("DOWNLOAD_FILE_EXISTS"));
         assert_eq!(fs::read(fixture.root.join(name)).unwrap(), b"existing");
         assert_eq!(fs::read(racing).unwrap(), b"racing");
-        assert_eq!(
-            fs::read(fixture.root.join("flow-saved-metadata (4).json")).unwrap(),
-            b"{\"first\":true}\n"
-        );
-        assert_eq!(
-            fs::read(fixture.root.join("flow-saved-metadata (3).json")).unwrap(),
-            b"{\"second\":true}\n"
-        );
+        assert!(!fixture.root.join("flow-saved-metadata (3).json").exists());
+        assert!(!fixture.root.join("flow-saved-metadata (4).json").exists());
         assert!(
             fs::symlink_metadata(fixture.root.join("flow-saved-metadata (1).json"))
                 .unwrap()
@@ -579,7 +668,7 @@ mod tests {
             let (url, stage, _) = fixture.request(&format!("raw-{index}"), name);
             fs::write(&stage, bytes).unwrap();
             fs::set_permissions(&stage, fs::Permissions::from_mode(0o777)).unwrap();
-            let done = fixture.downloads.finish(&url, None, true).unwrap();
+            let done = fixture.finish(&url, None, true).unwrap();
             assert_eq!(done.status, "completed");
             let published = fixture.root.join(name);
             assert_eq!(fs::read(&published).unwrap(), bytes);
@@ -592,23 +681,20 @@ mod tests {
     }
 
     #[test]
-    fn partial_binary_collisions_preserve_suffix_and_never_overwrite_or_escape_downloads() {
+    fn partial_binary_selected_symlink_is_not_overwritten_or_renamed() {
         let fixture = Fixture::new();
         let other = fixture.root.join("keep.bin");
         fs::write(&other, b"unrelated").unwrap();
         std::os::unix::fs::symlink(&other, fixture.root.join("flow.partial.bin")).unwrap();
         let (url, stage, started) = fixture.request("raw-collision", "flow.partial.bin");
-        assert_eq!(started.file_name.as_deref(), Some("flow (1).partial.bin"));
+        assert_eq!(started.file_name.as_deref(), Some("flow.partial.bin"));
         fs::write(fixture.root.join("flow (1).partial.bin"), b"racing").unwrap();
         let bytes = b"\0\xff\x80raw";
         fs::write(&stage, bytes).unwrap();
-        let done = fixture.downloads.finish(&url, Some(&stage), true).unwrap();
-        assert_eq!(done.status, "completed");
-        assert_eq!(done.file_name.as_deref(), Some("flow (2).partial.bin"));
-        assert_eq!(
-            fs::read(fixture.root.join("flow (2).partial.bin")).unwrap(),
-            bytes
-        );
+        let done = fixture.finish(&url, Some(&stage), true).unwrap();
+        assert_eq!(done.status, "failed");
+        assert_eq!(done.code, Some("DOWNLOAD_FILE_EXISTS"));
+        assert!(!fixture.root.join("flow (2).partial.bin").exists());
         assert_eq!(fs::read(other).unwrap(), b"unrelated");
         assert_eq!(
             fs::read(fixture.root.join("flow (1).partial.bin")).unwrap(),
@@ -635,16 +721,16 @@ mod tests {
         assert_eq!(rejected.code, Some("DOWNLOAD_ALREADY_PENDING"));
         fs::write(stage, b"PK\x03\x04original").unwrap();
         assert_eq!(
-            fixture.downloads.finish(&url, None, true).unwrap().status,
+            fixture.finish(&url, None, true).unwrap().status,
             "completed"
         );
     }
 
     #[test]
-    fn pending_budget_and_owner_drop_keep_downloads_outside_owned_stage_untouched() {
+    fn pending_budget_and_detached_owner_cleanup_keep_downloads_outside_owned_stage_untouched() {
         let fixture = Fixture::new();
         fs::write(fixture.root.join("keep.txt"), b"unrelated").unwrap();
-        let downloads = Downloads::new(Some(fixture.root.clone()));
+        let mut downloads = Downloads::new();
         let page = Url::parse("tauri://localhost/").unwrap();
         let mut stages = Vec::new();
         for index in 0..MAX_PENDING {
@@ -663,7 +749,10 @@ mod tests {
                 .code,
             Some("DOWNLOAD_BUDGET_EXCEEDED")
         );
+        let pending = downloads.take_pending();
         drop(downloads);
+        // This is the cleanup ownership moved to the worker, performed directly without a runtime.
+        drop(pending);
         assert!(stages.iter().all(|stage| !stage.parent().unwrap().exists()));
         assert_eq!(
             fs::read(fixture.root.join("keep.txt")).unwrap(),

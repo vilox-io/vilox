@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dev.vilox/engine/internal/vpntunnel/testfixture"
 	"golang.org/x/sys/unix"
 )
 
@@ -88,7 +89,7 @@ func TestAdoptFDValidationFailureStillClosesOwnedEndpoint(t *testing.T) {
 }
 
 func TestTUNReadFailureRetiresEveryProducerAndPublishesFailure(t *testing.T) {
-	_, packets := clientPackets(t)
+	_, packets := testfixture.ClientPackets(t)
 	facts := make(chan Event, 1)
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: func(context.Context, TCPDestination) (net.Conn, error) { return nil, errors.New("unused") }, DialContext: (&net.Dialer{}).DialContext, OnEvent: func(event Event) error { facts <- event; return nil }})
 	if err != nil {

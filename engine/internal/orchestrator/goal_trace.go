@@ -25,8 +25,42 @@ func appendUnique(values []string, extra ...string) []string {
 // TypeScript generator used for model plans. Capture-local coordinates never
 // become portable intent, and observations never become expected values.
 func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult, networkScope string) (string, error) {
+	plan, err := recordedGoalPlan(goal, result)
+	if err != nil {
+		return "", err
+	}
+	if networkScope != "" {
+		plan.Options["network"] = map[string]any{"scope": networkScope}
+	}
+	return compileRecordedGoalPlan(goal.Goal, plan)
+}
+
+func compileRecordedGoalPlan(title string, plan authorPlan) (string, error) {
+	source, err := compileAuthorPlan(title, plan)
+	if err != nil {
+		return "", err
+	}
+	// The goal starts from the caller's current App state. An observed starting
+	// page is not evidence that terminating and relaunching recreates that state.
+	// Missing lifecycle hooks also prevent zero-model qualification until a
+	// reviewed baseline and cleanup have actually been supplied and exercised.
+	if len(plan.Setup) > 0 && len(plan.Cleanup) > 0 {
+		return source, nil
+	}
+	missing := "Setup and cleanup were not recorded"
+	if len(plan.Setup) > 0 {
+		missing = "Cleanup was not recorded"
+	}
+	if len(plan.Cleanup) > 0 {
+		missing = "Setup was not recorded"
+	}
+	return "// Preconditions: start from the same App and business state as the source exploration.\n" +
+		"// " + missing + "; define and execute missing hooks before zero-model qualification.\n" + source, nil
+}
+
+func recordedGoalPlan(goal contracts.GoalSpec, result contracts.GoalResult) (authorPlan, error) {
 	if result.Status != "completed" && result.Status != "explored" {
-		return "", errors.New("GOAL_TRACE_NOT_COMPLETED")
+		return authorPlan{}, errors.New("GOAL_TRACE_NOT_COMPLETED")
 	}
 	steps := []authorPlanStep{}
 	modelRequired := false
@@ -58,7 +92,7 @@ func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult,
 				ref, _ := params["inputRef"].(string)
 				input, exists := goal.Inputs[ref]
 				if !exists {
-					return "", errors.New("GOAL_TRACE_INPUT_MISSING")
+					return authorPlan{}, errors.New("GOAL_TRACE_INPUT_MISSING")
 				}
 				if step.Operation == "web.fill" {
 					steps = append(steps, authorPlanStep{Operation: "web", Params: map[string]any{"scope": params["web"], "selector": params["selector"], "action": "fill", "text": input.Text}})
@@ -78,7 +112,7 @@ func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult,
 			case "wait":
 				steps = append(steps, authorPlanStep{Operation: "wait", Params: params})
 			default:
-				return "", errors.New("GOAL_TRACE_OPERATION_UNSUPPORTED")
+				return authorPlan{}, errors.New("GOAL_TRACE_OPERATION_UNSUPPORTED")
 			}
 		}
 	}
@@ -94,9 +128,5 @@ func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult,
 		steps = append(steps, authorPlanStep{Operation: "web", Params: map[string]any{"scope": contracts.GoalWebScope{URL: goal.Web.URL, RootPath: goal.Web.RootPath, DebugPort: goal.Web.DebugPort}, "selector": condition.Selector, "action": "check", "matcher": condition.Matcher, "expected": condition.Expected, "obligationId": id}})
 	}
 	options := map[string]any{"requires": requires}
-	if networkScope != "" {
-		options["network"] = map[string]any{"scope": networkScope}
-	}
-	plan := authorPlan{Options: options, Setup: []authorPlanStep{{Operation: "terminate", Params: map[string]any{}}, {Operation: "launch", Params: map[string]any{}}}, Steps: steps, Cleanup: []authorPlanStep{{Operation: "terminate", Params: map[string]any{}}}}
-	return compileAuthorPlan(goal.Goal, plan)
+	return authorPlan{Options: options, Setup: []authorPlanStep{}, Steps: steps, Cleanup: []authorPlanStep{}}, nil
 }

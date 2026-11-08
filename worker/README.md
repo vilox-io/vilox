@@ -8,6 +8,24 @@ device ownership, native input, Network/Mock, evidence and verdict persistence.
 
 普通 Locator 的 count、textContent/inputValue、enabled/focused/checked、bounds 以及键盘状态通过 Engine 的 `native.read` 读取实际语义值，不截图，也不创建可用于输入的观察锚点。明确需要完整观察时使用 `ctx.ui.observe({projection: "tree" | "pixels" | "combined"})`，省略选项默认 combined。操作仍在派发前读取并验证当前原生目标；读值不能直接提供输入授权。
 
+临时遮罩应先等待真实状态变化，再重新定位目标点击：
+
+```ts
+await ctx.ui.getByTestId('loading-mask').waitFor({ state: 'hidden' });
+await ctx.ui.getByTestId('submit').click();
+```
+
+`Locator.waitFor({ state: 'visible' | 'hidden', timeoutMs })` 默认等待 visible、10000ms；无参数调用仍表示等待出现。hidden 由已完整解析的缺席，或明确的不可见事实证明，采集失败和未知字段不能当作消失。等待复用 Engine 原生条件链路，不发送输入、不固定休眠，也不自动关闭弹层；后续点击重新解析当前目标，不复用等待帧的坐标。
+
+`ctx.ui.keyboardVisible()` 是当前键盘状态的即时只读快照。动作后需要检查键盘最终显示或隐藏时，使用明确的 UI 条件断言：
+
+```ts
+await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true);
+await expect.uiState('hidden', { property: 'keyboardVisible' }).toEqual(false, { timeoutMs: 10000 });
+```
+
+这两个检查项在 `requires` 中声明为 `ui`。`uiState` 只支持 `keyboardVisible`，期望值必须是 boolean；默认期限与其他 UI 断言相同，为 10 秒。它通过 `check.ui` 等待真实当前状态，不接受 selector、历史 observation 或任意 callback，不执行输入。Lab 键盘用例已将两处即时布尔快照更正为该条件断言；检查项 ID 与 true/false 预期不变，这是作者的等待语义更正，源码字节随之变化。
+
 `agent.waitFor(predicate, options)` 默认向谓词提供树观察。图像谓词明确指定
 `projection: "pixels"` 或 `"combined"`；自行查询 WebView、流量或其他状态的谓词使用
 `projection: "none"`，此时不额外读取设备，参数为 `undefined`。同一个总期限覆盖读取、
@@ -61,7 +79,7 @@ TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项�
 
 Set `decisionSource: "host"` to let an external host answer the same Engine-issued finite questions using `goal.get`/`goal.decide`; Engine retains ordering, input and cancellation ownership. This mode does not require a configured decider and does not qualify the initial run as AI-free. Optional `web: {url, rootPath, until}` binds App-owned DOM targets through the existing WebView Manager. Generated WebView SDK calls preserve that scope and explicit input data; capture-local IDs are not reusable selectors. Model-dependent `agent.act` calls remain ineligible for zero-model qualification, including host-guided steps.
 
-Qualification uses the immutable collector's static dependency proof for a deliberately narrow SDK call graph. Each test needs actual setup and cleanup hooks, declared obligations and checks. Model calls, ambient Node capabilities, dynamic calls and opaque helpers cannot gain model-free qualification. Eligible sources run twice in fresh attempts with inference forbidden; ordinary TypeScript execution does not imply qualification.
+Qualification uses the immutable collector's static dependency proof for an SDK effect closure. Plain JSON values, primitive string/number operations, finite data-array transforms and statically resolved pure helpers in the frozen module graph can compose with SDK calls; names and TypeScript casts do not establish callable provenance. Array predicates must be synchronous pure computations. Possibly empty iteration contributes no mandatory setup or check, and unresolved loops, imports, coercion hooks and capability escapes remain unproven. Each test needs actual setup and cleanup hooks, declared obligations and checks. Model calls, ambient Node capabilities, dynamic calls and opaque helpers cannot gain model-free qualification. Eligible sources run twice in fresh attempts with inference forbidden; ordinary TypeScript execution does not imply qualification.
 
 
 ### 按用途读取界面
@@ -87,10 +105,42 @@ Locator 的原子动作接受 `NativeActionOptions`：`app`、`verify`、`captur
 `ctx.net.mock(rules)` 注册当前 attempt 的规则并返回带 `mockId`、`ruleRevision`、
 `rulesHash` 的句柄；`await handle.stop()` 移除注册，未显式移除的注册在测试清理时回收。
 `ctx.net.request(match)` 创建请求期望，`.wait({times,timeoutMs,signal})` 等待 Engine
-请求事件并返回计数、完整性和原始证据。`expect(request, obligationId).toHaveBeenCalled()`
-与 `.toHaveBeenCalledWith({query,headers,body}, options)` 由 Engine 匹配并写入 network
-检查项。省略 `times` 表示至少一次，显式次数是精确计数，`times:0` 或 `timeoutMs:0`
-只读取当前范围；不完整的捕获不能证明请求不存在。取消只关闭当前等待 RPC。
+请求事件并返回计数、完整性和原始证据；这里 `times` 是最少等待数量，不能证明精确次数。
+`expect(request, obligationId).toHaveBeenCalled()` 与
+`.toHaveBeenCalledWith({query,headers,body}, options)` 由 Engine 匹配并写入 network
+检查项，省略 `times` 表示至少一次。精确计数（包括 `times:0`）必须提供已停止录制的
+`recordingId`，并且不能带 `timeoutMs`。录制应包住实际触发动作及其完成条件：
+
+```ts
+const recording = await ctx.net.record({match: {method: 'POST', path: '/orders'}});
+await ctx.ui.locator({id: 'submit-order'}).click();
+await ctx.ui.locator({id: 'order-success'}).waitFor();
+const closed = await recording.stop();
+await expect(ctx.net.request({method: 'POST', path: '/orders'}), 'order-request')
+  .toHaveBeenCalled({recordingId: closed.recordingId, times: 1});
+```
+
+Mock 的 `requestBody` 和请求期望的 `body` 使用同一个 `RequestBodyMatch`。
+`fields` 用 JSON Pointer 精确比较标量；`arrays` 选择数组，并对每个元素按相对
+JSON Pointer 比较 `fields`。所有条件同时成立才匹配，缺失字段与 `null` 不等价。
+例如，只接受当前会话的非空事件批次：
+
+```ts
+const body: RequestBodyMatch = {
+  fields: {'/source': 'mobile'},
+  arrays: [{path: '/events', minItems: 1, fields: {'/sessionId': 'current-run'}}],
+};
+```
+
+数组缺失、类型不符、长度不足或任一元素不匹配时，整个条件不匹配；不会只检查
+第一项。`minItems` 必须明确填写，`0` 才允许空数组。标量数组使用空相对 Pointer
+`''` 比较元素本身。protobuf 使用相同规则，显式提供 `messageType` 与完整协议资料，
+数组路径对应真实 repeated 字段，元素路径使用规范 protobuf 字段名。
+
+`wait({recordingId})` 可读取同一窗口的原始事实，返回 `window` 的录制 ID、起止序号及
+匹配条件。Engine 只读取该固定窗口，停止后到达的新请求不会改变原计数；未闭合或不完整
+的窗口不能证明精确次数。实时 `timeoutMs:0` 只读当前范围，不能证明请求不存在。
+取消只关闭当前等待 RPC。
 `ctx.net.capture(match,{decode,timeoutMs,signal})` 返回第一条完整匹配请求及其证据；
 它不创建录制会话，也不改变网络请求原始内容。
 

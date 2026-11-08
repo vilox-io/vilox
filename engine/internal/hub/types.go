@@ -51,6 +51,7 @@ type Device struct {
 	HardwareID   string   `json:"hardwareId"`
 	DeviceID     string   `json:"deviceId"`
 	Platform     string   `json:"platform"`
+	RuntimeKind  string   `json:"runtimeKind"`
 	Capabilities []string `json:"capabilities"`
 }
 
@@ -84,6 +85,8 @@ type Lease struct {
 	AgentID         string `json:"agentId"`
 	HardwareID      string `json:"hardwareId"`
 	DeviceID        string `json:"deviceId"`
+	Platform        string `json:"platform"`
+	RuntimeKind     string `json:"runtimeKind"`
 	WorkspaceID     string `json:"workspaceId"`
 	DefinitionHash  string `json:"definitionHash"`
 	ExpiresAt       int64  `json:"expiresAt"`
@@ -103,12 +106,13 @@ type Member struct {
 	Projects    []string `json:"projects"`
 }
 type Version struct {
-	ID        string `json:"versionId"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Source    string `json:"source"`
-	SHA256    string `json:"sha256"`
-	CreatedAt int64  `json:"createdAt"`
+	ID          string `json:"versionId"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Source      string `json:"source"`
+	SHA256      string `json:"sha256"`
+	CreatedAt   int64  `json:"createdAt"`
+	PublishedBy string `json:"publishedBy,omitempty"`
 }
 type Artifact struct {
 	ID          string `json:"artifactId"`

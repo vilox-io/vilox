@@ -69,13 +69,14 @@ test("operation readback absorbs pending SSE window and dispose rejects old visi
 });
 
 const require = createRequire(import.meta.url);
-let temporary, App, CaseEditor, DeviceCard, RunTable, NetworkPage, SCHEMA_HASH, StudioError, RunForm;
+let temporary, App, CaseEditor, DeviceCard, RunTable, NetworkPage, SCHEMA_HASH, StudioError, RunForm, GoalExecution;
 before(async () => {
   temporary = await mkdtemp(join(tmpdir(), "vilox-snapshot-refresh-"));
   const output = join(temporary, "app.mjs");
   await build({ stdin: { contents: `
     export {StudioError} from ${JSON.stringify(resolve("src/bridge"))};
     export {App} from ${JSON.stringify(resolve("src/App.tsx"))};
+    export {GoalExecution} from ${JSON.stringify(resolve("src/features/GoalExecution.tsx"))};
     export {RunForm} from ${JSON.stringify(resolve("src/features/Forms.tsx"))};
     export {CaseEditor} from ${JSON.stringify(resolve("src/features/Cases.tsx"))};
     export {DeviceCard} from ${JSON.stringify(resolve("src/features/Devices.tsx"))};
@@ -86,14 +87,15 @@ before(async () => {
     define: { "import.meta.env.DEV": "false" }, plugins: [{ name: "snapshot-refresh", setup(builder) {
       builder.onResolve({ filter: /^react$/ }, () => ({ path: "hooks", namespace: "snapshot-refresh" }));
       builder.onResolve({ filter: /^react\// }, args => ({ path: require.resolve(args.path), external: true }));
-      builder.onResolve({ filter: /^\//, namespace: "snapshot-refresh" }, args => ({ path: args.path, external: true }));
+      builder.onResolve({ filter: /^\//, namespace: "snapshot-refresh" }, args => args.path.endsWith("/src/bridge.ts") ? ({ path: args.path, namespace: "file" }) : ({ path: args.path, external: true }));
       builder.onResolve({ filter: /(?:^|\/)bridge$/ }, () => ({ path: "bridge", namespace: "snapshot-refresh" }));
       builder.onLoad({ filter: /.*/, namespace: "snapshot-refresh" }, ({ path }) => ({ contents: path === "bridge"
         ? `export const call=(...args)=>globalThis.__snapshotRefresh.call(...args);
            export const subscribe=(...args)=>globalThis.__snapshotRefresh.subscribe(...args);
            export const startEngine=()=>{throw new Error("no real Engine start");};
+           export {StudioError,requestResultUnconfirmed,readOriginalRequest} from ${JSON.stringify(resolve("src/bridge.ts"))};
            export const requestReference=(method,workspaceId)=>({method,workspaceId,requestId:crypto.randomUUID()});
-           export class StudioError extends Error { constructor(code,message) { super(message); this.code=code; } }`
+           `
         : `export * from ${JSON.stringify(require.resolve("react"))};
            export {default} from ${JSON.stringify(require.resolve("react"))};
            export const useState=value=>globalThis.__snapshotRefreshHooks.state(value);
@@ -107,7 +109,7 @@ before(async () => {
            };
            export const useCallback=(fn,deps)=>globalThis.__snapshotRefreshHooks.memo(()=>fn,deps);` }));
     } }] });
-  ({ App, CaseEditor, DeviceCard, RunTable, NetworkPage, SCHEMA_HASH, StudioError, RunForm } = await import(pathToFileURL(output).href));
+  ({ App, CaseEditor, DeviceCard, RunTable, NetworkPage, SCHEMA_HASH, StudioError, RunForm, GoalExecution } = await import(pathToFileURL(output).href));
 });
 after(async () => { if (temporary) await rm(temporary, { recursive: true }); });
 
@@ -184,7 +186,7 @@ function snapshot(asOf, params, overrides={}) {
   collection,revision:revisions[collection],asOf,unchanged:params.knownRevisions?.[collection]===revisions[collection],
   ...(params.knownRevisions?.[collection]===revisions[collection]?{}:{items:items[collection],...(overrides.next?.[collection]?{nextCursor:overrides.next[collection]}:{})}),
  }]));
- return {schemaHash:SCHEMA_HASH,asOf,workspaces:[{workspaceId:"w",name:"Workspace",root:"/owned"}],devices:overrides.devices??[{deviceId:"device-"+asOf}],candidates:[],manualHolds:[],preparations:[],revisions,pages};
+ return {schemaHash:SCHEMA_HASH,asOf,workspaces:[{workspaceId:"w",name:"Workspace",root:"/owned",apps:{}}],devices:overrides.devices??[{deviceId:"device-"+asOf}],candidates:[],manualHolds:[],preparations:[],revisions,pages};
 }
 test("App live reads update devices without advancing CaseEditor prerequisites or replacing history",async t=>{
  t.mock.timers.enable({apis:["setTimeout"]});let current="10";const env=appEnvironment(async(_method,params)=>snapshot(current,params));
@@ -279,15 +281,14 @@ test("RunForm keeps older versions and sessions reachable through explicit pagin
   env.button("加载更多冻结版本").props.onClick();await env.settle();assert.equal(env.elements(RunForm)[0].props.versions.length,2);
  }finally{env.close();}
 });
-for(const borrow of [false,true])test(`exploration borrows only an explicitly selected session (${borrow})`,async()=>{
- const nativeFormData=globalThis.FormData;let values;
- globalThis.FormData=class {getAll(key){return values[key]??[];}get(key){return values[key]??null;}};
- const env=appEnvironment(async(method,params)=>method==="explore.start"?{runId:"explore",workspaceId:"w"}:snapshot("10",params,{devices:[{deviceId:"a",alias:"Phone A"},{deviceId:"b",alias:"Phone B"}],items:{sessions:[{sessionId:"session-a",deviceId:"a",state:"active"},{sessionId:"session-b",deviceId:"b",state:"active"}]},next:{sessions:"session-cursor"}}));
+for(const borrow of [false,true])test(`App opens only the confirmed two-phase exploration result (${borrow})`,async()=>{
+ const devices=[{deviceId:"a",alias:"Phone A"},{deviceId:"b",alias:"Phone B"}];
+ const sessions=[{workspaceId:"w",sessionId:"session-a",deviceId:"a",state:"active",owner:{kind:"manual",principalId:"human"}},{workspaceId:"w",sessionId:"session-b",deviceId:"b",state:"active",owner:{kind:"manual",principalId:"human"}}];
+ const env=appEnvironment(async(_method,params)=>snapshot("10",params,{devices,items:{sessions},next:{sessions:"session-cursor"}}));
  try{await env.settle();env.button("自然语言探索").props.onClick();await env.settle();assert.ok(env.button("加载更多网络会话"));
-  values={devices:["a"],goal:"Explore original Demo","network:a":borrow?"session-a":"","network:b":"session-b"};
-  let form=env.elements("form").find(value=>value.props.onChange);form.props.onChange({currentTarget:{}});await env.settle();
-  assert.deepEqual(env.elements("select").filter(value=>value.props.name?.startsWith("network:")).map(value=>value.props.name),["network:a"]);
-  form=env.elements("form").find(value=>value.props.onChange);form.props.onSubmit({preventDefault(){},currentTarget:{}});await env.settle();
-  const request=env.requests.find(value=>value.method==="explore.start");assert.deepEqual(request.params.deviceIds,["a"]);assert.deepEqual(request.params.networkSessions,borrow?{a:"session-a"}:{});
- }finally{env.close();globalThis.FormData=nativeFormData;}
+  const goal=env.elements(GoalExecution)[0];assert.equal(goal.props.workspace,"w");assert.deepEqual(goal.props.devices,devices);assert.deepEqual(goal.props.sessions,sessions);
+  assert.equal(env.requests.some(value=>value.method==="explore.start"||value.method==="explore.prepare"),false);
+  const run={runId:"explore",workspaceId:"w",kind:"exploration",definitionHash:"frozen-goal",deviceIds:["a"],networkSessions:borrow?{a:"session-a"}:{}};
+  goal.props.openRun(run);await env.settle();assert.deepEqual(env.studio().selectedRun,run);
+ }finally{env.close();}
 });

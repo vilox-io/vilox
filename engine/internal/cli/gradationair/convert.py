@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 
 def name(node):
@@ -35,6 +36,117 @@ class Converter:
                     code=code, message=message, severity=severity, source=ast.get_source_segment(self.source, node) or '')
         self.diagnostics.append(item)
         return None
+
+    def evidence(self, node):
+        return dict(file=self.path, line=node.lineno, endLine=getattr(node, 'end_lineno', node.lineno),
+                    source=ast.get_source_segment(self.source, node) or '')
+
+    def response_rewriters(self, selected, definitions):
+        result = []
+        for owner in selected:
+            callbacks = dict(definitions)
+            callbacks.update((item.name, item) for item in owner.body
+                             if isinstance(item, ast.FunctionDef))
+            for statement in owner.body:
+                if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+                    continue
+                target = statement.targets[0]
+                if not isinstance(target, ast.Subscript) or not isinstance(target.value, ast.Subscript):
+                    continue
+                registry = target.value
+                if not isinstance(registry.value, ast.Attribute) or registry.value.attr != 'rewrite_rules':
+                    continue
+                try:
+                    direction, endpoint = ast.literal_eval(registry.slice), ast.literal_eval(target.slice)
+                except (ValueError, TypeError):
+                    continue
+                if direction != 'responses' or not isinstance(endpoint, str):
+                    continue
+                binding = dict(self.evidence(statement), endpoint=endpoint, owner=owner.name,
+                               callback=name(statement.value), responseMode='unknown',
+                               metadataReturn='unknown', dataSources=[])
+                try:
+                    parsed = urlsplit('https://' + endpoint)
+                except ValueError:
+                    parsed = None
+                if parsed and parsed.netloc and parsed.path and not parsed.fragment and not parsed.username and not parsed.password:
+                    binding['match'] = dict(host=parsed.netloc, path=parsed.path,
+                                            query=parse_qs(parsed.query, keep_blank_values=True))
+                callback = callbacks.get(binding['callback'])
+                if callback is not None:
+                    binding['callbackSource'] = self.evidence(callback)
+                    arguments = callback.args.posonlyargs + callback.args.args
+                    if len(arguments) == 3:
+                        body_name, headers_name, status_name = [item.arg for item in arguments]
+                        loaded = {}
+                        for item in callback.body:
+                            if isinstance(item, ast.With):
+                                for context in item.items:
+                                    call = context.context_expr
+                                    if not isinstance(call, ast.Call) or name(call.func) != 'open' or not call.args or not isinstance(context.optional_vars, ast.Name):
+                                        continue
+                                    try:
+                                        reference = ast.literal_eval(call.args[0])
+                                    except (ValueError, TypeError):
+                                        continue
+                                    if not isinstance(reference, str) or not reference.lower().endswith('.json'):
+                                        continue
+                                    for assignment in item.body:
+                                        if isinstance(assignment, ast.Assign) and len(assignment.targets) == 1 and isinstance(assignment.targets[0], ast.Name) and isinstance(assignment.value, ast.Call) and name(assignment.value.func) == 'json.load' and len(assignment.value.args) == 1 and name(assignment.value.args[0]) == context.optional_vars.id:
+                                            loaded[assignment.targets[0].id] = dict(self.evidence(call), reference=reference)
+                            if isinstance(item, ast.Assign) and len(item.targets) == 1 and name(item.targets[0]) == body_name:
+                                binding['responseMode'], binding['dataSources'] = 'unknown', []
+                                value = item.value
+                                data_name = name(value)
+                                mode = 'replace'
+                                if isinstance(value, ast.Call) and name(value.func) == 'merge' and len(value.args) == 2 and name(value.args[0]) == body_name:
+                                    data_name, mode = name(value.args[1]), 'merge'
+                                if data_name in loaded:
+                                    binding['responseMode'] = mode
+                                    binding['dataSources'] = [loaded[data_name]]
+                        returns = [item for item in callback.body if isinstance(item, ast.Return)]
+                        if len(returns) == 1 and isinstance(returns[0].value, ast.Tuple) and [name(item) for item in returns[0].value.elts] == [body_name, headers_name, status_name]:
+                            binding['metadataReturn'] = 'callback-parameters'
+                result.append(binding)
+        return result
+
+    def provenance(self, node, definitions):
+        # Preserve the actual oracle and data expressions, including statements
+        # the executable conversion cannot understand. Never evaluate decorators,
+        # fixtures or the response rewriter to discover their values.
+        pending = [node]
+        selected = []
+        seen = set()
+        while pending:
+            current = pending.pop(0)
+            if current.name in seen:
+                continue
+            seen.add(current.name)
+            selected.append(current)
+            dependencies = {argument.arg for argument in current.args.posonlyargs + current.args.args + current.args.kwonlyargs}
+            dependencies.update(name(call.func) for call in ast.walk(current) if isinstance(call, ast.Call))
+            pending.extend(definitions[key] for key in sorted(dependencies) if key in definitions and key not in seen)
+        assertions, attachments, calls, bindings = [], [], [], []
+        for current in selected:
+            for item in ast.walk(current):
+                if isinstance(item, ast.Assert):
+                    assertions.append(self.evidence(item))
+                if isinstance(item, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                    bindings.append(self.evidence(item))
+                if isinstance(item, ast.Call):
+                    calls.append(dict(self.evidence(item), target=name(item.func)))
+                if isinstance(item, ast.Constant) and isinstance(item.value, str) and not item.value.startswith(('http://', 'https://', 'bilibili://')):
+                    if os.path.splitext(item.value)[1].lower() in ('.json', '.yaml', '.yml', '.png', '.jpg', '.jpeg', '.avif', '.webp', '.xmind', '.csv', '.txt'):
+                        attachments.append(dict(self.evidence(item), reference=item.value, owner=current.name))
+        decorators = [self.evidence(item) for item in node.decorator_list]
+        return dict(endLine=getattr(node, 'end_lineno', node.lineno), platform=self.platform,
+                    requirement=ast.get_docstring(node, clean=False) or '',
+                    decorators=decorators,
+                    parameters=[item for item, original in zip(decorators, node.decorator_list)
+                                if isinstance(original, ast.Call) and name(original.func) == 'pytest.mark.parametrize'],
+                    expectations=assertions, dataExpressions=bindings, calls=calls, attachments=attachments,
+                    responseRewriters=self.response_rewriters(selected, definitions),
+                    dependencies=[dict(self.evidence(item), name=item.name) for item in selected[1:]])
 
     def literal(self, node):
         if isinstance(node, ast.Name) and node.id in self.local_values:
@@ -173,6 +285,14 @@ class Converter:
             return dict(file=self.path, tests=[], source='', diagnostics=[dict(file=self.path, line=error.lineno or 1, column=error.offset or 1, code='PYTHON_SYNTAX_ERROR', message=error.msg, severity='error', source=error.text or '')])
         tests = []
         units = []
+        definitions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        imports = []
+        for item in tree.body:
+            if isinstance(item, ast.Import):
+                imports.extend(dict(self.evidence(item), target=alias.name) for alias in item.names)
+            elif isinstance(item, ast.ImportFrom):
+                imports.extend(dict(self.evidence(item), target=(item.module or '') + '.' + alias.name,
+                                    name=item.module or '', reference='.' * item.level) for alias in item.names)
         module_diagnostics = []
         for context in self.contexts:
             item = dict(file=context, line=1, column=1, code='PYTEST_CONTEXT_REVIEW_REQUIRED', message='Convert the implicit fixtures and setup in this conftest.py; legacy context is never imported or executed.', severity='error', source=context)
@@ -198,10 +318,24 @@ class Converter:
             self.local_values = {}
             begin = len(self.diagnostics)
             lines = []
+            parameter_names = set()
+            for decorator in node.decorator_list:
+                if isinstance(decorator, ast.Call) and name(decorator.func) == 'pytest.mark.parametrize' and decorator.args:
+                    try:
+                        names = ast.literal_eval(decorator.args[0])
+                        if isinstance(names, str):
+                            parameter_names.update(part.strip() for part in names.split(','))
+                        elif isinstance(names, (list, tuple)) and all(isinstance(part, str) for part in names):
+                            parameter_names.update(names)
+                    except (ValueError, TypeError):
+                        pass  # The decorator diagnostic retains dynamic expressions.
             # pytest fixtures may mutate network state; never discard their effects.
             arguments = node.args.posonlyargs + node.args.args + node.args.kwonlyargs + ([node.args.vararg] if node.args.vararg else []) + ([node.args.kwarg] if node.args.kwarg else [])
             for argument in arguments:
-                self.diagnostic(argument, 'FIXTURE_MAPPING_REQUIRED', 'Explicitly convert pytest fixture ' + argument.arg + ' and its setup/teardown effects.')
+                if argument.arg in parameter_names:
+                    self.diagnostic(argument, 'PARAMETER_MAPPING_REQUIRED', 'Preserve every parametrized value for ' + argument.arg + ' in explicit TypeScript registrations.')
+                else:
+                    self.diagnostic(argument, 'FIXTURE_MAPPING_REQUIRED', 'Explicitly convert pytest fixture/argument ' + argument.arg + ' and its setup/teardown effects.')
             for decorator in node.decorator_list:
                 marker = name(decorator)
                 if marker in ('pytest.mark.p0', 'pytest.mark.p1', 'pytest.mark.p2', 'pytest.mark.p3'):
@@ -231,10 +365,10 @@ class Converter:
             if self.platform:
                 options['platforms'] = [self.platform]
             units.append(dict(name=node.name, options=options, body=lines, errors=errors, line=node.lineno, file=self.path))
-            tests.append(dict(name=node.name, line=node.lineno, reviewRequired=bool(errors)))
+            tests.append(dict(name=node.name, line=node.lineno, reviewRequired=bool(errors), **self.provenance(node, definitions)))
         if not tests:
             self.diagnostic(tree, 'NO_TESTS_FOUND', 'No top-level pytest test functions were found.')
-        return dict(file=self.path, tests=tests, units=units, diagnostics=self.diagnostics)
+        return dict(file=self.path, tests=tests, units=units, diagnostics=self.diagnostics, imports=imports)
 
 
 def render(unit, title=None):
@@ -269,12 +403,17 @@ def main():
             else:
                 first['options'].pop('platforms', None)
             first_file['rendered'].append(render(first))
+            for file, unit in variants:
+                original = next(test for test in file['tests'] if test['line'] == unit['line'])
+                original.update(registration=title, registrationFile=first_file['file'])
             for file, unit in variants[1:]:
                 file['diagnostics'].append(dict(file=file['file'], line=unit['line'], column=1, code='IDENTICAL_PLATFORM_FLOW_MERGED', message='Identical SDK operations and assertions share the registration in ' + first_file['file'] + '.', severity='info', source=title))
         else:
             for file, unit in variants:
                 display = title if len(variants) == 1 else title + ' [' + os.path.basename(file['file']) + ']'
                 file['rendered'].append(render(unit, display))
+                original = next(test for test in file['tests'] if test['line'] == unit['line'])
+                original.update(registration=display, registrationFile=file['file'])
     for file in result:
         file['source'] = "import {test, expect, data} from '@vilox/test';\n\n// One-time AST import. Review migration.json before removing any review gate.\n\n" + '\n\n'.join(file.pop('rendered')) + '\n'
         file.pop('units', None)

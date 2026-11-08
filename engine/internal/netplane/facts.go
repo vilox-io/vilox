@@ -142,7 +142,7 @@ func (n *Netplane) AttemptFields(ctx context.Context, workspace, binding string,
 		}
 	}
 	if q.MessageType != "" {
-		charge, err := protoSchemaCharge(q.SchemaSources, q.SchemaRoots)
+		charge, err := protoSchemaCharge(q.SchemaSources, q.SchemaRoots, q.SchemaDescriptorBase64)
 		if err != nil {
 			return result, err
 		}
@@ -150,7 +150,7 @@ func (n *Netplane) AttemptFields(ctx context.Context, workspace, binding string,
 			return result, errRuleMemory
 		}
 		defer n.ruleMemory.release(workspace, charge)
-		schemas, err := CompileProto(ctx, q.SchemaSources, q.SchemaRoots)
+		schemas, err := LoadProto(ctx, q.SchemaSources, q.SchemaRoots, q.SchemaDescriptorBase64)
 		if err != nil {
 			return result, err
 		}

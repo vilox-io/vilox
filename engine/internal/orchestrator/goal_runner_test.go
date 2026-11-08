@@ -123,9 +123,10 @@ func TestGoalDecisionReceivesActualBeforeAndAfterContent(t *testing.T) {
 			return
 		}
 		var state struct {
-			ObservedTransitions []goalObservedAction `json:"observedTransitions"`
-			RecentPublicResults []publicActionRecord `json:"recentPublicResults"`
-			Goal                *string              `json:"goal"`
+			Scenes              map[string]json.RawMessage `json:"scenes"`
+			ObservedTransitions []goalObservedAction       `json:"observedTransitions"`
+			RecentPublicResults []publicActionRecord       `json:"recentPublicResults"`
+			Goal                *string                    `json:"goal"`
 		}
 		if err := json.Unmarshal([]byte(messages[0].Content[0].Text), &state); err != nil {
 			t.Error(err)
@@ -144,12 +145,27 @@ func TestGoalDecisionReceivesActualBeforeAndAfterContent(t *testing.T) {
 				return
 			}
 			transition := state.ObservedTransitions[0]
-			if transition.SemanticChange != "changed" || !contains(transition.Before.VisibleText, "previous") || !contains(transition.After.VisibleText, untrusted) {
+			var beforeScene, afterScene struct {
+				VisibleText []string           `json:"visibleText"`
+				VisibleTree []contracts.UINode `json:"visibleTree"`
+				Viewport    map[string]any     `json:"viewport"`
+			}
+			if err := json.Unmarshal(state.Scenes[transition.BeforeScene], &beforeScene); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if err := json.Unmarshal(state.Scenes[transition.AfterScene], &afterScene); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if transition.SemanticChange != "changed" || !contains(beforeScene.VisibleText, "previous") || !contains(afterScene.VisibleText, untrusted) {
 				t.Error("transition does not describe the actual observed UI", transition)
 			}
-			before, _ := json.Marshal(transition.Before.VisibleTree)
-			after, _ := json.Marshal(transition.After.VisibleTree)
-			if !strings.Contains(string(before), "previous") || !strings.Contains(string(after), untrusted) || len(transition.After.Viewport) == 0 {
+			before, _ := json.Marshal(beforeScene.VisibleTree)
+			after, _ := json.Marshal(afterScene.VisibleTree)
+			if !strings.Contains(string(before), "previous") || !strings.Contains(string(after), untrusted) || len(afterScene.Viewport) == 0 {
 				t.Error("actual model wire lost before/after element geometry and values", transition)
 			}
 			if len(state.RecentPublicResults) != 1 || !strings.Contains(state.RecentPublicResults[0].PublicExplanation, untrusted) || state.RecentPublicResults[0].Result != "settled_ok" {

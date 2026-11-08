@@ -36,7 +36,7 @@ INSERT INTO docs(kind,id,workspace,body,created)
 const documentBlockBytes = 1 << 20
 
 func plainDocumentUpsert(doc Doc) bool {
-	return doc.Kind != "evidence" && doc.Expected == nil && !doc.ReadOnly && !doc.Delete && !doc.CreateOnly
+	return doc.Kind != "evidence" && doc.Expected == nil && !doc.ReadOnly && !doc.Delete && !doc.CreateOnly && doc.Check == nil && doc.OwnerGuard == nil
 }
 
 // writeDocumentBlock changes statements, not transaction boundaries. Guards,

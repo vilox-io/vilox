@@ -206,13 +206,13 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 		err = s.n.DB.Batch(ctx, docs, "network.android_capture_prepare_intent", r.Capture.CaptureID, captureEvent(r))
 	}
 	if err == nil {
-		s.n.listeners[sessionID].session.AndroidCaptureID = r.Capture.CaptureID
+		s.n.listeners[sessionID].session.Capture.Facts.NativeCaptureID = r.Capture.CaptureID
 	}
 	s.n.mu.Unlock()
 	if err != nil {
 		return contracts.AndroidNetworkCapture{}, err
 	}
-	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying})
+	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying})
 	return s.receive(ctx, r, 1, result, callErr)
 }
 
@@ -253,6 +253,9 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 	prior, exists, err := s.request(ctx, r.Capture.PrincipalID, workspace, requestID, kind, hash)
 	if err != nil || exists {
 		s.n.mu.Unlock()
+		if err == nil && (kind == "start" || kind == "stop") {
+			return s.waitStatus(ctx, workspace, id, requestID)
+		}
 		return prior.Capture, err
 	}
 	// Stop is selected once, including its relative native budget. A new
@@ -261,7 +264,10 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 		s.n.mu.Unlock()
 		return r.Capture, errors.New("ANDROID_CAPTURE_STOP_ALREADY_ADMITTED")
 	}
-	if r.Pending || r.Plan.PlanHash == "" || r.Capture.State == "closed" || kind != "stop" && r.Capture.EngineInstance != s.config.EngineInstance {
+	// Consent finishes only after the real Activity result and onDestroy.
+	// Its owner may independently cancel that exact capture using Stop.
+	cancelConsent := kind == "stop" && r.Pending && r.LastKind == "consent" && r.Plan.PlanHash != ""
+	if r.Pending && !cancelConsent || r.Plan.PlanHash == "" || r.Capture.State == "closed" || kind != "stop" && r.Capture.EngineInstance != s.config.EngineInstance {
 		s.n.mu.Unlock()
 		return r.Capture, errors.New("ANDROID_CAPTURE_RECONCILIATION_REQUIRED")
 	}
@@ -296,7 +302,13 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 	} else {
 		result, err = s.config.Adapter.NetworkCaptureConsent(ctx, r.Device, r.Plan, q)
 	}
-	return s.receive(ctx, r, rev+1, result, err)
+	c, err := s.receive(ctx, r, rev+1, result, err)
+	if err == nil && (kind == "start" && c.State == "starting" || kind == "stop" && c.State == "stopping") {
+		// The immutable admission and its first receipt are durable before
+		// waiting. Status follows that request; it cannot dispatch it again.
+		return s.waitStatus(ctx, workspace, id, requestID)
+	}
+	return c, err
 }
 
 // Receipt persistence has its own short durability deadline, not a native task

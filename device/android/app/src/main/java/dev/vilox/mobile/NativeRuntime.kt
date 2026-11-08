@@ -36,8 +36,8 @@ internal class NativeRuntime(
         .put("deviceId", config.deviceId).put("platform", "android")
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
-    fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
-        val started = android.os.SystemClock.elapsedRealtimeNanos()
+    fun request(path: String, payload: JSONObject, readCurrent: () -> Unit): JSONObject {
+        val started = System.nanoTime()
         try {
         when (path) {
             "/v2/hello" -> return synchronized(lifecycle) {
@@ -74,22 +74,34 @@ internal class NativeRuntime(
                     "events" -> "NativeNetworkCaptureEventsRequest"
                     else -> "NativeNetworkCaptureMutationRequest"
                 }
-                validator.validate(requestSchema, payload)
-                return networkCapture.request(path, payload).also {
+                val method = path.substringAfterLast('/')
+                var stage = "request_validation"
+                try {
+                    validator.validate(requestSchema, payload)
+                    stage = "dispatch"
+                    val result = networkCapture.request(path, payload, readCurrent)
+                    stage = "response_validation"
                     val resultSchema = when (path.substringAfterLast('/')) {
                         "routing" -> "NativeNetworkCaptureRoutingResult"
                         "events" -> "NativeNetworkCaptureEventsResult"
                         else -> "NativeNetworkCaptureResult"
                     }
-                    validator.validate(resultSchema, it)
+                    validator.validate(resultSchema, result)
+                    return result
+                } catch (error: Exception) {
+                    android.util.Log.w("ViloxNative", "network_capture_failed method=$method stage=$stage category=${networkCaptureFailureCategory(error)}")
+                    throw error
                 }
             }
             "/v2/execute" -> {
                 validator.validate("NativeCommand", payload)
                 validator.validate("input:" + payload.getString("operation"), payload.getJSONObject("params"))
+                val timeoutMs = payload.getLong("timeoutMs")
+                val startedMs = started / 1_000_000
+                val deadlineMs = if (timeoutMs > Long.MAX_VALUE - startedMs) Long.MAX_VALUE else startedMs + timeoutMs
                 val (native, admission) = synchronized(lifecycle) {
                     Pair(executor, session.begin(payload.getString("requestId"),
-                        payload.getString("sessionId"), payload.getString("sequence")))
+                        payload.getString("sessionId"), payload.getString("sequence"), deadlineMs))
                 }
                 return when (admission) {
                     is ExecutionSession.Admission.Rejected -> encoded(admission.reply)
@@ -143,7 +155,9 @@ internal class NativeRuntime(
                     checkRead()
                     val result = when (path) {
                         "/v2/observe" -> native.observe(payload.getString("projection"), checkRead)
-                        "/v2/candidate" -> native.candidate(checkRead)
+                        "/v2/candidate" -> native.candidate(checkRead, payload.getJSONArray("fields").let { fields ->
+                            (0 until fields.length()).map { fields.getString(it) }.toSet()
+                        })
                         else -> native.appContext(current.id, checkRead)
                     }
                     checkRead()
@@ -159,7 +173,9 @@ internal class NativeRuntime(
                 }
                 catch (error: StableCapture.Unavailable) {
                     android.util.Log.w("ViloxNative", "native capture unavailable: $path ${error.cause?.message ?: error.message}")
-                    throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED")
+                    // Budget/SDK unavailability is not proof of a changed
+                    // capture and must not trigger changed-capture resampling.
+                    throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_FAILED")
                 }
                 catch (error: Exception) {
                     android.util.Log.e("ViloxNative", "native read failed: $path", error)
@@ -170,7 +186,7 @@ internal class NativeRuntime(
         }
         } finally {
             android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
-                " sessionId=" + session.id + " duration_ns=" + (android.os.SystemClock.elapsedRealtimeNanos() - started))
+                " sessionId=" + session.id + " duration_ns=" + (System.nanoTime() - started))
             if (!path.startsWith("/v2/network-capture/") && RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped", "restart_required"))) {
                 // Notification delivery cannot change the already-recorded
                 // native outcome or prevent its original result being read.

@@ -288,7 +288,7 @@ func (h *Hub) authorize(tx *sql.Tx, p principal, r Request) error {
 	if agentOnly {
 		return agentAccess(tx, p, r.TeamID, r.ProjectID)
 	}
-	if p.kind == "agent" && (r.Method == "tasks.get" || r.Method == "requests.get" || r.Method == "versions.get") {
+	if p.kind == "agent" && (r.Method == "tasks.get" || r.Method == "requests.get" || r.Method == "versions.get" || r.Method == "artifacts.get") {
 		return agentAccess(tx, p, r.TeamID, r.ProjectID)
 	}
 	admin := r.Method == "members.put" || r.Method == "members.remove" || r.Method == "members.list" || r.Method == "agents.register" || r.Method == "agents.list" || r.Method == "projects.create"

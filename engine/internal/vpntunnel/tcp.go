@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -14,15 +16,37 @@ import (
 	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 type TCPDestination struct {
+	NativeConnectionID  string   `json:"nativeConnectionId,omitempty"`
 	Source              string   `json:"source"`
 	OriginalDestination string   `json:"originalDestination"`
 	Protocol            string   `json:"protocol"`
 	Host                string   `json:"host,omitempty"`
 	ServerName          string   `json:"serverName,omitempty"`
 	ALPN                []string `json:"alpn,omitempty"`
+}
+
+func newNativeConnectionID() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value[:]), nil
+}
+
+func validNativeConnectionID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func closeTCPWrite(conn net.Conn) error {
@@ -34,10 +58,95 @@ func closeTCPWrite(conn net.Conn) error {
 }
 
 type Event struct {
-	Kind              string         `json:"kind"`
-	Destination       TCPDestination `json:"destination"`
-	ActualDestination string         `json:"actualDestination,omitempty"`
-	Error             string         `json:"error,omitempty"`
+	Kind              string              `json:"kind"`
+	Destination       TCPDestination      `json:"destination"`
+	ActualDestination string              `json:"actualDestination,omitempty"`
+	Error             string              `json:"error,omitempty"`
+	Relay             *TCPRelayFacts      `json:"relay,omitempty"`
+	TCPInspection     *TCPInspectionFacts `json:"tcpInspection,omitempty"`
+}
+
+// Inspection is of a fresh client's original offset-zero TCP stream. The
+// positive retirement observation belongs to Tunnel, not the parser's error.
+type TCPInspectionFacts struct {
+	Producer                   string `json:"producer"`
+	Phase                      string `json:"phase"`
+	ClientOffset               *int64 `json:"clientOffset"`
+	ClientBytes                *int64 `json:"clientBytes"`
+	ReadResult                 string `json:"readResult"`
+	CompletionBeforeRetirement bool   `json:"completionBeforeRetirement"`
+	ApplicationIngress         string `json:"applicationIngress"`
+}
+
+func (e Event) EmptyBeforeApplication() bool {
+	f := e.TCPInspection
+	return e.Kind == "tcp_failed" && validNativeConnectionID(e.Destination.NativeConnectionID) && f != nil &&
+		f.Producer == "go_vpn_tcp_initial_inspection" && f.Phase == "initial_client_read" &&
+		f.ClientOffset != nil && *f.ClientOffset == 0 && f.ClientBytes != nil && *f.ClientBytes == 0 &&
+		f.ReadResult == "eof" && f.CompletionBeforeRetirement && f.ApplicationIngress == "not_started"
+}
+
+type tcpInspectionError struct {
+	cause error
+	facts TCPInspectionFacts
+}
+
+func (e *tcpInspectionError) Error() string { return e.cause.Error() }
+func (e *tcpInspectionError) Unwrap() error { return e.cause }
+
+// Count source reads before the prefix writer: its capacity error must never
+// turn bytes already read from the client into a zero-byte proof.
+type tcpInspectionReader struct {
+	io.Reader
+	bytes  int64
+	result string
+}
+
+func (r *tcpInspectionReader) Read(data []byte) (int, error) {
+	n, err := r.Reader.Read(data)
+	r.bytes += int64(n)
+	switch {
+	case err == io.EOF:
+		r.result = "eof"
+	case err != nil:
+		r.result = "read_error"
+	default:
+		r.result = "data"
+	}
+	return n, err
+}
+
+func (r *tcpInspectionReader) failure(phase string, err error) error {
+	offset, count := int64(0), r.bytes
+	ingress := "inspection_started"
+	if phase == "initial_client_read" {
+		ingress = "not_started"
+	}
+	return &tcpInspectionError{cause: err, facts: TCPInspectionFacts{Producer: "go_vpn_tcp_initial_inspection",
+		Phase: phase, ClientOffset: &offset, ClientBytes: &count, ReadResult: r.result, ApplicationIngress: ingress}}
+}
+
+type TCPRelayDirectionFacts struct {
+	Direction string `json:"direction"`
+	Bytes     int64  `json:"bytes"`
+	// This is the owner's lock-ordered observation after io.Copy returns,
+	// not an absolute timestamp of its physical return or proof of App reads.
+	CopyCompletionBeforeRetirement bool `json:"copyCompletionBeforeRetirement"`
+	// EOF only means io.Copy returned nil. Local retirement can produce it.
+	EOF                 bool   `json:"eof"`
+	CopyError           string `json:"copyError,omitempty"`
+	ShutdownAttempted   bool   `json:"shutdownAttempted"`
+	ShutdownError       string `json:"shutdownError,omitempty"`
+	ShutdownDisposition string `json:"shutdownDisposition"`
+}
+
+// Retired relay producers are not a successful capture or socket-close proof.
+// Keep the original errors before pump's exact double-EOF normalization.
+type TCPRelayFacts struct {
+	DeviceToCarrier  TCPRelayDirectionFacts `json:"deviceToCarrier"`
+	CarrierToDevice  TCPRelayDirectionFacts `json:"carrierToDevice"`
+	Cancelled        bool                   `json:"cancelled"`
+	RetirementReason string                 `json:"retirementReason"`
 }
 
 func (t *Tunnel) publish(event Event) error {
@@ -48,10 +157,14 @@ func (t *Tunnel) publish(event Event) error {
 		t.mu.Lock()
 		t.errors = append(t.errors, err)
 		t.mu.Unlock()
-		t.Stop()
+		t.stop(retirementEventPublicationFailed)
 		return err
 	}
 	return nil
+}
+
+func transportDestination(id *stack.TransportEndpointID, protocol string) TCPDestination {
+	return TCPDestination{Source: net.JoinHostPort(id.RemoteAddress.String(), strconv.Itoa(int(id.RemotePort))), OriginalDestination: net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), Protocol: protocol}
 }
 
 type prefixBuffer struct{ bytes.Buffer }
@@ -76,13 +189,13 @@ func (p *helloProbe) Write(raw []byte) (int, error) { return len(raw), nil }
 func (p *helloProbe) SetDeadline(time.Time) error   { return nil }
 
 func inspectTCP(ctx context.Context, conn adapter.TCPConn) (TCPDestination, io.Reader, error) {
-	id := conn.ID()
-	destination := TCPDestination{Source: net.JoinHostPort(id.RemoteAddress.String(), strconv.Itoa(int(id.RemotePort))), OriginalDestination: net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort))), Protocol: "opaque"}
+	destination := transportDestination(conn.ID(), "opaque")
 	var prefix prefixBuffer
-	reader := bufio.NewReader(io.TeeReader(conn, &prefix))
+	source := &tcpInspectionReader{Reader: conn}
+	reader := bufio.NewReader(io.TeeReader(source, &prefix))
 	first, err := reader.Peek(1)
 	if err != nil {
-		return destination, nil, err
+		return destination, nil, source.failure("initial_client_read", err)
 	}
 	if first[0] == 0x16 {
 		observed := errors.New("CLIENT_HELLO_OBSERVED")
@@ -93,17 +206,17 @@ func inspectTCP(ctx context.Context, conn adapter.TCPConn) (TCPDestination, io.R
 			return nil, observed
 		}})
 		if err := probe.HandshakeContext(ctx); !errors.Is(err, observed) {
-			return destination, nil, err
+			return destination, nil, source.failure("tls_client_hello", err)
 		}
 	} else if isHTTPPrefix(reader) {
 		request, err := http.ReadRequest(reader)
 		if err != nil {
-			return destination, nil, err
+			return destination, nil, source.failure("http_request_headers", err)
 		}
 		destination.Protocol, destination.Host = "http", request.Host
-		if request.ProtoMajor == 2 {
-			destination.Protocol = "h2c"
-		}
+		// HTTP/2 prior knowledge belongs to the same HTTP carrier. The full
+		// preface and every buffered byte are replayed for Engine to select
+		// its HTTP protocol owner; no new carrier protocol is introduced.
 	}
 	return destination, io.MultiReader(bytes.NewReader(prefix.Bytes()), conn), nil
 }

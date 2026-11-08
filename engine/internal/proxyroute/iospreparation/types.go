@@ -108,6 +108,13 @@ type Record struct {
 	TrustVerified   bool      `json:"trustVerified"`
 	AppTLSVerified  bool      `json:"appTlsVerified"`
 	RestoreVerified bool      `json:"restoreVerified"`
+	EndpointAddress string    `json:"endpointAddress,omitempty"`
+	Detached        bool      `json:"detached,omitempty"`
+}
+
+type SessionPlatform interface {
+	HasSessionAuthorization(Plan) bool
+	SetSessionEndpoint(context.Context, Plan, Swap, string) (SwapReceipt, error)
 }
 
 // Swap is one transaction: compare pinned inventory/configuration under the

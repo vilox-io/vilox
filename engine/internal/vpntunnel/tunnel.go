@@ -1,5 +1,5 @@
 // Package vpntunnel owns packet transport and its confirmed retirement. Native
-// consent, UID selection and the protected socket callback belong to Android.
+// consent, App selection and protected device sockets belong to the platform.
 package vpntunnel
 
 import (
@@ -7,11 +7,10 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strconv"
+	"net/netip"
 	"sync"
 	"syscall"
 
-	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
 	"github.com/xjasonlyu/tun2socks/v2/core/device/iobased"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -24,51 +23,94 @@ type Config struct {
 	OpenTCP func(context.Context, TCPDestination) (net.Conn, error)
 	// Every socket, including DNS and the carrier, must use the protected dialer.
 	DialContext func(context.Context, string, string) (net.Conn, error)
-	DNSAddress  string
-	OnEvent     func(Event) error
+	// VirtualDNSAddresses are the DNS service endpoints advertised by the
+	// native VPN owner. Only these addresses map to DNSAddress; no service is
+	// installed implicitly when the list is empty.
+	VirtualDNSAddresses []netip.Addr
+	DNSAddress          string
+	OnEvent             func(Event) error
 }
 
 type Tunnel struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	config      Config
-	packets     io.ReadWriteCloser
-	link        *iobased.Endpoint
-	stack       *stack.Stack
-	mu          sync.Mutex
-	closed      bool
-	connections map[net.Conn]bool
-	errors      []error
-	closeErrors []error
-	wg          sync.WaitGroup
-	once        sync.Once
-	done        chan struct{}
-	ready       chan struct{}
+	ctx              context.Context
+	parent           context.Context
+	cancel           context.CancelFunc
+	config           Config
+	packets          *packetIO
+	link             *iobased.Endpoint
+	stack            *stack.Stack
+	mu               sync.Mutex
+	closed           bool
+	retirementReason retirementReason
+	connections      map[net.Conn]*connectionState
+	errors           []error
+	closeErrors      []error
+	wg               sync.WaitGroup
+	once             sync.Once
+	done             chan struct{}
+	ready            chan struct{}
+	readyOnce        sync.Once
 }
 
-// New adopts packets after successful construction. Stop closes that exact
-// packet source and every admitted transport; Wait confirms all producers exit.
+type connectionState struct {
+	tcp *TCPDestination
+}
+
+type retirementReason string
+
+const (
+	retirementExternalStop             retirementReason = "external_stop"
+	retirementParentCancelled          retirementReason = "parent_cancelled"
+	retirementTUNIOFailed              retirementReason = "tun_io_failed"
+	retirementEventPublicationFailed   retirementReason = "event_publication_failed"
+	retirementConstructionFailed       retirementReason = "construction_failed"
+	retirementConnectionIdentityFailed retirementReason = "connection_identity_failed"
+)
+
+// ConstructionError records the cleanup performed before New returns an error.
+// PacketClosed is independent from the confirmed retirement of every producer.
+type ConstructionError struct {
+	Cause            error
+	PacketClosed     bool
+	ProducersRetired bool
+}
+
+func (e *ConstructionError) Error() string { return e.Cause.Error() }
+func (e *ConstructionError) Unwrap() error { return e.Cause }
+
+// New adopts packets on entry, including failure. The caller must never close
+// it again. A construction error is returned only after link/stack producers
+// have joined; ConstructionError retains any failure to close the packet source.
 func New(ctx context.Context, packets io.ReadWriteCloser, config Config) (*Tunnel, error) {
-	if config.DialContext == nil || config.OpenTCP == nil {
-		return nil, errors.New("protected dialer required")
+	if packets == nil {
+		return nil, &ConstructionError{Cause: errors.New("packet source required"), ProducersRetired: true}
 	}
-	observed := &packetIO{ReadWriteCloser: packets, failed: make(chan error, 1)}
+	// The owner records why retirement starts before propagating cancellation.
+	// The one monitor below still propagates the parent's cancellation/deadline.
+	tunnelCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	t := &Tunnel{ctx: tunnelCtx, parent: ctx, cancel: cancel, config: config, connections: map[net.Conn]*connectionState{}, done: make(chan struct{}), ready: make(chan struct{})}
+	observed := &packetIO{ReadWriteCloser: packets, failed: make(chan error, 1), ctx: tunnelCtx, ready: t.ready}
+	t.packets = observed
+	if err := ctx.Err(); err != nil {
+		return nil, t.constructionFailure(err, retirementParentCancelled)
+	}
+	if config.DialContext == nil || config.OpenTCP == nil {
+		return nil, t.constructionFailure(errors.New("protected dialer required"), retirementConstructionFailed)
+	}
+	if err := validateDNSService(config); err != nil {
+		return nil, t.constructionFailure(err, retirementConstructionFailed)
+	}
 	link, err := iobased.New(observed, 1500, 0)
 	if err != nil {
-		return nil, err
+		return nil, t.constructionFailure(err, retirementConstructionFailed)
 	}
-	tunnelCtx, cancel := context.WithCancel(ctx)
-	t := &Tunnel{ctx: tunnelCtx, cancel: cancel, config: config, packets: packets, link: link, connections: map[net.Conn]bool{}, done: make(chan struct{}), ready: make(chan struct{})}
-	t.stack, err = core.CreateStack(&core.Config{LinkEndpoint: link, TransportHandler: t})
-	if err != nil {
-		cancel()
-		t.mu.Lock()
-		t.closed = true
-		t.mu.Unlock()
-		close(t.ready)
-		return nil, err
+	t.link = link
+	if err = t.configureStack(); err != nil {
+		return nil, t.constructionFailure(err, retirementConstructionFailed)
 	}
-	close(t.ready)
+	if err = ctx.Err(); err != nil {
+		return nil, t.constructionFailure(err, retirementParentCancelled)
+	}
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
@@ -77,28 +119,47 @@ func New(ctx context.Context, packets io.ReadWriteCloser, config Config) (*Tunne
 			if tunnelCtx.Err() == nil {
 				t.mu.Lock()
 				t.errors = append(t.errors, err)
+				t.recordRetirementLocked(retirementTUNIOFailed)
 				t.mu.Unlock()
+				t.stop(retirementTUNIOFailed)
 				_ = t.publish(Event{Kind: "tun_io_failed", Error: err.Error()})
 			}
+		case <-ctx.Done():
+			t.stop(retirementParentCancelled)
 		case <-tunnelCtx.Done():
 		}
-		t.Stop()
 	}()
+	if err := ctx.Err(); err != nil {
+		return nil, t.constructionFailure(err, retirementParentCancelled)
+	}
+	t.readyOnce.Do(func() { close(t.ready) })
 	return t, nil
 }
 
+func (t *Tunnel) constructionFailure(cause error, reason retirementReason) error {
+	t.stop(reason)
+	retirement := t.Wait(context.Background())
+	return &ConstructionError{Cause: errors.Join(cause, retirement), PacketClosed: t.packets.closeErr == nil, ProducersRetired: t.Retired()}
+}
+
 func (t *Tunnel) admit(conn net.Conn) bool {
-	<-t.ready // packet dispatch may start while CreateStack is still configuring.
+	<-t.ready // Configuration must finish before a transport is admitted.
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	// Parent cancellation must also fence admission if the monitor has not
+	// been scheduled yet. No connection can dispatch through that gap.
+	if t.parent.Err() != nil {
+		t.recordRetirementLocked(retirementParentCancelled)
+	}
 	if t.closed {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			t.closeErrors = append(t.closeErrors, err)
 		}
+		t.mu.Unlock()
 		return false
 	}
-	t.connections[conn] = true
+	t.connections[conn] = &connectionState{}
 	t.wg.Add(1)
+	t.mu.Unlock()
 	return true
 }
 func (t *Tunnel) finish(conn net.Conn, err error) {
@@ -143,15 +204,56 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 		return
 	}
 	go func() {
-		destination, prefix, err := inspectTCP(t.ctx, conn)
-		if err == nil {
+		nativeConnectionID, identityErr := newNativeConnectionID()
+		if identityErr != nil {
+			failure := errors.New("TCP_CONNECTION_ID_UNAVAILABLE")
+			t.mu.Lock()
+			t.errors = append(t.errors, failure)
+			t.mu.Unlock()
+			t.stop(retirementConnectionIdentityFailed)
+			t.finish(conn, failure)
+			return
+		}
+		id := conn.ID()
+		dns := t.isVirtualDNS(id.LocalAddress) && id.LocalPort == 53
+		var destination TCPDestination
+		var prefix io.Reader
+		var err error
+		var inspection *TCPInspectionFacts
+		if dns {
+			// DNS over TCP has its own length-prefixed stream. It never
+			// enters HTTP/TLS inspection or the transparent HTTP carrier.
+			destination, prefix = transportDestination(id, "dns"), conn
+		} else {
+			destination, prefix, err = inspectTCP(t.ctx, conn)
+		}
+		destination.NativeConnectionID = nativeConnectionID
+		t.mu.Lock()
+		var failedInspection *tcpInspectionError
+		if errors.As(err, &failedInspection) {
+			facts := failedInspection.facts
+			facts.CompletionBeforeRetirement = t.retirementReason == "" && t.ctx.Err() == nil && t.parent.Err() == nil
+			inspection = &facts
+		}
+		t.connections[conn].tcp = &destination
+		t.mu.Unlock()
+		if err == nil && !dns {
 			err = t.publish(Event{Kind: "tcp_observed", Destination: destination})
 		}
 		if err == nil {
 			var remote net.Conn
-			remote, err = t.config.OpenTCP(t.ctx, destination)
+			if dns {
+				remote, err = t.config.DialContext(t.ctx, "tcp", t.config.DNSAddress)
+				if err == nil {
+					err = t.publish(Event{Kind: "tcp_dns_opened", Destination: destination, ActualDestination: t.config.DNSAddress})
+				}
+			} else {
+				remote, err = t.config.OpenTCP(t.ctx, destination)
+			}
 			if err == nil {
 				err = t.pump(conn, prefix, remote, remote)
+			} else if remote != nil {
+				t.closeTransport(remote)
 			}
 		}
 		var retirement *carrierRetirementError
@@ -161,7 +263,17 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 			t.mu.Unlock()
 		}
 		if err != nil && t.ctx.Err() == nil {
-			err = errors.Join(err, t.publish(Event{Kind: "tcp_failed", Destination: destination, Error: err.Error()}))
+			event := Event{Kind: "tcp_failed", Destination: destination, Error: err.Error(), TCPInspection: inspection}
+			publicationErr := t.publish(event)
+			if publicationErr == nil && t.config.OnEvent != nil && event.EmptyBeforeApplication() {
+				// The event owner accepted the original EOF and connection proof.
+				// Repeating it as an unattributed capture error would discard
+				// that provenance at the final native receipt. Capture consumers
+				// still require the synchronized journal and retained proof.
+				err = nil
+			} else {
+				err = errors.Join(err, publicationErr)
+			}
 		}
 		t.finish(conn, err)
 	}()
@@ -171,21 +283,33 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 	retireCancellation := t.closeOnCancel(remote, device)
 	defer retireCancellation()
 	type relayResult struct {
+		facts                TCPRelayDirectionFacts
 		copyErr, shutdownErr error
 	}
 	results := make(chan relayResult, 2)
-	relay := func(destination net.Conn, source io.Reader) {
+	relay := func(direction string, destination net.Conn, source io.Reader) {
 		var result relayResult
-		_, result.copyErr = io.Copy(destination, source)
+		result.facts.Direction = direction
+		result.facts.Bytes, result.copyErr = io.Copy(destination, source)
+		t.mu.Lock()
+		result.facts.CopyCompletionBeforeRetirement = t.retirementReason == ""
+		t.mu.Unlock()
+		result.facts.EOF = result.copyErr == nil
 		if result.copyErr == nil {
 			// EOF retires only this direction. Full close can discard the
 			// peer's queued response (and makes gonet RST unread TCP data).
+			result.facts.ShutdownAttempted = true
 			result.shutdownErr = closeTCPWrite(destination)
+			if result.shutdownErr != nil {
+				result.facts.ShutdownError = result.shutdownErr.Error()
+			}
+		} else {
+			result.facts.CopyError = result.copyErr.Error()
 		}
 		results <- result
 	}
-	go relay(remote, deviceReader)
-	go relay(device, remoteReader)
+	go relay("device_to_carrier", remote, deviceReader)
+	go relay("carrier_to_device", device, remoteReader)
 	first := <-results
 	if first.copyErr != nil || first.shutdownErr != nil && !errors.Is(first.shutdownErr, syscall.ENOTCONN) {
 		// A real read/write/half-close failure cannot leave its opposite
@@ -195,8 +319,47 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 		t.closeTransport(device)
 	}
 	second := <-results
+	for _, result := range []*relayResult{&first, &second} {
+		switch {
+		case !result.facts.ShutdownAttempted:
+			result.facts.ShutdownDisposition = "not_attempted"
+		case result.shutdownErr == nil:
+			result.facts.ShutdownDisposition = "completed"
+		case first.copyErr == nil && second.copyErr == nil && errors.Is(result.shutdownErr, syscall.ENOTCONN):
+			result.facts.ShutdownDisposition = "peer_already_closed"
+		default:
+			result.facts.ShutdownDisposition = "failed"
+		}
+	}
 	t.closeTransport(remote)
 	t.closeTransport(device)
+	// Ownership is the admitted connection object, never an endpoint/time
+	// lookup. Stop does not remove it; finish releases it after this event.
+	t.mu.Lock()
+	state := t.connections[device]
+	admittedTCP := state != nil && state.tcp != nil
+	var destination TCPDestination
+	if admittedTCP {
+		destination = *state.tcp
+	}
+	reason := string(t.retirementReason)
+	if reason == "" {
+		reason = "none"
+	}
+	cancelled := t.ctx.Err() != nil
+	t.mu.Unlock()
+	var publicationErr error
+	if admittedTCP {
+		facts := TCPRelayFacts{Cancelled: cancelled, RetirementReason: reason}
+		for _, result := range [2]relayResult{first, second} {
+			if result.facts.Direction == "device_to_carrier" {
+				facts.DeviceToCarrier = result.facts
+			} else {
+				facts.CarrierToDevice = result.facts
+			}
+		}
+		publicationErr = t.publish(Event{Kind: "tcp_retired", Destination: destination, Relay: &facts})
+	}
 	// A peer may finish both TCP FINs before the final shutdownWrite reaches
 	// its kernel socket. Accept ENOTCONN only with EOF from both copies; it is
 	// never permission to hide a read/write failure or an unknown Close.
@@ -208,7 +371,7 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 			second.shutdownErr = nil
 		}
 	}
-	return errors.Join(first.copyErr, first.shutdownErr, second.copyErr, second.shutdownErr)
+	return errors.Join(first.copyErr, first.shutdownErr, second.copyErr, second.shutdownErr, publicationErr)
 }
 
 func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
@@ -218,20 +381,30 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 	go func() {
 		id := conn.ID()
 		port := id.LocalPort
-		destination := TCPDestination{Source: net.JoinHostPort(id.RemoteAddress.String(), strconv.Itoa(int(id.RemotePort))), OriginalDestination: net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(port))), Protocol: "udp"}
+		destination := transportDestination(id, "udp")
+		virtualDNS := t.isVirtualDNS(id.LocalAddress)
+		if virtualDNS && port != 53 {
+			err := t.publish(Event{Kind: "dns_service_refused", Destination: destination})
+			t.finish(conn, err)
+			return
+		}
 		if port == 443 {
 			err := t.publish(Event{Kind: "udp443_blocked", Destination: destination})
 			t.finish(conn, err)
 			return
 		}
-		if port != 53 || t.config.DNSAddress == "" {
+		if port != 53 {
 			err := errors.New("UDP_PROTOCOL_UNSUPPORTED")
 			t.finish(conn, errors.Join(err, t.publish(Event{Kind: "udp_unsupported", Destination: destination, Error: err.Error()})))
 			return
 		}
-		remote, err := t.config.DialContext(t.ctx, "udp", t.config.DNSAddress)
+		actual := destination.OriginalDestination
+		if virtualDNS {
+			actual = t.config.DNSAddress
+		}
+		remote, err := t.config.DialContext(t.ctx, "udp", actual)
 		if err == nil {
-			err = t.publish(Event{Kind: "udp_dns_opened", Destination: destination, ActualDestination: t.config.DNSAddress})
+			err = t.publish(Event{Kind: "udp_dns_opened", Destination: destination, ActualDestination: actual})
 			if err == nil {
 				err = t.pumpDatagrams(conn, remote)
 			}
@@ -279,23 +452,56 @@ func (t *Tunnel) pumpDatagrams(device, remote net.Conn) error {
 	return errors.Join(first, second)
 }
 
-func (t *Tunnel) Stop() {
-	t.once.Do(func() {
-		t.cancel()
-		t.mu.Lock()
+// recordRetirementLocked is the single transition shared with copy-completion
+// observations. The first cause and admission fence cannot be overwritten.
+func (t *Tunnel) recordRetirementLocked(reason retirementReason) {
+	if t.retirementReason == "" {
+		t.retirementReason = reason
 		t.closed = true
+	}
+}
+
+// Stop means an external caller requested resource retirement; internal causes
+// use stop directly rather than inferring a more specific caller's intent.
+func (t *Tunnel) Stop() { t.stop(retirementExternalStop) }
+
+func (t *Tunnel) stop(reason retirementReason) {
+	t.mu.Lock()
+	t.recordRetirementLocked(reason)
+	t.mu.Unlock()
+	t.once.Do(func() {
+		t.mu.Lock()
 		connections := make([]net.Conn, 0, len(t.connections))
 		for conn := range t.connections {
 			connections = append(connections, conn)
 		}
 		t.mu.Unlock()
+		t.cancel()
+		t.readyOnce.Do(func() { close(t.ready) })
 		for _, conn := range connections {
 			t.closeTransport(conn)
 		}
-		t.closeTransport(t.packets)
-		t.link.Close()
-		t.stack.Close()
-		go func() { t.wg.Wait(); t.link.Wait(); t.stack.Wait(); close(t.done) }()
+		if err := t.packets.Close(); err != nil {
+			t.mu.Lock()
+			t.closeErrors = append(t.closeErrors, err)
+			t.mu.Unlock()
+		}
+		if t.link != nil {
+			t.link.Close()
+		}
+		if t.stack != nil {
+			t.stack.Close()
+		}
+		go func() {
+			t.wg.Wait()
+			if t.link != nil {
+				t.link.Wait()
+			}
+			if t.stack != nil {
+				t.stack.Wait()
+			}
+			close(t.done)
+		}()
 	})
 }
 

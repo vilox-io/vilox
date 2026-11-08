@@ -15,22 +15,34 @@ export interface NativePointers { inject(speed: number): Promise<boolean>; }
 // A platform-version adapter inside the one executor lane. Implementations do
 // not own admission, input replay, receipts or an independent test session.
 export enum AccessibilityScope { AllWindows = 'all_windows', App = 'app' }
+export enum LayoutReadPurpose { Screen = 'screen', Editor = 'editor' }
+export enum LayoutBasis { Merged = 'merged', WindowLocal = 'window_local' }
+export interface NativeLayoutRead { text: string; basis: LayoutBasis; }
+export enum ComponentLookupStage {
+  Identity = 'identity', InitialCurrent = 'initial_current', SelectorCreate = 'selector_create',
+  SelectorHandle = 'selector_handle', SelectorCurrent = 'selector_current', WindowScope = 'window_scope',
+  WindowScopeHandle = 'window_scope_handle', WindowScopeCurrent = 'window_scope_current',
+  Driver = 'driver', DriverCurrent = 'driver_current', Lookup = 'lookup', FinalCurrent = 'final_current',
+  Response = 'response', Materialize = 'materialize'
+}
 export interface UiTestBackend {
   accessibilityScope(): AccessibilityScope;
   forObservation(current: () => void): UiTestBackend;
   cleanup(drain?: boolean): Promise<void>;
   changeGeneration(): Promise<string | undefined>;
   waitForChange(generation: string, maximumMs: number): Promise<void>;
-  layout(): Promise<string>;
+  layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead>;
   screenshot(): Promise<ArrayBuffer>;
   findWindow(filter: NativeWindowFilter): Promise<NativeWindowHandle | null>;
-  findComponents(accessibilityId: string, app: string, current: () => void): Promise<Array<NativeComponentHandle>>;
+  findComponents(accessibilityId: string, app: string, current: () => void,
+    stage?: (value: ComponentLookupStage) => void): Promise<Array<NativeComponentHandle>>;
   getDisplaySize(): Promise<NativePoint>;
   getDisplayRotation(): Promise<number>;
   click(x: number, y: number): Promise<void>;
   longClick(x: number, y: number, durationMs: number): Promise<void>;
   doubleClick(x: number, y: number): Promise<void>;
   pressBack(): Promise<void>;
+  pressHome(): Promise<void>;
   triggerKey(code: number): Promise<void>;
   triggerCombineKeys(first: number, second: number): Promise<void>;
   swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void>;

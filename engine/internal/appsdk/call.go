@@ -186,7 +186,7 @@ func (m *Manager) Call(ctx context.Context, workspace, hold, attempt, inputID, a
 	if tool.Effect == "read" || tool.Effect == "write" {
 		result.Effect = tool.Effect
 	}
-	request := extensions.BridgeRequest{RequestID: inputID, SessionID: s.SDKSessionID, Operation: "call", Tool: q.Tool, Params: raw}
+	request := extensions.BridgeRequest{RequestID: inputID, SessionID: s.SDKSessionID, Operation: "call", Tool: q.Tool, Params: raw, ExpectedSDKDeviceID: s.SDKDeviceID}
 	if result.Effect == "read" {
 		reply, callErr := e.bridge.Call(ctx, request, nil)
 		result.Dispatched, result.Settlement = reply.Dispatched, reply.Settlement

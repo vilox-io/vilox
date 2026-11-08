@@ -184,10 +184,18 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if target == "" {
 			return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 		}
+		if operation == "launch" || operation == "terminate" {
+			// Recording retains its actual App as an assertion. Only the frozen
+			// attempt target may enter the native payload below.
+			if expected, exists := actual["expectedApp"]; exists && expected != target {
+				return nil, &authority.Error{Code: "ATTEMPT_APP_MISMATCH", NotAdmitted: true}
+			}
+			delete(actual, "expectedApp")
+		}
 		actual["app"] = target
 		if operation == "launch" || operation == "background" {
-			var def workersup.Definition
-			if _, err := o.Store.Get(ctx, "definition", a.DefinitionHash, &def); err != nil {
+			def, err := o.attemptExecutionDefinition(ctx, workspace, a)
+			if err != nil {
 				return nil, err
 			}
 			apps, _ := def.Config["app"].(map[string]any)
@@ -214,23 +222,25 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 
 		obsID := boundAnchorID
 		if authority.RequiresObservation(operation) {
-			var obs contracts.Observation
 			if boundObservationID != "" {
-				obs, e = o.boundObservation(ctx, workspace, a, boundObservationID)
+				// Authority owns the final, atomic input admission check and its
+				// not-sent disposition. The explicit capture already retained its
+				// evidence; a preliminary read must not replace that input result.
+				obsID = boundObservationID
 			} else {
 				projection := contracts.ObserveCombined
 				if operation == "key" || operation == "background" {
 					projection = contracts.ObserveTree
 				}
-				obs, e = o.Authority.Observe(ctx, workspace, a.HoldID, projection, providers.CaptureOptions{Keyboard: true})
+				obs, observeErr := o.Authority.Observe(ctx, workspace, a.HoldID, projection, providers.CaptureOptions{Keyboard: true})
+				if observeErr != nil {
+					return nil, observeErr
+				}
+				if e = o.addAttemptEvidence(ctx, workspace, a.AttemptID, nonEmptyRefs(obs.TreeRef, obs.ScreenshotRef)); e != nil {
+					return nil, e
+				}
+				obsID = obs.ObsID
 			}
-			if e != nil {
-				return nil, e
-			}
-			if e = o.addAttemptEvidence(ctx, workspace, a.AttemptID, nonEmptyRefs(obs.TreeRef, obs.ScreenshotRef)); e != nil {
-				return nil, e
-			}
-			obsID = obs.ObsID
 		}
 		if e := contracts.Validate("input:"+operation, actual); e != nil {
 			return nil, e
@@ -272,6 +282,20 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 	case "native.action", "native.scroll", "native.collect":
 		var outcome contracts.NativeOperationOutcome
 		var operationErr error
+		// Authored locators target the same frozen App as lifecycle inputs.
+		// A transient focused window must not choose a different action owner;
+		// the device Act still validates the target App and live control facts.
+		defaultApp := ""
+		if getString(params, "app") == "" {
+			device, err := o.Authority.Device(ctx, a.DeviceID)
+			if err != nil {
+				return nil, err
+			}
+			defaultApp = w.Apps[device.Platform]
+			if defaultApp == "" {
+				return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
+			}
+		}
 		encoded, err := json.Marshal(params)
 		if err != nil {
 			return nil, err
@@ -282,17 +306,26 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			if err = contracts.DecodeJSON(encoded, &request); err != nil {
 				return nil, err
 			}
+			if request.App == "" {
+				request.App = defaultApp
+			}
 			outcome, operationErr = o.Authority.ActionNative(ctx, workspace, a.HoldID, a.AttemptID, request)
 		case "native.scroll":
 			var request contracts.NativeScrollRequest
 			if err = contracts.DecodeJSON(encoded, &request); err != nil {
 				return nil, err
 			}
+			if request.App == "" {
+				request.App = defaultApp
+			}
 			outcome, operationErr = o.Authority.ScrollNative(ctx, workspace, a.HoldID, a.AttemptID, request)
 		case "native.collect":
 			var request contracts.NativeCollectRequest
 			if err = contracts.DecodeJSON(encoded, &request); err != nil {
 				return nil, err
+			}
+			if request.App == "" {
+				request.App = defaultApp
 			}
 			outcome, operationErr = o.Authority.CollectNative(ctx, workspace, a.HoldID, a.AttemptID, request)
 		}
@@ -433,29 +466,76 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 func (o *Orchestrator) boundObservation(ctx context.Context, workspace string, a contracts.Attempt, id string) (contracts.Observation, error) {
 	var observation contracts.Observation
 	_, err := o.Store.GetInWorkspace(ctx, "observation", id, workspace, &observation)
-	if err != nil || observation.DeviceID != a.DeviceID || !observation.AfterSettled {
-		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_STALE")
+	if err != nil {
+		return contracts.Observation{}, err
+	}
+	if observation.DeviceID != a.DeviceID || !observation.AfterSettled {
+		return contracts.Observation{}, errors.New("STALE_OBSERVATION")
 	}
 	if err := o.Authority.CurrentObservation(ctx, workspace, a.HoldID, observation); err != nil {
-		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_STALE")
+		return contracts.Observation{}, err
 	}
 	return observation, nil
 }
 
-// Model latency is not native latency. Refresh after inference and prove that
-// the model's target/context is unchanged before using a current capture.
-func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
+// This disposition can only precede input admission. It carries the changed
+// complete observation so the Goal runner can recheck completion and decide
+// again without treating the discarded decision as an executed action.
+type goalDecisionInvalidated struct {
+	Observation contracts.Observation
+	Code        string
+}
+
+func (e *goalDecisionInvalidated) Error() string { return e.Code }
+
+func sameGoalJSON(a, b any) bool {
+	left, _ := json.Marshal(a)
+	right, _ := json.Marshal(b)
+	return bytes.Equal(left, right)
+}
+
+// Model latency is not native latency. Revalidate the binding before checking
+// fresh completion facts or admitting any action selected from an older frame.
+func (o *Orchestrator) refreshGoalObservation(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation) (contracts.Observation, error) {
 	current, err := o.agentObservation(ctx, workspace, a, original.Projection)
+	if err != nil {
+		return current, err
+	}
+	hold, err := o.Authority.Hold(ctx, a.HoldID, workspace)
+	if err != nil {
+		return current, err
+	}
+	if hold.OwnerKind != "run" || hold.OwnerID != a.RunID || hold.DeviceID != a.DeviceID || hold.State != "active" {
+		return current, errors.New("MODEL_CONTEXT_CHANGED")
+	}
+	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.SessionID != original.SessionID || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || current.Origin != original.Origin || original.Origin.HoldID != a.HoldID || !sameGoalJSON(current.Viewport, original.Viewport) {
+		return current, errors.New("MODEL_CONTEXT_CHANGED")
+	}
+	return current, nil
+}
+
+func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, a contracts.Attempt, original contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
+	current, err := o.refreshGoalObservation(ctx, workspace, a, original)
 	if err != nil {
 		return current, nil, err
 	}
-	sameJSON := func(a, b any) bool {
-		left, _ := json.Marshal(a)
-		right, _ := json.Marshal(b)
-		return bytes.Equal(left, right)
+	return o.rebindGoalTarget(ctx, workspace, original, current, operation, params)
+}
+
+func (o *Orchestrator) rebindGoalTarget(ctx context.Context, workspace string, original, current contracts.Observation, operation string, params map[string]any) (contracts.Observation, map[string]any, error) {
+	originalState, err := nativeGoalState(original)
+	if err != nil {
+		return current, nil, err
 	}
-	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.SessionID != original.SessionID || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || !sameJSON(current.Viewport, original.Viewport) {
-		return current, nil, errors.New("MODEL_CONTEXT_CHANGED")
+	currentState, err := nativeGoalState(current)
+	if err != nil {
+		return current, nil, err
+	}
+	changedContext := func(code string) error {
+		if originalState != "" && currentState != "" && originalState != currentState {
+			return &goalDecisionInvalidated{Observation: current, Code: code}
+		}
+		return errors.New(code)
 	}
 	actual := make(map[string]any, len(params))
 	for key, value := range params {
@@ -474,7 +554,7 @@ func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, 
 		var walk func([]contracts.UINode)
 		walk = func(nodes []contracts.UINode) {
 			for _, node := range nodes {
-				if sameJSON(nodeIdentity(node), nodeIdentity(selected[0])) {
+				if sameGoalJSON(nodeIdentity(node), nodeIdentity(selected[0])) {
 					matches = append(matches, node)
 				}
 				walk(node.Children)
@@ -482,7 +562,7 @@ func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, 
 		}
 		walk(current.Tree)
 		if len(matches) != 1 {
-			return current, nil, errors.New("MODEL_TARGET_CHANGED")
+			return current, nil, changedContext("MODEL_TARGET_CHANGED")
 		}
 		refreshed := selector
 		if err := uiselect.ValidatePortable(selector); err != nil {
@@ -500,22 +580,15 @@ func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, 
 		}
 		freshResolution, freshErr := uiselect.Resolve(current, refreshed)
 		if freshErr != nil || !freshResolution.Complete || len(freshResolution.Nodes) != 1 || freshResolution.Nodes[0].NodeID != matches[0].NodeID {
-			return current, nil, errors.New("MODEL_TARGET_CHANGED")
+			return current, nil, changedContext("MODEL_TARGET_CHANGED")
 		}
 		actual["selector"] = refreshed
 	} else {
-		var withoutIDs func([]contracts.UINode) []contracts.UINode
-		withoutIDs = func(nodes []contracts.UINode) []contracts.UINode {
-			out := make([]contracts.UINode, len(nodes))
-			for i, node := range nodes {
-				out[i] = node
-				out[i].NodeID = ""
-				out[i].Children = withoutIDs(node.Children)
-			}
-			return out
-		}
-		if !sameJSON(withoutIDs(current.Tree), withoutIDs(original.Tree)) {
+		if contracts.ObservationHasTree(original.Projection) && (originalState == "" || currentState == "") {
 			return current, nil, errors.New("MODEL_CONTEXT_CHANGED")
+		}
+		if originalState != currentState {
+			return current, nil, changedContext("MODEL_CONTEXT_CHANGED")
 		}
 		// A native tree cannot describe Canvas pixels. Coordinates inferred
 		// from an older image require identical screenshot content as well.
@@ -533,10 +606,12 @@ func (o *Orchestrator) refreshGoalTarget(ctx context.Context, workspace string, 
 			}
 		}
 	}
-	if operation != "tap" && operation != "type" && operation != "key" && operation != "swipe" {
+	switch operation {
+	case "tap", "type", "key", "swipe", "scroll", "wait", "vision", "finish", "none":
+		return current, actual, nil
+	default:
 		return current, nil, errors.New("MODEL_ACTION_UNSUPPORTED")
 	}
-	return current, actual, nil
 }
 
 func (o *Orchestrator) addAttemptEvidence(ctx context.Context, workspace, attemptID string, refs []string) error {
@@ -785,7 +860,7 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 }
 func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {
 	matcher := getString(p, "matcher")
-	if matcher != "text" && matcher != "visible" && matcher != "checked" {
+	if matcher != "text" && matcher != "visible" && matcher != "checked" && matcher != "keyboardVisible" {
 		return contracts.CheckResult{}, errors.New("UNKNOWN_UI_MATCHER")
 	}
 	if matcher == "text" {
@@ -798,18 +873,27 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 			return contracts.CheckResult{}, errors.New("UI_CHECKED_EXPECTATION_REQUIRED")
 		}
 	}
-	request := contracts.NativeWaitRequest{Selector: object(p, "selector"), Condition: matcher, Expected: p["expected"]}
+	if matcher == "keyboardVisible" {
+		if _, ok := p["expected"].(bool); !ok {
+			return contracts.CheckResult{}, errors.New("UI_KEYBOARD_EXPECTATION_REQUIRED")
+		}
+	}
+	request := contracts.NativeWaitRequest{Condition: matcher, Expected: p["expected"]}
+	if matcher != "keyboardVisible" {
+		request.Selector = object(p, "selector")
+	}
 	observationID := getString(p, "observationId")
 	var observation contracts.Observation
 	var observeErr error
 	var evidenceRefs []string
 	var matched bool
 	var conditionErr error
+	var conditionDeadline bool
 	if observationID != "" {
 		observation, observeErr = o.boundObservation(ctx, w.WorkspaceID, a, observationID)
 		evidenceRefs = nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef)
 	} else {
-		if _, explicit := p["timeoutMs"]; explicit {
+		if _, explicit := p["timeoutMs"]; explicit || matcher == "keyboardVisible" {
 			request.TimeoutMs = durationParam(p, 10000).Milliseconds()
 		}
 		result, release, readErr := o.Authority.CheckNativeCondition(ctx, w.WorkspaceID, a.HoldID, a.AttemptID, request)
@@ -824,6 +908,12 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 		}
 		observation, evidenceRefs, observeErr = result.State, result.EvidenceRefs, readErr
 		matched, conditionErr = result.Matched, result.ConditionErr
+		if result.Deadline != nil {
+			// This sample explains an eventual assertion's failure; it is never
+			// installed as a fresh observation or used to authorize an input.
+			observation = result.Deadline.LastCompleted
+			observeErr, conditionDeadline = nil, true
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return contracts.CheckResult{}, err
@@ -832,6 +922,12 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 		return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "ui", "platform-tree", "unverified", evidenceRefs, "observation unavailable: "+authority.ObservationFailureCode(observeErr), executedCheckRequest{"check.ui", p})
 	}
 	status, message := "fail", "element did not satisfy the expectation"
+	if matcher == "keyboardVisible" {
+		message = "keyboard visibility did not satisfy the expectation"
+	}
+	if conditionDeadline {
+		message = "expectation was not observed before the assertion deadline"
+	}
 	device, err := o.Authority.Device(ctx, a.DeviceID)
 	if err != nil {
 		return contracts.CheckResult{}, err

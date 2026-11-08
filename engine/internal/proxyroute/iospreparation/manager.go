@@ -126,7 +126,7 @@ func (m *Manager) Apply(ctx context.Context, id string, a Authorization) (out Re
 		if e := m.hooks.ValidateLive(ctx, out.Plan.Binding); e != nil {
 			return e
 		}
-		if out.Plan.Scope == "shared-mac-host" && !frozenEqual(s, out.Plan.Original) || s.HostID != out.Plan.Original.HostID || s.UID != out.Plan.Original.UID {
+		if out.Plan.Scope == "shared-mac-host" && !liveSessionEqual(s, out.Plan.Original, out.Plan.Changes) || s.HostID != out.Plan.Original.HostID || s.UID != out.Plan.Original.UID {
 			return ErrConflict
 		}
 		key := resourceKey(out.Plan)
@@ -205,7 +205,7 @@ func (m *Manager) verifyLocked(ctx context.Context, path string, j *journal, r *
 	r.Readback = &s
 	r.ProxyVerified = false
 	if r.Operation == "restore" {
-		if configurationEqual(s, r.Plan.Original) && appliedEqual(s, r.Plan.Changes, true) && equalJSON(s.EffectiveProxies, r.Plan.Original.EffectiveProxies) {
+		if ownedRestorationVerified(s, r.Plan) {
 			r.State = "closed"
 			r.RestoreVerified = true
 			r.ErrorCode = ""
@@ -214,7 +214,11 @@ func (m *Manager) verifyLocked(ctx context.Context, path string, j *journal, r *
 		if r.State == "restore_rejected" {
 			return errors.Join(errors.New(r.ErrorCode), m.persist(ctx, path, j, r))
 		}
-	} else if configurationEqual(s, desiredSnapshot(r.Plan)) && appliedEqual(s, r.Plan.Changes, false) && effectiveMatches(s, r.Plan) {
+	} else if r.Detached && ownedRestorationVerified(s, r.Plan) {
+		r.State = "proxy_detached"
+		r.ErrorCode = ""
+		return m.persist(ctx, path, j, r)
+	} else if current, planErr := endpointPlan(*r); planErr == nil && !r.Detached && liveSessionEqual(s, desiredSnapshot(current), current.Changes) && appliedEqual(s, current.Changes, false) && effectiveMatches(s, current) {
 		r.State = "proxy_configured"
 		r.ProxyVerified = true
 		r.ErrorCode = ""
@@ -256,11 +260,21 @@ func (m *Manager) Close(ctx context.Context, id string) (out Record, err error) 
 		if out.Operation == "restore" {
 			return m.verifyLocked(ctx, path, j, &out)
 		}
-		if configurationEqual(s, out.Plan.Original) && appliedEqual(s, out.Plan.Changes, true) && equalJSON(s.EffectiveProxies, out.Plan.Original.EffectiveProxies) {
+		writer, bounded := m.platform.(SessionPlatform)
+		held := bounded && writer.HasSessionAuthorization(out.Plan)
+		if !held && ownedRestorationVerified(s, out.Plan) {
 			out.Operation = "restore"
 			return m.verifyLocked(ctx, path, j, &out)
 		}
-		if !configurationEqual(s, desiredSnapshot(out.Plan)) {
+		current, planErr := endpointPlan(out)
+		if planErr != nil {
+			return planErr
+		}
+		desired := desiredSnapshot(current)
+		if out.Detached {
+			desired = out.Plan.Original
+		}
+		if !ownedConfigurationEqual(s, desired, out.Plan.Changes) {
 			out.State = "unresolved"
 			out.ErrorCode = "IOS_PROXY_EXTERNAL_CHANGE_PRESERVED"
 			out.Readback = &s
@@ -268,10 +282,16 @@ func (m *Manager) Close(ctx context.Context, id string) (out Record, err error) 
 			return errors.Join(ErrConflict, m.persist(ctx, path, j, &out))
 		}
 		changes := make([]Change, len(out.Plan.Changes))
-		for i, c := range out.Plan.Changes {
+		for i, c := range current.Changes {
 			changes[i] = Change{ServiceID: c.ServiceID, BeforeEnabled: c.AfterEnabled, Before: c.After, AfterEnabled: c.BeforeEnabled, After: c.Before}
+			if out.Detached {
+				changes[i].Before, changes[i].BeforeEnabled = c.Before, c.BeforeEnabled
+			}
 		}
 		swapContext := withWriterTransaction(ctx, out.Plan, SystemRestore)
+		if held {
+			swapContext = withHeldSystemAuthorization(swapContext, out.Plan)
+		}
 		if requiresSystemAuthorization(m.platform) {
 			if e := SystemWriterPreflight(swapContext, out.Plan); e != nil {
 				return e

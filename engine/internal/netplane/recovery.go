@@ -44,6 +44,9 @@ func (n *Netplane) Recover(ctx context.Context) error {
 	if err := n.interruptRecordings(ctx); err != nil {
 		return err
 	}
+	if err := n.interruptHostRouteAttempts(ctx); err != nil {
+		return err
+	}
 	rows, err := n.DB.List(ctx, "network_session", "")
 	if err != nil {
 		return err
@@ -55,6 +58,9 @@ func (n *Netplane) Recover(ctx context.Context) error {
 		}
 		if session.State == "ended" {
 			continue
+		}
+		if err := n.interruptHostRouteCapture(ctx, session); err != nil {
+			return err
 		}
 		if session.RouteID != "" {
 			// Even a direct route must be explicitly prepared against the new

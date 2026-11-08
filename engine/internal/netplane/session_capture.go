@@ -1,0 +1,889 @@
+package netplane
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"html"
+	"slices"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/proxyroute/iospreparation"
+	"dev.vilox/engine/internal/store"
+)
+
+var errIOSSimulatorIndependentProxyUnsupported = errors.New("IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED")
+
+// Session owns product approval. Platform journals below it retain exact native
+// operation IDs and configuration CAS; a product grant cannot invent OS rights.
+func (n *Netplane) captureSession(ctx context.Context, p authz.Principal, workspace, id string) (s Session, revision int64, err error) {
+	if err = captureAuthorize(p, workspace, "network.manual"); err != nil {
+		return
+	}
+	revision, err = n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &s)
+	if err == nil && (sessionPrincipal(s) != p.ID || s.Owner.Kind != "manual" || s.Owner.PrincipalID != p.ID) {
+		err = errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	return
+}
+
+func (n *Netplane) saveSessionCapture(ctx context.Context, expected Session, capture contracts.NetworkSessionCapture, event string) (Session, error) {
+	next := expected
+	capture.UpdatedAt = store.Now()
+	next.Capture = capture
+	return n.saveCaptureTransition(ctx, expected, next, event)
+}
+
+func (n *Netplane) saveCaptureTransition(ctx context.Context, expected, next Session, event string) (Session, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var current Session
+	revision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &current)
+	if err != nil {
+		return current, err
+	}
+	if captureHash(current) != captureHash(expected) {
+		return current, store.ErrConflict
+	}
+	current = next
+	if err = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: current.SessionID, Workspace: current.WorkspaceID, Value: current, Expected: &revision}}, event, current.SessionID, nil); err == nil {
+		if l := n.listeners[current.SessionID]; l != nil {
+			l.session = current
+		}
+	}
+	return current, err
+}
+
+func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts.NetworkCapturePrepareParams) (scope contracts.NetworkCaptureAuthorityScope, device contracts.Device, err error) {
+	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+		return
+	}
+	// An independently owned host route does not require a Native execution session.
+	nativeIdentityRequired := params.CaptureScope.Kind != "host-route"
+	if device.DeviceID != s.DeviceID || device.PlatformIdentityRef == "" || device.Presence.Status != "present" || nativeIdentityRequired && (device.BootIdentity == "" || device.ConnectionGeneration == "") {
+		err = errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_REQUIRED")
+		return
+	}
+	platform := device.Platform
+	if params.Authority.Kind == "definition" && s.Capture.ScopeHash != "" {
+		old := s.Capture.Scope.Requested
+		next := params.CaptureScope
+		if (old.Kind == "host-route" || next.Kind == "host-route") && (old.Kind != next.Kind || old.HostRouteID != next.HostRouteID) {
+			err = errors.New("HOST_ROUTE_CAPTURE_SOURCE_HANDOVER_UNSUPPORTED")
+			return
+		}
+	}
+	if params.CaptureScope.Kind == "host-route" {
+		if len(params.ServiceIDs) != 0 || params.DeliveryURL != "" {
+			err = errors.New("HOST_ROUTE_CAPTURE_EXACT_ROUTE_REQUIRED")
+			return
+		}
+		if n.HostRoutes == nil {
+			err = errors.New("HOST_ROUTE_CAPTURE_UNAVAILABLE")
+			return
+		}
+		if _, err = n.HostRoutes.SelectCapture(ctx, s.WorkspaceID, params.CaptureScope.HostRouteID, device); err != nil {
+			return
+		}
+	}
+	if params.Authority.Kind == "definition" {
+		var definition map[string]any
+		_, err = n.DB.GetInWorkspace(ctx, "definition", params.Authority.DefinitionHash, s.WorkspaceID, &definition)
+		if errors.Is(err, store.ErrNotFound) {
+			_, err = n.DB.GetInWorkspace(ctx, "exploration_definition", params.Authority.DefinitionHash, s.WorkspaceID, &definition)
+			if err != nil {
+				return
+			}
+			definitionHash, hashErr := contracts.ExplorationDefinitionHash(definition)
+			if hashErr != nil {
+				err = hashErr
+				return
+			}
+			frozenWorkspace, ok := definition["workspaceSnapshot"].(map[string]any)
+			devices, _ := definition["deviceIds"].([]any)
+			selected := false
+			for _, id := range devices {
+				if id == s.DeviceID {
+					selected = true
+				}
+			}
+			if !ok || frozenWorkspace["workspaceId"] != s.WorkspaceID || definitionHash != params.Authority.DefinitionHash || !selected {
+				err = errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+				return
+			}
+		} else if err != nil {
+			return
+		} else if definition["definitionHash"] != params.Authority.DefinitionHash || definition["workspaceId"] != s.WorkspaceID {
+			err = errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+			return
+		}
+	} else if params.Authority.Kind != "manual" || params.Authority.PrincipalID != sessionPrincipal(s) {
+		err = errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		return
+	}
+	var ws contracts.Workspace
+	if _, err = n.DB.GetInWorkspace(ctx, "workspace", s.WorkspaceID, s.WorkspaceID, &ws); err != nil {
+		return
+	}
+	for _, app := range params.CaptureScope.AppIDs {
+		if ws.Apps[platform] != app && !slices.Contains(ws.AllowedApps[platform], app) {
+			err = errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+			return
+		}
+	}
+	resources := []string{"device-capture:" + s.DeviceID}
+	if params.CaptureScope.Kind == "host-route" {
+		resources = []string{"host-service-route:" + params.CaptureScope.HostRouteID}
+	}
+	requested := params.CaptureScope
+	requested.AppIDs = slices.Clone(requested.AppIDs)
+	slices.Sort(requested.AppIDs)
+	services := slices.Clone(params.ServiceIDs)
+	slices.Sort(services)
+	scope = contracts.NetworkCaptureAuthorityScope{Authority: params.Authority, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, DeviceIdentity: device.PlatformIdentityRef, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, Requested: requested, ResourceKeys: resources, Operations: []string{"attach", "switch", "detach", "restore"}, ServiceIDs: services}
+	return
+}
+
+// PrepareCapture checks read-only prerequisites before freezing the proposed
+// scope for effectful platform I/O. An uncertain plan is never replaced by a
+// new prepare ID. Handover closes only this Session's previous capture, retaining
+// its manual configuration for return.
+func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCapturePrepareParams) (Session, error) {
+	if err := contracts.Validate("NetworkCapturePrepareParams", params); err != nil {
+		return Session{}, err
+	}
+	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
+	if err != nil {
+		return s, err
+	}
+	if s.Generation != params.ExpectedGeneration || s.State != "active" {
+		return s, store.ErrConflict
+	}
+	scope, device, err := n.captureScope(ctx, s, params)
+	if err != nil {
+		return s, err
+	}
+	platform := device.Platform
+	if platform == "ios" && device.Kind == "simulator" && scope.Requested.Kind != "host-route" {
+		return s, errIOSSimulatorIndependentProxyUnsupported
+	}
+	// The emulator uses its official HTTP proxy setting, never VPN admission.
+	if scope.Requested.Kind != "host-route" && !isHostRouteCapture(s) && platform == "harmony" && device.Kind == "simulator" {
+		return n.prepareProxyAttachment(ctx, s, scope, device)
+	}
+	if s.Capture.ScopeHash != "" {
+		if s.Capture.ScopeHash == captureHash(scope) {
+			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+		}
+		if s.Capture.State != "ready" && s.Capture.State != "active" && s.Capture.State != "authorization_required" {
+			return s, errors.New("NETWORK_CAPTURE_RECONCILIATION_REQUIRED")
+		}
+	}
+	// Reject read-only preparation prerequisites before retiring the old source
+	// or publishing an intent whose effects would require reconciliation.
+	var routing contracts.NativeNetworkCaptureRoutingResult
+	if scope.Requested.Kind != "host-route" {
+		switch platform {
+		case "android":
+			if n.AndroidCapture == nil || scope.Requested.Kind != "apps" {
+				return s, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+			}
+			adapter, ok := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureRoutingAdapter)
+			if !ok {
+				return s, errors.New("ANDROID_CAPTURE_ROUTING_UNAVAILABLE")
+			}
+			if n.Routes == nil {
+				return s, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
+			}
+			if _, err = n.Routes.GetReady(ctx, workspace, s.RouteID, s.DeviceID); err != nil {
+				return s, err
+			}
+			routing, err = adapter.NetworkCaptureRouting(ctx, device, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: device.PreparationID})
+			if err != nil {
+				return s, err
+			}
+		case "ios":
+			if n.IOSPreparation == nil {
+				return s, ErrIOSWriterUnavailable
+			}
+		case "harmony":
+			if device.Kind == "simulator" {
+				if scope.Requested.Kind != "connection" || len(scope.ServiceIDs) != 0 {
+					return s, errors.New("EMULATOR_PROXY_CONNECTION_SCOPE_REQUIRED")
+				}
+				if _, err = n.attachmentRoute(ctx, s); err != nil {
+					return s, err
+				}
+			} else if n.HarmonyCapture == nil || scope.Requested.Kind != "apps" {
+				return s, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+			}
+		default:
+			return s, errors.New("NETWORK_CAPTURE_PLATFORM_UNAVAILABLE")
+		}
+	}
+	if s.Capture.ScopeHash != "" {
+		previous := s
+		if s.Capture.Scope.Authority.Kind == "manual" && scope.Authority.Kind == "definition" {
+			s.Handover.ManualOwner = s.Owner
+			s.Handover.ManualCapture = s.Capture
+		}
+		s.Capture.State = "closing"
+		s, err = n.saveCaptureTransition(ctx, previous, s, "network.capture_scope_switch_intent")
+		if err != nil {
+			return s, err
+		}
+		if err = n.suspendSessionCapture(ctx, s); err != nil {
+			return s, err
+		}
+	}
+	if scope.Requested.Kind == "host-route" {
+		if s.Capture.Facts.ProxyAttachmentID != "" {
+			if err = n.closeProxyAttachment(ctx, s); err != nil {
+				return s, err
+			}
+		}
+		return n.prepareHostRouteCapture(ctx, s, scope, device)
+	}
+	if platform == "harmony" && device.Kind == "simulator" {
+		return n.prepareProxyAttachment(ctx, s, scope, device)
+	}
+	now := store.Now()
+	c := contracts.NetworkSessionCapture{State: "preparing", Scope: scope, ScopeHash: captureHash(scope), CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: platform, SourceStrength: "route-only", Permission: "unknown", EvidenceRefs: []string{}, ResourceIDs: []string{}}}
+	// The shared-Mac transaction retains its actual system authorization and
+	// original environment across handoff. Only product scope approval changes.
+	if platform == "ios" && s.Capture.Facts.IosPlanID != "" {
+		record, loadErr := n.IOSPreparation.Get(ctx, workspace, s.Capture.Facts.IosPlanID)
+		if loadErr != nil {
+			return s, loadErr
+		}
+		binding := record.Plan.Binding
+		// A restarted/reconnected device needs a new plan. Reusing the host
+		// writer does not make its pinned device identity current again.
+		if slices.Equal(s.Capture.Scope.ServiceIDs, scope.ServiceIDs) &&
+			binding.DeviceID == scope.DeviceID && binding.PlatformIdentity == scope.DeviceIdentity &&
+			binding.BootIdentity == scope.BootIdentity && binding.ConnectionGeneration == scope.ConnectionGeneration {
+			c.Facts = s.Capture.Facts
+			c.State, c.Facts.ProxyVerified = "authorization_required", false
+			return n.saveSessionCapture(ctx, s, c, "network.capture_prepared")
+		}
+		if _, err = n.IOSPreparation.Close(ctx, workspace, s.Capture.Facts.IosPlanID); err != nil {
+			return s, err
+		}
+	}
+	s, err = n.saveSessionCapture(ctx, s, c, "network.capture_prepare_intent")
+	if err != nil {
+		return s, err
+	}
+	switch platform {
+	case "android":
+		_, err = n.AndroidCapture.Prepare(ctx, p, workspace, s.SessionID, store.ID("capture_prepare"), scope.Requested.AppIDs, routing.DnsAddress, routing.UnderlyingNetworkHandle)
+		// The native admission atomically adds its exact capture locator to Session.
+		if _, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s); readErr != nil {
+			return s, errors.Join(err, readErr)
+		}
+		if err == nil {
+			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+		}
+	case "ios":
+		app := ""
+		if len(scope.Requested.AppIDs) > 0 {
+			app = scope.Requested.AppIDs[0]
+		}
+		var record iospreparation.Record
+		record, err = n.IOSPreparation.Plan(ctx, workspace, s.SessionID, IOSPreparationPlanOptions{AppID: app, ServiceIDs: scope.ServiceIDs, DeliveryURL: params.DeliveryURL})
+		if err == nil {
+			c.Facts.IosPlanID = record.Plan.ID
+			c.Facts.ResourceIDs = []string{preparationResourceID(record.Plan.ID)}
+			c.Facts.EvidenceRefs = []string{"ios-proxy-plan:" + record.Plan.ID + ":" + record.Plan.Hash}
+			c.State, c.Facts.Permission = "authorization_required", "required"
+		}
+	case "harmony":
+		var binding contracts.Binding
+		if _, err = n.DB.GetInWorkspace(ctx, "binding", s.BindingID, workspace, &binding); err != nil {
+			break
+		}
+		_, err = n.HarmonyCapture.Prepare(ctx, s, binding, scope.Requested.AppIDs)
+		if _, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s); readErr != nil {
+			return s, errors.Join(err, readErr)
+		}
+		if err == nil {
+			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+		}
+	}
+	if err != nil {
+		c = s.Capture
+		c.State, c.Facts.ErrorCode = "unresolved", err.Error()
+	}
+	updated, persistErr := n.saveSessionCapture(ctx, s, c, "network.capture_prepared")
+	return updated, errors.Join(err, persistErr)
+}
+
+func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, workspace, requestID string, params contracts.NetworkCaptureAuthorizeParams) (Session, error) {
+	if err := p.Require("network.manual", workspace, true); err != nil {
+		return Session{}, err
+	}
+	if err := contracts.Validate("NetworkCaptureAuthorizeParams", params); err != nil {
+		return Session{}, err
+	}
+	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
+	if err != nil {
+		return s, err
+	}
+	if s.Generation != params.ExpectedGeneration || s.Capture.ScopeHash != params.ScopeHash || s.Capture.ScopeHash != captureHash(s.Capture.Scope) {
+		return s, store.ErrConflict
+	}
+	if s.Capture.Facts.Platform == "ios" && s.Capture.Facts.IosPlanID != "" {
+		if n.IOSPreparation == nil {
+			return s, ErrIOSWriterUnavailable
+		}
+		record, err := n.IOSPreparation.Get(ctx, workspace, s.Capture.Facts.IosPlanID)
+		if err != nil {
+			return s, err
+		}
+		if record.Plan.Scope == "shared-mac-host" {
+			return s, errIOSSimulatorIndependentProxyUnsupported
+		}
+	}
+	if s.Capture.Grant.ScopeHash == s.Capture.ScopeHash && capturePermissionAdmissible(s.Capture) {
+		return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+	}
+	if s.Capture.State != "authorization_required" && s.Capture.State != "ready" {
+		return s, errors.New("NETWORK_CAPTURE_PREPARATION_REQUIRED")
+	}
+	c := s.Capture
+	if c.Grant.ScopeHash != c.ScopeHash {
+		c.Grant = contracts.NetworkCaptureGrant{Scope: c.Scope, ScopeHash: c.ScopeHash, ApprovedBy: p.ID, ApprovedAt: store.Now()}
+	}
+	s, err = n.saveSessionCapture(ctx, s, c, "network.capture_scope_approved")
+	if err != nil {
+		return s, err
+	}
+	if isHostRouteCapture(s) {
+		return n.activateHostRouteCapture(ctx, s)
+	}
+	switch c.Facts.Platform {
+	case "harmony":
+		if c.Facts.ProxyAttachmentID != "" {
+			return n.verifyProxyAttachment(ctx, s)
+		}
+		if n.HarmonyCapture == nil {
+			return s, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
+		}
+		record, _, loadErr := n.HarmonyCapture.record(ctx, workspace, c.Facts.NativeCaptureID)
+		if loadErr == nil {
+			record, loadErr = n.HarmonyCapture.mutate(ctx, record, "consent", requestID)
+		}
+		if loadErr == nil && record.Pending {
+			c.State = "preparing"
+			c.Facts.Permission, c.Facts.ErrorCode = record.Result.Permission, record.ErrorCode
+			c.Facts.AdmissionProof, c.Facts.SystemConsent = record.Result.AdmissionProof, record.Result.SystemConsent
+			return n.saveSessionCapture(ctx, s, c, "network.capture_consent_pending")
+		}
+		err = loadErr
+	case "android":
+		var record androidCaptureRecord
+		record, _, err = n.AndroidCapture.record(ctx, workspace, c.Facts.NativeCaptureID)
+		if err == nil && (record.Capture.State == "consent_required" || record.Capture.State == "consent_denied") {
+			_, err = n.AndroidCapture.Consent(ctx, p, workspace, record.Capture.CaptureID, requestID)
+		}
+	case "ios":
+		var record iospreparation.Record
+		record, err = n.IOSPreparation.Get(ctx, workspace, c.Facts.IosPlanID)
+		if err == nil {
+			_, err = n.IOSPreparation.Apply(ctx, workspace, record.Plan.ID, iospreparation.Authorization{PlanHash: record.Plan.Hash, BindingHash: record.Plan.BindingHash, SharedHostApproved: true, ServiceIDs: c.Scope.ServiceIDs})
+		}
+	default:
+		err = errors.New("NETWORK_CAPTURE_PLATFORM_UNAVAILABLE")
+	}
+	if err != nil {
+		return s, err
+	}
+	return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+}
+
+func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (Session, error) {
+	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
+	if err != nil {
+		return s, err
+	}
+	if s.State != "active" || s.Capture.State == "closed" || s.Capture.State == "closing" {
+		return s, errors.New("NETWORK_CAPTURE_SESSION_NOT_READY")
+	}
+	c := s.Capture
+	if c.ScopeHash == "" {
+		return s, errors.New("NETWORK_CAPTURE_PREPARATION_REQUIRED")
+	}
+	if isHostRouteCapture(s) {
+		return n.verifyHostRouteCapture(ctx, s)
+	}
+	switch c.Facts.Platform {
+	case "harmony":
+		if c.Facts.ProxyAttachmentID != "" {
+			return n.verifyProxyAttachment(ctx, s)
+		}
+		return n.verifyHarmonySessionCapture(ctx, p, s)
+	case "android":
+		if n.AndroidCapture == nil || c.Facts.NativeCaptureID == "" {
+			return s, errors.New("ANDROID_CAPTURE_RECONCILIATION_REQUIRED")
+		}
+		var record androidCaptureRecord
+		record, _, err = n.AndroidCapture.record(ctx, workspace, c.Facts.NativeCaptureID)
+		if err != nil {
+			return s, err
+		}
+		routing, routingErr := n.readCaptureRouting(ctx, s)
+		if routingErr != nil {
+			return s, routingErr
+		}
+		if routing.Permission != "granted" && record.Capture.State != "consent_required" && record.Capture.State != "consent_denied" {
+			// Retired plans cannot open consent UI again. Retire their actual
+			// producers before creating one new permission plan; unknown stays fenced.
+			if err = n.AndroidCapture.closeCapture(ctx, record); err != nil {
+				return s, err
+			}
+			_, err = n.AndroidCapture.Prepare(ctx, p, workspace, s.SessionID, store.ID("capture_permission_prepare"), c.Scope.Requested.AppIDs, routing.DnsAddress, routing.UnderlyingNetworkHandle)
+			if err != nil {
+				return s, err
+			}
+			s, err = captureCurrentSession(ctx, n, workspace, s.SessionID)
+			if err != nil {
+				return s, err
+			}
+			c = s.Capture
+			record, _, err = n.AndroidCapture.record(ctx, workspace, c.Facts.NativeCaptureID)
+			if err != nil {
+				return s, err
+			}
+		}
+		var result contracts.AndroidNetworkCapture
+		result, err = n.AndroidCapture.ownedStatus(ctx, p, workspace, record.Capture.CaptureID, record.LastRequestID, true)
+		if err != nil {
+			return s, err
+		}
+		c.Facts.ResourceIDs = []string{result.ResourceID}
+		c.Facts.EvidenceRefs = []string{"native-capture-plan:" + result.CaptureID + ":" + result.NativeResult.PlanHash}
+		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+		if result.State == "running" && result.NativeResult.AppScopeApplied {
+			c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(result.AppIDs)}
+		}
+		c.State, c.Facts.Permission = "authorization_required", "required"
+		if result.State == "prepared" || result.State == "running" {
+			c.State, c.Facts.Permission = "ready", "granted"
+			if result.State == "running" && c.Scope.Authority.Kind == "manual" {
+				c.State = "active"
+			}
+		}
+		if result.State == "consent_denied" {
+			c.Facts.Permission = "denied"
+		}
+		if routing.Permission != "granted" {
+			c.State, c.Facts.Permission = "authorization_required", "required"
+			if result.State == "consent_denied" {
+				c.Facts.Permission = "denied"
+			}
+		}
+		if c.Grant.ScopeHash == c.ScopeHash && result.State == "prepared" && routing.Permission == "granted" {
+			if c.Scope.Authority.Kind == "definition" {
+				if err = n.AndroidCapture.closeCapture(ctx, record); err != nil {
+					return s, err
+				}
+				closed, _, readErr := n.AndroidCapture.record(ctx, workspace, result.CaptureID)
+				if readErr != nil {
+					return s, readErr
+				}
+				c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, closed.Capture.ProofRef)
+			} else {
+				result, err = n.AndroidCapture.Start(ctx, p, workspace, result.CaptureID, store.ID("capture_start"))
+				if err != nil {
+					return s, err
+				}
+				if err = attemptRunning(result); err != nil {
+					return s, err
+				}
+				c.State = "active"
+				c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(result.AppIDs)}
+			}
+		}
+		if result.State == "closed" && result.ProofRef != "" && s.Capture.Facts.Permission == "granted" && c.Grant.ScopeHash == c.ScopeHash {
+			c.State, c.Facts.Permission = "ready", "granted"
+		}
+	case "ios":
+		if n.IOSPreparation == nil || c.Facts.IosPlanID == "" {
+			return s, ErrIOSWriterUnavailable
+		}
+		var result iospreparation.Record
+		result, err = n.IOSPreparation.Verify(ctx, workspace, c.Facts.IosPlanID)
+		if err != nil && !errors.Is(err, iospreparation.ErrManual) {
+			return s, err
+		}
+		c.Facts.ProxyVerified, c.Facts.RestoreVerified = result.ProxyVerified, result.RestoreVerified
+		if result.Plan.Scope == "shared-mac-host" && result.State != "planned" && !n.IOSPreparation.manager.HasSessionAuthorization(result.Plan) {
+			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", "IOS_PROXY_TRANSACTION_RETIRED"
+			return n.saveSessionCapture(ctx, s, c, "network.capture_writer_retired")
+		}
+		if result.Plan.Scope == "shared-mac-host" {
+			// Keep the original readback and cleanup owner. Verification must
+			// not reconnect a detached Mac proxy as simulator preparation.
+			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", errIOSSimulatorIndependentProxyUnsupported.Error()
+			return n.saveSessionCapture(ctx, s, c, "network.capture_independent_proxy_unavailable")
+		}
+		if result.ProxyVerified {
+			c.State, c.Facts.Permission, c.Facts.SourceStrength = "ready", "granted", "shared-host"
+			c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{Kind: "shared-host"}
+		}
+		if result.Detached && c.Grant.ScopeHash == c.ScopeHash {
+			if c.Scope.Authority.Kind == "manual" {
+				result, err = n.IOSPreparation.manager.SetEndpoint(ctx, result.Plan.ID, result.Plan.Binding.ProxyAddress)
+				if err != nil {
+					return s, err
+				}
+				c.Facts.ProxyVerified = result.ProxyVerified
+			}
+			c.State, c.Facts.Permission = "ready", "granted"
+		}
+		if result.Plan.Scope == "physical-manual" {
+			c.State, c.Facts.Permission, c.Facts.SourceStrength = "authorization_required", "required", "route-only"
+		}
+		c.Facts.ErrorCode = result.ErrorCode
+	}
+	return n.saveSessionCapture(ctx, s, c, "network.capture_verified")
+}
+
+func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (contracts.NetworkCaptureMaterials, error) {
+	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
+	if err != nil {
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	if isHostRouteCapture(s) {
+		return n.hostRouteCaptureMaterials(ctx, s)
+	}
+	if s.Capture.Facts.ProxyAttachmentID != "" {
+		return n.proxyAttachmentMaterials(ctx, s)
+	}
+	if s.Capture.Facts.Platform == "android" {
+		return n.androidCaptureMaterials(ctx, s)
+	}
+	if n.IOSPreparation == nil || s.Capture.Facts.IosPlanID == "" {
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
+	}
+	material, err := n.IOSPreparation.Materials(ctx, workspace, s.Capture.Facts.IosPlanID)
+	return contracts.NetworkCaptureMaterials{Platform: "ios", CaDer: base64.StdEncoding.EncodeToString(material.CADER), Profile: base64.StdEncoding.EncodeToString(material.Profile), GuideHtml: material.GuideHTML, QrPng: base64.StdEncoding.EncodeToString(material.QRPNG), QrURL: material.QRURL, Sha256: material.SHA256, ProfileSigned: material.ProfileSigned, Installed: material.Installed, TrustVerified: material.TrustVerified}, err
+}
+
+func (n *Netplane) androidCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
+	if n.AndroidCapture == nil || s.Capture.Scope.Requested.Kind != "apps" || s.Capture.Facts.NativeCaptureID == "" {
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
+	}
+	r, _, err := n.AndroidCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+	if err != nil {
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	if r.Ownership.Kind != "manual" || r.Capture.PrincipalID != sessionPrincipal(s) || r.Capture.SessionID != s.SessionID || r.Capture.Owner.DeviceID != s.DeviceID {
+		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_STORED_OWNER_MISMATCH")
+	}
+	ca, err := ReadHostCA(n.DB)
+	if err != nil {
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	n.mu.Lock()
+	l := n.listeners[s.SessionID]
+	if !listenerLive(l) || !sameSession(l.session, s) {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_SESSION_CHANGED")
+	}
+	if !bytes.Equal(ca.Cert.Raw, l.CA.Cert.Raw) {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_LISTENER_CA_CHANGED")
+	}
+	der := slices.Clone(l.CA.Cert.Raw)
+	n.mu.Unlock()
+	caHash := digest.Hash(der)
+	guide := fmt.Sprintf("<!doctype html><meta charset=utf-8><title>Android app-VPN capture CA</title><p>Session %s · capture %s</p><p>CA SHA-256: %s</p><p>This is the public host CA used by this session's TLS listener, reused across workspaces and capture windows. If its hash is unchanged and trust was already established, reuse that trust; changing workspace or capture window does not require reinstalling the CA. This materials request does not install a certificate or inspect device trust. Installed and trustVerified remain false because neither fact was verified by this read.</p><p>The target App's actual TLS stack must accept this CA. Android system or user trust configuration alone does not prove that acceptance, and these materials do not bypass certificate pinning. VPN activation and an App allowlist do not prove App traffic or UID ownership. Keep the original App URL, Host, headers, DNS and destination port.</p>", html.EscapeString(s.SessionID), html.EscapeString(r.Capture.CaptureID), caHash)
+	return contracts.NetworkCaptureMaterials{Platform: "android", CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": caHash, "guide.html": digest.Hash([]byte(guide))}, ProfileSigned: false, Installed: false, TrustVerified: false}, nil
+}
+
+func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (contracts.NetworkCaptureEnvironment, error) {
+	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
+	if err != nil {
+		return contracts.NetworkCaptureEnvironment{}, err
+	}
+	var device contracts.Device
+	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+		return contracts.NetworkCaptureEnvironment{}, err
+	}
+	out := contracts.NetworkCaptureEnvironment{HostRouteAvailable: n.HostRoutes != nil && n.HostRoutes.SupportsCapture(device.Platform), Platform: device.Platform, RequestedScopes: []string{}, Limitations: []string{}}
+	switch device.Platform {
+	case "android":
+		out.CaptureMode = "app-vpn"
+		out.CaptureAvailable = n.AndroidCapture != nil
+		out.Limitations = []string{"Android local loopback routes take priority over VPN routes; loopback traffic, including device-to-host reverse service routes, is outside app-VPN capture", "VPN activation and an App allowlist do not prove that an App request entered the tunnel"}
+		if out.CaptureAvailable {
+			out.RequestedScopes = []string{"apps"}
+		}
+	case "ios":
+		out.CaptureMode = "system-proxy"
+		if device.Kind == "simulator" {
+			out.CaptureAvailable = false
+			out.CaptureErrorCode = errIOSSimulatorIndependentProxyUnsupported.Error()
+			out.Limitations = []string{"Independent iOS simulator capture is unavailable; Vilox does not change the Mac shared proxy or claim a fixed process list covers App relaunches", "A supported replacement requires a signed macOS Network Extension with the relevant entitlement and an explicit activation/approval lifecycle; this runtime does not provide that component", "URLSession per-session proxy settings would require target-App participation and cannot configure an unchanged external App", "UI testing and explicit host-service routes remain independent of general App capture"}
+			out.ManualSteps = []string{"当前 iOS 模拟器没有被 Vilox 验证的独立 HTTP(S) 代理接入；不会改动这台 Mac 的共享代理、路由或 DNS。", "完整独立接入需要新的签名 macOS Network Extension（透明代理 provider、Network Extension entitlement、安装与用户批准生命周期）；当前版本未包含该宿主组件，因此不能开始普通 App 抓包。", "不要把 URLSessionConfiguration 的 per-session 代理、App 启动环境变量或固定进程清单当作未改动 App 的通用接入或 App UID 证明。", "当前不会生成或安装 iOS simulator 的代理/信任材料；CA、HTTPS 信任和 App TLS 接受必须在真实接入路径具备后分别核对。若有明确拥有的 host-service route，可单独选择它进行 route-only 捕获；该路径只覆盖该路由的新连接，不代表一般 App 流量。"}
+			break
+		}
+		if n.IOSPreparation == nil {
+			return out, ErrIOSWriterUnavailable
+		}
+		out.CaptureAvailable = true
+		out.RequestedScopes = []string{"connection", "apps"}
+		out.Limitations = []string{"Physical iOS proxy, trust, and restoration require device-specific manual preparation; Mac readback is not device evidence"}
+	case "harmony":
+		if device.Kind == "simulator" {
+			out.CaptureMode = "emulator-proxy"
+			out.CaptureAvailable = true
+			out.RequestedScopes = []string{"connection"}
+			out.Limitations = []string{"Official emulator HTTP proxy configuration is user-owned and may affect every App in that emulator", "Observed traffic is attributed to this route/connection, never to an App process", "HTTP capture, CA trust and App TLS acceptance are independent facts", "Engine close does not restore or verify the user-owned emulator proxy setting"}
+			route, routeErr := n.attachmentRoute(ctx, s)
+			if routeErr != nil {
+				// The default proxy route is independent of an owned host route.
+				// Keep its stable lookup failure without inventing an endpoint or
+				// hiding unclassified provider/store failures as source readiness.
+				switch code := routeErr.Error(); code {
+				case "PROXY_ROUTE_NOT_READY", "PROXY_ROUTE_MANAGER_UNAVAILABLE", "EMULATOR_PROXY_ROUTE_CHANGED":
+					out.CaptureErrorCode = code
+				default:
+					return out, routeErr
+				}
+				break
+			}
+			out.ProxyEndpoint = contracts.NetworkCaptureProxyEndpoint{HostAddress: route.HostAddress, DeviceAddress: route.ProxyAddress, RouteID: route.RouteID}
+			out.ManualSteps = emulatorProxySteps(route.ProxyAddress)
+			break
+		}
+		out.CaptureMode = "app-vpn"
+		out.CaptureAvailable = n.HarmonyCapture != nil
+		if out.CaptureAvailable {
+			out.RequestedScopes = []string{"apps"}
+		}
+		out.Limitations = []string{"Public VPN Extension approval and an authenticated packet carrier are required", "The public API cannot query stored system VPN permission; unknown is not denial", "Bundle policy does not identify an individual HTTP flow's process"}
+	default:
+		return out, errors.New("NETWORK_CAPTURE_PLATFORM_UNAVAILABLE")
+	}
+	return out, nil
+}
+
+// CapturePreparationError carries the current Session preparation facts before
+// a Run or device input is dispatched. The caller can present its one owning
+// Session, rather than manufacturing a failed case for missing system rights.
+type CapturePreparationError struct {
+	Session Session
+	Code    string
+}
+
+func (e *CapturePreparationError) Error() string { return e.Code }
+
+func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string) (Session, error) {
+	var s Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
+		return s, err
+	}
+	reject := func(code string) (Session, error) { return s, &CapturePreparationError{Session: s, Code: code} }
+	if s.SessionID != sessionID || s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" || s.Capture.GrantedRunID != "" {
+		return reject("NETWORK_CAPTURE_SESSION_NOT_READY")
+	}
+	c := s.Capture
+	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != captureHash(c.Scope) || c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || !capturePermissionAdmissible(c) {
+		return reject("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
+	}
+	if c.Scope.Authority.Kind != "definition" || c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
+		return reject("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+	}
+	var device contracts.Device
+	if _, err := n.DB.Get(ctx, "device", deviceID, &device); err != nil {
+		return s, err
+	}
+	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" {
+		return reject(errIOSSimulatorIndependentProxyUnsupported.Error())
+	}
+	if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+		return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
+	}
+	if isHostRouteCapture(s) {
+		if err := n.hostRouteDefinitionAdmission(ctx, s); err != nil {
+			return s, err
+		}
+	}
+	if c.Facts.ProxyAttachmentID != "" {
+		n.mu.Lock()
+		err := n.attachmentAdmissionLocked(ctx, s)
+		n.mu.Unlock()
+		if err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+// Global selection validation checks only the requested frozen scope. Current
+// permission, connectivity and resource readiness belong to each device lane.
+func (n *Netplane) ValidateCaptureScopeSelection(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string) (Session, error) {
+	var s Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
+		return s, err
+	}
+	if s.SessionID != sessionID || s.WorkspaceID != workspace || s.DeviceID != deviceID || deviceID == "" {
+		return s, errors.New("NETWORK_SESSION_SELECTION_INVALID")
+	}
+	c := s.Capture
+	if c.ScopeHash == "" {
+		return s, nil
+	}
+	if c.ScopeHash != captureHash(c.Scope) || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || c.Scope.Authority.Kind == "definition" && c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
+		return s, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+	}
+	return s, nil
+}
+
+// Called under n.mu before a Run owns any binding. It consumes a grant for this
+// frozen Run and physical device generation, never a nearby manual approval.
+func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, runID string) error {
+	c := s.Capture
+	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != c.Grant.ScopeHash || c.ScopeHash != captureHash(c.Scope) || captureHash(c.Grant.Scope) != c.ScopeHash || c.Scope.Authority.Kind != "definition" || c.GrantedRunID != "" && c.GrantedRunID != runID || !capturePermissionAdmissible(c) {
+		return errors.New("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
+	}
+	var run contracts.Run
+	if _, err := n.DB.GetInWorkspace(ctx, "run", runID, s.WorkspaceID, &run); err != nil {
+		return err
+	}
+	var device contracts.Device
+	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+		return err
+	}
+	if run.DefinitionHash != c.Scope.Authority.DefinitionHash || device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
+	}
+	if isHostRouteCapture(s) {
+		return n.hostRouteDefinitionAdmission(ctx, s)
+	}
+	if c.Facts.ProxyAttachmentID != "" {
+		return n.attachmentAdmissionLocked(ctx, s)
+	}
+	return nil
+}
+
+// The active owner is singular. Handover records the manual resource owner for
+// return, rather than retaining a second mutable principalId on Session.
+func sessionPrincipal(s Session) string {
+	if s.Owner.Kind == "manual" {
+		return s.Owner.PrincipalID
+	}
+	return s.Handover.ManualOwner.PrincipalID
+}
+
+// Closing publishes only the exact platform closure proofs already obtained by
+// the ordinary close path. A Session state alone never proves OS restoration.
+func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contracts.NetworkSessionCapture, error) {
+	c := s.Capture
+	if c.ScopeHash == "" {
+		return c, nil
+	}
+	c.State = "closed"
+	c.UpdatedAt = store.Now()
+	c.Facts.ProxyVerified = false
+	if isHostRouteCapture(s) {
+		if _, err := n.hostRouteProofLocked(ctx, s); err != nil {
+			return c, err
+		}
+		r, _, err := n.hostRouteRecord(ctx, s)
+		if err != nil {
+			return c, err
+		}
+		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+		c.Facts.RestoreVerified = false
+		c.Facts.TrafficVerified = false
+		if !slices.Contains(c.Facts.EvidenceRefs, r.ProofRef) {
+			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
+		}
+		return c, nil
+	}
+	switch c.Facts.Platform {
+	case "harmony":
+		if c.Facts.ProxyAttachmentID != "" {
+			r, _, err := n.attachmentRecord(ctx, s)
+			if err != nil {
+				return c, err
+			}
+			var closure contracts.ResourceClosure
+			if _, err = n.DB.GetInWorkspace(ctx, "closure", r.ID, s.WorkspaceID, &closure); err != nil {
+				return c, err
+			}
+			if r.State != "closed" || r.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != r.ProofRef {
+				return c, errors.New("EMULATOR_PROXY_ATTACHMENT_CLOSURE_REQUIRED")
+			}
+			c.Facts.RestoreVerified = false
+			c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+			c.Facts.ErrorCode = "EMULATOR_PROXY_MANUAL_DISABLE_REQUIRED"
+			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
+			return c, nil
+		}
+		if c.Facts.NativeCaptureID == "" {
+			return c, nil
+		}
+		if n.HarmonyCapture == nil {
+			return c, errors.New("HARMONY_CAPTURE_CLEANUP_REQUIRED")
+		}
+		r, _, err := n.HarmonyCapture.record(ctx, s.WorkspaceID, c.Facts.NativeCaptureID)
+		if err != nil {
+			return c, err
+		}
+		if !r.Closed || r.ProofRef == "" {
+			return c, errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
+		}
+		c.Facts.RestoreVerified = true
+		c.Facts.AdmissionProof, c.Facts.SystemConsent = r.Result.AdmissionProof, r.Result.SystemConsent
+		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
+	case "android":
+		if c.Facts.NativeCaptureID == "" {
+			return c, nil
+		}
+		if n.AndroidCapture == nil {
+			return c, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
+		}
+		record, _, err := n.AndroidCapture.record(ctx, s.WorkspaceID, c.Facts.NativeCaptureID)
+		if err != nil {
+			return c, err
+		}
+		if record.Capture.State != "closed" || record.Capture.ProofRef == "" || !record.Capture.NativeResult.TunClosed || !record.Capture.NativeResult.ProducersRetired {
+			return c, errors.New("ANDROID_CAPTURE_STOP_UNCONFIRMED")
+		}
+		c.Facts.RestoreVerified = true
+		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, record.Capture.ProofRef)
+	case "ios":
+		if c.Facts.IosPlanID == "" {
+			return c, nil
+		}
+		if n.IOSPreparation == nil {
+			return c, ErrIOSWriterUnavailable
+		}
+		d, _, err := n.IOSPreparation.document(ctx, s.WorkspaceID, c.Facts.IosPlanID)
+		if err != nil {
+			return c, err
+		}
+		if d.Claimed {
+			var closure contracts.ResourceClosure
+			if _, err = n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(d.Record.Plan.ID), s.WorkspaceID, &closure); err != nil {
+				return c, err
+			}
+			if closure.Status != "closed" || closure.ProofRef == "" {
+				return c, errors.New("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED")
+			}
+			c.Facts.RestoreVerified = d.Record.RestoreVerified
+			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, closure.ProofRef)
+		}
+	}
+	return c, nil
+}

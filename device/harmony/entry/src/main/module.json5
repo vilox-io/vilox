@@ -14,6 +14,17 @@
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO"
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "ViloxCaptureAbility",
+        "srcEntry": "./ets/networkcapture/ViloxCaptureAbility.ets",
+        "type": "vpn",
+        "exported": false
       }
     ],
     "abilities": [

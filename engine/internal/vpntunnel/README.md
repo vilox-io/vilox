@@ -1,9 +1,10 @@
-# Android packet transport and JNI boundary
+# VPN packet transport and native boundary
 
-This separate module supplies the packet transport used by the owned Android
-VPN library in `device/android/vpntunnel`. It is not enabled by the main App or
-Engine product path. Host packet/JVM tests and cross-compilation do not prove
-Android consent, target UID traffic capture, App trust, or device restoration.
+This module supplies the packet transport used by the Android VPN library in
+`device/android/vpntunnel` and the Engine's Harmony packet carrier. Its native
+and host owners install the same explicit virtual DNS service contract.
+Builds and historical host checks do not prove consent, target UID traffic
+capture, App trust, or device restoration.
 
 ## Protocol contract
 
@@ -23,15 +24,22 @@ original and actual destinations, and owns the resulting binding facts.
 Server-first TCP is **not supported** by this pre-CONNECT classification
 contract: it waits for the first client byte. No implicit sniff timeout,
 port guess, destination DNS fallback or claimed universal capture is added.
-Cleartext HTTP/2 is rejected; negotiated TLS HTTP/2 is tested. Opaque forwarding
-is a capture gap, not an HTTP Flow or proof of absence.
+Cleartext HTTP/2 uses the same HTTP carrier and its original preface. Opaque
+forwarding is a capture gap, not an HTTP Flow or proof of absence.
 
-UDP 53 is forwarded to the explicitly configured numeric DNS endpoint through
-the protected dialer. This DNS routing policy emits its original and actual
-destination. UDP 443 is blocked and emits a tuple fact before any socket is
-opened; other UDP emits unsupported and is rejected. QUIC and arbitrary UDP
-are not decoded. The stack supports IPv4/IPv6; current packet tests exercise
-IPv4, with IPv6 transparent-core tests owned separately by Netplane.
+`Config.VirtualDNSAddresses` explicitly installs the resolver addresses
+advertised by the native VPN owner. Only those addresses map DNS over UDP or
+TCP on port 53 to `Config.DNSAddress`, through the protected dialer, with the
+original application bytes and both destinations retained. Other services on
+these virtual addresses are refused locally; TCP refusal rejects the SYN
+before creating an endpoint or dispatching a proxy connection. In particular,
+the virtual resolver does not impersonate a TLS resolver during system probes.
+Its `dns_service_refused` fact is distinct from an unknown application stream.
+
+External UDP DNS keeps its original destination. Outside the virtual resolver,
+UDP 443 is blocked and emits a tuple fact before any socket is opened; other
+UDP emits unsupported and is rejected. QUIC and arbitrary UDP are not decoded.
+The stack supports IPv4/IPv6; current device acceptance is recorded separately.
 
 ## Socket and lifetime ownership
 
@@ -71,8 +79,8 @@ This module declares Go 1.26 and was built with the existing Go 1.27.3.
 It does not change the Engine's dependency closure or toolchain.
 
 ```sh
-# From this directory; main Engine dependencies are test-only.
-go test -race . -count=1 -timeout=90s
+# Production compilation from this directory.
+go build .
 go list -deps .
 ```
 

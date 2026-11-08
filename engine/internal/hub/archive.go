@@ -486,7 +486,7 @@ func validateReportZIP(ctx context.Context, body []byte, scope archiveScope, run
 	if err != nil || len(raw) > contracts.RPCResponseBytes {
 		return fail("HUB_ARCHIVE_ZIP_INVALID")
 	}
-	report, err := readTyped[contracts.RunReport](raw, "RunReport")
+	report, err := readRunReport(raw, run)
 	if err != nil {
 		return err
 	}

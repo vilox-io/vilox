@@ -103,9 +103,14 @@ pub async fn start(
             let unsupported = diagnostic
                 .split(|v| *v == b'\n')
                 .any(|line| line == b"UNSUPPORTED_STATE_FORMAT");
+            let stopped = diagnostic
+                .split(|v| *v == b'\n')
+                .any(|line| line == b"ENGINE_STOPPED");
             return Err(Failure {
                 code: if unsupported {
                     "STUDIO_UNSUPPORTED_STATE_FORMAT"
+                } else if stopped {
+                    "STUDIO_ENGINE_STOPPED"
                 } else {
                     "STUDIO_ENGINE_START_FAILED"
                 },

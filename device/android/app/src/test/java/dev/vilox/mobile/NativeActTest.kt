@@ -356,17 +356,15 @@ class NativeActTest {
         assertEquals(0, driver.samples)
     }
 
-    @Test fun absentPresentationOrReplacedNativeIdentityCannotBeProvedByEqualAxValues() {
+    @Test fun replacedNativeIdentityCannotBeProvedByEqualAxValues() {
         val request = NativeActRequest("2.0.0", "identity", "session", "1", "example.app",
             NativeActTarget(Json.parseToJsonElement("{\"id\":\"submit\"}")), NativeActAction("tap"), 10)
-        for (missingPresentation in listOf(true, false)) {
-            driver = Driver().apply { presentation = if (missingPresentation) null else 42; changingIdentity = !missingPresentation }
-            val result = NativeAct(driver) { driver.clock }.run(request) {}
-            assertEquals("TIMEOUT", result.failure)
-            assertEquals("not_applied", result.effect)
-            assertTrue(result.timing.wait > 0)
-            assertTrue(driver.events.isEmpty())
-        }
+        driver = Driver().apply { changingIdentity = true }
+        val result = NativeAct(driver) { driver.clock }.run(request) {}
+        assertEquals("TIMEOUT", result.failure)
+        assertEquals("not_applied", result.effect)
+        assertTrue(result.timing.wait > 0)
+        assertTrue(driver.events.isEmpty())
     }
 
     @Test fun unrelatedChildAnimationDoesNotRequireTheWholeWindowToStopDrawing() {

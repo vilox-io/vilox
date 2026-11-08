@@ -5,130 +5,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/vpntunnel/testfixture"
 	"golang.org/x/net/dns/dnsmessage"
-	"golang.org/x/net/http2"
-	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
-	"gvisor.dev/gvisor/pkg/tcpip/header"
-	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
-	"gvisor.dev/gvisor/pkg/tcpip/stack"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
-
-// This packet device substitutes only TUN I/O. Two independent gVisor stacks
-// still produce and consume actual IP/TCP/UDP packets, including TCP handshakes.
-type packetDevice struct {
-	input               chan []byte
-	client              *channel.Endpoint
-	done                chan struct{}
-	once                sync.Once
-	frames, syn, synack atomic.Int64
-}
-
-func (d *packetDevice) inspect(raw []byte) {
-	d.frames.Add(1)
-	ip := header.IPv4(raw)
-	if len(raw) >= header.IPv4MinimumSize && ip.TransportProtocol() == header.TCPProtocolNumber {
-		segment := header.TCP(ip.Payload())
-		if segment.Flags()&header.TCPFlagSyn != 0 {
-			if segment.Flags()&header.TCPFlagAck != 0 {
-				d.synack.Add(1)
-			} else {
-				d.syn.Add(1)
-			}
-		}
-	}
-}
-func (d *packetDevice) Read(out []byte) (int, error) {
-	select {
-	case <-d.done:
-		return 0, io.EOF
-	case raw := <-d.input:
-		d.inspect(raw)
-		if len(raw) > len(out) {
-			return 0, io.ErrShortBuffer
-		}
-		return copy(out, raw), nil
-	}
-}
-func (d *packetDevice) Write(raw []byte) (int, error) {
-	select {
-	case <-d.done:
-		return 0, net.ErrClosed
-	default:
-	}
-	d.inspect(raw)
-	packet := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(append([]byte{}, raw...))})
-	d.client.InjectInbound(ipv4.ProtocolNumber, packet)
-	packet.DecRef()
-	return len(raw), nil
-}
-func (d *packetDevice) Close() error { d.once.Do(func() { close(d.done) }); return nil }
-
-func clientPackets(t *testing.T) (*stack.Stack, *packetDevice) {
-	t.Helper()
-	link := channel.New(128, 1500, "")
-	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
-	if err := s.CreateNIC(1, link); err != nil {
-		t.Fatal(err)
-	}
-	address := tcpip.AddrFrom4([4]byte{10, 0, 0, 2})
-	if err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddressWithPrefix{Address: address, PrefixLen: 24}}, stack.AddressProperties{}); err != nil {
-		t.Fatal(err)
-	}
-	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
-	d := &packetDevice{input: make(chan []byte, 128), client: link, done: make(chan struct{})}
-	ctx, cancel := context.WithCancel(t.Context())
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		for {
-			packet := link.ReadContext(ctx)
-			if packet == nil {
-				return
-			}
-			raw := packet.ToBuffer()
-			copyRaw := append([]byte{}, raw.Flatten()...)
-			raw.Release()
-			packet.DecRef()
-			select {
-			case d.input <- copyRaw:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		d.Close()
-		link.Close()
-		s.Close()
-		<-finished
-		s.Wait()
-	})
-	return s, d
-}
 
 func TestStopClosesActualProxyWhileCONNECTNegotiationIsPending(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -162,7 +54,7 @@ func TestStopClosesActualProxyWhileCONNECTNegotiationIsPending(t *testing.T) {
 		}
 		closed <- err
 	}()
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: ProxyConnector(listener.Addr().String(), (&net.Dialer{}).DialContext), DialContext: (&net.Dialer{}).DialContext})
 	if err != nil {
 		t.Fatal(err)
@@ -203,161 +95,6 @@ func TestStopClosesActualProxyWhileCONNECTNegotiationIsPending(t *testing.T) {
 	}
 	if err := <-handshake; err == nil {
 		t.Fatal("silent proxy completed a TLS handshake")
-	}
-}
-
-func TestRawPacketsThroughTCPHTTPAndVerifiedTLSProduceNetplaneEvidence(t *testing.T) {
-	db, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.Put(t.Context(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
-		t.Fatal(err)
-	}
-	ev, err := evidence.New(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := netplane.New(db, ev)
-	t.Cleanup(func() {
-		if err := n.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	session, err := n.Open(t.Context(), netplane.Session{WorkspaceID: "w", DeviceID: "packet-fixture", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "capture", Path: "/capture", Action: "mock", Status: 200, Body: "captured through raw TCP"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, err := netplane.ReadCA(db, "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca.PEM) {
-		t.Fatal("CA parse")
-	}
-	client, packets := clientPackets(t)
-	var dialed atomic.Int64
-	tunnel, err := New(t.Context(), packets, Config{OpenTCP: ProxyConnector(session.Address, func(ctx context.Context, network, address string) (net.Conn, error) {
-		if network != "tcp" || address != session.Address {
-			return nil, errors.New("outside owned loopback proxy")
-		}
-		dialed.Add(1)
-		return (&net.Dialer{}).DialContext(ctx, network, address)
-	}), DialContext: (&net.Dialer{}).DialContext, OnEvent: func(event Event) error {
-		raw, _ := json.Marshal(event)
-		t.Logf("native transport fact: %s", raw)
-		return nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		tunnel.Stop()
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
-		defer cancel()
-		if err := tunnel.Wait(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
-	requestBody := []byte{0, 255, 1, 2}
-	for _, port := range []uint16{31480, 31443, 31445} {
-		t.Logf("raw TCP phase: port=%d dial", port)
-		conn, err := gonet.DialContextTCP(t.Context(), client, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{198, 18, 0, 2}), Port: port}, ipv4.ProtocolNumber)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var peer net.Conn = conn
-		if port != 31480 {
-			tlsConfig := &tls.Config{RootCAs: roots, ServerName: "payload.fixture.invalid", MinVersion: tls.VersionTLS12}
-			if port == 31445 {
-				tlsConfig.NextProtos = []string{"h2"}
-			}
-			secure := tls.Client(conn, tlsConfig)
-			if err := secure.HandshakeContext(t.Context()); err != nil {
-				t.Fatalf("port=%d TLS handshake: %v", port, err)
-			}
-			peer = secure
-		}
-		request, err := http.NewRequest("POST", "http://payload.fixture.invalid/capture", bytes.NewReader(requestBody))
-		if err != nil {
-			t.Fatalf("port=%d construct HTTP request: %v", port, err)
-		}
-		request.Close = true
-		request.Header.Set("Content-Type", "application/octet-stream")
-		var response *http.Response
-		if port == 31445 {
-			secure := peer.(*tls.Conn)
-			if secure.ConnectionState().NegotiatedProtocol != "h2" {
-				t.Fatal("HTTP/2 was not negotiated")
-			}
-			cc, connectErr := (&http2.Transport{}).NewClientConn(peer)
-			if connectErr != nil {
-				t.Fatal(connectErr)
-			}
-			request.URL.Scheme = "https"
-			response, err = cc.RoundTrip(request)
-		} else {
-			if err := request.Write(peer); err != nil {
-				t.Fatal(err)
-			}
-			response, err = http.ReadResponse(bufio.NewReader(peer), request)
-		}
-		if err != nil {
-			t.Fatalf("port=%d HTTP response headers: %v", port, err)
-		}
-		body, err := io.ReadAll(response.Body)
-		response.Body.Close()
-		peer.Close()
-		if err != nil || response.StatusCode != 200 || string(body) != "captured through raw TCP" {
-			t.Fatalf("port=%d HTTP response body: response=%+v body=%q err=%v", port, response, body, err)
-		}
-	}
-	for {
-		wake := db.Wake()
-		rows, err := db.List(t.Context(), "flow", "w")
-		if err != nil {
-			t.Fatal(err)
-		}
-		closed := 0
-		for _, raw := range rows {
-			var flow contracts.Flow
-			if err := json.Unmarshal(raw, &flow); err != nil {
-				t.Fatal(err)
-			}
-			if flow.Lifecycle != "closed" {
-				continue
-			}
-			if flow.Incomplete || !flow.RequestComplete || flow.RequestHash != digest.Hash(requestBody) || flow.DeliveredResponseBodyRef == "" || flow.ExchangeRef == "" {
-				t.Fatal("raw packet request lost real evidence", flow)
-			}
-			if flow.TransportFacts == nil || flow.TransportFacts.OriginalDestination == "" {
-				t.Fatal("no original transport receipt", flow)
-			}
-			if flow.TransportFacts.OriginalDestination != "198.18.0.2:31480" && flow.TransportFacts.OriginalDestination != "198.18.0.2:31443" && flow.TransportFacts.OriginalDestination != "198.18.0.2:31445" {
-				t.Fatal("payload Host replaced original target", flow.TransportFacts)
-			}
-			if flow.TransportFacts.OriginalDestination != "198.18.0.2:31480" && flow.TransportFacts.ServerName != "payload.fixture.invalid" {
-				t.Fatal("actual TLS SNI missing", flow.TransportFacts)
-			}
-			closed++
-		}
-		if closed == 3 {
-			break
-		}
-		select {
-		case <-wake:
-		case <-t.Context().Done():
-			t.Fatal(t.Context().Err())
-		}
-	}
-	if packets.syn.Load() < 3 || packets.synack.Load() < 3 || packets.frames.Load() < 12 || dialed.Load() != 3 {
-		t.Fatal("did not traverse real TCP handshake and owned proxy", packets.syn.Load(), packets.synack.Load(), packets.frames.Load(), dialed.Load())
-	}
-	tunnel.Stop()
-	if err := tunnel.Wait(t.Context()); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -402,7 +139,7 @@ func TestRawTCPHalfClosePreservesResponseThroughActualProxyCarrier(t *testing.T)
 		}
 		served <- err
 	}()
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: ProxyConnector(proxy.Addr().String(), (&net.Dialer{}).DialContext), DialContext: (&net.Dialer{}).DialContext, OnEvent: func(event Event) error { t.Logf("native transport fact: %+v", event); return nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -472,7 +209,7 @@ func TestRawTCPResponseFINStillAllowsClientTrailingRequest(t *testing.T) {
 		}
 		served <- nil
 	}()
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: func(ctx context.Context, _ TCPDestination) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Addr().String())
 	}, DialContext: (&net.Dialer{}).DialContext})
@@ -526,7 +263,7 @@ func TestRawTCPUnsupportedHalfCloseFailsAndPreservesUnknownCarrierClose(t *testi
 		served <- err
 	}()
 	var carrier *failedCloseCarrier
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	failure := make(chan Event, 1)
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: func(ctx context.Context, _ TCPDestination) (net.Conn, error) {
 		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Addr().String())
@@ -627,7 +364,7 @@ func TestRawTCPHalfClosedPendingResponseCancellationJoinsBothProducers(t *testin
 		<-release // A live peer that intentionally has not replied yet.
 		served <- nil
 	}()
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	var carrier net.Conn
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: func(ctx context.Context, _ TCPDestination) (net.Conn, error) {
 		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Addr().String())
@@ -694,7 +431,7 @@ func TestRawUDPDNSAndQUICPolicyUseProtectedDialer(t *testing.T) {
 		served <- err
 	}()
 	t.Cleanup(func() { server.Close() })
-	client, packets := clientPackets(t)
+	client, packets := testfixture.ClientPackets(t)
 	blocked := make(chan uint16, 1)
 	var dnsDials atomic.Int64
 	tunnel, err := New(t.Context(), packets, Config{OpenTCP: func(context.Context, TCPDestination) (net.Conn, error) {

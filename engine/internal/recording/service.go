@@ -262,7 +262,7 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 	if err != nil {
 		return contracts.RecordingInputResult{}, err
 	}
-	if request.Operation == "app.sdk.call" && params["app"] == nil {
+	if (request.Operation == "app.sdk.call" || request.Operation == "launch" || request.Operation == "terminate") && params["app"] == nil {
 		var workspace contracts.Workspace
 		var device contracts.Device
 		if _, err = s.Store.GetInWorkspace(ctx, "workspace", ws, ws, &workspace); err != nil {
@@ -306,22 +306,9 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 		}
 		app := observation.AppContext
 		if request.Operation == "launch" || request.Operation == "terminate" {
-			if explicit, ok := wire["app"].(string); ok {
-				app = explicit
-			}
-			if app == "" {
-				var w contracts.Workspace
-				_, runErr = s.Store.GetInWorkspace(guarded, "workspace", ws, ws, &w)
-				if runErr == nil {
-					var d contracts.Device
-					_, runErr = s.Store.Get(guarded, "device", record.DeviceID, &d)
-					app = w.Apps[d.Platform]
-				}
-			}
-			wire["app"] = app
-			if runErr == nil {
-				_, runErr = s.Authority.Input(guarded, ws, record.HoldID, "", request.OperationID, request.Operation, wire, request.ObservationID)
-			}
+			// The resolved App belongs to the reserved authored step as well as
+			// this dispatch. Replaying its TypeScript must keep that same target.
+			_, runErr = s.Authority.Input(guarded, ws, record.HoldID, "", request.OperationID, request.Operation, wire, request.ObservationID)
 		} else {
 			action := map[string]any{"kind": request.Operation}
 			act := map[string]any{"app": app, "action": action, "timeoutMs": 30000}

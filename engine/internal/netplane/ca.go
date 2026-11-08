@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -25,76 +26,90 @@ type CA struct {
 	leaves map[string]*tls.Certificate
 }
 
-func EnsureCA(db *store.Store, workspace string) (*CA, error) {
-	return workspaceCA(db, workspace, true)
+const hostCARecordID = "host"
+
+func EnsureHostCA(db *store.Store) (*CA, error) {
+	ca, _, err := hostCA(context.Background(), db, true)
+	return ca, err
 }
 
-func ReadCA(db *store.Store, workspace string) (*CA, error) {
-	return workspaceCA(db, workspace, false)
+func ReadHostCA(db *store.Store) (*CA, error) {
+	ca, _, err := hostCA(context.Background(), db, false)
+	return ca, err
 }
 
-func workspaceCA(db *store.Store, workspace string, create bool) (*CA, error) {
-	name := "ca/" + workspace
+// The revision belongs to the same validated host CA returned to the caller.
+// iOS preparation includes it in its atomic listener/owner claim.
+func hostCA(ctx context.Context, db *store.Store, create bool) (*CA, int64, error) {
 	var saved struct {
 		Certificate string `json:"certificate"`
 		PrivateKey  string `json:"privateKey"`
 	}
-	_, e := db.Get(context.Background(), "network_ca", name, &saved)
+	revision, e := db.Get(ctx, "network_ca", hostCARecordID, &saved)
 	if errors.Is(e, store.ErrNotFound) {
 		if !create {
-			return nil, errors.New("WORKSPACE_CA_NOT_CONFIGURED")
+			return nil, 0, errors.New("HOST_CA_NOT_CONFIGURED")
 		}
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox " + workspace}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+		tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox Host Capture CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 		cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		pk, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		saved.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
 		saved.PrivateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
-		err = db.Batch(context.Background(), []store.Doc{{Kind: "network_ca", ID: name, Workspace: workspace, Value: saved, CreateOnly: true}}, "", "", nil)
-		if errors.Is(err, store.ErrConflict) {
-			_, err = db.Get(context.Background(), "network_ca", name, &saved)
+		err = db.Batch(ctx, []store.Doc{{Kind: "network_ca", ID: hostCARecordID, Value: saved, CreateOnly: true}}, "", "", nil)
+		if err != nil && !errors.Is(err, store.ErrConflict) {
+			return nil, 0, err
 		}
+		// Read the persisted winner of the first-creation CAS, including when
+		// this caller created it. No existing record is replaced or rotated.
+		revision, err = db.Get(ctx, "network_ca", hostCARecordID, &saved)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-
 	} else if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
-	if _, err := tls.X509KeyPair([]byte(saved.Certificate), []byte(saved.PrivateKey)); err != nil {
-		return nil, errors.New("workspace CA key mismatch")
-	}
-	cb, _ := pem.Decode([]byte(saved.Certificate))
-	kb, _ := pem.Decode([]byte(saved.PrivateKey))
-	if cb == nil || kb == nil {
-		return nil, errors.New("workspace CA corrupt")
+	cb, certRest := pem.Decode([]byte(saved.Certificate))
+	kb, keyRest := pem.Decode([]byte(saved.PrivateKey))
+	if cb == nil || cb.Type != "CERTIFICATE" || kb == nil || kb.Type != "PRIVATE KEY" || len(bytes.TrimSpace(certRest)) != 0 || len(bytes.TrimSpace(keyRest)) != 0 {
+		return nil, 0, errors.New("HOST_CA_CORRUPT")
 	}
 	cert, e := x509.ParseCertificate(cb.Bytes)
-	if e != nil {
-		return nil, e
+	if e != nil || !cert.BasicConstraintsValid || !cert.IsCA || cert.CheckSignatureFrom(cert) != nil {
+		return nil, 0, errors.New("HOST_CA_CORRUPT")
+	}
+	now := time.Now()
+	if now.Before(cert.NotBefore) {
+		return nil, 0, errors.New("HOST_CA_NOT_YET_VALID")
+	}
+	if !now.Before(cert.NotAfter) {
+		return nil, 0, errors.New("HOST_CA_EXPIRED")
 	}
 	key, e := x509.ParsePKCS8PrivateKey(kb.Bytes)
 	if e != nil {
-		return nil, e
+		return nil, 0, errors.New("HOST_CA_CORRUPT")
 	}
 	ec, ok := key.(*ecdsa.PrivateKey)
 	if !ok {
-		return nil, errors.New("unsupported workspace CA key")
+		return nil, 0, errors.New("HOST_CA_KEY_UNSUPPORTED")
 	}
-	return &CA{Cert: cert, Key: ec, PEM: []byte(saved.Certificate), leaves: map[string]*tls.Certificate{}}, nil
+	if _, err := tls.X509KeyPair([]byte(saved.Certificate), []byte(saved.PrivateKey)); err != nil {
+		return nil, 0, errors.New("HOST_CA_KEY_MISMATCH")
+	}
+	return &CA{Cert: cert, Key: ec, PEM: []byte(saved.Certificate), leaves: map[string]*tls.Certificate{}}, revision, nil
 }
 func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	c.mu.Lock()

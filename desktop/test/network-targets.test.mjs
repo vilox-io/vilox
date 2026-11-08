@@ -25,7 +25,7 @@ after(async () => { if (temporary) await rm(temporary, { recursive: true }); });
 
 function session(name, extra = {}) {
   return { sessionId: `session-${name}`, workspaceId: "project", deviceId: `device-${name}`, generation: "2", bindingId: `binding-${name}`,
-    state: "active", address: "127.0.0.1:1234", sourceAddress: name, proxyAuth: false, rules: [], ...extra };
+    state: "active", owner: { kind: "manual", principalId: "human" }, address: "127.0.0.1:1234", sourceAddress: name, proxyAuth: false, rules: [], ...extra };
 }
 const sessions = [session("A", { mockRevision: "old-revision" }), session("B"), session("C")];
 const devices = ["A", "B", "C"].map((name) => ({ deviceId: `device-${name}`, alias: `Phone ${name}` }));
@@ -89,7 +89,7 @@ test("there is no default apply-all and no call is made for empty or duplicate t
 });
 
 test("the selected generation remains frozen and all ownership or binding changes require a fresh selection", () => {
-  const changes = [{ generation: "3" }, { bindingId: "other-binding" }, { borrowedBy: "attempt" }, { state: "paused" },
+  const changes = [{ generation: "3" }, { bindingId: "other-binding" }, { owner: { kind: "run", runId: "attempt" } }, { state: "paused" },
     { rulesOmitted: true }, { deviceId: "different-device" }, { mockRevision: "new-revision" }];
   for (const patch of changes) {
     const latest = [{ ...sessions[0], ...patch }, ...sessions.slice(1)];
@@ -102,17 +102,17 @@ test("the selected generation remains frozen and all ownership or binding change
 });
 
 test("borrowed, inaccessible and inactive targets are visibly unavailable instead of being silently included", () => {
-  for (const patch of [{ borrowedBy: "test-run" }, { rulesOmitted: true }, { state: "paused" }, { bindingId: undefined }, { workspaceId: "other" }]) {
+  for (const patch of [{ owner: { kind: "run", runId: "test-run" } }, { rulesOmitted: true }, { state: "paused" }, { bindingId: undefined }, { workspaceId: "other" }]) {
     assert.ok(networkTargetReason({ ...sessions[0], ...patch }, "project"));
     assert.throws(() => selectNetworkTarget({ ...sessions[0], ...patch }, "project"));
   }
-  const borrowed = [session("A", { borrowedBy: "test-run" })];
+  const borrowed = [session("A", { owner: { kind: "run", runId: "test-run" } })];
   const html = renderToStaticMarkup(createElement(NetworkApplyTargets, { workspace: "project", sessions: borrowed, devices, sourceId: "session-A", selected: [], online: true, toggle() {}, clear() {} }));
   assert.match(html, /type="checkbox" disabled=""/); assert.match(html, /已借给运行/);
 });
 
 test("a stale selected target can be unchecked but cannot be treated as an updated CAS target", () => {
-  const latest = [{ ...sessions[0], borrowedBy: "test-run", generation: "3" }, ...sessions.slice(1)];
+  const latest = [{ ...sessions[0], owner: { kind: "run", runId: "test-run" }, generation: "3" }, ...sessions.slice(1)];
   const html = renderToStaticMarkup(createElement(NetworkApplyTargets, { workspace: "project", sessions: latest, devices, sourceId: "session-A", selected: selected(), online: true, toggle() {}, clear() {} }));
   assert.match(html, /已选 generation 2/); assert.match(html, /所选事实已变化/);
   assert.equal((html.match(/checked=""/g) ?? []).length, 2);
@@ -147,7 +147,7 @@ function unpersistedError(value, outerCode) {
 }
 
 test("exact direct and outer receipt errors retain known outcomes and the original request without retrying", async () => {
-  for (const outerCode of [undefined, "MUTATION_RESULT_NOT_DURABLE", "MUTATION_RESULT_KEY_UNAVAILABLE"]) {
+  for (const outerCode of [undefined, "MUTATION_RESULT_NOT_DURABLE", "MUTATION_RESULT_ENCODING_FAILED"]) {
     const value = receipt([{ sessionId: "session-A", state: "committed_unconfirmed", generation: "3",
       bindingId: "binding-original", mockSetId: "mockset-shared", revision: "same-revision", error: "binding_read_failed" },
     { sessionId: "session-B", state: "not_started", error: "request_cancelled" }]);
@@ -211,7 +211,7 @@ test("ordinary errors, unrelated codes and malformed nesting cannot supply a tru
     new StudioError(operationError.code, "wrong flag", { receipt: value, receiptPersisted: true }, request),
     new StudioError("MUTATION_RESULT_NOT_DURABLE", "direct receipt is not the wrapper contract", data, request),
     new StudioError("MUTATION_RESULT_NOT_DURABLE", "wrong nested error", { operationError: { ...operationError, code: "OTHER_ERROR" } }, request),
-    new StudioError("MUTATION_RESULT_KEY_UNAVAILABLE", "recursive nesting is not supported", { operationError: {
+    new StudioError("MUTATION_RESULT_ENCODING_FAILED", "recursive nesting is not supported", { operationError: {
       code: "MUTATION_RESULT_NOT_DURABLE", data: { operationError } } }, request),
     new StudioError(operationError.code, "wrong workspace", data, { ...request, workspaceId: "other" }),
     new StudioError(operationError.code, "wrong method", data, { ...request, method: "network.open" }),

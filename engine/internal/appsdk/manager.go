@@ -172,6 +172,9 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 	}
 	e.stream, err = m.streams.Open(ctx, s.WorkspaceID, devicestream.Request{StreamID: s.StreamID, DeviceID: s.DeviceID, PluginID: s.PluginID, PluginVersion: s.PluginVersion, BridgeID: s.BridgeID, AppID: s.App, HoldID: s.HoldID, AttemptID: s.AttemptID})
 	if err != nil {
+		if e.stream.StreamID == "" {
+			s.StreamAttempted = false
+		}
 		return err
 	}
 	r := e.stream
@@ -253,7 +256,11 @@ func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
 		bridgeErr = e.bridge.Close()
 	}
 	if e.stream.StreamID != "" {
-		_, streamErr = m.streams.Close(ctx, e.session.WorkspaceID, e.session.StreamID)
+		if bridgeErr == nil {
+			streamErr = m.closeRetiredStream(ctx, e.session.WorkspaceID, e.session.StreamID)
+		} else {
+			_, streamErr = m.streams.Close(ctx, e.session.WorkspaceID, e.session.StreamID)
+		}
 	}
 	if err := errors.Join(bridgeErr, streamErr); err != nil {
 		e.session.State = "unresolved"
@@ -262,6 +269,24 @@ func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
 	e.session.State, e.session.ClosedAt = "closed", store.Now()
 	return m.save(ctx, e, true)
 }
+
+// The caller has sealed this SDK session and retired its exact producer. Stream
+// admission is durable before Carrier.Open, and admitted stream records are not
+// deleted. No record for this server-generated ID therefore proves no carrier
+// was admitted; a missing closure on an existing record proves nothing.
+func (m *Manager) closeRetiredStream(ctx context.Context, workspace, id string) error {
+	_, err := m.streams.Close(ctx, workspace, id)
+	if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	var existing devicestream.Record
+	_, lookupErr := m.db.GetInWorkspace(ctx, "device_stream", id, workspace, &existing)
+	if errors.Is(lookupErr, store.ErrNotFound) {
+		return nil
+	}
+	return errors.Join(err, lookupErr)
+}
+
 func (m *Manager) CloseSession(ctx context.Context, workspace, id string) error {
 	m.mu.Lock()
 	e := m.byID[id]

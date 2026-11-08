@@ -422,7 +422,7 @@ func TestPlanningContextReportPreservesCausalHashesAndOriginalBusinessFields(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", false, nil, false)
+	run, err := o.Start(ctx, "w", version.DefinitionHash, []string{"android"}, "draft", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

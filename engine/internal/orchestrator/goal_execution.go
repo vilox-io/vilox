@@ -54,24 +54,23 @@ func (o *Orchestrator) executeGoalStep(ctx context.Context, workspace string, a 
 	if step.Operation == "vision" {
 		return o.executeGoalVision(ctx, workspace, a, request, observation, step)
 	}
-	// Keys also act on the observed foreground context. Use the same refresh
-	// and admission path as other capture-bound actions after decision latency.
+	// The Goal runner has checked current completion and rebound this action
+	// after decision latency. Authority still owns the final input admission.
 	if step.Operation == "key" || !step.Portable && step.Operation != "scroll" {
-		fresh, params, err := o.refreshGoalTarget(ctx, workspace, a, observation, step.Operation, step.Params)
-		if err != nil {
-			return nil, nil, err
+		params := make(map[string]any, len(step.Params)+1)
+		for key, value := range step.Params {
+			params[key] = value
 		}
-		step.ObservationID = fresh.ObsID
 		delete(params, "inputRef")
-		params["app"] = fresh.AppContext
-		input, err := o.Authority.Input(ctx, workspace, a.HoldID, a.AttemptID, store.ID("input"), step.Operation, params, fresh.ObsID)
+		params["app"] = observation.AppContext
+		input, err := o.Authority.Input(ctx, workspace, a.HoldID, a.AttemptID, store.ID("input"), step.Operation, params, observation.ObsID)
 		if input.InputID == "" {
-			return nil, nonEmptyRefs(fresh.TreeRef, fresh.ScreenshotRef), err
+			return nil, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), err
 		}
-		return []contracts.NativeInput{input}, nonEmptyRefs(fresh.TreeRef, fresh.ScreenshotRef), err
+		return []contracts.NativeInput{input}, nonEmptyRefs(observation.TreeRef, observation.ScreenshotRef), err
 	}
 	replace, _ := step.Params["replace"].(bool)
-	action := contracts.NativeActionRequest{OperationID: step.OperationID, Action: step.Operation, Selector: step.Params["selector"], Text: getString(step.Params, "text"), Direction: getString(step.Params, "direction")}
+	action := contracts.NativeActionRequest{OperationID: step.OperationID, App: observation.AppContext, Action: step.Operation, Selector: step.Params["selector"], Text: getString(step.Params, "text"), Direction: getString(step.Params, "direction")}
 	if step.Operation == "type" {
 		action.Replace = &replace
 	}

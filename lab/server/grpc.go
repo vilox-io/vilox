@@ -9,10 +9,7 @@ import (
 )
 
 // Hand-framed gRPC unary endpoint over HTTP/2 cleartext, standard library only.
-//
-//	service vilox.lab.v1.Lab { rpc Echo(EchoRequest) returns (EchoReply); }
-//	message EchoRequest { string message = 1; }
-//	message EchoReply   { string message = 1; int64 count = 2; }
+// The authoritative wire schema is lab/proto/lab.proto.
 func (l *Lab) grpcEcho(w http.ResponseWriter, r *http.Request) {
 	if r.ProtoMajor != 2 {
 		writeJSON(w, 505, map[string]string{"error": "gRPC requires HTTP/2"})
@@ -41,6 +38,13 @@ func (l *Lab) grpcEcho(w http.ResponseWriter, r *http.Request) {
 	reply := appendStringField(nil, 1, text)
 	reply = append(reply, 2<<3|0) // field 2, varint
 	reply = binary.AppendUvarint(reply, uint64(count))
+	// Explicitly encode empty optional strings; absence is a different observable fact.
+	reply = appendStringField(reply, 3, "")
+	reply = appendStringField(reply, 5, "original-choice") // only this selection member is active
+	child := appendStringField(nil, 1, "")
+	child = appendStringField(child, 2, "keep")
+	child = appendStringField(child, 3, "source-stable")
+	reply = appendBytesField(reply, 6, child)
 	w.WriteHeader(200)
 	_, _ = w.Write(frameGRPC(reply))
 	w.Header().Set("Grpc-Status", "0")
@@ -73,9 +77,13 @@ func readGRPCMessage(r io.Reader) ([]byte, error) {
 }
 
 func appendStringField(b []byte, field int, s string) []byte {
+	return appendBytesField(b, field, []byte(s))
+}
+
+func appendBytesField(b []byte, field int, value []byte) []byte {
 	b = binary.AppendUvarint(b, uint64(field<<3|2))
-	b = binary.AppendUvarint(b, uint64(len(s)))
-	return append(b, s...)
+	b = binary.AppendUvarint(b, uint64(len(value)))
+	return append(b, value...)
 }
 
 // decodeStringField1 returns field 1 (string) and skips unknown fields.

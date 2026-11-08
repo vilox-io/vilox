@@ -20,7 +20,7 @@ func TestNativeOutcomeNeverReportsUnknownOrNegativeEffectAsToolSuccess(t *testin
 		{"manual.action", `{"status":"succeeded","act":{"effect":"applied"}}`, false},
 		{"manual.action", `{"status":"succeeded","act":{"effect":"unknown"}}`, true},
 		{"manual.action", `{"status":"failed","act":{"effect":"not_applied"}}`, true},
-		{"manual.wait", `{"status":"noop"}`, false},
+		{"manual.wait", `{"status":"noop"}`, true},
 		{"manual.scroll", `{"status":"partial"}`, true},
 		{"input.reconcile", `{"status":"unknown"}`, true},
 		{"input.reconcile", `{"status":"resolved","result":{"effect":"not_applied"}}`, true},

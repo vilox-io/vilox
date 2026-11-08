@@ -11,6 +11,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/vpntunnel"
 )
 
 func captureSequence(value string) (int64, error) {
@@ -123,7 +124,7 @@ func acceptCaptureResult(r *androidCaptureRecord, result contracts.NativeNetwork
 
 // commitLocked publishes the event page, its cursor, and any final resource
 // proof in one FULL transaction. A page can never outrun its durable bytes.
-func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptureRecord, revision int64, docs []store.Doc, event string, gap map[string]any) error {
+func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptureRecord, revision int64, docs []store.Doc, event string, gap map[string]any, nativeProofs ...contracts.NativeNetworkCaptureEvent) error {
 	c := &r.Capture
 	var resource contracts.ResourceClosure
 	cr, err := s.n.DB.GetInWorkspace(ctx, "closure", c.ResourceID, c.WorkspaceID, &resource)
@@ -142,6 +143,7 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 	if owner.DeviceID != c.Owner.DeviceID || owner.CaptureID != c.CaptureID || owner.WorkspaceID != c.WorkspaceID {
 		return errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 	}
+	expectedOwner := owner
 	raw := c.NativeResult
 	closed := c.StopIntent.RequestID != "" && raw.State == "closed" && raw.TunClosed && raw.ProducersRetired && raw.Operation.RequestID == c.StopIntent.RequestID && raw.Operation.Kind == "stop" && raw.Operation.State == "completed" && c.EventAfter == c.EventHigh && raw.EventHighWatermark == c.EventHigh
 	resource.Status, resource.Reason = "pending", ""
@@ -155,7 +157,14 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 		owner.CaptureID, owner.WorkspaceID = "", ""
 	}
 	c.UpdatedAt = store.Now()
-	ownerDoc := store.Doc{Kind: "android_capture_owner", ID: c.Owner.DeviceID, Expected: &or, ReadOnly: !closed}
+	ownerDoc := store.Doc{Kind: "android_capture_owner", ID: c.Owner.DeviceID, Expected: &or, ReadOnly: !closed,
+		OwnerGuard: &store.DocumentOwnerGuard{Workspace: c.WorkspaceID, Check: func(raw json.RawMessage) error {
+			var actual androidCaptureOwner
+			if contracts.DecodeJSON(raw, &actual) != nil || actual != expectedOwner {
+				return errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
+			}
+			return nil
+		}}}
 	if closed {
 		ownerDoc.Value = owner
 	}
@@ -170,18 +179,33 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 		// source interval while its final journal is still outstanding.
 		data["captureSourceRetired"], data["proofRef"] = true, c.ProofRef
 	}
+	if len(nativeProofs) != 0 {
+		return s.n.publishNativePreapplicationGap(ctx, c.WorkspaceID, c.BindingID, docs, data, nativeProofs)
+	}
 	return s.n.DB.Batch(ctx, docs, event, c.BindingID, data)
 }
 
 func (s *AndroidCaptureService) Status(ctx context.Context, p authz.Principal, workspace, id, originalRequestID string) (contracts.AndroidNetworkCapture, error) {
+	return s.ownedStatus(ctx, p, workspace, id, originalRequestID, false)
+}
+
+func (s *AndroidCaptureService) ownedStatus(ctx context.Context, p authz.Principal, workspace, id, originalRequestID string, wait bool) (contracts.AndroidNetworkCapture, error) {
 	r, _, err := s.owned(ctx, p, workspace, id, "view")
 	if err != nil {
 		return r.Capture, err
 	}
-	return s.status(ctx, workspace, id, originalRequestID)
+	return s.observeStatus(ctx, workspace, id, originalRequestID, wait)
 }
 
 func (s *AndroidCaptureService) status(ctx context.Context, workspace, id, originalRequestID string) (contracts.AndroidNetworkCapture, error) {
+	return s.observeStatus(ctx, workspace, id, originalRequestID, false)
+}
+
+func (s *AndroidCaptureService) waitStatus(ctx context.Context, workspace, id, originalRequestID string) (contracts.AndroidNetworkCapture, error) {
+	return s.observeStatus(ctx, workspace, id, originalRequestID, true)
+}
+
+func (s *AndroidCaptureService) observeStatus(ctx context.Context, workspace, id, originalRequestID string, wait bool) (contracts.AndroidNetworkCapture, error) {
 	s.n.mu.Lock()
 	r, rev, err := s.record(ctx, workspace, id)
 	if err == nil && originalRequestID != r.LastRequestID {
@@ -191,7 +215,15 @@ func (s *AndroidCaptureService) status(ctx context.Context, workspace, id, origi
 	if err != nil || r.Capture.State == "closed" {
 		return r.Capture, err
 	}
-	result, callErr := s.config.Adapter.NetworkCaptureStatus(ctx, r.Device, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: originalRequestID})
+	result, callErr := s.config.Adapter.NetworkCaptureStatus(ctx, r.Device, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: originalRequestID, WaitForSettlement: wait})
+	if wait && ctx.Err() != nil {
+		return r.Capture, ctx.Err()
+	}
+	if wait && (errors.Is(callErr, context.Canceled) || errors.Is(callErr, context.DeadlineExceeded)) {
+		// Abandoning an observation cannot rewrite the original operation or
+		// its last durable facts as a failed mutation. Its intent stays owned.
+		return r.Capture, callErr
+	}
 	return s.receive(ctx, r, rev, result, callErr)
 }
 
@@ -249,18 +281,47 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 		return page, &androidCaptureNativeReadError{cause: errors.New("ANDROID_CAPTURE_FINAL_EVENT_HIGH_CHANGED")}
 	}
 	docs := make([]store.Doc, 0, len(page.Events))
-	var gap map[string]any
+	type nativeEventGap struct {
+		Sequence           string `json:"nativeEventSequence"`
+		Sha256             string `json:"sha256"`
+		Reason             string `json:"reason"`
+		Kind               string `json:"kind,omitempty"`
+		NativeConnectionID string `json:"nativeConnectionId,omitempty"`
+	}
+	gaps := []nativeEventGap{}
+	nativeProofs := []contracts.NativeNetworkCaptureEvent{}
 	for _, event := range page.Events {
 		docs = append(docs, store.Doc{Kind: "android_capture_event", ID: id + ":" + event.Sequence, Workspace: workspace, Value: event, CreateOnly: true})
-		if gap == nil {
-			if reason := captureNativeGap(event.EventJson); reason != "" {
-				gap = captureGap(r, reason)
-				gap["nativeEventSequence"], gap["sha256"] = event.Sequence, event.Sha256
+		if reason := captureNativeGap(event.EventJson); reason != "" {
+			fact := nativeEventGap{Sequence: event.Sequence, Sha256: event.Sha256, Reason: reason}
+			var identity struct {
+				Kind        string `json:"kind"`
+				Destination struct {
+					NativeConnectionID string `json:"nativeConnectionId"`
+				} `json:"destination"`
+			}
+			if err := json.Unmarshal([]byte(event.EventJson), &identity); err == nil {
+				fact.Kind = identity.Kind
+				if nativeCaptureConnectionIDValid(identity.Destination.NativeConnectionID) {
+					fact.NativeConnectionID = identity.Destination.NativeConnectionID
+				}
+			}
+			gaps = append(gaps, fact)
+			var native vpntunnel.Event
+			if json.Unmarshal([]byte(event.EventJson), &native) == nil && native.EmptyBeforeApplication() {
+				nativeProofs = append(nativeProofs, event)
 			}
 		}
 	}
+	var gap map[string]any
+	if len(gaps) != 0 {
+		gap = captureGap(r, gaps[0].Reason)
+		// Keep every source fact in the same cursor/page transaction. An early
+		// undecoded stream must not erase a later connection's real IO failure.
+		gap["nativeEventGaps"] = gaps
+	}
 	r.Capture.EventAfter, r.Capture.EventHigh = page.NextAfter, page.EventHighWatermark
-	return page, s.commitLocked(ctx, r, rev, docs, "network.android_capture_events", gap)
+	return page, s.commitLocked(ctx, r, rev, docs, "network.android_capture_events", gap, nativeProofs...)
 }
 
 func validateCapturePage(q contracts.NativeNetworkCaptureEventsRequest, page contracts.NativeNetworkCaptureEventsResult) error {
@@ -306,6 +367,11 @@ func (s *AndroidCaptureService) drain(ctx context.Context, workspace, id, target
 			return r.Capture, err
 		}
 		if _, err := s.events(ctx, workspace, id, 100); err != nil {
+			if ctx.Err() != nil {
+				// The already committed receipt/cursor remains authoritative;
+				// cancellation is not evidence of a failed native journal.
+				return r.Capture, ctx.Err()
+			}
 			return s.journalUnconfirmed(ctx, workspace, id, err)
 		}
 	}

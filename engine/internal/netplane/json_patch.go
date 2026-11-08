@@ -40,7 +40,7 @@ func pointerTokens(path string) ([]string, error) {
 	return parts, nil
 }
 func validateJSONPatchRule(rule Rule) error {
-	if len(rule.JsonPatches) == 0 || len(rule.JsonPatches) > 256 || rule.Grpc || rule.MessageType != "" || len(rule.Patches) > 0 || (len(rule.SchemaSources) > 0 || len(rule.SchemaRoots) > 0) && (rule.RequestBody == nil || rule.RequestBody.MessageType == "") {
+	if len(rule.JsonPatches) == 0 || len(rule.JsonPatches) > 256 || rule.Grpc || rule.MessageType != "" || len(rule.Patches) > 0 || (len(rule.SchemaSources) > 0 || len(rule.SchemaRoots) > 0 || rule.SchemaDescriptorBase64 != "") && (rule.RequestBody == nil || rule.RequestBody.MessageType == "") {
 		return errors.New("JSON_PATCH_RULE_INVALID")
 	}
 	total := 0

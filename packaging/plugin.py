@@ -6,7 +6,6 @@ No command starts/stops an Engine, edits old Vilox state or rewrites Codex cache
 from pathlib import Path, PurePosixPath
 import argparse
 import asyncio
-import datetime
 import hashlib
 import importlib.util
 import json
@@ -19,14 +18,18 @@ import tempfile
 import zipfile
 import uuid
 from plugin_licenses import supplement_license
-from local_signing import sign_binaries
+from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
+                           runtime_signing, sign_binaries, signing_selection, verify_binaries)
+from source_licenses import local_go_module
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location('vilox_sources', ROOT / 'scripts/source-manifest.py')
 SOURCES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SOURCES)
-IGNORED = shutil.ignore_patterns(*SOURCES.IGNORED, *SOURCES.IGNORED_FILES,
-                                '*.log', 'DerivedData', '*.xcuserstate')
+IGNORE_PATTERNS = (*SOURCES.IGNORED, *SOURCES.IGNORED_FILES,
+                   '*.log', 'DerivedData', '*.xcuserstate')
+IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS)
+FRONTEND_IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS, 'src-tauri')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
@@ -117,11 +120,11 @@ def inventory(runtime, host_source):
     licenses.mkdir(parents=True)
     components, unresolved = [], []
 
-    def observe(name, version, source, kind, declared='unknown'):
+    def observe(name, version, source, kind, declared='unknown', documents=None):
         texts = []
-        candidates = [source] if source.is_file() else sorted(source.iterdir()) if source.is_dir() else []
+        candidates = documents if documents is not None else [source] if source.is_file() else sorted(source.iterdir()) if source.is_dir() else []
         for path in candidates:
-            if path.is_file() and (source.is_file() or path.name.lower().startswith(('license', 'licence', 'copying', 'notice'))):
+            if path.is_file() and (documents is not None or source.is_file() or path.name.lower().startswith(('license', 'licence', 'copying', 'notice'))):
                 identity = digest(path)
                 if not (licenses / identity).exists():
                     shutil.copy2(path, licenses / identity)
@@ -154,9 +157,15 @@ def inventory(runtime, host_source):
         package, offset = decoder.raw_decode(raw, offset)
         module = package.get('Module')
         if module and not module.get('Main'):
-            modules[module['Path']] = module
+            selected = modules.setdefault(module['Path'], module)
+            selected.setdefault('_sources', set()).update(str(Path(package['Dir']) / name) for name in package.get('GoFiles', []) + package.get('CgoFiles', []))
     for name, module in sorted(modules.items()):
-        observe(name, module.get('Version', ''), Path(module.get('Dir', '/__missing_module__')), 'go-module')
+        owned = local_go_module(module, host_source, ROOT, ROOT / '.checks/plugin-delivery-license-cache')
+        if owned:
+            observe(name, module.get('Version', ''), Path(module['Dir']), owned['kind'], owned['declaredLicense'], owned['documents'])
+            components[-1]['sourceProvenance'] = owned['sourceProvenance']
+        else:
+            observe(name, module.get('Version', ''), Path(module.get('Dir', '/__missing_module__')), 'go-module')
     worker = runtime / 'worker'
     lock = json.loads((worker / 'package-lock.json').read_text())
     for relative, metadata in sorted(lock.get('packages', {}).items()):
@@ -207,7 +216,8 @@ def build_ios_proxy_component(host, runtime):
     return receipt
 
 
-def build(output, sign_identity=None, include_hub=False):
+def build(output, sign_identity=None, include_hub=False, unsigned=False):
+    selection = signing_selection(sign_identity, unsigned)
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
@@ -220,10 +230,15 @@ def build(output, sign_identity=None, include_hub=False):
     # identity alone cannot prove they were built from the current C++ source.
     # Verify both ABIs without changing the frozen inputs or building a HAP.
     run(['python3', ROOT / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'], cwd=ROOT)
+    # Frozen compile inputs and intermediate outputs belong to this build only;
+    # final payloads, logs and provenance stay in the caller's candidate root.
+    with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
+        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub)
+
+
+def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
-    work = output / 'build'
-    work.mkdir()
     plugin.mkdir()
     for name in ['.codex-plugin', 'skills']:
         shutil.copytree(ROOT / name, plugin / name, ignore=IGNORED, symlinks=True)
@@ -246,6 +261,11 @@ def build(output, sign_identity=None, include_hub=False):
         hub_component = build_component(output / 'components/hub', before, version, build_id, engine=host)
     if sign_identity:
         write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
+    signing = verify_binaries(runtime / 'bin', selection)
+    # Keep explicit provenance inside the immutable runtime so Go's copy/install
+    # retains it without extending or rewriting the runtime manifest contract.
+    write_json(runtime / 'local-signing.json',
+               {key: value for key, value in signing.items() if key not in {'path', 'paths'}})
     toolchain = ROOT / '.toolchains/node'
     node = toolchain / 'bin/node'
     if not node.is_file():
@@ -268,7 +288,8 @@ def build(output, sign_identity=None, include_hub=False):
     run(npm + ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
     # Mac and browser use the identical production frontend and Engine.
     frontend = work / 'desktop'
-    shutil.copytree(ROOT / 'desktop', frontend, ignore=IGNORED)
+    # Vite needs web sources only; Rust and its staged runtime are built separately.
+    shutil.copytree(ROOT / 'desktop', frontend, ignore=FRONTEND_IGNORED)
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=frontend, env=environment)
     run(npm + ['run', 'build'], cwd=frontend, env=environment)
     shutil.copytree(frontend / 'dist', runtime / 'web')
@@ -338,7 +359,7 @@ def build(output, sign_identity=None, include_hub=False):
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'includeHub': include_hub, 'hub': hub_component,
-               'developmentSigningPerformed': bool(sign_identity)}
+               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing}
     if not stable:
         write_json(output / 'build-receipt.json', receipt)
         raise SystemExit(3)
@@ -462,10 +483,17 @@ def verify(plugin):
         raise SystemExit('Invalid immutable runtime identity')
     if not manifest.get('sourceStable') or manifest.get('sourceTreeSha256') != manifest.get('sourceAfterSha256'):
         raise SystemExit('Build source changed; rebuild before installation')
-    if metadata['version'] != manifest['version'] or manifest['protocolVersion'] != read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'] or manifest['missing']:
+    if metadata['version'] != manifest['version'] or manifest['missing']:
         raise SystemExit('Plugin/runtime metadata mismatch')
     bundled_runtime = plugin / 'runtime'
     verify_runtime(bundled_runtime, manifest)
+    # Installation validates one immutable artifact, even while another source
+    # revision is being developed in this checkout.
+    bundled_schema_path = bundled_runtime / 'worker/dist/generated/schema.json'
+    bundled_schema = read_json(bundled_schema_path)
+    if manifest['protocolVersion'] != bundled_schema['protocolVersion']:
+        raise SystemExit('Plugin/runtime protocol mismatch')
+    signing = runtime_signing(bundled_runtime)
     installation = read_json(plugin / '.codex-plugin/installation.json')
     if (not isinstance(installation, dict) or set(installation) != {'runtime', 'buildId', 'installationId'}
             or not all(isinstance(value, str) for value in installation.values())):
@@ -491,7 +519,7 @@ def verify(plugin):
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
     if (identity.get('version') != manifest['version'] or identity.get('sourceTreeSha256') != manifest['sourceTreeSha256']
             or identity.get('protocolVersion') != manifest['protocolVersion']
-            or identity.get('schemaHash') != digest(ROOT / 'contracts/generated/schema.json')):
+            or identity.get('schemaHash') != digest(bundled_schema_path)):
         raise SystemExit('CLI compiled identity differs from runtime manifest')
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-cwd-', dir='/tmp') as unrelated:
         responses = asyncio.run(probe_mcp(command, unrelated))
@@ -508,7 +536,8 @@ def verify(plugin):
                'sourceTreeSha256': manifest['sourceTreeSha256'], 'buildId': build_id, 'installationId': installation_id,
                'runtimeFiles': len(manifest['files']),
                'pluginFiles': len(manifest['pluginFiles']),
-               'mcp': command, 'bootstrapTools': sorted(tools), 'studioStarted': False}
+               'mcp': command, 'bootstrapTools': sorted(tools), 'localSigning': signing,
+               'studioStarted': False}
     print(json.dumps(receipt))
     return receipt
 
@@ -518,6 +547,7 @@ def install_runtime(runtime):
     runtime = runtime.resolve(strict=True)
     manifest = read_json(runtime / 'manifest.json')
     version, build_id, _ = runtime_identity(manifest)
+    require_local_update(runtime_signing(runtime))
     installed = json.loads(subprocess.check_output(
         [str(runtime / 'bin/vilox'), 'engine', 'install', '--runtime', str(runtime)],
         cwd='/tmp', text=True))
@@ -547,29 +577,46 @@ def install(plugin, destination):
     plugin, destination = plugin.resolve(), destination.expanduser().absolute()
     if destination.is_symlink():
         raise SystemExit('Refusing to replace an unreviewed plugin source symlink')
-    if destination.exists():
+    previous_identity = destination.stat() if destination.exists() else None
+    if previous_identity is not None:
         old = read_json(destination / '.codex-plugin/plugin.json')
         if old.get('name') != 'vilox-test':
             raise SystemExit('Destination is not the Vilox plugin')
+        previous_runtime = Path(read_json(destination / '.codex-plugin/installation.json')['runtime'])
+        require_signature_update(runtime_signing(plugin / 'runtime'),
+                                 [previous_runtime / 'bin' / name for name in ('vilox-engine', 'vilox')])
     immutable = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    backup = destination.with_name(destination.name + '.before-' + stamp)
     with tempfile.TemporaryDirectory(prefix='.vilox-install-', dir=destination.parent) as temporary:
         stage = Path(temporary) / 'plugin'
+        previous = Path(temporary) / 'previous-plugin'
         shutil.copytree(plugin, stage)
         configure_entry(stage, immutable)
         verify(stage)
-        if destination.exists():
-            destination.rename(backup)
+        stage_identity = stage.stat()
+        if previous_identity is not None:
+            require_idle(directories=[destination])
+        current_identity = destination.lstat() if destination.exists() or destination.is_symlink() else None
+        if ((current_identity is None) != (previous_identity is None)
+                or current_identity is not None and not os.path.samestat(current_identity, previous_identity)):
+            raise SystemExit('Plugin changed during installation; preserving the other writer')
+        promoted = False
         try:
+            if previous_identity is not None:
+                destination.rename(previous)
             stage.rename(destination)
-        except BaseException:
-            if backup.exists():
-                backup.rename(destination)
+            promoted = True
+            receipt = verify(destination)
+        except BaseException as error:
+            if destination.exists() or destination.is_symlink():
+                if (not promoted or destination.is_symlink()
+                        or not os.path.samestat(destination.stat(), stage_identity)):
+                    raise SystemExit('Plugin promotion failed; preserving the existing entry') from error
+                destination.rename(stage)
+            if previous.exists():
+                previous.rename(destination)
             raise
-    receipt = verify(destination)
-    receipt.update({'sourcePromoted': True, 'runtime': str(immutable), 'backup': str(backup) if backup.exists() else None,
+    receipt.update({'sourcePromoted': True, 'runtime': str(immutable), 'backup': None,
                     'codexCacheRefreshed': False, 'studioStarted': False})
     print(json.dumps(receipt))
     return receipt
@@ -580,14 +627,11 @@ def install_cli(plugin, destination):
     destination = destination.expanduser().absolute()
     if destination.is_symlink() or destination.exists() and not destination.is_file():
         raise SystemExit('Refusing to replace an unreviewed CLI symlink or non-file')
+    if destination.exists():
+        require_signature_update(runtime_signing(plugin / 'runtime'), [cli_signing_subject(destination)])
     runtime = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
     previous = digest(destination) if destination.exists() else None
-    backup = None
-    if destination.exists():
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-        backup = destination.with_name(destination.name + '.before-' + stamp)
-        shutil.copy2(destination, backup)
     descriptor, temporary = tempfile.mkstemp(prefix='.vilox-cli-', dir=destination.parent)
     try:
         with os.fdopen(descriptor, 'w') as stream:
@@ -603,7 +647,7 @@ def install_cli(plugin, destination):
     compiled = json.loads(subprocess.check_output([str(destination), 'version'], cwd='/tmp', text=True))
     if compiled['version'] != identity['version'] or compiled['sourceTreeSha256'] != identity['sourceTreeSha256']:
         raise SystemExit('Installed CLI identity differs')
-    print(json.dumps({'cli': str(destination), 'backup': str(backup) if backup else None,
+    print(json.dumps({'cli': str(destination), 'backup': None,
                       'version': compiled['version'], 'sourceTreeSha256': compiled['sourceTreeSha256'],
                       'wrapperSha256': digest(destination), 'studioStarted': False}))
 
@@ -612,7 +656,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
-    item.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
+    signing = item.add_mutually_exclusive_group(required=True)
+    signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
+    signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
     item.add_argument('--include-hub', action='store_true', help='also build a separate Hub component; never install or start it')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
@@ -624,7 +670,7 @@ def main():
     if args.action == 'build':
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity, include_hub=args.include_hub)
+            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.

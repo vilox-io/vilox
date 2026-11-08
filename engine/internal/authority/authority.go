@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -29,22 +30,23 @@ func (e *Error) Error() string { return e.Code }
 func (e *Error) Unwrap() error { return e.Cause }
 
 type Authority struct {
-	preparations    map[string]*preparationCall
-	connections     map[string]*connectionCall
-	live            map[string]map[string]*liveCall
-	poisoned        atomic.Bool
-	Store           *store.Store
-	Evidence        *evidence.Store
-	WebViews        *webview.Manager
-	AppSources      AppSourceManager
-	providers       map[string]providers.Provider
-	mu              sync.Mutex
-	discovery       sync.Mutex
-	lanes           map[string]*deviceLane
-	settle          time.Duration
-	lifecycleSettle time.Duration
-	start           time.Time
-	studioInstance  string
+	preparations       map[string]*preparationCall
+	connections        map[string]*connectionCall
+	live               map[string]map[string]*liveCall
+	poisoned           atomic.Bool
+	Store              *store.Store
+	Evidence           *evidence.Store
+	WebViews           *webview.Manager
+	AppSources         AppSourceManager
+	PreparationSources providers.PreparationSourceLifecycle
+	providers          map[string]providers.Provider
+	mu                 sync.Mutex
+	discovery          deviceLock
+	lanes              map[string]*deviceLane
+	settle             time.Duration
+	lifecycleSettle    time.Duration
+	start              time.Time
+	studioInstance     string
 }
 
 func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority {
@@ -52,7 +54,7 @@ func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority
 	for _, v := range ps {
 		m[v.Platform()] = v
 	}
-	return &Authority{preparations: map[string]*preparationCall{}, connections: map[string]*connectionCall{}, Store: s, Evidence: ev, providers: m, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
+	return &Authority{preparations: map[string]*preparationCall{}, connections: map[string]*connectionCall{}, Store: s, Evidence: ev, providers: m, discovery: deviceLock{token: make(chan struct{}, 1)}, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
 }
 func (a *Authority) SetSettleTimeoutForTest(t time.Duration) {
 	a.settle = t
@@ -102,6 +104,17 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 	if d.HoldID != "" {
 		return contracts.Hold{}, errors.New("DEVICE_BUSY")
 	}
+	guards := []store.Doc{}
+	if kind == "manual" && d.SessionID != "" {
+		policy, revision, err := a.workspaceSnapshot(ctx, workspace)
+		if err != nil {
+			return contracts.Hold{}, err
+		}
+		if err = a.requirePreparedAppScope(ctx, d, policy); err != nil {
+			return contracts.Hold{}, err
+		}
+		guards = append(guards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true})
+	}
 	h := contracts.Hold{HoldID: store.ID("hold"), DeviceID: device, WorkspaceID: workspace, OwnerID: owner, OwnerKind: kind, Epoch: d.Epoch, SessionID: d.SessionID, State: "active", RenewedAt: store.Now()}
 	if kind == "manual" {
 		h.PrincipalID = owner
@@ -111,7 +124,7 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 		h.ExpiresAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	d.HoldID = h.HoldID
-	docs := []store.Doc{{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, {Kind: "device", ID: device, Value: d}}
+	docs := append(guards, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, store.Doc{Kind: "device", ID: device, Value: d})
 	if kind == "run" {
 		resource := lifecycle.DeviceExecutionResource(h)
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource})
@@ -136,6 +149,19 @@ func matches(i contracts.NativeInput, r contracts.Receipt) bool {
 func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "running"
 }
+
+// Ownership expiry does not quarantine a device. Keep quarantine and old-epoch
+// rejection distinct, while preserving the finalizer's existing hold exception.
+func inputOwnershipError(h contracts.Hold, d contracts.Device, id string, retiring bool) error {
+	if !retiring && (d.Fenced || d.Epoch != h.Epoch) || retiring && d.HoldID != h.HoldID {
+		return &Error{Code: "INPUT_FENCED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
+	}
+	if !retiring && (h.State != "active" || d.HoldID != h.HoldID) {
+		return &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
+	}
+	return nil
+}
+
 func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID string) (contracts.NativeInput, error) {
 	return a.input(ctx, workspace, hold, attempt, id, op, params, sourceID, "", nil, false)
 }
@@ -154,6 +180,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
+	ctx = executiontrace.BindInput(executiontrace.Bind(ctx, attempt, h.DeviceID), id)
 	var settleBudget time.Duration
 	var actBudgetErr error
 	if op == "act" {
@@ -201,15 +228,12 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if actBudgetErr != nil {
 		return contracts.NativeInput{}, actBudgetErr
 	}
-	if !retiring && h.State != "active" {
-		return contracts.NativeInput{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
-	}
 	preview, e := a.Device(ctx, h.DeviceID)
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	if !retiring && preview.Fenced || preview.HoldID != h.HoldID {
-		return contracts.NativeInput{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
+	if e = inputOwnershipError(h, preview, id, retiring); e != nil {
+		return contracts.NativeInput{}, e
 	}
 	if preview.Readiness["program"].Status != "ready" {
 		return contracts.NativeInput{}, errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")

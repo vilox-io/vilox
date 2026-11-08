@@ -67,7 +67,8 @@ func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeRead
 			readFields[name] = true
 		}
 	}
-	policy := nativeReadiness{snapshot: snapshot, complete: s.device.Platform == "ios" && needsClickable, omitClickable: s.device.Platform == "ios" && !needsClickable}
+	policy := nativeReadiness{snapshot: snapshot, complete: s.device.Platform == "ios" && needsClickable, omitClickable: s.device.Platform == "ios" && !needsClickable,
+		capture: providers.CaptureOptions{Selectors: append([]contracts.Selector{}, queries...)}}
 	for name := range fields {
 		policy.fields = append(policy.fields, name)
 	}

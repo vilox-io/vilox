@@ -31,6 +31,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.workspaceOperation(ctx, p, r)
 	case "device", "media", "manual", "input":
 		return s.deviceOperation(ctx, p, r)
+	case "coverage":
+		return s.coverageOperation(ctx, r)
 	case "case", "verification", "run", "attempt", "model", "explore", "goal":
 		return s.testOperation(ctx, p, r)
 	case "network":

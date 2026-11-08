@@ -179,6 +179,10 @@ func (p *Provider) OpenHostRoute(ctx context.Context, route devicehostroute.Bind
 }
 
 func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Binding) (proof string, resultErr error) {
+	return p.closeHostRoute(ctx, route, nil, nil)
+}
+
+func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Binding, current *contracts.Device, beforeDispatch func() error) (proof string, resultErr error) {
 	dispatched := false
 	defer func() {
 		if resultErr != nil && !dispatched {
@@ -188,9 +192,29 @@ func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Bin
 	if route.Kind == "direct" {
 		return devicehostroute.Proof("direct-route-descriptor-retired", route), nil
 	}
-	transport, device, host, err := p.proxyTransport(ctx, route)
+	var transport *lifecycleTransport
+	var device, host string
+	var err error
+	if current == nil {
+		transport, device, host, err = p.proxyTransport(ctx, route)
+	} else {
+		// The persistent resource owns the route. Its observation transport may
+		// change, but a new carrier must prove the original hardware and boot.
+		transport, device, host, err = p.proxyBinding(route)
+		if err != nil {
+			return "", err
+		}
+		transport, err = p.pinTransport(ctx, *current, transport.boot)
+	}
 	if err != nil {
-		return p.ConfirmHostRouteAbsent(ctx, route)
+		// An unconfirmed original-boot carrier cannot authorize a remove.
+		// The existing absence reader may still prove this exact route gone
+		// on the same hardware, including after a reboot; it never removes it.
+		proof, absenceErr := p.ConfirmHostRouteAbsent(ctx, route)
+		if absenceErr != nil {
+			return "", errors.Join(err, absenceErr)
+		}
+		return proof, nil
 	}
 	mappings, err := androidReverseInventory(ctx, transport)
 	if err != nil {
@@ -201,17 +225,25 @@ func (p *Provider) CloseHostRoute(ctx context.Context, route devicehostroute.Bin
 		return "", err
 	}
 	if found {
-		dispatched = true
-		_, _ = transport.run(ctx, []string{"reverse", "--remove", device}, 10*time.Second)
-		if err := transport.verify(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if beforeDispatch != nil {
+			if err := beforeDispatch(); err != nil {
+				return "", err
+			}
+		}
+		dispatched = true
+		_, removalErr := transport.run(ctx, []string{"reverse", "--remove", device}, 10*time.Second)
+		if err := transport.verify(ctx); err != nil {
+			return "", errors.Join(removalErr, err)
 		}
 		mappings, err = androidReverseInventory(ctx, transport)
 		if err != nil {
-			return "", err
+			return "", errors.Join(removalErr, err)
 		}
 		if remains, err := proxyroute.ReverseMatch(mappings, "", device, host); err != nil || remains {
-			return "", errors.New("ANDROID_PROXY_REVERSE_REMOVAL_UNCONFIRMED")
+			return "", errors.Join(removalErr, err, errors.New("ANDROID_PROXY_REVERSE_REMOVAL_UNCONFIRMED"))
 		}
 	}
 	if err := transport.verify(ctx); err != nil {

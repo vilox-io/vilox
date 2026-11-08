@@ -15,9 +15,9 @@ var descriptions = map[string]string{
 	"vilox_screen":      "Open an owned inspection session, observe its screen and marked tree, renew or close that session.",
 	"vilox_act":         "Perform native actions in an owned session and reconcile unknown input effects without repeating them.",
 	"vilox_assert":      "Wait for native conditions or collect matching elements in an owned inspection session.",
-	"vilox_net_capture": "Start, inspect, snapshot and close an owned network capture session.",
+	"vilox_net_capture": "Open, prepare, verify, inspect and close one owned network Session; read its certificate/profile materials. Product approval uses the separate human-only CLI/Studio authorization action. Run handover and restoration belong to the Session.",
 	"vilox_net_mock":    "Apply scoped network Mock rules and inspect or reset Mock state.",
-	"vilox_test_run":    "Collect and maintain cases, run tests and inspect or cancel existing runs.",
+	"vilox_test_run":    "Collect and maintain cases, version requirement coverage assets, map exact run checks, and inspect or cancel existing runs.",
 	"vilox_trace":       "Read run reports and evidence, or open and close report export resources.",
 	"vilox_explore":     "Start goal exploration and inspect or answer an outstanding goal decision.",
 	"vilox_recording":   "Record an explicitly owned device session and save or close that recording. Starting a recording never implies device input.",
@@ -85,7 +85,7 @@ func Tools(permits func(string, contracts.MethodInfo) bool) []any {
 				delete(params, "$defs")
 			}
 			actions = append(actions, action)
-			variants = append(variants, map[string]any{"properties": map[string]any{"action": map[string]any{"const": action}, "params": params}, "required": []string{"params"}})
+			variants = append(variants, map[string]any{"description": info.Description, "properties": map[string]any{"action": map[string]any{"const": action}, "params": params}, "required": []string{"params"}})
 			readOnly = readOnly && !info.Mutates
 			destructive = destructive || info.Destructive
 		}

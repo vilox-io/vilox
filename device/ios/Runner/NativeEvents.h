@@ -19,10 +19,27 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error;
 + (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
+// One synchronous read: each pure query plan has matches/certain index sets
+// over this capture's frozen nodes. Unknown matches remain in matches.
+// The same planner is called independently on A before publishing the read.
+// current checks the owning read between native requests; it adds no deadline.
++ (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
+                                  matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> * _Nullable (^)(NSDictionary *, NSError **))matchingIndices
+                                          current:(BOOL (^)(NSError **))current error:(NSError **)error;
+// Uses XCTest's own bounded quiescence wait. Callers must reread target facts afterwards.
++ (nullable NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
+// Independent daemon hit test for a selector's actual activation point. Nil
+// means the AX result cannot establish target ownership; NO proves another target.
++ (nullable NSNumber *)targetHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue error:(NSError **)error;
+// Converts user-oriented capture points to the same snapshot display's native
+// event-synthesis space; it never changes input identity or dispatches a record.
++ (nullable NSArray<NSValue *> *)eventSynthesisPointsForApplication:(XCUIApplication *)app
+                                                          points:(NSArray<NSValue *> *)points
+                                                     orientation:(NSInteger)orientation error:(NSError **)error;
 + (nullable id)recordForOperation:(NSString *)operation
                            point:(CGPoint)point
                              end:(CGPoint)end
@@ -30,7 +47,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
                             text:(NSString *)text
                      orientation:(NSInteger)orientation
                            error:(NSError **)error;
-+ (nullable id)pinchRecordAtCenter:(CGPoint)center radius:(double)radius scale:(double)scale
++ (nullable id)pinchRecordWithStartPoints:(NSArray<NSValue *> *)startPoints endPoints:(NSArray<NSValue *> *)endPoints
                          duration:(double)duration orientation:(NSInteger)orientation error:(NSError **)error;
 + (BOOL)submitRecord:(id)record
           completion:(void (^)(BOOL success, NSString *basis))completion

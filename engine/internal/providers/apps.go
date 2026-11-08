@@ -22,6 +22,33 @@ type AppManager interface {
 	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
 }
 
+// AppInspector reads the selected installed App's authoritative platform
+// metadata. Component declarations are not a launch or execution permission.
+type AppInspector interface {
+	InspectApp(context.Context, contracts.Device, string) (contracts.AppInspection, error)
+}
+
+// InspectionFromInventory retains platform inventory identity/completeness and
+// requires an exact selected App. It does not invent missing platform fields.
+func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (contracts.AppInspection, error) {
+	if inventory.DeviceID != d.DeviceID || !inventory.Complete {
+		return contracts.AppInspection{}, errors.New("APP_INSPECTION_INVENTORY_UNCONFIRMED")
+	}
+	var found *contracts.InstalledApp
+	for index := range inventory.Apps {
+		if inventory.Apps[index].AppID == appID {
+			if found != nil {
+				return contracts.AppInspection{}, errors.New("APP_INSPECTION_APP_AMBIGUOUS")
+			}
+			found = &inventory.Apps[index]
+		}
+	}
+	if found == nil {
+		return contracts.AppInspection{}, errors.New("APP_NOT_INSTALLED")
+	}
+	return contracts.AppInspection{DeviceID: d.DeviceID, Platform: d.Platform, App: *found, Source: inventory.Source, ObservedAt: inventory.ObservedAt}, nil
+}
+
 // AppCommands is the admitted execution source's durable command boundary.
 // A provider must use it for every mutating tool invocation. Read-only identity
 // checks remain ordinary platform reads; they cannot authorize a second effect.

@@ -29,12 +29,12 @@ before(async () => {
     define: { "import.meta.env.DEV": "false" }, plugins: [{ name: "device-harness", setup(builder) {
       builder.onResolve({ filter: /^react$/ }, () => ({ path: "react-hooks", namespace: "device-harness" }));
       builder.onResolve({ filter: /^react\// }, (args) => ({ path: require.resolve(args.path), external: true }));
-      builder.onResolve({ filter: /^\//, namespace: "device-harness" }, (args) => ({ path: args.path, external: true }));
+      builder.onResolve({ filter: /^\//, namespace: "device-harness" }, (args) => args.path.endsWith("/src/bridge.ts") ? ({ path: args.path, namespace: "file" }) : ({ path: args.path, external: true }));
       builder.onResolve({ filter: /(?:^|\/)bridge$/ }, () => ({ path: "bridge", namespace: "device-harness" }));
       builder.onLoad({ filter: /.*/, namespace: "device-harness" }, ({ path }) => ({ contents: path === "bridge"
         ? `export const call=(...args)=>globalThis.__manualCardBridge(...args);
            export const requestReference=(method,workspaceId)=>({method,workspaceId,requestId:crypto.randomUUID()});
-           export class StudioError extends Error { constructor(code,message,data) { super(message); this.code=code; this.data=data; } }`
+           export {StudioError,requestResultUnconfirmed,readOriginalRequest} from ${JSON.stringify(resolve("src/bridge.ts"))};`
         : `export * from ${JSON.stringify(require.resolve("react"))};
            export {default} from ${JSON.stringify(require.resolve("react"))};
            export const useState=(value)=>globalThis.__manualCardHooks.state(value);

@@ -27,7 +27,7 @@ func TestGenerationHasNoApplicationBudgetsOrBilling(t *testing.T) {
 			t.Error("application output limit sent")
 		}
 		calls.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "actual", "choices": []any{map[string]any{"message": map[string]any{"content": `{"value":null,"publicExplanation":"done","evidenceRefs":[]}`}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "actual", "choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": `{"value":null,"publicExplanation":"done","evidenceRefs":[]}`}}}})
 	}))
 	defer server.Close()
 	config := boundaryConfig(workspace, server.URL)
@@ -64,7 +64,7 @@ func TestAnthropicUsesProviderCapacityAndSharesDiscoveryAcrossConcurrentCalls(t 
 	g, workspace := setupModel(t)
 	var discoveries, messages atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != "fixture-key" || r.Header.Get("anthropic-version") == "" {
+		if r.Header.Get("Authorization") != "Bearer fixture-key" || r.Header.Get("x-api-key") != "" || r.Header.Get("anthropic-version") == "" {
 			t.Error("Anthropic headers absent")
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models/provider-model" {
@@ -84,7 +84,7 @@ func TestAnthropicUsesProviderCapacityAndSharesDiscoveryAcrossConcurrentCalls(t 
 			t.Error("provider capacity was replaced with an application limit", body)
 		}
 		messages.Add(1)
-		_, _ = w.Write([]byte(`{"model":"actual-model","content":[{"type":"text","text":"{\"value\":null,\"publicExplanation\":\"done\",\"evidenceRefs\":[]}"}]}`))
+		_, _ = w.Write([]byte(`{"model":"actual-model","stop_reason":"end_turn","content":[{"type":"text","text":"{\"value\":null,\"publicExplanation\":\"done\",\"evidenceRefs\":[]}"}]}`))
 	}))
 	defer server.Close()
 	c := boundaryConfig(workspace, server.URL+"/v1/messages")

@@ -95,7 +95,9 @@ func TestChangedNativeCaptureDiscardsWholeCaptureBeforePublishing(t *testing.T) 
 				return nil
 			}}
 			a.providers[base.Platform()] = p
-			o, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			o, err := a.Observe(ctx, "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 			if err != nil || !o.AfterSettled || p.calls != failedRead+1 || p.inputs != 0 {
 				t.Fatal("capture did not recover without native input", err, p.calls, p.inputs)
 			}
@@ -126,14 +128,14 @@ func TestChangedNativeCaptureDiscardsWholeCaptureBeforePublishing(t *testing.T) 
 	}
 }
 
-func TestChangingCaptureIsBoundedAndNeverPublishesPartialEvidence(t *testing.T) {
+func TestChangingCaptureWithoutDeadlineIsOneShotAndNeverPublishesPartialEvidence(t *testing.T) {
 	changed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
 	a, base, hold := setup(t)
 	p := &changingCaptureProvider{Provider: base, read: func(int) error { return changed }}
 	a.providers[base.Platform()] = p
 	_, err := a.Observe(context.Background(), "w", hold.HoldID, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
-	if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" || p.calls != contracts.ObservationCaptureAttempts || p.inputs != 0 || len(invalidatedCaptures(t, a)) != contracts.ObservationCaptureAttempts {
-		t.Fatal("changing capture exceeded its bound or lost diagnostics", err, p.calls, p.inputs)
+	if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" || p.calls != 1 || p.inputs != 0 || len(invalidatedCaptures(t, a)) != 1 {
+		t.Fatal("one-shot changing capture repeated or lost diagnostics", err, p.calls, p.inputs)
 	}
 	for _, kind := range []string{"observation", "evidence"} {
 		rows, err := a.Store.List(context.Background(), kind, "w")

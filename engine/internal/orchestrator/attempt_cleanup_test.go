@@ -10,7 +10,7 @@ import (
 
 func TestSealedAttemptIncludesOnlyItsExactRunOwnedWebViewReceipts(t *testing.T) {
 	o, _, definition, started, _ := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

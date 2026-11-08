@@ -3,6 +3,7 @@ import preferences from '@ohos.data.preferences';
 import common from '@ohos.app.ability.common';
 import { labGet, labPost, labServer, NetResult } from './LabNet';
 import { openDeepLink } from './LabState';
+import { RotationFixture, labRotation } from './RotationFixture';
 
 // Remaining Lab screens for HarmonyOS: anim, dup, gesture, keyboard, hybrid,
 // lifecycle, delay, shop (detail/cart/orders). Ids follow lab/spec.yaml.
@@ -17,6 +18,7 @@ function range(n: number): number[] {
 
 @Component
 export struct AnimScreen {
+  @StorageLink('labRotationPresented') rotationPresented: boolean = false;
   @State offsetX: number = 300;
   @State enterOpacity: number = 0;
   @State taps: number = 0;
@@ -29,7 +31,10 @@ export struct AnimScreen {
     animateTo({ duration: 1200, curve: Curve.EaseOut }, () => { this.offsetX = 0; this.enterOpacity = 1; });
   }
 
+  aboutToDisappear(): void { labRotation.leave(); }
+
   build() {
+    Stack() {
     Scroll() {
       Column({ space: 8 }) {
         Row({ space: 16 }) {
@@ -57,8 +62,11 @@ export struct AnimScreen {
           .backgroundColor('#F1F5F9').borderRadius(12)
           .transition(TransitionEffect.translate({ x: 400 }).animation({ duration: 600 }))
         }
+        Button('Rotation fixture').id('lab-rotation-open').onClick(() => { labRotation.open(); })
       }.padding(16).alignItems(HorizontalAlign.Start).width('100%')
     }.height('100%')
+    if (this.rotationPresented) { RotationFixture() }
+    }.width('100%').height('100%')
   }
 }
 
@@ -231,17 +239,15 @@ export struct HybridScreen {
       Button('Open web page').id('lab-hybrid-open-web').onClick(() => { this.open = true; })
       Text('From web: ' + (this.fromWeb.length > 0 ? this.fromWeb : 'none')).id('lab-hybrid-native-result')
       if (this.open) {
-        Web({ src: $rawfile('hybrid.html'), controller: this.controller })
+        Web({
+          src: 'resource://rawfile/hybrid.html?from=native&server=' + encodeURIComponent(labServer()),
+          controller: this.controller
+        })
           .id('lab-webview')
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(true)
           .width('100%').layoutWeight(1)
-          .onControllerAttached(() => {
-            // Rawfile URLs cannot carry the query, so load it with from/server explicitly.
-            const q = '?from=native&server=' + encodeURIComponent(labServer());
-            this.controller.loadUrl('resource://rawfile/hybrid.html' + q);
-          })
           .onLoadIntercept((event) => {
             const url = event.data.getRequestUrl();
             if (!url.startsWith('viloxlab://')) { return false; }

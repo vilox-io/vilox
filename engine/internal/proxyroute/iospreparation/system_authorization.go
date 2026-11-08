@@ -20,6 +20,7 @@ var (
 
 type humanSystemApprovalKey struct{}
 type writerTransactionKey struct{}
+type heldSystemAuthorizationKey struct{}
 type humanSystemApproval struct {
 	planID, planHash, bindingHash string
 	operation                     SystemOperation
@@ -31,7 +32,7 @@ type writerTransaction struct {
 
 // WithHumanSystemAuthorization records an exact product approval, not an OS
 // credential. Only the authority's verified human entry point may call it.
-// The component obtains a fresh AuthorizationRef for this one transaction.
+// The bounded component obtains and holds AuthorizationRef for this Session.
 func WithHumanSystemAuthorization(ctx context.Context, p Plan, a Authorization, op SystemOperation) (context.Context, error) {
 	if !systemWriterPlanValid(p) || op != SystemApply && op != SystemRestore || !authorized(p, a) {
 		return ctx, ErrAuthorization
@@ -58,6 +59,9 @@ func SystemWriterPreflight(ctx context.Context, p Plan) error {
 	if !systemWriterPlanValid(p) {
 		return ErrInvalid
 	}
+	if held, ok := ctx.Value(heldSystemAuthorizationKey{}).(string); ok && held == p.Hash {
+		return nil
+	}
 	op := SystemApply
 	if tx, ok := ctx.Value(writerTransactionKey{}).(writerTransaction); ok {
 		op = tx.operation
@@ -71,6 +75,10 @@ func SystemWriterPreflight(ctx context.Context, p Plan) error {
 		return ErrSystemAuthorizationRequired
 	}
 	return nil
+}
+
+func withHeldSystemAuthorization(ctx context.Context, p Plan) context.Context {
+	return context.WithValue(ctx, heldSystemAuthorizationKey{}, p.Hash)
 }
 
 func requiresSystemAuthorization(p Platform) bool {

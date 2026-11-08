@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -82,8 +83,17 @@ func TestGoalProductiveRoutesRemainAvailableForBacktracking(t *testing.T) {
 		t.Fatal(progress.observed)
 	}
 	for index, step := range progress.observed {
-		if step.SemanticChange != "changed" || len(step.Before.VisibleText) != 1 || step.Before.VisibleText[0] != screens[index] ||
-			len(step.After.VisibleText) != 1 || step.After.VisibleText[0] != screens[index+1] {
+		var before, after struct {
+			VisibleText []string `json:"visibleText"`
+		}
+		if err := json.Unmarshal(progress.scenes[step.BeforeScene], &before); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(progress.scenes[step.AfterScene], &after); err != nil {
+			t.Fatal(err)
+		}
+		if step.SemanticChange != "changed" || len(before.VisibleText) != 1 || before.VisibleText[0] != screens[index] ||
+			len(after.VisibleText) != 1 || after.VisibleText[0] != screens[index+1] {
 			t.Fatal("model history lost actual before/after content", index, step)
 		}
 	}
@@ -106,8 +116,17 @@ func TestGoalTransitionsRetainUnshownSourceFactsWithoutInventingDirection(t *tes
 		t.Fatal("unshown facts incorrectly restricted productive scroll directions", next)
 	}
 	transition := progress.observed[0]
-	if len(transition.Before.UnshownElements) != 1 || len(transition.After.UnshownElements) != 1 || transition.SemanticChange != "changed" ||
-		transition.Before.UnshownElements[0].Node.ID != "destination" || transition.After.UnshownElements[0].Node.NodeID != "" {
+	var before, after struct {
+		UnshownElements []goalUnshownElement `json:"unshownElements"`
+	}
+	if err := json.Unmarshal(progress.scenes[transition.BeforeScene], &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(progress.scenes[transition.AfterScene], &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(before.UnshownElements) != 1 || len(after.UnshownElements) != 1 || transition.SemanticChange != "changed" ||
+		before.UnshownElements[0].Node.ID != "destination" || after.UnshownElements[0].Node.NodeID != "" {
 		t.Fatal("actual navigation history discarded its source facts", transition)
 	}
 }

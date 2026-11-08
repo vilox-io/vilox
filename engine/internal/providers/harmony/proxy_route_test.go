@@ -113,7 +113,7 @@ func TestProxyReverseUsesRPortAndExactTargetReadback(t *testing.T) {
 	if err := p.VerifyProxyRoute(context.Background(), route); err != nil {
 		t.Fatal(err)
 	}
-	if proof, err := p.CloseProxyRoute(context.Background(), route); err != nil || proof == "" {
+	if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err != nil || proof == "" {
 		t.Fatal(proof, err)
 	}
 	commands, _ := os.ReadFile(log)
@@ -147,7 +147,7 @@ func TestProxyReverseRefusesAmbiguousForwardOrUnresolvedRemoval(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if proof, err := p.CloseProxyRoute(context.Background(), route); err == nil || proof != "" {
+			if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err == nil || proof != "" {
 				t.Fatal("uncertain route settled", proof, err)
 			}
 			commands, _ := os.ReadFile(log)
@@ -246,7 +246,7 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 	if err := os.WriteFile(state, []byte("selected tcp:18899 tcp:28999 [Reverse]\n"+neighbor), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if proof, err := p.CloseProxyRoute(context.Background(), route); err != nil || proof == "" {
+	if proof, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err != nil || proof == "" {
 		t.Fatal(proof, err)
 	}
 	remaining, err := os.ReadFile(state)
@@ -271,7 +271,7 @@ func TestProxyRouteAcrossPhysicalAndSimulatorNeedsNeitherNativeSessionNorBootNon
 			if _, err := p.OpenProxyRoute(context.Background(), route); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := p.CloseProxyRoute(context.Background(), route); err != nil {
+			if _, err := p.CloseProxyRoute(context.Background(), route, proxyroute.Device(route), func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			commands, err := os.ReadFile(log)

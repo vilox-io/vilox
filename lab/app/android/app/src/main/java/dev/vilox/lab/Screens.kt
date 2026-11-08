@@ -5,6 +5,8 @@ package dev.vilox.lab
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -16,7 +18,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -49,10 +55,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
 fun Modifier.id(id: String): Modifier = testTag(id)
+
+// AndroidView exposes the real View in AX instead of Compose's tagged virtual
+// node. Publish the same author ID through the standard node-info property.
+fun View.id(id: String) {
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.viewIdResourceName = id
+        }
+    }
+}
 
 @Composable
 fun ScrollPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -75,7 +93,7 @@ fun LoginScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var welcome by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    ScrollPage(Modifier.id("lab-login-scroll")) {
+    ScrollPage(Modifier.imePadding().id("lab-login-scroll")) {
         OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth().id("lab-login-username"), label = { Text("Username") }, singleLine = true)
         OutlinedTextField(
             password, { password = it }, Modifier.fillMaxWidth().id("lab-login-password"), label = { Text("Password") }, singleLine = true,
@@ -121,7 +139,12 @@ fun ListScreen() {
     var selected by remember { mutableStateOf("none") }
     LaunchedEffect(refreshing) { if (refreshing) { delay(300); refreshing = false } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        // Keep the fixed status above the list's expanded edge touch bounds,
+        // including Compose's accessibility occlusion calculation.
+        Row(
+            Modifier.fillMaxWidth().zIndex(1f).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Text("Refreshes: $refreshes", Modifier.id("lab-list-refresh-count"))
             Text("Selected: $selected", Modifier.id("lab-list-selected"))
         }
@@ -153,13 +176,14 @@ fun AnimScreen() {
     val density = LocalDensity.current
     val offset = remember { Animatable(300f) }
     val alpha = remember { Animatable(0f) }
-    var taps by remember { mutableIntStateOf(0) }
-    var detail by remember { mutableStateOf(false) }
-    var confirmed by remember { mutableIntStateOf(0) }
+    var taps by rememberSaveable { mutableIntStateOf(0) }
+    var detail by rememberSaveable { mutableStateOf(false) }
+    var confirmed by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         launch { alpha.animateTo(1f, tween(1200)) }
         offset.animateTo(0f, tween(1200))
     }
+    Box(Modifier.fillMaxSize()) {
     ScrollPage {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Button(
@@ -179,6 +203,9 @@ fun AnimScreen() {
                 }
             }
         }
+        Button({ LabState.rotation.open() }, Modifier.id("lab-rotation-open")) { Text("Rotation fixture") }
+    }
+    if (LabState.rotation.presented) RotationFixtureScreen(LabState.rotation)
     }
 }
 
@@ -194,11 +221,19 @@ fun OverlayScreen() {
     var toast by remember { mutableIntStateOf(0) }
     var mask by remember { mutableStateOf(true) }
     var maskedTaps by remember { mutableIntStateOf(0) }
+    var temporaryMask by remember { mutableStateOf(false) }
+    var temporaryTaps by remember { mutableIntStateOf(0) }
     var permission by remember { mutableStateOf("unknown") }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permission = if (it) "granted" else "denied" }
     LaunchedEffect(toast) { if (toast > 0) { delay(2000); toast = 0 } }
+    LaunchedEffect(temporaryMask) {
+        if (temporaryMask) {
+            delay(3000)
+            temporaryMask = false
+        }
+    }
     Box(Modifier.fillMaxSize()) {
-        ScrollPage {
+        ScrollPage(Modifier.id("lab-overlay-scroll")) {
             Button(onClick = { dialog = true }, Modifier.id("lab-overlay-open-dialog")) { Text("Open dialog") }
             Text("Dialog: $dialogResult", Modifier.id("lab-overlay-dialog-result"))
             Button(onClick = { sheet = true }, Modifier.id("lab-overlay-open-sheet")) { Text("Open sheet") }
@@ -219,6 +254,17 @@ fun OverlayScreen() {
                 else launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }, Modifier.id("lab-overlay-permission")) { Text("Request permission") }
             Text("Permission: $permission", Modifier.id("lab-overlay-permission-result"))
+            Box {
+                Button(onClick = { temporaryTaps++ }, Modifier.id("lab-overlay-temporary-target")) { Text("Temporary action") }
+                if (temporaryMask) {
+                    Box(
+                        Modifier.matchParentSize().zIndex(1f).background(Color.Black.copy(alpha = 0.4f))
+                            .pointerInput(Unit) { detectTapGestures { } }.id("lab-overlay-temporary-mask")
+                    )
+                }
+            }
+            Button(onClick = { temporaryMask = true }, Modifier.id("lab-overlay-temporary-show")) { Text("Show temporary mask") }
+            Text("Temporary taps: $temporaryTaps", Modifier.id("lab-overlay-temporary-count"))
         }
         if (toast > 0) {
             Text(
@@ -315,7 +361,30 @@ fun GestureScreen() {
         }
         Box(
             Modifier.fillMaxWidth().height(200.dp).background(Color(0xFFFFF7ED))
-                .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> scale = (scale * zoom).coerceIn(0.5f, 4f) } }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var zoom = 1f
+                        var transforming = false
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.any { it.isConsumed }) break
+                            val change = event.calculateZoom()
+                            zoom *= change
+                            if (!transforming) {
+                                val motion = abs(1 - zoom) * event.calculateCentroidSize(useCurrent = false)
+                                transforming = motion > viewConfiguration.touchSlop
+                            }
+                            if (transforming) {
+                                // Slop decides when this gesture owns input. Once it
+                                // does, include its initial span change in the result.
+                                scale = (scale * zoom).coerceIn(0.5f, 4f)
+                                zoom = 1f
+                                event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
                 .id("lab-gesture-image"),
             contentAlignment = Alignment.Center,
         ) {

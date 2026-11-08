@@ -68,7 +68,7 @@ func mockBody(ctx context.Context, rule Rule) ([]byte, error) {
 	var schemas *Schemas
 	if rule.MessageType != "" && rule.BodyBase64 == "" {
 		var err error
-		schemas, err = CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
+		schemas, err = LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
 		if err != nil {
 			return nil, err
 		}

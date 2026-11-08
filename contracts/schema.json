@@ -60,7 +60,8 @@
           "type": "string"
         },
         "bootIdentity": {
-          "type": "string"
+          "type": "string",
+          "description": "Observed lifetime identity of the selected device boot: kernel boot nonce for physical devices and a verified simulator runtime root-process lifetime for iOS Simulator. Unavailable until proven by the platform adapter."
         },
         "epoch": {
           "type": "string"
@@ -72,7 +73,8 @@
           "type": "string"
         },
         "connectionGeneration": {
-          "type": "string"
+          "type": "string",
+          "description": "Generation of the hello-verified admitted control binding. A new preparation or replacement binding creates a new generation; HTTP reconnection and native execution-session recovery within that binding preserve it."
         },
         "readiness": {
           "type": "object",
@@ -794,6 +796,15 @@
         },
         "baselineInputId": {
           "type": "string"
+        },
+        "cellId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assignmentRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -807,7 +818,9 @@
         "obligations",
         "inputs",
         "cleanup",
-        "evidenceComplete"
+        "evidenceComplete",
+        "cellId",
+        "assignmentRevision"
       ],
       "additionalProperties": false
     },
@@ -827,7 +840,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Explicit candidate device pool. Same-platform candidates share cells without increasing the frozen coverage denominator; later joined candidates retain actual provenance."
         },
         "kind": {
           "type": "string",
@@ -839,7 +853,8 @@
           ]
         },
         "lifecycle": {
-          "type": "string"
+          "type": "string",
+          "description": "Includes waiting_for_devices while applicable never-started cells have no runnable explicit assignment. Waiting is not a sealed result."
         },
         "attemptIds": {
           "type": "array",
@@ -895,6 +910,30 @@
         "debug": {
           "type": "boolean",
           "description": "Pause before beforeEach/body SDK operations. Teardown does not pause; arbitrary JavaScript computation is not a checkpoint."
+        },
+        "sourceRunId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit source of a later run, referencing an already sealed report in the same workspace. This link does not imply equivalent definitions, inherited permissions or successful repair."
+        },
+        "coverageTargets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCoverageTarget"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "assignmentRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCellAssignment"
+          }
         }
       },
       "required": [
@@ -905,7 +944,10 @@
         "kind",
         "lifecycle",
         "attemptIds",
-        "createdAt"
+        "createdAt",
+        "coverageTargets",
+        "assignmentRevision",
+        "assignments"
       ],
       "additionalProperties": false
     },
@@ -1361,6 +1403,11 @@
         "transportFacts": {
           "$ref": "#/$defs/NativeTransparentTransportFacts",
           "x-preserve-presence": true
+        },
+        "hostRouteSource": {
+          "$ref": "#/$defs/HostRouteFlowSource",
+          "x-preserve-presence": true,
+          "description": "Actual route connection provenance. Never proof of App process or UID attribution."
         }
       },
       "required": [
@@ -1790,6 +1837,12 @@
             }
           },
           "description": "Applied only by the single matching requestHeaders rule after original request matching and frozen environment headers; an empty value array deletes the header."
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [
@@ -1859,6 +1912,11 @@
                       {
                         "required": [
                           "schemaRoots"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "schemaDescriptorBase64"
                         ]
                       }
                     ]
@@ -2010,6 +2068,11 @@
                         "required": [
                           "schemaRoots"
                         ]
+                      },
+                      {
+                        "required": [
+                          "schemaDescriptorBase64"
+                        ]
                       }
                     ]
                   }
@@ -2032,9 +2095,18 @@
             }
           },
           "then": {
-            "required": [
-              "schemaSources",
-              "schemaRoots"
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
             ]
           }
         },
@@ -2137,6 +2209,70 @@
                 "requestHeaderOverrides"
               ]
             }
+          }
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "messageType"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaSources"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaRoots"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaRoots"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaSources"
+            ]
           }
         }
       ]
@@ -2550,9 +2686,6 @@
             "$ref": "#/$defs/NetworkRule"
           }
         },
-        "borrowedBy": {
-          "type": "string"
-        },
         "bindingId": {
           "type": "string"
         },
@@ -2585,15 +2718,14 @@
           },
           "maxItems": 1000
         },
-        "principalId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Owner of an explicitly opened manual network session; connection cleanup may close only this principal's sessions."
+        "owner": {
+          "$ref": "#/$defs/NetworkSessionOwner"
         },
-        "androidCaptureId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact Android capture lifecycle claiming this manual session; only a durable retired and drained proof permits replacement or borrowing."
+        "capture": {
+          "$ref": "#/$defs/NetworkSessionCapture"
+        },
+        "handover": {
+          "$ref": "#/$defs/NetworkSessionHandover"
         }
       },
       "required": [
@@ -2603,7 +2735,8 @@
         "state",
         "address",
         "sourceAddress",
-        "rules"
+        "rules",
+        "owner"
       ],
       "additionalProperties": false
     },
@@ -2791,6 +2924,11 @@
     "AttemptLaunchParams": {
       "type": "object",
       "properties": {
+        "expectedApp": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Require the frozen attempt App to equal this recorded identity before dispatch. This assertion never selects a different App or grants additional access."
+        },
         "arguments": {
           "type": "object",
           "additionalProperties": {
@@ -2837,6 +2975,11 @@
     "AttemptTerminateParams": {
       "type": "object",
       "properties": {
+        "expectedApp": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Require the frozen attempt App to equal this recorded identity before dispatch. This assertion never selects a different App or grants additional access."
+        },
         "arguments": {
           "type": "object",
           "additionalProperties": {
@@ -3191,7 +3334,8 @@
           "enum": [
             "text",
             "visible",
-            "checked"
+            "checked",
+            "keyboardVisible"
           ]
         },
         "expected": {
@@ -3216,10 +3360,115 @@
       },
       "required": [
         "obligationId",
-        "selector",
         "matcher"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "keyboardVisible"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
+            "required": [
+              "expected"
+            ],
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "selector"
+                  ]
+                },
+                {
+                  "required": [
+                    "observationId"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "selector"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "checked"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "visible"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      ]
     },
     "AttemptCheckUI": {
       "type": "object",
@@ -4151,17 +4400,80 @@
         },
         "framed": {
           "type": "boolean"
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [
         "flowId",
         "evidenceId",
         "messageType",
-        "schemaSources",
-        "schemaRoots",
         "framed"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "schemaSources",
+                "schemaRoots"
+              ]
+            },
+            {
+              "required": [
+                "schemaDescriptorBase64"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "required": [
+              "schemaSources"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaRoots"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaRoots"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaSources"
+            ]
+          }
+        }
+      ]
     },
     "AttemptAttachment": {
       "type": "object",
@@ -5569,6 +5881,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "carrierId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "closeIntent": {
+          "$ref": "#/$defs/ProxyRouteCloseIntent"
         }
       },
       "required": [
@@ -6203,6 +6522,11 @@
         },
         "ruleIdTruncated": {
           "type": "boolean"
+        },
+        "hostRouteSource": {
+          "$ref": "#/$defs/HostRouteFlowSource",
+          "x-preserve-presence": true,
+          "description": "Actual route connection provenance. Never proof of App process or UID attribution."
         }
       },
       "required": [
@@ -6551,6 +6875,10 @@
         },
         "publicExplanation": {
           "type": "string"
+        },
+        "goal": {
+          "type": "string",
+          "description": "Original user planning goal, preserved verbatim as task provenance. Absent for drafts created without planning; it does not certify that later source edits fulfill this goal."
         },
         "expected": {
           "type": "object"
@@ -7271,7 +7599,8 @@
           "enum": [
             "text",
             "visible",
-            "checked"
+            "checked",
+            "keyboardVisible"
           ],
           "type": "string"
         },
@@ -7296,7 +7625,6 @@
         }
       },
       "required": [
-        "selector",
         "matcher"
       ],
       "additionalProperties": false,
@@ -7305,9 +7633,12 @@
           "if": {
             "properties": {
               "matcher": {
-                "const": "text"
+                "const": "keyboardVisible"
               }
-            }
+            },
+            "required": [
+              "matcher"
+            ]
           },
           "then": {
             "required": [
@@ -7315,9 +7646,50 @@
             ],
             "properties": {
               "expected": {
+                "type": "boolean"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "selector"
+                  ]
+                },
+                {
+                  "required": [
+                    "observationId"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "selector"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
                 "type": "string"
               }
-            }
+            },
+            "required": [
+              "expected"
+            ]
           }
         },
         {
@@ -7326,12 +7698,34 @@
               "matcher": {
                 "const": "checked"
               }
-            }
+            },
+            "required": [
+              "matcher"
+            ]
           },
           "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
             "required": [
               "expected"
-            ],
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "matcher": {
+                "const": "visible"
+              }
+            },
+            "required": [
+              "matcher"
+            ]
+          },
+          "then": {
             "properties": {
               "expected": {
                 "type": "boolean"
@@ -8097,7 +8491,8 @@
           "enum": [
             "visible",
             "text",
-            "checked"
+            "checked",
+            "keyboardVisible"
           ]
         },
         "expected": {
@@ -8117,11 +8512,45 @@
           "description": "Total operation budget in milliseconds; defaults to 10000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
         }
       },
-      "required": [
-        "selector"
-      ],
+      "required": [],
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "keyboardVisible"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "required": [
+              "expected"
+            ],
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "selector"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "selector"
+            ]
+          }
+        },
         {
           "if": {
             "properties": {
@@ -8164,6 +8593,41 @@
             "required": [
               "expected"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "visible"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "required": [
+                "condition"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            }
           }
         }
       ]
@@ -9310,12 +9774,96 @@
         "grpcTrailersOnly": {
           "type": "boolean",
           "x-preserve-presence": true
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [
         "status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "messageType"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaSources"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaRoots"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaRoots"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaSources"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaDescriptorBase64"
+            ]
+          },
+          "then": {
+            "required": [
+              "messageType"
+            ]
+          }
+        }
+      ]
     },
     "NetworkMockStep": {
       "type": "object",
@@ -9774,6 +10322,43 @@
       ],
       "additionalProperties": false
     },
+    "RequestBodyArrayMatch": {
+      "type": "object",
+      "description": "Select an array by JSON Pointer and require every element to match the relative scalar field predicates. Missing or non-array selections do not match; minItems makes empty-array acceptance explicit. All array and ordinary field predicates are combined with AND.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "minItems": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "maxLength": 4096
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "x-go-raw-json": true
+        }
+      },
+      "required": [
+        "path",
+        "minItems",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
     "RequestBodyMatch": {
       "type": "object",
       "properties": {
@@ -9797,10 +10382,26 @@
             ]
           },
           "x-go-raw-json": true
+        },
+        "arrays": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/RequestBodyArrayMatch"
+          }
         }
       },
-      "required": [
-        "fields"
+      "anyOf": [
+        {
+          "required": [
+            "fields"
+          ]
+        },
+        {
+          "required": [
+            "arrays"
+          ]
+        }
       ],
       "additionalProperties": false
     },
@@ -9882,6 +10483,12 @@
           "minimum": 0,
           "maximum": 127,
           "x-preserve-presence": true
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [
@@ -9898,9 +10505,18 @@
             ]
           },
           "then": {
-            "required": [
-              "schemaSources",
-              "schemaRoots"
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
             ]
           }
         },
@@ -9962,6 +10578,36 @@
                 "messageType"
               ]
             }
+          }
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaDescriptorBase64"
+            ]
+          },
+          "then": {
+            "required": [
+              "messageType"
+            ]
           }
         }
       ],
@@ -10258,6 +10904,12 @@
             "max"
           ],
           "description": "Optional request reasoning effort. Omit to use the provider default. Supported values depend on the selected model. Anthropic uses adaptive thinking."
+        },
+        "outputTokenLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Explicit single-response max_tokens parameter for Anthropic Messages when model metadata does not provide the output capacity. This is not a task, usage or billing budget."
         }
       },
       "required": [
@@ -10313,6 +10965,20 @@
                   "xhigh",
                   "max"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outputTokenLimit"
+            ]
+          },
+          "then": {
+            "properties": {
+              "protocol": {
+                "const": "anthropic-messages"
               }
             }
           }
@@ -11770,6 +12436,12 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [],
@@ -11780,6 +12452,77 @@
             "required": [
               "path",
               "pathRegex"
+            ]
+          }
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "body"
+            ],
+            "properties": {
+              "body": {
+                "required": [
+                  "messageType"
+                ]
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaSources"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaRoots"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaRoots"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaSources"
             ]
           }
         }
@@ -11908,10 +12651,15 @@
           "minimum": 0
         },
         "complete": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Coverage of direct HTTP/1.x, HTTP/2 and TLS-carried HTTP requests, not of arbitrary opaque transport payloads. Capture-wide loss, unknown initial bytes, unsupported HTTP/TLS/QUIC and incomplete matching requests prevent complete=true. A new TCP connection can be outside this domain only with verified immutable original client-prefix evidence; native protocol hints alone are insufficient."
         },
         "check": {
           "$ref": "#/$defs/CheckResult",
+          "x-preserve-presence": true
+        },
+        "window": {
+          "$ref": "#/$defs/NetworkRequestWindow",
           "x-preserve-presence": true
         }
       },
@@ -11961,7 +12709,8 @@
         "times": {
           "type": "integer",
           "minimum": 0,
-          "x-preserve-presence": true
+          "x-preserve-presence": true,
+          "description": "For a live wait this is the minimum match count. With obligationId it is the exact count within recordingId; zero proves absence only inside that closed recording."
         },
         "timeoutMs": {
           "type": "integer",
@@ -11971,12 +12720,46 @@
         "obligationId": {
           "type": "string",
           "minLength": 1
+        },
+        "recordingId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Read a stopped recording owned by this attempt. Required for an exact-count or absence assertion. timeoutMs is a live wait deadline and is not a recording window."
         }
       },
       "required": [
         "match"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "obligationId",
+              "times"
+            ]
+          },
+          "then": {
+            "required": [
+              "recordingId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "recordingId"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "timeoutMs"
+              ]
+            }
+          }
+        }
+      ]
     },
     "NetworkCaptureDecode": {
       "type": "object",
@@ -12010,12 +12793,93 @@
         "framed": {
           "type": "boolean",
           "x-preserve-presence": true
+        },
+        "schemaDescriptorBase64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 22369624,
+          "description": "Canonical standard base64 of the exact serialized google.protobuf.FileDescriptorSet, including its complete import closure. Mutually exclusive with schemaSources/schemaRoots; no filesystem or implicit schema lookup."
         }
       },
       "required": [
         "format"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaSources"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64",
+                  "schemaRoots"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "protobuf"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "schemaSources",
+                  "schemaRoots"
+                ]
+              },
+              {
+                "required": [
+                  "schemaDescriptorBase64"
+                ]
+              }
+            ],
+            "required": [
+              "messageType",
+              "framed"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaSources"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaRoots"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "schemaRoots"
+            ]
+          },
+          "then": {
+            "required": [
+              "schemaSources"
+            ]
+          }
+        }
+      ]
     },
     "AttemptNetCaptureParams": {
       "type": "object",
@@ -12306,6 +13170,11 @@
         "match": {
           "$ref": "#/$defs/NetworkRequestMatch"
         },
+        "recordingId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The original closed recording used by this executed assertion. Exact counts and absence refer only to this immutable membership window."
+        },
         "times": {
           "type": "integer",
           "minimum": 0,
@@ -12324,7 +13193,35 @@
         "match",
         "sourceStrength"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "times"
+            ]
+          },
+          "then": {
+            "required": [
+              "recordingId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "recordingId"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "timeoutMs"
+              ]
+            }
+          }
+        }
+      ]
     },
     "AuthorTestOptions": {
       "type": "object",
@@ -13796,6 +14693,12 @@
         },
         {
           "$ref": "#/$defs/AuthorPlanWebStep"
+        },
+        {
+          "$ref": "#/$defs/AuthorPlanBackendStep"
+        },
+        {
+          "$ref": "#/$defs/AuthorPlanInterruptionStep"
         }
       ]
     },
@@ -13831,7 +14734,7 @@
         "cleanup"
       ],
       "additionalProperties": false,
-      "description": "Model-only data plan compiled once into real TypeScript SDK statements. Never executed by a plan/Flow interpreter; it carries no JavaScript/import/function channel."
+      "description": "Data plan compiled once into real TypeScript SDK statements for authored drafts and exploration contexts. Never executed by a plan/Flow interpreter; it carries no JavaScript/import/function channel."
     },
     "ClosedResult": {
       "type": "object",
@@ -14089,15 +14992,41 @@
         },
         "preparationFailure": {
           "$ref": "#/$defs/RunDeviceFailure"
+        },
+        "cellId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "runtimeKind": {
+          "type": "string",
+          "enum": [
+            "simulator",
+            "physical"
+          ]
+        },
+        "requiredDeviceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An explicit coverage requirement on this exact device, independent of its pending assignment. Used when per-device qualification must not be satisfied by another same-class device."
         }
       },
       "required": [
         "testId",
         "title",
-        "deviceId",
         "applicable",
         "status",
-        "verdict"
+        "verdict",
+        "cellId",
+        "platform",
+        "runtimeKind"
       ],
       "additionalProperties": false
     },
@@ -14164,29 +15093,52 @@
               "title": {
                 "type": "string"
               },
-              "deviceId": {
-                "type": "string"
-              },
               "platform": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "android",
+                  "ios",
+                  "harmony"
+                ]
               },
               "runtimeKind": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "simulator",
+                  "physical"
+                ]
               },
               "applicable": {
                 "type": "boolean"
+              },
+              "cellId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requiredDeviceId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "An explicit coverage requirement on this exact device, independent of its pending assignment. Used when per-device qualification must not be satisfied by another same-class device."
               }
             },
             "required": [
               "testId",
               "title",
-              "deviceId",
               "platform",
               "runtimeKind",
-              "applicable"
+              "applicable",
+              "cellId"
             ],
             "additionalProperties": false
           }
+        },
+        "coverageTargets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCoverageTarget"
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -14194,7 +15146,8 @@
         "workspaceId",
         "definitionHash",
         "hash",
-        "cells"
+        "cells",
+        "coverageTargets"
       ],
       "additionalProperties": false
     },
@@ -15073,6 +16026,20 @@
           "items": {
             "$ref": "#/$defs/NetworkBindingSnapshot"
           }
+        },
+        "deviceSnapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportDeviceSnapshot"
+          },
+          "description": "Original selected-device and actual attempt-start facts. Missing attempt snapshots do not establish admission or execution; current device inventory never substitutes for historical snapshots."
+        },
+        "appReceipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportAppReceipt"
+          },
+          "description": "Attempt-start snapshots of existing installation history, frozen before native input. Absence is unknown; these records never establish a current device package byte-for-byte readback."
         }
       },
       "required": [
@@ -15251,7 +16218,90 @@
       ],
       "additionalProperties": false
     },
-    "TestingPlugin": {
+    "PluginFamily": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PluginCommand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "PluginDecoder": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "schemaPath": {
+          "type": "string"
+        },
+        "contextSchema": {
+          "type": "string"
+        },
+        "streamCommand": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "schemaPath"
+      ],
+      "additionalProperties": false
+    },
+    "PluginDeviceBridge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "schemaPath": {
+          "type": "string"
+        },
+        "devicePort": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "schemaPath"
+      ],
+      "additionalProperties": false
+    },
+    "InstalledPlugin": {
       "type": "object",
       "properties": {
         "schemaVersion": {
@@ -15268,10 +16318,43 @@
         },
         "kind": {
           "type": "string",
-          "const": "testing"
+          "enum": [
+            "cli",
+            "testing"
+          ]
         },
         "description": {
           "type": "string"
+        },
+        "family": {
+          "$ref": "#/$defs/PluginFamily"
+        },
+        "command": {
+          "type": "string"
+        },
+        "entrypoint": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginCommand"
+          }
+        },
+        "decoders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginDecoder"
+          }
+        },
+        "deviceBridges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginDeviceBridge"
+          }
         },
         "templates": {
           "type": "array",
@@ -15493,6 +16576,9 @@
             "create",
             "close"
           ]
+        },
+        "upstreamTls": {
+          "$ref": "#/$defs/HostServiceTLS"
         }
       },
       "required": [
@@ -15520,7 +16606,7 @@
     },
     "StudioRunsPage": {
       "type": "object",
-      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Unchanged explicitly revalidates existing pages without reloading document bodies; a changed revision replaces the entire previous chain. Items retain complete canonical document content.",
+      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Items are complete canonical documents. Rejected lists stored rows that cannot satisfy the current schema; original bytes are not changed. Pagination includes both valid and rejected rows. Unchanged retains the entire existing chain, including its rejected rows.",
       "properties": {
         "collection": {
           "type": "string",
@@ -15550,6 +16636,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "rejected": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/StudioRejectedDocument"
+          }
         }
       },
       "required": [
@@ -15558,11 +16651,49 @@
         "asOf",
         "unchanged"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "items",
+              "rejected"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "items"
+                  ]
+                },
+                {
+                  "required": [
+                    "rejected"
+                  ]
+                },
+                {
+                  "required": [
+                    "nextCursor"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "StudioDraftsPage": {
       "type": "object",
-      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Unchanged explicitly revalidates existing pages without reloading document bodies; a changed revision replaces the entire previous chain. Items retain complete canonical document content.",
+      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Items are complete canonical documents. Rejected lists stored rows that cannot satisfy the current schema; original bytes are not changed. Pagination includes both valid and rejected rows. Unchanged retains the entire existing chain, including its rejected rows.",
       "properties": {
         "collection": {
           "type": "string",
@@ -15592,6 +16723,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "rejected": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/StudioRejectedDocument"
+          }
         }
       },
       "required": [
@@ -15600,11 +16738,49 @@
         "asOf",
         "unchanged"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "items",
+              "rejected"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "items"
+                  ]
+                },
+                {
+                  "required": [
+                    "rejected"
+                  ]
+                },
+                {
+                  "required": [
+                    "nextCursor"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "StudioVersionsPage": {
       "type": "object",
-      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Unchanged explicitly revalidates existing pages without reloading document bodies; a changed revision replaces the entire previous chain. Items retain complete canonical document content.",
+      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Items are complete canonical documents. Rejected lists stored rows that cannot satisfy the current schema; original bytes are not changed. Pagination includes both valid and rejected rows. Unchanged retains the entire existing chain, including its rejected rows.",
       "properties": {
         "collection": {
           "type": "string",
@@ -15634,6 +16810,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "rejected": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/StudioRejectedDocument"
+          }
         }
       },
       "required": [
@@ -15642,11 +16825,49 @@
         "asOf",
         "unchanged"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "items",
+              "rejected"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "items"
+                  ]
+                },
+                {
+                  "required": [
+                    "rejected"
+                  ]
+                },
+                {
+                  "required": [
+                    "nextCursor"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "StudioSessionsPage": {
       "type": "object",
-      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Unchanged explicitly revalidates existing pages without reloading document bodies; a changed revision replaces the entire previous chain. Items retain complete canonical document content.",
+      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Items are complete canonical documents. Rejected lists stored rows that cannot satisfy the current schema; original bytes are not changed. Pagination includes both valid and rejected rows. Unchanged retains the entire existing chain, including its rejected rows.",
       "properties": {
         "collection": {
           "type": "string",
@@ -15676,6 +16897,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "rejected": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/StudioRejectedDocument"
+          }
         }
       },
       "required": [
@@ -15684,7 +16912,45 @@
         "asOf",
         "unchanged"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "items",
+              "rejected"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "items"
+                  ]
+                },
+                {
+                  "required": [
+                    "rejected"
+                  ]
+                },
+                {
+                  "required": [
+                    "nextCursor"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "ProtoDecodeResult": {
       "type": "object",
@@ -16187,7 +17453,8 @@
         },
         "archiveEvidenceId": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Original NetworkRecordingArchive evidence; this observation file is not a Mock replay asset."
         },
         "archiveHash": {
           "type": "string",
@@ -16203,6 +17470,10 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "replay": {
+          "$ref": "#/$defs/NetworkRecordingReplay",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -16215,7 +17486,8 @@
         "count",
         "evidenceRefs"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Closed HTTP request-domain recording with first-publication membership and frozen observation facts. A complete recording is independent of optional replay capability. Raw transport gaps remain recorded; unknown HTTP/TLS/QUIC and capture-wide loss keep the window incomplete. Complete replayable captures expose a separate replay archive; unsupported replay is explicit."
     },
     "NetworkReplayEntry": {
       "type": "object",
@@ -16861,7 +18133,7 @@
         },
         "complete": {
           "type": "boolean",
-          "description": "True when this batch has no terminal request whose original capture cannot be completely verified. In-progress uploads appear in pendingFlowIds and do not permanently damage completeness. Independent consumers accumulate terminal completeness with AND and maintain their own pending set; absence and exact counts require the complete consumed range and an empty pending set. A complete positive match can stand on its own evidence."
+          "description": "True when this batch has no terminal request whose original capture cannot be completely verified. In-progress uploads appear in pendingFlowIds and do not permanently damage completeness. Independent consumers accumulate terminal completeness with AND and maintain their own pending set; absence and exact counts require the complete consumed range and an empty pending set. A complete positive match can stand on its own evidence. Coverage is the direct HTTP request domain, with the same verified original-prefix exclusions as request queries and closed recordings; raw transport completeness is separate."
         },
         "pendingFlowIds": {
           "type": "array",
@@ -17449,6 +18721,11 @@
         "tunnelId": {
           "type": "string",
           "minLength": 1
+        },
+        "nativeConnectionId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Exact native TCP producer identity echoed by the internal CONNECT carrier. Absent for raw host-service routes. It correlates transport facts, not App identity or capture completeness."
         },
         "originalDestination": {
           "type": "string",
@@ -18100,7 +19377,6 @@
       },
       "required": [
         "caDer",
-        "profile",
         "guideHtml",
         "sha256",
         "profileSigned",
@@ -18369,6 +19645,3293 @@
         "state",
         "stage"
       ]
+    },
+    "NetworkRequestWindow": {
+      "type": "object",
+      "description": "Closed first-publication membership of one explicit recording. Counts and absence apply within this recording match and sequence range, not to the whole attempt or unobserved future traffic.",
+      "properties": {
+        "recordingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "afterSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "throughSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "match": {
+          "$ref": "#/$defs/NetworkRequestMatch"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Original closed-recording archive and member evidence needed to verify this range offline, including an empty complete archive for a zero count and the immutable original prefix/metadata for any HTTP request-domain exclusions. Raw transport completeness is a separate fact."
+        }
+      },
+      "required": [
+        "recordingId",
+        "afterSeq",
+        "throughSeq",
+        "match",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkSessionOwner": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "run"
+          ]
+        },
+        "principalId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definitionHash": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "manual"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "principalId"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "runId"
+                  ]
+                },
+                {
+                  "required": [
+                    "definitionHash"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "run"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "runId",
+              "definitionHash"
+            ],
+            "not": {
+              "required": [
+                "principalId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "NetworkCaptureScope": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "connection",
+            "device",
+            "apps",
+            "shared-host",
+            "host-route"
+          ]
+        },
+        "appIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "hostRouteId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The explicitly selected owned reverse HostServiceRoute. This source covers its newly accepted connections, not an App identity."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "apps"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "appIds"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "appIds"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "host-route"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "hostRouteId"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "hostRouteId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "NetworkCaptureAuthorityScope": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bootIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An actually observed device snapshot when available. An owned host-route source is independently bound to its exact live route and carrier, so Native preparation is not required. Other capture source kinds require this fact."
+        },
+        "connectionGeneration": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An actually observed device snapshot when available. An owned host-route source is independently bound to its exact live route and carrier, so Native preparation is not required. Other capture source kinds require this fact."
+        },
+        "requested": {
+          "$ref": "#/$defs/NetworkCaptureScope"
+        },
+        "resourceKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "attach",
+              "switch",
+              "detach",
+              "restore"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "serviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "authority": {
+          "$ref": "#/$defs/NetworkCaptureAuthority"
+        }
+      },
+      "required": [
+        "authority",
+        "workspaceId",
+        "sessionId",
+        "deviceId",
+        "deviceIdentity",
+        "requested",
+        "resourceKeys",
+        "operations",
+        "serviceIds"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "requested": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "host-route"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "required": [
+            "requested"
+          ]
+        },
+        {
+          "properties": {
+            "requested": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "connection",
+                    "device",
+                    "apps",
+                    "shared-host"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "required": [
+            "requested",
+            "bootIdentity",
+            "connectionGeneration"
+          ]
+        }
+      ]
+    },
+    "NetworkCaptureGrant": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/NetworkCaptureAuthorityScope"
+        },
+        "scopeHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approvedBy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approvedAt": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "scope",
+        "scopeHash",
+        "approvedBy",
+        "approvedAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureFacts": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "configuredScope": {
+          "$ref": "#/$defs/NetworkCaptureScope"
+        },
+        "sourceStrength": {
+          "type": "string",
+          "enum": [
+            "route-only",
+            "connection",
+            "shared-host",
+            "device",
+            "targetApp"
+          ]
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "required",
+            "denied",
+            "granted",
+            "revoked",
+            "unsupported"
+          ]
+        },
+        "proxyVerified": {
+          "type": "boolean"
+        },
+        "trustVerified": {
+          "type": "boolean"
+        },
+        "appTlsVerified": {
+          "type": "boolean"
+        },
+        "restoreVerified": {
+          "type": "boolean"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "resourceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "nativeCaptureId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "iosPlanId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errorCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "carrierId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "admissionProof": {
+          "$ref": "shared.schema.json#/$defs/CaptureAdmissionProof",
+          "x-preserve-presence": true
+        },
+        "systemConsent": {
+          "$ref": "shared.schema.json#/$defs/CaptureSystemConsent",
+          "x-preserve-presence": true
+        },
+        "sourceTermination": {
+          "$ref": "shared.schema.json#/$defs/CaptureSourceTerminationProof",
+          "x-preserve-presence": true,
+          "description": "Present only after actual owned-source termination and exit. The old capture may still need a new prepared controller to finish its separate retirement record."
+        },
+        "proxyAttachmentId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identity of the managed standard-proxy attachment journal. Presence alone does not prove App traffic, certificate trust, or device proxy restoration."
+        },
+        "hostRouteId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "hostRouteAttachmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Identity of the owned route attachment journal; presence alone does not prove attachment, captured requests, App identity or TLS trust."
+        },
+        "trafficVerified": {
+          "type": "boolean",
+          "description": "True only when retained flow evidence proves actual traffic entered this capture source. Listener, route or proxy configuration readiness alone is insufficient."
+        }
+      },
+      "required": [
+        "platform",
+        "sourceStrength",
+        "permission",
+        "proxyVerified",
+        "trustVerified",
+        "appTlsVerified",
+        "restoreVerified",
+        "evidenceRefs",
+        "resourceIds",
+        "trafficVerified"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkSessionCapture": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "authorization_required",
+            "preparing",
+            "ready",
+            "active",
+            "suspended",
+            "closing",
+            "closed",
+            "unresolved"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/NetworkCaptureAuthorityScope"
+        },
+        "scopeHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grant": {
+          "$ref": "#/$defs/NetworkCaptureGrant"
+        },
+        "facts": {
+          "$ref": "#/$defs/NetworkCaptureFacts"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grantedRunId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "state",
+        "scope",
+        "scopeHash",
+        "facts",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkSessionHandover": {
+      "type": "object",
+      "properties": {
+        "manualOwner": {
+          "$ref": "#/$defs/NetworkSessionOwner"
+        },
+        "runOwner": {
+          "$ref": "#/$defs/NetworkSessionOwner",
+          "description": "Present only after an actual run has borrowed this Session; preparation retains its manual owner without inventing a run.",
+          "properties": {
+            "kind": {
+              "const": "run"
+            }
+          }
+        },
+        "manualCapture": {
+          "$ref": "#/$defs/NetworkSessionCapture"
+        },
+        "snapshotId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definitionCapture": {
+          "$ref": "#/$defs/NetworkSessionCapture",
+          "description": "The exact frozen-definition capture scope and its approval retained independently from the original manual capture. It is not an approval for another device, route, run definition or changed source generation, and does not prove traffic or client retirement."
+        }
+      },
+      "required": [
+        "manualOwner"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "runOwner": [
+          "snapshotId"
+        ]
+      }
+    },
+    "NetworkCapturePrepareParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captureScope": {
+          "$ref": "#/$defs/NetworkCaptureScope"
+        },
+        "serviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "deliveryUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authority": {
+          "$ref": "#/$defs/NetworkCaptureAuthority"
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedGeneration",
+        "authority",
+        "captureScope",
+        "serviceIds"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureAuthorizeParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scopeHash": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedGeneration",
+        "scopeHash"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureSessionParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureAuthority": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "definition"
+          ]
+        },
+        "principalId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definitionHash": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "manual"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "principalId"
+            ],
+            "not": {
+              "required": [
+                "definitionHash"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "definitionHash"
+            ],
+            "not": {
+              "required": [
+                "principalId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "NetworkCaptureMaterials": {
+      "type": "object",
+      "properties": {
+        "caDer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guideHtml": {
+          "type": "string",
+          "minLength": 1
+        },
+        "qrPng": {
+          "type": "string",
+          "minLength": 1
+        },
+        "qrUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "profileSigned": {
+          "type": "boolean"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "trustVerified": {
+          "type": "boolean"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        }
+      },
+      "required": [
+        "caDer",
+        "guideHtml",
+        "sha256",
+        "profileSigned",
+        "installed",
+        "trustVerified",
+        "platform"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "ios"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "required": [
+              "profile"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureEnvironment": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "requestedScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "connection",
+              "device",
+              "apps",
+              "shared-host"
+            ]
+          }
+        },
+        "hostProxy": {
+          "$ref": "#/$defs/IOSProxySnapshot"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "captureMode": {
+          "type": "string",
+          "enum": [
+            "app-vpn",
+            "system-proxy",
+            "emulator-proxy"
+          ],
+          "description": "The platform-supported ingress family. captureAvailable separately states whether this runtime can prepare that mode."
+        },
+        "captureAvailable": {
+          "type": "boolean",
+          "description": "True only when the current runtime implements preparation for this platform and environment; an official alternative alone is not implementation evidence."
+        },
+        "proxyEndpoint": {
+          "$ref": "#/$defs/NetworkCaptureProxyEndpoint"
+        },
+        "manualSteps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Platform-supported standard-proxy and CA setup steps. Instructions are not proof of user completion or App TLS."
+        },
+        "hostRouteAvailable": {
+          "type": "boolean",
+          "description": "Whether this Engine supports capturing an explicitly selected owned reverse host route. Independent of the platform proxy/VPN mode; a ready matching route and separate scope approval are still required."
+        },
+        "captureErrorCode": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A stable public configuration or readiness error for the primary captureMode only. Independent owned host-route availability remains separately reported; the error never proves that any source is ready or approved."
+        }
+      },
+      "required": [
+        "platform",
+        "requestedScopes",
+        "limitations",
+        "captureMode",
+        "captureAvailable",
+        "hostRouteAvailable"
+      ],
+      "additionalProperties": false
+    },
+    "ExplorationPreparation": {
+      "type": "object",
+      "properties": {
+        "definitionHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "goalSpec": {
+          "$ref": "#/$defs/GoalSpec"
+        },
+        "deviceApps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "modelConnection": {
+          "type": "string"
+        },
+        "runConfigurationHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionDefinitionHash": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "definitionHash",
+        "workspaceId",
+        "deviceIds",
+        "goalSpec",
+        "deviceApps",
+        "modelConnection",
+        "runConfigurationHash",
+        "preparedAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureCarrier": {
+      "type": "object",
+      "properties": {
+        "carrierId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platformIdentityRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "debugTarget": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bootIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connectionGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "$ref": "native.schema.json#/$defs/NativeNetworkCaptureOwner"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "ready",
+            "closing",
+            "closed",
+            "unresolved"
+          ]
+        }
+      },
+      "required": [
+        "carrierId",
+        "workspaceId",
+        "bindingId",
+        "hostAddress",
+        "resourceId",
+        "kind",
+        "platformIdentityRef",
+        "debugTarget",
+        "bootIdentity",
+        "connectionGeneration",
+        "createdAt",
+        "owner",
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "Actual raw-IP carrier listener and device route facts owned by one Session/native capture generation. This transport is separate from the HTTP proxy endpoint and never proves target-App attribution by itself."
+    },
+    "StudioRejectedDocument": {
+      "type": "object",
+      "description": "An existing stored row rejected by the current canonical document schema. The source row is preserved without repair, compatibility conversion, or operational authority.",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "type": "string",
+          "const": "STUDIO_DOCUMENT_INVALID"
+        }
+      },
+      "required": [
+        "documentId",
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureSourceTerminationRequest": {
+      "type": "object",
+      "properties": {
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connectionGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "preparationId",
+        "connectionGeneration"
+      ],
+      "additionalProperties": false,
+      "description": "Explicit human request to terminate the owned Vilox capture/control source. On continuation these retain the original terminated source identity, never the new prepared controller."
+    },
+    "ProxyRouteCloseIntent": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "dispatched",
+            "completed"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "dispatchedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "required": [
+        "requestId",
+        "state",
+        "createdAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "dispatched"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "dispatchedAt"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "planned"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "dispatchedAt"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "AuthorPlanBackendStep": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "backend"
+        },
+        "params": {
+          "$ref": "#/$defs/AttemptBackendParams"
+        }
+      },
+      "required": [
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "ExplorationExecutionContext": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/AuthorPlan"
+        },
+        "mockScopes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NetworkRule"
+            }
+          }
+        }
+      },
+      "required": [
+        "plan"
+      ],
+      "additionalProperties": false,
+      "description": "Explicit author preparation, post-navigation steps and cleanup, compiled and frozen through the ordinary TypeScript Worker. Only the goal navigation is model or host decided."
+    },
+    "ExplorationSpec": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GoalInput"
+          }
+        },
+        "until": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GoalCondition"
+          }
+        },
+        "allowVision": {
+          "type": "boolean"
+        },
+        "decisionSource": {
+          "type": "string",
+          "enum": [
+            "model",
+            "host"
+          ]
+        },
+        "web": {
+          "$ref": "#/$defs/GoalWebScope"
+        },
+        "execution": {
+          "$ref": "#/$defs/ExplorationExecutionContext",
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkCaptureProxyEndpoint": {
+      "type": "object",
+      "properties": {
+        "hostAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceAddress": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "hostAddress",
+        "deviceAddress",
+        "routeId"
+      ],
+      "additionalProperties": false
+    },
+    "ReportDeviceSnapshot": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/Device"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "attempt_start"
+          ]
+        },
+        "capturedAt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Engine time at which existing device facts were frozen; each device fact retains its own observed/checked time. This is not proof of a fresh platform query."
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Present only for an attempt_start snapshot."
+        }
+      },
+      "required": [
+        "device",
+        "phase",
+        "capturedAt"
+      ],
+      "additionalProperties": false
+    },
+    "BaselineApproval": {
+      "type": "object",
+      "properties": {
+        "baselineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidenceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "acceptedBy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptedAt": {
+          "type": "string",
+          "minLength": 1,
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "baselineId",
+        "workspaceId",
+        "name",
+        "evidenceId",
+        "hash",
+        "acceptedBy",
+        "acceptedAt"
+      ],
+      "additionalProperties": false
+    },
+    "BaselineContext": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "orientation": {
+          "type": "string",
+          "enum": [
+            "portrait",
+            "landscape"
+          ]
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pageState": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": [
+            "requirement",
+            "design",
+            "old_version_reference"
+          ]
+        },
+        "sourceReference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectationSource": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approvalNote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "knownDefectsExcluded": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "appId",
+        "appVersion",
+        "deviceId",
+        "platform",
+        "width",
+        "height",
+        "orientation",
+        "locale",
+        "theme",
+        "pageState",
+        "sourceType",
+        "sourceReference",
+        "expectationSource",
+        "approvalNote"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "sourceType": {
+                "const": "old_version_reference"
+              }
+            },
+            "required": [
+              "sourceType"
+            ]
+          },
+          "then": {
+            "required": [
+              "knownDefectsExcluded"
+            ]
+          }
+        }
+      ],
+      "description": "Explicit publisher declarations, separate from the capture metadata. An old app version is a reference, not implicit proof of expected behavior."
+    },
+    "BaselineSource": {
+      "type": "object",
+      "properties": {
+        "importedApproval": {
+          "$ref": "#/$defs/BaselineApproval"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidencePayload"
+        },
+        "declaredContext": {
+          "$ref": "#/$defs/BaselineContext"
+        }
+      },
+      "required": [
+        "importedApproval",
+        "evidence",
+        "declaredContext"
+      ],
+      "additionalProperties": false
+    },
+    "BaselineImportSource": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "importedApproval": {
+          "$ref": "#/$defs/BaselineApproval"
+        },
+        "declaredContext": {
+          "$ref": "#/$defs/BaselineContext"
+        },
+        "evidenceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local immutable evidence containing the exact imported BaselineSource UTF-8 file bytes, including its original evidence metadata."
+        }
+      },
+      "required": [
+        "sha256",
+        "importedApproval",
+        "declaredContext",
+        "evidenceId"
+      ],
+      "additionalProperties": false
+    },
+    "BaselineRecord": {
+      "type": "object",
+      "properties": {
+        "baselineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidenceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "acceptedBy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptedAt": {
+          "type": "string",
+          "minLength": 1,
+          "format": "date-time"
+        },
+        "importSource": {
+          "$ref": "#/$defs/BaselineImportSource"
+        }
+      },
+      "required": [
+        "baselineId",
+        "workspaceId",
+        "name",
+        "evidenceId",
+        "hash",
+        "acceptedBy",
+        "acceptedAt"
+      ],
+      "additionalProperties": false,
+      "description": "Local human approval. Imported approval is retained separately as a source declaration; it never authenticates a remote human or changes a frozen definition."
+    },
+    "ReportAppExecutionReceipt": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "sourceId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "principalId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "holdId": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "receiptId",
+        "operationId",
+        "sourceId",
+        "workspaceId",
+        "principalId",
+        "deviceId",
+        "holdId",
+        "outcome",
+        "proof",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "ReportAppInstallSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "platformIdentityRef": {
+          "type": "string"
+        },
+        "requestHash": {
+          "type": "string"
+        },
+        "appId": {
+          "type": "string"
+        },
+        "artifactHash": {
+          "type": "string"
+        },
+        "artifactSize": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceId",
+        "operationId",
+        "deviceId",
+        "platform",
+        "platformIdentityRef",
+        "requestHash",
+        "appId",
+        "artifactHash",
+        "artifactSize"
+      ],
+      "additionalProperties": false
+    },
+    "ReportNativeAppInstallSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string"
+        },
+        "inputId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "platformIdentityRef": {
+          "type": "string"
+        },
+        "requestHash": {
+          "type": "string"
+        },
+        "appId": {
+          "type": "string"
+        },
+        "artifactHash": {
+          "type": "string"
+        },
+        "artifactSize": {
+          "type": "string"
+        },
+        "receipt": {
+          "$ref": "#/$defs/Receipt"
+        },
+        "originKind": {
+          "type": "string",
+          "enum": [
+            "lifecycle_source",
+            "frozen_definition"
+          ]
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definitionHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frozenArtifact": {
+          "$ref": "#/$defs/FrozenInstallArtifact"
+        }
+      },
+      "required": [
+        "inputId",
+        "deviceId",
+        "platform",
+        "platformIdentityRef",
+        "requestHash",
+        "appId",
+        "artifactHash",
+        "artifactSize",
+        "receipt",
+        "originKind"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "originKind": {
+              "const": "lifecycle_source"
+            }
+          },
+          "required": [
+            "sourceId"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "runId"
+                ]
+              },
+              {
+                "required": [
+                  "definitionHash"
+                ]
+              },
+              {
+                "required": [
+                  "frozenArtifact"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "originKind": {
+              "const": "frozen_definition"
+            }
+          },
+          "required": [
+            "runId",
+            "definitionHash",
+            "frozenArtifact"
+          ],
+          "not": {
+            "required": [
+              "sourceId"
+            ]
+          }
+        }
+      ]
+    },
+    "ReportAppReceipt": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capturedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "targetAppId": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "const": "attempt_start"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "recorded",
+            "unknown"
+          ]
+        },
+        "devicePackageBytes": {
+          "type": "string",
+          "const": "unverified"
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": [
+            "management",
+            "native"
+          ]
+        },
+        "operation": {
+          "$ref": "#/$defs/AppOperation"
+        },
+        "receipt": {
+          "$ref": "#/$defs/ReportAppExecutionReceipt"
+        },
+        "source": {
+          "$ref": "#/$defs/ReportAppInstallSource"
+        },
+        "nativeInput": {
+          "$ref": "#/$defs/NativeInput"
+        },
+        "nativeSource": {
+          "$ref": "#/$defs/ReportNativeAppInstallSource"
+        }
+      },
+      "required": [
+        "attemptId",
+        "deviceId",
+        "platform",
+        "targetAppId",
+        "phase",
+        "capturedAt",
+        "status",
+        "reason",
+        "devicePackageBytes"
+      ],
+      "additionalProperties": false,
+      "description": "Engine installation history available before this attempt performs native operations. A recorded, source-bound installation receipt is not proof of the current installed package bytes or version. Existing receipts are frozen once; later installs, reset/reinstall or external changes are never retroactively folded into this fact.",
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "unknown"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "sourceKind"
+                ]
+              },
+              {
+                "required": [
+                  "operation"
+                ]
+              },
+              {
+                "required": [
+                  "receipt"
+                ]
+              },
+              {
+                "required": [
+                  "source"
+                ]
+              },
+              {
+                "required": [
+                  "nativeInput"
+                ]
+              },
+              {
+                "required": [
+                  "nativeSource"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "recorded"
+            },
+            "sourceKind": {
+              "const": "management"
+            }
+          },
+          "required": [
+            "sourceKind",
+            "operation",
+            "receipt",
+            "source"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "nativeInput"
+                ]
+              },
+              {
+                "required": [
+                  "nativeSource"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "recorded"
+            },
+            "sourceKind": {
+              "const": "native"
+            }
+          },
+          "required": [
+            "sourceKind",
+            "nativeInput",
+            "nativeSource"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "operation"
+                ]
+              },
+              {
+                "required": [
+                  "receipt"
+                ]
+              },
+              {
+                "required": [
+                  "source"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "HostRouteFlowSource": {
+      "type": "object",
+      "properties": {
+        "routeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "attachmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "connectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sourceStrength": {
+          "type": "string",
+          "const": "route-only"
+        }
+      },
+      "required": [
+        "routeId",
+        "attachmentId",
+        "connectionId",
+        "sourceStrength"
+      ],
+      "additionalProperties": false
+    },
+    "HostServiceTLS": {
+      "type": "object",
+      "description": "Explicit CA trust for this immutable HTTPS host service origin only. Absence uses normal system trust. This does not install a CA or grant downstream App trust.",
+      "properties": {
+        "caDer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base64 of one complete DER X.509 CA certificate. Certificate chain and original host name verification remain mandatory; no insecure option or process-wide trust change."
+        }
+      },
+      "required": [
+        "caDer"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageSource": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageAssetReference": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageBinding": {
+      "type": "object",
+      "properties": {
+        "definitionHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "testId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageAssetReference"
+          }
+        }
+      },
+      "required": [
+        "definitionHash",
+        "testId",
+        "obligationIds"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageStaticProof": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageVariant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "readiness": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "pending",
+            "conflict",
+            "not_applicable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageBinding"
+          }
+        },
+        "staticProofs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageStaticProof"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "parameters",
+        "readiness",
+        "reason",
+        "bindings",
+        "staticProofs"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageRequirement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios",
+              "harmony"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageVariant"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "sourceId",
+        "locator",
+        "expected",
+        "platforms",
+        "variants"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageManifest": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "vilox.coverage/1"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageSource"
+          },
+          "minItems": 1
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageRequirement"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "format",
+        "id",
+        "title",
+        "sources",
+        "requirements"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageIssue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageCell": {
+      "type": "object",
+      "properties": {
+        "cellId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "rowDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "requirementId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "variantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "readiness": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "pending",
+            "conflict",
+            "not_applicable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageBinding"
+          }
+        },
+        "staticProofs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageStaticProof"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageIssue"
+          }
+        },
+        "retired": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/CoverageSource"
+        }
+      },
+      "required": [
+        "cellId",
+        "rowDigest",
+        "requirementId",
+        "variantId",
+        "title",
+        "expected",
+        "sourceId",
+        "locator",
+        "platform",
+        "parameters",
+        "readiness",
+        "reason",
+        "bindings",
+        "staticProofs",
+        "issues",
+        "retired",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageDelta": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "retired": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "required": [
+        "added",
+        "changed",
+        "retired"
+      ],
+      "additionalProperties": false
+    },
+    "CoveragePreview": {
+      "type": "object",
+      "properties": {
+        "coverageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "manifest": {
+          "$ref": "#/$defs/CoverageManifest"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageCell"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CoverageDelta"
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageDocument"
+          }
+        }
+      },
+      "required": [
+        "coverageId",
+        "sourcePath",
+        "sourceHash",
+        "baseRevision",
+        "manifest",
+        "cells",
+        "delta",
+        "documents"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageRevision": {
+      "type": "object",
+      "properties": {
+        "coverageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "previousRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest": {
+          "$ref": "#/$defs/CoverageManifest"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageCell"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CoverageDelta"
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageDocument"
+          }
+        }
+      },
+      "required": [
+        "coverageId",
+        "workspaceId",
+        "revision",
+        "previousRevision",
+        "sourcePath",
+        "sourceHash",
+        "createdAt",
+        "manifest",
+        "cells",
+        "delta",
+        "documents"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageAssetSummary": {
+      "type": "object",
+      "properties": {
+        "coverageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requirements": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cells": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "coverageId",
+        "title",
+        "revision",
+        "sourcePath",
+        "sourceHash",
+        "createdAt",
+        "requirements",
+        "cells"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageRunResult": {
+      "type": "object",
+      "properties": {
+        "definitionHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "testId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "unknown",
+            "not_run",
+            "not_applicable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "obligationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "definitionHash",
+        "testId",
+        "runId",
+        "attemptId",
+        "verdict",
+        "reason",
+        "obligationIds",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageRowResult": {
+      "type": "object",
+      "properties": {
+        "cell": {
+          "$ref": "#/$defs/CoverageCell"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "unknown",
+            "not_run",
+            "pending",
+            "conflict",
+            "not_applicable",
+            "static_recorded",
+            "retired"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageRunResult"
+          }
+        }
+      },
+      "required": [
+        "cell",
+        "verdict",
+        "reason",
+        "results"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageCounts": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "notRun": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "conflict": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "notApplicable": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "staticRecorded": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "retired": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "total",
+        "passed",
+        "failed",
+        "unknown",
+        "notRun",
+        "pending",
+        "conflict",
+        "notApplicable",
+        "staticRecorded",
+        "retired"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageMatrix": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/CoverageRevision"
+        },
+        "selectedRunIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageRowResult"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/CoverageCounts"
+        }
+      },
+      "required": [
+        "revision",
+        "selectedRunIds",
+        "rows",
+        "counts"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageDocument": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "AppSDKReconciliation": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/NativeInput"
+        },
+        "sdkSessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "unknown",
+            "resolved"
+          ],
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "result": {},
+        "errorCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "input",
+        "sdkSessionId",
+        "status",
+        "checkedAt"
+      ],
+      "additionalProperties": false
+    },
+    "AppLaunchTarget": {
+      "type": "object",
+      "properties": {
+        "ability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "ability",
+        "module"
+      ],
+      "additionalProperties": false
+    },
+    "AppInspection": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "app": {
+          "$ref": "#/$defs/InstalledApp"
+        },
+        "launchTargets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AppLaunchTarget"
+          }
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observedAt": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "deviceId",
+        "platform",
+        "app",
+        "source",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorPlanInterruptionParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "app"
+                },
+                "app": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "app"
+              ],
+              "additionalProperties": false
+            },
+            "blocker": {
+              "$ref": "shared.schema.json#/$defs/Selector"
+            },
+            "blocking": {
+              "type": "boolean",
+              "const": true
+            },
+            "policy": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "wait-until-hidden"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "tap-once"
+                    },
+                    "target": {
+                      "$ref": "shared.schema.json#/$defs/Selector"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Total handling deadline; defaults to the current author context actionability deadline."
+            }
+          },
+          "required": [
+            "id",
+            "source",
+            "blocker",
+            "blocking",
+            "policy"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "app"
+                },
+                "app": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "app"
+              ],
+              "additionalProperties": false
+            },
+            "blocker": {
+              "$ref": "shared.schema.json#/$defs/Selector"
+            },
+            "blocking": {
+              "type": "boolean",
+              "const": false
+            },
+            "policy": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "observe-only"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "source",
+            "blocker",
+            "blocking",
+            "policy"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "system"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "description"
+              ],
+              "additionalProperties": false
+            },
+            "blocking": {
+              "type": "boolean",
+              "const": true
+            },
+            "policy": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "manual"
+                },
+                "instructions": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "instructions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "source",
+            "blocking",
+            "policy"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Explicitly declared interruption handling. App selectors remain inside existing workspace App authority; system declarations request human intervention and never authorize system input."
+    },
+    "AuthorPlanInterruptionStep": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "ui.handleInterruption"
+        },
+        "params": {
+          "$ref": "#/$defs/AuthorPlanInterruptionParams"
+        }
+      },
+      "required": [
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "RunCoverageTarget": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "runtimeKind": {
+          "type": "string",
+          "enum": [
+            "simulator",
+            "physical"
+          ]
+        },
+        "requiredDeviceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An explicit coverage requirement on this exact device, independent of its pending assignment. Used when per-device qualification must not be satisfied by another same-class device."
+        }
+      },
+      "required": [
+        "platform",
+        "runtimeKind"
+      ],
+      "additionalProperties": false
+    },
+    "RunAssignmentChange": {
+      "type": "object",
+      "properties": {
+        "cellId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Omit to explicitly leave this never-started cell unassigned; an empty ID is invalid."
+        }
+      },
+      "required": [
+        "cellId"
+      ],
+      "additionalProperties": false
+    },
+    "RunCellAssignment": {
+      "type": "object",
+      "properties": {
+        "cellId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "started",
+            "finished",
+            "not_run"
+          ]
+        },
+        "attemptIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "assignmentRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "cellId",
+        "state",
+        "attemptIds",
+        "assignmentRevision"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkRecordedEntry": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/Flow"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "flow",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false,
+      "description": "Immutable terminal capture facts and their original bytes. Observation completeness does not assert Mock/replay support."
+    },
+    "NetworkRecordingArchive": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "vilox-network-observation"
+        },
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "recordingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkRecordedEntry"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "version",
+        "recordingId",
+        "bindingId",
+        "attemptId",
+        "entries"
+      ],
+      "additionalProperties": false,
+      "description": "Closed request-domain observation membership with frozen Flow snapshots and original evidence. Separate from a NetworkReplayArchive; no migration or alternate decoding of old observation files."
+    },
+    "NetworkRecordingReplay": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "available",
+            "unsupported"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "archiveEvidenceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "archiveHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "available"
+            }
+          },
+          "required": [
+            "archiveEvidenceId",
+            "archiveHash"
+          ],
+          "not": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "unsupported"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "archiveEvidenceId"
+                ]
+              },
+              {
+                "required": [
+                  "archiveHash"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "description": "Replay is available only when every complete observation can be represented by the separate Mock replay protocol. Unsupported replay never makes a complete capture incomplete."
     }
   },
   "x-methods": {
@@ -19464,7 +24027,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "uniqueItems": true
           },
           "kind": {
             "type": "string",
@@ -19491,18 +24055,32 @@
           "debug": {
             "type": "boolean",
             "description": "Enable SDK-operation checkpoints for this run without modifying the frozen test definition."
+          },
+          "sourceRunId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Explicit source of a later run, referencing an already sealed report in the same workspace. This link does not imply equivalent definitions, inherited permissions or successful repair."
+          },
+          "coverageTargets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RunCoverageTarget"
+            },
+            "minItems": 1,
+            "uniqueItems": true
           }
         },
         "required": [
           "definitionHash",
-          "deviceIds"
+          "deviceIds",
+          "coverageTargets"
         ],
         "additionalProperties": false
       },
       "workspace": "required",
       "cli": "",
       "mcp": "vilox_test_run",
-      "description": "run.start through the authoritative Vilox Engine.",
+      "description": "Freeze case × coverage-target cells and assign them across the explicit compatible device pool; candidate count never changes coverage.",
       "mcpPolicy": "run",
       "result": {
         "$ref": "#/$defs/Run"
@@ -19514,20 +24092,28 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
         "required": [],
         "additionalProperties": false
       },
       "workspace": "required",
       "cli": "test list",
       "mcp": "vilox_test_run",
-      "description": "run.list through the authoritative Vilox Engine.",
+      "description": "Read a keyset page of current canonical Runs and explicitly rejected stored row IDs. Original invalid rows are preserved, never converted into current execution authority; continue only with the returned cursor at the same revision.",
       "mcpPolicy": "view",
       "result": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/Run"
-        }
+        "$ref": "#/$defs/StudioRunsPage"
       }
     },
     "run.status": {
@@ -19575,7 +24161,10 @@
       "cli": "test cancel",
       "mcp": "vilox_test_run",
       "description": "run.cancel through the authoritative Vilox Engine.",
-      "mcpPolicy": "run"
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/Run"
+      }
     },
     "attempt.op": {
       "scope": "attempt",
@@ -19879,6 +24468,9 @@
         "properties": {
           "sessionId": {
             "type": "string"
+          },
+          "sourceTermination": {
+            "$ref": "#/$defs/NetworkCaptureSourceTerminationRequest"
           }
         },
         "required": [
@@ -19889,37 +24481,11 @@
       "workspace": "required",
       "cli": "net capture close",
       "mcp": "vilox_net_capture",
-      "description": "network.close through the authoritative Vilox Engine.",
+      "description": "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.",
       "mcpPolicy": "network",
       "result": {
         "$ref": "#/$defs/ClosedResult"
       }
-    },
-    "network.resume": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string"
-          },
-          "expectedGeneration": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sessionId",
-          "expectedGeneration"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "net capture resume",
-      "mcp": "vilox_net_capture",
-      "description": "network.resume through the authoritative Vilox Engine.",
-      "mcpPolicy": "network"
     },
     "network.ca": {
       "scope": "network.manual",
@@ -20028,7 +24594,10 @@
       "cli": "",
       "mcp": "",
       "description": "baseline.accept through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/BaselineRecord"
+      }
     },
     "model.get": {
       "scope": "view",
@@ -20093,16 +24662,9 @@
       "params": {
         "type": "object",
         "properties": {
-          "deviceIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "goal": {
+          "definitionHash": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 4000
+            "minLength": 1
           },
           "networkSessions": {
             "type": "object",
@@ -20115,43 +24677,17 @@
               "minLength": 1
             },
             "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
-          },
-          "inputs": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/$defs/GoalInput"
-            }
-          },
-          "until": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/GoalCondition"
-            }
-          },
-          "allowVision": {
-            "type": "boolean"
-          },
-          "decisionSource": {
-            "type": "string",
-            "enum": [
-              "model",
-              "host"
-            ]
-          },
-          "web": {
-            "$ref": "#/$defs/GoalWebScope"
           }
         },
         "required": [
-          "deviceIds",
-          "goal"
+          "definitionHash"
         ],
         "additionalProperties": false
       },
       "workspace": "required",
       "cli": "explore start",
       "mcp": "vilox_explore",
-      "description": "explore.start through the authoritative Vilox Engine.",
+      "description": "Start the already frozen exploration definition, consuming exact selected capture Session grants before device input.",
       "mcpPolicy": "run",
       "result": {
         "$ref": "#/$defs/Run"
@@ -20247,7 +24783,10 @@
       "cli": "test cancel-device",
       "mcp": "vilox_test_run",
       "description": "run.cancelDevice through the authoritative Vilox Engine.",
-      "mcpPolicy": "run"
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/Run"
+      }
     },
     "media.open": {
       "scope": "control.manual",
@@ -20456,6 +24995,11 @@
             "minLength": 1,
             "pattern": ".*\\S.*",
             "description": "Exact declared vilox.config.ts project for this new source collection; never overrides a frozen definition."
+          },
+          "definitionHash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact definition returned by case.prepareDraft for this draft revision, kind and project. Execute that immutable definition without collecting again; reject changed draft snapshots or mismatched preparation."
           }
         },
         "required": [
@@ -21800,12 +26344,12 @@
       "workspace": "optional",
       "cli": "plugin list",
       "mcp": "vilox_config",
-      "description": "Manage optional testing extensions and project case templates.",
+      "description": "Manage installed CLI and testing extension packages.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/TestingPlugin"
+          "$ref": "#/$defs/InstalledPlugin"
         }
       }
     },
@@ -21829,10 +26373,10 @@
       "workspace": "optional",
       "cli": "plugin install",
       "mcp": "",
-      "description": "Manage optional testing extensions and project case templates.",
+      "description": "Manage installed CLI and testing extension packages.",
       "mcpPolicy": "",
       "result": {
-        "$ref": "#/$defs/TestingPlugin"
+        "$ref": "#/$defs/InstalledPlugin"
       }
     },
     "plugin.enable": {
@@ -21859,10 +26403,10 @@
       "workspace": "optional",
       "cli": "plugin enable",
       "mcp": "",
-      "description": "Manage optional testing extensions and project case templates.",
+      "description": "Manage installed CLI and testing extension packages.",
       "mcpPolicy": "",
       "result": {
-        "$ref": "#/$defs/TestingPlugin"
+        "$ref": "#/$defs/InstalledPlugin"
       }
     },
     "plugin.remove": {
@@ -21885,7 +26429,7 @@
       "workspace": "optional",
       "cli": "plugin remove",
       "mcp": "",
-      "description": "Manage optional testing extensions and project case templates.",
+      "description": "Manage installed CLI and testing extension packages.",
       "mcpPolicy": "",
       "destructive": true,
       "result": {
@@ -22117,6 +26661,11 @@
             "minLength": 1,
             "pattern": ".*\\S.*",
             "description": "Exact declared vilox.config.ts project for this new source collection; never overrides a frozen definition."
+          },
+          "definitionHash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact definition returned by case.prepareDraft for this draft revision, kind and project. Execute that immutable definition without collecting again; reject changed draft snapshots or mismatched preparation."
           }
         },
         "required": [
@@ -22129,7 +26678,7 @@
       "workspace": "required",
       "cli": "",
       "mcp": "vilox_test_run",
-      "description": "Validate a controlled Flow in fresh attempts with model access forbidden; qualification never accepts a baseline.",
+      "description": "Run a saved TypeScript draft in two fresh attempts per applicable case and device with model calls forbidden; qualification never accepts a baseline.",
       "mcpPolicy": "run",
       "result": {
         "$ref": "#/$defs/Run"
@@ -22202,6 +26751,32 @@
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/AppOperation"
+      }
+    },
+    "input.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "inputId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "inputId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "input get",
+      "mcp": "vilox_act",
+      "mcpPolicy": "view",
+      "description": "Read the exact saved input in this workspace without dispatching, reconnecting, reconciling or releasing its owner.",
+      "result": {
+        "$ref": "#/$defs/NativeInput"
       }
     },
     "input.reconcile": {
@@ -22354,6 +26929,9 @@
             "type": "integer",
             "minimum": 1025,
             "maximum": 65535
+          },
+          "upstreamTls": {
+            "$ref": "#/$defs/HostServiceTLS"
           }
         },
         "required": [
@@ -23208,427 +27786,6 @@
       "description": "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.",
       "lifetime": "caller"
     },
-    "network.iosPreparation.plan": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "appId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "serviceIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "uniqueItems": true
-          },
-          "deliveryUrl": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "sessionId",
-          "appId",
-          "serviceIds"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyPreparation"
-      },
-      "cli": "net capture ios plan",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.iosPreparation.get": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "planId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyPreparation"
-      },
-      "cli": "net capture ios get",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.iosPreparation.apply": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": true,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "planHash": {
-            "type": "string",
-            "minLength": 1
-          },
-          "bindingHash": {
-            "type": "string",
-            "minLength": 1
-          },
-          "sharedHostApproved": {
-            "type": "boolean"
-          },
-          "serviceIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "planId",
-          "planHash",
-          "bindingHash",
-          "sharedHostApproved",
-          "serviceIds"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyPreparation"
-      },
-      "cli": "net capture ios apply",
-      "mcp": "",
-      "mcpPolicy": "",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.iosPreparation.verify": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "planId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyPreparation"
-      },
-      "cli": "net capture ios verify",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.iosPreparation.close": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "planId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyPreparation"
-      },
-      "cli": "net capture ios close",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.iosPreparation.materials": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "planId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxyMaterials"
-      },
-      "cli": "net capture ios materials",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "lifetime": "caller",
-      "description": "Prepare the exact iOS capture environment; proxy configuration, certificate artifacts, device trust and target-App TLS remain independently proven facts."
-    },
-    "network.androidCapture.prepare": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "appIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "minItems": 1,
-            "uniqueItems": true
-          },
-          "dnsAddress": {
-            "type": "string",
-            "minLength": 1
-          },
-          "underlyingNetworkHandle": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]*$"
-          }
-        },
-        "required": [
-          "sessionId",
-          "appIds",
-          "dnsAddress",
-          "underlyingNetworkHandle"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AndroidNetworkCapture"
-      },
-      "cli": "net capture android prepare",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.androidCapture.consent": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "captureId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "captureId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AndroidNetworkCapture"
-      },
-      "cli": "net capture android consent",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.androidCapture.start": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "captureId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "captureId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AndroidNetworkCapture"
-      },
-      "cli": "net capture android start",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.androidCapture.stop": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "captureId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9223372036854775807
-          }
-        },
-        "required": [
-          "captureId",
-          "timeoutMs"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AndroidNetworkCapture"
-      },
-      "cli": "net capture android stop",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.androidCapture.status": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "captureId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "originalRequestId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "captureId",
-          "originalRequestId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AndroidNetworkCapture"
-      },
-      "cli": "net capture android status",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.androidCapture.events": {
-      "scope": "network.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "captureId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          }
-        },
-        "required": [
-          "captureId",
-          "limit"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "native.schema.json#/$defs/NativeNetworkCaptureEventsResult"
-      },
-      "cli": "net capture android events",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "lifetime": "caller",
-      "description": "Manage one exact App-scoped Android VPN capture. Mutation identities are durable before native dispatch; unknown outcomes are queried by original identity and never replayed. Closure requires actual TUN retirement and complete native event ingestion."
-    },
-    "network.iosPreparation.snapshot": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "optional",
-      "params": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/IOSProxySnapshot"
-      },
-      "cli": "net capture ios snapshot",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "lifetime": "caller",
-      "description": "Read the current Mac network service UUIDs and primary routes from the pinned configuration component. This read does not prepare a capture, change proxy settings or establish any iPhone route, trust or target-App TLS proof."
-    },
     "device.executorReplacement.plan": {
       "scope": "policy.admin",
       "mutates": true,
@@ -23728,6 +27885,494 @@
       "result": {
         "$ref": "#/$defs/ExecutorReplacement"
       }
+    },
+    "network.prepare": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "workspace": "required",
+      "params": {
+        "$ref": "#/$defs/NetworkCapturePrepareParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkSession"
+      },
+      "cli": "net capture prepare",
+      "mcp": "vilox_net_capture",
+      "mcpPolicy": "network",
+      "description": "Prepare capture resources and an exact manual or frozen-Run authority scope. No product/system approval is inferred."
+    },
+    "network.authorize": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": true,
+      "workspace": "required",
+      "params": {
+        "$ref": "#/$defs/NetworkCaptureAuthorizeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkSession"
+      },
+      "cli": "net capture authorize",
+      "mcp": "",
+      "mcpPolicy": "",
+      "description": "Approve this exact Session scope once and request necessary system permission. Unknown original operations are queried, never replayed."
+    },
+    "network.verify": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "workspace": "required",
+      "params": {
+        "$ref": "#/$defs/NetworkCaptureSessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkSession"
+      },
+      "cli": "net capture verify",
+      "mcp": "vilox_net_capture",
+      "mcpPolicy": "network",
+      "description": "Read current platform permission/configuration and reconcile original operations for this Session."
+    },
+    "network.materials": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "params": {
+        "$ref": "#/$defs/NetworkCaptureSessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkCaptureMaterials"
+      },
+      "cli": "net capture materials",
+      "mcp": "vilox_net_capture",
+      "mcpPolicy": "view",
+      "description": "Read certificate/profile/manual instructions for this Session. Artifacts never prove device trust or App TLS acceptance."
+    },
+    "network.environment": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "params": {
+        "$ref": "#/$defs/NetworkCaptureSessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkCaptureEnvironment"
+      },
+      "cli": "net capture environment",
+      "mcp": "vilox_net_capture",
+      "mcpPolicy": "view",
+      "description": "Read current capture preparation facts and supported requested scopes; host proxy service UUIDs are live facts, not a capture lifecycle."
+    },
+    "explore.prepare": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/GoalInput"
+            }
+          },
+          "until": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/GoalCondition"
+            }
+          },
+          "allowVision": {
+            "type": "boolean"
+          },
+          "decisionSource": {
+            "type": "string",
+            "enum": [
+              "model",
+              "host"
+            ]
+          },
+          "web": {
+            "$ref": "#/$defs/GoalWebScope"
+          },
+          "execution": {
+            "$ref": "#/$defs/ExplorationExecutionContext"
+          }
+        },
+        "required": [
+          "deviceIds",
+          "goal"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "explore prepare",
+      "mcp": "vilox_explore",
+      "description": "Freeze an exact exploration definition and device selection before model decisions or device inputs. The returned hash can be authorized by a NetworkSession.",
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/ExplorationPreparation"
+      }
+    },
+    "case.prepareDraft": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "qualification"
+            ]
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*",
+            "description": "Exact declared vilox.config.ts project for this new source collection; never overrides a frozen definition."
+          }
+        },
+        "required": [
+          "caseId",
+          "expectedRevision",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "test prepare-draft",
+      "mcp": "vilox_test_run",
+      "description": "Collect one exact saved draft revision for trial or zero-model qualification before preparing its network capture. This freezes an execution definition without starting a device or accepting a case version.",
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/CollectedDefinition"
+      }
+    },
+    "baseline.export": {
+      "scope": "view",
+      "mutates": false,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "declaredContext": {
+            "$ref": "#/$defs/BaselineContext"
+          }
+        },
+        "required": [
+          "name",
+          "declaredContext"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "Export original approved screenshot and receipt with explicit publisher context; no new device observation or approval.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/BaselineSource"
+      }
+    },
+    "baseline.import": {
+      "scope": "policy.admin",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact UTF-8 BaselineSource file text; its hash identifies the source bytes. Import requires new local human approval."
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "Validate shared baseline source and explicitly approve a new local baseline. Keep remote approval as imported provenance; never change frozen reports.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/BaselineRecord"
+      }
+    },
+    "coverage.preview": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "coverage preview",
+      "mcp": "vilox_test_run",
+      "description": "Read an explicit project coverage asset and preview version differences; no device work or source-file mutation.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/CoveragePreview"
+      }
+    },
+    "coverage.import": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "path",
+          "sourceHash",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "coverage import",
+      "mcp": "vilox_test_run",
+      "description": "Index the exact previewed project coverage bytes as one immutable CAS revision; never edit the author file.",
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/CoverageRevision"
+      }
+    },
+    "coverage.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "coverage list",
+      "mcp": "vilox_test_run",
+      "description": "List indexed requirement coverage assets in the selected workspace.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CoverageAssetSummary"
+        }
+      }
+    },
+    "coverage.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "coverageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "runIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "coverageId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "coverage get",
+      "mcp": "vilox_test_run",
+      "description": "Read one immutable coverage revision and map explicitly selected sealed run checks, preserving missing and retired rows.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/CoverageMatrix"
+      }
+    },
+    "device.app.sdk.reconcile": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "workspace": "required",
+      "params": {
+        "type": "object",
+        "properties": {
+          "inputId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "inputId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/AppSDKReconciliation"
+      },
+      "cli": "app sdk reconcile",
+      "mcp": "vilox_app",
+      "mcpPolicy": "device",
+      "description": "Read the original SDK bridge receipt without connecting to the App or invoking its tool. Persist a matching terminal proof separately from the original unknown input; absence or a lost App reply never releases the fence.",
+      "lifetime": "caller"
+    },
+    "device.app.inspect": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "x-cli-flag": "app"
+          }
+        },
+        "required": [
+          "deviceId",
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "app inspect",
+      "mcp": "vilox_app",
+      "description": "Read the selected installed App and platform-declared launch components without launching it or preparing a UI executor. Harmony components are explicit selectable entries, never inferred defaults.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/AppInspection"
+      }
+    },
+    "run.assign": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedAssignmentRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RunAssignmentChange"
+            },
+            "minItems": 1
+          },
+          "networkSessions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit approved capture Session selections for devices assigned in this batch, before any cell has started on that device. Omitted mappings retain their original identity; active or previously started device mappings cannot be replaced. Does not grant network permissions."
+          }
+        },
+        "required": [
+          "runId",
+          "expectedAssignmentRevision",
+          "assignments"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "test assign",
+      "mcp": "vilox_test_run",
+      "mcpPolicy": "run",
+      "description": "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.",
+      "result": {
+        "$ref": "#/$defs/Run"
+      }
     }
   },
   "x-state-transitions": {
@@ -23754,23 +28399,9 @@
       "attested_fenced": [
         "reconciling"
       ]
-    },
-    "input": {
-      "planned": [
-        "dispatching",
-        "not_sent"
-      ],
-      "dispatching": [
-        "rejected_before_effect",
-        "unknown_maybe_dispatched",
-        "unknown_in_flight",
-        "settled_ok",
-        "settled_error"
-      ]
     }
   },
   "x-limits": {
-    "observationCaptureAttempts": 3,
     "rpcRequestBytes": 67108864,
     "rpcResponseBytes": 67108864,
     "maxCapturedBodyBytes": 33554432,

@@ -628,6 +628,184 @@
       ],
       "additionalProperties": false,
       "description": "Native session-declared Act subset. Host validates author intent before durable input admission; declaration never substitutes unavailable per-node facts."
+    },
+    "CaptureAdmissionProof": {
+      "type": "object",
+      "description": "Positive retirement evidence for the exact capture generation, independent of system-consent outcome and the original operation result.",
+      "properties": {
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "stopRequestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "fenced_before_admission",
+            "admitted_producers_drained",
+            "source_terminated_and_generation_fenced"
+          ]
+        },
+        "sourceTermination": {
+          "$ref": "#/$defs/CaptureSourceTerminationProof",
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "generation",
+        "planHash",
+        "basis"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "basis"
+            ],
+            "properties": {
+              "basis": {
+                "const": "source_terminated_and_generation_fenced"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sourceTermination"
+            ]
+          },
+          "else": {
+            "required": [
+              "stopRequestId"
+            ],
+            "not": {
+              "required": [
+                "sourceTermination"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CaptureSystemConsent": {
+      "type": "object",
+      "description": "The original system authorization request lifecycle, independent of capture data-plane retirement and current platform permission. Pending is retained after a fenced capture closes; it does not grant a later generation authorization. Missing facts must never be interpreted as not_requested.",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_requested",
+            "pending",
+            "observed",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "pending",
+                  "observed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "requestId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "not_requested"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "requestId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CaptureSourceTerminationProof": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceResourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connectionGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fenceProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "terminationProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platformStateProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fenceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "requestId",
+        "sourceResourceId",
+        "preparationId",
+        "connectionGeneration",
+        "fenceProofRef",
+        "terminationProofRef",
+        "platformStateProofRef",
+        "fenceSha256"
+      ],
+      "additionalProperties": false,
+      "description": "Independent source retirement, not completion of the original uncertain capture operation. Host references bind the exact owned source termination and complete exit, original generation fence receipt, and a separate platform observation; unavailable platform state remains unavailable. requestId identifies the distinct source_retirement operation, and preparationId/connectionGeneration identify the terminated control source."
     }
   }
 }

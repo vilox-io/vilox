@@ -60,19 +60,34 @@ test("dynamic mocks expose immutable revision ownership, explicit stop and scope
  assert.equal(stops,2,"context cleanup must remove unclosed registrations");
 });
 
-test("network waits and assertions send matchers and exact zero to Engine without scanning flow history",async()=>{
+test("live waits keep minimum counts and exact assertions read the stopped recording around the trigger",async()=>{
+ let throughSeq=0,closed;
  await nativeHost(async(context,calls)=>{
   const handle=context.net.request({host:"example.test",path:"/events",query:{source:"app"}},"observed-event");
   const result=await handle.wait({times:0,timeoutMs:0});assert.equal(result.complete,false);
-  const check=await expect(handle).toHaveBeenCalledWith({headers:{"x-test":"value"},query:{id:"chosen"},body:{fields:{"event.id":"chosen"}}},{times:1,timeoutMs:10});
+  const window=await context.net.record({match:handle.match});
+  await context.ui.key("Enter");
+  closed=await window.stop();
+  const check=await expect(handle).toHaveBeenCalledWith({headers:{"x-test":"value"},query:{id:"chosen"},body:{fields:{"event.id":"chosen"}}},{recordingId:closed.recordingId,times:1});
   assert.equal(check.status,"fail","incomplete facts must retain the Engine verdict");
+  await context.ui.key("Enter");
+  const original=await handle.wait({recordingId:closed.recordingId});
+  assert.equal(original.count,1,"later traffic must not be included in the stopped window");
+  assert.deepEqual(original.window,{recordingId:"record",afterSeq:0,throughSeq:1,match:handle.match});
   await expect(handle).toHaveBeenCalled({timeoutMs:0});
-  assert.equal(calls.length,3);assert.ok(calls.every(c=>c.operation==="net.request"));
+  assert.deepEqual(calls.map(call=>call.operation),["net.request","net.record.start","key","net.record.stop","net.request","key","net.request","net.request"]);
   assert.deepEqual(calls[0].params,{match:{host:"example.test",path:"/events",query:{source:"app"}},times:0,timeoutMs:0});
-  assert.equal(calls[1].params.obligationId,"observed-event");assert.equal(calls[1].params.times,1);
-  assert.deepEqual(calls[1].params.match.query,{source:"app",id:"chosen"});
-  assert.equal(Object.hasOwn(calls[2].params,"times"),false,"default means at least one, explicit times means exact");
- },request=>({...facts,...(request.params.obligationId?{check:{checkId:"check",obligationId:request.params.obligationId,source:"network",status:"fail",evidenceRefs:[]}}:{})}));
+  assert.equal(calls[4].params.obligationId,"observed-event");assert.equal(calls[4].params.times,1);
+  assert.equal(calls[4].params.recordingId,"record");assert.equal(Object.hasOwn(calls[4].params,"timeoutMs"),false);
+  assert.deepEqual(calls[4].params.match.query,{source:"app",id:"chosen"});
+  assert.equal(Object.hasOwn(calls[7].params,"times"),false,"live existence checks do not claim an exact count");
+ },request=>{
+  if(request.operation==="net.record.start")return recording;
+  if(request.operation==="key"){throughSeq++;return {settlement:"settled_ok"};}
+  if(request.operation==="net.record.stop")return {...recording,state:"complete",stoppedAt:new Date().toISOString(),throughSeq,count:throughSeq,archiveEvidenceId:"archive",archiveHash:revision};
+  assert.equal(request.operation,"net.request");
+  return {...facts,...(request.params.recordingId?{count:closed.count,window:{recordingId:closed.recordingId,afterSeq:closed.afterSeq,throughSeq:closed.throughSeq,match:request.params.match}}:{}),...(request.params.obligationId?{check:{checkId:"check",obligationId:request.params.obligationId,source:"network",status:"fail",evidenceRefs:[]}}:{})};
+ });
 });
 
 test("request and capture cancellation close only their own RPC and admit the next read",async()=>{

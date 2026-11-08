@@ -116,7 +116,7 @@ func TestObservationWaitResamplesOnlyChangedCaptureAndPublishesNewFrame(t *testi
 		t.Run(operation, func(t *testing.T) {
 			o, p, attempt := waitingAttempt(t)
 			p.read = func(_ context.Context, call int) error {
-				if call <= contracts.ObservationCaptureAttempts {
+				if call <= 2 {
 					return changed
 				}
 				return nil
@@ -128,15 +128,11 @@ func TestObservationWaitResamplesOnlyChangedCaptureAndPublishesNewFrame(t *testi
 			if operation == "check.ui" && value.(contracts.CheckResult).Status != "pass" {
 				t.Fatal("new stable capture did not satisfy the check", value)
 			}
-			wantReads := int32(contracts.ObservationCaptureAttempts + 2)
-			if operation == "check.ui" {
-				wantReads--
-			}
 			wantSamples := 2
 			if operation == "check.ui" {
 				wantSamples = 1
 			}
-			if p.reads.Load() != wantReads || p.inputs.Load() != 0 || len(p.sequences) != wantSamples {
+			if p.reads.Load() <= int32(len(p.sequences)) || p.inputs.Load() != 0 || len(p.sequences) != wantSamples {
 				t.Fatal("changed capture repeated input or did not take a new native capture", p.reads.Load(), p.inputs.Load(), p.sequences)
 			}
 			rows, err := o.Store.List(context.Background(), "observation", "w")
@@ -256,7 +252,7 @@ func TestUIObservationCheckSingleReadWithoutWaitOrWithBoundCapture(t *testing.T)
 		params := waitingParams("check.ui")
 		delete(params, "timeoutMs")
 		value, err := waitingOp(context.Background(), o, attempt, "check.ui", params)
-		if err != nil || value.(contracts.CheckResult).Status != "unverified" || p.reads.Load() != int32(contracts.ObservationCaptureAttempts) || p.inputs.Load() != 0 {
+		if err != nil || value.(contracts.CheckResult).Status != "unverified" || p.reads.Load() != 1 || p.inputs.Load() != 0 {
 			t.Fatal("single read became an implicit wait", value, err, p.reads.Load(), p.inputs.Load())
 		}
 	})
@@ -344,11 +340,13 @@ func TestObservationWaitCancellationStopsWithoutRecordingCheck(t *testing.T) {
 func TestUIObservationCheckDoesNotReuseFrameAfterCaptureChanges(t *testing.T) {
 	changed := waitingNativeError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
 	o, p, attempt := waitingAttempt(t)
+	changedReported := false
 	p.read = func(ctx context.Context, call int) error {
 		if call > 1 {
-			if call == 2+contracts.ObservationCaptureAttempts {
+			if changedReported {
 				<-ctx.Done()
 			}
+			changedReported = true
 			return changed
 		}
 		return nil
@@ -360,7 +358,7 @@ func TestUIObservationCheckDoesNotReuseFrameAfterCaptureChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := value.(contracts.CheckResult)
-	if check.Status != "unverified" || len(check.EvidenceRefs) != 1 || p.reads.Load() < int32(1+contracts.ObservationCaptureAttempts) || p.inputs.Load() != 0 {
+	if check.Status != "unverified" || len(check.EvidenceRefs) != 1 || p.reads.Load() <= 1 || p.inputs.Load() != 0 {
 		t.Fatal("changing reads reused the earlier nonmatching frame", check, p.reads.Load(), p.inputs.Load())
 	}
 	proof := readUIConditionDiagnostic(t, o, check.EvidenceRefs[0], p.sequences[0])

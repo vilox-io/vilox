@@ -116,8 +116,7 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 	}
 	params := nativeActionParams(request, value)
 	if request.App == "" {
-		provider := a.providers[operation.scope.device.Platform]
-		app, err := provider.AppContext(bounded, operation.scope.device)
+		app, err := operation.scope.readAppContext(bounded)
 		if err != nil {
 			return operation.finish(ctx, "failed", err)
 		}

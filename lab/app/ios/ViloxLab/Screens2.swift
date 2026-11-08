@@ -1,15 +1,18 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 // ---- animations ----------------------------------------------------------
 
 struct AnimScreen: View {
+    @EnvironmentObject var state: LabState
     @State private var entered = false
     @State private var taps = 0
     @State private var detail = false
     @State private var confirmed = 0
 
     var body: some View {
+        ZStack {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 16) {
@@ -39,10 +42,14 @@ struct AnimScreen: View {
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                     .transition(.move(edge: .trailing))
                 }
+                Button("Rotation fixture") { state.rotation.open() }.accessibilityIdentifier("lab-rotation-open")
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        RotationFixtureOverlay(model: state.rotation)
+        }
+        .onDisappear { state.rotation.leave() }
         .onAppear { withAnimation(.easeOut(duration: 1.2)) { entered = true } }
     }
 }
@@ -470,5 +477,215 @@ struct OrdersScreen: View {
                 }
             } catch { self.error = "Failed: network error" }
         }
+    }
+}
+
+// Actual scene geometry is observed independently from requestGeometryUpdate's result.
+@MainActor
+final class LabRotationState: ObservableObject {
+    @Published var presented = false
+    @Published private(set) var targetCount = 0
+    @Published private(set) var neighborCount = 0
+    @Published private(set) var status = "{}"
+    @Published private(set) var journal = "[]"
+    @Published private(set) var requestEpoch = 0
+    private weak var probe: RotationLayoutController?
+    private var episode = 0
+    private var phase = "inactive"
+    private var requested = "portrait"
+    private var actual = "unknown"
+    private var width: CGFloat = 0
+    private var height: CGFloat = 0
+    private var layoutEpoch = 0
+    private var autoUntil: TimeInterval = 0
+    private var closeWhenReady = false
+    private var events: [[String: Any]] = []
+    private var next: DispatchWorkItem?
+    private var end: DispatchWorkItem?
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func record(_ event: String, error: String? = nil) {
+        var row: [String: Any] = ["event": event, "episode": episode, "uptimeMs": now * 1000,
+            "requested": requested, "actual": actual, "widthPt": width, "heightPt": height,
+            "layoutEpoch": layoutEpoch, "target": targetCount, "neighbor": neighborCount]
+        if let error { row["error"] = error }
+        events.append(row); if events.count > 32 { events.removeFirst(events.count - 32) }
+        journal = encode(events)
+        status = encode(["processId": LabConfig.processId, "episode": episode, "phase": phase,
+            "requested": requested, "actual": actual, "widthPt": width, "heightPt": height,
+            "layoutEpoch": layoutEpoch, "autoUntilUptimeMs": autoUntil * 1000, "error": error as Any? ?? NSNull()])
+    }
+    private func encode(_ value: Any) -> String {
+        // Only the finite numbers and strings owned above enter this receipt.
+        String(data: try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]), encoding: .utf8)!
+    }
+    func attach(_ value: RotationLayoutController) { probe = value }
+    private func stopAuto() { next?.cancel(); end?.cancel(); next = nil; end = nil; autoUntil = 0 }
+    func open() { presented = true; phase = "observing"; record("opened") }
+    func arm(_ direction: String, alternating: Bool = false) {
+        stopAuto(); episode += 1; closeWhenReady = false
+        if alternating {
+            autoUntil = now + 8
+            let token = episode
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.episode == token else { return }
+                self.stopAuto()
+                if self.phase == "ready" || self.phase == "alternating" { self.phase = "complete" }
+                self.record("alternate_finished")
+            }
+            end = work; DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+        }
+        request(direction)
+    }
+    private func request(_ direction: String) {
+        requested = direction; phase = "rotating"; requestEpoch += 1; record("orientation_requested")
+        guard let controller = probe, let scene = controller.view.window?.windowScene else {
+            stopAuto(); phase = "invalid"; record("request_failed", error: "No owning UIWindowScene"); return
+        }
+        let token = requestEpoch
+        controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: direction == "landscape" ? .landscapeRight : .portrait)) { [weak self] error in
+            guard let self, self.requestEpoch == token else { return }
+            self.stopAuto(); self.phase = "invalid"; self.record("request_failed", error: error.localizedDescription)
+        }
+        controller.view.setNeedsLayout()
+    }
+    func layout(_ controller: RotationLayoutController, token: Int, laidOutLandscape: Bool) {
+        guard token == requestEpoch, !controller.transitioning,
+              let window = controller.view.window, let scene = window.windowScene,
+              window.bounds.width > 0, window.bounds.height > 0 else { return }
+        let orientation = scene.interfaceOrientation
+        guard orientation.isPortrait || orientation.isLandscape,
+              laidOutLandscape == orientation.isLandscape,
+              (window.bounds.width > window.bounds.height) == orientation.isLandscape else { return }
+        let observed = orientation.isLandscape ? "landscape" : "portrait"
+        if phase != "rotating" && phase != "observing" && actual == observed && width == window.bounds.width && height == window.bounds.height { return }
+        actual = observed; width = window.bounds.width; height = window.bounds.height; layoutEpoch += 1
+        if phase == "invalid" { record("layout_after_invalid"); return }
+        if phase == "rotating" && actual != requested { record("layout_pending"); return }
+        let wasRotating = phase == "rotating"
+        phase = autoUntil > 0 ? "alternating" : "ready"; record("layout_confirmed")
+        if closeWhenReady && actual == "portrait" { presented = false; closeWhenReady = false; phase = "inactive"; record("closed"); return }
+        if wasRotating && autoUntil > now {
+            let token = episode
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.episode == token, self.autoUntil > self.now else { return }
+                self.request(self.actual == "portrait" ? "landscape" : "portrait")
+            }
+            next = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+    }
+    func tap(_ target: Bool) { stopAuto(); if target { targetCount += 1 } else { neighborCount += 1 }; if phase == "alternating" { phase = "complete" }; record(target ? "target_tapped" : "neighbor_tapped") }
+    func reset(close: Bool = false) { stopAuto(); episode += 1; if !close { targetCount = 0; neighborCount = 0 }; closeWhenReady = close; record(close ? "close_requested" : "reset"); request("portrait") }
+    func leave() { guard presented else { return }; stopAuto(); closeWhenReady = false; request("portrait"); presented = false; phase = "inactive"; record("route_left") }
+}
+
+final class RotationLayoutController: UIViewController {
+    weak var model: LabRotationState?
+    var token = 0
+    var laidOutLandscape = false
+    var transitioning = false
+    override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let token = token, landscape = laidOutLandscape
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.model?.layout(self, token: token, laidOutLandscape: landscape)
+        }
+    }
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        transitioning = true
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.transitioning = false; self?.view.setNeedsLayout() }
+    }
+}
+
+private struct RotationLayoutProbe: UIViewControllerRepresentable {
+    let model: LabRotationState
+    let token: Int
+    let landscape: Bool
+    func makeUIViewController(context: Context) -> RotationLayoutController {
+        let controller = RotationLayoutController(); controller.model = model; model.attach(controller); return controller
+    }
+    func updateUIViewController(_ controller: RotationLayoutController, context: Context) {
+        controller.token = token; controller.laidOutLandscape = landscape; controller.view.setNeedsLayout()
+    }
+}
+
+private struct RotationFixtureOverlay: View {
+    @ObservedObject var model: LabRotationState
+    var body: some View {
+        if model.presented {
+            GeometryReader { geometry in
+                let landscape = geometry.size.width > geometry.size.height
+                Group {
+                    if landscape {
+                        HStack(alignment: .top, spacing: 8) {
+                            targetPanel(landscape)
+                            controls(landscape)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            targetPanel(landscape)
+                            controls(landscape)
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(.systemBackground))
+                .background(RotationLayoutProbe(model: model, token: model.requestEpoch, landscape: landscape))
+            }
+        }
+    }
+
+    private func targetPanel(_ landscape: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                Button { model.tap(true) } label: {
+                    Text("Target").frame(width: 140, height: 144).background(Color.blue.opacity(0.2))
+                }.buttonStyle(.plain).offset(x: landscape ? 160 : 0)
+                    .accessibilityIdentifier("lab-rotation-target")
+                Button { model.tap(false) } label: {
+                    Text("Neighbor").frame(width: 140, height: 144).background(Color.orange.opacity(0.2))
+                }.buttonStyle(.plain).offset(x: landscape ? 0 : 160)
+                    .accessibilityIdentifier("lab-rotation-neighbor")
+            }
+            .frame(width: 300, height: 160, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("lab-rotation-zone")
+            HStack(spacing: 8) {
+                Text("Target taps: \(model.targetCount)").accessibilityIdentifier("lab-rotation-target-count")
+                Text("Neighbor taps: \(model.neighborCount)").accessibilityIdentifier("lab-rotation-neighbor-count")
+            }.font(.system(size: 12)).lineLimit(1)
+            // Truncation changes only visual painting. The native AX label is the complete JSON.
+            Text(model.status).font(.system(size: 10)).lineLimit(1)
+                .accessibilityLabel(model.status).accessibilityIdentifier("lab-rotation-status")
+            Text(model.journal).font(.system(size: 10)).lineLimit(1)
+                .accessibilityLabel(model.journal).accessibilityIdentifier("lab-rotation-journal")
+        }.frame(width: 300, alignment: .leading)
+    }
+
+    private func fixtureButton(_ text: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.accentColor.opacity(0.15)).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(id)
+    }
+
+    private func controls(_ landscape: Bool) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                fixtureButton("Rotate landscape", "lab-rotation-arm-landscape") { model.arm("landscape") }
+                fixtureButton("Rotate portrait", "lab-rotation-arm-portrait") { model.arm("portrait") }
+            }
+            fixtureButton("Alternate for 8s", "lab-rotation-alternate") { model.arm(landscape ? "portrait" : "landscape", alternating: true) }
+            HStack(spacing: 4) {
+                fixtureButton("Reset portrait", "lab-rotation-reset") { model.reset() }
+                fixtureButton("Close rotation fixture", "lab-rotation-close") { model.reset(close: true) }
+            }
+        }.frame(maxWidth: .infinity)
     }
 }

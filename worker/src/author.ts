@@ -6,6 +6,8 @@ import {makeContext,type TestContext} from "./context.js";
 import {duration} from "./duration.js";
 import {authorFailureCode} from "./operation.js";
 import {validAuthorOptions} from "./project.js";
+import {parseJSON} from "./json.js";
+import {normalizeRunConfig} from "./run-config.js";
 function stable(value: unknown): unknown {
   if (typeof value === "function")
     throw new Error("unfrozen function in options");
@@ -128,12 +130,12 @@ export function asset(path: string): Buffer {
   if (!path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
     throw new Error("Asset must be inside workspace");
   let a = r.assets[path];
-  if (r.frozen) {
-    if (!a) throw new DefinitionMismatchError("DEFINITION_MISMATCH: missing frozen asset");
+  if (a) {
     const b = Buffer.from(a.base64, "base64");
     if (hash(b) !== a.hash) throw new DefinitionMismatchError("DEFINITION_MISMATCH: asset hash");
     return b;
   }
+  if (r.frozen) throw new DefinitionMismatchError("DEFINITION_MISMATCH: missing frozen asset");
   const full = realpathSync(resolve(r.root, path));
   const rel = relative(realpathSync(r.root), full);
   if (rel === ".." || rel.startsWith(".." + sep))
@@ -185,7 +187,7 @@ function csv(text: string): Record<string, string>[] {
 }
 export const data = {
   csv: (path: string) => csv(asset(path).toString("utf8")),
-  json: <T>(path: string) => JSON.parse(asset(path).toString("utf8")) as T,
+  json: <T>(path: string) => parseJSON(asset(path).toString("utf8")) as T,
 };
 // One selected registration owns one context and one fixture pool. Hooks never
 // become suite/worker resources and cannot survive into another attempt.
@@ -262,37 +264,8 @@ export async function executeRegistration(reg: Registration): Promise<AuthorFail
   return execution.failures;
 }
 export function finalizeRegistrations(config: Record<string, unknown>): void {
-  // Effective budgets are frozen here for authored TypeScript. Execution never
-  // invents a missing timeout after the definition has already been hashed.
-  const raw = config.run;
-  if (raw !== undefined && (!raw || typeof raw !== "object" || Array.isArray(raw)))
-    throw new Error("INVALID_PROJECT_RUN_POLICY");
-  const declared = (raw ?? {}) as { recovery?: TestOptions["recovery"]; retry?: { max?: number }; timeouts?: { test?: string; inputSettle?: string; lifecycleSettle?: string; actionability?: string } };
-  for (const value of [declared.retry, declared.timeouts, declared.recovery])
-    if (value !== undefined && (!value || typeof value !== "object" || Array.isArray(value)))
-      throw new Error("INVALID_PROJECT_RUN_POLICY");
-  for (const key of ["test", "inputSettle", "lifecycleSettle", "actionability"] as const) {
-    const value = declared.timeouts?.[key];
-    if (value !== undefined && (typeof value !== "string" || value.length === 0))
-      throw new Error(key === "test" ? "INVALID_TEST_TIMEOUT" : key === "inputSettle" ? "INVALID_INPUT_SETTLEMENT_BUDGET" : key === "actionability" ? "INVALID_ACTIONABILITY_BUDGET" : "INVALID_LIFECYCLE_SETTLEMENT_BUDGET");
-  }
-  const projectRun = {
-    ...declared,
-    retry: { ...declared.retry, max: declared.retry?.max ?? 0 },
-    timeouts: { ...declared.timeouts, test: declared.timeouts?.test ?? "3m", inputSettle: declared.timeouts?.inputSettle ?? "20s", lifecycleSettle: declared.timeouts?.lifecycleSettle ?? "3m", actionability: declared.timeouts?.actionability ?? "30s" },
-  };
-  config.run = projectRun;
+  const projectRun = normalizeRunConfig(config);
   runtime().projectConfig = config;
-  if (
-    projectRun?.retry?.max !== undefined &&
-    (!Number.isSafeInteger(projectRun.retry.max) || projectRun.retry.max < 0)
-  )
-    throw new Error("INVALID_PROJECT_RETRY_BUDGET");
-  for (const [key,code] of [["test","INVALID_TEST_TIMEOUT"],["inputSettle","INVALID_INPUT_SETTLEMENT_BUDGET"],["lifecycleSettle","INVALID_LIFECYCLE_SETTLEMENT_BUDGET"],["actionability","INVALID_ACTIONABILITY_BUDGET"]] as const) {
-    let budget:number;
-    try {budget=duration(projectRun.timeouts[key]);}catch {throw new Error(code);}
-    if (!Number.isSafeInteger(budget) || budget < 1) throw new Error(code);
-  }
   for (const registration of runtime().tests) {
     registration.hooks = (runtime().hooks ?? []).filter(hook => hook.file === registration.file);
     const options = { ...registration.options };

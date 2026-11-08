@@ -128,12 +128,12 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 			if q.AfterSeq != nil {
 				from = *q.AfterSeq
 			}
-			gap, err := n.DB.NetworkCaptureGap(read, workspace, bindingID, from, cursor)
+			coverage, err := n.requestCaptureCoverage(read, workspace, bindingID, from, cursor)
 			if err != nil {
 				return nil, err
 			}
-			result.Complete = result.Complete && !gap
-			changed = changed || gap
+			result.Complete = result.Complete && !coverage.Gap
+			changed = changed || coverage.Gap
 			encoded, err := json.Marshal(result)
 			if err != nil {
 				return nil, err

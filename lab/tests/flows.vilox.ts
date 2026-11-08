@@ -168,7 +168,7 @@ test('业务流：浏览、详情、加购、下单、订单列表，后端有�
   await expect(id(context, 'lab-cart-total'), 'total').toHaveText('Total: ¥23.80');
   await id(context, 'lab-cart-checkout').click();
   // Wait on the UI confirmation first so the backend read cannot race the POST.
-  await id(context, 'lab-order-success').waitFor(30000);
+  await id(context, 'lab-order-success').waitFor({ timeoutMs: 30000 });
   const state = await backendState(context, run);
   if (state.orders.length !== 1) throw new Error('LAB_ORDER_NOT_RECEIVED');
   const orderId = state.orders[0].id;

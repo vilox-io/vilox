@@ -10,7 +10,9 @@ import dev.vilox.mobile.protocol.NativeActQueryResult
 /** One live UI task. Act outcomes live exactly as long as this in-memory session. */
 internal class ExecutionSession(val deviceId: String) {
     val id: String = UUID.randomUUID().toString().replace("-", "")
-    class Task internal constructor(val requestId: String, val sequence: String?)
+    class Task internal constructor(val requestId: String, val sequence: String?, val deadlineMs: Long? = null) {
+        fun expired(): Boolean = deadlineMs?.let { System.nanoTime() / 1_000_000 >= it } == true
+    }
     sealed class Admission {
         data class Accepted(val task: Task) : Admission()
         data class Rejected(val reply: NativeExecutionReply) : Admission()
@@ -75,7 +77,7 @@ internal class ExecutionSession(val deviceId: String) {
         }
     }
 
-    fun begin(requestId: String, sessionId: String, sequence: String): Admission = synchronized(lock) {
+    fun begin(requestId: String, sessionId: String, sequence: String, deadlineMs: Long? = null): Admission = synchronized(lock) {
         fun reject(code: String) = Admission.Rejected(NativeExecutionReply(requestId, sessionId, "rejected", code))
         if (sessionId != id) return@synchronized reject("NATIVE_SESSION_CHANGED")
         if (!Regex("[1-9][0-9]{0,18}").matches(sequence))
@@ -87,7 +89,7 @@ internal class ExecutionSession(val deviceId: String) {
         highestSequence = sequence
         if (stopping) return@synchronized reject("EXECUTION_SESSION_STOPPING")
         if (active != null) return@synchronized reject("EXECUTION_SESSION_BUSY")
-        Admission.Accepted(Task(requestId, sequence).also { active = it })
+        Admission.Accepted(Task(requestId, sequence, deadlineMs).also { active = it })
     }
 
     fun beginRead(): Task = synchronized(lock) {
@@ -97,7 +99,12 @@ internal class ExecutionSession(val deviceId: String) {
     }
 
     fun checkCurrent(task: Task) = synchronized(lock) {
-        if (stopping || active !== task) throw Stopped()
+        if (stopping || active !== task || task.expired()) throw Stopped()
+    }
+
+    fun remainingMillis(task: Task): Long = synchronized(lock) {
+        checkCurrent(task)
+        (checkNotNull(task.deadlineMs) - System.nanoTime() / 1_000_000).coerceAtLeast(0)
     }
 
     fun <T> step(task: Task, action: () -> T): T {
@@ -110,12 +117,18 @@ internal class ExecutionSession(val deviceId: String) {
     fun finish(task: Task, status: String, code: String, partial: Boolean = false): NativeExecutionReply = synchronized(lock) {
         require(status in listOf("completed", "failed", "rejected", "interrupted"))
         check(active === task) { "EXECUTION_TASK_CHANGED" }
+        // A synchronous SDK call and owned input cleanup must actually return
+        // before this slot is released. Their late success remains a partial
+        // effect, while an unconfirmed SDK outcome stays interrupted.
+        val expired = task.expired()
+        val terminalStatus = if (expired && status == "completed") "failed" else status
+        val terminalCode = if (expired && status != "interrupted") "EXECUTION_TIMEOUT" else code
         active = null
-        if (status == "interrupted") {
+        if (terminalStatus == "interrupted") {
             stopping = true
             restartRequired = true
         }
-        reply(task.requestId, status, code).copy(partial = partial)
+        reply(task.requestId, terminalStatus, terminalCode).copy(partial = partial || expired && status == "completed")
     }
 
     fun finishRead(task: Task) = synchronized(lock) {

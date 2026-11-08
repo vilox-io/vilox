@@ -2,58 +2,67 @@ import { useEffect, useState } from "react";
 import { call } from "../bridge";
 import { EngineSettings } from "./EngineSettings";
 import { ModelSettings } from "./ModelSettings";
-import { APP_PLATFORMS, workspaceApps } from "../workspace-apps";
+import { APP_PLATFORMS, workspaceApps, workspaceAllowedApps } from "../workspace-apps";
 import type { Perform } from "../types";
 import type { Workspace } from "../generated/protocol";
 import { json } from "../components/ui";
+import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 
 export function Settings({
   workspace,
+  settingsTab,
   current,
   online,
   perform,
 }: {
   workspace: string;
+  settingsTab?: SettingsTab;
   current?: Workspace;
   online: boolean;
   perform: Perform;
 }) {
-  const [tab, setTab] = useState(workspace ? "项目" : "引擎");
+  const tab = settingsTab && (workspace || settingsTab === "engine") ? settingsTab : workspace ? "project" : "engine";
   const [policy, setPolicy] = useState("{}");
   const [evidence, setEvidence] = useState("{}");
+  const project = current?.workspaceId === workspace ? current : undefined;
+  // Native form defaults belong to this exact Engine configuration. A new
+  // workspace or updated configuration must not retain the old DOM values.
+  const projectFormKey = JSON.stringify([workspace, project?.name, project?.apps, project?.allowedApps, project?.backendOrigins]);
   useEffect(() => {
-    if (current) {
-      setPolicy(json(current.policy));
-      setEvidence(json(current.evidence));
-    }
-  }, [current]);
+    setPolicy(project ? json(project.policy) : "{}");
+    setEvidence(project ? json(project.evidence) : "{}");
+  }, [project]);
   return (
     <div className="settings-layout">
       <nav className="panel" aria-label="设置分类">
-        {["引擎", "项目", "模型", "权限与存储"].map((t) => (
+        {Object.entries(SETTINGS_TABS).map(([id, label]) => (
           <button
-            className={t === tab ? "selected" : ""}
-            key={t}
-            disabled={!workspace && t !== "引擎"}
-            onClick={() => setTab(t)}
+            className={id === tab ? "selected" : ""}
+            key={id}
+            disabled={!workspace && id !== "engine"}
+            onClick={() => { window.location.hash = "#/settings?tab=" + id; }}
           >
-            {t}
+            {label}
           </button>
         ))}
       </nav>
       <section className="panel settings-content">
-        <h2>{tab}</h2>
-        {tab === "引擎" && <EngineSettings online={online} />}
-        {tab === "项目" && (
+        <h2>{SETTINGS_TABS[tab]}</h2>
+        {tab === "engine" && <EngineSettings online={online} />}
+        {tab === "project" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
+        {tab === "project" && project && (
           <form
+            key={projectFormKey}
             onSubmit={(e) => {
               e.preventDefault();
+              if (!online) return;
               const f = new FormData(e.currentTarget);
               void perform(
                 () =>
-                  call("workspace.update", workspace, {
+                  call("workspace.update", project.workspaceId, {
                     name: String(f.get("name") ?? ""),
-                    apps: workspaceApps(f),
+                    apps: workspaceApps(f, project.apps),
+                    allowedApps: workspaceAllowedApps(f, project.allowedApps),
                     backendOrigins: String(f.get("backend") ?? "")
                       .split("\n")
                       .filter(Boolean),
@@ -64,19 +73,27 @@ export function Settings({
           >
             <label>
               工作区名称
-              <input name="name" defaultValue={current?.name} required />
+              <input name="name" defaultValue={project.name} required />
             </label>
+            <p className="muted">主 App 是本平台的默认目标；额外 App 只加入该平台的项目交互范围，无需重复填写主 App。</p>
             {APP_PLATFORMS.map((p) => (
-              <label key={p}>
-                {p} App 身份
-                <input name={p} defaultValue={current?.apps[p] ?? ""} />
-              </label>
+              <div key={p}>
+                <label>
+                  {p} 主 App 身份
+                  <input name={p} defaultValue={project.apps[p] ?? ""} />
+                </label>
+                <label>
+                  {p} 额外允许交互的 App（每行一个）
+                  <textarea name={`${p}AllowedApps`} defaultValue={project.allowedApps?.[p]?.join("\n") ?? ""} />
+                </label>
+              </div>
             ))}
+            <p className="muted">保存项目范围不会自动扩展已准备设备的权限。新增 App 须在设备准备范围覆盖后才能交互。</p>
             <label>
               允许的测试后端源地址（每行一个）
               <textarea
                 name="backend"
-                defaultValue={current?.backendOrigins?.join("\n") ?? ""}
+                defaultValue={project.backendOrigins?.join("\n") ?? ""}
               />
             </label>
             <p className="muted">
@@ -87,14 +104,15 @@ export function Settings({
             </button>
           </form>
         )}
-        {tab === "模型" && <ModelSettings workspace={workspace} online={online} perform={perform} />}
-        {tab === "权限与存储" && (
+        {tab === "models" && <ModelSettings workspace={workspace} online={online} perform={perform} />}
+        {tab === "permissions" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
+        {tab === "permissions" && project && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void perform(
                 () =>
-                  call("policy.update", workspace, {
+                  call("policy.update", project.workspaceId, {
                     policy: JSON.parse(policy),
                     evidence: JSON.parse(evidence),
                   }),

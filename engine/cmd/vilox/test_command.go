@@ -80,11 +80,14 @@ func executeTestSession(ctx context.Context, c productcli.Caller, workspace stri
 			}
 			return cliErrorExit(err)
 		}
+		var started contracts.Run
+		if contracts.DecodeJSON(raw, &started) != nil || started.RunID == "" {
+			return 70
+		}
+		if json.NewEncoder(stderr).Encode(map[string]any{"event": "run.started", "run": raw}) != nil {
+			return 74
+		}
 		if options.Debug {
-			var started contracts.Run
-			if contracts.DecodeJSON(raw, &started) != nil || started.RunID == "" {
-				return 70
-			}
 			target, openErr := openDebug(ctx, started.RunID)
 			if openErr != nil {
 				writeRunWaitError(stderr, raw, openErr)

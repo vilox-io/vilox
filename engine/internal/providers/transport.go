@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -71,6 +72,15 @@ type Agent struct {
 	Read        *http.Client
 	InputClient *http.Client
 	DeviceID    string
+	generation  string
+}
+
+// Generation belongs to a verified, admitted logical control binding. HTTP
+// socket churn and session/open leave this Agent and its generation intact.
+func (a *Agent) ConnectionGeneration() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.generation
 }
 
 // Control receipts have a separate, bounded lifetime from an authored action.
@@ -126,6 +136,10 @@ func networkCaptureShapes(method string) (request, response string) {
 		return "NativeNetworkCaptureStatusRequest", "NativeNetworkCaptureResult"
 	case "network-capture/events":
 		return "NativeNetworkCaptureEventsRequest", "NativeNetworkCaptureEventsResult"
+	case "network-capture/fence":
+		return "NativeNetworkCaptureSourceFenceRequest", "NativeNetworkCaptureSourceFenceResult"
+	case "network-capture/retire-source":
+		return "NativeNetworkCaptureSourceRetirementRequest", "NativeNetworkCaptureResult"
 	}
 	return "", ""
 }
@@ -136,8 +150,21 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return &TransportError{Cause: &ProtocolError{Code: "NATIVE_REQUEST_SHAPE_INVALID"}}
 	}
 	read := method == "observe" || method == "candidate" || method == "app-context"
+	captureWait := false
+	if request, ok := in.(contracts.NativeNetworkCaptureStatusRequest); method == "network-capture/status" && ok {
+		captureWait = request.WaitForSettlement
+	}
 	fail := func(code observationFailureCode, err error) error {
 		if read {
+			// Log the retained cause before authority reconnect/drain handling can
+			// replace it. Raw diagnostics stay in the protected Engine log; the
+			// returned read failure still exposes only its canonical public code.
+			attributes := []any{"deviceId", a.DeviceID, "method", method, "nativeCode", string(code), "causes", FailureCauses(err)}
+			var transport *TransportError
+			if errors.As(err, &transport) {
+				attributes = append(attributes, "transportWritten", transport.Written)
+			}
+			slog.WarnContext(ctx, "Native read failed", attributes...)
 			return observationFailure(code, err)
 		}
 		return err
@@ -189,7 +216,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if id := executiontrace.TraceID(ctx); id != "" {
 		r.Header.Set("X-Vilox-Trace-ID", id)
 	}
-	if read || method == "app-context" {
+	if read || captureWait {
 		// This internal read contract keeps the request stream open until the
 		// response. A peer FIN then explicitly abandons the read, rather than
 		// being mistaken for a generic HTTP client's legitimate half-close.
@@ -207,7 +234,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	client := a.Control
 	if method == "execute" || method == "act" {
 		client = a.InputClient
-	} else if read {
+	} else if read || captureWait {
 		client = a.Read
 	}
 	resp, e := client.Do(r)
@@ -407,13 +434,16 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	key := bindingKey(d)
 	old := r.agents[key]
 	if old == nil {
+		a.mu.Lock()
+		a.generation = randomID()
+		a.mu.Unlock()
 		r.agents[key] = a
 	}
 	r.mu.Unlock()
 	if old != nil && old != a {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return a.Close(ctx)
+		return errors.Join(errors.New("NATIVE_BINDING_ALREADY_EXISTS"), a.Close(ctx))
 	}
 	return nil
 }
@@ -441,6 +471,11 @@ func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *
 	if r.agents[key] != old {
 		return errors.New("NATIVE_BINDING_CHANGED")
 	}
+	if old != agent {
+		agent.mu.Lock()
+		agent.generation = randomID()
+		agent.mu.Unlock()
+	}
 	r.agents[key] = agent
 	return nil
 }
@@ -451,6 +486,16 @@ func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command
 	agent, err := r.Get(d)
 	if err != nil {
 		return contracts.NativeExecutionReply{}, &TransportError{Cause: err}
+	}
+	deadline, bounded := ctx.Deadline()
+	if !bounded {
+		return contracts.NativeExecutionReply{}, &TransportError{Cause: errors.New("NATIVE_EXECUTION_DEADLINE_REQUIRED")}
+	}
+	// Admission and transport lookup have spent the original input budget.
+	// The peer owns SDK work until it truly drains, even after this deadline.
+	command.TimeoutMs = time.Until(deadline).Milliseconds()
+	if command.TimeoutMs < 1 {
+		return contracts.NativeExecutionReply{}, &TransportError{Cause: context.DeadlineExceeded}
 	}
 	var result contracts.NativeExecutionReply
 	if err = agent.Call(ctx, "execute", command, &result); err != nil {
@@ -519,7 +564,7 @@ func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device
 		return contracts.NativeCandidate{}, observationFailure(observationBindingFailed, err)
 	}
 	var result contracts.NativeCandidate
-	if err = agent.Call(ctx, "candidate", contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: options.CandidateFields()}, &result); err == nil {
+	if err = agent.Call(ctx, "candidate", contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: options.CandidateFields(), Selectors: append([]contracts.Selector{}, options.Selectors...)}, &result); err == nil {
 		if err = ValidateCandidate(result, d, options); err != nil {
 			err = observationFailure(observationValidationFailed, err)
 		}

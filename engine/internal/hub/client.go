@@ -152,7 +152,7 @@ func readRun(raw []byte) (contracts.Run, error) {
 	if err != nil {
 		return run, err
 	}
-	if run.Lifecycle == "sealed" {
+	if run.SealedAt != "" {
 		var fields map[string]json.RawMessage
 		if err = json.Unmarshal(raw, &fields); err != nil {
 			return run, err
@@ -162,6 +162,13 @@ func readRun(raw []byte) (contracts.Run, error) {
 		}
 	}
 	return run, nil
+}
+
+// Coverage belongs to the original lease, not the agent's latest inventory.
+func runMatchesLease(run contracts.Run, lease *Lease) bool {
+	return run.RunID != "" && run.WorkspaceID == lease.WorkspaceID && run.DefinitionHash == lease.DefinitionHash &&
+		len(run.DeviceIDs) == 1 && run.DeviceIDs[0] == lease.DeviceID &&
+		len(run.CoverageTargets) == 1 && run.CoverageTargets[0] == (contracts.RunCoverageTarget{Platform: lease.Platform, RuntimeKind: lease.RuntimeKind, RequiredDeviceID: lease.DeviceID})
 }
 
 func originalRun(raw []byte) (contracts.Run, error) {
@@ -241,9 +248,33 @@ type AgentConfig struct {
 	Schema       string                    `json:"schema"`
 	TeamID       string                    `json:"teamId"`
 	EngineSocket string                    `json:"engineSocket"`
+	DeviceIDs    []string                  `json:"deviceIds,omitempty"`
 	Projects     map[string]ProjectBinding `json:"projects"`
 	PollSeconds  int                       `json:"pollSeconds"`
 }
+
+// ValidateDeviceIDs checks the local node's explicit inventory selection.
+// An omitted selection keeps the existing whole-Engine inventory mode.
+func (c AgentConfig) ValidateDeviceIDs() error {
+	if c.DeviceIDs == nil {
+		return nil
+	}
+	if len(c.DeviceIDs) == 0 {
+		return fmt.Errorf("deviceIds must select at least one Engine device")
+	}
+	seen := map[string]bool{}
+	for _, deviceID := range c.DeviceIDs {
+		if deviceID == "" || strings.TrimSpace(deviceID) != deviceID {
+			return fmt.Errorf("deviceIds must contain nonempty exact Engine device IDs")
+		}
+		if seen[deviceID] {
+			return fmt.Errorf("deviceIds contains a duplicate Engine device ID: %s", deviceID)
+		}
+		seen[deviceID] = true
+	}
+	return nil
+}
+
 type ProjectBinding struct {
 	WorkspaceID string            `json:"workspaceId"`
 	Definitions map[string]string `json:"definitions"`
@@ -271,6 +302,33 @@ func (a *Agent) Tick(ctx context.Context) error {
 	if err := a.recoverArchiveClosures(ctx); err != nil {
 		return err
 	}
+	projects := make([]string, 0, len(a.Config.Projects))
+	deployments := []Deployment{}
+	for p, binding := range a.Config.Projects {
+		if p == "" || binding.WorkspaceID == "" {
+			return fail("HUB_AGENT_SCOPE_REQUIRED")
+		}
+		for version, definition := range binding.Definitions {
+			deployments = append(deployments, Deployment{ProjectID: p, CaseVersionID: version, WorkspaceID: binding.WorkspaceID, DefinitionHash: definition})
+		}
+		projects = append(projects, p)
+	}
+	sort.Strings(projects)
+	// Original work must reach cancellation and settlement even when discovery
+	// or the later admission heartbeat fails. Its lease binding stays decisive.
+	for _, project := range projects {
+		var owned struct {
+			Tasks []Task `json:"tasks"`
+		}
+		if err := a.call(ctx, project, "tasks.owned", id("owned"), map[string]any{}, &owned); err != nil {
+			return err
+		}
+		for _, task := range owned.Tasks {
+			if err := a.advance(ctx, task, false); err != nil {
+				return err
+			}
+		}
+	}
 	b, err := a.Engine.Call(ctx, "device.list", "", id("inventory"), map[string]any{"refresh": true})
 	if err != nil {
 		return err
@@ -280,8 +338,18 @@ func (a *Agent) Tick(ctx context.Context) error {
 		return err
 	}
 	devices := []Device{}
+	selected := map[string]bool{}
+	for _, deviceID := range a.Config.DeviceIDs {
+		selected[deviceID] = true
+	}
 	for _, d := range inventory {
+		if a.Config.DeviceIDs != nil && !selected[d.DeviceID] {
+			continue
+		}
 		if d.Presence.Status != "present" || d.Control.Status != "connected" || d.Readiness["native"].Status != "ready" || d.Readiness["program"].Status != "ready" || d.Fenced || d.PlatformIdentityRef == "" || d.HoldID != "" || d.ActiveInputID != "" {
+			continue
+		}
+		if d.Kind != "simulator" && d.Kind != "physical" {
 			continue
 		}
 		caps := []string{}
@@ -296,18 +364,7 @@ func (a *Agent) Tick(ctx context.Context) error {
 			}
 		}
 		sort.Strings(caps)
-		devices = append(devices, Device{HardwareID: d.PlatformIdentityRef, DeviceID: d.DeviceID, Platform: d.Platform, Capabilities: caps})
-	}
-	projects := make([]string, 0, len(a.Config.Projects))
-	deployments := []Deployment{}
-	for p, binding := range a.Config.Projects {
-		if p == "" || binding.WorkspaceID == "" {
-			return fail("HUB_AGENT_SCOPE_REQUIRED")
-		}
-		for version, definition := range binding.Definitions {
-			deployments = append(deployments, Deployment{ProjectID: p, CaseVersionID: version, WorkspaceID: binding.WorkspaceID, DefinitionHash: definition})
-		}
-		projects = append(projects, p)
+		devices = append(devices, Device{HardwareID: d.PlatformIdentityRef, DeviceID: d.DeviceID, Platform: d.Platform, RuntimeKind: d.Kind, Capabilities: caps})
 	}
 	sort.Slice(deployments, func(i, j int) bool {
 		if deployments[i].ProjectID != deployments[j].ProjectID {
@@ -318,19 +375,7 @@ func (a *Agent) Tick(ctx context.Context) error {
 	if err = a.call(ctx, "", "agents.heartbeat", id("heartbeat"), map[string]any{"devices": devices, "deployments": deployments}, nil); err != nil {
 		return err
 	}
-	sort.Strings(projects)
 	for _, project := range projects {
-		var owned struct {
-			Tasks []Task `json:"tasks"`
-		}
-		if err = a.call(ctx, project, "tasks.owned", id("owned"), map[string]any{}, &owned); err != nil {
-			return err
-		}
-		for _, task := range owned.Tasks {
-			if err = a.advance(ctx, task, false); err != nil {
-				return err
-			}
-		}
 		var claim struct {
 			Task *Task `json:"task"`
 		}
@@ -375,7 +420,14 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		var b json.RawMessage
 		var err error
 		if fresh {
-			b, err = a.Engine.Call(ctx, "run.start", workspace, t.Lease.EngineRequestID, map[string]any{"definitionHash": t.Lease.DefinitionHash, "deviceIds": []string{t.Lease.DeviceID}, "kind": "regression"})
+			b, err = a.Engine.Call(ctx, "run.start", workspace, t.Lease.EngineRequestID, map[string]any{
+				"definitionHash": t.Lease.DefinitionHash,
+				"deviceIds":      []string{t.Lease.DeviceID},
+				"coverageTargets": []contracts.RunCoverageTarget{{
+					Platform: t.Lease.Platform, RuntimeKind: t.Lease.RuntimeKind, RequiredDeviceID: t.Lease.DeviceID,
+				}},
+				"kind": "regression",
+			})
 		} else {
 			var raw json.RawMessage
 			raw, err = a.Engine.Call(ctx, "request.status", workspace, id("readback"), map[string]any{"method": "run.start", "requestId": t.Lease.EngineRequestID})
@@ -392,7 +444,7 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		if run, err = readRun(b); err != nil {
 			return a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": err.Error()})
 		}
-		if run.RunID == "" || run.WorkspaceID != workspace || run.DefinitionHash != t.Lease.DefinitionHash || len(run.DeviceIDs) != 1 || run.DeviceIDs[0] != t.Lease.DeviceID {
+		if !runMatchesLease(run, t.Lease) {
 			return a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": "HUB_ENGINE_RUN_MISMATCH"})
 		}
 		var bound Task
@@ -418,7 +470,7 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 			if cancelErr == nil {
 				var receipt contracts.Run
 				receipt, cancelErr = readRun(raw)
-				if cancelErr == nil && (receipt.RunID != t.Lease.RunID || receipt.WorkspaceID != workspace || receipt.DefinitionHash != t.Lease.DefinitionHash) {
+				if cancelErr == nil && (receipt.RunID != t.Lease.RunID || !runMatchesLease(receipt, t.Lease)) {
 					cancelErr = fail("HUB_ENGINE_RUN_MISMATCH")
 				}
 			}
@@ -427,7 +479,7 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 			if cancelErr == nil {
 				var receipt contracts.Run
 				receipt, cancelErr = originalRun(raw)
-				if cancelErr == nil && (receipt.RunID != t.Lease.RunID || receipt.WorkspaceID != workspace || receipt.DefinitionHash != t.Lease.DefinitionHash) {
+				if cancelErr == nil && (receipt.RunID != t.Lease.RunID || !runMatchesLease(receipt, t.Lease)) {
 					cancelErr = fail("HUB_ENGINE_RUN_MISMATCH")
 				}
 			}
@@ -446,50 +498,50 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 	if run, err = readRun(b); err != nil {
 		return err
 	}
-	if run.RunID != t.Lease.RunID || run.WorkspaceID != workspace || run.DefinitionHash != t.Lease.DefinitionHash || len(run.DeviceIDs) != 1 || run.DeviceIDs[0] != t.Lease.DeviceID {
+	if run.RunID != t.Lease.RunID || !runMatchesLease(run, t.Lease) {
 		return fail("HUB_ENGINE_RUN_MISMATCH")
 	}
-	if run.Lifecycle != "sealed" {
+	if run.SealedAt == "" {
 		if t.State == "running" {
 			return a.call(ctx, t.ProjectID, "tasks.renew", id("renew"), map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID}, nil)
 		}
 		return nil
 	}
-	for _, r := range run.Cleanup {
-		if r.Status != "closed" {
-			return a.unknown(ctx, t, map[string]any{"run": run, "stage": "cleanup"})
-		}
-	}
-	b, err = a.Engine.Call(ctx, "device.list", "", id("release"), map[string]any{"refresh": true})
-	if err != nil {
-		return err
-	}
-	devices, err := readDevices(b)
-	if err != nil {
-		return err
-	}
-	released := false
-	for _, d := range devices {
-		if d.DeviceID == t.Lease.DeviceID && d.PlatformIdentityRef == t.Lease.HardwareID && !d.Fenced && d.ActiveInputID == "" && d.HoldID == "" {
-			released = true
-		}
-	}
-	if !released {
-		return a.unknown(ctx, t, map[string]any{"run": run, "stage": "device_release"})
+	if !runCriticalCleanupClosed(run) {
+		return a.unknown(ctx, t, map[string]any{"run": run, "stage": "cleanup"})
 	}
 	result := map[string]any{"run": run}
 	report, reportErr := a.Engine.Call(ctx, "report.get", workspace, id("report"), map[string]any{"runId": run.RunID})
+	var originalReport *contracts.RunReport
 	if reportErr == nil {
-		var decoded contracts.RunReport
-		decoded, reportErr = readTyped[contracts.RunReport](report, "RunReport")
-		if reportErr == nil && (decoded.WorkspaceID != workspace || decoded.Run.RunID != run.RunID || decoded.Run.WorkspaceID != workspace || decoded.Run.DefinitionHash != run.DefinitionHash || len(decoded.Run.DeviceIDs) != 1 || decoded.Run.DeviceIDs[0] != t.Lease.DeviceID) {
-			reportErr = fail("HUB_ENGINE_RUN_MISMATCH")
+		decoded, decodeErr := readRunReport(report, run)
+		reportErr = decodeErr
+		if decodeErr == nil {
+			originalReport = &decoded
 		}
+	}
+	if !runDeviceReleaseProven(run, t.Lease.DeviceID, originalReport) {
+		result["stage"] = "device_release"
+		if reportErr != nil {
+			result["evidenceFailure"] = reportErr.Error()
+		}
+		return a.unknown(ctx, t, result)
 	}
 	var archiveFatal error
 	if reportErr == nil {
 		var artifact Artifact
 		reportErr = a.call(ctx, t.ProjectID, "artifacts.put", t.Lease.ID+"_report", map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID, "name": "report.json", "contentType": "application/json", "body": base64.StdEncoding.EncodeToString(report)}, &artifact)
+		if reportErr != nil {
+			// Resolve only this upload's original receipt. A later report read may
+			// carry a reconciliation supplement; it cannot replace bytes already
+			// committed under the original upload identity.
+			if original, raw, readErr := a.originalReportUpload(ctx, t, run); readErr == nil {
+				artifact, report, reportErr = original, raw, nil
+			}
+		}
+		if reportErr == nil && (artifact.TaskID != t.ID || artifact.Name != "report.json" || artifact.ContentType != "application/json" || artifact.Size != int64(len(report)) || artifact.SHA256 != digest(report)) {
+			reportErr = fail("HUB_ARCHIVE_ARTIFACT_MISMATCH")
+		}
 		if reportErr == nil {
 			result["reportArtifactId"] = artifact.ID
 			var trace Artifact
@@ -503,6 +555,12 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 	if reportErr != nil {
 		result["evidenceFailure"] = reportErr.Error()
 	}
+	if result["reportArtifactId"] == nil && !runDeviceReleaseProven(run, t.Lease.DeviceID, nil) {
+		// A no-holder run needs the actual sealed empty inventory in its stored
+		// report. An unconfirmed upload cannot consume the completion identity.
+		result["stage"] = "report_archive"
+		return a.unknown(ctx, t, result)
+	}
 	outcome := "failed"
 	if run.Verdict.ExitCode == 0 {
 		outcome = "completed"
@@ -512,6 +570,35 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 	}
 	return archiveFatal
 }
+
+func (a *Agent) originalReportUpload(ctx context.Context, t Task, run contracts.Run) (Artifact, []byte, error) {
+	var receipt struct {
+		Response *Response `json:"response"`
+	}
+	if err := a.call(ctx, t.ProjectID, "requests.get", id("report_upload_readback"), map[string]any{"requestId": t.Lease.ID + "_report"}, &receipt); err != nil {
+		return Artifact{}, nil, err
+	}
+	response := receipt.Response
+	if response == nil || response.Protocol != Protocol || response.RequestID != t.Lease.ID+"_report" || response.Error != nil || valid(a.Hub.schemas.methods["artifacts.put"].result, response.Result) != nil {
+		return Artifact{}, nil, fail("HUB_ARCHIVE_ARTIFACT_MISMATCH")
+	}
+	var artifact, stored Artifact
+	if err := json.Unmarshal(response.Result, &artifact); err != nil {
+		return Artifact{}, nil, err
+	}
+	if err := a.call(ctx, t.ProjectID, "artifacts.get", id("report_upload_bytes"), map[string]any{"artifactId": artifact.ID}, &stored); err != nil {
+		return Artifact{}, nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(stored.Body)
+	if err != nil || stored.ID != artifact.ID || stored.TaskID != t.ID || stored.SHA256 != artifact.SHA256 {
+		return Artifact{}, nil, fail("HUB_ARCHIVE_ARTIFACT_MISMATCH")
+	}
+	if _, err := readRunReport(raw, run); err != nil {
+		return Artifact{}, nil, err
+	}
+	return artifact, raw, nil
+}
+
 func (a *Agent) unknown(ctx context.Context, t Task, result any) error {
 	p := map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID, "outcome": "unknown", "result": result}
 	if t.Lease.EngineRequestID != "" {

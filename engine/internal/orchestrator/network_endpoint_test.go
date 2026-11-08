@@ -81,7 +81,12 @@ func (*managedRouteProbe) ProxyPorts(context.Context, contracts.Device) (map[int
 func (*managedRouteProbe) OpenProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
 	return proxyroute.Proof("fixture-ready", r), nil
 }
-func (*managedRouteProbe) CloseProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
+func (*managedRouteProbe) CloseProxyRoute(_ context.Context, r proxyroute.Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
+	if r.Kind == "reverse" {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	return proxyroute.Proof("fixture-closed", r), nil
 }
 func (*managedRouteProbe) ConfirmProxyRouteAbsent(_ context.Context, r proxyroute.Route) (string, error) {

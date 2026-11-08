@@ -54,7 +54,11 @@ func writeRunWaitError(output io.Writer, result json.RawMessage, err error) {
 	if call := structuredCallError(err); call != nil {
 		details = call
 	}
-	_ = json.NewEncoder(output).Encode(map[string]any{"runId": run.RunID, "error": details})
+	response := map[string]any{"runId": run.RunID, "error": details}
+	if run.RunID != "" {
+		response["lastObservedRun"] = result
+	}
+	_ = json.NewEncoder(output).Encode(response)
 }
 
 // Engine verdicts retain their richer states in JSON. The human CLI maps those

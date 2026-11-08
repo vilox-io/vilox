@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Own Lab routes and one exact Engine run through its final settlement.
 
-The output journals actual preparation and run ownership. Collection freezes the
-route receipts; cancellation settles that exact run before retiring its routes.
+The output journals actual preparation and run ownership. Collection captures the
+route receipts in an immutable TypeScript definition; execution is explicitly a
+draft run, not publication. Cancellation settles that exact run before retiring
+its routes.
 The Engine owns every carrier mutation; this program never invokes ADB or HDC.
 """
 import argparse
@@ -242,7 +244,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     if read_instance(selected_origin) != instance:
                         raise ValueError('the explicit LAN origin is a different Lab server process')
                 elif device_id in lan_origins:
-                    raise ValueError('iOS simulator uses the host loopback origin')
+                    raise ValueError('iOS simulator uses the explicit host origin, not a per-device LAN override')
             else:
                 raise ValueError('selected device platform/runtime cannot express the route')
             request['hostOrigin'] = selected_origin
@@ -342,6 +344,8 @@ def read_run(value, engine, intent):
             or value.get('workspaceId') != engine.workspace
             or value.get('definitionHash') != intent['definitionHash']
             or value.get('deviceIds') != intent['deviceIds']
+            or value.get('kind') != intent['kind']
+            or value.get('coverageTargets') != intent['coverageTargets']
             or intent.get('runId') and value['runId'] != intent['runId']):
         raise ValueError('Engine did not return the exact owned run')
     intent['runId'], intent['run'] = value['runId'], value
@@ -392,14 +396,22 @@ def settle_run(engine, output, receipt, timeout):
 
 
 def collect_and_run(engine, entries, devices, output, config, receipt):
+    coverage_targets = []
+    for device_id in devices:
+        selected_device = engine.call('device.readiness', {'deviceId': device_id})
+        if (not isinstance(selected_device, dict) or selected_device.get('deviceId') != device_id
+                or selected_device.get('platform') not in ('android', 'ios', 'harmony')
+                or selected_device.get('kind') not in ('simulator', 'physical')):
+            raise ValueError('selected Lab device has no exact platform/runtime coverage')
+        coverage_targets.append({'platform': selected_device['platform'],
+                                 'runtimeKind': selected_device['kind'],
+                                 'requiredDeviceId': device_id})
     collected = engine.call('case.collect', {'entryPoints': entries, 'config': config})
     if not isinstance(collected, dict) or not isinstance(collected.get('definitionHash'), str) or not collected['definitionHash']:
         raise ValueError('Engine did not return the collected Lab definition')
     definition = collected['definitionHash']
-    frozen = engine.call('case.freeze', {'collectionId': definition})
-    if not isinstance(frozen, dict) or frozen.get('definitionHash') != definition:
-        raise ValueError('Engine did not freeze the exact prepared Lab definition')
-    intent = {'definitionHash': definition, 'deviceIds': devices,
+    intent = {'definitionHash': definition, 'deviceIds': devices, 'kind': 'draft',
+              'coverageTargets': coverage_targets,
               'startRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'state': 'starting'}
     receipt['lifecycle']['run'] = intent
     try:
@@ -408,7 +420,8 @@ def collect_and_run(engine, entries, devices, output, config, receipt):
         intent['state'] = 'not_started'
         raise
     try:
-        value = engine.call('run.start', {'definitionHash': definition, 'deviceIds': devices}, intent['startRequestId'])
+        value = engine.call('run.start', {'definitionHash': definition, 'deviceIds': devices,
+                                         'kind': 'draft', 'coverageTargets': coverage_targets}, intent['startRequestId'])
     except RPCError as error:
         intent['startError'] = error.code
         if not error.unknown:
@@ -446,7 +459,8 @@ def main():
     parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN')
     parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--entry-point', required=True, action='append')
+    parser.add_argument('--entry-point', required=True, action='append',
+                        help='TypeScript entry to collect and execute as a draft; does not publish a case version')
     parser.add_argument('--tls-fixture-receipt', type=Path,
                         help='explicit Lab fixture TLS receipt; scopes iOS App trust without modifying system trust')
     parser.add_argument('--settle-timeout', type=float, default=30, help='seconds to observe cancellation settlement before retaining routes')

@@ -70,6 +70,23 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
 	}
 	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
+		// Synchronize the native journal's observed finite prefix before fixing
+		// the host publication boundary. Native IO cannot hold admission;
+		// reacquire the owner and recording revision before publishing it.
+		binding.admission.Unlock()
+		if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
+			return recording.NetworkRecording, err
+		}
+		binding, guards, err = n.lockAttemptBinding(ctx, workspace, bindingID)
+		if err != nil {
+			return recording.NetworkRecording, err
+		}
+		revision, err = n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
+		if err == nil && (recording.BindingID != bindingID || recording.AttemptID != binding.Info.AttemptID) {
+			err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
+		}
+	}
+	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
 		var seq string
 		seq, err = n.DB.Seq(ctx)
 		if err == nil {
@@ -104,9 +121,12 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	retained := 0
 	defer func() { n.ruleMemory.release(workspace, retained) }()
 	after := recording.AfterSeq
+	coverageGap, captureSynchronized := false, false
+	coverageRefs := map[string]bool{}
 	for {
 		wake := n.DB.Wake()
 		pending := false
+		memberChanged := false
 		_, _, err := n.DB.Snapshot(readCtx, func(read context.Context) (any, error) {
 			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 				return nil, err
@@ -120,6 +140,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 					if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
 						continue
 					}
+					memberChanged = true
 					var flow contracts.Flow
 					if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 						return nil, err
@@ -154,7 +175,27 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			pending = pending || member.flow.Lifecycle == "open" || member.flow.Lifecycle == ""
 		}
 		if !pending {
-			break
+			// Native journals contain transport observations/coverage, not Flow
+			// payloads. Host producers may nevertheless publish member updates
+			// during their finite drain. Consume those updates before sealing.
+			// Unrelated requests after ThroughSeq need only one catch-up read;
+			// they cannot keep this already closed membership window alive.
+			if captureSynchronized && !memberChanged {
+				break
+			}
+			_, coverage, hostChanged, err := n.syncAttemptCaptureWindowFacts(readCtx, workspace, binding, recording.AfterSeq, after, *recording.ThroughSeq)
+			if err != nil {
+				return recording.NetworkRecording, err
+			}
+			coverageGap = coverageGap || coverage.Gap
+			for _, ref := range coverage.EvidenceRefs {
+				coverageRefs[ref] = true
+			}
+			captureSynchronized = true
+			if !hostChanged {
+				break
+			}
+			continue
 		}
 		select {
 		case <-readCtx.Done():
@@ -167,16 +208,14 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		ordered = append(ordered, member)
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
-	archive := contracts.NetworkReplayArchive{Version: 1, Entries: []contracts.NetworkReplayEntry{}}
+	archive := contracts.NetworkRecordingArchive{Kind: "vilox-network-observation", Version: 1, RecordingID: recording.RecordingID, BindingID: recording.BindingID, AttemptID: recording.AttemptID, Entries: []contracts.NetworkRecordedEntry{}}
+	replay := contracts.NetworkReplayArchive{Version: 1, Entries: []contracts.NetworkReplayEntry{}}
+	replayReason := ""
 	recording.State, recording.Count = "complete", int64(len(ordered))
-	gap, err := n.DB.NetworkCaptureGap(readCtx, workspace, bindingID, recording.AfterSeq, *recording.ThroughSeq)
-	if err != nil {
-		return recording.NetworkRecording, err
-	}
-	if gap {
+	if coverageGap {
 		recording.State = "incomplete"
 	}
-	refs := map[string]bool{}
+	refs := coverageRefs
 	archiveBytes := 0
 	defer func() { n.ruleMemory.release(workspace, archiveBytes) }()
 	reserve := func(size int) error {
@@ -187,7 +226,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		return nil
 	}
 	for _, member := range ordered {
-		entry, complete, err := n.recordedEntry(readCtx, workspace, member.flow, reserve)
+		entry, complete, err := n.recordingObservation(readCtx, workspace, member.flow, reserve)
 		if err != nil {
 			return recording.NetworkRecording, err
 		}
@@ -198,16 +237,33 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			recording.State = "incomplete"
 		} else {
 			archive.Entries = append(archive.Entries, entry)
+			if replayReason == "" {
+				replayEntry, available, err := n.recordedEntry(readCtx, workspace, member.flow, reserve)
+				if err != nil {
+					return recording.NetworkRecording, err
+				}
+				if available {
+					replay.Entries = append(replay.Entries, replayEntry)
+				} else {
+					replayReason = recordingReplayUnsupported(member.flow)
+				}
+			}
 		}
 	}
 	for ref := range refs {
 		recording.EvidenceRefs = append(recording.EvidenceRefs, ref)
 	}
 	sort.Strings(recording.EvidenceRefs)
-	return n.publishRecording(readCtx, workspace, bindingID, recording, archive)
+	if recording.State == "complete" {
+		recording.Replay = &contracts.NetworkRecordingReplay{Status: "available"}
+		if replayReason != "" {
+			recording.Replay = &contracts.NetworkRecordingReplay{Status: "unsupported", Reason: replayReason}
+		}
+	}
+	return n.publishRecording(readCtx, workspace, bindingID, recording, archive, replay)
 }
 
-func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkReplayArchive) (contracts.NetworkRecording, error) {
+func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkRecordingArchive, replay contracts.NetworkReplayArchive) (contracts.NetworkRecording, error) {
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return recording.NetworkRecording, err
@@ -224,13 +280,35 @@ func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID st
 		err := n.DB.Batch(ctx, append(guards, doc), "network.recording_stopped", recording.RecordingID, map[string]any{"complete": false})
 		return recording.NetworkRecording, err
 	}
+	if current.WorkspaceID != workspace || current.BindingID != bindingID || current.AttemptID != binding.Info.AttemptID || current.ThroughSeq == nil || recording.ThroughSeq == nil || *current.ThroughSeq != *recording.ThroughSeq || current.AfterSeq != recording.AfterSeq {
+		return recording.NetworkRecording, errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
+	}
+	if err := contracts.Validate("NetworkRecordingArchive", archive); err != nil {
+		return recording.NetworkRecording, err
+	}
 	raw, err := json.Marshal(archive)
 	if err != nil {
 		return recording.NetworkRecording, err
 	}
-	_, release, err := n.Evidence.PutStagePinned(ctx, workspace, []evidence.StageWrite{{Kind: "network_replay_archive", Body: raw}}, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+	writes := []evidence.StageWrite{{Kind: "network_recording_archive", Body: raw}}
+	var replayRaw []byte
+	if recording.Replay != nil && recording.Replay.Status == "available" {
+		if err := contracts.Validate("NetworkReplayArchive", replay); err != nil {
+			return recording.NetworkRecording, err
+		}
+		replayRaw, err = json.Marshal(replay)
+		if err != nil {
+			return recording.NetworkRecording, err
+		}
+		writes = append(writes, evidence.StageWrite{Kind: "network_replay_archive", Body: replayRaw})
+	}
+	_, release, err := n.Evidence.PutStagePinned(ctx, workspace, writes, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		recording.ArchiveEvidenceID, recording.ArchiveHash = items[0].EvidenceID, digest.Hash(raw)
 		recording.EvidenceRefs = append(recording.EvidenceRefs, items[0].EvidenceID)
+		if len(items) == 2 {
+			recording.Replay.ArchiveEvidenceID, recording.Replay.ArchiveHash = items[1].EvidenceID, digest.Hash(replayRaw)
+			recording.EvidenceRefs = append(recording.EvidenceRefs, items[1].EvidenceID)
+		}
 		doc.Value = recording
 		return append(guards, doc), []store.EventData{{Workspace: workspace, Kind: "network.recording_stopped", Subject: recording.RecordingID, Data: map[string]any{"complete": true}}}, nil
 	})

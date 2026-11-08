@@ -28,7 +28,7 @@ func globalFlags(args []string) (global, command []string) {
 		}
 		command = append(command, arg)
 		// Catalog options all carry values; local engine booleans do not.
-		if isOption && !assigned && name != "drain" && name != "wait" && name != "h" && name != "help" && name != "allow-flaky" && name != "watch" && name != "debug" && i+1 < len(args) {
+		if isOption && !assigned && name != "drain" && name != "wait" && name != "if-needed" && name != "h" && name != "help" && name != "allow-flaky" && name != "watch" && name != "debug" && i+1 < len(args) {
 			i++
 			command = append(command, args[i])
 		}

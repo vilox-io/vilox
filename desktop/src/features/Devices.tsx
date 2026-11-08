@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { call, requestReference, StudioError } from "../bridge";
+import { call, requestReference, requestResultUnconfirmed, StudioError } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -13,6 +13,7 @@ import type {
   Flow,
   EvidenceItem,
   CaseDraftBase,
+  NativeInput,
 } from "../generated/protocol";
 import {
   Badge,
@@ -26,7 +27,7 @@ import {
 import { DevicePreparation } from "./DevicePreparation";
 import { deviceState, canObserve, canInput, deviceCarriers } from "../device-state";
 import { Preview } from "../Preview";
-import { createCanvasGesture, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
+import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
 
 import { captureNativeSelection, nativeNodes, prepareNativeSelection, rebindNativeSelection, selectedNativeNode, type NativeSelection } from "../native-selection";
@@ -35,6 +36,15 @@ import { ManualTextInput } from "./ManualTextInput";
 import { InspectorOverlay, InspectorSelection } from "./Inspector";
 import { selectorSuggestions } from "../inspector";
 import { AppSDKTools } from "./AppSDKTools";
+import { ManualInputReceipt, publicInputReceipt, type ManualInputReceiptFacts } from "./ManualInputReceipt";
+const canvasCancellationNotice: Record<CanvasCancellation, string> = {
+  pointer: "主指针或按键状态已变化",
+  surface: "采集画面、布局或操作资格已变化",
+  outside: "指针已离开设备画面范围",
+  clock: "指针事件时序无效",
+  duration: "滑动须持续 0.1–3 秒",
+  returned: "拖动回到起点",
+};
 export function DeviceCard({
   device: d,
   preparation,
@@ -65,24 +75,28 @@ export function DeviceCard({
       ? manualHold : null;
   const nativeReady = canObserve(d);
   const ownerKey = [workspace, d.deviceId, hold?.holdId ?? "", hold?.epoch ?? "", d.epoch].join(":");
+  const receiptScope = JSON.stringify([workspace, d.deviceId]);
   const sessionKey = [ownerKey, d.connectionGeneration ?? "", d.control?.sessionId ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
   const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
   const [readyKey, setReadyKey] = useState("");
   const [controlHold, setControlHold] = useState("");
   const [unknownKey, setUnknownKey] = useState("");
   const [pendingKey, setPendingKey] = useState("");
-  const [recoveringKey, setRecoveringKey] = useState("");
-  const [sessionError, setSessionError] = useState<{ key: string; message: string } | null>(null);
+  const [readingOwner, setReadingOwner] = useState("");
+  const [sessionError, setSessionError] = useState<{ owner: string; message: string } | null>(null);
+  const initialRead = useRef<{ owner: string; holdId: string } | null>(null);
+  const [inputReceipt, setInputReceipt] = useState<{ scope: string; value: ManualInputReceiptFacts } | null>(null);
   const pending = useRef("");
   const capture = useRef(0);
-  const latest = useRef({ key: sessionKey, owner: ownerKey, online, mounted: true, controllable: false, observationId: "" });
+  const latest = useRef({ key: sessionKey, owner: ownerKey, receiptScope, online, mounted: true, controllable: false, readable: false, activeInputId: d.activeInputId ?? "", observationId: "" });
   const hasUnknown = unknownKey === ownerKey;
   const state = deviceState(d, preparation, hold, hasUnknown);
-  const eligible = !!hold && nativeReady && !d.fenced && hold.state !== "needs_attention" && !d.activeInputId && !hasUnknown;
+  const readable = !!hold && nativeReady && !d.fenced && hold.state !== "needs_attention" && !hasUnknown;
+  const eligible = readable && !d.activeInputId;
   const visibleFrame = frame?.key === sessionKey && eligible ? frame : null;
   const observation = visibleFrame?.observation ?? null;
   const image = visibleFrame?.image ?? "";
-  latest.current = { ...latest.current, key: sessionKey, owner: ownerKey, online, controllable: eligible, observationId: observation?.obsId ?? "" };
+  latest.current = { ...latest.current, key: sessionKey, owner: ownerKey, receiptScope, online, controllable: eligible, readable, activeInputId: d.activeInputId ?? "", observationId: observation?.obsId ?? "" };
   const [recordNotice, setRecordNotice] = useState("");
   const [recordingView, setRecordingView] = useState<RecordingView>({ key: sessionKey, busy: false, message: "" });
   const recorder = useMemo(() => recordingClient({ workspace, device: d.deviceId, hold: hold?.holdId ?? "", epoch: hold?.epoch ?? d.epoch,
@@ -99,23 +113,30 @@ export function DeviceCard({
   const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
   const [setup, setSetup] = useState(false);
   const preparationClosed=preparation?.state==="resources_closed";
-  const [focused, setFocused] = useState(false);
-  const acting = pendingKey === ownerKey || recoveringKey === sessionKey || recordingState?.busy === true || !!recordingState?.pending;
+  const canvasFrame = useRef<HTMLDivElement>(null);
+  const acting = pendingKey === ownerKey || readingOwner === ownerKey || recordingState?.busy === true || !!recordingState?.pending;
   const blocked = !online || !eligible || readyKey !== sessionKey || !observation || acting;
+  const supportedKeys = d.capabilities.key?.supportedKeys ?? [];
   const [canvasNotice, setCanvasNotice] = useState("");
   const gesture = useRef(createCanvasGesture());
-  const canvasSequence = useRef<{ frame: HTMLDivElement; surface: HTMLImageElement; pointerId: number; cleanup: () => void } | null>(null);
+  const canvasSequence = useRef<{ frame: HTMLDivElement; surface: HTMLImageElement; pointerId: number; cleanup: () => void; cancelled?: string } | null>(null);
   const viewportKey = JSON.stringify(observation?.viewport ?? null);
   const canvasPermissions = [canInput(d, "tap"), canInput(d, "swipe")].join(":");
   const canvasContext = useRef({ allowed: false, sessionKey, ownerKey, observationId: "", viewport: viewportKey,
     physicalSize: [] as number[], image: "", permissions: canvasPermissions });
-  if (canvasContext.current.permissions !== canvasPermissions) gesture.current.cancel();
+  if (canvasContext.current.permissions !== canvasPermissions) {
+    if (canvasSequence.current) canvasSequence.current.cancelled ??= "操作权限已变化";
+    gesture.current.cancel();
+  }
   canvasContext.current = { allowed: workspaceView !== "inspector" && !blocked && !preview && (canInput(d, "tap") || canInput(d, "swipe")), sessionKey, ownerKey, observationId: observation?.obsId ?? "",
     viewport: viewportKey, physicalSize: Array.isArray(observation?.viewport.physicalSize) ? observation.viewport.physicalSize : [], image, permissions: canvasPermissions };
   // Invalidate synchronously even when a blocked render is immediately followed
   // by an eligible one. A gesture never resumes across an upstream block.
-  if (blocked || preview || workspaceView === "inspector") gesture.current.cancel();
-  function cancelCanvasGesture() {
+  if (blocked || preview || workspaceView === "inspector") {
+    if (canvasSequence.current) canvasSequence.current.cancelled ??= "当前画面或操作资格已变化";
+    gesture.current.cancel();
+  }
+  function cancelCanvasGesture(reason?: string) {
     gesture.current.cancel();
     const sequence = canvasSequence.current;
     canvasSequence.current = null;
@@ -123,6 +144,7 @@ export function DeviceCard({
     sequence.cleanup();
     try { if (sequence.frame.hasPointerCapture(sequence.pointerId)) sequence.frame.releasePointerCapture(sequence.pointerId); }
     catch { /* Cancellation never submits an input. */ }
+    if (reason && latest.current.mounted) setCanvasNotice(`尚未派发：${sequence.cancelled ?? reason}，未提交输入。`);
   }
   function canvasSurface(frame: HTMLDivElement, surface: HTMLImageElement): CanvasSurface | null {
     const context = canvasContext.current;
@@ -144,22 +166,29 @@ export function DeviceCard({
       button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY, timeStamp: event.timeStamp };
   }
   function beginCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
-    if (canvasSequence.current) { cancelCanvasGesture(); return; }
+    if (canvasSequence.current) { cancelCanvasGesture("出现了另一段指针手势"); return; }
     const frame = event.currentTarget;
     const surface = frame.querySelector<HTMLImageElement>("img[data-control-surface]");
     if (!surface || event.target !== surface) return;
     const snapshot = canvasSurface(frame, surface);
-    if (!snapshot || !gesture.current.begin(snapshot, canvasPointer(event))) return;
+    if (!snapshot) { setCanvasNotice("尚未派发：当前画面或操作资格不可用，未提交输入。"); return; }
+    if (!gesture.current.begin(snapshot, canvasPointer(event))) {
+      setCanvasNotice("尚未派发：未形成有效画布起点，请使用画面范围内的单个主指针。");
+      return;
+    }
     event.preventDefault();
-    setCanvasNotice("");
-    const interrupt = () => { if (canvasSequence.current === sequence) cancelCanvasGesture(); };
+    // Keep focus and feedback changes from scheduling a React layout update
+    // between this geometry snapshot and pointerup.
+    const interrupt = (reason: string) => { if (canvasSequence.current === sequence) cancelCanvasGesture(reason); };
+    const blur = () => interrupt("窗口失去焦点");
+    const resize = () => interrupt("窗口尺寸已变化");
     const otherPointer = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId || !next.isPrimary || next.button !== 0) interrupt();
+      if (next.pointerId !== event.pointerId || !next.isPrimary || next.button !== 0) interrupt("出现了其他指针或按键");
     };
     let resized: ResizeObserver | undefined;
     const cleanup = () => {
-      window.removeEventListener("blur", interrupt);
-      window.removeEventListener("resize", interrupt);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("pointerdown", otherPointer, true);
       resized?.disconnect();
     };
@@ -170,37 +199,38 @@ export function DeviceCard({
           typeof frame.releasePointerCapture !== "function") throw new Error("POINTER_CAPTURE_UNAVAILABLE");
       frame.setPointerCapture(event.pointerId);
       if (!frame.hasPointerCapture(event.pointerId)) throw new Error("POINTER_CAPTURE_UNAVAILABLE");
-      window.addEventListener("blur", interrupt);
-      window.addEventListener("resize", interrupt);
+      window.addEventListener("blur", blur);
+      window.addEventListener("resize", resize);
       window.addEventListener("pointerdown", otherPointer, true);
       if (typeof ResizeObserver === "function") {
         resized = new ResizeObserver(() => {
           const currentSurface = canvasSurface(frame, surface);
-          if (!currentSurface || currentSurface.rect.left !== snapshot.rect.left || currentSurface.rect.top !== snapshot.rect.top ||
-              currentSurface.rect.width !== snapshot.rect.width || currentSurface.rect.height !== snapshot.rect.height) interrupt();
+          if (!currentSurface) interrupt("画面、操作资格或指针捕获已变化");
+          else if (currentSurface.rect.left !== snapshot.rect.left || currentSurface.rect.top !== snapshot.rect.top ||
+              currentSurface.rect.width !== snapshot.rect.width || currentSurface.rect.height !== snapshot.rect.height) interrupt("画布布局已变化");
         });
         resized.observe(surface);
       }
       frame.focus({ preventScroll: true });
     } catch {
-      cancelCanvasGesture();
-      setCanvasNotice("尚未执行：当前画布无法保持完整指针手势，请使用元素控件操作。");
+      cancelCanvasGesture("当前画布无法保持指针捕获或焦点，请使用元素控件操作");
     }
   }
   function moveCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
     const sequence = canvasSequence.current;
-    if (!sequence || !gesture.current.active()) { if (sequence) cancelCanvasGesture(); return; }
+    if (!sequence || !gesture.current.active()) {
+      if (sequence) cancelCanvasGesture(sequence.cancelled ?? "手势已中断");
+      return;
+    }
     event.preventDefault();
     try {
       const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
       for (const sample of [...coalesced, event.nativeEvent]) {
-        if (gesture.current.move(canvasSurface(sequence.frame, sequence.surface), canvasPointer(sample))) {
-          cancelCanvasGesture(); return;
-        }
+        const rejected = gesture.current.move(canvasSurface(sequence.frame, sequence.surface), canvasPointer(sample));
+        if (rejected) { cancelCanvasGesture(canvasCancellationNotice[rejected]); return; }
       }
     } catch {
-      cancelCanvasGesture();
-      setCanvasNotice("尚未执行：无法确认完整指针轨迹，请重新操作。");
+      cancelCanvasGesture("无法确认完整指针轨迹");
     }
   }
   function finishCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
@@ -210,20 +240,24 @@ export function DeviceCard({
     const snapshot = canvasSurface(sequence.frame, sequence.surface);
     const result = gesture.current.finish(snapshot, canvasPointer(event));
     cancelCanvasGesture();
-    if (!result) return;
+    if (!result) { setCanvasNotice(`尚未派发：${sequence.cancelled ?? "手势已中断"}，未提交输入。`); return; }
     if ("cancelled" in result) {
-      setCanvasNotice(result.cancelled === "duration" ? "尚未执行：滑动须持续 0.1–3 秒，未提交输入。"
-        : result.cancelled === "returned" ? "尚未执行：拖动回到起点，未提交输入。" : "尚未执行：手势期间画面或指针已变化。");
+      setCanvasNotice(`尚未派发：${canvasCancellationNotice[result.cancelled]}，未提交输入。`);
       return;
     }
-    if (!snapshot || snapshot.sessionKey !== sessionKey || snapshot.observationId !== observation?.obsId) return;
+    if (!snapshot || snapshot.sessionKey !== sessionKey || snapshot.observationId !== observation?.obsId) {
+      setCanvasNotice("尚未派发：控制来源或采集画面已变化，未提交输入。"); return;
+    }
+    if (!canInput(d, result.operation) || recorded && !["recording", "stopped"].includes(recorded.state)) {
+      setCanvasNotice("尚未派发：当前操作权限或录制状态不允许此手势，未提交输入。"); return;
+    }
+    setCanvasNotice("");
     void input(result.operation, result.params);
   }
   useEffect(() => {
-    cancelCanvasGesture();
-    setCanvasNotice("");
-    return cancelCanvasGesture;
-  }, [sessionKey, observation?.obsId, viewportKey, image, blocked, preview, canvasPermissions]);
+    cancelCanvasGesture(canvasSequence.current?.cancelled ?? "采集画面、视口或控制状态已变化");
+  }, [sessionKey, observation?.obsId, viewportKey, image, blocked, preview, canvasPermissions, workspaceView]);
+  useEffect(() => () => cancelCanvasGesture(), []);
   function current(key: string) {
     return latest.current.mounted && latest.current.online && latest.current.key === key;
   }
@@ -235,57 +269,76 @@ export function DeviceCard({
   function sameOwner(owner: string) {
     return latest.current.mounted && latest.current.owner === owner;
   }
+  function retainInputReceipt(value: ManualInputReceiptFacts) {
+    if (latest.current.mounted && latest.current.receiptScope === receiptScope)
+      setInputReceipt({ scope: receiptScope, value });
+  }
   useEffect(() => {
     latest.current.mounted = true;
-    return () => { latest.current.mounted = false; capture.current++; };
+    return () => { latest.current.mounted = false; capture.current++; initialRead.current = null; };
   }, []);
   useEffect(() => {
     capture.current++;
-    setFrame(null); setReadyKey(""); setRecoveringKey(""); setPreview(null); setSelection(null);
-    setRecordNotice(""); setFocused(false);
-    setSessionError(null);
+    setFrame(null); setReadyKey(""); setPreview(null); setSelection(null);
+    setRecordNotice(""); canvasFrame.current?.blur();
   }, [sessionKey]);
+  useEffect(() => {
+    setReadingOwner(""); setSessionError(null);
+  }, [ownerKey]);
   useEffect(() => {
     recorder.attach(); setRecordingView(recorder.snapshot());
     if (online && hold) void recorder.read().catch(error => { if (current(sessionKey)) setRecordNotice(error instanceof Error ? error.message : "录制状态不可用"); });
     return () => recorder.detach();
   }, [recorder, online]);
-  async function observe(h: Hold, key: string, alive = () => current(key), captured?: Observation) {
+  async function observe(h: Hold, key: string, alive = () => current(key), captured?: Observation, settledInputId?: string) {
     const version = ++capture.current;
+    // The settled RPC may arrive before the snapshot clears that exact input.
+    // Only this confirmed input can bridge that display lag; input admission
+    // and frame visibility still require the full idle/eligible predicate.
+    const usable = () => alive() && version === capture.current && (settledInputId
+      ? latest.current.readable && (!latest.current.activeInputId || latest.current.activeInputId === settledInputId)
+      : latest.current.controllable);
     const obs = captured ?? await call("manual.observe", workspace, { holdId: h.holdId });
-    if (!alive() || !latest.current.controllable || version !== capture.current) return false;
+    if (!usable() || settledInputId && (!obs.afterSettled || obs.afterInput !== settledInputId)) return false;
     let nextImage = "";
     if (obs.screenshotRef) {
       const ev = await call("evidence.read", workspace, { evidenceId: obs.screenshotRef });
-      if (!alive() || !latest.current.controllable || version !== capture.current) return false;
+      if (!usable()) return false;
       nextImage = "data:image/png;base64," + ev.base64;
     }
-    setSelection((previous) => alive() && latest.current.controllable && version === capture.current
-      ? rebindNativeSelection(previous, key, obs) : previous);
+    setSelection((previous) => usable() ? rebindNativeSelection(previous, key, obs) : previous);
     setFrame({ key, observation: obs, image: nextImage });
     setReadyKey(key); setSessionError(null);
     return true;
   }
-  function unavailable(key: string, error: unknown) {
-    if (!current(key)) return;
+  function unavailable(error: unknown) {
+    if (!sameOwner(ownerKey)) return;
     capture.current++;
     setReadyKey(""); setFrame(null); setSelection(null);
-    setSessionError({ key, message: error instanceof Error ? error.message : "会话不可用，请核对执行引擎状态" });
+    setSessionError({ owner: ownerKey, message: error instanceof StudioError ? `${error.code}：${error.message}`
+      : error instanceof Error ? error.message : "会话不可用，请核对执行引擎状态" });
+  }
+  async function readFrame(h: Hold, key: string) {
+    setReadingOwner(ownerKey); setSessionError(null);
+    try {
+      await call("manual.renew", workspace, { holdId: h.holdId });
+      if (!sameOwner(ownerKey)) return;
+      const captured = current(key) && latest.current.controllable && await observe(h, key);
+      if (!captured && sameOwner(ownerKey)) throw new StudioError("MANUAL_READ_CONTEXT_CHANGED",
+        "执行连接或控制资格已变化，本次画面读取已结束；请核对状态后更新画面。");
+    } finally {
+      if (sameOwner(ownerKey)) setReadingOwner("");
+    }
   }
   // Merely viewing devices must not join or renew a CLI-owned session. Only
-  // an explicit control/update action in this view enables its native reads.
+  // an explicit open creates one initial read. Consume it before dispatch so
+  // session replacement cannot retry a failed read or hide its owner-scoped error.
   useEffect(() => {
-    if (!online || !hold || controlHold !== hold.holdId || !eligible || pending.current === ownerKey || (readyKey === sessionKey && frame?.key === sessionKey)) return;
-    const h = hold; const key = sessionKey; let disposed = false;
-    const alive = () => !disposed && current(key);
-    setRecoveringKey(key);
-    void (async () => {
-      await call("manual.renew", workspace, { holdId: h.holdId });
-      if (!alive() || !latest.current.controllable) return;
-      await observe(h, key, alive);
-    })().catch((error) => { if (alive()) unavailable(key, error); })
-      .finally(() => { if (alive()) setRecoveringKey(""); });
-    return () => { disposed = true; if (current(key)) setRecoveringKey(""); };
+    const request = initialRead.current;
+    if (!request || request.owner !== ownerKey || !online || !hold || request.holdId !== hold.holdId ||
+        controlHold !== hold.holdId || !eligible || pending.current === ownerKey) return;
+    initialRead.current = null;
+    void readFrame(hold, sessionKey).catch(unavailable);
   }, [sessionKey, online, d.fenced, d.activeInputId, hold?.state, unknownKey, pendingKey, controlHold]);
   useEffect(() => {
     if (!online || !nativeReady || !hold || controlHold !== hold.holdId || d.fenced || hasUnknown || !["active", "offline_hold"].includes(hold.state)) return;
@@ -294,7 +347,7 @@ export function DeviceCard({
       if (disposed || !current(key)) return;
       void call("manual.renew", workspace, { holdId: h.holdId }).catch((error) => {
         clearInterval(timer);
-        if (!disposed) unavailable(key, error);
+        if (!disposed) unavailable(error);
       });
     }, 10000);
     return () => { disposed = true; clearInterval(timer); };
@@ -314,13 +367,15 @@ export function DeviceCard({
       capture.current++;
       setReadyKey(""); setFrame(null);
       try {
-        await call("manual.renew", workspace, { holdId: h.holdId });
-        if (current(key) && latest.current.controllable) await observe(h, key);
-      } catch (error) { unavailable(key, error); throw error; }
+        await readFrame(h, key);
+      } catch (error) { unavailable(error); throw error; }
     });
   }
   async function input(operation: string, params: Record<string, unknown>) {
     if (!hold || blocked || !observation || !canInput(d, operation) || recorded && !["recording","stopped"].includes(recorded.state)) return;
+    if (operation === "key" && (typeof params.key !== "string" || !supportedKeys.includes(params.key))) {
+      setCanvasNotice("尚未派发：当前设备未公布此按键支持，未提交输入。"); return;
+    }
     const h = hold; const observed = observation;
     let dispatchParams = params;
     const selector = dispatchParams.selector as { nodeId?: string } | undefined;
@@ -330,6 +385,8 @@ export function DeviceCard({
       : null;
     await action(async (key) => {
       if (!latest.current.controllable || latest.current.observationId !== observed.obsId) return;
+      setRecordNotice(""); setCanvasNotice("");
+      setControlHold(h.holdId);
       const version = ++capture.current;
       setReadyKey(""); setFrame(null);
       let prepared = observed;
@@ -337,7 +394,7 @@ export function DeviceCard({
         // Keep the new capture local and dispatch without waiting for its PNG.
         // Re-read only; no input is retried and no old coordinates are moved.
         try { prepared = await call("manual.observe", workspace, { holdId: h.holdId }); }
-        catch (error) { unavailable(key, error); throw error; }
+        catch (error) { unavailable(error); throw error; }
         if (!current(key) || !latest.current.controllable || version !== capture.current) return;
         const target = prepareNativeSelection(intent, key, observed, prepared);
         const node = selectedNativeNode(target, key, prepared);
@@ -349,28 +406,55 @@ export function DeviceCard({
         dispatchParams = { ...dispatchParams, selector: target.selector };
       }
       if (!current(key) || !latest.current.controllable || version !== capture.current) return;
-      const inputId = crypto.randomUUID();
-      let receipt: { settlement: string };
+      const inputId = recording ? "" : crypto.randomUUID();
+      const reference = recording ? undefined : requestReference("manual.input", workspace);
+      let facts: ManualInputReceiptFacts = { workspaceId: workspace, deviceId: d.deviceId, holdId: h.holdId,
+        method: recording ? "recording.input" : "manual.input", operation, observationId: prepared.obsId,
+        screenshotRef: prepared.screenshotRef, submittedOperationId: inputId || undefined, request: reference };
+      let receipt: NativeInput;
       try {
         const response = recording
           ? await recorder.input(operation as "tap" | "type" | "key" | "swipe" | "launch" | "terminate", dispatchParams, prepared.obsId)
-          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId });
-        const native = "recording" in response ? response.input : response.result;
+          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId }, reference!.requestId);
+        let native: NativeInput | undefined;
+        if ("recording" in response) {
+          if (response.recording.workspaceId !== workspace || response.recording.deviceId !== d.deviceId || response.recording.holdId !== h.holdId)
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制回执作用域与原控制不一致；保留原请求，未确认完成。");
+          facts.recordingId = response.recording.recordingId;
+          native = response.input;
+        } else {
+          if (response.workspaceId !== workspace || response.deviceId !== d.deviceId || response.operationId !== inputId || response.kind !== "native")
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作回执作用域与原请求不一致；保留原定位符，未确认完成。");
+          facts.operationReceipt = { operationId: response.operationId, state: response.state, code: response.code,
+            startedAt: response.startedAt, updatedAt: response.updatedAt };
+          native = "inputId" in response.result ? response.result : undefined;
+        }
         if (!native && "recording" in response && response.recording.state === "incomplete" && !response.recording.pendingOperationId)
           throw new StudioError(response.recording.errorCode || "RECORDING_OPERATION_FAILED", "录制原操作未完成，Engine 未登记待结算输入；未生成成功步骤。");
         if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执未确认。");
         if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
+        if (native.deviceId !== d.deviceId || native.holdId !== h.holdId || !recording && native.inputId !== inputId)
+          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入回执不属于原设备与控制；未确认完成。");
+        facts.input = publicInputReceipt(native);
+        retainInputReceipt(facts);
         receipt = native;
       } catch (error) {
-        const facts = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
+        const data = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
           ? error.data as Record<string, unknown> : undefined;
-        const notAdmitted = error instanceof StudioError && !["NATIVE_EXECUTION_INTERRUPTED", "STUDIO_UNREACHABLE", "INPUT_ID_CONFLICT"].includes(error.code) &&
-          facts?.notAdmitted === true && (facts.operationId === undefined || facts.operationId === "" || facts.operationId === inputId) &&
-          (facts.settlement === undefined || facts.settlement === "" || facts.settlement === "not_sent");
+        if (error instanceof StudioError && error.request?.workspaceId === workspace && error.request.method === facts.method)
+          facts.request = error.request;
+        facts.rpcError = { code: error instanceof StudioError ? error.code : undefined,
+          settlement: typeof data?.settlement === "string" ? data.settlement : undefined,
+          notAdmitted: typeof data?.notAdmitted === "boolean" ? data.notAdmitted : undefined,
+          responseUnconfirmed: requestResultUnconfirmed(error) };
+        retainInputReceipt(facts);
+        const notAdmitted = error instanceof StudioError && !requestResultUnconfirmed(error) && !["NATIVE_EXECUTION_INTERRUPTED", "INPUT_ID_CONFLICT"].includes(error.code) &&
+          data?.notAdmitted === true && (data.operationId === undefined || data.operationId === "" || data.operationId === inputId) &&
+          (data.settlement === undefined || data.settlement === "" || data.settlement === "not_sent");
         if (sameOwner(ownerKey)) {
-          unavailable(key, error);
-          if (notAdmitted) setRecordNotice("本次输入未准入，未写入录制；请核对新画面后操作，原操作不会自动重发。");
-          else if (!(error instanceof StudioError) || ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED", "STUDIO_UNREACHABLE"].includes(error.code)) setUnknownKey(ownerKey);
+          unavailable(error);
+          if (notAdmitted && current(key)) setRecordNotice(`本次输入未准入${recording ? "，未写入录制" : ""}；请核对新画面后操作，原操作不会自动重发。`);
+          else if (requestResultUnconfirmed(error) || error instanceof StudioError && ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED"].includes(error.code)) setUnknownKey(ownerKey);
         }
         throw error;
       }
@@ -378,15 +462,24 @@ export function DeviceCard({
       // of whether the artifact save succeeds. Never replay an input to save it.
       if (!sameOwner(ownerKey)) return;
       if (receipt.settlement !== "settled_ok") {
-        const uncertain = receipt.settlement.startsWith("unknown") || ["running","interrupted"].includes(receipt.settlement);
-        const error = new StudioError(uncertain ? "NATIVE_EXECUTION_INTERRUPTED" : "NATIVE_OPERATION_FAILED", "原生操作未成功完成：" + receipt.settlement);
-        unavailable(key, error);
+        const uncertain = receipt.settlement === "running" || receipt.settlement === "interrupted";
+        const code = receipt.errorCode || receipt.execution?.code || facts.operationReceipt?.code || (uncertain ? "NATIVE_EXECUTION_INTERRUPTED" : "NATIVE_OPERATION_FAILED");
+        const result = {
+          not_sent: "未发送",
+          rejected_before_effect: "生效前拒绝",
+          settled_error: "执行失败（结果已确定）",
+          running: "执行中（结果未确认）",
+          interrupted: "执行中断（结果未确认）",
+        }[receipt.settlement];
+        const error = new StudioError(code, "原生操作" + result + " · " + code, facts, facts.request);
+        unavailable(error);
         if (uncertain) setUnknownKey(ownerKey);
         throw error;
       }
-      if (current(key) && latest.current.controllable) {
-        try { await observe(h, key); }
-        catch (error) { unavailable(key, error); throw error; }
+      if (current(key)) setRecordNotice("");
+      if (current(key) && latest.current.readable && (!latest.current.activeInputId || latest.current.activeInputId === receipt.inputId)) {
+        try { await observe(h, key, () => current(key), undefined, receipt.inputId); }
+        catch (error) { unavailable(error); throw error; }
       }
     });
   }
@@ -413,6 +506,7 @@ export function DeviceCard({
   function stop() {
     const key = sessionKey;
     if (!hold || !current(key)) return;
+    initialRead.current = null;
     capture.current++;
     setReadyKey(""); setFrame(null); setSelection(null);
     void perform(async () => {
@@ -438,19 +532,19 @@ export function DeviceCard({
       <p className="device-state-detail" role="status">{state.detail}{d.holdId ? " · 已占用" : ""}</p>
       <p className="device-carriers">{deviceCarriers(d)}</p>
       <div
-        className={"phone-frame " + (focused ? "focused" : "")}
+        ref={canvasFrame}
+        className="phone-frame"
         tabIndex={!blocked ? 0 : -1}
         aria-label={
           (d.alias ?? d.model ?? d.platform) +
           "设备画布；按 Control Option Escape 退出焦点"
         }
-        onFocus={() => setFocused(true)}
-        onBlur={() => { cancelCanvasGesture(); setFocused(false); }}
+        onBlur={() => cancelCanvasGesture("画布失去焦点")}
         onPointerDown={beginCanvasGesture}
         onPointerMove={moveCanvasGesture}
         onPointerUp={finishCanvasGesture}
-        onPointerCancel={cancelCanvasGesture}
-        onLostPointerCapture={cancelCanvasGesture}
+        onPointerCancel={() => cancelCanvasGesture("系统取消了指针手势")}
+        onLostPointerCapture={() => cancelCanvasGesture("指针捕获已丢失")}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.ctrlKey && e.altKey && e.key === "Escape") {
@@ -463,7 +557,7 @@ export function DeviceCard({
             stop();
             return;
           }
-          if (blocked || !focused || workspaceView === "inspector") return;
+          if (blocked || document.activeElement !== e.currentTarget || workspaceView === "inspector") return;
           const key = manualCanvasKey({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey,
             altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
           if (key) {
@@ -509,8 +603,8 @@ export function DeviceCard({
       </div>
       <p className="muted" role="status">{preview ? "预览中；停止预览后操作采集画面。" : workspaceView === "inspector" ? "检查模式：画面选择只读取元素事实。需要操作时请明确点击下方操作按钮。" : "采集画面：单击点击，拖动滑动（0.1–3 秒）。"}{canvasNotice && ` ${canvasNotice}`}</p>
       {/* Keep the hint's space when focus leaves, so buttons do not move between pointerdown and pointerup. */}
-      <div className={"focus-hint" + (focused ? " visible" : "")} aria-hidden={!focused}>
-        画布仅接收回车／退格／Esc · 文本请在本地草稿编辑 · ⌃⌥Esc 退出 · ⌘. 请求停止
+      <div className="focus-hint">
+        画布可发送设备支持的回车／退格／Esc · 文本请在本地草稿编辑 · ⌃⌥Esc 退出 · ⌘. 请求停止
       </div>
       <div className="capture-caption">
         {observation
@@ -568,6 +662,7 @@ export function DeviceCard({
             <button
               disabled={!online || acting}
               onClick={() => void action(async (key) => {
+                initialRead.current = null;
                 capture.current++;
                 setReadyKey(""); setFrame(null); setSelection(null);
                 await call("manual.close", workspace, { holdId: hold.holdId });
@@ -588,9 +683,21 @@ export function DeviceCard({
           <button
             className="primary"
             disabled={!online || !nativeReady || d.fenced || !!d.holdId || acting}
-            onClick={() => void action(async () => {
-              const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
-              if (latest.current.mounted) setControlHold(opened.holdId);
+            onClick={() => void action(async (key) => {
+              try {
+                const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
+                const openedOwner = [workspace, d.deviceId, opened.holdId, opened.epoch, d.epoch].join(":");
+                if (sameOwner(ownerKey) || sameOwner(openedOwner)) {
+                  initialRead.current = { owner: openedOwner, holdId: opened.holdId };
+                  setControlHold(opened.holdId);
+                }
+              } catch (error) {
+                if (error instanceof StudioError && error.code === "NATIVE_APP_SCOPE_PREPARATION_REQUIRED") {
+                  if (current(key)) setSetup(true);
+                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data, error.request);
+                }
+                throw error;
+              }
             })}
           >
             手工控制
@@ -610,11 +717,14 @@ export function DeviceCard({
           ? "原手工会话已保留，后续输入已阻断"
           : !nativeReady ? "控制连接当前不可用；原手工会话已保留"
           : d.activeInputId ? "原生操作尚未结算，暂不接收新输入"
-          : recoveringKey === sessionKey ? "正在恢复现有手工会话…"
+          : readingOwner === ownerKey ? "正在读取本次手工会话画面…"
           : readyKey === sessionKey ? "手工会话已连接 · 续约正常" : "原手工会话已保留，请更新画面后继续"}
-        {sessionError?.key === sessionKey && <p className="warning-text">{sessionError.message}</p>}
+        {sessionError?.owner === ownerKey && <p className="warning-text">{sessionError.message}</p>}
       </div>}
       {(recordingState?.message || recordNotice) && <p className="warning-text" role="status">{recordNotice || recordingState?.message}</p>}
+      {inputReceipt?.scope === receiptScope && <ManualInputReceipt
+        key={inputReceipt.value.request?.requestId ?? inputReceipt.value.input?.inputId ?? inputReceipt.value.submittedOperationId}
+        value={inputReceipt.value} />}
       {(recorded || recordingState?.pending) && <button disabled={!online || recordingState?.busy} onClick={() => void perform(() => recorder.read())}>只读核查原录制请求</button>}
       <AppSDKTools key={sessionKey} workspace={workspace} device={d} hold={hold} online={online}
         ready={eligible && readyKey === sessionKey && !acting} observedApp={observation?.appContext ?? ""} perform={perform}
@@ -650,10 +760,15 @@ export function DeviceCard({
             target={selected && observation ? { scope: textScope, observationId: observation.obsId, nodeId: selected.nodeId } : null}
             enabled={!blocked && canInput(d, "type")} submit={submitText} />
           <div className="actions" aria-label="设备离散按键">
-            {[["Enter", "回车"], ["Backspace", "退格"], ["Escape", "返回（Esc）"]].map(([key, label]) =>
-              <button type="button" key={key} disabled={blocked || !canInput(d, "key")}
+            {[["Enter", "回车"], ["Backspace", "退格"], ["Escape", "Esc（Escape）"], ["Back", "返回（Back）"]].map(([key, label]) =>
+              <button type="button" key={key} disabled={blocked || !canInput(d, "key") || !supportedKeys.includes(key)}
+                title={!supportedKeys.includes(key) ? "当前设备未公布此按键支持" : undefined}
                 onClick={() => void input("key", { key })}>{label}</button>)}
           </div>
+          <p className="muted">Esc 发送 Escape 按键，返回发送 Back 按键。
+            {d.capabilities.key?.status !== "available" ? "当前设备未提供可用的独立按键能力。"
+              : !supportedKeys.includes("Back") ? "当前设备未公布 Back 按键支持，返回不可用。" : ""}
+          </p>
           <button aria-pressed={recording} disabled={!online || recordingState?.busy || !!recordingState?.pending || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
             onClick={() => { setRecordNotice(""); void perform(() => recorded ? recorder.stop() : recorder.start()); }}>
             {recorded && recorded.state !== "stopped" ? recorded.pendingOperationId ? "■ 停止并结算原录制" : "■ 停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "● 录制操作"}

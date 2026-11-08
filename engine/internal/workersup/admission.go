@@ -33,7 +33,7 @@ type workerWaiter struct {
 }
 
 func compilation(args []string) bool {
-	return len(args) > 0 && (args[0] == "collect" || args[0] == "export-flow")
+	return len(args) > 0 && (args[0] == "collect" || args[0] == "project-config" || args[0] == "export-flow")
 }
 
 func (p *workerAdmission) acquire(ctx context.Context, compile bool) (func(), error) {

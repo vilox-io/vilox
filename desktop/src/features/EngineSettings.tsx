@@ -89,7 +89,7 @@ export function EngineSettings({ online }: { online: boolean }) {
           onClick={() => void perform(() => controller.current.stop(true))}>结束工作并停止引擎</button>
       </details>
     </>}
-    {!online && value?.phase !== "stopped" && <p role="status">引擎连接已断开；尚未确认最终退出状态。{native ? "可查询原引擎的最终状态。" : "请在本机使用 vilox engine status 核查。"}此页面不会自动启动引擎。</p>}
+    {!online && value?.phase !== "stopped" && <p role="status">执行引擎连接尚未就绪；尚未确认原引擎最终退出状态。{native ? "可查询原引擎的最终状态。" : "请在本机使用 vilox engine status 核查。"}此页面不会自动启动引擎。</p>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

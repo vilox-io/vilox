@@ -22,6 +22,11 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 		if e != nil {
 			return e
 		}
+		if sessionID := networkSessions[id]; sessionID != "" {
+			if _, e := o.Net.ValidateCaptureScopeSelection(ctx, definition.WorkspaceID, sessionID, id, definition.DefinitionHash, frozenApp(definition, d.Platform)); e != nil {
+				return e
+			}
+		}
 		for _, test := range tests {
 			if !testApplies(test, d) {
 				continue
@@ -34,9 +39,7 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 	return nil
 }
 
-// Request validation proves identities and declared scope, not availability.
-// Each device's control and network preparation belong to its execution lane;
-// a busy/offline selection must not suppress independent work on another lane.
+// Check selection identities before validating the frozen capture scope.
 func (o *Orchestrator) validateNetworkSelection(ctx context.Context, workspace string, devices []string, selected map[string]string) error {
 	targets := make(map[string]bool, len(devices))
 	for _, id := range devices {

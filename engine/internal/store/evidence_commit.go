@@ -39,6 +39,12 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 		if workspace == "" {
 			workspace = d.Workspace
 		}
+		if d.Check != nil && !d.ReadOnly {
+			return "", errors.New("document condition requires a read-only guard")
+		}
+		if d.OwnerGuard != nil && d.GuardedWorkspace() == "" {
+			return "", errors.New("document owner requires a checked workspace and existing global revision")
+		}
 		if plainDocumentUpsert(d) && index < len(docs) && plainDocumentUpsert(docs[index]) {
 			start := index - 1
 			for index < len(docs) && plainDocumentUpsert(docs[index]) {
@@ -53,23 +59,41 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 			}
 			continue
 		}
-		if d.ReadOnly {
-			if d.Expected == nil || d.CreateOnly || d.Value != nil || d.Delete {
-				return "", errors.New("read-only revision guard requires only an expected revision")
+		if d.ReadOnly || d.OwnerGuard != nil {
+			if d.ReadOnly && (d.Expected == nil && d.Check == nil || d.CreateOnly || d.Value != nil || d.Delete) {
+				return "", errors.New("read-only guard requires an expected revision or condition and no mutation")
 			}
 			var revision int64
 			var scope string
-			err := tx.QueryRowContext(ctx, "SELECT revision,workspace FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope)
+			var body json.RawMessage
+			var err error
+			if d.Check == nil && d.OwnerGuard == nil {
+				err = tx.QueryRowContext(ctx, "SELECT revision,workspace FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope)
+			} else {
+				err = tx.QueryRowContext(ctx, "SELECT revision,workspace,body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope, &body)
+			}
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", ErrConflict
 			}
 			if err != nil {
 				return "", err
 			}
-			if revision != *d.Expected || scope != d.Workspace {
+			if d.Expected != nil && revision != *d.Expected || scope != d.Workspace {
 				return "", ErrConflict
 			}
-			continue
+			if d.Check != nil {
+				if err := d.Check(body); err != nil {
+					return "", err
+				}
+			}
+			if d.OwnerGuard != nil {
+				if err := d.OwnerGuard.Check(body); err != nil {
+					return "", err
+				}
+			}
+			if d.ReadOnly {
+				continue
+			}
 		}
 		if d.Delete {
 			if d.Expected == nil || d.CreateOnly || d.Value != nil || d.Workspace == "" {

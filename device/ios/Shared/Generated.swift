@@ -11,6 +11,27 @@ struct Capability: Codable {
   var `supportedKeys`: [String]?
   var `actSupport`: NativeActSupport?
 }
+struct CaptureAdmissionProof: Codable {
+  var `generation`: String
+  var `planHash`: String
+  var `stopRequestId`: String?
+  var `basis`: String
+  var `sourceTermination`: CaptureSourceTerminationProof?
+}
+struct CaptureSourceTerminationProof: Codable {
+  var `requestId`: String
+  var `sourceResourceId`: String
+  var `preparationId`: String
+  var `connectionGeneration`: String
+  var `fenceProofRef`: String
+  var `terminationProofRef`: String
+  var `platformStateProofRef`: String
+  var `fenceSha256`: String
+}
+struct CaptureSystemConsent: Codable {
+  var `requestId`: String?
+  var `state`: String
+}
 struct NativeActAction: Codable {
   var `kind`: String
   var `text`: String?
@@ -129,6 +150,7 @@ struct NativeCandidate: Codable {
   var `sessionId`: String
 }
 struct NativeCandidateRequest: Codable {
+  var `selectors`: [Selector]
   var `sessionId`: String
   var `fields`: [String]
 }
@@ -155,6 +177,7 @@ struct NativeCommand: Codable {
   var `params`: JSONValue
   var `observation`: NativeCaptureRef?
   var `targetGuard`: NativeTargetGuard?
+  var `timeoutMs`: Int64
 }
 struct NativeExecutionReply: Codable {
   var `requestId`: String
@@ -175,13 +198,14 @@ struct NativeHello: Codable {
   var `platform`: String
   var `session`: NativeExecutionStatus
   var `capabilities`: [String: Capability]
+  var `bootIdentity`: String?
 }
 struct NativeHelloRequest: Codable {
   var `deviceId`: String
 }
 struct NativeNetworkCaptureApp: Codable {
   var `appId`: String
-  var `uid`: Int64
+  var `uid`: Int64?
 }
 struct NativeNetworkCaptureEvent: Codable {
   var `sequence`: String
@@ -227,7 +251,11 @@ struct NativeNetworkCapturePrepareRequest: Codable {
   var `appIds`: [String]
   var `proxyAddress`: String
   var `dnsAddress`: String
-  var `underlyingNetworkHandle`: String
+  var `underlyingNetworkHandle`: String?
+  var `platform`: String
+  var `networkId`: Int64?
+  var `carrierAddress`: String?
+  var `carrierToken`: String?
 }
 struct NativeNetworkCaptureResult: Codable {
   var `protocolVersion`: String
@@ -243,12 +271,18 @@ struct NativeNetworkCaptureResult: Codable {
   var `proxyAddress`: String?
   var `dnsAddress`: String?
   var `underlyingNetworkHandle`: String?
-  var `consentRequired`: Bool
   var `tunClosed`: Bool
   var `producersRetired`: Bool
   var `eventHighWatermark`: String
   var `error`: String?
   var `operation`: NativeNetworkCaptureOperation?
+  var `platform`: String
+  var `networkId`: Int64?
+  var `carrierAddress`: String?
+  var `appScopeApplied`: Bool
+  var `permission`: String
+  var `admissionProof`: CaptureAdmissionProof?
+  var `systemConsent`: CaptureSystemConsent?
 }
 struct NativeNetworkCaptureRoutingRequest: Codable {
   var `protocolVersion`: String
@@ -258,13 +292,45 @@ struct NativeNetworkCaptureRoutingRequest: Codable {
 struct NativeNetworkCaptureRoutingResult: Codable {
   var `deviceId`: String
   var `preparationId`: String
-  var `underlyingNetworkHandle`: String
+  var `underlyingNetworkHandle`: String?
   var `dnsAddress`: String
+  var `platform`: String
+  var `networkId`: Int64?
+  var `permission`: String
+}
+struct NativeNetworkCaptureSourceFenceRequest: Codable {
+  var `protocolVersion`: String
+  var `requestId`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `stopRequestId`: String?
+  var `controllerPreparationId`: String
+}
+struct NativeNetworkCaptureSourceFenceResult: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `stopRequestId`: String?
+  var `controllerPreparationId`: String
+  var `operation`: NativeNetworkCaptureOperation
+  var `fenceSha256`: String
+  var `eventHighWatermark`: String
+  var `systemConsent`: CaptureSystemConsent
+}
+struct NativeNetworkCaptureSourceRetirementRequest: Codable {
+  var `protocolVersion`: String
+  var `requestId`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `stopRequestId`: String?
+  var `controllerPreparationId`: String
+  var `sourceTermination`: CaptureSourceTerminationProof
 }
 struct NativeNetworkCaptureStatusRequest: Codable {
   var `protocolVersion`: String
   var `owner`: NativeNetworkCaptureOwner
   var `requestId`: String?
+  var `waitForSettlement`: Bool?
 }
 struct NativeNetworkCaptureStopRequest: Codable {
   var `protocolVersion`: String

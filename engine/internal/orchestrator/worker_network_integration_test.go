@@ -55,22 +55,24 @@ test('worker network body and handles',{
  const id=ctx.net.uniqueId();
  const match={path:'/profile',method:'POST',query:{id},headers:{'X-Fixture':'author-original'},body:{fields:{'/event':'click','/number':42}}};
  const mock=await ctx.net.mock([{id:'dynamic-profile',path:'/profile',method:'POST',requestBody:{fields:{'/event':'click'}},action:'mock',status:200,body:'dynamic-profile'}]);
+ const recording=await ctx.net.record();
  const observed=ctx.net.request(match,'hit');
- const waiting=observed.wait({times:1,timeoutMs:5000});
+ const waiting=observed.wait({timeoutMs:5000});
  const original='{ "event":"click", "number":42, "extra":null }';
  must(await post(ctx,'/profile?id='+id,original)==='dynamic-profile','dynamic mock did not serve actual upload');
  const facts=await waiting;
  must(facts.count===1&&facts.complete,'event wait did not return complete original request');
- const check=await expect(observed).toHaveBeenCalledWith({body:{fields:{'/event':'click','/number':42}}},{times:1,timeoutMs:0});
+ const closed=await recording.stop();
+ const check=await expect(observed).toHaveBeenCalledWith({body:{fields:{'/event':'click','/number':42}}},{recordingId:closed.recordingId,times:1});
  must(check.status==='pass'&&check.source==='network'&&check.sourceStrength==='route-only','network check lost real provenance');
  const captured=await ctx.net.capture(match,{timeoutMs:0,decode:{format:'json'}});
  must(captured.bodyBase64===Buffer.from(original).toString('base64'),'capture changed original bytes');
  must(captured.decoded.event==='click'&&captured.decoded.number===42&&captured.decoded.extra===null,'capture lost JSON fields');
  must(captured.flow.requestComplete&&captured.evidenceRefs.length===2,'capture lacks producer evidence');
  must(captured.flow.ruleRevision===mock.ruleRevision&&captured.flow.ruleSnapshotId===mock.version&&captured.flow.rulesHash===mock.rulesHash,'capture lost admitted rule version');
- const absent=await expect(ctx.net.request({path:'/absent'},'absent')).toHaveBeenCalled({times:0,timeoutMs:0});
+ const absent=await expect(ctx.net.request({path:'/absent'},'absent')).toHaveBeenCalled({recordingId:closed.recordingId,times:0});
  must(absent.status==='pass'&&absent.sourceStrength==='route-only','exact-zero assertion lost current scope');
- const strong=await expect(ctx.net.request(match,'strong')).toHaveBeenCalled({times:1,timeoutMs:0});
+ const strong=await expect(ctx.net.request(match,'strong')).toHaveBeenCalled({recordingId:closed.recordingId,times:1});
  must(strong.status==='unverified','fixture traffic claimed target App identity');
  const removed=await mock.stop();
  must(removed.version!==mock.version,'stop did not create a new rule version');
@@ -97,8 +99,10 @@ test('worker cancelled network scope',{
 test('worker next attempt isolation',{
  requires:{isolated:'network'},network:{scope:'capture'},timeoutMs:20000
 },async(ctx)=>{
+ const recording=await ctx.net.record();
  must(await post(ctx,'/leak','{}')==='baseline','previous attempt leaked dynamic rules');
- const check=await expect(ctx.net.request({path:'/leak'},'isolated')).toHaveBeenCalled({times:1,timeoutMs:0});
+ const closed=await recording.stop();
+ const check=await expect(ctx.net.request({path:'/leak'},'isolated')).toHaveBeenCalled({recordingId:closed.recordingId,times:1});
  must(check.status==='pass'&&check.sourceStrength==='route-only','next attempt lacks its own proxy evidence');
 });
 `
@@ -501,7 +505,12 @@ func (workerNetworkCarrier) ProxyPorts(context.Context, contracts.Device) (map[i
 func (workerNetworkCarrier) OpenProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
 	return proxyroute.Proof("fixture-ready", r), nil
 }
-func (workerNetworkCarrier) CloseProxyRoute(_ context.Context, r proxyroute.Route) (string, error) {
+func (workerNetworkCarrier) CloseProxyRoute(_ context.Context, r proxyroute.Route, _ contracts.Device, beforeDispatch func() error) (string, error) {
+	if r.Kind == "reverse" {
+		if err := beforeDispatch(); err != nil {
+			return "", err
+		}
+	}
 	return proxyroute.Proof("fixture-closed", r), nil
 }
 func (workerNetworkCarrier) ConfirmProxyRouteAbsent(_ context.Context, r proxyroute.Route) (string, error) {

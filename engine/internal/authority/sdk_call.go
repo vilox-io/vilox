@@ -330,7 +330,7 @@ func (a *Authority) sdkSessionUnresolved(ctx context.Context, workspace string, 
 		if err != nil {
 			return true, err
 		}
-		if input.DeviceID == d.DeviceID && sdkUnresolved(input) {
+		if input.DeviceID == d.DeviceID && sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
 			return true, nil
 		}
 	}
@@ -343,7 +343,7 @@ func (a *Authority) sdkSessionUnresolved(ctx context.Context, workspace string, 
 		if err = contracts.DecodeJSON(raw, &input); err != nil {
 			return true, err
 		}
-		if sdkUnresolved(input) {
+		if sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
 			return true, nil
 		}
 	}

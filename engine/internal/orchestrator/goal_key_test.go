@@ -15,7 +15,12 @@ func TestGoalKeyRefreshesAndBindsTheActualCaptureBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := contracts.GoalTraceStep{OperationID: "goal-key", Operation: "key", Params: map[string]any{"key": "Enter"}, ObservationID: original.ObsID, Portable: true}
-	inputs, refs, err := o.executeGoalStep(ctx, "w", attempt, contracts.GoalRequest{Goal: "Dismiss the keyboard"}, original, &step)
+	fresh, params, err := o.refreshGoalTarget(ctx, "w", attempt, original, step.Operation, step.Params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step.ObservationID, step.Params = fresh.ObsID, params
+	inputs, refs, err := o.executeGoalStep(ctx, "w", attempt, contracts.GoalRequest{Goal: "Dismiss the keyboard"}, fresh, &step)
 	if err != nil || len(inputs) != 1 || inputs[0].Settlement != "settled_ok" || step.ObservationID == original.ObsID {
 		t.Fatal(inputs, refs, step, err)
 	}
@@ -37,9 +42,8 @@ func TestGoalKeyCannotDispatchWhenItsDecisionContextChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider.app.Store(true)
-	step := contracts.GoalTraceStep{Operation: "key", Params: map[string]any{"key": "Enter"}, ObservationID: original.ObsID, Portable: true}
-	inputs, _, err := o.executeGoalStep(ctx, "w", attempt, contracts.GoalRequest{Goal: "Dismiss the keyboard"}, original, &step)
-	if err == nil || len(inputs) != 0 || provider.inputs.Load() != 0 {
-		t.Fatal("key dispatched on another foreground app", inputs, err)
+	_, err = o.refreshGoalObservation(ctx, "w", attempt, original)
+	if err == nil || provider.inputs.Load() != 0 {
+		t.Fatal("key admitted on another foreground app", err)
 	}
 }

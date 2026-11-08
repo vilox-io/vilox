@@ -113,13 +113,13 @@ func testStandaloneNetworkRPC(t *testing.T, kind string) {
 	var review map[string]any
 	rpc("network.rules.save", map[string]any{"rules": []netplane.Rule{{ID: "mock", Action: "mock", Status: 200, Body: "mock-original-token", Headers: map[string][]string{"X-Complete-Metadata": {strings.Repeat("original-", 40000)}}}}}, &review)
 	rpc("network.apply", map[string]any{"revision": review["revision"], "sessionIds": []string{sessions[0].SessionID}, "expectedGenerations": map[string]string{sessions[0].SessionID: sessions[0].Generation}}, nil)
-	ca, err := netplane.ReadCA(s.Store, "w")
+	ca, err := netplane.ReadHostCA(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(ca.PEM) {
-		t.Fatal("missing workspace proxy CA")
+		t.Fatal("missing host capture CA")
 	}
 	tlsTransport := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
 	defer tlsTransport.CloseIdleConnections()

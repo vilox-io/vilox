@@ -1,7 +1,7 @@
 # Vilox Lab preparation and acceptance
 
 `prepare.py` creates device-to-host routes through the existing Engine operator RPC,
-collects and freezes the suite with those actual receipts, starts one formal Engine
+collects an immutable suite definition with those actual receipts, starts one formal draft
 run, and waits for its sealed result before closing its route IDs in `finally`.
 The native suite consumes the frozen
 `labPreparation`; attempts never read an endpoint file or ambient environment.
@@ -13,8 +13,10 @@ Run the backend on an explicitly selected address. For iOS HTTP/2, start it with
 TLS and cleartext modes use the same handlers. TLS verification is never disabled.
 
 Use an already running Engine and already selected devices. Configure the workspace's
-`backendOrigins` with the actual host loopback origin and, for physical iOS, its explicit
-LAN origin. The backend must listen on those addresses. Both addresses must return the
+`backendOrigins` with the actual host origin and, for physical iOS, its explicit
+LAN origin. An iOS simulator can use loopback or a current host interface address;
+choose the address explicitly for the network route under test. The backend must
+listen on those addresses. Both addresses must return the
 same live `/qa/preparation` process instance; equal ports alone prove no relationship.
 Origins use explicit local IP addresses. Physical iOS has no loopback/LAN fallback.
 Workspace root for this example is `lab/tests`:
@@ -30,12 +32,13 @@ python3 lab/prepare.py \
   --entry-point flows.vilox.ts --entry-point components.vilox.ts
 ```
 
-The preparation uses real `case.collect`, `case.freeze` and `run.start` RPCs with
-exactly the selected devices. It journals the start request ID before dispatch and
+The preparation uses real `case.collect` and `run.start` RPCs with exactly the
+selected devices and their explicit platform/runtime coverage. It does not publish
+a case version; accepting a reusable version remains a separate human action. It journals the start request ID before dispatch and
 the actual run ID after the response. `run.status` observes that exact run; no CLI
 subprocess owns an independent run. A previous receipt is never overwritten.
-The selected Engine needs `device.manage` and the required workspace; collection,
-freeze and test execution retain their ordinary permissions.
+The selected Engine needs `device.manage` and the required workspace; collection
+and draft execution retain their ordinary permissions.
 
 SIGINT/SIGTERM or an observation failure admits one `run.cancel`, then observes
 `run.status` until `sealedAt` confirms settlement. Only then are routes retired.
@@ -54,8 +57,9 @@ observer process exit into proof that the Engine run stopped.
 
 Android/Harmony use the existing pinned reverse carrier. The device port is the
 host service's explicit port unless `--device-port DEVICE_ID=PORT` selects another
-port; occupied ports fail without trying another address. iOS simulator uses a
-loopback direct descriptor; physical iOS requires `--lan-origin`. The Engine checks
+port; occupied ports fail without trying another address. iOS simulator uses the
+explicit host origin as a direct descriptor; physical iOS requires `--lan-origin`.
+The Engine checks
 the actual host socket and normal HTTPS certificate trust. A direct receipt declares
 the address and host facts, not phone connectivity or an application request.
 

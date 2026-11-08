@@ -53,7 +53,7 @@ func TestVisualModelUsesCitedImagesAndRecordsAllStages(t *testing.T) {
 		}
 		calls.Add(1)
 		decision, _ := json.Marshal(map[string]any{"status": status, "bounds": []float64{0.1, 0.2, 0.8, 0.9}, "publicExplanation": "observed", "evidenceRefs": []string{shot}})
-		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, decision)
+		fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, decision)
 	}))
 	defer server.Close()
 	config := boundaryConfig(workspace, server.URL)
@@ -87,7 +87,7 @@ func TestVisualModelOutputCannotCiteAnotherImageOrInventBoundsOnAbsence(t *testi
 					decision["status"] = "not_found"
 				}
 				raw, _ := json.Marshal(decision)
-				fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, raw)
+				fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, raw)
 			}))
 			defer server.Close()
 			config := boundaryConfig(workspace, server.URL)

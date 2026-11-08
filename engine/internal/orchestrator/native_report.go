@@ -109,8 +109,16 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	byInput := map[string]contracts.NativeInput{}
 	for _, input := range inputs {
 		hold, exists := holders[input.DeviceID]
-		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.HoldID != hold.HoldID {
+		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.HoldID != hold.HoldID || input.Epoch != hold.Epoch {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
+		}
+		reply := input.Execution
+		hasReply := reply.RequestID != "" || reply.SessionID != "" || reply.Status != "" || reply.Act != nil
+		if hasReply {
+			if reply.RequestID != input.InputID || reply.SessionID == "" || reply.SessionID != input.SessionID ||
+				reply.Act != nil && (reply.Act.ActionID != input.InputID || reply.Act.SessionID != input.SessionID) {
+				return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
+			}
 		}
 		purpose := "run"
 		if input.Operation == "install" {
@@ -118,7 +126,10 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 		}
 		if input.AttemptID != "" {
 			attempt, exists := byAttempt[input.AttemptID]
-			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.SessionIDAtStart != input.SessionID {
+			// A drained native read can close/reopen its session within this
+			// attempt. AtStart records the initial session, while the managed
+			// holder/epoch binds every original input and its actual reply session.
+			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.EpochAtStart != input.Epoch {
 				return scope, nil, nil, nil, errors.New("RUN_NATIVE_ATTEMPT_SCOPE_MISMATCH")
 			}
 			purpose = "attempt"
@@ -135,7 +146,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 			continue
 		}
 		previous, exists := byAttempt[attempt.PreviousAttemptID]
-		if !exists || previous.RunID != run.RunID || previous.TestID != attempt.TestID || previous.DeviceID != attempt.DeviceID || previous.Index+1 != attempt.Index {
+		if !exists || previous.RunID != run.RunID || previous.CellID != attempt.CellID || previous.AssignmentRevision != attempt.AssignmentRevision || previous.TestID != attempt.TestID || previous.DeviceID != attempt.DeviceID || previous.Index+1 != attempt.Index {
 			return scope, nil, nil, nil, errors.New("RETRY_ATTEMPT_LINK_INVALID")
 		}
 		if attempt.RetryReason == "connection" {

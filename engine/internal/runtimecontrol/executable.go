@@ -42,6 +42,9 @@ func (p Paths) publishExecutable(ctx context.Context, base string, size int64) (
 	if err = copyRuntimeFile(source, "bin/vilox-engine", staged, size); err != nil {
 		return "", err
 	}
+	if err = preserveSigningIdentity(ctx, []string{staged}, destination); err != nil {
+		return "", err
+	}
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}

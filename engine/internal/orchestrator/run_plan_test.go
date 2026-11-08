@@ -116,7 +116,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 		t.Fatal(e)
 	}
 	o := New(s, a, auth, ev, net, sup)
-	r, e := o.Start(ctx, "w", def.DefinitionHash, []string{"fake-device"}, "regression", false, nil, false)
+	r, e := o.Start(ctx, "w", def.DefinitionHash, []string{"fake-device"}, "regression", StartOptions{})
 	if e != nil {
 		t.Fatal(e)
 	}

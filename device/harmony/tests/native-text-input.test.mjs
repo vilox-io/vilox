@@ -170,14 +170,15 @@ for (const focused of [true, false]) {
   h.state.focused = focused; h.state.text = 'before';
   let alias = focused;
   h.fixture.after = async name => { if (name === 'component.click') alias = true; };
-  h.driver.layout = async () => {
-   const layout = JSON.parse(await original());
+  h.driver.layout = async purpose => {
+   const read = await original(purpose);
+   const layout = JSON.parse(read.text);
    if (alias) {
     const other = structuredClone(layout.children[0]);
     Object.assign(other.attributes, {bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42', text: 'unrelated'});
     layout.children.push(other);
    }
-   return JSON.stringify(layout);
+   return {text:JSON.stringify(layout),basis:read.basis};
   };
   const result = await h.type('new');
   assert.equal(result.status, 'completed'); assert.equal(h.state.text, 'new');
@@ -187,12 +188,13 @@ for (const focused of [true, false]) {
 }
 test('an AX alias still rejects an unfocused editor that requires numeric lookup', async () => {
  const h = harness(), original = h.driver.layout;
- h.driver.layout = async () => {
-  const layout = JSON.parse(await original());
+ h.driver.layout = async purpose => {
+  const read = await original(purpose);
+  const layout = JSON.parse(read.text);
   const other = structuredClone(layout.children[0]);
   Object.assign(other.attributes, {bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42'});
   layout.children.push(other);
-  return JSON.stringify(layout);
+  return {text:JSON.stringify(layout),basis:read.basis};
  };
  const result = await h.type('new');
  assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
@@ -202,10 +204,11 @@ test('a focused edit rejects duplicate full window and hash identities', async (
  const h = harness(), original = h.driver.layout;
  h.state.focused = true;
  const observed = await h.observe();
- h.driver.layout = async () => {
-  const layout = JSON.parse(await original());
+ h.driver.layout = async purpose => {
+  const read = await original(purpose);
+  const layout = JSON.parse(read.text);
   layout.children.push(structuredClone(layout.children[0]));
-  return JSON.stringify(layout);
+  return {text:JSON.stringify(layout),basis:read.basis};
  };
  const result = await h.runtime.execute(h.command('type', {selector: {nodeId: observed.tree[0].nodeId}, text: 'new', replace: true}, observed));
  assert.equal(result.status, 'rejected'); assert.deepEqual(h.mutations, []);
@@ -219,14 +222,15 @@ for (const operation of ['insert', 'clear']) {
   h.fixture.after = async (name,args) => {
    if (operation === 'insert' ? isPaste({name,args}) : name === 'triggerKey') alias = true;
   };
-  h.driver.layout = async () => {
-   const layout = JSON.parse(await original());
+  h.driver.layout = async purpose => {
+   const read = await original(purpose);
+   const layout = JSON.parse(read.text);
    if (alias) {
     const other = structuredClone(layout.children[0]);
     Object.assign(other.attributes, { bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42' });
     other.attributes.text = 'unrelated value'; layout.children.push(other);
    }
-   return JSON.stringify(layout);
+   return {text:JSON.stringify(layout),basis:read.basis};
   };
   const result = await h.type(operation === 'insert' ? 'new' : '');
   assert.equal(result.status, 'completed'); assert.equal(h.state.text, operation === 'insert' ? 'new' : '');
@@ -239,14 +243,15 @@ test('an AX alias after clear cannot hide a nonempty value on the original edito
  h.state.text = 'before';
  let alias = false;
  h.fixture.after = async name => { if (name === 'triggerKey') { alias = true; h.state.text = 'concurrent'; } };
- h.driver.layout = async () => {
-  const layout = JSON.parse(await original());
+ h.driver.layout = async purpose => {
+  const read = await original(purpose);
+  const layout = JSON.parse(read.text);
   if (alias) {
    const other = structuredClone(layout.children[0]);
    Object.assign(other.attributes, { bundleName: 'org.example.other', hostWindowId: '91', hashcode: 'other:42', text: '' });
    layout.children.push(other);
   }
-  return JSON.stringify(layout);
+  return {text:JSON.stringify(layout),basis:read.basis};
  };
  const result = await h.type('');
  assert.equal(result.status, 'failed'); assert.equal(result.partial, true);

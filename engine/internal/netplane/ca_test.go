@@ -19,7 +19,7 @@ func TestConcurrentSessionsKeepOneCaptureCA(t *testing.T) {
 	var group sync.WaitGroup
 	for i := 0; i < count; i++ {
 		group.Go(func() {
-			ca, err := EnsureCA(db, "workspace")
+			ca, err := EnsureHostCA(db)
 			if err != nil {
 				failures <- err
 			} else {
@@ -33,7 +33,7 @@ func TestConcurrentSessionsKeepOneCaptureCA(t *testing.T) {
 	for err := range failures {
 		t.Error(err)
 	}
-	saved, err := ReadCA(db, "workspace")
+	saved, err := ReadHostCA(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,12 @@ func TestConcurrentSessionsKeepOneCaptureCA(t *testing.T) {
 	if seen != count {
 		t.Fatal("missing CA results", seen)
 	}
-	if _, err := ReadCA(db, "missing"); err == nil {
+	empty, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	if _, err := ReadHostCA(empty); err == nil {
 		t.Fatal("read created a CA")
 	}
 }

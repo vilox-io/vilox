@@ -28,19 +28,22 @@ func (o *Orchestrator) executionDevice(ctx context.Context, device string) (cont
 // independent lanes; it never rolls back another device because this one is
 // busy or its selected network session cannot be borrowed.
 func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, definition workersup.Definition,
-	plan RunPlan, device string, applicable map[string]bool) (verdicts []contracts.Verdict, cleanupFailure *contracts.ResourceClosure) {
-	fail := func(stage string, cause error) bool {
-		verdict := contracts.Verdict{Headline: "incomplete", ExitCode: 3,
-			Reasons: []string{"device_" + stage + "_failed"}, Flags: []string{}}
+	plan RunPlan, device string, minimumRevision int64) (verdicts []contracts.Verdict, cleanupFailure *contracts.ResourceClosure) {
+	fail := func(stage string, cause error) {
 		recordErr := o.recordRunDeviceFailure(ctx, run, device, stage, cause)
 		if recordErr != nil {
 			slog.ErrorContext(ctx, "Run device failure could not be recorded", "runId", run.RunID,
 				"deviceId", device, "stage", stage, "cause", cause, "recordError", recordErr)
-			verdict = contracts.Verdict{Headline: "undetermined", ExitCode: 2,
-				Reasons: []string{"run_device_failure_not_durable"}, Flags: []string{}}
+			verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_device_failure_not_durable"}, Flags: []string{}})
 		}
-		verdicts = append(verdicts, verdict)
-		return recordErr == nil
+		// Candidate preparation history remains in Run.DeviceFailures. The frozen
+		// cells, original attempts and mandatory closure facts decide coverage.
+	}
+	if _, _, pending, err := o.nextRunCell(ctx, run, plan, device, minimumRevision); err != nil {
+		fail("assignment", err)
+		return
+	} else if !pending {
+		return
 	}
 	var hold contracts.Hold
 	defer func() {
@@ -78,7 +81,7 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 	}
 	targetMatches := false
 	for _, cell := range plan.Cells {
-		if cell.DeviceID == device && cell.Platform == d.Platform && cell.RuntimeKind == d.Kind {
+		if cell.Platform == d.Platform && cell.RuntimeKind == d.Kind {
 			targetMatches = true
 			break
 		}
@@ -87,15 +90,22 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("target", errors.New("RUN_TARGET_RUNTIME_CHANGED"))
 		return
 	}
+	if _, _, pending, err := o.nextRunCell(deviceCtx, run, plan, device, minimumRevision); err != nil {
+		fail("assignment", err)
+		return
+	} else if !pending {
+		return
+	}
 	network := attemptNetwork{}
 	if sessionID := run.NetworkSessions[device]; sessionID != "" {
+		if _, err := o.Net.ValidateCaptureSelection(deviceCtx, run.WorkspaceID, sessionID, device, run.DefinitionHash, frozenApp(definition, d.Platform)); err != nil {
+			fail("network", err)
+			return
+		}
 		network.sessionID, network.admissionError = o.Net.Borrow(deviceCtx, run.WorkspaceID, sessionID, device, run.RunID)
 		if network.admissionError != nil {
-			if !fail("network", network.admissionError) {
-				return
-			}
-			// The failure is delivered to network-dependent attempts. Native
-			// work on this same device still has its own valid execution owner.
+			fail("network", network.admissionError)
+			return
 		}
 	}
 	if deviceCtx.Err() != nil {
@@ -105,14 +115,38 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("install", err)
 		return
 	}
-	for _, test := range definition.Manifest {
-		if !applicable[test.TestID] {
-			continue
-		}
-		if !o.runCase(deviceCtx, run, definition, test, d, hold, network) {
+	for {
+		cell, assignment, exists, err := o.nextRunCell(deviceCtx, run, plan, device, minimumRevision)
+		if err != nil {
+			fail("assignment", err)
 			return
 		}
-		if deviceCtx.Err() != nil {
+		if !exists {
+			return
+		}
+		if cell.Platform != d.Platform || cell.RuntimeKind != d.Kind || cell.RequiredDeviceID != "" && cell.RequiredDeviceID != d.DeviceID {
+			fail("target", errors.New("RUN_TARGET_RUNTIME_CHANGED"))
+			return
+		}
+		var test workersup.ManifestTest
+		found := false
+		for _, candidate := range definition.Manifest {
+			if candidate.TestID == cell.TestID {
+				test = candidate
+				found = true
+				break
+			}
+		}
+		if !found {
+			fail("assignment", errors.New("RUN_PLAN_TEST_ID_INVALID"))
+			return
+		}
+		advance := o.runCase(deviceCtx, run, definition, test, d, hold, network, assignment)
+		if err := o.finishRunCell(deviceCtx, run, cell.CellID, device); err != nil {
+			fail("assignment", err)
+			return
+		}
+		if !advance || deviceCtx.Err() != nil {
 			return
 		}
 		current, err := o.Authority.Device(deviceCtx, device)
@@ -120,5 +154,5 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 			return
 		}
 	}
-	return
+
 }

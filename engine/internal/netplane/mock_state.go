@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -110,7 +109,8 @@ func responseRule(parent Rule, response contracts.NetworkMockResponse) Rule {
 	return Rule{ID: parent.ID, Method: parent.Method, Action: "mock", DelayMs: parent.DelayMs,
 		Status: response.Status, Headers: response.Headers, Body: response.Body, BodyBase64: response.BodyBase64,
 		MessageType: response.MessageType, SchemaSources: response.SchemaSources, SchemaRoots: response.SchemaRoots,
-		Grpc: response.Grpc, Trailers: response.Trailers, GrpcTrailersOnly: response.GrpcTrailersOnly}
+		SchemaDescriptorBase64: response.SchemaDescriptorBase64,
+		Grpc:                   response.Grpc, Trailers: response.Trailers, GrpcTrailersOnly: response.GrpcTrailersOnly}
 }
 
 // Frozen definitions and initial manual publications use the same immutable
@@ -225,12 +225,7 @@ func (n *Netplane) ResetMockState(ctx context.Context, workspace, ref, expected 
 }
 
 func compileState(ctx context.Context, pool *captureMemory, workspace string, rule Rule) (*compiledState, *rulePlan, error) {
-	responses := make([]Rule, len(rule.State.Sequence))
-	for i, step := range rule.State.Sequence {
-		responses[i] = responseRule(rule, step.Response)
-		responses[i].ID = "state-response-" + strconv.Itoa(i)
-	}
-	plan, err := compileRulePlan(ctx, pool, workspace, responses)
+	plan, err := compileStateResponsePlan(ctx, pool, workspace, rule)
 	if err != nil {
 		return nil, nil, err
 	}

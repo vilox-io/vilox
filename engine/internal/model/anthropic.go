@@ -23,12 +23,16 @@ type modelInfo struct {
 	err       error
 }
 
-// Messages requires max_tokens on the wire. Use the provider's declared model
-// capacity, never an application output budget or a guessed model-name table.
+// Messages requires max_tokens on the wire. An explicitly configured request
+// limit is sent as-is; otherwise use the provider's declared model capacity.
+// This is not a task quota, and no model-name table or default invents a limit.
 // Concurrent calls share discovery until the connection settings are replaced.
 func (g *Gateway) anthropicMaxTokens(ctx context.Context, c Config) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+	if c.OutputTokenLimit != 0 {
+		return c.OutputTokenLimit, nil
 	}
 	client, err := g.httpClient(c, false)
 	if err != nil {

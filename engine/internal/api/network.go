@@ -7,7 +7,9 @@ import (
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/netplane"
+	"dev.vilox/engine/internal/store"
 )
 
 type routePreparationError struct {
@@ -19,14 +21,61 @@ type routePreparationError struct {
 func (e *routePreparationError) Error() string { return "PROXY_ROUTE_PREPARATION_FAILED" }
 func (e *routePreparationError) Unwrap() error { return e.cause }
 
+// Only known domain codes may leave this wrapper. Persistence and validation
+// errors can contain SQL or document values and must never become diagnostics.
+func (e *routePreparationError) causeCode() string {
+	if errors.Is(e.cause, store.ErrDeviceRoutePortBusy) {
+		return "DEVICE_ROUTE_PORT_BUSY"
+	}
+	if errors.Is(e.cause, store.ErrConflict) {
+		return "REVISION_CONFLICT"
+	}
+	if errors.Is(e.cause, store.ErrNotFound) {
+		return "NOT_FOUND"
+	}
+	code := errs.CodeOf(e.cause)
+	switch code {
+	case "PROXY_ROUTE_SESSION_CHANGED", "PROXY_ROUTE_PORT_OWNER_UNRESOLVED", "PROXY_ROUTE_PORT_CLOSURE_UNCONFIRMED",
+		"PROXY_ROUTE_PREVIOUS_NOT_CLOSED", "PROXY_ROUTE_PREVIOUS_CLOSURE_UNCONFIRMED",
+		"PROXY_ROUTE_OWNER_REQUIRED", "PROXY_ROUTE_SESSION_NOT_AVAILABLE", "PROXY_ROUTE_ADAPTER_UNSUPPORTED", "PROXY_ROUTE_PLAN_INVALID",
+		"PROXY_ROUTE_LISTENER_UNAVAILABLE", "PROXY_ROUTE_LISTENER_LOST_DURING_PREPARATION", "PROXY_ROUTE_OPEN_UNCONFIRMED", "PROXY_ROUTE_READY_NOT_PUBLISHED",
+		"PROXY_ROUTE_RECEIPT_OWNER_CHANGED", "PROXY_ROUTE_RESOURCE_OWNER_MISMATCH", "PROXY_ENDPOINT_OWNER_CHANGED", "PROXY_CARRIER_OWNER_CHANGED",
+		"HARMONY_CAPTURE_CLEANUP_REQUIRED", "ANDROID_CAPTURE_DEVICE_OWNER_CHANGED", "ANDROID_CAPTURE_CLEANUP_REQUIRED":
+		return code
+	default:
+		return "OPERATION_FAILED"
+	}
+}
+
 func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
-	case "network.androidCapture.prepare", "network.androidCapture.consent", "network.androidCapture.start", "network.androidCapture.stop", "network.androidCapture.status", "network.androidCapture.events":
-		return s.androidCaptureOperation(ctx, p, r)
-	case "network.iosPreparation.snapshot", "network.iosPreparation.plan", "network.iosPreparation.get", "network.iosPreparation.apply", "network.iosPreparation.verify", "network.iosPreparation.close", "network.iosPreparation.materials":
-		return s.iosPreparationOperation(ctx, p, r)
+	case "network.prepare":
+		params, err := decodeParams[contracts.NetworkCapturePrepareParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Net.PrepareCapture(ctx, p, ws, params)
+	case "network.authorize":
+		params, err := decodeParams[contracts.NetworkCaptureAuthorizeParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Net.AuthorizeCapture(ctx, p, ws, r.RequestID, params)
+	case "network.verify", "network.materials", "network.environment":
+		params, err := decodeParams[contracts.NetworkCaptureSessionParams](x)
+		if err != nil {
+			return nil, err
+		}
+		switch r.Method {
+		case "network.verify":
+			return s.Net.VerifyCapture(ctx, p, ws, params)
+		case "network.materials":
+			return s.Net.CaptureMaterials(ctx, p, ws, params)
+		default:
+			return s.Net.CaptureEnvironment(ctx, p, ws, params)
+		}
 	case "network.decoder.context.delete":
 		return s.deleteDecoderContext(ctx, r.WorkspaceID, str(r.Params, "contextId"))
 	case "network.decoder.context.create":
@@ -84,7 +133,7 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 				return nil, e
 			}
 		}
-		session, e := s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, PrincipalID: p.ID, DeviceID: device.DeviceID, Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules})
+		session, e := s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: p.ID}, DeviceID: device.DeviceID, Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules})
 		if e != nil || x["route"] == nil {
 			return session, e
 		}
@@ -144,11 +193,19 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	case "network.mockState.reset":
 		return s.Net.ResetMockState(ctx, ws, str(x, "stateRef"), str(x, "expectedGeneration"))
 	case "network.close":
+		if x["sourceTermination"] != nil {
+			if err := p.Require("network.manual", ws, true); err != nil {
+				return nil, err
+			}
+			selection, err := decodeParams[contracts.NetworkCaptureSourceTerminationRequest](x["sourceTermination"])
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"closed": true}, s.Net.CloseSessionSource(ctx, p, ws, str(x, "sessionId"), r.RequestID, selection)
+		}
 		return map[string]any{"closed": true}, s.Net.CloseSession(ctx, ws, str(x, "sessionId"))
-	case "network.resume":
-		return s.Orchestrator.NetworkResume(ctx, ws, str(x, "sessionId"), str(x, "expectedGeneration"))
 	case "network.ca":
-		ca, e := netplane.ReadCA(s.Store, ws)
+		ca, e := netplane.ReadHostCA(s.Store)
 		if e != nil {
 			return nil, e
 		}

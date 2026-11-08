@@ -317,6 +317,19 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 		}
 	}
 	if r.Public.State == "closing" {
+		if a.PreparationSources != nil {
+			var current contracts.Device
+			var preparation contracts.PreparationRecord
+			if _, err = a.Store.Get(bound, "device", r.Public.DeviceID, &current); err == nil {
+				_, err = a.Store.GetInWorkspace(bound, "preparation", r.Public.PreparationID, workspace, &preparation)
+			}
+			if err == nil {
+				err = a.PreparationSources.BeforePreparationClose(bound, preparation, current, nil)
+			}
+			if err != nil {
+				return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_CAPTURE_UNCONFIRMED", false)
+			}
+		}
 		if err = a.closeReplacementLauncher(bound, r); err != nil {
 			return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_HOST_UNCONFIRMED", false)
 		}

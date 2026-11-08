@@ -44,8 +44,9 @@ before(async () => {
         export const call=(...args)=>window.fixture.call(...args);
         export const subscribe=(...args)=>window.fixture.subscribe(...args);
         export const startEngine=async()=>{throw new Error('Engine start is not part of this test');};
+        export {StudioError,requestResultUnconfirmed,readOriginalRequest} from ${JSON.stringify(resolve("src/bridge.ts"))};
         export const requestReference=(method,workspaceId)=>({method,workspaceId,requestId:crypto.randomUUID()});
-        export class StudioError extends Error { constructor(code,message) {super(message);this.code=code;} }`,
+        `,
           }));
         },
       },
@@ -211,6 +212,7 @@ function fixture() {
         workspaceId,
         name: workspaceId + " 工作区",
         root: "/project/" + workspaceId,
+        apps: {},
       })),
       devices: [device(workspace)],
       preparations: [],

@@ -1,1 +1,1 @@
-{"name":"entry","version":"1.1.1","description":"Vilox status and native test module","dependencies":{}}
+{"name":"entry","version":"1.1.1","description":"Vilox status and native test module","dependencies":{"libviloxcapture.so":"file:./src/main/cpp/networkcapture/types/libviloxcapture"}}

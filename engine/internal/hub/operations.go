@@ -10,6 +10,7 @@ import (
 	"time"
 
 	engineclient "dev.vilox/engine/internal/client"
+	"dev.vilox/engine/internal/contracts"
 )
 
 type params struct {
@@ -406,6 +407,17 @@ func (h *Hub) dispatch(tx *sql.Tx, actor principal, r Request) (any, error) {
 		if err := json.Unmarshal(b, &a); err != nil {
 			return nil, err
 		}
+		if actor.kind == "agent" {
+			// Lost upload replies are reconciled from the original artifact.
+			// Project grants alone do not expose another machine's archives.
+			t, err := getTask(tx, r.TeamID, r.ProjectID, a.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			if t.Lease == nil || t.Lease.AgentID != actor.id {
+				return nil, fail("HUB_FORBIDDEN")
+			}
+		}
 		body, err := os.ReadFile(filepath.Join(h.config.Root, "objects", a.SHA256))
 		if err != nil {
 			return nil, err
@@ -416,8 +428,18 @@ func (h *Hub) dispatch(tx *sql.Tx, actor principal, r Request) (any, error) {
 		a.Body = base64.StdEncoding.EncodeToString(body)
 		return a, nil
 	case "versions.publish":
+		bytes, err := validateVersionSource(p.Kind, p.Source)
+		if err != nil {
+			return nil, err
+		}
+		if bytes > h.config.MaxArtifactBytes {
+			return nil, fail("HUB_ARTIFACT_BUDGET")
+		}
 		v := Version{ID: id("version"), Kind: p.Kind, Name: p.Name, Source: p.Source, SHA256: digest([]byte(p.Source)), CreatedAt: now}
-		_, err := tx.Exec("INSERT INTO versions VALUES(?,?,?,?)", v.ID, r.TeamID, r.ProjectID, encode(v))
+		if p.Kind == "descriptor" || p.Kind == "baseline" {
+			v.PublishedBy = actor.id
+		}
+		_, err = tx.Exec("INSERT INTO versions VALUES(?,?,?,?)", v.ID, r.TeamID, r.ProjectID, encode(v))
 		return v, err
 	case "versions.get":
 		var b []byte
@@ -429,11 +451,21 @@ func (h *Hub) dispatch(tx *sql.Tx, actor principal, r Request) (any, error) {
 			return nil, err
 		}
 		var v Version
-		err = json.Unmarshal(b, &v)
-		return v, err
+		if err = json.Unmarshal(b, &v); err != nil {
+			return nil, err
+		}
+		return v, ValidateVersion(v)
 	case "versions.list":
 		xs, err := rowsJSON[Version](tx, "SELECT body FROM versions WHERE team=? AND project=? ORDER BY id", r.TeamID, r.ProjectID)
-		return map[string]any{"versions": xs}, err
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range xs {
+			if err := ValidateVersion(version); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"versions": xs}, nil
 	case "outbox.list":
 		xs, err := rowsJSON[Outbox](tx, "SELECT body FROM outbox WHERE team=? AND project=? ORDER BY id", r.TeamID, r.ProjectID)
 		return map[string]any{"events": xs}, err
@@ -556,7 +588,7 @@ func (h *Hub) claim(tx *sql.Tx, actor principal, team, project string, now int64
 				continue
 			}
 			t.State = "leased"
-			t.Lease = &Lease{ID: id("lease"), AgentID: actor.id, HardwareID: d.HardwareID, DeviceID: d.DeviceID, WorkspaceID: workspace, DefinitionHash: definition, ExpiresAt: now + int64(h.config.LeaseSeconds)*1000}
+			t.Lease = &Lease{ID: id("lease"), AgentID: actor.id, HardwareID: d.HardwareID, DeviceID: d.DeviceID, Platform: d.Platform, RuntimeKind: d.RuntimeKind, WorkspaceID: workspace, DefinitionHash: definition, ExpiresAt: now + int64(h.config.LeaseSeconds)*1000}
 			result, e := tx.Exec("UPDATE devices SET busy_lease=? WHERE hardware=? AND busy_lease=''", t.Lease.ID, d.HardwareID)
 			if e != nil {
 				return nil, e
@@ -607,17 +639,13 @@ func (h *Hub) complete(tx *sql.Tx, t Task, p params, now int64) (any, error) {
 			return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
 		}
 		run, err := readRun(proof.Run)
-		if err != nil || run.Lifecycle != "sealed" || run.RunID != p.RunID || run.DefinitionHash != t.Lease.DefinitionHash || run.WorkspaceID != t.Lease.WorkspaceID || len(run.DeviceIDs) != 1 || run.DeviceIDs[0] != t.Lease.DeviceID {
+		if err != nil || run.SealedAt == "" || run.RunID != p.RunID || !runMatchesLease(run, t.Lease) {
 			return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
 		}
 		if (run.Verdict.ExitCode == 0) != (p.Outcome == "completed") {
 			return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
 		}
-		for _, resource := range run.Cleanup {
-			if resource.Status != "closed" {
-				return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
-			}
-		}
+		var report *contracts.RunReport
 		if proof.ReportArtifactID != "" {
 			var body []byte
 			if err = tx.QueryRow("SELECT body FROM artifacts WHERE id=? AND team=? AND project=?", proof.ReportArtifactID, t.TeamID, t.ProjectID).Scan(&body); err != nil {
@@ -627,9 +655,21 @@ func (h *Hub) complete(tx *sql.Tx, t Task, p params, now int64) (any, error) {
 			if err = json.Unmarshal(body, &artifact); err != nil {
 				return nil, err
 			}
-			if artifact.TaskID != t.ID {
+			if artifact.TaskID != t.ID || artifact.Name != "report.json" || artifact.ContentType != "application/json" {
 				return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
 			}
+			raw, err := os.ReadFile(filepath.Join(h.config.Root, "objects", artifact.SHA256))
+			if err != nil || int64(len(raw)) != artifact.Size || digest(raw) != artifact.SHA256 {
+				return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
+			}
+			decoded, err := readRunReport(raw, run)
+			if err != nil {
+				return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
+			}
+			report = &decoded
+		}
+		if !runDeviceReleaseProven(run, t.Lease.DeviceID, report) {
+			return nil, fail("HUB_ENGINE_PROOF_REQUIRED")
 		}
 	}
 	t.Lease.RunID = p.RunID

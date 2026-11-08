@@ -1,60 +1,9 @@
 import type {
-  Attempt,
-  Run,
-  RunDeviceFailure,
   EvidenceItem,
-  Device,
-  Verdict,
-  NativeInput,
-  GoalView,
+  RunReport,
 } from "./generated/protocol";
-export interface NativeInputOrigin {
-  inputId: string;
-  runId: string;
-  holdId: string;
-  deviceId: string;
-  attemptId?: string;
-  purpose: string;
-}
-export interface NativeRetryLink {
-  attemptId: string;
-  previousAttemptId: string;
-  baselineInputId?: string;
-  reason: "assertion" | "connection";
-  testId: string;
-  deviceId: string;
-}
-export interface Report {
-	definition?: import("./generated/protocol").RunReport["definition"];
-	 evidenceIssues?: Array<{attemptId:string;evidenceId:string;required:boolean;reason:string}>;
-  nativeScope: {
-    runId: string;
-    workspaceId: string;
-    holds: Array<{ holdId: string; deviceId: string; epoch: string }>;
-  };
-  nativeInputs: NativeInput[];
-  nativeInputOrigins: NativeInputOrigin[];
-  retryLinks: NativeRetryLink[];
-  devices?: Device[];
-  matrix?: Array<{
-    testId: string;
-    title: string;
-    deviceId: string;
-    status?: string;
-    applicable?: boolean;
-    verdict?: Verdict;
-    preparationFailure?: RunDeviceFailure;
-  }>;
-  version: string;
-  workspaceId: string;
-  run: Run;
-  attempts: Attempt[];
-  goals?: GoalView[];
-  qualification?: { status: string; caseId: string; revision: number; mode: string; modelPolicy: string; freshAttemptsRequired: number; coverage: Array<{ testId: string; deviceId: string; state: string; attempts: number }> };
-  sealedAt: string;
-  manifestHash: string;
-  sealedPayloadBase64: string;
-}
+export type { NativeInputOrigin, NativeRetryLink } from "./generated/protocol";
+export type Report = RunReport;
 function bytes(base64: string) {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 }
@@ -115,6 +64,8 @@ export async function verify(report: Report): Promise<Report> {
     !parsed.run.sealedAt
   )
     throw new Error("报告身份不一致");
+  // These are current report identity checks, not full JSON Schema validation.
+  // Missing coverage identities are rejected rather than migrated in the cache.
   if (
     !parsed.nativeScope ||
     parsed.nativeScope.runId !== parsed.run.runId ||
@@ -122,7 +73,23 @@ export async function verify(report: Report): Promise<Report> {
     !Array.isArray(parsed.nativeScope.holds) ||
     !Array.isArray(parsed.nativeInputs) ||
     !Array.isArray(parsed.nativeInputOrigins) ||
-    !Array.isArray(parsed.retryLinks)
+    !Array.isArray(parsed.retryLinks) ||
+    !Array.isArray(parsed.run.coverageTargets) ||
+    !parsed.run.coverageTargets.length ||
+    parsed.run.coverageTargets.some(target => !target ||
+      !["android", "ios", "harmony"].includes(target.platform) ||
+      !["simulator", "physical"].includes(target.runtimeKind) ||
+      (target.requiredDeviceId !== undefined && (typeof target.requiredDeviceId !== "string" || !target.requiredDeviceId))) ||
+    !Number.isInteger(parsed.run.assignmentRevision) ||
+    !Array.isArray(parsed.run.assignments) ||
+    parsed.run.assignments.some(cell => !cell || typeof cell.cellId !== "string" || !cell.cellId) ||
+    !Array.isArray(parsed.attempts) ||
+    parsed.attempts.some(attempt => !attempt || typeof attempt.cellId !== "string" || !attempt.cellId || !Number.isInteger(attempt.assignmentRevision)) ||
+    (parsed.matrix !== undefined && (!Array.isArray(parsed.matrix) || parsed.matrix.some(cell =>
+      !cell || typeof cell.cellId !== "string" || !cell.cellId ||
+      !["android", "ios", "harmony"].includes(cell.platform) ||
+      !["simulator", "physical"].includes(cell.runtimeKind) ||
+      (cell.requiredDeviceId !== undefined && (typeof cell.requiredDeviceId !== "string" || !cell.requiredDeviceId)))))
   )
     throw new Error("报告结构不符合当前协议");
   return {

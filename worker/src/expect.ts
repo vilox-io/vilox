@@ -13,6 +13,15 @@ export interface LocatorAssertion extends ValueAssertion {
   toBeChecked: () => Promise<unknown>;
   not: { toBeChecked: () => Promise<unknown> };
 }
+export interface UiStateQuery {
+  property: "keyboardVisible";
+}
+export interface UiStateAssertionOptions {
+  timeoutMs: number;
+}
+export interface UiStateAssertion {
+  toEqual: (expected: boolean, options?: UiStateAssertionOptions) => Promise<unknown>;
+}
 export function expect(value: NetworkRequestExpectation, obligationId?: string): NetworkRequestAssertion;
 export function expect(value: WebLocator, obligationId?: string): WebLocatorAssertion;
 export function expect(value: Locator, obligationId?: string): LocatorAssertion;
@@ -47,6 +56,10 @@ expect.ui = (id: string, selector: Selector) => ({
     }),
   toBeVisible: () =>
     op("check.ui", { obligationId: id, selector, matcher: "visible", timeoutMs: 10000 }),
+});
+expect.uiState = (id: string, query: UiStateQuery): UiStateAssertion => ({
+  toEqual: (expected: boolean, options: UiStateAssertionOptions = { timeoutMs: 10000 }) =>
+    op("check.ui", { obligationId: id, matcher: query.property, expected, timeoutMs: options.timeoutMs }),
 });
 expect.visual = (id: string, baseline: string) => ({
   toMatch: () => op("check.visual", { obligationId: id, baseline }),

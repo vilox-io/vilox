@@ -25,6 +25,8 @@ PUBLIC_PACKAGES = frozenset({
     'dev.vilox/engine/cmd/vilox-hub', 'dev.vilox/engine/internal/hub',
     'dev.vilox/engine/internal/contracts', 'dev.vilox/engine/internal/digest',
     'dev.vilox/engine/internal/client',
+    'dev.vilox/engine/internal/baselineasset',
+    'dev.vilox/engine/internal/protodescriptor',
 })
 FORMAT = 'Vilox release component 1.0'
 
@@ -93,11 +95,12 @@ def checked_copy(source, destination, relative, source_inventory):
 
 
 def snapshot_engine(engine, destination, packages, inventory):
+    engine = engine.resolve()
     inputs = {'go.mod', 'go.sum'}
     for package in packages:
         if not package.get('Module', {}).get('Main'):
             continue
-        directory = Path(package['Dir']).relative_to(engine)
+        directory = Path(package['Dir']).resolve().relative_to(engine)
         for key in ('GoFiles', 'CgoFiles', 'CFiles', 'HFiles', 'SFiles', 'SysoFiles', 'EmbedFiles'):
             inputs.update((directory / name).as_posix() for name in package.get(key, []))
     for name in sorted(inputs):
@@ -203,7 +206,7 @@ def build_component(folder, before, version, build_id, engine=None, target=None)
                 'buildId': build_id, 'sourceTreeSha256': before['sourceTreeSha256'],
                 'schemaHash': schema_hash, 'protocolVersion': protocol,
                 'target': {'goos': environment['GOOS'], 'goarch': environment['GOARCH']},
-                'entrypoint': 'bin/vilox-hub', 'commands': ['version', 'serve', 'agent', 'rpc'],
+                'entrypoint': 'bin/vilox-hub', 'commands': ['version', 'serve', 'agent', 'notify', 'rpc', 'asset'],
                 'compileInputs': inputs, 'localPackages': sorted(p['ImportPath'] for p in packages if p.get('Module', {}).get('Main')),
                 'goBuildInfo': info, 'installed': False, 'backgroundServiceStarted': False,
                 'productionSigned': False, 'notarized': False,

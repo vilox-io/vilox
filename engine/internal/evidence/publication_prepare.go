@@ -113,6 +113,31 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 		job.commit.Events = append(job.commit.Events, store.EventData{Workspace: job.workspace, Kind: "evidence.updated", Subject: value.item.EvidenceID})
 	}
 	for _, doc := range extraDocs {
+		if doc.OwnerGuard != nil {
+			// A global owner's checked current body and exact revision bind
+			// this stage to its workspace, including atomic owner retirement.
+			if doc.GuardedWorkspace() != job.workspace || doc.Kind == "evidence" || doc.Kind == "evidence_capture" || doc.Kind == "workspace" {
+				return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
+			}
+			continue
+		}
+		if doc.ReadOnly {
+			if doc.Expected == nil && doc.Check == nil || doc.Value != nil || doc.Delete || doc.CreateOnly {
+				return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
+			}
+			if doc.Workspace == job.workspace {
+				if doc.Kind == "workspace" && doc.ID != job.workspace {
+					return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
+				}
+				continue
+			}
+			// Device identity is global; its checked prerequisite remains in the
+			// same commit without granting the stage any global write authority.
+			if doc.Workspace == "" && doc.Kind == "device" && doc.ID != "" && doc.Check != nil {
+				continue
+			}
+			return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
+		}
 		if doc.Workspace != job.workspace || doc.Kind == "evidence" || doc.Kind == "evidence_capture" || doc.Kind == "workspace" {
 			return errors.New("EVIDENCE_STAGE_SCOPE_MISMATCH")
 		}

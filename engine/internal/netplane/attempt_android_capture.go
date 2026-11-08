@@ -74,7 +74,7 @@ func (s *AndroidCaptureService) StartAttempt(ctx context.Context, workspace, run
 	if !admitted {
 		return s.resumeAttemptStart(ctx, r, routing)
 	}
-	q := contracts.NativeNetworkCapturePrepareRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.LastRequestID, AppIDs: r.Plan.AppIDs, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.LastRequestID, AppIDs: r.Plan.AppIDs, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle}
 	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, q)
 	c, err := s.receive(ctx, r, 1, result, callErr)
 	if err != nil {
@@ -96,7 +96,7 @@ func (s *AndroidCaptureService) resumeAttemptStart(ctx context.Context, r androi
 	if err != nil {
 		return r.Capture, err
 	}
-	if _, err := s.status(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID, r.LastRequestID); err != nil {
+	if _, err := s.waitStatus(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID, r.LastRequestID); err != nil {
 		return r.Capture, err
 	}
 	return s.startPreparedAttempt(ctx, r.Capture.WorkspaceID, r.Ownership.RunID, r.Ownership.AttemptID, r.Capture.BindingID)
@@ -147,7 +147,7 @@ func (s *AndroidCaptureService) startPreparedAttempt(ctx context.Context, worksp
 }
 
 func attemptRunning(c contracts.AndroidNetworkCapture) error {
-	if c.State != "running" || c.ErrorCode != "" || c.NativeResult.State != "active" || c.NativeResult.Error != "" || c.NativeResult.Operation.Kind != "start" || c.NativeResult.Operation.State != "completed" || c.EventAfter != c.EventHigh {
+	if c.State != "running" || c.ErrorCode != "" || c.NativeResult.State != "active" || !c.NativeResult.AppScopeApplied || c.NativeResult.Error != "" || c.NativeResult.Operation.Kind != "start" || c.NativeResult.Operation.State != "completed" || c.EventAfter != c.EventHigh {
 		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
 	}
 	return nil
@@ -189,11 +189,11 @@ func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, worksp
 	id, requestID, now := store.ID("android_capture"), store.ID("capture_prepare"), store.Now()
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: device.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
 	apps := []string{endpoint.AppID}
-	q := contracts.NativeNetworkCapturePrepareRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: routing.DNSAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: routing.DNSAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, err
 	}
-	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: session.PrincipalID, EngineInstance: s.config.EngineInstance, SessionID: session.SessionID, BindingID: bindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Ownership: androidCaptureOwnership{Kind: "attempt", RunID: run, AttemptID: attempt, EndpointID: endpoint.EndpointID, BindingID: bindingID, RouteID: route.RouteID, Client: contracts.NetworkEndpointClient{AppID: endpoint.AppID, DefinitionHash: endpoint.DefinitionHash, ClientGeneration: endpoint.ClientGeneration}}, Device: device, Route: route, Plan: providers.NetworkCapturePlan{Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: routing.DNSAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
+	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: sessionPrincipal(session), EngineInstance: s.config.EngineInstance, SessionID: session.SessionID, BindingID: bindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Ownership: androidCaptureOwnership{Kind: "attempt", RunID: run, AttemptID: attempt, EndpointID: endpoint.EndpointID, BindingID: bindingID, RouteID: route.RouteID, Client: contracts.NetworkEndpointClient{AppID: endpoint.AppID, DefinitionHash: endpoint.DefinitionHash, ClientGeneration: endpoint.ClientGeneration}}, Device: device, Route: route, Plan: providers.NetworkCapturePlan{Platform: "android", Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: routing.DNSAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
 	if !validCaptureOwnership(r) || contracts.Validate("AndroidNetworkCapture", r.Capture) != nil {
 		return r, errors.New("ANDROID_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
@@ -244,7 +244,7 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if err != nil {
 		return nil, err
 	}
-	if session.SessionID != c.SessionID || session.DeviceID != c.Owner.DeviceID || session.BorrowedBy != o.RunID || session.PrincipalID != c.PrincipalID {
+	if session.SessionID != c.SessionID || session.DeviceID != c.Owner.DeviceID || session.Owner.RunID != o.RunID || sessionPrincipal(session) != c.PrincipalID {
 		return nil, errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	docs := []store.Doc{{Kind: "network_endpoint", ID: o.EndpointID, Workspace: c.WorkspaceID, Expected: &er, ReadOnly: true}, {Kind: "binding", ID: c.BindingID, Workspace: c.WorkspaceID, Expected: &br, ReadOnly: true}, {Kind: "network_session", ID: c.SessionID, Workspace: c.WorkspaceID, Expected: &sr, ReadOnly: true}}

@@ -33,7 +33,7 @@ if(!held)done();else{const timer=setInterval(()=>{if(fs.existsSync(%q)){clearInt
 	o.Workers.Bootstrap = testworker.Write(t, "export const independentDevices=true;\n", script)
 	t.Cleanup(func() { _ = os.WriteFile(release, []byte("release"), 0600) })
 	ctx := context.Background()
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device-1", "fake-device-2"}, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device-1", "fake-device-2"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

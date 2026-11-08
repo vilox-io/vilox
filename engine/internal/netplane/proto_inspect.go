@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"errors"
-	"time"
 )
 
 func (n *Netplane) DecodeProto(ctx context.Context, workspace, actor string, params contracts.ProtoDecodeParams) (any, error) {
@@ -51,16 +50,15 @@ func (n *Netplane) DecodeProto(ctx context.Context, workspace, actor string, par
 	} else if params.Encoding != "" && params.Encoding != "identity" {
 		return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
 	}
-	total := 0
-	for _, source := range params.SchemaSources {
-		total += len(source)
+	charge, err := protoSchemaCharge(params.SchemaSources, params.SchemaRoots, params.SchemaDescriptorBase64)
+	if err != nil {
+		return nil, err
 	}
-	if total > 16<<20 {
-		return nil, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
+	if !n.ruleMemory.acquire(workspace, charge) {
+		return nil, errRuleMemory
 	}
-	compileCtx, done := context.WithTimeout(ctx, 10*time.Second)
-	defer done()
-	schemas, err := CompileProto(compileCtx, params.SchemaSources, params.SchemaRoots)
+	defer n.ruleMemory.release(workspace, charge)
+	schemas, err := LoadProto(ctx, params.SchemaSources, params.SchemaRoots, params.SchemaDescriptorBase64)
 	if err != nil {
 		return nil, err
 	}

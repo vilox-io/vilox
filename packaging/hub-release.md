@@ -14,7 +14,7 @@ python3 packaging/hub.py build --output /absolute/new/hub-candidate --target hos
 Or select Hub during a normal complete plugin build:
 
 ```sh
-python3 packaging/plugin.py build --output /absolute/new/product-candidate --include-hub
+python3 packaging/plugin.py build --output /absolute/new/product-candidate --include-hub --unsigned
 ```
 
 The standalone payload is `hub-candidate/hub/`; the complete build places the

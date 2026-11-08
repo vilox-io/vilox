@@ -72,9 +72,9 @@ fun RenderingScreen() {
     ScrollPage(Modifier.id("lab-render-scroll")) {
         Text("A native View draws this surface directly with Canvas.")
         AndroidView(
-            factory = { context -> DrawingSurface(context).apply { setOnClickListener { taps++ } } },
+            factory = { context -> DrawingSurface(context).apply { id("lab-render-surface"); setOnClickListener { taps++ } } },
             update = { it.taps = taps },
-            modifier = Modifier.fillMaxWidth().height(220.dp).id("lab-render-surface"),
+            modifier = Modifier.fillMaxWidth().height(220.dp),
         )
         Text("Custom taps: $taps", Modifier.id("lab-render-taps"))
         Button(onClick = { taps = 0 }, Modifier.id("lab-render-reset")) { Text("Reset") }

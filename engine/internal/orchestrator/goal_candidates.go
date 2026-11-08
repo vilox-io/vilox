@@ -31,6 +31,17 @@ func goalHasNativeTargets(candidates []goalCandidate) bool {
 	return false
 }
 
+func goalShownBounds(viewport []int64, node contracts.UINode) ([]int64, bool) {
+	if !authority.Visible(node) {
+		return nil, false
+	}
+	// AX ancestry does not establish a clipping region. Native visibility and
+	// screen bounds describe ordinary targets; scroll gestures separately need
+	// the reachable region shared by their entire path.
+	box := uiselect.Intersect(viewport, node.Bounds)
+	return box, uiselect.ValidBounds(box)
+}
+
 func nodeQueries(node contracts.UINode) []map[string]any {
 	queries := []map[string]any{}
 	if node.ID != "" {
@@ -115,8 +126,8 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 		var visit func([]contracts.UINode, []contracts.UINode)
 		visit = func(nodes []contracts.UINode, ancestors []contracts.UINode) {
 			for _, node := range nodes {
-				_, clipped := layout.Clip(node)
-				if authority.Visible(node) && clipped && node.Enabled {
+				_, shown := goalShownBounds(layout.Viewport, node)
+				if shown && node.Enabled {
 					operations := []string{}
 					if node.Clickable && !contains(node.UnavailableFields, "clickable") {
 						operations = append(operations, "tap")
@@ -148,8 +159,10 @@ func goalCandidates(observation contracts.Observation, request contracts.GoalReq
 							return value
 						}
 						for _, operation := range operations {
-							if operation == "scroll" && !portable {
-								continue
+							if operation == "scroll" {
+								if _, reachable := layout.Clip(node); !portable || !reachable {
+									continue
+								}
 							}
 							appendCandidate(operation, fmt.Sprintf("%s id=%q text=%q label=%q", operation, node.ID, excerpt(node.Text), excerpt(label)), query, portable)
 						}

@@ -77,8 +77,14 @@ func compileAuthorStep(step authorPlanStep) (string, error) {
 	if params["observationId"] != nil {
 		return "", errors.New("AUTHOR_PLAN_CAPTURE_ANCHOR_FORBIDDEN")
 	}
-	for _, name := range []string{"selector", "targetSelector", "rowSelector", "container", "start", "end"} {
+	for _, name := range []string{"selector", "targetSelector", "rowSelector", "container", "start", "end", "blocker"} {
 		if selector, exists := params[name]; exists && hasCaptureNodeID(selector) {
+			return "", errors.New("AUTHOR_PLAN_CAPTURE_ANCHOR_FORBIDDEN")
+		}
+	}
+	if step.Operation == "ui.handleInterruption" {
+		policy, _ := params["policy"].(map[string]any)
+		if hasCaptureNodeID(policy["target"]) {
 			return "", errors.New("AUTHOR_PLAN_CAPTURE_ANCHOR_FORBIDDEN")
 		}
 	}
@@ -110,6 +116,8 @@ func compileAuthorStep(step authorPlanStep) (string, error) {
 	}
 	locator := func(value any) string { return "context.ui.locator(" + literal(value) + ")" }
 	switch step.Operation {
+	case "ui.handleInterruption":
+		return "await context.ui.handleInterruption(" + literal(params) + ");", nil
 	case "launch":
 		return "await context.app.launch(" + literal(params) + ");", nil
 	case "terminate":
@@ -186,7 +194,7 @@ func compileAuthorStep(step authorPlanStep) (string, error) {
 			object += "," + literal(name) + ":" + locator(params[name])
 		}
 		return "await " + locator(params["rowSelector"]) + ".collect(" + object + "});", nil
-	case "wait", "check.ui", "check.network", "check.backend", "check.value", "check.visual":
+	case "backend", "wait", "check.ui", "check.network", "check.backend", "check.value", "check.visual":
 		return "await op(" + literal(step.Operation) + ", " + literal(params) + ");", nil
 	case "net.request":
 		request := "context.net.request(" + literal(params["match"]) + ")"

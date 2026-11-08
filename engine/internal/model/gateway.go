@@ -22,6 +22,7 @@ type Config struct {
 	Protocol           string `json:"protocol"`
 	ExperimentalImages bool   `json:"experimentalImages,omitempty"`
 	ReasoningEffort    string `json:"reasoningEffort,omitempty"`
+	OutputTokenLimit   int64  `json:"outputTokenLimit,omitempty"`
 	Endpoint           string `json:"endpoint"`
 	Model              string `json:"model"`
 	APIKey             string `json:"apiKey"`
@@ -232,14 +233,17 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 		return nil, e
 	}
 	var result struct {
-		Model   string `json:"model"`
-		Content []struct {
+		Model      string `json:"model"`
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content string  `json:"content"`
+				Refusal *string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
 		openAIResponse
@@ -260,12 +264,30 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, s *Session, 
 			return nil, e
 		}
 	} else if c.Protocol == "anthropic-messages" {
+		// Valid JSON alone does not prove completion. A provider can return
+		// parseable text while stopping for a limit or a pending tool request.
+		if result.StopReason == "refusal" {
+			return nil, errors.New("MODEL_RESPONSE_REFUSED")
+		}
+		if result.StopReason != "end_turn" {
+			return nil, errors.New("MODEL_RESPONSE_INCOMPLETE")
+		}
 		for _, b := range result.Content {
 			if b.Type == "text" {
 				text += b.Text
 			}
 		}
-	} else if len(result.Choices) > 0 {
+	} else {
+		if len(result.Choices) != 1 {
+			return nil, errors.New("MODEL_RESPONSE_INVALID")
+		}
+		choice := result.Choices[0]
+		if choice.FinishReason == "content_filter" || choice.Message.Refusal != nil {
+			return nil, errors.New("MODEL_RESPONSE_REFUSED")
+		}
+		if choice.FinishReason != "stop" {
+			return nil, errors.New("MODEL_RESPONSE_INCOMPLETE")
+		}
 		text = result.Choices[0].Message.Content
 	}
 	text = strings.TrimSpace(text)

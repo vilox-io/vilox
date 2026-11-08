@@ -162,7 +162,7 @@ func TestBusyDeviceDoesNotRollBackAnotherDevicesExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device", "second-device"}, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device", "second-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestSlowControlPreparationDoesNotSerializeIndependentDevices(t *testing.T) 
 			close(control.release)
 		}
 	}()
-	run, err := o.Start(ctx, "w", definition, []string{"fake-device", "second-device"}, "regression", false, nil, false)
+	run, err := o.Start(ctx, "w", definition, []string{"fake-device", "second-device"}, "regression", StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestNetworkPreparationFailureLeavesNativeCasesRunnable(t *testing.T) {
 				}
 				selection["fake-device"] = session.SessionID
 			}
-			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", false, selection, false)
+			run, err := o.Start(ctx, "w", definition, []string{"fake-device"}, "regression", StartOptions{NetworkSessions: selection})
 			if err != nil {
 				t.Fatal(err)
 			}

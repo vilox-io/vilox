@@ -28,6 +28,12 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "input.get":
+		var input contracts.NativeInput
+		if _, err := s.Store.GetInWorkspace(ctx, "input", str(x, "inputId"), ws, &input); err != nil {
+			return nil, err
+		}
+		return input, nil
 	case "input.reconcile":
 		waitMs, _ := contracts.JSONInteger(x["waitMs"])
 		return s.Authority.ReconcileInput(ctx, ws, p.ID, str(x, "inputId"), waitMs)
@@ -55,7 +61,11 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 	case "device.closePreparationResources":
 		return s.Authority.ClosePreparationResources(ctx, ws, str(x, "preparationId"))
 	case "device.prepare":
-		return s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
+		prepared, err := s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
+		if err != nil {
+			return nil, err
+		}
+		return prepared.Device, nil
 	case "device.alias":
 		return s.Authority.SetAlias(ctx, str(x, "deviceId"), str(x, "alias"))
 	case "manual.open":
@@ -108,7 +118,13 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			if err != nil {
 				return nil, err
 			}
-			return s.Authority.WaitNative(ctx, ws, hold, "", request)
+			result, err := s.Authority.WaitNative(ctx, ws, hold, "", request)
+			// Code is set only after entering the wait; earlier admission errors
+			// must remain API errors rather than unavailable wait results.
+			if result.Code != "" {
+				return result, nil
+			}
+			return result, err
 		case "manual.action", "manual.scroll", "manual.collect":
 			var outcome contracts.NativeOperationOutcome
 			var err error

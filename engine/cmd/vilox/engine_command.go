@@ -31,7 +31,7 @@ func connectEngineContext(ctx context.Context, root, socket string, start bool) 
 
 func engineCommand(root, socket string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] | recover --runtime-id ID [--runtime DIR] | status | stop [--drain] [--wait]")
+		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | recover --runtime-id ID [--runtime DIR] | status | stop [--drain] [--wait]")
 		return 64
 	}
 	l, err := runtimecontrol.NewLaunch(root, socket)
@@ -56,6 +56,7 @@ func engineCommand(root, socket string, args []string) int {
 	case "start":
 		flags := flag.NewFlagSet("engine start", flag.ContinueOnError)
 		runtime := flags.String("runtime", "", "verified payload directory to install/reuse")
+		ifNeeded := flags.Bool("if-needed", false, "bootstrap or reuse without overriding an explicit stop")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return 64
 		}
@@ -66,7 +67,11 @@ func engineCommand(root, socket string, args []string) int {
 		}
 		l, err = runtimecontrol.NewLaunch(root, socket)
 		if err == nil {
-			result, err = l.EnsureStarted(operation)
+			if *ifNeeded {
+				result, err = l.EnsureStarted(operation)
+			} else {
+				result, err = l.Start(operation)
+			}
 		}
 	case "status":
 		if len(args) != 1 {

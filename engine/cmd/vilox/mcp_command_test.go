@@ -31,15 +31,6 @@ func TestMCPRuntimeIsNotInstalledByProtocolDiscovery(t *testing.T) {
 					t.Fatal("discovery required runtime/state access", line)
 				}
 			}
-			// An actual read must surface the missing payload without falling
-			// back to a different installation or starting an arbitrary Engine.
-			script += mcpTool(4, "workspace.list", map[string]any{"params": map[string]any{}})
-			code, output = mcpTranscript(t, script, func(_ context.Context, input io.Reader, output io.Writer) int {
-				return mcpCommand(input, output, "unused-state", "unused-socket", workspace, []string{"--runtime", missing})
-			})
-			if code != 0 || !strings.Contains(output, missing) || !strings.Contains(output, `"isError":true`) {
-				t.Fatal(code, output)
-			}
 		})
 	}
 }

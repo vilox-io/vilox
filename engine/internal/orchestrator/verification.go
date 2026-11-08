@@ -131,7 +131,11 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			if err := o.validateProjectDevices(ctx, definition, devices); err != nil {
 				return fail(err)
 			}
-			plan, err := o.planRun(ctx, contracts.Run{WorkspaceID: workspace, DefinitionHash: definitionHash, DeviceIDs: devices}, definition)
+			targets, err := o.selectedCoverageTargets(ctx, devices, false)
+			if err != nil {
+				return fail(err)
+			}
+			plan, err := makeRunPlan(contracts.Run{WorkspaceID: workspace, DefinitionHash: definitionHash, DeviceIDs: devices, CoverageTargets: targets}, definition)
 			if err != nil {
 				return fail(err)
 			}
@@ -141,7 +145,11 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			}
 			return map[string]any{"verificationId": requestID, "state": "planned", "plan": plan}, nil
 		}
-		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", allowFlaky, networkSessions, &runAdmission{request: request}, false)
+		targets, err := o.selectedCoverageTargets(ctx, devices, false)
+		if err != nil {
+			return fail(err)
+		}
+		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky, NetworkSessions: networkSessions}, &runAdmission{request: request})
 		if err != nil {
 			return fail(err)
 		}
@@ -195,7 +203,11 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if err != nil {
 		return fail(err)
 	}
-	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, networkSessions, &runAdmission{request: request, draft: &collected}, false)
+	targets, err := o.selectedCoverageTargets(ctx, devices, false)
+	if err != nil {
+		return fail(err)
+	}
+	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky, NetworkSessions: networkSessions}, &runAdmission{request: request, draft: &collected})
 	if err != nil {
 		return fail(err)
 	}

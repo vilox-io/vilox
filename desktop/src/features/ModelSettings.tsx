@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call } from "../bridge";
+import { call, StudioError } from "../bridge";
+import { TaskErrorActions } from "./TaskErrorActions";
 import type { ModelBindings, ModelConnection, ModelSettings as Settings } from "../generated/protocol";
 import type { Perform } from "../types";
 
@@ -8,7 +9,7 @@ type Capability = typeof MODEL_CAPABILITIES[number];
 type Context = { workspace: string; online: boolean };
 type Invoke = typeof call;
 export type SettingsUpdate = { expectedRevision: number; connections: ModelConnection[]; bindings: ModelBindings };
-export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string };
+export type ModelSettingsView = Context & { loading: boolean; saving: boolean; revision: number; result?: Settings; error: string; errorCode?: string };
 const protocols = ["openai-responses", "chat-completions", "anthropic-messages", "openai-decisions", "typesafe-systemone", "rapidocr-api"] as const;
 const reasoningEfforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 function reasoningOptions(protocol: string): readonly string[] {
@@ -61,6 +62,14 @@ export function modelConnectionUpdate(form: FormData, settings: Settings, editin
     if (!reasoningOptions(protocol).includes(effort)) throw new Error("此接口协议不支持所选推理程度。");
     connection.reasoningEffort = effort as NonNullable<ModelConnection["reasoningEffort"]>;
   }
+  if (protocol === "anthropic-messages") {
+    const limit = String(form.get("outputTokenLimit") ?? "").trim();
+    if (limit) {
+      const value = Number(limit);
+      if (!Number.isSafeInteger(value) || value <= 0) throw new Error("最大输出需填写服务支持的正整数。");
+      connection.outputTokenLimit = value;
+    }
+  }
   const connections = settings.connections.filter((item) => item.connectionId !== editingId).concat(connection);
   const bindings = { ...settings.bindings };
   for (const capability of MODEL_CAPABILITIES) {
@@ -95,7 +104,8 @@ export function createModelSettings(context: () => Context, notify: (view: Model
   }
   function failed(owner: Context, at: number, error: unknown) {
     if (current(at, owner)) publish({ ...owner, loading: false, saving: false, revision: at,
-      error: `模型设置未确认，保存已停用：${error instanceof Error ? error.message : "读取失败"}` });
+      error: `模型设置未确认，保存已停用：${error instanceof Error ? error.message : "读取失败"}`,
+      errorCode: error instanceof StudioError ? error.code : undefined });
   }
   async function load() {
     const owner = { ...context() }, at = ++revision;
@@ -144,6 +154,10 @@ export function ModelConnectionFields({ connection }: { connection?: ModelConnec
       </select></label>
       <p className="muted">按连接保存，适用于分配给此连接的模型用途。模型或兼容服务需支持所选程度；不支持时显示错误，不自动降档。{protocol === "anthropic-messages" && "指定程度时启用自适应思考。"}</p>
     </>}
+    {protocol === "anthropic-messages" && <>
+      <label>单次最大输出（可选）<input type="number" name="outputTokenLimit" min="1" step="1" max={Number.MAX_SAFE_INTEGER} defaultValue={connection?.outputTokenLimit ?? ""} /></label>
+      <p className="muted">填写服务支持的输出上限；留空时读取模型元数据。用于 Messages 请求的 max_tokens 参数，不限制任务次数或累计用量。</p>
+    </>}
     <label>API Key<input type="password" name="apiKey" defaultValue={connection?.apiKey ?? ""} autoComplete="off" /></label>
     <label><input type="checkbox" name="localOnly" defaultChecked={connection?.provider === "local"} />仅连接本机服务</label>
     {protocol === "typesafe-systemone" && <label><input type="checkbox" name="experimentalImages" defaultChecked={connection?.experimentalImages ?? false} />启用 Jev 实验图像输入</label>}
@@ -163,9 +177,12 @@ export function ModelSettings({ workspace, online, perform }: Context & { perfor
     <p>配置连接，再分配生成、决策、视觉与文字提取用途。同一个实际支持相应能力的连接可以复用；固定用例无需模型。</p>
     <p className="muted">Decision／Jev用于有限候选与条件决策，支持图像时可接收截图；不代表具备文字提取或坐标定位能力。协议选项描述接口形态，实际模型能力需验证。</p>
     <button type="button" disabled={!online || view.saving} onClick={() => void controller.load()}>重新读取模型设置</button>
-    {!online ? <p role="status">执行引擎离线。</p> : view.loading ? <p role="status">正在读取模型设置…</p> : view.saving ? <p role="status">正在保存并读回模型设置…</p> : null}
-    {view.error && <p className="warning-text" role="alert">{view.error}</p>}
+    {!online ? <p role="status">执行引擎连接尚未就绪，模型设置尚未确认；不能保存。请在设置中选择“引擎”检查本机服务，连接恢复后重新读取。</p> : view.loading ? <p role="status">正在读取模型设置…</p> : view.saving ? <p role="status">正在保存并读回模型设置…</p> : null}
+    {view.error && <><p className="warning-text" role="alert">{view.error}</p><TaskErrorActions error={view.error} code={view.errorCode} /></>}
     {settings && <>
+      {!settings.connections.length && <p role="status">当前项目没有模型连接。请在下方新建连接，保存后为生成、决策等需要的用途明确分配；固定用例仍可在<a href="#/overview">任务工作台</a>运行。</p>}
+      {settings.connections.length > 0 && MODEL_CAPABILITIES.some(capability => !settings.bindings[capability]) && <p role="status">尚未分配的用途：{MODEL_CAPABILITIES.filter(capability => !settings.bindings[capability]).map(capability => capabilityLabels[capability]).join("；")}。只影响实际需要这些用途的操作。</p>}
+      <p className="muted">保存并读回只确认配置，未调用模型服务；服务拒绝或断网仍会如实报错，不代表模型已可用。</p>
       <form key={`bindings:${view.revision}`} onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget);
         void perform(() => controller.save(modelBindingUpdate(form, settings)), "模型用途已保存并读回。"); }}>
         {MODEL_CAPABILITIES.map((capability) => <label key={capability}>{capabilityLabels[capability]}

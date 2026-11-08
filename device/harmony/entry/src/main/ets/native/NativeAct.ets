@@ -6,15 +6,18 @@ import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { LayoutIdentity, sameLayoutIdentity } from './NativeLayout';
 import { resolveNativeSelector, NativeSelectorUnavailable } from './NativeSelector';
 import { NativeAPIFailure } from './NativeReadError';
+import { LayoutReadPurpose, LayoutBasis } from './UiTestBackend';
 
 export interface ActFrame {
   sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number;
   tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer;
+  layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis; selectorTree: Array<UINode>; screenFrame?: ActFrame;
 }
 export interface ActPort {
+  diagnostic(message: string): void;
   changeGeneration(current: () => void): Promise<string | undefined>;
   waitForChange(generation: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
-  readActFrame(app: string, current: () => void, task: ExecutionTask, pixels?: boolean): Promise<ActFrame>;
+  readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose, pixels?: boolean, sampleIndex?: number): Promise<ActFrame>;
   performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
     admit: Array<UINode>): Promise<NativeExecutionReply>;
 }
@@ -31,10 +34,41 @@ interface ScrollFrameDiagnostic {
   timeMs: number; viewport: Array<number>; decision: string; regionMatchCount?: number; untilMatchCount?: number;
   nativeVisible?: boolean; ancestorClip?: Array<number>; effectiveRect?: Array<number>; clipEvaluated: boolean;
   keyboardKnown: boolean; inputCount: number; inputCountBasis: string; inputInFlight: boolean;
+  regionIdentity?: string; regionBounds?: Array<number>; regionScrollable?: boolean; regionClip?: Array<number>; geometryInputCount?: number;
+  plannedFrom?: Array<number>; plannedTo?: Array<number>; previousCaptureSeq?: string; completedInputDelta?: number;
+  sameRegion?: boolean; localGeometryChanged?: boolean; movedNodeCount?: number; stationaryNodeCount?: number;
+  appearedNodeCount?: number; disappearedNodeCount?: number;
+  observedFactCount?: number; newObservedFactCount?: number; noNewFactRounds?: number;
+  completedScrollRounds?: number; comparableProgressScope?: boolean;
   effect?: string; failure?: string;
+}
+interface ScrollObservation {
+  scope: string; captureSeq: string; completedRounds: number; facts: Set<string>;
+}
+interface ScrollGeometry {
+  captureSeq: string; inputCount: number; regionIdentity: string; rectangles: Map<string, Array<number>>;
 }
 function localSelector(node: UINode): LocalSelector { return { nodeId: node.nodeId }; }
 export function actNow(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false); }
+// Only reached spans appear in these maps. Durations include failed spans;
+// entering a span is not evidence that an SDK call or input completed.
+export class ActStageTimer {
+  readonly stageMs: Record<string, number> = {};
+  readonly stageSpans: Record<string, number> = {};
+  private stage?: string;
+  private started: number = 0;
+  current(): string | undefined { return this.stage; }
+  start(stage: string): void {
+    this.stop(); this.stage = stage; this.started = actNow();
+    const count = this.stageSpans[stage]; this.stageSpans[stage] = count === undefined ? 1 : count + 1;
+  }
+  stop(): void {
+    if (this.stage === undefined) { return; }
+    const elapsed = Math.max(0, actNow() - this.started);
+    const prior = this.stageMs[this.stage]; this.stageMs[this.stage] = prior === undefined ? elapsed : prior + elapsed;
+    this.stage = undefined;
+  }
+}
 function reference(identity: LayoutIdentity): string { return identity.windowId + ':' + identity.hashcode + ':' + identity.accessibilityId; }
 function candidate(frame: ActFrame, node: UINode): NativeActCandidate {
   return { bounds: node.bounds, id: node.id, text: node.text, label: node.label, class: node.class,
@@ -79,6 +113,69 @@ function swipeParams(box: Array<number>, direction: string, durationMs?: number)
   return result;
 }
 
+// Compare only this container's SDK identities and visible rectangles. A change
+// is a geometry fact, not proof that the requested scroll reached its target.
+function scrollGeometry(frame: ActFrame, region: UINode, diagnostic: ScrollFrameDiagnostic,
+  previous: ScrollGeometry | undefined): ScrollGeometry {
+  const identities: Map<UINode, string> = new Map();
+  frame.nodes.forEach((node: UINode, index: number): void => { identities.set(node, reference(frame.identities[index])); });
+  const rectangles: Map<string, Array<number>> = new Map();
+  const visit = (node: UINode): void => {
+    rectangles.set(identities.get(node)!, node.bounds);
+    (node.children || []).forEach(visit);
+  };
+  visit(region);
+  const identity = identities.get(region)!;
+  diagnostic.regionIdentity = identity;
+  diagnostic.regionBounds = region.bounds;
+  diagnostic.regionScrollable = region.scrollable;
+  // Terminal input settlement can advance inputCount without another frame.
+  diagnostic.geometryInputCount = diagnostic.inputCount;
+  if (previous !== undefined) {
+    diagnostic.previousCaptureSeq = previous.captureSeq;
+    diagnostic.completedInputDelta = diagnostic.inputCount - previous.inputCount;
+    diagnostic.sameRegion = previous.regionIdentity === identity;
+    if (diagnostic.sameRegion) {
+      let moved = 0; let stationary = 0; let appeared = 0; let disappeared = 0;
+      rectangles.forEach((box: Array<number>, key: string): void => {
+        const before = previous.rectangles.get(key);
+        if (before === undefined) { appeared++; }
+        else if (box.every((value: number, index: number): boolean => value === before[index])) { stationary++; }
+        else { moved++; }
+      });
+      previous.rectangles.forEach((_box: Array<number>, key: string): void => { if (!rectangles.has(key)) { disappeared++; } });
+      diagnostic.movedNodeCount = moved; diagnostic.stationaryNodeCount = stationary;
+      diagnostic.appearedNodeCount = appeared; diagnostic.disappearedNodeCount = disappeared;
+      diagnostic.localGeometryChanged = moved + appeared + disappeared > 0;
+    }
+  }
+  return { captureSeq: frame.sequence, inputCount: diagnostic.inputCount, regionIdentity: identity, rectangles: rectangles };
+}
+
+// Capture-local IDs and child order are not progress facts. Retain only the
+// selected region's visible, clipped native identities and public node facts.
+function scrollObservation(frame: ActFrame, region: UINode, box: Array<number>, completedRounds: number): ScrollObservation {
+  const identities: Map<UINode, LayoutIdentity> = new Map();
+  frame.nodes.forEach((node: UINode, index: number): void => { identities.set(node, frame.identities[index]); });
+  const identity = identities.get(region)!;
+  const scope = JSON.stringify([frame.app, frame.sessionId, frame.rotation, frame.width, frame.height,
+    frame.layoutBasis, identity.windowId, identity.hashcode, identity.accessibilityId, region.bounds, box]);
+  const facts: Set<string> = new Set();
+  const visit = (node: UINode, clip: Array<number>): void => {
+    const visible = [Math.max(clip[0], node.bounds[0]), Math.max(clip[1], node.bounds[1]),
+      Math.min(clip[2], node.bounds[2]), Math.min(clip[3], node.bounds[3])];
+    if (node.visible !== true || visible[2] <= visible[0] || visible[3] <= visible[1]) { return; }
+    const nodeIdentity = identities.get(node)!;
+    facts.add(JSON.stringify([nodeIdentity.windowId, nodeIdentity.hashcode, nodeIdentity.accessibilityId, visible,
+      node.id, node.class, node.package, node.text, node.label, node.placeholder, node.hint, node.role,
+      node.enabled, node.visible, node.clickable, node.checked, node.focused, node.selected, node.editable,
+      node.scrollable, node.inputProtection, node.unavailableFields]));
+    (node.children || []).forEach((child: UINode): void => { visit(child, visible); });
+  };
+  visit(region, box);
+  return { scope: scope, captureSeq: frame.sequence, completedRounds: completedRounds, facts: facts };
+}
+
 // Local orchestration only. The port dispatches through NativeExecutor's
 // existing SDK primitives and ExecutionSession.step; this owns no input lane.
 export class NativeAct {
@@ -97,7 +194,10 @@ export class NativeAct {
       const bounds = [Math.floor(point[0]), Math.floor(point[1]), Math.floor(point[0]) + 1, Math.floor(point[1]) + 1];
       return { bounds: bounds, info: { bounds: bounds, matchCount: 0, point: point } };
     }
-    const matches = resolveNativeSelector(frame.tree, target.selector!, current);
+    const selected = resolveNativeSelector(frame.selectorTree, target.selector!, current);
+    const byId: Map<string, UINode> = new Map();
+    frame.nodes.forEach((node: UINode): void => { byId.set(node.nodeId, node); });
+    const matches = selected.map((node: UINode): UINode => byId.get(node.nodeId)!);
     if (matched !== undefined) { matched(matches.length); }
     if (matches.length === 0) { result.target = { bounds: [0, 0, 0, 0], matchCount: 0 }; throw new ActFailure('TARGET_NOT_FOUND'); }
     if (matches.length > 1) {
@@ -111,15 +211,20 @@ export class NativeAct {
     result.target = info;
     return { node: node, bounds: node.bounds, info: info };
   }
-  private actionable(frame: ActFrame, target: ResolvedTarget): ActionableTarget {
+  private actionable(frame: ActFrame, target: ResolvedTarget, pointer: boolean = true): ActionableTarget {
     const node = target.node;
     if (node === undefined) { return { bounds: target.bounds, point: target.info.point!, info: target.info }; }
     const identity = frame.identities[frame.nodes.indexOf(node)];
-    if (identity.accessibilityId.length > 10 || Number(identity.accessibilityId) > 2147483647) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    if (node.visible === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    if (!node.visible) { throw new ActFailure('TARGET_NOT_VISIBLE'); }
     if (!node.enabled) { throw new ActFailure('TARGET_NOT_ENABLED'); }
-    const box = clipped(frame, node);
+    if (pointer) {
+      if (frame.layoutBasis !== LayoutBasis.Merged) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      if (identity.accessibilityId.length > 10 || Number(identity.accessibilityId) > 2147483647) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      if (node.visible === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      if (!node.visible) { throw new ActFailure('TARGET_NOT_VISIBLE'); }
+    }
+    // A focused editor/key target needs its exact live identity and focus,
+    // not an exposed touch point. The keyboard may cover its entire rectangle.
+    const box = pointer ? clipped(frame, node) : node.bounds;
     const point = [Math.floor((box[0] + box[2]) / 2), Math.floor((box[1] + box[3]) / 2)];
     // Component.click chooses its own freshly retrieved native hit point.
     // Expose a point only for coordinate primitives whose point we actually own.
@@ -138,7 +243,7 @@ export class NativeAct {
     const current = (): void => this.session.check(task);
     for (;;) {
       current(); const generation = await this.port.changeGeneration(current);
-      const frame = await this.port.readActFrame(request.app, current, task); current();
+      const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen); current();
       const node = target === undefined ? undefined : this.sameNode(frame, original, target);
       let matched = true;
       if (checked) {
@@ -173,13 +278,15 @@ export class NativeAct {
     if (request.capture === undefined || request.capture === 'none') { return; }
     const current = (): void => this.session.check(task); current();
     if (request.capture === 'afterScreenshot') {
-      const frame = await this.port.readActFrame(request.app, current, task, true); current();
+      const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen, true); current();
       result.after = { captureSeq: frame.sequence, appContext: frame.app,
         screenshot: new util.Base64Helper().encodeToStringSync(new Uint8Array(frame.png)) }; return;
     }
-    const frame = await this.port.readActFrame(request.app, current, task); current();
+    const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen); current();
+    const baseline = original.layoutBasis === LayoutBasis.Merged ? original : original.screenFrame;
+    if (baseline === undefined) { throw new ActFailure('CAPTURE_FAILED'); }
     const before: Map<string, UINode> = new Map(); const after: Map<string, UINode> = new Map();
-    original.nodes.forEach((node: UINode, index: number): void => { before.set(reference(original.identities[index]), node); });
+    baseline.nodes.forEach((node: UINode, index: number): void => { before.set(reference(baseline.identities[index]), node); });
     frame.nodes.forEach((node: UINode, index: number): void => { after.set(reference(frame.identities[index]), node); });
     const entries: Array<NativeActDiffEntry> = [];
     for (const ref of before.keys()) { if (!after.has(ref)) { entries.push({ change: 'removed', nodeRef: ref }); } }
@@ -200,7 +307,16 @@ export class NativeAct {
       timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
     const current = (): void => this.session.check(task);
     let stage = 'resolve'; let started = actNow();
+    const timing = request.action.kind === 'scrollUntil' ? new ActStageTimer() : undefined;
+    const timingStarted = started;
+    let samplesStarted = 0; let samplesCompleted = 0; let inputsStarted = 0; let inputsCompleted = 0;
+    let firstCaptureSeq: string | undefined; let lastCaptureSeq: string | undefined;
+    let lastWorkStage: string | undefined; let failedStage: string | undefined;
+    timing?.start('setup');
     let lastScrollFrame: ScrollFrameDiagnostic | undefined;
+    let previousScrollGeometry: ScrollGeometry | undefined;
+    let previousScrollObservation: ScrollObservation | undefined;
+    let noNewFactRounds = 0;
     const finishStage = (): void => {
       const elapsed = Math.max(0, Math.floor(actNow() - started));
       if (stage === 'resolve') { result.timing.resolve += elapsed; }
@@ -216,13 +332,24 @@ export class NativeAct {
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }
       let swipes = 0; let initialFrame: ActFrame | undefined;
       for (;;) {
+        timing?.start('generation');
         current(); const generation = await this.port.changeGeneration(current); let frame: ActFrame;
-        try { frame = await this.port.readActFrame(request.app, current, task); }
+        const purpose = action.kind === 'type' || action.kind === 'key' && request.target !== undefined ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
+        timing?.start(samplesStarted === 0 ? 'initialSample' : 'subsequentSample'); samplesStarted++;
+        try { frame = await this.port.readActFrame(request.app, current, task, purpose, false, samplesStarted); }
         catch (error) {
-          if (error instanceof NativeTargetChanged) { finishStage(); stage = 'wait'; continue; }
+          if (error instanceof NativeTargetChanged) {
+            previousScrollObservation = undefined; noNewFactRounds = 0;
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(generation, current, task); continue;
+          }
           throw error as Error;
         }
+        samplesCompleted++; lastCaptureSeq = frame.sequence;
+        if (firstCaptureSeq === undefined) { firstCaptureSeq = frame.sequence; }
+        timing?.start('sampleSettlement');
         current();
+        timing?.start('predicate');
         if (initialFrame === undefined) { initialFrame = frame; }
         let target: ActionableTarget | undefined; let destination: ActionableTarget | undefined;
         try {
@@ -264,7 +391,11 @@ export class NativeAct {
                   summary.effectiveRect = box; summary.decision = 'satisfied';
                   result.target = { bounds: box, matchCount: 1, nodeRef: reference(frame.identities[frame.nodes.indexOf(matches[0])]) };
                   finishStage(); stage = 'verify';
+                  if (request.verify !== undefined && request.verify.kind !== 'none') { timing?.start('verify'); }
+                  else { timing?.stop(); }
                   await this.verify(request, task, frame, matches[0]);
+                  if (request.capture !== undefined && request.capture !== 'none') { timing?.start('capture'); }
+                  else { timing?.stop(); }
                   await this.capture(request, task, initialFrame, result); return result;
                 }
               }
@@ -275,10 +406,27 @@ export class NativeAct {
                 const scrollTarget: NativeActTarget = { selector: scrollSelector };
                 resolvedScroll = this.resolve(frame, scrollTarget, result, current);
               }
-            } finally { console.info('VILOX_SCROLL_FRAME ' + JSON.stringify(summary)); }
+            } finally {
+              lastWorkStage = timing?.current(); timing?.start('frameDiagnostic');
+              if (resolvedScroll?.node !== undefined) {
+                previousScrollGeometry = scrollGeometry(frame, resolvedScroll.node, summary, previousScrollGeometry);
+                try {
+                  const box = clipped(frame, resolvedScroll.node, false);
+                  summary.regionClip = box;
+                  if (summary.decision === 'continue' && (action.maxSwipes === undefined || swipes < action.maxSwipes)) {
+                    const planned = swipeParams(box, action.direction!, action.durationMs);
+                    summary.plannedFrom = planned['from'] as Array<number>;
+                    summary.plannedTo = planned['to'] as Array<number>;
+                  }
+                } catch (error) { if (!(error instanceof ActFailure)) { throw error as Error; } }
+              }
+              this.port.diagnostic('VILOX_SCROLL_FRAME ' + JSON.stringify(summary));
+              timing?.stop();
+            }
           }
+          timing?.start('guard');
           if (request.target !== undefined || action.kind !== 'key') {
-            const resolved = resolvedScroll === undefined ? this.resolve(frame, request.target, result, current) : resolvedScroll;
+            let resolved = resolvedScroll === undefined ? this.resolve(frame, request.target, result, current) : resolvedScroll;
             result.target = resolved.info;
             if (action.kind === 'setChecked') {
               if (resolved.node?.checked === undefined || resolved.node.unavailableFields?.includes('checked')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
@@ -290,19 +438,70 @@ export class NativeAct {
                 await this.capture(request, task, frame, result); return result;
               }
             }
-            target = this.actionable(frame, resolved);
+            const focusedInput = (action.kind === 'type' || action.kind === 'key') && resolved.node?.focused === true;
+            if (!focusedInput && resolved.node !== undefined && frame.layoutBasis === LayoutBasis.WindowLocal) {
+              const screen = frame.screenFrame;
+              if (screen === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+              const node = this.sameNode(screen, frame, resolved.node);
+              if (node === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+              // Window-local and merged rectangles/visibility have different
+              // meanings. All other captured facts must agree before rebinding
+              // an unfocused editor to the pointer-safe screen snapshot.
+              const facts = (value: UINode): string => JSON.stringify([value.id, value.text, value.class, value.package,
+                value.inputProtection, value.enabled, value.clickable, value.checked, value.focused, value.label,
+                value.placeholder, value.hint, value.role, value.selected, value.editable, value.scrollable, value.unavailableFields]);
+              if (facts(node) !== facts(resolved.node)) { throw new NativeTargetChanged('editor changed before screen binding'); }
+              frame = screen;
+              resolved = { node: node, bounds: node.bounds, info: { bounds: node.bounds, matchCount: 1,
+                nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) } };
+              result.target = resolved.info;
+            }
+            target = this.actionable(frame, resolved, !focusedInput);
           }
           if (action.kind === 'drag' || (action.kind === 'swipe' && action.to !== undefined)) {
             destination = this.actionable(frame, this.resolve(frame, action.to, result, current)); result.target = target!.info;
           }
         } catch (error) {
+          if (error instanceof NativeTargetChanged) {
+            previousScrollObservation = undefined; noNewFactRounds = 0;
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(generation, current, task); continue;
+          }
           if (error instanceof ActFailure && ['TARGET_NOT_FOUND', 'TARGET_NOT_VISIBLE', 'TARGET_NOT_ENABLED'].includes(error.code)) {
-            finishStage(); stage = 'wait'; await this.port.waitForChange(generation, current, task); continue;
+            previousScrollObservation = undefined; noNewFactRounds = 0;
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(generation, current, task); continue;
           }
           throw error as Error;
         }
         if (action.kind === 'scrollUntil' && request.target === undefined) {
           if (target?.node?.scrollable !== true) { throw new ActFailure(target?.node?.scrollable === undefined ? 'TARGET_FACT_UNAVAILABLE' : 'INVALID_REQUEST'); }
+        }
+        if (action.kind === 'scrollUntil' && target !== undefined && target.node !== undefined) {
+          // performAct has settled the preceding SDK call and its cleanup;
+          // readActFrame then awaited a new layout and final window/geometry
+          // checks. This is observed progress, not a render or physical-end proof.
+          const observation = scrollObservation(frame, target.node, target.bounds, inputsCompleted);
+          const previous = previousScrollObservation;
+          const comparable = previous !== undefined && previous.scope === observation.scope &&
+            previous.captureSeq !== observation.captureSeq && previous.completedRounds + 1 === inputsCompleted;
+          let newFacts = observation.facts.size;
+          if (comparable) {
+            newFacts = 0;
+            observation.facts.forEach((fact: string): void => { if (!previous!.facts.has(fact)) { newFacts++; } });
+          }
+          noNewFactRounds = comparable && newFacts === 0 ? noNewFactRounds + 1 : 0;
+          previousScrollObservation = observation;
+          const summary = lastScrollFrame!;
+          summary.phase = 'progress'; summary.observedFactCount = observation.facts.size;
+          summary.newObservedFactCount = newFacts; summary.noNewFactRounds = noNewFactRounds;
+          summary.completedScrollRounds = inputsCompleted; summary.comparableProgressScope = comparable;
+          if (noNewFactRounds >= 2) { summary.decision = 'search_incomplete_no_new_facts'; }
+          this.port.diagnostic('VILOX_SCROLL_FRAME ' + JSON.stringify(summary));
+          if (noNewFactRounds >= 2) { throw new ActFailure('SCROLL_NO_PROGRESS'); }
+        } else if (action.kind === 'scrollUntil') {
+          // A point carries no native region identity for scoped comparison.
+          previousScrollObservation = undefined; noNewFactRounds = 0;
         }
         const params: Record<string, Object> = {};
         let operation = action.kind; const admit: Array<UINode> = [];
@@ -324,7 +523,9 @@ export class NativeAct {
           case 'key':
             if (!['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab'].includes(action.key!)) { throw new ActFailure('INVALID_REQUEST'); }
             if (target !== undefined && target.node?.focused !== true) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-            params['key'] = action.key!; break;
+            params['key'] = action.key!;
+            if (target?.node !== undefined) { params['selector'] = localSelector(target.node); }
+            break;
           case 'swipe': case 'scrollUntil': {
             operation = 'swipe';
             if (destination !== undefined) {
@@ -345,12 +546,18 @@ export class NativeAct {
           default: throw new ActFailure('INVALID_REQUEST');
         }
         finishStage(); stage = 'act';
+        timing?.start('inputTotal'); inputsStarted++;
         let reply: NativeExecutionReply;
         try { reply = await this.port.performAct(operation, params, frame, task, admit); }
         catch (error) {
-          if (error instanceof NativeTargetChanged && !task.inFlight) { finishStage(); stage = 'wait'; continue; }
+          if (error instanceof NativeTargetChanged && !task.inFlight) {
+            previousScrollObservation = undefined; noNewFactRounds = 0;
+            finishStage(); stage = 'wait'; continue;
+          }
           throw error as Error;
         }
+        if (reply.status === 'completed') { inputsCompleted++; }
+        timing?.start('inputSettlement');
         finishStage(); stage = 'verify'; current();
         if (reply.status !== 'completed') { throw new ActFailure(task.completedEffects > 0 ? 'VERIFY_FAILED' : 'INJECTION_FAILED'); }
         if (action.kind === 'scrollUntil') { swipes++; stage = 'wait'; continue; }
@@ -359,19 +566,31 @@ export class NativeAct {
         break;
       }
     } catch (error) {
+      const activeStage = timing?.current(); failedStage = activeStage === undefined ? lastWorkStage : activeStage;
       result.failure = error instanceof ActFailure ? error.code : error instanceof NativeSelectorUnavailable ? 'TARGET_FACT_UNAVAILABLE' :
         error instanceof NativeAPIFailure ? 'CAPTURE_FAILED' : stage === 'verify' ? 'VERIFY_FAILED' : stage === 'act' ? 'INJECTION_FAILED' : 'INVALID_REQUEST';
       if (task.inFlight) { result.failure = 'INJECTION_UNCONFIRMED'; }
       else if (this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
       else if (task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
     } finally {
+      timing?.stop();
       finishStage(); result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
       if (lastScrollFrame !== undefined) {
         // Preserve the actual last predicate frame and decision, including on unknown input.
         lastScrollFrame.phase = 'terminal'; lastScrollFrame.inputCount = task.completedEffects;
         lastScrollFrame.inputInFlight = task.inFlight; lastScrollFrame.effect = result.effect;
         lastScrollFrame.failure = result.failure;
-        console.info('VILOX_SCROLL_FRAME ' + JSON.stringify(lastScrollFrame));
+        this.port.diagnostic('VILOX_SCROLL_FRAME ' + JSON.stringify(lastScrollFrame));
+      }
+      if (timing !== undefined) {
+        const ended = actNow();
+        this.port.diagnostic('VILOX_ACT_TIMING ' + JSON.stringify({ event: 'scroll_until', actionId: request.actionId,
+          sessionId: request.sessionId, sequence: request.sequence, captureSeq: lastCaptureSeq, firstCaptureSeq: firstCaptureSeq,
+          clock: 'device_uptime_ms', stageRelation: 'exclusive', inputRelation: 'inputTotal_includes_executor_guard_sdk_cleanup',
+          startMs: timingStarted, endMs: ended, elapsedMs: Math.max(0, ended - timingStarted), stageMs: timing.stageMs, stageSpans: timing.stageSpans,
+          samplesStarted: samplesStarted, samplesCompleted: samplesCompleted, inputsStarted: inputsStarted, inputsCompleted: inputsCompleted,
+          completedEffects: task.completedEffects, inputInFlight: task.inFlight, effect: result.effect,
+          failure: result.failure, failedStage: failedStage }));
       }
     }
     return result;

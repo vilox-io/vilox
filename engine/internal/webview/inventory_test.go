@@ -87,8 +87,10 @@ func TestManagerCDPInventoryUsesTwoFreshOwnerReads(t *testing.T) {
 	reads.Store(0)
 	lists.Store(0)
 	parent, err := m.Bind(context.Background(), scope, device, observation, BindRequest{URL: "https://fixture.invalid/"})
-	if err != nil || reads.Load() != 6 || lists.Load() != 2 {
-		t.Fatal("bind lost its rebind, attach, or final document boundary", parent, reads.Load(), lists.Load(), err)
+	// One rebind check, two inventory checks, then the final document check
+	// enclose attachment from that inventory without a second target listing.
+	if err != nil || reads.Load() != 4 || lists.Load() != 1 {
+		t.Fatal("bind lost its rebind, inventory attachment, or final document boundary", parent, reads.Load(), lists.Load(), err)
 	}
 	reads.Store(0)
 	lists.Store(0)

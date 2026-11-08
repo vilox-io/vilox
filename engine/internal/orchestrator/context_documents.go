@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -11,13 +13,13 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
+	maxContextArchiveBytes   = 64 << 20
 	maxContextArchiveEntries = 256
 	maxContextDocumentDepth  = 64
 	maxContextDocumentNodes  = 65536
@@ -41,24 +43,38 @@ func contextAttachmentText(ctx context.Context, name string, raw []byte) (string
 	if strings.EqualFold(filepath.Ext(name), ".csv") {
 		return contextCSVText(ctx, raw)
 	}
-	files, err := contextArchive(ctx, raw)
+	archive, err := contextArchive(ctx, raw)
 	if err != nil {
 		return "", err
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".xlsx":
-		return contextXLSXText(ctx, files)
+		return contextXLSXText(ctx, archive)
 	case ".docx":
-		return contextDOCXText(ctx, files)
+		return contextDOCXText(ctx, archive)
 	case ".xmind":
-		return contextXMindText(ctx, files)
+		return contextXMindText(ctx, archive)
 	}
 	return "", errContextDocumentInvalid
 }
 
-// Read each ZIP entry through a bounded stream, including unused resources, so
-// CRC errors and excess decompression cannot hide in an unselected entry.
-func contextArchive(ctx context.Context, raw []byte) (map[string][]byte, error) {
+type contextArchiveEntry struct {
+	size   int64
+	sha256 string
+	file   *zip.File
+}
+
+type contextDocumentArchive struct {
+	files   map[string][]byte
+	entries map[string]contextArchiveEntry
+}
+
+// Validate and hash every entry, including resources whose contents are not
+// extracted. Large images belong to the archive budget, not the text budget.
+func contextArchive(ctx context.Context, raw []byte) (*contextDocumentArchive, error) {
+	if len(raw) > maxContextArchiveBytes {
+		return nil, errContextDocumentBudget
+	}
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, errContextDocumentInvalid
@@ -66,7 +82,7 @@ func contextArchive(ctx context.Context, raw []byte) (map[string][]byte, error) 
 	if len(archive.File) > maxContextArchiveEntries {
 		return nil, errContextDocumentBudget
 	}
-	files := map[string][]byte{}
+	result := &contextDocumentArchive{files: map[string][]byte{}, entries: map[string]contextArchiveEntry{}}
 	seen := map[string]bool{}
 	total := 0
 	for _, entry := range archive.File {
@@ -78,30 +94,76 @@ func contextArchive(ctx context.Context, raw []byte) (map[string][]byte, error) 
 			return nil, errContextDocumentInvalid
 		}
 		seen[name] = true
-		if entry.UncompressedSize64 > maxContextBytes || entry.UncompressedSize64 > uint64(maxContextBytes-total) {
+		if entry.UncompressedSize64 > uint64(maxContextArchiveBytes-total) {
 			return nil, errContextDocumentBudget
+		}
+		if !entry.FileInfo().IsDir() && !entry.Mode().IsRegular() {
+			return nil, errContextDocumentInvalid
 		}
 		reader, err := entry.Open()
 		if err != nil {
 			return nil, errContextDocumentInvalid
 		}
-		body, readErr := io.ReadAll(io.LimitReader(reader, int64(maxContextBytes-total)+1))
+		digest := sha256.New()
+		size, readErr := io.Copy(digest, io.LimitReader(contextArchiveReader{ctx: ctx, reader: reader}, int64(maxContextArchiveBytes-total)+1))
 		closeErr := reader.Close()
-		if len(body) > maxContextBytes-total {
+		if size > int64(maxContextArchiveBytes-total) {
 			return nil, errContextDocumentBudget
 		}
-		if readErr != nil || closeErr != nil || uint64(len(body)) != entry.UncompressedSize64 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if readErr != nil || closeErr != nil || uint64(size) != entry.UncompressedSize64 {
 			return nil, errContextDocumentInvalid
 		}
-		total += len(body)
+		total += int(size)
 		if !entry.FileInfo().IsDir() {
-			if !entry.Mode().IsRegular() {
-				return nil, errContextDocumentInvalid
-			}
-			files[name] = body
+			result.entries[name] = contextArchiveEntry{size: size, sha256: hex.EncodeToString(digest.Sum(nil)), file: entry}
 		}
 	}
-	return files, nil
+	return result, nil
+}
+
+type contextArchiveReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (reader contextArchiveReader) Read(body []byte) (int, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return reader.reader.Read(body)
+}
+
+// Only parser-requested parts are retained. The first pass has already checked
+// every resource's CRC and expanded size; this read remains bounded and checks
+// cancellation and CRC again, without guessing part names from extensions.
+func (archive *contextDocumentArchive) part(ctx context.Context, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if raw, exists := archive.files[name]; exists {
+		return raw, nil
+	}
+	entry, exists := archive.entries[name]
+	if !exists {
+		return nil, nil
+	}
+	reader, err := entry.file.Open()
+	if err != nil {
+		return nil, errContextDocumentInvalid
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(contextArchiveReader{ctx: ctx, reader: reader}, entry.size+1))
+	closeErr := reader.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if readErr != nil || closeErr != nil || int64(len(raw)) != entry.size {
+		return nil, errContextDocumentInvalid
+	}
+	archive.files[name] = raw
+	return raw, nil
 }
 
 type contextDocumentText struct{ strings.Builder }
@@ -217,6 +279,8 @@ func contextCSVText(ctx context.Context, raw []byte) (string, error) {
 type contextXMLNode struct {
 	name     string
 	attrs    map[string]string
+	xmlName  xml.Name
+	xmlAttrs []xml.Attr
 	parts    []any
 	children []*contextXMLNode
 }
@@ -248,7 +312,7 @@ func contextXML(ctx context.Context, raw []byte, rootName string) (*contextXMLNo
 			if len(stack) >= maxContextDocumentDepth || nodes > maxContextDocumentNodes {
 				return nil, errContextDocumentBudget
 			}
-			node := &contextXMLNode{name: token.Name.Local, attrs: map[string]string{}}
+			node := &contextXMLNode{name: token.Name.Local, attrs: map[string]string{}, xmlName: token.Name, xmlAttrs: append([]xml.Attr(nil), token.Attr...)}
 			for _, attr := range token.Attr {
 				if _, exists := node.attrs[attr.Name.Local]; exists {
 					return nil, errContextDocumentInvalid
@@ -315,17 +379,29 @@ func (node *contextXMLNode) text() string {
 	return text.String()
 }
 
-func contextXLSXText(ctx context.Context, files map[string][]byte) (string, error) {
-	workbook, err := contextXML(ctx, files["xl/workbook.xml"], "workbook")
+func contextXLSXText(ctx context.Context, archive *contextDocumentArchive) (string, error) {
+	raw, err := archive.part(ctx, "xl/workbook.xml")
 	if err != nil {
 		return "", err
 	}
-	rels, err := contextXML(ctx, files["xl/_rels/workbook.xml.rels"], "Relationships")
+	workbook, err := contextXML(ctx, raw, "workbook")
+	if err != nil {
+		return "", err
+	}
+	raw, err = archive.part(ctx, "xl/_rels/workbook.xml.rels")
+	if err != nil {
+		return "", err
+	}
+	rels, err := contextXML(ctx, raw, "Relationships")
 	if err != nil {
 		return "", err
 	}
 	var shared []string
-	if raw, exists := files["xl/sharedStrings.xml"]; exists {
+	if _, exists := archive.entries["xl/sharedStrings.xml"]; exists {
+		raw, err := archive.part(ctx, "xl/sharedStrings.xml")
+		if err != nil {
+			return "", err
+		}
 		stringsXML, err := contextXML(ctx, raw, "sst")
 		if err != nil {
 			return "", err
@@ -358,7 +434,11 @@ func contextXLSXText(ctx context.Context, files map[string][]byte) (string, erro
 		if target == "" || sheet.attrs["name"] == "" {
 			return "", errContextDocumentInvalid
 		}
-		worksheet, err := contextXML(ctx, files[target], "worksheet")
+		raw, err := archive.part(ctx, target)
+		if err != nil {
+			return "", err
+		}
+		worksheet, err := contextXML(ctx, raw, "worksheet")
 		if err != nil {
 			return "", err
 		}
@@ -454,8 +534,12 @@ func contextCellReference(ref string, row int) bool {
 	return column <= 16384 && ref[index:] == strconv.Itoa(row)
 }
 
-func contextDOCXText(ctx context.Context, files map[string][]byte) (string, error) {
-	document, err := contextXML(ctx, files["word/document.xml"], "document")
+func contextDOCXText(ctx context.Context, archive *contextDocumentArchive) (string, error) {
+	raw, err := archive.part(ctx, "word/document.xml")
+	if err != nil {
+		return "", err
+	}
+	document, err := contextXML(ctx, raw, "document")
 	if err != nil {
 		return "", err
 	}
@@ -512,165 +596,4 @@ func contextWordText(node *contextXMLNode) string {
 		out.WriteString(contextWordText(child))
 	}
 	return out.String()
-}
-
-func contextXMindText(ctx context.Context, files map[string][]byte) (string, error) {
-	var out contextDocumentText
-	topics := 0
-	if raw, exists := files["content.json"]; exists {
-		if !utf8.Valid(raw) || !contextJSONBudget(raw) {
-			return "", errContextDocumentInvalid
-		}
-		var sheets []map[string]any
-		if err := json.Unmarshal(raw, &sheets); err != nil {
-			return "", errContextDocumentInvalid
-		}
-		var visit func(map[string]any, []string, int) error
-		visit = func(topic map[string]any, ancestry []string, depth int) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if depth > maxContextDocumentDepth || topics >= maxContextDocumentNodes {
-				return errContextDocumentBudget
-			}
-			title, ok := topic["title"].(string)
-			if !ok {
-				return errContextDocumentInvalid
-			}
-			ancestry = append(append([]string{}, ancestry...), title)
-			if err := out.add("Topic " + strings.Join(ancestry, " / ") + "\n"); err != nil {
-				return err
-			}
-			topics++
-			if notes, ok := topic["notes"].(map[string]any); ok {
-				var note string
-				switch plain := notes["plain"].(type) {
-				case string:
-					note = plain
-				case map[string]any:
-					note, _ = plain["content"].(string)
-				}
-				if note == "" {
-					if rich, ok := notes["rich"].(map[string]any); ok {
-						note, _ = rich["text"].(string)
-					}
-				}
-				if note != "" {
-					if err := out.add("Notes " + contextQuoted(note) + "\n"); err != nil {
-						return err
-					}
-				}
-			}
-			if rawChildren, exists := topic["children"]; exists {
-				groups, ok := rawChildren.(map[string]any)
-				if !ok {
-					return errContextDocumentInvalid
-				}
-				keys := make([]string, 0, len(groups))
-				for key := range groups {
-					keys = append(keys, key)
-				}
-				sort.Strings(keys)
-				for _, key := range keys {
-					children, ok := groups[key].([]any)
-					if !ok {
-						return errContextDocumentInvalid
-					}
-					for _, child := range children {
-						value, ok := child.(map[string]any)
-						if !ok {
-							return errContextDocumentInvalid
-						}
-						if err := visit(value, ancestry, depth+1); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			return nil
-		}
-		for index, sheet := range sheets {
-			name, _ := sheet["title"].(string)
-			if name == "" {
-				name = "Sheet " + strconv.Itoa(index+1)
-			}
-			root, ok := sheet["rootTopic"].(map[string]any)
-			if !ok {
-				return "", errContextDocumentInvalid
-			}
-			if err := visit(root, []string{name}, 1); err != nil {
-				return "", err
-			}
-		}
-	} else {
-		root, err := contextXML(ctx, files["content.xml"], "xmap-content")
-		if err != nil {
-			return "", err
-		}
-		var visit func(*contextXMLNode, []string) error
-		visit = func(topic *contextXMLNode, ancestry []string) error {
-			if topic == nil || topic.one("title") == nil {
-				return errContextDocumentInvalid
-			}
-			ancestry = append(append([]string{}, ancestry...), topic.one("title").text())
-			if err := out.add("Topic " + strings.Join(ancestry, " / ") + "\n"); err != nil {
-				return err
-			}
-			topics++
-			if notes := topic.one("notes"); notes != nil {
-				if err := out.add("Notes " + contextQuoted(strings.TrimSpace(notes.text())) + "\n"); err != nil {
-					return err
-				}
-			}
-			for _, group := range topic.one("children").all("topics") {
-				for _, child := range group.all("topic") {
-					if err := visit(child, ancestry); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		}
-		for index, sheet := range root.all("sheet") {
-			name := sheet.one("title").text()
-			if name == "" {
-				name = "Sheet " + strconv.Itoa(index+1)
-			}
-			if err := visit(sheet.one("topic"), []string{name}); err != nil {
-				return "", err
-			}
-		}
-	}
-	if topics == 0 {
-		return "", errContextDocumentEmpty
-	}
-	return out.result()
-}
-
-func contextJSONBudget(raw []byte) bool {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	depth, tokens := 0, 0
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			return depth == 0
-		}
-		if err != nil {
-			return false
-		}
-		tokens++
-		if tokens > maxContextDocumentNodes*4 {
-			return false
-		}
-		if delimiter, ok := token.(json.Delim); ok {
-			if delimiter == '{' || delimiter == '[' {
-				depth++
-			} else {
-				depth--
-			}
-			if depth > maxContextDocumentDepth {
-				return false
-			}
-		}
-	}
 }

@@ -636,7 +636,9 @@
             "type": "string",
             "enum": [
               "case",
-              "mock"
+              "mock",
+              "descriptor",
+              "baseline"
             ]
           },
           "name": {
@@ -646,8 +648,7 @@
           },
           "source": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 1048576
+            "minLength": 1
           }
         },
         "required": [
@@ -655,7 +656,28 @@
           "name",
           "source"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "case",
+                    "mock"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "source": {
+                  "maxLength": 1048576
+                }
+              }
+            }
+          }
+        ]
       },
       "result": {
         "$ref": "#/$defs/Version"
@@ -970,13 +992,21 @@
             "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
           },
           "uniqueItems": true
+        },
+        "runtimeKind": {
+          "type": "string",
+          "enum": [
+            "simulator",
+            "physical"
+          ]
         }
       },
       "required": [
         "hardwareId",
         "deviceId",
         "platform",
-        "capabilities"
+        "capabilities",
+        "runtimeKind"
       ],
       "additionalProperties": false
     },
@@ -1020,6 +1050,21 @@
         "cancelRequestId": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "runtimeKind": {
+          "type": "string",
+          "enum": [
+            "simulator",
+            "physical"
+          ]
         }
       },
       "required": [
@@ -1029,7 +1074,9 @@
         "deviceId",
         "expiresAt",
         "workspaceId",
-        "definitionHash"
+        "definitionHash",
+        "platform",
+        "runtimeKind"
       ],
       "additionalProperties": false
     },
@@ -1154,7 +1201,9 @@
           "type": "string",
           "enum": [
             "case",
-            "mock"
+            "mock",
+            "descriptor",
+            "baseline"
           ]
         },
         "name": {
@@ -1169,6 +1218,10 @@
         },
         "createdAt": {
           "type": "integer"
+        },
+        "publishedBy": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -1473,6 +1526,7 @@
         "HUB_AGENT_SCOPE_REQUIRED",
         "HUB_ARTIFACT_BUDGET",
         "HUB_ARTIFACT_CHANGED",
+        "HUB_ASSET_SOURCE_INVALID",
         "HUB_CASE_VERSION_REQUIRED",
         "HUB_CONFIG_REQUIRED",
         "HUB_CREDENTIAL_REQUIRED",
@@ -1513,7 +1567,8 @@
         "HUB_TEAM_REQUIRED",
         "HUB_TLS_REQUIRED",
         "HUB_UNAUTHORIZED",
-        "HUB_URL_INVALID"
+        "HUB_URL_INVALID",
+        "HUB_VERSION_CHANGED"
       ]
     },
     "ErrorCatalog": {
@@ -1526,6 +1581,7 @@
         "HUB_AGENT_SCOPE_REQUIRED",
         "HUB_ARTIFACT_BUDGET",
         "HUB_ARTIFACT_CHANGED",
+        "HUB_ASSET_SOURCE_INVALID",
         "HUB_CASE_VERSION_REQUIRED",
         "HUB_CONFIG_REQUIRED",
         "HUB_CREDENTIAL_REQUIRED",
@@ -1566,7 +1622,8 @@
         "HUB_TEAM_REQUIRED",
         "HUB_TLS_REQUIRED",
         "HUB_UNAUTHORIZED",
-        "HUB_URL_INVALID"
+        "HUB_URL_INVALID",
+        "HUB_VERSION_CHANGED"
       ],
       "additionalProperties": {
         "type": "object",
@@ -1651,6 +1708,13 @@
       "effect": "not_applied",
       "retryable": false,
       "message": "Artifact changed"
+    },
+    "HUB_ASSET_SOURCE_INVALID": {
+      "httpStatus": 400,
+      "category": "parameter",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Asset source invalid"
     },
     "HUB_CASE_VERSION_REQUIRED": {
       "httpStatus": 400,
@@ -1938,6 +2002,13 @@
       "effect": "not_applied",
       "retryable": false,
       "message": "Url invalid"
+    },
+    "HUB_VERSION_CHANGED": {
+      "httpStatus": 409,
+      "category": "precondition",
+      "effect": "not_applied",
+      "retryable": false,
+      "message": "Version changed"
     }
   }
 }

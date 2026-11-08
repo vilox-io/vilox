@@ -9,6 +9,8 @@ type RunEvent struct {
 	Kind     string
 	DeviceID string
 	Attempt  contracts.Attempt
+	State    string
+	CellID   string
 	Failure  contracts.RunDeviceFailure
 }
 
@@ -28,11 +30,39 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 		}
 	}
 	switch event.Kind {
+	case "assignment_state":
+		if event.State != "running" && event.State != "waiting_for_devices" {
+			return r, errors.New("RUN_ASSIGNMENT_STATE_INVALID")
+		}
+		if !r.CancelRequested {
+			r.Lifecycle = event.State
+		}
 	case "start":
 		if !r.CancelRequested {
 			r.Lifecycle = "running"
 		}
+	case "cell_finished":
+		found := false
+		for i := range r.Assignments {
+			if r.Assignments[i].CellID == event.CellID {
+				if r.Assignments[i].DeviceID != event.DeviceID || len(r.Assignments[i].AttemptIDs) == 0 {
+					return r, errors.New("RUN_CELL_ATTEMPT_REQUIRED")
+				}
+				r.Assignments[i].State = "finished"
+				found = true
+				break
+			}
+		}
+		if !found {
+			return r, errors.New("RUN_CELL_NOT_FOUND")
+		}
 	case "cancel":
+		for i := range r.Assignments {
+			if r.Assignments[i].State == "pending" && len(r.Assignments[i].AttemptIDs) == 0 {
+				r.Assignments[i].State = "not_run"
+				r.Assignments[i].Reason = "cancelled_before_start"
+			}
+		}
 		r.CancelRequested = true
 		r.Lifecycle = "stopping"
 	case "cancel_device":
@@ -45,6 +75,14 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 			}
 		}
 		r.CancelledDeviceIDs = append(append([]string{}, r.CancelledDeviceIDs...), event.DeviceID)
+		r.AssignmentRevision++
+		for i := range r.Assignments {
+			if r.Assignments[i].DeviceID == event.DeviceID && len(r.Assignments[i].AttemptIDs) == 0 && r.Assignments[i].State == "pending" {
+				r.Assignments[i].DeviceID = ""
+				r.Assignments[i].AssignmentRevision = r.AssignmentRevision
+				r.Assignments[i].Reason = "device_cancelled_before_start"
+			}
+		}
 	case "device_failed":
 		if !selected || event.Failure.DeviceID != event.DeviceID || contracts.Validate("RunDeviceFailure", event.Failure) != nil {
 			return r, errors.New("RUN_DEVICE_FAILURE_INVALID")
@@ -68,6 +106,39 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 			if id == event.Attempt.AttemptID {
 				return r, errors.New("ATTEMPT_ALREADY_REGISTERED")
 			}
+		}
+		found := false
+		for i := range r.Assignments {
+			cell := &r.Assignments[i]
+			if cell.CellID != event.Attempt.CellID {
+				continue
+			}
+			if cell.DeviceID != event.DeviceID || cell.AssignmentRevision != event.Attempt.AssignmentRevision || (cell.State != "pending" && cell.State != "started") {
+				return r, errors.New("RUN_ASSIGNMENT_CHANGED")
+			}
+			if len(cell.AttemptIDs) > 0 {
+				if event.Attempt.Index != int64(len(cell.AttemptIDs)) {
+					return r, errors.New("RUN_CELL_ATTEMPT_CHAIN_INVALID")
+				}
+				if r.Kind == "qualification" {
+					if event.Attempt.PreviousAttemptID != "" || event.Attempt.RetryReason != "" {
+						return r, errors.New("RUN_CELL_ATTEMPT_CHAIN_INVALID")
+					}
+				} else if event.Attempt.PreviousAttemptID != cell.AttemptIDs[len(cell.AttemptIDs)-1] {
+					return r, errors.New("RUN_CELL_ATTEMPT_CHAIN_INVALID")
+				}
+			}
+			if len(cell.AttemptIDs) == 0 && (event.Attempt.PreviousAttemptID != "" || event.Attempt.Index != 0) {
+				return r, errors.New("RUN_CELL_ATTEMPT_CHAIN_INVALID")
+			}
+			cell.State = "started"
+			cell.Reason = ""
+			cell.AttemptIDs = append(append([]string{}, cell.AttemptIDs...), event.Attempt.AttemptID)
+			found = true
+			break
+		}
+		if !found {
+			return r, errors.New("RUN_CELL_NOT_FOUND")
 		}
 		r.AttemptIDs = append(append([]string{}, r.AttemptIDs...), event.Attempt.AttemptID)
 	default:

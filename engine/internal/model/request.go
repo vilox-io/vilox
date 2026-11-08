@@ -45,12 +45,10 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	}
 	req.GetBody = nil
 	if c.APIKey != "" {
-		if c.Protocol == "anthropic-messages" {
-			req.Header.Set("x-api-key", c.APIKey)
-			req.Header.Set("anthropic-version", "2023-06-01")
-		} else {
-			req.Header.Set("Authorization", "Bearer "+c.APIKey)
-		}
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	if c.Protocol == "anthropic-messages" {
+		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 	if c.Protocol == "typesafe-systemone" && c.ExperimentalImages {
 		req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
@@ -72,7 +70,10 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err != nil || int64(len(data)) > responseLimit {
+	if err != nil {
+		return nil, errors.New("MODEL_REQUEST_FAILED")
+	}
+	if int64(len(data)) > responseLimit {
 		return nil, errors.New("MODEL_RESPONSE_TOO_LARGE")
 	}
 	return data, nil
