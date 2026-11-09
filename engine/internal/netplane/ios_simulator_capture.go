@@ -198,14 +198,19 @@ func (n *Netplane) iosSimulatorReadback(ctx context.Context, r *iosSimulatorCapt
 	if status.Configuration.CaptureID != r.ID || !sameIOSSimulatorPublicConfiguration(status.Configuration, r.Configuration) {
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_OWNER_CHANGED")
 	}
+	if status.Status == 3 {
+		if !status.Enabled || status.Provider == nil {
+			return status, errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_REQUIRED")
+		}
+		if status.Provider.SessionID != r.SessionID {
+			return status, errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_CHANGED")
+		}
+	}
 	if err = n.iosSimulatorEvents(ctx, r, status.Provider); err != nil {
 		return status, err
 	}
 	switch status.Status {
 	case 3:
-		if status.Provider == nil {
-			return status, errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_REQUIRED")
-		}
 		r.State = "active"
 	case 1:
 		r.State = "detached"
@@ -213,6 +218,62 @@ func (n *Netplane) iosSimulatorReadback(ctx context.Context, r *iosSimulatorCapt
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_TRANSITION_UNCONFIRMED")
 	}
 	return status, nil
+}
+
+func (n *Netplane) iosSimulatorOperationReadback(ctx context.Context, r *iosSimulatorCaptureRecord, action string) error {
+	if action == "activate" {
+		activation, err := r.Component.Run(ctx, nil, "activation-status")
+		if err != nil {
+			return err
+		}
+		active := false
+		for _, p := range activation.Properties {
+			if p.BundleID == iossimcapture.ProviderID && p.Enabled {
+				active = true
+			}
+			if p.AwaitingApproval {
+				return errors.New("IOS_SIMULATOR_CAPTURE_SYSTEM_APPROVAL_REQUIRED")
+			}
+		}
+		if !active {
+			return errors.New("IOS_SIMULATOR_CAPTURE_ACTIVATION_UNCONFIRMED")
+		}
+		return nil
+	}
+	status, err := n.iosSimulatorReadback(ctx, r)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "configure":
+		if r.State != "active" {
+			return errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_UNCONFIRMED")
+		}
+	case "stop":
+		if r.State != "detached" {
+			return errors.New("IOS_SIMULATOR_CAPTURE_STOP_UNCONFIRMED")
+		}
+	case "remove":
+		if status.InstalledConfiguration {
+			return errors.New("IOS_SIMULATOR_CAPTURE_REMOVE_UNCONFIRMED")
+		}
+	default:
+		return errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_INVALID")
+	}
+	return nil
+}
+
+func (n *Netplane) reconcileIOSSimulatorOperation(ctx context.Context, r *iosSimulatorCaptureRecord) error {
+	if err := n.iosSimulatorOperationReadback(ctx, r, r.Pending); err != nil {
+		return err
+	}
+	if r.Pending == "stop" {
+		// Disconnection resolves the effect, but cannot recover a lost drain
+		// receipt or prove that its final source events reached the Engine.
+		r.LostEvents = true
+	}
+	r.Pending = ""
+	return nil
 }
 
 // Every effect has a durable intent. A lost completion keeps that intent until
@@ -238,38 +299,30 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 		return r, errors.New("IOS_SIMULATOR_CAPTURE_CLOSED")
 	}
 	if r.Pending != "" {
-		if r.Pending == "activate" {
-			activation, activationErr := r.Component.Run(ctx, nil, "activation-status")
-			if activationErr != nil {
-				return r, activationErr
-			}
-			active := false
-			for _, p := range activation.Properties {
-				if p.BundleID == iossimcapture.ProviderID && p.Enabled {
-					active = true
-				}
-				if p.AwaitingApproval {
-					return r, errors.New("IOS_SIMULATOR_CAPTURE_SYSTEM_APPROVAL_REQUIRED")
-				}
-			}
-			if !active {
-				return r, errors.New("IOS_SIMULATOR_CAPTURE_ACTIVATION_UNCONFIRMED")
-			}
-		} else {
-			if _, err = n.iosSimulatorReadback(ctx, &r); err != nil {
-				return r, err
-			}
-			if r.Pending == "stop" {
-				r.LostEvents = true
-			}
+		pending := r.Pending
+		if err = n.reconcileIOSSimulatorOperation(ctx, &r); err != nil {
+			return r, err
 		}
-		r.Pending = ""
 		if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_reconciled"); err != nil {
 			return r, err
 		}
 		r, revision, err = n.iosSimulatorRecord(ctx, s)
 		if err != nil {
 			return r, err
+		}
+		if pending == action {
+			switch action {
+			case "configure":
+				if configuration != nil && captureHash(*configuration) == captureHash(r.Configuration) && (len(upstream) == 0 || upstream[0] == r.EndpointAddress) {
+					return r, nil
+				}
+			case "stop":
+				if len(upstream) == 0 || upstream[0] == r.Configuration.Generation {
+					return r, nil
+				}
+			case "remove":
+				return r, nil
+			}
 		}
 	}
 	if action == "stop" && len(upstream) > 0 && r.Configuration.Generation != upstream[0] {
@@ -345,19 +398,19 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 	if err != nil {
 		return r, err
 	}
-	if err = n.iosSimulatorEvents(ctx, &r, result.Provider); err != nil {
-		return r, err
+	if action == "stop" {
+		// Only stop can return a drained event snapshot. Configure's completion
+		// receipt is not a provider status; its source must be read separately.
+		if result.Provider != nil && result.Provider.CaptureID != "" {
+			if err = n.iosSimulatorEvents(ctx, &r, result.Provider); err != nil {
+				return r, err
+			}
+		} else {
+			// A provider already disconnected has no drain receipt.
+			r.LostEvents = true
+		}
 	}
-	if action == "remove" {
-		status, readErr := r.Component.Run(ctx, nil, "status")
-		if readErr != nil {
-			return r, readErr
-		}
-		if status.InstalledConfiguration {
-			return r, errors.New("IOS_SIMULATOR_CAPTURE_REMOVE_UNCONFIRMED")
-		}
-		r.State = "detached"
-	} else if _, err = n.iosSimulatorReadback(ctx, &r); err != nil {
+	if err = n.iosSimulatorOperationReadback(ctx, &r, action); err != nil {
 		return r, err
 	}
 	r.Pending = ""
@@ -396,11 +449,15 @@ func (n *Netplane) verifyIOSSimulatorCapture(ctx context.Context, s Session) (Se
 	if err != nil {
 		return s, err
 	}
-	if r.State != "prepared" && r.State != "closed" {
-		if _, err = n.iosSimulatorReadback(ctx, &r); err != nil {
+	if r.Pending != "" || r.State != "prepared" && r.State != "closed" {
+		if r.Pending != "" {
+			err = n.reconcileIOSSimulatorOperation(ctx, &r)
+		} else {
+			_, err = n.iosSimulatorReadback(ctx, &r)
+		}
+		if err != nil {
 			return s, err
 		}
-		r.Pending = ""
 		if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_readback"); err != nil {
 			return s, err
 		}

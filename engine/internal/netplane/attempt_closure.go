@@ -21,7 +21,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	l := n.listeners[sessionID]
 	if l == nil {
 		n.mu.Unlock()
-		return nil
+		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
 	}
 	e := l.endpoints[attempt]
 	if e == nil {

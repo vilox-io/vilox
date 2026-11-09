@@ -829,6 +829,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		outgoing.Header["User-Agent"] = nil
 	}
 	capture.trace = newOutgoingTrace(binding)
+	outgoing.Body = capture.trace.body(outgoing.Body)
 	outgoing = outgoing.WithContext(capture.trace.context(ctx))
 	capture.outgoing = outgoing
 	response, err := transparentRoundTrip(binding.Transport, r, outgoing)

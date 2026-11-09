@@ -44,21 +44,25 @@ func (s Service) Decode(ctx context.Context, workspace, flowID, pluginID, versio
 	payloads := map[string][]byte{}
 	sources := []contracts.EvidenceItem{}
 	refs := map[string]struct{ kind, hash, size string }{}
-	if flow.Lifecycle == "closed" && !flow.Incomplete && !flow.Truncated {
-		for _, item := range []struct{ ref, kind, hash, size string }{
-			{flow.RequestBodyRef, "request_body", flow.RequestHash, flow.RequestSize},
-			{flow.ResponseBodyRef, "response_body", flow.ResponseHash, flow.ResponseSize},
-			{flow.RequestDecodedBodyRef, "decoded_request_body", "", ""},
-			{flow.ResponseDecodedBodyRef, "decoded_response_body", "", ""},
-			{flow.ForwardedRequestBodyRef, "forwarded_request_body", flow.ForwardedRequestHash, flow.ForwardedRequestSize},
-			{flow.DeliveredResponseBodyRef, "delivered_response_body", flow.DeliveredResponseHash, flow.DeliveredResponseSize},
-		} {
-			if item.ref != "" {
-				if previous, exists := refs[item.ref]; exists && previous.kind != item.kind {
-					return result, nil, errors.New("NETWORK_DECODER_EVIDENCE_IDENTITY_MISMATCH")
-				}
-				refs[item.ref] = struct{ kind, hash, size string }{item.kind, item.hash, item.size}
+	complete := flow.Lifecycle == "closed" && !flow.Incomplete && !flow.Truncated
+	for _, item := range []struct {
+		ref, kind, hash, size string
+		complete              bool
+	}{
+		{flow.RequestBodyRef, "request_body", flow.RequestHash, flow.RequestSize, complete || flow.RequestComplete},
+		{flow.ResponseBodyRef, "response_body", flow.ResponseHash, flow.ResponseSize, complete},
+		{flow.RequestDecodedBodyRef, "decoded_request_body", "", "", complete || flow.RequestComplete},
+		{flow.ResponseDecodedBodyRef, "decoded_response_body", "", "", complete},
+		{flow.ForwardedRequestBodyRef, "forwarded_request_body", flow.ForwardedRequestHash, flow.ForwardedRequestSize, complete},
+		{flow.DeliveredResponseBodyRef, "delivered_response_body", flow.DeliveredResponseHash, flow.DeliveredResponseSize, complete},
+	} {
+		// A committed upload can be decoded while its response is still open
+		// or interrupted. Request evidence retains its own integrity checks.
+		if item.complete && item.ref != "" {
+			if previous, exists := refs[item.ref]; exists && previous.kind != item.kind {
+				return result, nil, errors.New("NETWORK_DECODER_EVIDENCE_IDENTITY_MISMATCH")
 			}
+			refs[item.ref] = struct{ kind, hash, size string }{item.kind, item.hash, item.size}
 		}
 	}
 	keys := make([]string, 0, len(refs))
