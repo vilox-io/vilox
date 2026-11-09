@@ -1,7 +1,6 @@
 package netplane
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -19,7 +18,6 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"golang.org/x/net/http/httpguts"
 )
 
 const transparentProtocolHeader = "Vilox-Tunnel-Protocol"
@@ -40,6 +38,7 @@ type transparentIngress struct {
 	serverName         string
 	upstreamAddress    string
 	transport          *http.Transport
+	connectChannel     *transparentConnectChannel
 	ctx                context.Context
 	cancel             context.CancelFunc
 	mu                 sync.Mutex
@@ -95,6 +94,9 @@ func newTransparentIngress(n *Netplane, l *listener, c *boundConn, protocol stri
 }
 
 func (t *transparentIngress) destination(authority string) (string, string) {
+	if t.connectChannel != nil {
+		return t.connectChannel.destination, ""
+	}
 	if t.upstreamAddress != "" {
 		return t.upstreamAddress, ""
 	}
@@ -135,7 +137,7 @@ func transparentRequestFacts(r *http.Request) *contracts.NativeTransparentTransp
 
 func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Request) (*http.Response, error) {
 	if t, ok := original.Context().Value(transparentRequestKey{}).(*transparentIngress); ok {
-		return t.transport.RoundTrip(outgoing)
+		return t.roundTripHTTP(original, outgoing)
 	}
 	return fallback.RoundTrip(outgoing)
 }
@@ -224,7 +226,13 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 	stop := context.AfterFunc(t.ctx, cancel)
 	defer stop()
 	destination, override := t.destination(authority)
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, destination)
+	var conn net.Conn
+	var err error
+	if t.connectChannel != nil {
+		conn, err = t.connectChannel.take()
+	} else {
+		conn, err = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, destination)
+	}
 	attemptedDestination := destination
 	initialErr := err
 	fallbackReason, fallbackHost, fallbackSelected := "", "", ""
@@ -570,144 +578,6 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 		return
 	}
 	terminal = t.serveHTTP(source)
-}
-
-// Raw owned service routes and native CONNECT share one HTTP and protocol owner.
-func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
-	terminal = "tunnel_not_established"
-	conn := net.Conn(source)
-	useH2 := false
-	if t.protocol == "tls" {
-		// A native TLS carrier has no HTTP contract. Inspect ClientHello before
-		// writing a synthetic TLS response; non-HTTP ALPN and unparsed TLS stay
-		// on their original encrypted byte stream. Owned HTTP service routes
-		// already supply their protocol contract and retain the existing path.
-		if t.nativeConnectionID != "" {
-			prefix := t.protocolPrefix()
-			defer prefix.close()
-			var httpCandidate bool
-			source, httpCandidate = t.inspectTLSHello(source, prefix)
-			if !httpCandidate {
-				return t.relayOpaque(source, transportLayerTCP, nil)
-			}
-		}
-		config := &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			// CloseIdleConnections may initialize HTTP/2 and clone this config.
-			// Serialize the only ServerName write before transport retirement.
-			t.mu.Lock()
-			if t.closed {
-				t.mu.Unlock()
-				return nil, context.Canceled
-			}
-			t.serverName = hello.ServerName
-			name := hello.ServerName
-			if name == "" {
-				name = t.original.Addr().String()
-			} else if !validEnvironmentHost(name) {
-				t.mu.Unlock()
-				return nil, errors.New("TRANSPARENT_SERVER_NAME_INVALID")
-			}
-			if t.upstreamAddress == "" {
-				t.transport.TLSClientConfig.ServerName = name
-			}
-			t.mu.Unlock()
-			return t.l.CA.Leaf(name)
-		}}
-		tlsConn := tls.Server(source, config)
-		if err := tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			return
-		}
-		if proof, err := handshakeTLSBeforeHTTP(t.ctx, tlsConn, t.id); err != nil {
-			state := tlsConn.ConnectionState()
-			t.mu.Lock()
-			t.tlsHandshakeError, t.tlsHandshakeComplete = err.Error(), state.HandshakeComplete
-			t.mu.Unlock()
-			terminal = "transparent_tls_handshake_failed"
-			// Publish at the failed handshake owner, without consuming gapOnce:
-			// subsequent capture cancellation or cleanup loss remains effective.
-			if proof != nil && t.appendGap("transparent_http_capture_incomplete", proof) == nil {
-				t.mu.Lock()
-				t.tlsPreapplicationPublished = true
-				t.mu.Unlock()
-			}
-			return
-		}
-		if err := tlsConn.SetDeadline(time.Time{}); err != nil {
-			return
-		}
-		if err := t.event("network.tls_completed", "open", ""); err != nil {
-			return
-		}
-		conn, useH2 = tlsConn, tlsConn.ConnectionState().NegotiatedProtocol == "h2"
-		if t.nativeConnectionID != "" && tlsConn.ConnectionState().NegotiatedProtocol == "" {
-			prefix := t.protocolPrefix()
-			defer prefix.close()
-			var httpProtocol bool
-			conn, httpProtocol, useH2 = t.inspectTLSApplication(tlsConn, prefix)
-			if !httpProtocol {
-				return t.relayOpaque(conn, transportLayerTLSApplication, tlsConn)
-			}
-		}
-	} else {
-		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			return
-		}
-		reader := bufio.NewReader(source)
-		var err error
-		useH2, err = tunnelHTTP2PriorKnowledge(reader)
-		if err != nil {
-			terminal = "transparent_http_protocol_read_failed"
-			_ = t.gap(terminal)
-			return
-		}
-		if err := source.SetReadDeadline(time.Time{}); err != nil {
-			return
-		}
-		conn = &bufferedConn{Conn: source, reader: reader}
-		if useH2 {
-			// Prior knowledge must remain HTTP/2 to the original destination;
-			// enabling HTTP/1 here would silently downgrade the cleartext hop.
-			t.mu.Lock()
-			if t.closed {
-				t.mu.Unlock()
-				return
-			}
-			t.transport.Protocols = new(http.Protocols)
-			t.transport.Protocols.SetUnencryptedHTTP2(true)
-			t.mu.Unlock()
-		}
-	}
-	terminal = ""
-	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		if t.protocol == "http" && !useH2 && (in.ProtoMajor != 1 || httpguts.HeaderValuesContainsToken(in.Header.Values("Upgrade"), "h2c")) {
-			_ = t.gap("transparent_h2c_unsupported")
-			out.Header().Set("Connection", "close")
-			out.Header().Set("X-Vilox-Error", "TRANSPARENT_H2C_UNSUPPORTED")
-			http.Error(out, "TRANSPARENT_H2C_UNSUPPORTED", http.StatusHTTPVersionNotSupported)
-			return
-		}
-		in.URL.Scheme = "http"
-		if t.protocol == "tls" {
-			in.URL.Scheme = "https"
-		}
-		in.URL.Host = in.Host
-		in.Header.Del("Proxy-Authorization")
-		in = in.WithContext(context.WithValue(in.Context(), transparentRequestKey{}, t))
-		t.requests.Add(1)
-		t.n.forward(t.l, t.c, out, in)
-	})
-	retirement := t.n.serveTunnelHTTP(t.c, t.ctx, conn, handler, useH2)
-	t.mu.Lock()
-	t.httpRetirement = &retirement
-	t.mu.Unlock()
-	if retirement.drainErr != nil {
-		terminal = "transparent_http_drain_failed"
-	}
-	if retirement.actualCloseErr != nil {
-		t.c.binding.recordCleanupFailure(errors.Join(errors.New("TRANSPARENT_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
-	}
-
-	return
 }
 
 func closeTransparentWrite(conn net.Conn) {

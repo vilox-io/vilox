@@ -36,31 +36,57 @@ internal class NativeRuntime(
         .put("deviceId", config.deviceId).put("platform", "android")
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
+    private fun verifySdk(expectedSessionId: String? = null) {
+        val (current, native, task) = synchronized(lifecycle) {
+            if (expectedSessionId != null) require(expectedSessionId == session.id) { "EXECUTION_SESSION_CHANGED" }
+            Triple(session, executor, session.beginQualification())
+        }
+        try { native.verifySdk() }
+        catch (error: Exception) {
+            // The HTTP executor may outlive the instrumentation's SDK Binder.
+            // Keep its original session/results readable, but forbid admission.
+            current.requireRestart()
+            android.util.Log.e("ViloxNative", "SDK qualification failed: preparationId=" +
+                config.preparationId + " sessionId=" + current.id, error)
+            throw NativeQualificationFailure()
+        } finally { current.finishRead(task) }
+    }
+
     fun request(path: String, payload: JSONObject, readCurrent: () -> Unit): JSONObject {
         val started = System.nanoTime()
         try {
         when (path) {
-            "/v2/hello" -> return synchronized(lifecycle) {
+            "/v2/hello" -> {
                 validator.validate("NativeHelloRequest", payload)
                 require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
-                hello().also { validator.validate("NativeHello", it) }
+                if (payload.optBoolean("verifySDK")) verifySdk()
+                return synchronized(lifecycle) { hello().also { validator.validate("NativeHello", it) } }
             }
-            "/v2/session/status", "/v2/session/stop", "/v2/session/open" -> return synchronized(lifecycle) {
+            "/v2/session/status", "/v2/session/stop", "/v2/session/open" -> {
                 validator.validate("NativeSessionRequest", payload)
-                require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
-                when (path) {
-                    "/v2/session/status" -> encoded(session.status())
-                    "/v2/session/stop" -> encoded(session.stop())
-                    else -> {
+                if (path == "/v2/session/open") {
+                    synchronized(lifecycle) {
+                        require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
                         check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
-                        try { executor.close() }
-                        catch (error: Exception) { session.requireRestart(); throw error }
-                        val replacement = ExecutionSession(config.deviceId)
-                        val replacementExecutor = try { createExecutor(replacement) }
-                        catch (error: Exception) { session.requireRestart(); throw error }
-                        executor = replacementExecutor
-                        session = replacement
-                        hello()
+                    }
+                    verifySdk(payload.getString("sessionId"))
+                }
+                return synchronized(lifecycle) {
+                    require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
+                    when (path) {
+                        "/v2/session/status" -> encoded(session.status())
+                        "/v2/session/stop" -> encoded(session.stop())
+                        else -> {
+                            check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
+                            try { executor.close() }
+                            catch (error: Exception) { session.requireRestart(); throw error }
+                            val replacement = ExecutionSession(config.deviceId)
+                            val replacementExecutor = try { createExecutor(replacement) }
+                            catch (error: Exception) { session.requireRestart(); throw error }
+                            executor = replacementExecutor
+                            session = replacement
+                            hello()
+                        }
                     }
                 }
             }
@@ -213,5 +239,6 @@ internal class NativeRuntime(
 }
 
 internal class NativeReadFailure(val code: String) : IllegalStateException(code)
+internal class NativeQualificationFailure : IllegalStateException("NATIVE_SDK_CHANNEL_UNAVAILABLE")
 internal class ReadAbandoned : IllegalStateException("NATIVE_READ_ABANDONED")
 internal class NativeActionRunning : IllegalStateException("NATIVE_ACTION_RUNNING")

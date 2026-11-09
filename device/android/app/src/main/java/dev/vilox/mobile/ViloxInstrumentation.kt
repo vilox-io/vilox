@@ -112,6 +112,10 @@ class ViloxInstrumentation : Instrumentation() {
                 try {
                     val result = runtime.request(frame.path, payload) { if (abandoned.get()) throw ReadAbandoned() }
                     respond(connection, result, close = close)
+                } catch (_: NativeQualificationFailure) {
+                    respond(connection, JSONObject().put("code", "NATIVE_SDK_CHANNEL_UNAVAILABLE")
+                        .put("method", frame.path.removePrefix("/v2/")), 500, true)
+                    return@use
                 } catch (error: NativeReadFailure) {
                     val status = when (error.code) {
                         "NATIVE_OBSERVATION_BUSY", "NATIVE_OBSERVATION_SESSION_CHANGED",

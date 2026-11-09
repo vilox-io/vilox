@@ -98,6 +98,14 @@ internal class ExecutionSession(val deviceId: String) {
         Task(UUID.randomUUID().toString(), null).also { active = it }
     }
 
+    // A stopped session can qualify its original SDK before replacement, but
+    // an unconfirmed executor must be prepared again rather than reopened.
+    fun beginQualification(): Task = synchronized(lock) {
+        if (restartRequired) throw Stopped()
+        check(active == null) { "EXECUTION_SESSION_BUSY" }
+        Task(UUID.randomUUID().toString(), null).also { active = it }
+    }
+
     fun checkCurrent(task: Task) = synchronized(lock) {
         if (stopping || active !== task || task.expired()) throw Stopped()
     }

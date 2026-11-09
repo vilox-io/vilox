@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -24,6 +25,7 @@ type tunnelHTTPRetirement struct {
 	httpHijackReadErr         error
 	httpHijackReadInterrupted bool
 	httpHijackCompleted       bool
+	httpConnectRetirement     map[string]any
 	applicationReadBytes      int64
 	applicationReadEOF        bool
 	applicationReadErr        error
@@ -73,6 +75,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	if r.protocolTerminalFacts != nil {
 		facts["protocolTerminalFacts"] = r.protocolTerminalFacts
 	}
+	if r.httpConnectRetirement != nil {
+		facts["httpConnectRetirement"] = r.httpConnectRetirement
+	}
 	if r.drainFailureStage != "" {
 		facts["drainFailureStage"] = r.drainFailureStage
 	}
@@ -108,6 +113,7 @@ type retiringTunnelHTTPConn struct {
 	httpHijacking     bool
 	httpHijackAbort   bool
 	httpHijackReadErr error
+	httpConnectDone   chan struct{}
 	result            tunnelHTTPRetirement
 	applicationTail   hash.Hash
 	http2             *http2Retirement
@@ -255,6 +261,47 @@ func (c *retiringTunnelHTTPConn) observeReadDeadline(deadline time.Time) {
 	c.readDeadline = deadline
 }
 
+type tunnelHTTPConnectRetirement struct {
+	tunnelID, authority, terminal string
+	protocolErr                   error
+	nested                        *tunnelHTTPRetirement
+}
+
+// CONNECT ends this HTTP parser's ownership, not the socket. Hijack has joined
+// its background reader; detach only its actual buffered bytes, then let the
+// nested protocol own all later reads, close and drain receipts.
+func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader) (net.Conn, func(tunnelHTTPConnectRetirement), error) {
+	prefix := make([]byte, reader.Buffered())
+	if _, err := io.ReadFull(reader, prefix); err != nil {
+		return nil, nil, err
+	}
+	c.mu.Lock()
+	c.httpConnectDone = make(chan struct{})
+	done := c.httpConnectDone
+	c.mu.Unlock()
+	source := &bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}
+	return source, func(receipt tunnelHTTPConnectRetirement) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		facts := map[string]any{"ownerTransferred": true, "handoffBytes": len(prefix), "tunnelId": receipt.tunnelID, "connectAuthority": receipt.authority}
+		if receipt.nested != nil {
+			facts["httpRetirement"] = receipt.nested.facts()
+			c.result.drainErr = errors.Join(c.result.drainErr, receipt.nested.drainErr)
+			c.result.actualCloseErr = errors.Join(c.result.actualCloseErr, receipt.nested.actualCloseErr)
+		}
+		if receipt.protocolErr != nil {
+			facts["protocolReadError"] = receipt.protocolErr.Error()
+			c.result.drainErr = errors.Join(c.result.drainErr, receipt.protocolErr)
+		}
+		if receipt.terminal != "" {
+			facts["terminalError"] = receipt.terminal
+			c.result.drainErr = errors.Join(c.result.drainErr, errors.New(receipt.terminal))
+		}
+		c.result.httpConnectRetirement = facts
+		close(done)
+	}, nil
+}
+
 func (c *retiringTunnelHTTPConn) Write(b []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -359,7 +406,19 @@ func (c *retiringTunnelHTTPConn) Close() error {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.closing = true
+		transferred := c.httpConnectDone
 		c.mu.Unlock()
+		if transferred != nil {
+			<-transferred
+			c.mu.Lock()
+			c.result.closeContextErr = c.ctx.Err()
+			c.result.drainErr = errors.Join(c.result.drainErr, c.result.applicationReadErr, c.result.closeContextErr)
+			c.mu.Unlock()
+			if !c.stopCancellation() {
+				<-c.cancelled
+			}
+			return
+		}
 		// Join the protocol reader before examining framing or draining. This
 		// temporary deadline is a handoff, never evidence of peer termination.
 		stage := "interrupt_protocol_read"

@@ -1,11 +1,12 @@
 import util from '@ohos.util';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
   NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
-import { NativeObservationFailure, ObservationFailureCode, CaptureStage } from './NativeReadError';
+import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
 import { actNow } from './NativeAct';
 import { CaptureClient } from '../networkcapture/CaptureClient';
 import { captureCode, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
@@ -63,8 +64,31 @@ export class NativeRuntime {
       throw new ExecutionAdmissionFailure(captureCode(error as Error, 'HARMONY_CAPTURE_PLATFORM_OPERATION_FAILED'));
     }
   }
-  hello(deviceId: string): NativeHello {
+  private async qualifySDK(): Promise<void> {
+    // AbilityDelegator's shell executor belongs to the original aa-test
+    // observer, which can die while this HTTP server and UiTest survive.
+    // Qualify that original SDK channel before admitting a new binding or
+    // session; an HTTP hello alone cannot establish execution readiness.
+    let result: abilityDelegatorRegistry.ShellCmdResult | undefined;
+    let sdkCode: number | undefined;
+    try {
+      result = await abilityDelegatorRegistry.getAbilityDelegator().executeShellCommand('echo ' + this.config.preparationId, 0);
+    } catch (error) { sdkCode = nativeSDKCode(error as Object); }
+    const confirmed = result !== undefined && result.exitCode === 0 && result.stdResult === this.config.preparationId + '\n';
+    this.output('VILOX_SDK_QUALIFICATION ' + JSON.stringify({ preparationId: this.config.preparationId,
+      sessionId: this.session.id, confirmed: confirmed, exitCode: result?.exitCode, sdkCode: sdkCode }));
+    if (!confirmed) {
+      this.session.requireRestart();
+      throw new ExecutionAdmissionFailure('HARMONY_TEST_OBSERVER_UNAVAILABLE');
+    }
+  }
+  async hello(deviceId: string, verifySDK: boolean = false): Promise<NativeHello> {
     if (deviceId !== this.config.deviceId) { throw new ExecutionAdmissionFailure('NATIVE_DEVICE_CHANGED'); }
+    if (verifySDK) {
+      const task = this.session.beginRead(this.session.id);
+      try { await this.qualifySDK(); this.session.check(task); }
+      finally { this.session.finish(task); }
+    }
     const result: NativeHello = { protocolVersion: '2.0.0', deviceId: deviceId, platform: 'harmony',
       session: this.session.status(), capabilities: this.executor.capabilities() };
     const boot = runtimeBootIdentity();
@@ -80,11 +104,14 @@ export class NativeRuntime {
     }
     this.opening = true;
     try {
+      // Keep the stopped session and its receipts until its original SDK
+      // observer has qualified; opening cannot repair a dead observer.
+      await this.qualifySDK();
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
       this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver, this.output);
       this.actions.clear();
-      return this.hello(this.config.deviceId);
+      return await this.hello(this.config.deviceId);
     } catch (error) {
       // Failed cleanup cannot open admission to resources whose lifetime is
       // uncertain. Only an owned platform executor restart can replace them.

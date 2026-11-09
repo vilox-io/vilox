@@ -12,13 +12,13 @@ import { NativeObservationFailure, ObservationFailureCode } from './NativeReadEr
 import { NativeReadAbandoned } from './NativeUiTest';
 import { CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
 interface ResponseError { code: string; method: string; }
-interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; }
+interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
   if (path.startsWith('/v2/network-capture/')) { return path.substring('/v2/'.length); }
   switch (path) {
     case '/v2/hello': return 'hello';
-    case '/v2/session/open': return 'session_open';
+    case '/v2/session/open': return 'session/open';
     case '/v2/session/status': return 'session_status';
     case '/v2/session/stop': return 'session_stop';
     case '/v2/observe': return 'observe';
@@ -212,7 +212,7 @@ export class NativeServer {
     }
     if (path === '/v2/hello') {
       this.validator.validate('NativeHelloRequest', request);
-      return this.runtime.hello(request.deviceId);
+      return this.runtime.hello(request.deviceId, request.verifySDK);
     }
     if (path === '/v2/execute') {
       const command = JSON.parse(body) as NativeCommand;

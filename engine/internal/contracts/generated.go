@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fbd7f041aaef5adf605d0ce3560dd774399b5ac395f7b8c1806e0a85069ce4fd"
-const NativeSchemaHash = "baa9de950449a3ab261174dd81bd0c7eb1852c67c66827ab198bdbb9e2e454ea"
+const SchemaHash = "646de165bdddcc58f1dae9ad4040e52f553da7e21299452d63e3093b000051d2"
+const NativeSchemaHash = "0e2fd167edaa214cdae9968281913314444af54fc682f0a3cc4d2bb90a337afd"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2352,7 +2352,8 @@ type NativeHello struct {
 	BootIdentity    string                `json:"bootIdentity,omitempty,omitzero"`
 }
 type NativeHelloRequest struct {
-	DeviceID string `json:"deviceId"`
+	DeviceID  string `json:"deviceId"`
+	VerifySDK bool   `json:"verifySDK,omitempty,omitzero"`
 }
 type NativeInput struct {
 	InputID             string                `json:"inputId"`
@@ -2556,6 +2557,10 @@ type NativeOperationOutcome struct {
 	Act             *NativeActResult    `json:"act,omitempty,omitzero"`
 }
 type NativeOperationRequest = any
+type NativeQualificationError struct {
+	Method string `json:"method"`
+	Code   string `json:"code"`
+}
 type NativeReadError struct {
 	Method string `json:"method"`
 	Code   string `json:"code"`
@@ -4390,4 +4395,4 @@ var Methods = map[string]MethodInfo{
 	"run.assign":                         {"run", true, false, "required", "test assign", "vilox_test_run", "run", "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "0fc7d6005e3d6845183edb80a9c916f645fd843624b70517fcd9b0dd06046c52", "ios": "fc578ee5d8494a1f62fde0a9ecc3454763632b762c50a374af7e573e4570f095", "harmony": "06d3bb52f0026b6277d75c610d7a1ddaada18dcaaa9b39f172b6a386162d012f"}
+var NativeSourceHashes = map[string]string{"android": "86419bdea9d05d196e2407d2d35d10e6f0f113ccb9403055d25fffba6dbb95e4", "ios": "e058b33084e06773ce7315a37e03a98b9533d8fcd27bb991406102a69de72f3c", "harmony": "858d86dd817d6a3bcde196cf5d6936c87f61c603e218debd3bfa23b6f71cd296"}

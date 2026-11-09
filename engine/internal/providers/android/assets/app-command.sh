@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # The executor records admission before starting this command and persists the
 # result after its final marker. A lost stream is queried, never run again.
+exec 2>&1
 set -eu
 sequence=$1
 mode=$2

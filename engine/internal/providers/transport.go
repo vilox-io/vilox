@@ -146,6 +146,10 @@ func networkCaptureShapes(method string) (request, response string) {
 
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	captureRequest, captureResponse := networkCaptureShapes(method)
+	qualification := method == "session/open"
+	if request, ok := in.(contracts.NativeHelloRequest); method == "hello" && ok {
+		qualification = request.VerifySDK
+	}
 	if captureRequest != "" && contracts.Validate(captureRequest, in) != nil {
 		return &TransportError{Cause: &ProtocolError{Code: "NATIVE_REQUEST_SHAPE_INVALID"}}
 	}
@@ -258,6 +262,12 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if resp.StatusCode != 200 {
 		if read {
 			return decodeReadFailure(resp, body, method)
+		}
+		if qualification && contracts.Validate("NativeQualificationError", json.RawMessage(body)) == nil {
+			var failure contracts.NativeQualificationError
+			if json.Unmarshal(body, &failure) == nil && failure.Method == method {
+				return &ProtocolError{Code: failure.Code}
+			}
 		}
 		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
 	}
