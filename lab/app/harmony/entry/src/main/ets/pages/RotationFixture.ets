@@ -24,6 +24,18 @@ class RotationReceipt {
   layoutHeightVp: number = 0;
   targetXVp: number = 0;
   neighborXVp: number = 0;
+  clock: string = 'harmony.STARTUP.ms';
+  touchMode: boolean = false;
+  touchArmed: boolean = false;
+  touchSequence: number = 0;
+  touchTarget: boolean = false;
+  // Last native touch sample only. Non-touch rows are timed by uptimeMs.
+  lastNativeEventTimestamp: number = 0;
+  lastNativeEventClock: string = 'ArkUI.TouchEvent.timestamp.raw';
+  lastNativePointerId: number = -1;
+  lastNativeX: number = 0;
+  lastNativeY: number = 0;
+  lastNativeCoordinateSpace: string = 'ArkUI.window.raw';
 }
 
 class LabRotationState {
@@ -34,6 +46,8 @@ class LabRotationState {
   private end: number = -1;
   private requestEpoch: number = 0;
   private closeWhenReady: boolean = false;
+  private touchSerial: number = 0;
+  private activeNativePointerId: number = -1;
   private sizeChanged = (size: window.Size): void => { this.windowSize(size.width, size.height, 'window_size_changed'); };
 
   constructor() {
@@ -44,6 +58,7 @@ class LabRotationState {
     AppStorage.setOrCreate<number>('labRotationNeighborCount', 0);
     AppStorage.setOrCreate<string>('labRotationStatus', '{}');
     AppStorage.setOrCreate<string>('labRotationJournal', '[]');
+    AppStorage.setOrCreate<boolean>('labRotationTouchMode', false);
   }
   private now(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP); }
   private record(event: string, error: string = ''): void {
@@ -79,7 +94,9 @@ class LabRotationState {
     this.receipt.phase = 'observing'; this.record('opened');
   }
   arm(direction: string, alternating: boolean = false): void {
-    this.stopAuto(); this.receipt.episode++; this.closeWhenReady = false;
+    this.stopAuto(); this.receipt.touchArmed = false; this.receipt.touchMode = false;
+    AppStorage.setOrCreate<boolean>('labRotationTouchMode', false);
+    this.receipt.episode++; this.closeWhenReady = false;
     if (alternating) {
       this.receipt.autoUntilUptimeMs = this.now() + 8000;
       const token = this.receipt.episode;
@@ -92,6 +109,41 @@ class LabRotationState {
     }
     this.request(direction);
   }
+  armTouch(): void {
+    const r = this.receipt;
+    if (r.touchSequence !== 0 || r.phase !== 'ready' || r.actual !== r.requested) {
+      this.record('touch_arm_rejected', 'No stable layout or previous touch unresolved'); return;
+    }
+    this.stopAuto(); r.episode++; this.closeWhenReady = false; r.touchMode = true; r.touchArmed = true;
+    AppStorage.setOrCreate<boolean>('labRotationTouchMode', true);
+    this.record('touch_armed');
+  }
+  touch(target: boolean, event: TouchEvent): void {
+    const r = this.receipt;
+    if (!r.touchMode || event.type === TouchType.Move) { return; }
+    if (event.changedTouches.length !== 1) {
+      r.touchArmed = false; this.record('touch_identity_unavailable'); return;
+    }
+    const point = event.changedTouches[0];
+    r.lastNativeEventTimestamp = event.timestamp; r.lastNativePointerId = point.id;
+    r.lastNativeX = point.windowX; r.lastNativeY = point.windowY;
+    if (event.type === TouchType.Down) {
+      if (r.touchSequence !== 0) { this.record('touch_overlap_unresolved'); return; }
+      r.touchSequence = ++this.touchSerial; r.touchTarget = target; this.activeNativePointerId = point.id;
+      this.record(target ? 'target_touch_down' : 'neighbor_touch_down');
+      if (target && r.touchArmed && event.touches.length === 1) {
+        r.touchArmed = false;
+        this.request(r.actual === 'portrait' ? 'landscape' : 'portrait');
+      }
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      if (r.touchSequence === 0 || r.touchTarget !== target || this.activeNativePointerId !== point.id) { this.record('touch_terminal_unmatched'); return; }
+      this.record(event.type === TouchType.Up ? 'touch_up' : 'touch_cancel');
+      r.touchSequence = 0;
+    }
+  }
+  touchObserverDetached(): void {
+    if (this.receipt.touchMode && this.receipt.touchSequence !== 0) { this.record('touch_observer_detached_unknown'); }
+  }
   private fail(event: string, error: BusinessError): void {
     this.stopAuto(); this.receipt.phase = 'invalid'; this.record(event, error.code.toString() + ':' + error.message);
   }
@@ -100,13 +152,15 @@ class LabRotationState {
     const token = this.requestEpoch;
     this.record('orientation_requested');
     if (this.owner === undefined) { this.stopAuto(); this.receipt.phase = 'invalid'; this.record('request_failed', 'No owning Window'); return; }
+    if (this.receipt.touchMode) { AppStorage.setOrCreate<number>('labRotationRequestEpoch', token); }
     try {
       this.owner.setPreferredOrientation(direction === 'landscape' ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT)
         .then(() => {
           if (token !== this.requestEpoch) { return; }
           this.record('request_returned');
-          // Recreate only this fixture's layout nodes, including a same-orientation request.
-          AppStorage.setOrCreate<number>('labRotationRequestEpoch', token);
+          // The touch experiment retains nodes until real orientation/layout
+          // changes; requesting geometry must not itself cancel the touch.
+          if (!this.receipt.touchMode) { AppStorage.setOrCreate<number>('labRotationRequestEpoch', token); }
         }).catch((error: BusinessError) => { if (token === this.requestEpoch) { this.fail('request_failed', error); } });
     } catch (error) { this.fail('request_failed', error as BusinessError); }
   }
@@ -130,7 +184,9 @@ class LabRotationState {
       r.layoutWidthVp = widthVp; r.layoutHeightVp = heightVp; r.targetXVp = targetX; r.neighborXVp = neighborX;
       const observed = landscape ? 'landscape' : 'portrait';
       if (r.phase !== 'rotating' && r.phase !== 'observing' && r.actual === observed && r.widthPx === rect.width && r.heightPx === rect.height) { return; }
+      const orientationChanged = r.actual !== observed;
       r.actual = observed; r.widthPx = rect.width; r.heightPx = rect.height; r.layoutEpoch++;
+      if (orientationChanged) { this.record('orientation_observed'); }
       if (r.phase === 'invalid') { this.record('layout_after_invalid'); return; }
       if (r.phase === 'rotating' && r.actual !== r.requested) { this.record('layout_pending'); return; }
       const wasRotating = r.phase === 'rotating';
@@ -155,6 +211,8 @@ class LabRotationState {
     this.record(target ? 'target_tapped' : 'neighbor_tapped');
   }
   reset(close: boolean = false): void {
+    this.receipt.touchArmed = false; this.receipt.touchMode = false; this.receipt.touchSequence = 0;
+    AppStorage.setOrCreate<boolean>('labRotationTouchMode', false);
     this.stopAuto(); this.receipt.episode++; this.closeWhenReady = close;
     if (!close) {
       this.receipt.target = 0; this.receipt.neighbor = 0;
@@ -180,11 +238,14 @@ export struct RotationFixture {
   @StorageLink('labRotationNeighborCount') neighbor: number = 0;
   @StorageLink('labRotationStatus') status: string = '{}';
   @StorageLink('labRotationJournal') journal: string = '[]';
+  @StorageLink('labRotationTouchMode') touchMode: boolean = false;
   private rootWidth: number = 0;
   private rootHeight: number = 0;
   private targetX: number | undefined = undefined;
   private neighborX: number | undefined = undefined;
   private layoutToken: number = -1;
+
+  aboutToDisappear(): void { labRotation.touchObserverDetached(); }
 
   requestChanged(): void { this.targetX = undefined; this.neighborX = undefined; this.layoutToken = this.requestEpoch; }
   windowChanged(): void { this.confirmLayout(); }
@@ -212,15 +273,17 @@ export struct RotationFixture {
     Stack({ alignContent: Alignment.TopStart }) {
       Button('Target').width(140).height(144).position({ x: this.landscape ? 160 : 0, y: 0 })
         .id('lab-rotation-target').onClick(() => { labRotation.tap(true); })
+        .onTouch((event: TouchEvent) => { labRotation.touch(true, event); })
         .onAreaChange((_old: Area, area: Area) => { this.buttonArea(true, area); })
       Button('Neighbor').width(140).height(144).position({ x: this.landscape ? 0 : 160, y: 0 })
         .id('lab-rotation-neighbor').onClick(() => { labRotation.tap(false); })
+        .onTouch((event: TouchEvent) => { labRotation.touch(false, event); })
         .onAreaChange((_old: Area, area: Area) => { this.buttonArea(false, area); })
     }.width(300).height(160).id('lab-rotation-zone')
   }
   @Builder targetPanel() {
     Column({ space: 4 }) {
-      if (this.requestEpoch % 2 === 0) { this.zone() } else { this.zone() }
+      if (this.touchMode || this.requestEpoch % 2 === 0) { this.zone() } else { this.zone() }
       Row({ space: 8 }) {
         Text('Target taps: ' + this.target).fontSize(12).maxLines(1).id('lab-rotation-target-count')
         Text('Neighbor taps: ' + this.neighbor).fontSize(12).maxLines(1).id('lab-rotation-neighbor-count')
@@ -239,6 +302,7 @@ export struct RotationFixture {
         Button('Rotate portrait').fontSize(12).height(48).layoutWeight(1).id('lab-rotation-arm-portrait').onClick(() => { labRotation.arm('portrait'); })
       }.width('100%')
       Button('Alternate for 8s').fontSize(12).height(48).width('100%').id('lab-rotation-alternate').onClick(() => { labRotation.arm(this.landscape ? 'portrait' : 'landscape', true); })
+      Button('Rotate on target DOWN').fontSize(12).height(48).width('100%').id('lab-rotation-touch-arm').onClick(() => { labRotation.armTouch(); })
       Row({ space: 4 }) {
         Button('Reset portrait').fontSize(12).height(48).layoutWeight(1).id('lab-rotation-reset').onClick(() => { labRotation.reset(); })
         Button('Close rotation fixture').fontSize(12).height(48).layoutWeight(1).id('lab-rotation-close').onClick(() => { labRotation.reset(true); })

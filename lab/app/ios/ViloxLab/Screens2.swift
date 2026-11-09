@@ -489,6 +489,12 @@ final class LabRotationState: ObservableObject {
     @Published private(set) var status = "{}"
     @Published private(set) var journal = "[]"
     @Published private(set) var requestEpoch = 0
+    @Published private(set) var touchMode = false
+    private var touchArmed = false
+    private var touchSerial = 0
+    private var activeTouch = 0
+    private var activeTouchTarget = false
+    private weak var activeNativeTouch: UITouch?
     private weak var probe: RotationLayoutController?
     private var episode = 0
     private var phase = "inactive"
@@ -504,14 +510,23 @@ final class LabRotationState: ObservableObject {
     private var end: DispatchWorkItem?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    private func record(_ event: String, error: String? = nil) {
-        var row: [String: Any] = ["event": event, "episode": episode, "uptimeMs": now * 1000,
+    private func record(_ event: String, error: String? = nil, touch: UITouch? = nil) {
+        var row: [String: Any] = ["event": event, "processId": LabConfig.processId, "episode": episode, "uptimeMs": now * 1000,
+            "clock": "ios.systemUptime.ms", "touchSequence": activeTouch, "touchTarget": activeTouchTarget,
+            "touchMode": touchMode, "touchArmed": touchArmed,
             "requested": requested, "actual": actual, "widthPt": width, "heightPt": height,
             "layoutEpoch": layoutEpoch, "target": targetCount, "neighbor": neighborCount]
+        if let touch {
+            let point = touch.location(in: nil)
+            row["nativeEventUptimeMs"] = touch.timestamp * 1000
+            row["nativeEventClock"] = "ios.UITouch.timestamp.ms"
+            row["nativeX"] = point.x; row["nativeY"] = point.y; row["nativeCoordinateSpace"] = "window_pt"
+        }
         if let error { row["error"] = error }
         events.append(row); if events.count > 32 { events.removeFirst(events.count - 32) }
         journal = encode(events)
         status = encode(["processId": LabConfig.processId, "episode": episode, "phase": phase,
+            "touchMode": touchMode, "touchArmed": touchArmed, "touchSequence": activeTouch,
             "requested": requested, "actual": actual, "widthPt": width, "heightPt": height,
             "layoutEpoch": layoutEpoch, "autoUntilUptimeMs": autoUntil * 1000, "error": error as Any? ?? NSNull()])
     }
@@ -523,7 +538,7 @@ final class LabRotationState: ObservableObject {
     private func stopAuto() { next?.cancel(); end?.cancel(); next = nil; end = nil; autoUntil = 0 }
     func open() { presented = true; phase = "observing"; record("opened") }
     func arm(_ direction: String, alternating: Bool = false) {
-        stopAuto(); episode += 1; closeWhenReady = false
+        stopAuto(); touchMode = false; touchArmed = false; episode += 1; closeWhenReady = false
         if alternating {
             autoUntil = now + 8
             let token = episode
@@ -537,6 +552,35 @@ final class LabRotationState: ObservableObject {
         }
         request(direction)
     }
+    func armTouch() {
+        guard activeTouch == 0, phase == "ready", actual == requested else {
+            record("touch_arm_rejected", error: "No stable layout or previous touch unresolved"); return
+        }
+        stopAuto(); episode += 1; closeWhenReady = false; touchMode = true; touchArmed = true
+        record("touch_armed")
+    }
+    func touch(_ target: Bool, phase: String, native: UITouch) {
+        guard touchMode else { return }
+        if phase == "down" {
+            guard activeTouch == 0 else { record("touch_overlap_unresolved", touch: native); return }
+            touchSerial += 1; activeTouch = touchSerial; activeTouchTarget = target; activeNativeTouch = native
+            record(target ? "target_touch_down" : "neighbor_touch_down", touch: native)
+            if target && touchArmed {
+                touchArmed = false
+                request(actual == "portrait" ? "landscape" : "portrait")
+            }
+        } else {
+            guard activeTouch != 0, activeTouchTarget == target, activeNativeTouch === native else {
+                record("touch_terminal_unmatched", touch: native); return
+            }
+            record(phase == "cancel" ? "touch_cancel" : "touch_up", touch: native)
+            activeTouch = 0
+        }
+    }
+    func touchObserverDetached(_ target: Bool) {
+        if touchMode && activeTouch != 0 && activeTouchTarget == target { record("touch_observer_detached_unknown") }
+    }
+    func transitionBegan() { record("orientation_transition_begin") }
     private func request(_ direction: String) {
         requested = direction; phase = "rotating"; requestEpoch += 1; record("orientation_requested")
         guard let controller = probe, let scene = controller.view.window?.windowScene else {
@@ -560,7 +604,9 @@ final class LabRotationState: ObservableObject {
               (window.bounds.width > window.bounds.height) == orientation.isLandscape else { return }
         let observed = orientation.isLandscape ? "landscape" : "portrait"
         if phase != "rotating" && phase != "observing" && actual == observed && width == window.bounds.width && height == window.bounds.height { return }
+        let orientationChanged = actual != observed
         actual = observed; width = window.bounds.width; height = window.bounds.height; layoutEpoch += 1
+        if orientationChanged { record("orientation_observed") }
         if phase == "invalid" { record("layout_after_invalid"); return }
         if phase == "rotating" && actual != requested { record("layout_pending"); return }
         let wasRotating = phase == "rotating"
@@ -576,8 +622,48 @@ final class LabRotationState: ObservableObject {
         }
     }
     func tap(_ target: Bool) { stopAuto(); if target { targetCount += 1 } else { neighborCount += 1 }; if phase == "alternating" { phase = "complete" }; record(target ? "target_tapped" : "neighbor_tapped") }
-    func reset(close: Bool = false) { stopAuto(); episode += 1; if !close { targetCount = 0; neighborCount = 0 }; closeWhenReady = close; record(close ? "close_requested" : "reset"); request("portrait") }
+    func reset(close: Bool = false) { stopAuto(); touchArmed = false; touchMode = false; activeTouch = 0; episode += 1; if !close { targetCount = 0; neighborCount = 0 }; closeWhenReady = close; record(close ? "close_requested" : "reset"); request("portrait") }
     func leave() { guard presented else { return }; stopAuto(); closeWhenReady = false; request("portrait"); presented = false; phase = "inactive"; record("route_left") }
+}
+
+// Only the experimental mode uses this standard native control. Events come
+// from UIKit dispatch, while target activation remains normal touchUpInside.
+private final class RotationTouchControl: UIButton {
+    weak var model: LabRotationState?
+    var targetControl = false
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        if let touch = touches.first { model?.touch(targetControl, phase: "down", native: touch) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first { model?.touch(targetControl, phase: "up", native: touch) }
+        super.touchesEnded(touches, with: event)
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first { model?.touch(targetControl, phase: "cancel", native: touch) }
+        super.touchesCancelled(touches, with: event)
+    }
+    @objc func activated() { model?.tap(targetControl) }
+}
+
+private struct RotationTouchButton: UIViewRepresentable {
+    let model: LabRotationState
+    let target: Bool
+    func makeUIView(context: Context) -> RotationTouchControl {
+        let button = RotationTouchControl(type: .custom)
+        button.model = model; button.targetControl = target
+        button.isMultipleTouchEnabled = false
+        button.setTitle(target ? "Target" : "Neighbor", for: .normal)
+        button.setTitleColor(.label, for: .normal)
+        button.backgroundColor = (target ? UIColor.systemBlue : UIColor.systemOrange).withAlphaComponent(0.2)
+        button.accessibilityIdentifier = target ? "lab-rotation-target" : "lab-rotation-neighbor"
+        button.addTarget(button, action: #selector(RotationTouchControl.activated), for: .touchUpInside)
+        return button
+    }
+    func updateUIView(_ button: RotationTouchControl, context: Context) {}
+    static func dismantleUIView(_ button: RotationTouchControl, coordinator: ()) {
+        button.model?.touchObserverDetached(button.targetControl)
+    }
 }
 
 final class RotationLayoutController: UIViewController {
@@ -596,6 +682,7 @@ final class RotationLayoutController: UIViewController {
     }
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         transitioning = true
+        model?.transitionBegan()
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.transitioning = false; self?.view.setNeedsLayout() }
     }
@@ -643,14 +730,19 @@ private struct RotationFixtureOverlay: View {
     private func targetPanel(_ landscape: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topLeading) {
-                Button { model.tap(true) } label: {
-                    Text("Target").frame(width: 140, height: 144).background(Color.blue.opacity(0.2))
-                }.buttonStyle(.plain).offset(x: landscape ? 160 : 0)
-                    .accessibilityIdentifier("lab-rotation-target")
-                Button { model.tap(false) } label: {
-                    Text("Neighbor").frame(width: 140, height: 144).background(Color.orange.opacity(0.2))
-                }.buttonStyle(.plain).offset(x: landscape ? 0 : 160)
-                    .accessibilityIdentifier("lab-rotation-neighbor")
+                if model.touchMode {
+                    RotationTouchButton(model: model, target: true).frame(width: 140, height: 144).offset(x: landscape ? 160 : 0)
+                    RotationTouchButton(model: model, target: false).frame(width: 140, height: 144).offset(x: landscape ? 0 : 160)
+                } else {
+                    Button { model.tap(true) } label: {
+                        Text("Target").frame(width: 140, height: 144).background(Color.blue.opacity(0.2))
+                    }.buttonStyle(.plain).offset(x: landscape ? 160 : 0)
+                        .accessibilityIdentifier("lab-rotation-target")
+                    Button { model.tap(false) } label: {
+                        Text("Neighbor").frame(width: 140, height: 144).background(Color.orange.opacity(0.2))
+                    }.buttonStyle(.plain).offset(x: landscape ? 0 : 160)
+                        .accessibilityIdentifier("lab-rotation-neighbor")
+                }
             }
             .frame(width: 300, height: 160, alignment: .topLeading)
             .accessibilityElement(children: .contain)
@@ -682,6 +774,7 @@ private struct RotationFixtureOverlay: View {
                 fixtureButton("Rotate portrait", "lab-rotation-arm-portrait") { model.arm("portrait") }
             }
             fixtureButton("Alternate for 8s", "lab-rotation-alternate") { model.arm(landscape ? "portrait" : "landscape", alternating: true) }
+            fixtureButton("Rotate on target DOWN", "lab-rotation-touch-arm") { model.armTouch() }
             HStack(spacing: 4) {
                 fixtureButton("Reset portrait", "lab-rotation-reset") { model.reset() }
                 fixtureButton("Close rotation fixture", "lab-rotation-close") { model.reset(close: true) }
