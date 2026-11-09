@@ -32,6 +32,7 @@
 - (id)hitTestElement:(id)element withPoint:(CGPoint)point error:(NSError **)error;
 - (CGPoint)hitPoint;
 - (BOOL)isHittable;
+- (unsigned long long)traits;
 - (id)accessibilityElement;
 - (int)processIdentifier;
 - (unsigned long long)originPlatform;
@@ -976,10 +977,40 @@ typedef struct {
     NSUInteger hitCount;
     BOOL targetIsAncestor;
     BOOL hitIsAncestor;
+    BOOL targetOwnsPresentationHit;
 } ViloxHitTestOwnershipFacts;
 
+// AX can hit a standard button's title label rather than its owning control.
+// UIKit exposes UIButton.titleLabel as UILabel, whose interaction is disabled
+// by default. Consume positive native Button/StaticText semantics only: an
+// unknown container, an action-bearing trait, or another control is not proof
+// that the selected button owns the hit. Business handling still needs its
+// independent assertion after dispatch; this does not inspect raw handlers.
+static BOOL ViloxStandardButtonOwnsPresentationHit(id<XCUIElementSnapshot> target, NSArray *descendants) {
+    BOOL known = ViloxHasTypedGetter(target, @selector(traits), @encode(unsigned long long));
+    unsigned long long targetTraits = known ? [(id)target traits] : 0;
+    BOOL owned = known && target.elementType == XCUIElementTypeButton && target.enabled &&
+        (targetTraits & UIAccessibilityTraitButton) != 0 && descendants.count > 0;
+    NSMutableArray<NSString *> *types = [NSMutableArray new], *traits = [NSMutableArray new];
+    for (id<XCUIElementSnapshot> child in descendants) {
+        BOOL hasTraits = ViloxHasTypedGetter(child, @selector(traits), @encode(unsigned long long));
+        unsigned long long childTraits = hasTraits ? [(id)child traits] : 0;
+        [types addObject:[NSString stringWithFormat:@"%lu", (unsigned long)child.elementType]];
+        [traits addObject:hasTraits ? [NSString stringWithFormat:@"%llu", childTraits] : @"unknown"];
+        known = known && hasTraits;
+        owned = owned && hasTraits && child.elementType == XCUIElementTypeStaticText &&
+            childTraits == UIAccessibilityTraitStaticText;
+    }
+    // Fixed fields and platform scalar facts only, never AX identities/values.
+    NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ targetType=%lu targetTraits=%llu chainTypes=%@ chainTraits=%@ known=%d owned=%d",
+          NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"",
+          (unsigned long)target.elementType, targetTraits, [types componentsJoinedByString:@","],
+          [traits componentsJoinedByString:@","], known, owned);
+    return known && owned;
+}
+
 static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *target, NSString *hit,
-                                  NSMutableArray<NSString *> *path, NSHashTable *ancestors,
+                                  NSMutableArray<NSString *> *path, NSMutableArray *nativePath, NSHashTable *ancestors,
                                   ViloxHitTestOwnershipFacts *facts, NSError **error) {
     if (path.count >= 100 || facts->count >= 10000 || [ancestors containsObject:snapshot])
         return ViloxCaptureReject(error, @"XCTest hit-test ownership hierarchy exceeds budget or cycles");
@@ -992,16 +1023,24 @@ static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *ta
     }
     if ([identity isEqualToString:hit]) {
         facts->hitCount += 1;
-        if ([path containsObject:target]) facts->targetIsAncestor = YES;
+        NSUInteger owner = [path indexOfObject:target];
+        if (owner != NSNotFound) {
+            facts->targetIsAncestor = YES;
+            NSMutableArray *descendants = [[nativePath subarrayWithRange:NSMakeRange(owner + 1, nativePath.count - owner - 1)] mutableCopy];
+            [descendants addObject:snapshot];
+            facts->targetOwnsPresentationHit = ViloxStandardButtonOwnsPresentationHit(nativePath[owner], descendants);
+        }
     }
     NSArray *children = [snapshot.children copy] ?: @[];
     if (![children isKindOfClass:NSArray.class] || children.count >= 10000)
         return ViloxCaptureReject(error, @"XCTest hit-test ownership children unavailable");
     [ancestors addObject:snapshot];
     [path addObject:identity];
+    [nativePath addObject:snapshot];
     for (id<XCUIElementSnapshot> child in children) {
-        if (!ViloxHitTestOwnership(child, target, hit, path, ancestors, facts, error)) return NO;
+        if (!ViloxHitTestOwnership(child, target, hit, path, nativePath, ancestors, facts, error)) return NO;
     }
+    [nativePath removeLastObject];
     [path removeLastObject];
     [ancestors removeObject:snapshot];
     return YES;
@@ -1912,15 +1951,19 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             id<XCUIElementSnapshot> root = [app snapshotWithError:error];
             ViloxHitTestOwnershipFacts ownership = {0};
             NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], ancestors,
+            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new], ancestors,
                                                &ownership, error)) return ViloxActivationHitTestReject(error, ViloxActivationOwnershipTree);
             if (ownership.targetCount == 0) return ViloxActivationHitTestReject(error, ViloxActivationTargetMissing);
             if (ownership.targetCount != 1) return ViloxActivationHitTestReject(error, ViloxActivationTargetAlias);
             if (ownership.hitCount == 0) return ViloxActivationHitTestReject(error, ViloxActivationHitMissing);
             if (ownership.hitCount != 1) return ViloxActivationHitTestReject(error, ViloxActivationHitAlias);
             if (ownership.hitIsAncestor) return ViloxActivationHitTestReject(error, ViloxActivationHitAncestor);
-            if (ownership.targetIsAncestor) return ViloxActivationHitTestReject(error, ViloxActivationHitDescendant);
-            reaches = @NO;
+            if (ownership.targetIsAncestor) {
+                if (!ownership.targetOwnsPresentationHit) return ViloxActivationHitTestReject(error, ViloxActivationHitDescendant);
+                reaches = @YES;
+            } else {
+                reaches = @NO;
+            }
         }
         NSDictionary *after = [self geometryForApplication:app error:error];
         if (!after || ![geometry isEqualToDictionary:after]) {

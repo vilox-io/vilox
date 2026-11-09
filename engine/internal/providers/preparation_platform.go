@@ -180,6 +180,9 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	if hello.Session.State != "idle" {
 		return PreparationResult{}, errors.New("NATIVE_SESSION_NOT_IDLE")
 	}
+	if hello, err = p.qualifySDK(ctx, agent, next, hello); err != nil {
+		return PreparationResult{}, err
+	}
 	if r.Kind == "wireless" && hello.Session.SessionID != next.SessionID {
 		return PreparationResult{}, errors.New("WIRELESS_NATIVE_SESSION_CHANGED")
 	}

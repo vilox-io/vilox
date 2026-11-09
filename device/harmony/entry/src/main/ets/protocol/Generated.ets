@@ -201,6 +201,7 @@ export interface NativeHello {
 }
 export interface NativeHelloRequest {
   deviceId: string;
+  verifySDK?: boolean;
 }
 export interface NativeNetworkCaptureApp {
   appId: string;
@@ -341,6 +342,10 @@ export interface NativeNetworkCaptureStopRequest {
 export interface NativeObservationRequest {
   sessionId: string;
   projection: ObservationProjection;
+}
+export interface NativeQualificationError {
+  method: string;
+  code: string;
 }
 export interface NativeReadError {
   method: string;

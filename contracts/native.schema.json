@@ -460,6 +460,15 @@
       ],
       "additionalProperties": false
     },
+    "NativeQualificationError": {
+      "type": "object",
+      "properties": {
+        "method": { "type": "string", "enum": ["hello", "session/open"] },
+        "code": { "type": "string", "enum": ["NATIVE_SDK_CHANNEL_UNAVAILABLE", "HARMONY_TEST_OBSERVER_UNAVAILABLE"] }
+      },
+      "required": ["method", "code"],
+      "additionalProperties": false
+    },
     "NativeHelloRequest": {
       "type": "object",
       "properties": {
@@ -467,6 +476,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "verifySDK": {
+          "type": "boolean",
+          "description": "Qualify the idle native SDK channel during preparation or reattachment. Ordinary control observation does not invoke the SDK."
         }
       },
       "required": [

@@ -204,6 +204,7 @@ typealias NativeActFailure = String
 )
 @Serializable data class NativeHelloRequest(
   val `deviceId`: String,
+  val `verifySDK`: Boolean? = null,
 )
 @Serializable data class NativeNetworkCaptureApp(
   val `appId`: String,
@@ -344,6 +345,10 @@ typealias NativeActFailure = String
 @Serializable data class NativeObservationRequest(
   val `sessionId`: String,
   val `projection`: ObservationProjection,
+)
+@Serializable data class NativeQualificationError(
+  val `method`: String,
+  val `code`: String,
 )
 @Serializable data class NativeReadError(
   val `method`: String,

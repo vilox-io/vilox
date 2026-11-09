@@ -26,7 +26,8 @@ type iosSimulatorBridge struct {
 	sessionID   string
 	workspaceID string
 	deviceID    string
-	connections map[net.Conn]bool
+	connections map[net.Conn]net.Conn
+	closing     bool
 	done        chan struct{}
 	workers     sync.WaitGroup
 }
@@ -41,7 +42,7 @@ func (n *Netplane) newIOSSimulatorBridgeLocked(s Session, id string) (*iosSimula
 		ln.Close()
 		return nil, err
 	}
-	b := &iosSimulatorBridge{listener: ln, captureID: id, token: hex.EncodeToString(secret), sessionID: s.SessionID, workspaceID: s.WorkspaceID, deviceID: s.DeviceID, connections: map[net.Conn]bool{}, done: make(chan struct{})}
+	b := &iosSimulatorBridge{listener: ln, captureID: id, token: hex.EncodeToString(secret), sessionID: s.SessionID, workspaceID: s.WorkspaceID, deviceID: s.DeviceID, connections: map[net.Conn]net.Conn{}, done: make(chan struct{})}
 	if n.iosSimulatorBridges == nil {
 		n.iosSimulatorBridges = map[string]*iosSimulatorBridge{}
 	}
@@ -54,7 +55,12 @@ func (n *Netplane) newIOSSimulatorBridgeLocked(s Session, id string) (*iosSimula
 				return
 			}
 			n.mu.Lock()
-			b.connections[conn] = true
+			if b.closing {
+				n.mu.Unlock()
+				_ = conn.Close()
+				return
+			}
+			b.connections[conn] = nil
 			b.workers.Add(1)
 			n.mu.Unlock()
 			go n.serveIOSSimulatorBridge(b, conn)
@@ -93,6 +99,13 @@ func (n *Netplane) serveIOSSimulatorBridge(b *iosSimulatorBridge, conn net.Conn)
 		return
 	}
 	defer engine.Close()
+	n.mu.Lock()
+	if b.closing {
+		n.mu.Unlock()
+		return
+	}
+	b.connections[conn] = engine
+	n.mu.Unlock()
 	if err = request.Write(engine); err != nil {
 		return
 	}
@@ -151,12 +164,28 @@ func (n *Netplane) closeIOSSimulatorBridge(ctx context.Context, id string) error
 		n.mu.Unlock()
 		return nil
 	}
-	b.generation = ""
-	_ = b.listener.Close()
-	for conn := range b.connections {
-		_ = conn.Close()
+	b.generation, b.closing = "", true
+	connections := make([]net.Conn, 0, 2*len(b.connections))
+	for conn, engine := range b.connections {
+		connections = append(connections, conn)
+		if engine != nil {
+			connections = append(connections, engine)
+		}
 	}
 	n.mu.Unlock()
+	var closeErr error
+	closeOwned := func(closer io.Closer) {
+		if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			closeErr = errors.Join(closeErr, err)
+		}
+	}
+	closeOwned(b.listener)
+	// Both bridge sockets belong to this source. Closing only the native
+	// side can leave its Engine reader waiting on an idle upstream tunnel;
+	// waiting for that worker before binding retirement would deadlock.
+	for _, conn := range connections {
+		closeOwned(conn)
+	}
 	select {
 	case <-b.done:
 	case <-ctx.Done():
@@ -168,6 +197,9 @@ func (n *Netplane) closeIOSSimulatorBridge(ctx context.Context, id string) error
 	case <-retired:
 	case <-ctx.Done():
 		return fmt.Errorf("IOS_SIMULATOR_CAPTURE_BRIDGE_CLOSE_UNCONFIRMED: %w", ctx.Err())
+	}
+	if closeErr != nil {
+		return fmt.Errorf("IOS_SIMULATOR_CAPTURE_BRIDGE_CLOSE_UNCONFIRMED: %w", closeErr)
 	}
 	n.mu.Lock()
 	if n.iosSimulatorBridges[id] == b {

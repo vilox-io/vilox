@@ -244,11 +244,11 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
 		return d, errors.New("EXISTING_NATIVE_INSTANCE_NOT_VERIFIED")
 	}
-	// Android's HTTP server can outlive the shell-owned UiAutomation channel.
-	// Verify an idle session through that SDK before publishing reconnection;
-	// active sessions must remain attachable for status/stop without UI reads.
-	if p.Name == "android" && hello.Session.State == "idle" {
-		if _, e = readAppContext(ctx, agent, d); e != nil {
+	// A native HTTP server can outlive its shell-owned SDK observer. Qualify
+	// that channel before admitting idle reuse; active history remains
+	// attachable for status/stop without concurrent SDK work.
+	if hello.Session.State == "idle" {
+		if hello, e = p.qualifySDK(ctx, agent, d, hello); e != nil {
 			return d, e
 		}
 	}
@@ -260,4 +260,20 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	p.observeRuntimeBoot(ctx, &d, hello)
 	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
 	return d, nil
+}
+
+// Qualification is distinct from control liveness: cached UI facts cannot
+// prove that the original shell/Binder completion channel still exists.
+func (p *PlatformProvider) qualifySDK(ctx context.Context, agent *Agent, d contracts.Device, before contracts.NativeHello) (contracts.NativeHello, error) {
+	if p.Name != "android" && p.Name != "harmony" {
+		return before, nil
+	}
+	var qualified contracts.NativeHello
+	if err := agent.Call(ctx, "hello", contracts.NativeHelloRequest{DeviceID: d.DeviceID, VerifySDK: true}, &qualified); err != nil {
+		return before, err
+	}
+	if ValidateHello(qualified, d) != nil || qualified.Session.SessionID != before.Session.SessionID || qualified.Session.State != "idle" {
+		return before, errors.New("NATIVE_QUALIFICATION_SESSION_CHANGED")
+	}
+	return qualified, nil
 }

@@ -83,6 +83,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     }
     fun close() = capture.close()
 
+    fun verifySdk() = appCommand.verifySdk()
+
     fun act(request: NativeActRequest, task: ExecutionSession.Task, callerCurrent: () -> Unit): NativeActResult {
         val check = { session.checkCurrent(task); callerCurrent() }
         if (request.app !in allowed) return NativeActResult(request.actionId, request.sessionId, "not_applied", "APP_OUT_OF_SCOPE",
@@ -505,7 +507,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         android.util.Log.e("ViloxNative", "native execution interrupted: requestId=" +
             command.getString("requestId") + " sessionId=" + session.id +
             " operation=" + command.getString("operation"), error)
-        session.finish(task, "interrupted", "SDK_COMPLETION_UNAVAILABLE", partial = true)
+        val code = if (error is AppCommandCompletionUnavailable) "APP_COMMAND_COMPLETION_UNCONFIRMED"
+            else "SDK_COMPLETION_UNAVAILABLE"
+        session.finish(task, "interrupted", code, partial = true)
     }
 
     private fun executeAppCommand(command:JSONObject,admitted:ExecutionSession.Task):NativeExecutionReply {

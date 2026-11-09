@@ -32,6 +32,7 @@ type flowCapture struct {
 	matchedRequest                                   *rewriteInput
 	websocket                                        *websocketCapture
 	websocketComplete                                bool
+	connectHandshakeComplete                         bool
 	scope                                            *rewriteScope
 	trace                                            *outgoingTrace
 	forwardedBody, deliveredBody                     []byte
@@ -235,6 +236,12 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 	if record.websocketComplete && record.binding.ctx.Err() == nil {
 		// Both peers' actual close frames preceded our transport close. The
 		// latter cancels the server request context even for a clean handshake.
+		interrupted = false
+	}
+	if record.connectHandshakeComplete && record.binding.ctx.Err() == nil {
+		// A CONNECT control exchange ends when the original proxy's success
+		// headers reach the App. Its nested TLS/HTTP owner separately reports
+		// protocol, cancellation, close and drain failures.
 		interrupted = false
 	}
 	record.flow.Lifecycle = "closed"
@@ -858,6 +865,9 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		capture.publicationFailed(err)
 		capture.flow.Incomplete = true
 		capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox response headers could not be persisted")
+		return
+	}
+	if capture.serveTransparentConnect(w) {
 		return
 	}
 	if websocket && response.StatusCode == 101 {

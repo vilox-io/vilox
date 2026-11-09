@@ -202,6 +202,7 @@ struct NativeHello: Codable {
 }
 struct NativeHelloRequest: Codable {
   var `deviceId`: String
+  var `verifySDK`: Bool?
 }
 struct NativeNetworkCaptureApp: Codable {
   var `appId`: String
@@ -342,6 +343,10 @@ struct NativeNetworkCaptureStopRequest: Codable {
 struct NativeObservationRequest: Codable {
   var `sessionId`: String
   var `projection`: ObservationProjection
+}
+struct NativeQualificationError: Codable {
+  var `method`: String
+  var `code`: String
 }
 struct NativeReadError: Codable {
   var `method`: String
