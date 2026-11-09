@@ -1,4 +1,4 @@
-# Bilibili extension 1.1.3
+# Bilibili extension 1.1.4
 
 This independently removable CLI package owns Bilibili protocol, environment,
 report assertions and kntr App SDK interoperability. The core version remains
