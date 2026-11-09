@@ -69,6 +69,12 @@ func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeRead
 	}
 	policy := nativeReadiness{snapshot: snapshot, complete: s.device.Platform == "ios" && needsClickable, omitClickable: s.device.Platform == "ios" && !needsClickable,
 		capture: providers.CaptureOptions{Selectors: append([]contracts.Selector{}, queries...)}}
+	// A complete structural observation does not implicitly compute every
+	// node's activation point. Retained waits/collects must request this fact
+	// when their actual selector or property consumes it.
+	if policy.complete {
+		policy.capture.Fields = []string{"clickable"}
+	}
 	for name := range fields {
 		policy.fields = append(policy.fields, name)
 	}

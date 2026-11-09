@@ -418,7 +418,13 @@ func (m *Manager) ReleaseCaptureLease(ctx context.Context, selected Selection, i
 	m.mu.Lock()
 	live := m.relays[selected.Route.RouteID]
 	m.mu.Unlock()
-	if live == nil || live.selection.OwnerHash != selected.OwnerHash {
+	if live == nil {
+		if manualAttachment != "" {
+			return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
+		}
+		return m.releaseRetiredCaptureLease(ctx, selected, id)
+	}
+	if live.selection.OwnerHash != selected.OwnerHash {
 		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()

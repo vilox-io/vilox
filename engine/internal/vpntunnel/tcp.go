@@ -64,6 +64,8 @@ type Event struct {
 	Error             string              `json:"error,omitempty"`
 	Relay             *TCPRelayFacts      `json:"relay,omitempty"`
 	TCPInspection     *TCPInspectionFacts `json:"tcpInspection,omitempty"`
+	Packet            *PacketFacts        `json:"packet,omitempty"`
+	PacketSource      string              `json:"packetSource,omitempty"`
 }
 
 // Inspection is of a fresh client's original offset-zero TCP stream. The

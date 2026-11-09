@@ -16,7 +16,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error;
-+ (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error;
++ (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // One synchronous read: each pure query plan has matches/certain index sets

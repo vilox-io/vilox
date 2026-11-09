@@ -12,14 +12,18 @@ import (
 )
 
 type Installed struct {
-	Manifest       string `json:"manifest"`
-	Version        string `json:"version"`
-	BuildID        string `json:"buildId"`
-	InstallationID string `json:"installationId"`
+	Manifest                string                   `json:"manifest"`
+	Version                 string                   `json:"version"`
+	BuildID                 string                   `json:"buildId"`
+	InstallationID          string                   `json:"installationId"`
+	SimulatorCapturePending *SimulatorCapturePending `json:"simulatorCapturePending,omitempty"`
 }
 
 // Install publishes one complete versioned runtime outside App and plugin caches.
 // Reusing a build validates its manifests and the managed companion App.
+// A verified busy optional companion is explicitly deferred in Installed; the
+// Engine can then reconcile its source before that same candidate is installed
+// again to finish the companion replacement.
 // It never hashes the full runtime payload.
 // Installation does not start an Engine or replace any running payload.
 func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
@@ -107,7 +111,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		}
 	}
 	if reuse && recoveryID == "" {
-		return active, p.installSimulatorCapture(ctx, filepath.Dir(active.Manifest), active.InstallationID)
+		return p.publishInstalled(ctx, active)
 	}
 	engineLock, err := p.Lock(ctx, "engine", false)
 	if err != nil {
@@ -132,7 +136,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		return zero, err
 	}
 	if reuse {
-		return active, p.installSimulatorCapture(ctx, filepath.Dir(active.Manifest), active.InstallationID)
+		return p.publishInstalled(ctx, active)
 	}
 	if manifest.InstallationID != "" {
 		// An explicitly selected installed payload already owns its durable files.
@@ -145,10 +149,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 			return zero, err
 		}
 		installed := Installed{Manifest: filepath.Join(source, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
-		if err = p.installSimulatorCapture(ctx, source, installed.InstallationID); err != nil {
-			return zero, err
-		}
-		return installed, p.Write("active", installed)
+		return p.publishInstalled(ctx, installed)
 	}
 	versions := filepath.Join(p.Root, "versions")
 	if err = os.MkdirAll(versions, 0700); err != nil {
@@ -207,10 +208,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		return zero, err
 	}
 	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
-	if err = p.installSimulatorCapture(ctx, destination, installed.InstallationID); err != nil {
-		return zero, err
-	}
-	return installed, p.Write("active", installed)
+	return p.publishInstalled(ctx, installed)
 }
 
 func copyRuntimeFile(source *os.Root, relative, destination string, size int64) error {

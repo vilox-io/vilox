@@ -32,7 +32,8 @@ packages appear only in Go integration tests, not the native library.
 The real JVM loads the host c-shared library with `-Xcheck:jni`. A test-only
 Unix datagram socketpair stands in for the TUN FD. Real packet bytes traverse
 native FD I/O and gVisor; a real UDP server supplies DNS responses. It checks
-pre-connect protection, rejected protection zero dispatch, UDP443 zero socket,
+pre-connect protection, rejected protection zero dispatch, the historical
+UDP443-zero-socket behavior (superseded by the transparent UDP relay below),
 actual JNI root-kind/at event shape without the old envelope or JNI sequence,
 event-publication failure auto retirement, live-handle release rejection,
 construction-failure ownership, and peer-observed FD closure after Stop/Wait.
@@ -152,8 +153,16 @@ separate work.
 
 The current carrier classifies client-first bytes before CONNECT. Server-first
 TCP is unsupported; standard HTTP methods are decoded while extension methods
-are opaque. h2c is unsupported, TLS HTTP/2 works in host packet tests, other
-UDP is rejected, and QUIC is blocked. CA installation and target-App trust,
+are opaque. h2c is unsupported and TLS HTTP/2 works in historical host packet
+tests. External UDP now retains its original destination through the protected
+socket path and is transparently relayed, including QUIC. Original UDP packets
+are synchronously journaled at TUN Read before gVisor delivery and at TUN Write
+with its actual transferred length/error. The existing observed finite native
+watermark therefore covers original packets before socket queues; unknown
+protocols, fragments, truncation and relay failures retain their gaps. Strict
+per-packet request-domain exclusion belongs to the Engine. This source
+change has not been built or verified on a device in the current task.
+CA installation and target-App trust,
 pinned TLS, OEM foreground/background/consent behavior, process death,
 restoration, real underlying-network binding and actual allowlisted App
 traffic still require the authorized product/device chain. No universal

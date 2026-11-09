@@ -35,6 +35,12 @@ type runnerTerminal struct {
 	StderrCloseError string                `json:"stderrCloseError,omitempty"`
 }
 
+type runnerProducerClosure struct {
+	ResourceID string `json:"resourceId"`
+	Kind       string `json:"kind"`
+	ProofRef   string `json:"proofRef"`
+}
+
 func (p *Provider) runnerDiagnosticDir(r contracts.PreparationRecord) string {
 	return filepath.Join(providers.PreparationDir(p.Registry, r), "runner-diagnostics")
 }
@@ -117,14 +123,22 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" || resource.OwnerID != r.PreparationID || resource.OwnerScope != "studio" || resource.DeviceID != r.DeviceID {
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
+	producerClosure := []runnerProducerClosure{}
 	for _, res := range r.Resources {
-		if res.Kind != "private_material" && (res.Status != "closed" || res.ProofRef == "") {
+		if res.Kind == "private_material" {
+			continue
+		}
+		if res.OwnerID != r.PreparationID || res.OwnerScope != "studio" || res.DeviceID != r.DeviceID {
+			return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
+		}
+		if res.Status != "closed" || res.ProofRef == "" {
 			return result, errors.New("HARMONY_RUNNER_PRODUCER_NOT_RETIRED")
 		}
+		producerClosure = append(producerClosure, runnerProducerClosure{res.ResourceID, res.Kind, res.ProofRef})
 	}
 	owner := diagnosticOwner(r)
 	dir := p.runnerDiagnosticDir(r)
-	diagnostic := map[string]any{"version": "1", "owner": owner}
+	diagnostic := map[string]any{"version": "1", "owner": owner, "producerClosure": producerClosure}
 	metadata := map[string]string{"preparationId": r.PreparationID, "deviceId": r.DeviceID,
 		"platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": owner.ProcessKey}
 	raw, err := os.ReadFile(filepath.Join(dir, "intent.json"))
@@ -144,17 +158,25 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_OWNER_MISMATCH")
 		}
 		raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
-		if err != nil {
-			return result, err
+		if errors.Is(err, os.ErrNotExist) {
+			// The independent resource proofs above establish retirement after
+			// host loss. They cannot reconstruct the missing exit/drain receipt;
+			// archive the surviving bytes without claiming complete output.
+			diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_MISSING"
+			diagnostic["outputCompleteness"] = "unknown"
+		} else {
+			if err != nil {
+				return result, err
+			}
+			var terminal runnerTerminal
+			if err = contracts.DecodeJSON(raw, &terminal); err != nil {
+				return result, err
+			}
+			if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" || (terminal.State != "exited" && terminal.State != "not_started") {
+				return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
+			}
+			diagnostic["terminal"] = terminal
 		}
-		var terminal runnerTerminal
-		if err = contracts.DecodeJSON(raw, &terminal); err != nil {
-			return result, err
-		}
-		if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" || (terminal.State != "exited" && terminal.State != "not_started") {
-			return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
-		}
-		diagnostic["terminal"] = terminal
 		for _, stream := range []string{"stdout", "stderr"} {
 			if err = ctx.Err(); err != nil {
 				return result, err

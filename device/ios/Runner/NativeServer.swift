@@ -584,7 +584,8 @@ final class NativeServer {
           try self.validator.validate("NativeCandidate", value)
           return value
         }
-        return try current.executor.observe(projection: required(request.params, "projection"))
+        return try current.executor.observe(projection: required(request.params, "projection"),
+                                            fields: Set(request.params["fields"] as? [String] ?? []))
       }
       // The SDK and serialization have returned. Release XCTest before any
       // response bytes can admit the caller's next read on the control queue.

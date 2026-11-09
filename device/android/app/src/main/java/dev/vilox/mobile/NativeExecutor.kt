@@ -43,7 +43,9 @@ internal fun nativeActSupport(sdk: Int): JSONObject = JSONObject()
 /** Operation selection is separate from capture and from the owned event sequence. */
 internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val allowed: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
     private data class InputGeometryFact(val phase: String, val time: Long, val index: Int,
-        val event: NativeEvent?, val geometry: InputDisplayGeometry?, val errorType: String?)
+        val event: NativeEvent?, val geometry: InputDisplayGeometry?, val errorType: String?,
+        val guardActive: Boolean, val contactOpen: Boolean, val accepted: Boolean?,
+        val injectionErrorType: String?, val injectionErrorAt: String?)
     @Suppress("DEPRECATION")
     private val inputDisplay = (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay
     @Suppress("DEPRECATION")
@@ -331,13 +333,17 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("retainedTargetHandleHash", target.ref?.let { target.frame.identities[it]?.hashCode() } ?: JSONObject.NULL)
                 .put("targetBounds", target.bounds?.let { org.json.JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
                 .put("destinationRef", destination?.ref ?: JSONObject.NULL)
-            return runPointerInput(expected, evidence, current, body)
+            return runPointerInput(expected, evidence, current, {
+                check(target, current)
+                destination?.let { check(it, current) }
+            }, body)
         }
     }
 
     private fun geometryOf(target: ActTarget) = InputDisplayGeometry(requireNotNull(target.frame.rotation), target.frame.width, target.frame.height)
 
     private fun runPointerInput(expected: InputDisplayGeometry, evidence: JSONObject, current: () -> Unit,
+        checkNextContact: () -> Unit,
         body: (InputSequence) -> Boolean): InputCompletion {
         // Keep the admitted frame/target throughout this sequence. These
         // public display reads do not query AX or infer an app receiver.
@@ -345,20 +351,33 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         var changed = false
         var geometryUnavailable = false
         var eventIndex = 0
-        fun record(phase: String, event: NativeEvent? = null) {
+        lateinit var sequence: InputSequence
+        fun record(phase: String, event: NativeEvent? = null, guardActive: Boolean = true,
+            accepted: Boolean? = null, contactOpen: Boolean = sequence.contactOpen, failure: Exception? = null) {
             var errorType: String? = null
             val live = try { inputGeometry() } catch (error: Exception) {
-                geometryUnavailable = true
+                if (guardActive) geometryUnavailable = true
                 errorType = error.javaClass.name
                 null
             }
-            if (live != null && live != expected) changed = true
+            if (guardActive && live != null && live != expected) changed = true
             // Buffer scalar facts only during contacts. Serialize and log
             // after cleanup so evidence does not change gesture cadence.
-            facts.add(InputGeometryFact(phase, SystemClock.uptimeMillis(), eventIndex, event, live, errorType))
+            facts.add(InputGeometryFact(phase, SystemClock.uptimeMillis(), eventIndex, event, live, errorType,
+                guardActive, contactOpen, accepted, failure?.javaClass?.name, failure?.stackTrace?.firstOrNull()?.toString()))
         }
         val guarded = object : InputSink {
             override fun beforeInject(event: NativeEvent) {
+                // A double tap retains its original target, but a completed
+                // first contact does not authorize a stale second contact.
+                if (event.kind == "touch" && event.action == "down" && sequence.completedTouchContacts > 0) {
+                    try { checkNextContact() }
+                    catch (error: NativePreflight.Rejected) {
+                        android.util.Log.i("ViloxTiming", JSONObject(evidence.toString())
+                            .put("event", "act_next_contact_rejected").put("preflightCode", error.code.name).toString())
+                        throw NativeActAbort("TARGET_NOT_STABLE")
+                    }
+                }
                 record("before_dispatch", event)
                 // InputSequence invokes this before tracking ownership or
                 // incrementing mutations. A first-event rejection is known
@@ -366,11 +385,19 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 if (geometryUnavailable) throw NativeActAbort("INPUT_GEOMETRY_UNAVAILABLE")
                 if (changed) throw NativeActAbort("INPUT_GEOMETRY_CHANGED")
             }
-            override fun inject(event: NativeEvent): Boolean = try { sink.inject(event) }
-                finally { record("after_dispatch", event); eventIndex++ }
+            override fun inject(event: NativeEvent): Boolean = sink.inject(event)
+            override fun afterInject(event: NativeEvent, accepted: Boolean?, contactOpen: Boolean, failure: Exception?) {
+                // Only a confirmed ordinary UP closes the coordinate lease.
+                // POINTER_UP retains another contact; failed/unknown UP and
+                // cleanup CANCEL retain their original uncertainty semantics.
+                val endedContact = accepted == true && event.kind == "touch" && event.action == "up" && !contactOpen
+                record("after_dispatch", event, !endedContact, accepted, contactOpen, failure)
+                eventIndex++
+            }
         }
-        val completion = InputSequence(guarded, current).run(body)
-        record("end")
+        sequence = InputSequence(guarded, current)
+        val completion = sequence.run(body)
+        record("end", guardActive = sequence.contactOpen)
         val result = if ((changed || geometryUnavailable) && completion.effect != "not_applied") completion.copy(
             // The legacy command reply has no separate effect field. Preserve
             // the same unknown/quarantine semantics as portable NativeAct.
@@ -387,6 +414,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("touchAction", fact.event?.action ?: JSONObject.NULL)
                 .put("geometry", fact.geometry?.json() ?: JSONObject.NULL)
                 .put("geometryErrorType", fact.errorType ?: JSONObject.NULL)
+                .put("geometryGuardActive", fact.guardActive).put("contactOpen", fact.contactOpen)
+                .put("accepted", fact.accepted ?: JSONObject.NULL)
+                .put("injectionErrorType", fact.injectionErrorType ?: JSONObject.NULL)
+                .put("injectionErrorAt", fact.injectionErrorAt ?: JSONObject.NULL)
                 .put("changedFromAdmission", fact.geometry?.let { it != expected } ?: JSONObject.NULL)
                 .put("points", org.json.JSONArray(fact.event?.let { emitted ->
                     emitted.pointers.ifEmpty { listOf(TouchPoint(0, emitted.x, emitted.y)) }.map { point ->
@@ -702,7 +733,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             }
         } catch (error: Exception) { return session.finish(admitted, "rejected", NativePreflight.terminalBasis(error)) }
         val current = { session.checkCurrent(admitted) }
-        val completion = pointerGeometry?.let { runPointerInput(it, requireNotNull(pointerEvidence), current, body) }
+        val completion = pointerGeometry?.let { runPointerInput(it, requireNotNull(pointerEvidence), current,
+            { capture.validate(command, allowed, current) }, body) }
             ?: InputSequence(sink, current).run(body)
         return session.finish(admitted, completion.status, completion.code, completion.partial)
     }

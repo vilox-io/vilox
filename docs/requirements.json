@@ -1456,7 +1456,7 @@
         "M0-02"
       ],
       "implementationState": "partial",
-      "review": "partial",
+      "review": "verified_local",
       "evidence": [
         ".checks/goal-workflow-20261101/r127-model-review-actual/parent-final-review.json",
         ".checks/goal-workflow-20261101/r136-model-purpose-actual/parent-final-review.json",
@@ -1466,7 +1466,10 @@
         ".checks/goal-workflow-20261101/r190-parent-integration/parent-source-review.json",
         ".checks/goal-workflow-20261101/r190-parent-integration/anthropic-actual/result.json",
         ".checks/goal-workflow-20261101/r190-parent-integration/studio-model-parameter-readback.json",
-        ".checks/goal-workflow-20261101/r190-parent-integration/studio-model-parameter-cleanup.json"
+        ".checks/goal-workflow-20261101/r190-parent-integration/studio-model-parameter-cleanup.json",
+        ".checks/goal-workflow-20261101/r268-parent-integration/parent-model-scope-review.json",
+        ".checks/goal-workflow-20261101/r269-anthropic-current/result.json",
+        ".checks/goal-workflow-20261101/r270-bilibili-anthropic-r2/result.json"
       ],
       "existing": "已有GPT Responses、Anthropic、决策和OCR适配及配置页。",
       "changes": [
@@ -1480,9 +1483,9 @@
       ],
       "boundary": "不打印或提交密钥；不假定同名模型兼容所有API。",
       "checks": "Studio保存设置后真实请求携带正确推理参数，各用途实际返回可消费结果。；服务不支持或返回451/405时不转为设备问题，确定性回归仍能运行。",
-      "nextAction": "按已选服务实际支持的其他明确API格式补协议边界；不重复当前Responses定向验收。",
-      "actualChanges": "\nR127在已安装R125运行时，用现有授权工作区的真实GPT连接执行model.review，gpt-6.1-sol、高推理配置事件、6965ms，返回可消费结构化结论。父线程独立读取原native-condition证据，核对原控件id、可见性与完整文本，报告原封存payload、manifestHash和verdict逐项不变。未记录密钥；未捕获供应商原始出站请求，不把事件值冒称供应商实际推理证明。\nR136父线程从Studio真实保存并读回连接及四用途。当前GPT Responses原服务经临时loopback转发，13个真实出站请求均携带high、上游200；四用途实跑4/4、7检查、10原生输入settled_ok，视觉刷新后真实点击目标并由原生标题断言，文字提取精确保留标题。另生成真实PlannedCase并编译TS草稿。受控API451/405各仅一次返回MODEL_PROVIDER_REJECTED；期间原冻结确定性4检查全过且无模型请求。独立原始UI/model证据及封存SHA已父审；原连接/用途恢复、临时服务停止，无密钥落证据。\nR141父审统一Gateway终止语义：Chat要求唯一choice正常stop，Anthropic要求end_turn，截断/待工具/拒绝不会消费为完成结构化产物。真实Chat原GPT high生成HTTP200/schema消费通过；白图ReadText返回不存在文字，失败保留，不宣称该连接OCR合格；Anthropic只有受控协议数据，不冒称当前供应商支持。代码尚待下一统一运行包集成。\nR144已将R141协议终态处理统一构建安装到Engine/CLI/Studio；R146同一冻结定义从Mac和Web分别完成7/7，未再次调用模型，不当作新模型质量验收。\nR151前并行实际格式复核：同一白图、相同原请求的Chat ReadText一次HTTP200/stop/high，正确返回empty；原幻觉失败不删除，单次通过不充当模型普遍准确率。现有服务的Anthropic认证模型元数据GET真实401 invalid_api_key，Gateway明确拒绝且未发送Messages POST、未改默认设置。父线程复核源码hash与原收据，未新增或运行单测。\nR172追溯原401发生于x-api-key模型元数据GET，未发Messages POST。父线程同服务Bearer GET返回200，但缺官方容量字段，不能推断Messages可用或虚构max_tokens；未改原认证配置、默认模型，密钥不入证据。\nR190父审并统一安装Messages显式单请求outputTokenLimit与Bearer认证；Studio真实保存/读回1024并删除无key且未绑定的验收连接，默认GPT用途不变。当前授权服务实际单次POST /v1/messages携带max_tokens=1024、high、自适应thinking，零metadata GET；返回404 unknown_endpoint，未取得可消费Messages结果，保留未验收。无新增/执行单测，仅维护既存认证头断言。",
-      "remaining": "GPT Responses四用途和Chat已有实际结果；Anthropic协议已可带显式单请求输出参数发POST，但当前服务/v1/messages返回404 unknown_endpoint。完整Messages成功验收需要服务实际提供该协议端点，原401/元数据缺容量历史保留。"
+      "nextAction": "沿用户选择保留GPT默认；复用本次Claude协议资格，后续选择Claude具体用途时独立验收业务消费。",
+      "actualChanges": "\nR127在已安装R125运行时，用现有授权工作区的真实GPT连接执行model.review，gpt-6.1-sol、高推理配置事件、6965ms，返回可消费结构化结论。父线程独立读取原native-condition证据，核对原控件id、可见性与完整文本，报告原封存payload、manifestHash和verdict逐项不变。未记录密钥；未捕获供应商原始出站请求，不把事件值冒称供应商实际推理证明。\nR136父线程从Studio真实保存并读回连接及四用途。当前GPT Responses原服务经临时loopback转发，13个真实出站请求均携带high、上游200；四用途实跑4/4、7检查、10原生输入settled_ok，视觉刷新后真实点击目标并由原生标题断言，文字提取精确保留标题。另生成真实PlannedCase并编译TS草稿。受控API451/405各仅一次返回MODEL_PROVIDER_REJECTED；期间原冻结确定性4检查全过且无模型请求。独立原始UI/model证据及封存SHA已父审；原连接/用途恢复、临时服务停止，无密钥落证据。\nR141父审统一Gateway终止语义：Chat要求唯一choice正常stop，Anthropic要求end_turn，截断/待工具/拒绝不会消费为完成结构化产物。真实Chat原GPT high生成HTTP200/schema消费通过；白图ReadText返回不存在文字，失败保留，不宣称该连接OCR合格；Anthropic只有受控协议数据，不冒称当前供应商支持。代码尚待下一统一运行包集成。\nR144已将R141协议终态处理统一构建安装到Engine/CLI/Studio；R146同一冻结定义从Mac和Web分别完成7/7，未再次调用模型，不当作新模型质量验收。\nR151前并行实际格式复核：同一白图、相同原请求的Chat ReadText一次HTTP200/stop/high，正确返回empty；原幻觉失败不删除，单次通过不充当模型普遍准确率。现有服务的Anthropic认证模型元数据GET真实401 invalid_api_key，Gateway明确拒绝且未发送Messages POST、未改默认设置。父线程复核源码hash与原收据，未新增或运行单测。\nR172追溯原401发生于x-api-key模型元数据GET，未发Messages POST。父线程同服务Bearer GET返回200，但缺官方容量字段，不能推断Messages可用或虚构max_tokens；未改原认证配置、默认模型，密钥不入证据。\nR190父审并统一安装Messages显式单请求outputTokenLimit与Bearer认证；Studio真实保存/读回1024并删除无key且未绑定的验收连接，默认GPT用途不变。当前授权服务实际单次POST /v1/messages携带max_tokens=1024、high、自适应thinking，零metadata GET；返回404 unknown_endpoint，未取得可消费Messages结果，保留未验收。无新增/执行单测，仅维护既存认证头断言。\nR268父线程按用户“暂时只用GPT”复核原两条验收及R136/R201原字节：选定GPT Responses四用途、high参数、451/405正确归属与零模型确定性继续均已有独立实际证据，模型业务源码未变，不再以未选Anthropic成功作为本卡额外门槛。Anthropic真实404与Chat图像反例继续保留未通过，未追认协议成功。\nR269按用户追加要求，以当前生产Gateway再发一次原Anthropic POST /v1/messages：真实HTTP404 unknown_endpoint，sessionCalls=1，没有重试、provider切换或配置写入；原GPT绑定逐字段一致。该协议仍未取得可消费结果，不改记成功。\nR270用户明确区分GPT供应商ai.rainingdog.online与Claude供应商llmapi.bilibili.co并授权新凭据后，父线程从Claude服务真实GET /v1/models发现可用模型，以当前生产Gateway发1次Anthropic POST /v1/messages，claude-opus-5-5/high/max_tokens1024取得HTTP200、结构化字面值及严格终态，耗时2629ms；原GPT绑定和设置完整未变。R269的404仅代表错误供应商，撤销将其归为Claude服务缺口的判断。",
+      "remaining": "本卡原两条在当前GPT范围已实测；追加Claude供应商Anthropic Messages亦取得当前单请求结构化成功。协议成功不外推为Claude全部四用途或模型质量保证，可选Chat图像反例保持原失败。"
     },
     {
       "id": "M5-02",
@@ -15980,6 +15983,30 @@
       "wholeProductAccepted": false,
       "rootCause": ".checks/goal-workflow-20261101/r209-bilibili-smoke/r209-network-root-cause.json",
       "networkRootCause": "IPv6 upstream no-route failures in current emulator/host environment; same session has IPv4 dataflow TLS success and decoded L3 facts"
+    },
+    "r268ModelScope": {
+      "at": "2026-11-09T06:31:49.969943+00:00",
+      "review": ".checks/goal-workflow-20261101/r268-parent-integration/parent-model-scope-review.json",
+      "currentWholeProductAccepted": false,
+      "scope": "selected GPT only"
+    },
+    "r269AnthropicCurrent": {
+      "evidence": ".checks/goal-workflow-20261101/r269-anthropic-current/result.json",
+      "httpStatus": 404,
+      "providerError": "unknown_endpoint",
+      "sessionCalls": 1,
+      "defaultSettingsUnchanged": true,
+      "accepted": false
+    },
+    "r270AnthropicSupplierCorrection": {
+      "at": "2026-11-09T06:45:34.417714+00:00",
+      "evidence": ".checks/goal-workflow-20261101/r270-bilibili-anthropic-r2/result.json",
+      "providerEndpoint": "http://llmapi.bilibili.co/v1/messages",
+      "model": "claude-opus-5-5",
+      "httpStatus": 200,
+      "accepted": true,
+      "defaultSettingsUnchanged": true,
+      "scope": "one real structured Messages call, not four-purpose Claude business acceptance"
     }
   },
   "historicalDeliveryRecords": {

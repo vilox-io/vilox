@@ -632,8 +632,9 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         }
     }
     private fun inputFailure(completion: InputCompletion): String = when (completion.code) {
-        "INPUT_GEOMETRY_CHANGED" -> if (completion.effect == "not_applied") "TARGET_NOT_STABLE" else "INJECTION_UNCONFIRMED"
-        "INPUT_GEOMETRY_UNAVAILABLE" -> if (completion.effect == "not_applied") "TARGET_FACT_UNAVAILABLE" else "INJECTION_UNCONFIRMED"
+        "INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE" -> completion.code
+        "TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_FACT_UNAVAILABLE",
+        "TARGET_COVERED", "TARGET_NOT_STABLE" -> completion.code
         "TIMEOUT", "CANCELLED", "VERIFY_FAILED", "APP_NOT_FOREGROUND" -> completion.code
         "EXECUTION_SESSION_STOPPING" -> "CANCELLED"
         else -> if (completion.effect == "unknown") "INJECTION_UNCONFIRMED" else "INJECTION_FAILED"

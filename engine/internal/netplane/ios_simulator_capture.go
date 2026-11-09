@@ -31,21 +31,26 @@ type iosSimulatorOwner struct {
 	SessionID   string
 }
 type iosSimulatorCaptureRecord struct {
-	Connections     map[string]string
-	ID              string
-	WorkspaceID     string
-	SessionID       string
-	DeviceID        string
-	ScopeHash       string
-	Component       iossimcapture.Component
-	Configuration   iossimcapture.Configuration
-	State           string
-	Pending         string
-	After           uint64
-	LostEvents      bool
-	ProofRef        string
-	EndpointAddress string
-	ErrorCode       string
+	Connections              map[string]string
+	ID                       string
+	WorkspaceID              string
+	SessionID                string
+	DeviceID                 string
+	ScopeHash                string
+	Component                iossimcapture.Component
+	Configuration            iossimcapture.Configuration
+	State                    string
+	Pending                  string
+	After                    uint64
+	LostEvents               bool
+	ProofRef                 string
+	EndpointAddress          string
+	ErrorCode                string
+	ConfigureOperation       *iossimcapture.ConfigureOperation
+	ConfigureHistory         []iossimcapture.ConfigureOperation
+	ConfigureStage           string
+	ConfigureCancelRequested bool
+	SourceRetirement         *iosSimulatorSourceRetirement
 }
 
 func isIOSSimulatorCapture(s Session) bool { return s.Capture.Facts.IosSimulatorCaptureID != "" }
@@ -264,17 +269,79 @@ func (n *Netplane) iosSimulatorOperationReadback(ctx context.Context, r *iosSimu
 	return nil
 }
 
+// A missing manager alone never settles an original writer. New configure
+// operations additionally require its exact terminal receipt and process exit.
 func (n *Netplane) reconcileIOSSimulatorOperation(ctx context.Context, r *iosSimulatorCaptureRecord) error {
+	if r.Pending == "configure" && r.ConfigureOperation != nil {
+		observation, err := r.Component.ReadConfigure(*r.ConfigureOperation)
+		if err != nil {
+			return err
+		}
+		r.ConfigureCancelRequested = observation.CancelRequested
+		r.ConfigureStage = "launching"
+		if observation.Receipt != nil {
+			r.ConfigureStage = observation.Receipt.Stage
+		}
+		if !observation.Exited {
+			return iossimcapture.ErrConfigurePending
+		}
+		if observation.Receipt == nil || !observation.Receipt.Terminal {
+			return errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_EXIT_UNCONFIRMED")
+		}
+		if observation.Receipt.Outcome != "configured" {
+			// A final callback + retired writer + fresh platform observation
+			// can close this intent without claiming it never changed the OS.
+			status, readErr := r.Component.Run(ctx, nil, "status", strconv.FormatUint(r.After, 10))
+			if readErr != nil {
+				return readErr
+			}
+			if status.InstalledConfiguration {
+				if _, readErr = n.iosSimulatorReadback(ctx, r); readErr != nil {
+					return readErr
+				}
+			} else {
+				r.State = "prepared"
+			}
+			r.ErrorCode = "IOS_SIMULATOR_CAPTURE_CONFIGURE_FAILED"
+			if observation.Receipt.Outcome == "cancelled" {
+				r.ErrorCode = "IOS_SIMULATOR_CAPTURE_CONFIGURE_CANCELLED"
+			}
+			r.Pending = ""
+			return nil
+		}
+		if observation.ExitCode != nil && *observation.ExitCode != 0 {
+			return errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_EXIT_UNCONFIRMED")
+		}
+	}
 	if err := n.iosSimulatorOperationReadback(ctx, r, r.Pending); err != nil {
 		return err
 	}
 	if r.Pending == "stop" {
-		// Disconnection resolves the effect, but cannot recover a lost drain
-		// receipt or prove that its final source events reached the Engine.
 		r.LostEvents = true
 	}
 	r.Pending = ""
 	return nil
+}
+
+func (n *Netplane) iosSimulatorConfigurePending(ctx context.Context, s Session, r iosSimulatorCaptureRecord) (Session, error) {
+	c := s.Capture
+	c.State = "preparing"
+	c.Facts.Permission = "required"
+	c.Facts.ProxyVerified, c.Facts.TrafficVerified, c.Facts.AppTlsVerified = false, false, false
+	c.Facts.ErrorCode = "IOS_SIMULATOR_CAPTURE_CONFIGURE_PENDING"
+	if r.ConfigureStage == "saving_preferences" {
+		c.Facts.ErrorCode = "IOS_SIMULATOR_CAPTURE_PREFERENCES_SAVE_PENDING"
+	}
+	if r.ConfigureCancelRequested {
+		c.Facts.ErrorCode = "IOS_SIMULATOR_CAPTURE_CONFIGURE_CANCELLATION_PENDING"
+	}
+	if r.ConfigureOperation != nil {
+		ref := "ios-simulator-configure:" + r.ConfigureOperation.ID + ":" + r.ConfigureStage
+		if !slices.Contains(c.Facts.EvidenceRefs, ref) {
+			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, ref)
+		}
+	}
+	return n.saveSessionCapture(ctx, s, c, "network.ios_simulator_capture_pending")
 }
 
 // Every effect has a durable intent. A lost completion keeps that intent until
@@ -301,7 +368,17 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 	}
 	if r.Pending != "" {
 		pending := r.Pending
+		if pending == "configure" && r.ConfigureOperation != nil && (action == "stop" || action == "remove") {
+			if err = r.Component.CancelConfigure(*r.ConfigureOperation); err != nil {
+				return r, err
+			}
+		}
 		if err = n.reconcileIOSSimulatorOperation(ctx, &r); err != nil {
+			if errors.Is(err, iossimcapture.ErrConfigurePending) {
+				if saveErr := n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_pending"); saveErr != nil {
+					return r, saveErr
+				}
+			}
 			return r, err
 		}
 		if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_reconciled"); err != nil {
@@ -312,6 +389,9 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 			return r, err
 		}
 		if pending == action {
+			if action == "configure" && r.ErrorCode != "" {
+				return r, errors.New(r.ErrorCode)
+			}
 			switch action {
 			case "configure":
 				if configuration != nil && captureHash(*configuration) == captureHash(r.Configuration) && (len(upstream) == 0 || upstream[0] == r.EndpointAddress) {
@@ -382,13 +462,40 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 		n.fenceIOSSimulatorBridge(r.ID)
 	}
 	r.Pending = action
+	if action == "configure" {
+		operation, operationErr := r.Component.NewConfigureOperation(n.DB.Root, store.ID("ios_simulator_configure"), r.Configuration)
+		if operationErr != nil {
+			return r, operationErr
+		}
+		if r.ConfigureOperation != nil {
+			r.ConfigureHistory = append(r.ConfigureHistory, *r.ConfigureOperation)
+		}
+		r.ConfigureOperation, r.ConfigureStage, r.ConfigureCancelRequested, r.ErrorCode = &operation, "launching", false, ""
+	}
 	if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_operation_intent"); err != nil {
 		return r, err
 	}
 	var result iossimcapture.Status
 	switch action {
 	case "configure":
-		result, err = r.Component.Run(ctx, &r.Configuration, "configure", "-")
+		err = r.Component.LaunchConfigure(ctx, r.Configuration, *r.ConfigureOperation, func(operation iossimcapture.ConfigureOperation) error {
+			r.ConfigureOperation = &operation
+			if saveErr := n.saveIOSSimulatorRecord(ctx, r, revision+1, "network.ios_simulator_capture_writer_admitted"); saveErr != nil {
+				return saveErr
+			}
+			return nil
+		})
+		if err != nil {
+			var launch *iossimcapture.ConfigureLaunchError
+			if errors.As(err, &launch) {
+				r.Pending, r.ConfigureStage, r.ErrorCode = "", "launch_failed", launch.Error()
+				if saveErr := n.saveIOSSimulatorRecord(ctx, r, revision+1, "network.ios_simulator_capture_launch_failed"); saveErr != nil {
+					return r, errors.Join(err, saveErr)
+				}
+			}
+			return r, err
+		}
+		return r, iossimcapture.ErrConfigurePending
 	case "stop":
 		result, err = r.Component.Run(ctx, nil, "stop", r.ID, r.Configuration.Generation)
 	case "remove":
@@ -429,7 +536,10 @@ func (n *Netplane) authorizeIOSSimulatorCapture(ctx context.Context, s Session) 
 		// Prove activation and endpoint configuration, then release all App producers
 		// before a Run borrows the frozen definition grant.
 		if r.State != "active" {
-			if _, err = n.operateIOSSimulator(ctx, s, "configure", &r.Configuration); err != nil {
+			if r, err = n.operateIOSSimulator(ctx, s, "configure", &r.Configuration); err != nil {
+				if errors.Is(err, iossimcapture.ErrConfigurePending) {
+					return n.verifyIOSSimulatorCapture(ctx, s)
+				}
 				return s, err
 			}
 		}
@@ -437,7 +547,10 @@ func (n *Netplane) authorizeIOSSimulatorCapture(ctx context.Context, s Session) 
 			return s, err
 		}
 	} else if r.State != "active" {
-		if _, err = n.operateIOSSimulator(ctx, s, "configure", &r.Configuration); err != nil {
+		if r, err = n.operateIOSSimulator(ctx, s, "configure", &r.Configuration); err != nil {
+			if errors.Is(err, iossimcapture.ErrConfigurePending) {
+				return n.verifyIOSSimulatorCapture(ctx, s)
+			}
 			return s, err
 		}
 	}
@@ -456,6 +569,12 @@ func (n *Netplane) verifyIOSSimulatorCapture(ctx context.Context, s Session) (Se
 		} else {
 			_, err = n.iosSimulatorReadback(ctx, &r)
 		}
+		if errors.Is(err, iossimcapture.ErrConfigurePending) {
+			if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_pending"); err != nil {
+				return s, err
+			}
+			return n.iosSimulatorConfigurePending(ctx, s, r)
+		}
 		if err != nil {
 			return s, err
 		}
@@ -463,11 +582,17 @@ func (n *Netplane) verifyIOSSimulatorCapture(ctx context.Context, s Session) (Se
 			return s, err
 		}
 	}
+	if s.Owner.Kind == "manual" && s.Handover.ManualCapture.ScopeHash == "" && s.Capture.Scope.Authority.Kind == "definition" && r.Pending == "" && r.State == "active" && r.ErrorCode == "" {
+		r, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil)
+		if err != nil {
+			return s, err
+		}
+	}
 	c := s.Capture
 	c.Facts.ProxyVerified = r.State == "active"
-	c.Facts.ErrorCode = ""
+	c.Facts.ErrorCode = r.ErrorCode
 	c.State, c.Facts.Permission = "authorization_required", "required"
-	if c.Grant.ScopeHash == c.ScopeHash && (r.State == "active" || r.State == "detached") {
+	if r.ErrorCode == "" && c.Grant.ScopeHash == c.ScopeHash && (r.State == "active" || r.State == "detached") {
 		c.State, c.Facts.Permission = "ready", "granted"
 		if r.State == "active" && c.Scope.Authority.Kind == "manual" {
 			c.State = "active"
@@ -548,20 +673,37 @@ func (n *Netplane) closeIOSSimulatorSessionCapture(ctx context.Context, workspac
 	if err != nil || r.State == "closed" {
 		return err
 	}
-	status, err := r.Component.Run(ctx, nil, "status")
-	if err != nil {
-		return err
-	}
-	if status.InstalledConfiguration {
-		if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+	if r.SourceRetirement != nil || r.Pending == "configure" && r.ConfigureOperation == nil {
+		r, err = n.retireUnknownIOSSimulatorSource(ctx, s, r, !shutdown)
+		if err != nil {
 			return err
 		}
-	}
-	if status.InstalledConfiguration {
-		if _, err = n.operateIOSSimulatorLocked(ctx, s, "remove", nil); err != nil {
+	} else {
+		if r.Pending != "" {
+			if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+				return err
+			}
+			r, _, err = n.iosSimulatorRecord(ctx, s)
+			if err != nil {
+				return err
+			}
+		}
+		status, err := r.Component.Run(ctx, nil, "status")
+		if err != nil {
 			return err
 		}
+		if status.InstalledConfiguration {
+			if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+				return err
+			}
+		}
+		if status.InstalledConfiguration {
+			if _, err = n.operateIOSSimulatorLocked(ctx, s, "remove", nil); err != nil {
+				return err
+			}
+		}
 	}
+
 	if err = n.closeIOSSimulatorBridge(ctx, r.ID); err != nil {
 		return err
 	}
@@ -584,7 +726,13 @@ func (n *Netplane) closeIOSSimulatorSessionCapture(ctx context.Context, workspac
 	if err != nil {
 		return err
 	}
-	r.State, r.Pending = "closed", ""
+	if r.SourceRetirement != nil && !iosSimulatorSourceRetired(r) {
+		return errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_RETIREMENT_UNCONFIRMED")
+	}
+	r.State = "closed"
+	if r.SourceRetirement == nil {
+		r.Pending = ""
+	}
 	r.ProofRef = "ios-simulator-source-closed:" + captureHash(r)
 	resource.Status, resource.ProofRef = "closed", r.ProofRef
 	return n.DB.Batch(ctx, []store.Doc{{Kind: "ios_simulator_capture", ID: r.ID, Workspace: workspace, Value: r, Expected: &revision}, {Kind: "ios_simulator_capture_owner", ID: iosSimulatorOwnerID, Value: iosSimulatorOwner{}, Expected: &or}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &cr}}, "network.ios_simulator_capture_closed", r.Configuration.Generation, map[string]any{"captureSourceId": r.ID, "captureSourceRetired": true, "bindingId": r.Configuration.Generation, "proofRef": r.ProofRef, "eventsLost": r.LostEvents})
@@ -599,7 +747,7 @@ func (n *Netplane) iosSimulatorCaptureProofLocked(ctx context.Context, s Session
 	if err != nil {
 		return nil, err
 	}
-	if r.State != "closed" || r.Pending != "" || r.ProofRef == "" || c.Status != "closed" || c.ProofRef != r.ProofRef {
+	if r.State != "closed" || r.Pending != "" && !iosSimulatorSourceRetired(r) || r.ProofRef == "" || c.Status != "closed" || c.ProofRef != r.ProofRef {
 		return nil, errors.New("IOS_SIMULATOR_CAPTURE_CLEANUP_REQUIRED")
 	}
 	return []store.Doc{{Kind: "ios_simulator_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
@@ -667,7 +815,10 @@ func (n *Netplane) startIOSSimulatorAttempt(ctx context.Context, s Session, b co
 	configuration.Generation = b.BindingID
 	_ = port
 	configuration.Targets = []iossimcapture.Target{{SimulatorID: d.DebugTarget, AppIDs: []string{endpoint.AppID}}}
-	_, err = n.operateIOSSimulator(ctx, s, "configure", &configuration, endpoint.HostAddress)
+	r, err = n.operateIOSSimulator(ctx, s, "configure", &configuration, endpoint.HostAddress)
+	if errors.Is(err, iossimcapture.ErrConfigurePending) {
+		return n.awaitIOSSimulatorConfigure(ctx, s, r)
+	}
 	return err
 }
 func (n *Netplane) detachIOSSimulatorAttempt(ctx context.Context, s Session, endpoint contracts.NetworkAttemptEndpoint) error {
@@ -730,7 +881,11 @@ func (n *Netplane) restoreIOSSimulatorManual(ctx context.Context, s Session) (Se
 	configuration.Generation = s.BindingID
 	_ = port
 	configuration.Targets = []iossimcapture.Target{{SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
-	if _, err = n.operateIOSSimulator(ctx, s, "configure", &configuration, s.Address); err != nil {
+	r, err = n.operateIOSSimulator(ctx, s, "configure", &configuration, s.Address)
+	if errors.Is(err, iossimcapture.ErrConfigurePending) {
+		err = n.awaitIOSSimulatorConfigure(ctx, s, r)
+	}
+	if err != nil {
 		return s, err
 	}
 	return n.verifyIOSSimulatorCapture(ctx, s)
@@ -740,4 +895,37 @@ func sameIOSSimulatorPublicConfiguration(a, b iossimcapture.Configuration) bool 
 	a.IngressToken = ""
 	b.IngressToken = ""
 	return captureHash(a) == captureHash(b)
+}
+
+func (n *Netplane) awaitIOSSimulatorConfigure(ctx context.Context, s Session, original iosSimulatorCaptureRecord) error {
+	if original.ConfigureOperation == nil {
+		return errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_EXIT_UNCONFIRMED")
+	}
+	if err := original.Component.WaitConfigure(ctx, *original.ConfigureOperation); err != nil {
+		return err
+	}
+	iosSimulatorOperation.Lock()
+	defer iosSimulatorOperation.Unlock()
+	r, revision, err := n.iosSimulatorRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	if r.ConfigureOperation == nil || r.ConfigureOperation.ID != original.ConfigureOperation.ID {
+		return errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")
+	}
+	if r.Pending == "configure" {
+		if err = n.reconcileIOSSimulatorOperation(ctx, &r); err != nil {
+			return err
+		}
+		if err = n.saveIOSSimulatorRecord(ctx, r, revision, "network.ios_simulator_capture_reconciled"); err != nil {
+			return err
+		}
+	}
+	if r.ErrorCode != "" {
+		return errors.New(r.ErrorCode)
+	}
+	if r.Pending != "" || r.State != "active" {
+		return errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_UNCONFIRMED")
+	}
+	return nil
 }

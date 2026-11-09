@@ -147,23 +147,10 @@ func Resolve(ctx context.Context) (Component, error) {
 // timeout/cancellation cannot be interpreted as no side effect or permission to
 // replay the operation. The caller reconciles through read-only status.
 func (c Component) Run(ctx context.Context, input *Configuration, args ...string) (Status, error) {
-	manifestData, validateErr := os.ReadFile(filepath.Join(c.App, "Contents/Resources/build.json"))
-	if validateErr != nil {
-		return Status{}, validateErr
+	if err := c.validate(ctx); err != nil {
+		return Status{}, err
 	}
-	var manifest struct {
-		Identity string `json:"buildIdentity"`
-		Signed   bool   `json:"signedWithProvisioningProfiles"`
-	}
-	if validateErr = json.Unmarshal(manifestData, &manifest); validateErr != nil {
-		return Status{}, validateErr
-	}
-	if !manifest.Signed || manifest.Identity != c.Identity {
-		return Status{}, errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
-	}
-	if validateErr = exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", c.App).Run(); validateErr != nil {
-		return Status{}, validateErr
-	}
+
 	timeout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
 	defer cancel()
 	command := exec.CommandContext(timeout, c.Executable, args...)
@@ -192,4 +179,25 @@ func (c Component) Run(ctx context.Context, input *Configuration, args ...string
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
 	}
 	return status, nil
+}
+
+func (c Component) validate(ctx context.Context) error {
+	manifestData, validateErr := os.ReadFile(filepath.Join(c.App, "Contents/Resources/build.json"))
+	if validateErr != nil {
+		return validateErr
+	}
+	var manifest struct {
+		Identity string `json:"buildIdentity"`
+		Signed   bool   `json:"signedWithProvisioningProfiles"`
+	}
+	if validateErr = json.Unmarshal(manifestData, &manifest); validateErr != nil {
+		return validateErr
+	}
+	if !manifest.Signed || manifest.Identity != c.Identity {
+		return errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
+	}
+	if validateErr = exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", c.App).Run(); validateErr != nil {
+		return validateErr
+	}
+	return nil
 }

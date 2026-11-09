@@ -1052,6 +1052,8 @@
         "SEQUENCE_CONSUMED",
         "INJECTION_FAILED",
         "INJECTION_UNCONFIRMED",
+        "INPUT_GEOMETRY_CHANGED",
+        "INPUT_GEOMETRY_UNAVAILABLE",
         "VERIFY_FAILED",
         "SCROLL_EXHAUSTED",
         "SCROLL_NO_PROGRESS",
@@ -2872,6 +2874,19 @@
     "NativeObservationRequest": {
       "type": "object",
       "properties": {
+        "fields": {
+          "type": "array",
+          "description": "Explicit optional expensive facts consumed by this observation. Structural coverage remains complete; omitted clickability remains unknown on platforms that require a target activation read.",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "clickable"
+            ]
+          }
+        },
         "sessionId": {
           "type": "string",
           "minLength": 1,

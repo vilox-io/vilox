@@ -562,7 +562,14 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 		return RawObservation{}, err
 	}
 	var result RawObservation
-	err = agent.Call(ctx, "observe", contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}, &result)
+	request := contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}
+	for _, field := range options.Fields {
+		if field == "clickable" {
+			request.Fields = []string{"clickable"}
+			break
+		}
+	}
+	err = agent.Call(ctx, "observe", request, &result)
 	if err == nil && result.Projection != projection {
 		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
 	}

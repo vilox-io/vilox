@@ -173,7 +173,7 @@ func (n *Netplane) captureCarrierEvent(r harmonyCaptureRecord, event vpntunnel.E
 	if nativeTransportGap(event) != "" {
 		kind = "network.capture_gap"
 		data["reason"] = "harmony_transport_undecoded"
-		if event.EmptyBeforeApplication() {
+		if event.EmptyBeforeApplication() || nativePacketRetainable(event) {
 			return n.publishNativePreapplicationGap(context.Background(), r.WorkspaceID, r.BindingID, nil, data, nil)
 		}
 	}
