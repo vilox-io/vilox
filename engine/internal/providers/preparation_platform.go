@@ -132,41 +132,87 @@ func FreePort() (int, error) {
 	}
 	return port, err
 }
-func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint string) (PreparationResult, error) {
+func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint string) (result PreparationResult, resultErr error) {
 	device := r.BaseDevice
 	if r.Kind == "wireless" {
 		device.DebugTarget = Parameter(r, "address")
 	}
+	// Setup inherits its caller's operation lifetime (ordinary prepare RPCs
+	// already own the shared preparation budget). A slow but live launcher is
+	// not another deadline. Its exact exit, caller cancellation, formal close
+	// and Engine shutdown all stop the same read-only readiness wait.
+	readiness, stopReadiness := context.WithCancelCause(ctx)
+	defer stopReadiness(nil)
+	launcherExited := errors.New("NATIVE_LAUNCHER_EXITED_BEFORE_HELLO")
+	for _, resource := range r.Resources {
+		if resource.Kind == "native_launcher" && resource.OwnerID == r.PreparationID &&
+			resource.DeviceID == r.DeviceID && resource.ProofRef != "" && resource.Status != "closed" &&
+			r.StudioInstance == p.Registry.InstanceID {
+			exited := p.Registry.Processes.ExitSignal(ProcessKey(r))
+			go func() {
+				select {
+				case <-exited:
+					stopReadiness(launcherExited)
+				case <-readiness.Done():
+				}
+			}()
+			break
+		}
+	}
+	startupFailure := func(code string, cause error, transportClosed bool) (PreparationResult, error) {
+		failure := &PrepareError{Code: code, BeforeEffect: transportClosed, Cause: cause}
+		failed := PreparationResult{}
+		if transportClosed {
+			failure.Proof = "native-hello-transport-not-bound:" + r.PreparationID
+			failed.Resources = FinishedResources(r, index, failure.Proof, false)
+		}
+		return failed, failure
+	}
 	agent, err := p.openAgent(ctx, device, endpoint)
 	if err != nil {
-		return PreparationResult{}, err
+		return startupFailure("NATIVE_TRANSPORT_OPEN_FAILED", err, true)
 	}
 	keep := false
+	waitingForHello := true
 	defer func() {
 		if !keep {
 			closed, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			_ = agent.Close(closed)
+			closeErr := agent.Close(closed)
+			if waitingForHello && resultErr != nil {
+				code := "NATIVE_HELLO_UNCONFIRMED"
+				var protocol *ProtocolError
+				if errors.As(resultErr, &protocol) && protocol.Code != "" {
+					code = protocol.Code
+				} else if errors.Is(context.Cause(readiness), launcherExited) {
+					code = launcherExited.Error()
+				} else if ctx.Err() != nil {
+					code = "NATIVE_HELLO_CANCELLED"
+				}
+				result, resultErr = startupFailure(code, errors.Join(resultErr, closeErr), closeErr == nil)
+			} else if closeErr != nil {
+				resultErr = errors.Join(resultErr, closeErr)
+			}
 		}
 	}()
 	var hello contracts.NativeHello
 	// This loop only reads the same identity. It never repeats installation, bootstrap or launch.
-	deadline := time.Now().Add(30 * time.Second)
 	for {
-		err = agent.Call(ctx, "hello", map[string]any{"deviceId": r.DeviceID}, &hello)
+		err = agent.Call(readiness, "hello", contracts.NativeHelloRequest{DeviceID: r.DeviceID}, &hello)
 		if err == nil {
+			// Beyond the successful hello, qualification/binding/session failures
+			// keep their existing uncertainty; the startup proof cannot cover them.
+			waitingForHello = false
+			stopReadiness(nil)
 			break
 		}
 		var protocol *ProtocolError
 		if errors.As(err, &protocol) {
 			return PreparationResult{}, err
 		}
-		if time.Now().After(deadline) {
-			return PreparationResult{}, errors.New("NATIVE_HELLO_UNCONFIRMED")
-		}
 		select {
-		case <-ctx.Done():
-			return PreparationResult{}, ctx.Err()
+		case <-readiness.Done():
+			return PreparationResult{}, context.Cause(readiness)
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

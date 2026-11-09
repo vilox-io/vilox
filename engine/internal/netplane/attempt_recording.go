@@ -31,6 +31,13 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 		return contracts.NetworkRecording{}, err
 	}
 	defer plan.close()
+	// Drain the native journal's observed finite prefix before fixing the
+	// first host publication boundary, just as Stop does for the last one.
+	// Native IO holds no binding admission lock; lockAttemptBinding below
+	// revalidates the owner before publishing the recording.
+	if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
+		return contracts.NetworkRecording{}, err
+	}
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
