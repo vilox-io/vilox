@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Audit and import real Bilibili search/recommend response captures.
+"""Audit and import real Bilibili search/recommend response sources.
 
-This tool is deliberately offline and fail-closed.  It accepts only a closed,
-complete capture for the exact ``app.bilibili.com/x/v2/search/recommend``
+This tool is deliberately offline and fail-closed. It accepts a closed complete
+App capture or an explicitly independent host sample for the exact
+``app.bilibili.com/x/v2/search/recommend``
 endpoint.  A 502, timeout, incomplete flow, overlay-only fixture, or a
 successful response from another endpoint is diagnostic evidence, never a
 replacement fixture.  Import copies the source archive bytes unchanged and
@@ -22,7 +23,8 @@ from urllib.parse import urlsplit
 HOST = "app.bilibili.com"
 PATH = "/x/v2/search/recommend"
 FORMAT = "vilox.bilibili-search-response-audit/v1"
-IMPORT_FORMAT = "vilox.bilibili-search-response-fixture/v1"
+IMPORT_FORMAT = "vilox.bilibili-search-response-fixture/v2"
+INDEPENDENT_FORMAT = "vilox.bilibili-independent-response/v1"
 
 
 def sha256(raw: bytes) -> str:
@@ -90,6 +92,9 @@ def inspect_entry(entry: dict, *, location: str):
         reasons.append("response_status_required")
     elif status < 200 or status >= 300:
         reasons.append(f"response_status_{status}")
+    headers = response.get("headers")
+    if not isinstance(headers, dict) or not all(isinstance(key, str) and isinstance(values, list) and all(isinstance(value, str) for value in values) for key, values in headers.items()):
+        reasons.append("response_header_value_arrays_required")
     if entry.get("complete") is False or entry.get("incomplete") is True:
         reasons.append("flow_incomplete")
     if entry.get("lifecycle") not in (None, "closed"):
@@ -98,16 +103,26 @@ def inspect_entry(entry: dict, *, location: str):
         reasons.append("flow_error_present")
     source_kind = entry.get("sourceKind", "capture")
     if source_kind == "direct-upstream":
+        # A host fetch may reuse an App request URL, but its response was not
+        # captured from that App flow. Historical IDs belong only to the origin
+        # reference; accepting them here manufactures a current App provenance.
+        if any(entry.get(key) for key in ("sourceFlowId", "sourceBindingId", "evidenceRefs")):
+            reasons.append("independent_sample_has_capture_provenance")
+        origin = entry.get("originRequestReference")
+        if not isinstance(origin, dict) or not origin.get("archiveSha256"):
+            reasons.append("independent_origin_reference_required")
         if entry.get("sourceUrl") != url:
             reasons.append("direct_source_url_mismatch")
         if not entry.get("sourceFetchedAt"):
             reasons.append("direct_source_fetched_at_required")
-    else:
+    elif source_kind == "capture":
         for key in ("sourceFlowId", "sourceBindingId", "requestBodySHA256"):
             if not entry.get(key):
                 reasons.append(f"provenance_{key}_required")
         if not isinstance(entry.get("evidenceRefs"), list) or not entry.get("evidenceRefs"):
             reasons.append("provenance_evidenceRefs_required")
+    else:
+        reasons.append("unsupported_source_kind")
     body, body_source = _body_bytes(response)
     if body is None or not body:
         reasons.append(body_source)
@@ -116,7 +131,9 @@ def inspect_entry(entry: dict, *, location: str):
             reasons.append("direct_source_response_hash_mismatch")
     diagnostic = {
         "location": location,
-        "endpoint": {"host": host, "path": path, "url": url},
+        # Diagnostics/manifests are shareable; signed request URLs remain only
+        # in the caller's local source archive.
+        "endpoint": {"host": host, "path": path, "urlSha256": sha256(url.encode()) if isinstance(url, str) else None},
         "method": entry.get("method"),
         "status": status,
         "complete": entry.get("complete", True),
@@ -128,7 +145,8 @@ def inspect_entry(entry: dict, *, location: str):
         "sourceBindingId": entry.get("sourceBindingId"),
         "evidenceRefs": entry.get("evidenceRefs"),
         "sourceKind": source_kind,
-        "sourceUrl": entry.get("sourceUrl"),
+        "originRequestReference": entry.get("originRequestReference"),
+        "appResponseCapture": source_kind == "capture",
         "sourceFetchedAt": entry.get("sourceFetchedAt"),
         "sourceResponseSha256": entry.get("sourceResponseSha256"),
         "bodySource": body_source,
@@ -137,6 +155,46 @@ def inspect_entry(entry: dict, *, location: str):
         "eligible": not reasons,
         "reasons": reasons,
     }
+    return diagnostic
+
+
+def normalize_independent(archive: Path, output: Path):
+    """Relabel an existing host response; never fetch or change response bytes."""
+    value = read_json(archive)
+    if (value.get("version") != 1 and value.get("format") != INDEPENDENT_FORMAT) or len(value.get("entries", [])) != 1:
+        raise ValueError("EXACT_SINGLE_INDEPENDENT_RESPONSE_REQUIRED")
+    entry = value["entries"][0]
+    if entry.get("sourceKind") != "direct-upstream":
+        raise ValueError("EXPLICIT_DIRECT_UPSTREAM_SOURCE_REQUIRED")
+    original_body, _ = _body_bytes(entry.get("response", {}))
+    headers = entry.get("response", {}).get("headers")
+    if isinstance(headers, dict):
+        # urllib's one-value mapping is explicit HTTP metadata. Preserve each
+        # value while expressing the canonical replay header-array shape.
+        entry["response"]["headers"] = {key: [value] if isinstance(value, str) else value for key, value in headers.items()}
+    origin = entry.get("originRequestReference") or {
+        "archiveSha256": sha256(archive.read_bytes()),
+        "sourceFlowId": entry.get("sourceFlowId"),
+        "sourceBindingId": entry.get("sourceBindingId"),
+        "evidenceRefs": entry.get("evidenceRefs", []),
+        "relationship": "historical request reference only; not this response's App capture",
+    }
+    for key in ("sourceFlowId", "sourceBindingId", "evidenceRefs"):
+        entry.pop(key, None)
+    entry["originRequestReference"] = origin
+    # This is deliberately not a NetworkReplayArchive: that canonical protocol
+    # requires actual current sourceFlowId/sourceBindingId/evidenceRefs.
+    value.pop("version", None)
+    value["format"] = INDEPENDENT_FORMAT
+    diagnostic = inspect_entry(entry, location="$.entries[0]")
+    if not diagnostic["eligible"]:
+        raise ValueError("INDEPENDENT_RESPONSE_INVALID: " + json.dumps(diagnostic["reasons"]))
+    if original_body != _body_bytes(entry["response"])[0]:
+        raise ValueError("RESPONSE_BYTES_CHANGED")
+    if output.exists():
+        raise FileExistsError(f"OUTPUT_EXISTS: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return diagnostic
 
 
@@ -199,8 +257,13 @@ def _find_eligible(archive: Path):
         value = read_json(archive)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"CAPTURE_ARCHIVE_JSON_REQUIRED: {exc}") from exc
-    if not isinstance(value, dict) or value.get("version") != 1 or not isinstance(value.get("entries"), list):
-        raise ValueError("NETWORK_REPLAY_ARCHIVE_REQUIRED")
+    if not isinstance(value, dict) or not isinstance(value.get("entries"), list):
+        raise ValueError("RESPONSE_SOURCE_CONTAINER_REQUIRED")
+    independent = value.get("format") == INDEPENDENT_FORMAT
+    if not independent and value.get("version") != 1:
+        raise ValueError("NETWORK_REPLAY_ARCHIVE_OR_INDEPENDENT_SAMPLE_REQUIRED")
+    if any(isinstance(entry, dict) and (entry.get("sourceKind") == "direct-upstream") != independent for entry in value["entries"]):
+        raise ValueError("SOURCE_KIND_CONTAINER_MISMATCH")
     rows = [inspect_entry(entry, location=f"{archive}:$.entries[{i}]") for i, entry in enumerate(value["entries"]) if isinstance(entry, dict)]
     eligible = [row for row in rows if row["eligible"]]
     if len(eligible) != 1:
@@ -213,7 +276,8 @@ def import_archive(archive: Path, output: Path, case_id: str):
         raise FileExistsError(f"OUTPUT_EXISTS: {output}")
     value, eligible = _find_eligible(archive)
     output.mkdir(parents=True)
-    copied = output / f"search-recommend-{case_id}.archive.json"
+    extension = "sample.json" if eligible["sourceKind"] == "direct-upstream" else "archive.json"
+    copied = output / f"search-recommend-{case_id}.{extension}"
     shutil.copyfile(archive, copied)
     raw = copied.read_bytes()
     manifest = {
@@ -223,7 +287,10 @@ def import_archive(archive: Path, output: Path, case_id: str):
         "archive": {"path": copied.name, "sha256": sha256(raw), "bytes": len(raw)},
         "entry": eligible,
         "sourceArchiveValue": value.get("version"),
+        "sourceContainerFormat": value.get("format", "NetworkReplayArchive/v1"),
         "sourceKind": eligible.get("sourceKind", value.get("sourceKind", "capture")),
+        "appResponseCapture": eligible["appResponseCapture"],
+        "replayEligible": eligible["appResponseCapture"],
         "runtimeBusinessAccepted": False,
         "requestRewrite": False,
         "responseBytesPreserved": True,
@@ -246,7 +313,14 @@ def main():
     import_parser.add_argument("--archive", type=Path, required=True)
     import_parser.add_argument("--case-id", required=True)
     import_parser.add_argument("--output", type=Path, required=True)
+    normalize_parser = sub.add_parser("normalize-independent", help="separate an existing host sample from its historical App request reference")
+    normalize_parser.add_argument("--archive", type=Path, required=True)
+    normalize_parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "normalize-independent":
+        diagnostic = normalize_independent(args.archive.resolve(), args.output.resolve())
+        print(json.dumps({"output": str(args.output.resolve()), "bodySha256": diagnostic["bodySha256"], "appResponseCapture": False}))
+        return
     if args.command == "audit":
         report = audit(args.paths)
         args.output.parent.mkdir(parents=True, exist_ok=True)

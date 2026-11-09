@@ -36,7 +36,8 @@ internal object CaptureBounds {
     }
 }
 
-internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession, private val displaySize: () -> android.graphics.Point) {
+internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession,
+    private val displayRotation: (() -> Int)? = null, private val displaySize: () -> android.graphics.Point) {
     private val seq = AtomicLong()
     // The input sink waits for WindowManager transactions before a touch down.
     // Resolve its @TestApi barrier once, then revalidate the retained target
@@ -54,7 +55,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     } }
     private data class Frame(val app: String, val sessionId: String, val width: Int, val height: Int, val windowId: Int,
                              val windows: List<CaptureWindow>, val nodes: JSONArray,
-                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray)
+                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray, val rotation: Int?)
     private data class Snapshot(val fingerprint: CaptureFingerprint, val nodes: JSONArray,
                                 val targets: Map<String, AccessibilityNodeInfo>)
     private class CaptureTiming(val captureSeq: String, val projection: String) {
@@ -69,7 +70,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val app: String, val width: Int, val height: Int, val windowId: Int,
         val windows: List<CaptureWindow>, val nodes: JSONArray,
         val targets: Map<String, AccessibilityNodeInfo>, val presentation: Long?, val generation: Long,
-        val captureSeq: String, val invalidatedReads: Long,
+        val captureSeq: String, val invalidatedReads: Long, val rotation: Int?,
     ) : java.io.Closeable {
         override fun close() = releaseTargets(targets)
         fun geometry() = TouchGeometry(windowId, windows, width, height)
@@ -93,6 +94,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val capture = seq.incrementAndGet().toString()
         var invalidatedReads = 0L
         var synchronizedSize: Point? = null
+        var synchronizedRotation: Int? = null
         val started = SystemClock.elapsedRealtimeNanos()
         val timing = CaptureTiming(capture, "act")
         var completed = false
@@ -104,13 +106,15 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         try { while (true) {
             current()
             val size = displaySize()
-            if (pointer && synchronizedSize != size) {
+            val rotation = displayRotation?.invoke()
+            if (pointer && (synchronizedSize != size || synchronizedRotation != rotation)) {
                 // A changed display invalidates the old surface barrier. AX
                 // remeasurement alone does not: resetting its observer for
                 // every discarded tree would manufacture more invalidations.
                 syncInputSurface(capture, deadline, current)
                 synchronizedSize = size
-                if (size != displaySize()) { invalidated("display-changed"); continue }
+                synchronizedRotation = rotation
+                if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
             }
             val source = try { snapshot("act", deadline, current, timing = timing) }
             catch (change: StableCapture.Changed) {
@@ -125,11 +129,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             try {
                 val presentation = if (pointer) presented(source.fingerprint.activeWindowId) else null
                 current()
-                if (size != displaySize()) { invalidated("display-changed"); continue }
+                if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
                 clipTree(source.nodes, size.x, size.y)
                 return ActFrame(source.fingerprint.app, size.x, size.y, source.fingerprint.activeWindowId,
                     source.fingerprint.windows, source.nodes, source.targets, presentation,
-                    source.fingerprint.eventGeneration, capture, invalidatedReads).also { retained = true; completed = true }
+                    source.fingerprint.eventGeneration, capture, invalidatedReads, rotation).also { retained = true; completed = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         } } finally {
             // Include discarded reads in the same sample's costs. Tree time
@@ -150,6 +154,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     fun validateActFrame(frame: ActFrame, pointer: Boolean, nativeTarget: Boolean, current: () -> Unit) {
         current()
         NativePreflight.require(displaySize() == Point(frame.width, frame.height), NativePreflight.Code.VIEWPORT_CHANGED)
+        if (pointer) NativePreflight.require(frame.rotation != null && displayRotation?.invoke() == frame.rotation, NativePreflight.Code.VIEWPORT_CHANGED)
         ui.withActiveAccessibilityRoot { root ->
             NativePreflight.require(root?.windowId == frame.windowId && root.packageName?.toString() == frame.app,
                 NativePreflight.Code.TARGET_WINDOW_CHANGED)
@@ -651,17 +656,18 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     fun observe(projection: String, current: () -> Unit): JSONObject = timedRead(projection, current) { capture, timing ->
         val size = displaySize()
+        val rotation = displayRotation?.invoke()
         require(size.x > 0 && size.y > 0) { "display geometry unavailable" }
         if (projection == "tree") {
             val source = readSnapshot(capture, size, current, timing = timing)
             var retained = false
             try {
                 current()
-                if (size != displaySize()) throw StableCapture.Changed()
+                if (size != displaySize() || rotation != displayRotation?.invoke()) throw StableCapture.Changed()
                 clipTree(source.nodes, size.x, size.y)
                 timing.stage = "publish"
                 return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
-                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf())).also { retained = true }
+                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf(), rotation)).also { retained = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         }
         if (projection == "pixels") {
@@ -683,11 +689,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 val after = try { ui.withActiveAccessibilityRoot { root -> root?.packageName?.toString() to root?.windowId } }
                     finally { timing.rootNs += SystemClock.elapsedRealtimeNanos() - rootStarted }
                 timing.stage = "consistency"
-                if (identity != after || image.width != size.x || image.height != size.y || size != displaySize()) throw StableCapture.Changed()
+                if (identity != after || image.width != size.x || image.height != size.y || size != displaySize() || rotation != displayRotation?.invoke()) throw StableCapture.Changed()
                 val encoded = encodeScreenshot(image, current, timing)
                 timing.stage = "publish"
                 return@timedRead publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
-                    windows, JSONArray(), emptyMap(), encoded))
+                    windows, JSONArray(), emptyMap(), encoded, rotation))
             } finally { image.recycle() }
         }
         require(projection == "combined") { "unknown observation projection" }
@@ -705,13 +711,14 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         var retained = false
         try {
             current()
+            if (size != displaySize() || rotation != displayRotation?.invoke() || image.width != size.x || image.height != size.y) throw StableCapture.Changed()
             val peer = JSONArray(stable.peer)
             clipTree(source.nodes, image.width, image.height)
             clipTree(peer, image.width, image.height)
             val encoded = encodeScreenshot(image, current, timing)
             timing.stage = "publish"
             return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
-                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded), peer).also { retained = true }
+                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded, rotation), peer).also { retained = true }
         } finally {
             image.recycle()
             if (!retained) releaseTargets(source.targets)
@@ -763,6 +770,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         if (operation == "type" || operation == "key") return
         val size = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { displaySize() }
         NativePreflight.require(source.width == size.x && source.height == size.y, NativePreflight.Code.VIEWPORT_CHANGED)
+        if (pointer) NativePreflight.require(source.rotation != null && displayRotation?.invoke() == source.rotation, NativePreflight.Code.VIEWPORT_CHANGED)
         val touch = if (pointer) touchGeometry(source) else null
         fun validPoint(x: Double, y: Double) = x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < source.width && y < source.height &&
             touch?.contains(x, y) == true && touch.contains(x.toFloat().toDouble(), y.toFloat().toDouble())
@@ -783,6 +791,21 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val center = params.getJSONArray("center")
             require(center.length() == 2 && validPoint(center.getDouble(0), center.getDouble(1)))
         }
+    }
+
+    fun pointerGeometry(command: JSONObject): InputDisplayGeometry = frame(command).let { source ->
+        InputDisplayGeometry(requireNotNull(source.rotation), source.width, source.height)
+    }
+
+    fun pointerEvidence(command: JSONObject): JSONObject {
+        val source = frame(command)
+        val selector = command.getJSONObject("params").optJSONObject("selector")
+        val selected = selector?.let { select(source.nodes, it).single() }
+        val ref = selected?.getString("nodeId")
+        return JSONObject().put("captureSeq", command.getJSONObject("observation").getString("captureSeq"))
+            .put("windowId", source.windowId).put("targetRef", ref ?: JSONObject.NULL)
+            .put("retainedTargetHandleHash", ref?.let { source.targets[it]?.hashCode() } ?: JSONObject.NULL)
+            .put("targetBounds", selected?.optJSONArray("bounds") ?: JSONObject.NULL)
     }
 
     private fun visualGuard(params: JSONObject, operation: String, source: Frame?): VisualGuard? =

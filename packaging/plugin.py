@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -33,6 +34,10 @@ FRONTEND_IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS, 'src-tauri')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
+IOS_CAPTURE_RELATIVE = 'native/ios-simulator-capture/Vilox Simulator Capture.app'
+IOS_CAPTURE_RECEIPT = 'native/ios-simulator-capture.json'
+IOS_CAPTURE_APPLICATION = Path('/Applications/Vilox Simulator Capture.app')
+IOS_CAPTURE_PROVIDER = 'dev.vilox.simulatorcapture.provider'
 PLUGIN_DYNAMIC_FILES = frozenset({'.mcp.json', '.codex-plugin/installation.json'})
 
 
@@ -216,8 +221,96 @@ def build_ios_proxy_component(host, runtime):
     return receipt
 
 
-def build(output, sign_identity=None, include_hub=False, unsigned=False):
+def ios_capture_identity_hash(identity):
+    rows = subprocess.check_output(['security', 'find-identity', '-v', '-p', 'codesigning'], text=True)
+    matches = [sha for sha, name in re.findall(r'([A-F0-9]{40}) "([^"\n]+)"', rows)
+               if sha.casefold() == identity.casefold() or name == identity]
+    if len(matches) != 1:
+        raise SystemExit('Simulator capture requires one exact existing signing identity')
+    return matches[0]
+
+
+def build_ios_simulator_capture_component(host, runtime, sign_identity=None, host_profile=None, provider_profile=None):
+    """Build the complete companion from the same frozen Engine source copy."""
+    if bool(host_profile) != bool(provider_profile) or host_profile and not sign_identity:
+        raise SystemExit('Simulator capture signing requires --sign-identity and both explicit macOS profiles')
+    source = host / 'internal/proxyroute/iossimcapture'
+    output = runtime / 'native/ios-simulator-capture'
+    command = ['python3', str(source / 'build.py'), '--output', str(output)]
+    if host_profile:
+        command += ['--identity', ios_capture_identity_hash(sign_identity),
+                    '--host-profile', str(host_profile.resolve(strict=True)),
+                    '--provider-profile', str(provider_profile.resolve(strict=True))]
+    raw = json.loads(subprocess.check_output(command, cwd=host, text=True))
+    app = runtime / IOS_CAPTURE_RELATIVE
+    expected_sources = {'Sources/' + path.name: digest(path) for path in sorted((source / 'Sources').glob('*.swift'))}
+    identity = hashlib.sha256(''.join(name + ':' + value + '\n' for name, value in sorted(expected_sources.items())).encode()).hexdigest()
+    if (raw.get('format') != 'vilox-ios-simulator-capture-build/v1'
+            or raw.get('app') != str(app.resolve()) or raw.get('sourceSHA256') != expected_sources
+            or raw.get('buildIdentity') != identity or raw.get('signedWithProvisioningProfiles') != bool(host_profile)
+            or any(raw.get(key) is not False for key in ('activated', 'installed', 'captureVerified'))):
+        raise SystemExit('Simulator capture companion differs from the frozen build input')
+    receipt = {'format': 'vilox-ios-simulator-capture-payload/v1', 'path': IOS_CAPTURE_RELATIVE,
+               'buildIdentity': identity, 'sourceSHA256': expected_sources, 'files': ios_capture_files(app),
+               'signedWithProvisioningProfiles': bool(host_profile),
+               'readiness': 'platform_approval_required' if host_profile else 'signing_required',
+               'installPath': str(IOS_CAPTURE_APPLICATION), 'activated': False, 'captureVerified': False}
+    write_json(runtime / IOS_CAPTURE_RECEIPT, receipt)
+    verify_ios_simulator_capture_component(runtime)
+    return receipt
+
+
+def verify_ios_simulator_capture_component(runtime):
+    receipt = read_json(runtime / IOS_CAPTURE_RECEIPT)
+    if (receipt.get('format') != 'vilox-ios-simulator-capture-payload/v1'
+            or receipt.get('path') != IOS_CAPTURE_RELATIVE
+            or receipt.get('installPath') != str(IOS_CAPTURE_APPLICATION)
+            or type(receipt.get('signedWithProvisioningProfiles')) is not bool
+            or receipt.get('activated') is not False or receipt.get('captureVerified') is not False):
+        raise SystemExit('Invalid simulator capture payload receipt')
+    sources = receipt.get('sourceSHA256')
+    if (not isinstance(sources, dict) or not sources
+            or any(not re.fullmatch(r'Sources/[A-Za-z]+\.swift', name)
+                   or not re.fullmatch(r'[a-f0-9]{64}', value) for name, value in sources.items())):
+        raise SystemExit('Invalid simulator capture source identity')
+    identity = hashlib.sha256(''.join(name + ':' + value + '\n' for name, value in sorted(sources.items())).encode()).hexdigest()
+    app = runtime / IOS_CAPTURE_RELATIVE
+    if receipt.get('files') != ios_capture_files(app):
+        raise SystemExit('Simulator capture App differs from its payload file inventory')
+    manifest = read_json(app / 'Contents/Resources/build.json')
+    if (identity != receipt.get('buildIdentity') or manifest.get('buildIdentity') != identity
+            or manifest.get('sourceSHA256') != sources
+            or manifest.get('signedWithProvisioningProfiles') != receipt['signedWithProvisioningProfiles']
+            or receipt.get('readiness') != ('platform_approval_required' if receipt['signedWithProvisioningProfiles'] else 'signing_required')):
+        raise SystemExit('Simulator capture component build identity differs')
+    for bundle, expected in [(app, 'dev.vilox.simulatorcapture'),
+                             (app / 'Contents/Library/SystemExtensions' / (IOS_CAPTURE_PROVIDER + '.systemextension'), IOS_CAPTURE_PROVIDER)]:
+        info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
+        if info.get('CFBundleIdentifier') != expected or not (bundle / 'Contents/MacOS' / info.get('CFBundleExecutable', '')).is_file():
+            raise SystemExit('Simulator capture bundle identity differs')
+        if receipt['signedWithProvisioningProfiles'] and not (bundle / 'Contents/embedded.provisionprofile').is_file():
+            raise SystemExit('Signed simulator capture component lacks its exact profile')
+    if receipt['signedWithProvisioningProfiles']:
+        run(['codesign', '--verify', '--deep', '--strict', app])
+    return receipt
+
+
+def ios_capture_files(app):
+    if app.is_symlink() or not app.is_dir():
+        raise SystemExit('Simulator capture application must be a real directory')
+    result = {}
+    for path in sorted(app.rglob('*')):
+        if path.is_symlink():
+            raise SystemExit('Simulator capture bundle contains an alias')
+        if path.is_file():
+            result[path.relative_to(app).as_posix()] = {'sha256': digest(path), 'size': path.stat().st_size}
+    return result
+
+
+def build(output, sign_identity=None, include_hub=False, unsigned=False, ios_capture_host_profile=None, ios_capture_provider_profile=None):
     selection = signing_selection(sign_identity, unsigned)
+    if bool(ios_capture_host_profile) != bool(ios_capture_provider_profile) or ios_capture_host_profile and not sign_identity:
+        raise SystemExit('Simulator capture signing requires --sign-identity and both --ios-capture profiles')
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
@@ -233,10 +326,10 @@ def build(output, sign_identity=None, include_hub=False, unsigned=False):
     # Frozen compile inputs and intermediate outputs belong to this build only;
     # final payloads, logs and provenance stay in the caller's candidate root.
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub)
+        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile, ios_capture_provider_profile)
 
 
-def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub):
+def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile=None, ios_capture_provider_profile=None):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -304,6 +397,7 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
     native = runtime / 'native'
     native.mkdir()
     build_ios_proxy_component(host, runtime)
+    ios_capture = build_ios_simulator_capture_component(host, runtime, sign_identity, ios_capture_host_profile, ios_capture_provider_profile)
     # Build both APKs from the same frozen source copy as this runtime. A package
     # name and output hash cannot prove that a pre-existing Demo APK is current.
     # Keep the production source graph: Android's JNI builder resolves its
@@ -359,7 +453,7 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'includeHub': include_hub, 'hub': hub_component,
-               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing}
+               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing, 'iosSimulatorCapture': ios_capture}
     if not stable:
         write_json(output / 'build-receipt.json', receipt)
         raise SystemExit(3)
@@ -409,6 +503,7 @@ def verify_runtime(runtime, manifest):
             raise SystemExit('Invalid payload entry: ' + name)
         if path.stat().st_size != entry['size'] or digest(path) != entry['sha256']:
             raise SystemExit('Payload hash/size mismatch: ' + name)
+    verify_ios_simulator_capture_component(runtime)
     proof = manifest.get('androidBuildProof', {})
     if proof.get('sourceTreeSha256') != manifest.get('sourceTreeSha256'):
         raise SystemExit('Android Mobile/Demo build proof does not match runtime source')
@@ -617,7 +712,9 @@ def install(plugin, destination):
                 previous.rename(destination)
             raise
     receipt.update({'sourcePromoted': True, 'runtime': str(immutable), 'backup': None,
-                    'codexCacheRefreshed': False, 'studioStarted': False})
+                    'codexCacheRefreshed': False, 'studioStarted': False,
+                    'iosSimulatorCapture': {**verify_ios_simulator_capture_component(immutable),
+                                            'installed': True, 'activatedByInstaller': False}})
     print(json.dumps(receipt))
     return receipt
 
@@ -649,7 +746,9 @@ def install_cli(plugin, destination):
         raise SystemExit('Installed CLI identity differs')
     print(json.dumps({'cli': str(destination), 'backup': None,
                       'version': compiled['version'], 'sourceTreeSha256': compiled['sourceTreeSha256'],
-                      'wrapperSha256': digest(destination), 'studioStarted': False}))
+                      'wrapperSha256': digest(destination), 'studioStarted': False,
+                      'iosSimulatorCapture': {**verify_ios_simulator_capture_component(runtime),
+                                              'installed': True, 'activatedByInstaller': False}}))
 
 
 def main():
@@ -660,6 +759,8 @@ def main():
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
     item.add_argument('--include-hub', action='store_true', help='also build a separate Hub component; never install or start it')
+    item.add_argument('--ios-capture-host-profile', type=Path, help='exact existing macOS host profile; requires provider profile and --sign-identity')
+    item.add_argument('--ios-capture-provider-profile', type=Path, help='exact existing macOS transparent provider profile; omitted profiles keep capture signing_required')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
@@ -668,9 +769,11 @@ def main():
             item.add_argument('--destination', type=Path, required=True)
     args = parser.parse_args()
     if args.action == 'build':
+        if bool(args.ios_capture_host_profile) != bool(args.ios_capture_provider_profile) or args.ios_capture_host_profile and not args.sign_identity:
+            parser.error('simulator capture requires --sign-identity and both --ios-capture-host-profile/--ios-capture-provider-profile')
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned)
+            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned, ios_capture_host_profile=args.ios_capture_host_profile, ios_capture_provider_profile=args.ios_capture_provider_profile)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.

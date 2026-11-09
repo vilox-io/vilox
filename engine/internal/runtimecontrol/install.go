@@ -19,7 +19,8 @@ type Installed struct {
 }
 
 // Install publishes one complete versioned runtime outside App and plugin caches.
-// Reusing a build reads its small manifests, never its full payload contents.
+// Reusing a build validates its manifests and the managed companion App.
+// It never hashes the full runtime payload.
 // Installation does not start an Engine or replace any running payload.
 func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 	lock, err := p.Lock(ctx, "bootstrap", true)
@@ -106,7 +107,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		}
 	}
 	if reuse && recoveryID == "" {
-		return active, nil
+		return active, p.installSimulatorCapture(ctx, filepath.Dir(active.Manifest), active.InstallationID)
 	}
 	engineLock, err := p.Lock(ctx, "engine", false)
 	if err != nil {
@@ -131,7 +132,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		return zero, err
 	}
 	if reuse {
-		return active, nil
+		return active, p.installSimulatorCapture(ctx, filepath.Dir(active.Manifest), active.InstallationID)
 	}
 	if manifest.InstallationID != "" {
 		// An explicitly selected installed payload already owns its durable files.
@@ -144,6 +145,9 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 			return zero, err
 		}
 		installed := Installed{Manifest: filepath.Join(source, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
+		if err = p.installSimulatorCapture(ctx, source, installed.InstallationID); err != nil {
+			return zero, err
+		}
 		return installed, p.Write("active", installed)
 	}
 	versions := filepath.Join(p.Root, "versions")
@@ -203,6 +207,9 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 		return zero, err
 	}
 	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
+	if err = p.installSimulatorCapture(ctx, destination, installed.InstallationID); err != nil {
+		return zero, err
+	}
 	return installed, p.Write("active", installed)
 }
 

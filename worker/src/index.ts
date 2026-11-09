@@ -28,6 +28,9 @@ export * from "./replay.js";
 export * from "./reporting.js";
 
 export {NetworkRequestExpectation} from "./network.js";
+export {JSONNumber,parseLosslessJSON} from "./json.js";
+export type {LosslessJSONValue} from "./json.js";
+export type {NetworkDecodedFlowResult,NetworkDecodedFlowOutput} from "./network.js";
 export type {NetworkWaitOptions,NetworkRecordedRequestOptions,NetworkAssertionOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle,NetworkRecordingHandle} from "./network.js";
 export type {RequestBodyMatch,RequestBodyArrayMatch,NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment} from "./generated/protocol.js";
 

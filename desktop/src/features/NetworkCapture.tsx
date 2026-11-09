@@ -27,6 +27,7 @@ const captureModes: Record<NetworkCaptureEnvironment["captureMode"], string> = {
   "app-vpn": "设备 VPN（按批准的 App 范围捕获）",
   "system-proxy": "系统 HTTP 代理",
   "emulator-proxy": "模拟器 HTTP 代理",
+  "transparent-proxy": "模拟器 App 透明代理",
 };
 const operations = { attach: "接入捕获", switch: "每次尝试切换", detach: "切离捕获", restore: "归还原配置" };
 const systemConsentStates: Record<CaptureSystemConsent["state"], string> = {

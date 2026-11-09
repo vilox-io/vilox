@@ -58,9 +58,10 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		handlers.Wait()
 	}()
 	if useH2 {
+		retiring.http2 = newHTTP2Retirement()
 		locked := &writeConn{Conn: conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second}
+		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError}
 		if err := http2.ConfigureServer(base, h2); err != nil {
 			protocolErr = errors.New("HTTP_TUNNEL_PROTOCOL_SETUP_FAILED")
 			return

@@ -115,7 +115,10 @@ func (s Service) Decode(ctx context.Context, workspace, flowID, pluginID, versio
 			}
 		}
 	}
-	result = contracts.NetworkFlowDecodeResult{PluginID: plugin.ID, PluginVersion: plugin.Version, DecoderID: decoderID, Output: decoded}
+	// Arbitrary decoder JSON may contain numbers outside a client's numeric
+	// range. Carry the original JSON text across RPC; the sealed artifact below
+	// retains the same typed output and source evidence.
+	result = contracts.NetworkFlowDecodeResult{PluginID: plugin.ID, PluginVersion: plugin.Version, DecoderID: decoderID, OutputJSON: string(encoded)}
 	// Account for the actual result plus the same outer RPC shape before writing
 	// a persistent artifact. Evidence IDs have this fixed host-generated length.
 	result.EvidenceID = "ev_" + strings.Repeat("0", 32)

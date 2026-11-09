@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "101b71a68ef6b859f1a2427ec897747a41b78b46654e093a77245b37307104a6"
+const SchemaHash = "fbd7f041aaef5adf605d0ce3560dd774399b5ac395f7b8c1806e0a85069ce4fd"
 const NativeSchemaHash = "baa9de950449a3ab261174dd81bd0c7eb1852c67c66827ab198bdbb9e2e454ea"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2629,6 +2629,7 @@ type NativeTargetSelector struct {
 	NodeID string `json:"nodeId"`
 }
 type NativeTransparentTransportFacts struct {
+	CaptureSourceID     string `json:"captureSourceId,omitempty,omitzero"`
 	TunnelID            string `json:"tunnelId"`
 	NativeConnectionID  string `json:"nativeConnectionId,omitempty,omitzero"`
 	OriginalDestination string `json:"originalDestination"`
@@ -2769,6 +2770,7 @@ type NetworkCaptureFacts struct {
 	EvidenceRefs          []string                       `json:"evidenceRefs"`
 	ResourceIDs           []string                       `json:"resourceIds"`
 	NativeCaptureID       string                         `json:"nativeCaptureId,omitempty,omitzero"`
+	IosSimulatorCaptureID string                         `json:"iosSimulatorCaptureId,omitempty,omitzero"`
 	IosPlanID             string                         `json:"iosPlanId,omitempty,omitzero"`
 	ErrorCode             string                         `json:"errorCode,omitempty,omitzero"`
 	CarrierID             string                         `json:"carrierId,omitempty,omitzero"`
@@ -2931,11 +2933,11 @@ type NetworkFieldsReadResult struct {
 	Facts      NetworkFieldFacts `json:"facts"`
 }
 type NetworkFlowDecodeResult struct {
-	PluginID      string           `json:"pluginId"`
-	PluginVersion string           `json:"pluginVersion"`
-	DecoderID     string           `json:"decoderId"`
-	EvidenceID    string           `json:"evidenceId"`
-	Output        FlowDecodeOutput `json:"output"`
+	PluginID      string `json:"pluginId"`
+	PluginVersion string `json:"pluginVersion"`
+	DecoderID     string `json:"decoderId"`
+	EvidenceID    string `json:"evidenceId"`
+	OutputJSON    string `json:"outputJSON"`
 }
 type NetworkFlowFact struct {
 	FlowID          string `json:"flowId"`
@@ -4388,4 +4390,4 @@ var Methods = map[string]MethodInfo{
 	"run.assign":                         {"run", true, false, "required", "test assign", "vilox_test_run", "run", "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "ceda486f53cabaf010b7d8608c1d714ae348f029aa9455043b4f0048c65afb14", "ios": "fc578ee5d8494a1f62fde0a9ecc3454763632b762c50a374af7e573e4570f095", "harmony": "e0912a3883e308929c765ae92c90acb5baf581eaeb26c4da4b3b7cd3a87f04b6"}
+var NativeSourceHashes = map[string]string{"android": "0fc7d6005e3d6845183edb80a9c916f645fd843624b70517fcd9b0dd06046c52", "ios": "fc578ee5d8494a1f62fde0a9ecc3454763632b762c50a374af7e573e4570f095", "harmony": "06d3bb52f0026b6277d75c610d7a1ddaada18dcaaa9b39f172b6a386162d012f"}

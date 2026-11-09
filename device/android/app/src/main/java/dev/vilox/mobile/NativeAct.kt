@@ -11,7 +11,7 @@ internal data class ActFrame(
     val app: String, val width: Int, val height: Int, val windowId: Int,
     val nodes: JSONArray, val identities: Map<String, Any>, val presentation: Long?, val generation: Long,
     val geometry: () -> TouchGeometry, val closeFrame: () -> Unit,
-    val captureSeq: String, val invalidatedReads: Long = 0,
+    val captureSeq: String, val invalidatedReads: Long = 0, val rotation: Int? = null,
 ) : java.io.Closeable { override fun close() = closeFrame() }
 internal data class ActScreenshot(val screenshot: String, val captureSeq: String, val app: String)
 internal data class ActTarget(val frame: ActFrame, val node: JSONObject?, val point: Pair<Float, Float>?, val bounds: TouchRect?,
@@ -154,7 +154,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             return ActTarget(frame, node, point, box, allowDescendantHit = scrollContainer, textInput = textInput)
         }
         fun equivalent(a: ActTarget, b: ActTarget): Boolean {
-            if (a.frame.width != b.frame.width || a.frame.height != b.frame.height || a.frame.windowId != b.frame.windowId) return false
+            if (a.frame.width != b.frame.width || a.frame.height != b.frame.height || a.frame.rotation != b.frame.rotation || a.frame.windowId != b.frame.windowId) return false
             if (a.bounds != b.bounds || a.point != b.point || a.ref != b.ref) return false
             if (a.ref != null) {
                 val identity = a.frame.identities[a.ref] ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
@@ -602,6 +602,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         .put("app", frame.app).put("windowId", frame.windowId).put("generation", frame.generation)
                         .put("sampledAtMs", (if (frame === firstSample) firstSampleAt else if (frame === lastSample) lastSampleAt else null) ?: JSONObject.NULL)
                         .put("presentationNs", frame.presentation ?: JSONObject.NULL).put("viewport", JSONArray(listOf(frame.width, frame.height)))
+                        .put("displayRotation", frame.rotation ?: JSONObject.NULL)
                         .put("sampleCount", sampleCount).put("invalidatedReads", frame.invalidatedReads)
                         .put("nodeCount", frame.identities.size).put("effect", effect).put("failure", terminalFailure ?: JSONObject.NULL).toString())
                     // Successful actions need only the small identity/target
@@ -631,6 +632,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         }
     }
     private fun inputFailure(completion: InputCompletion): String = when (completion.code) {
+        "INPUT_GEOMETRY_CHANGED" -> if (completion.effect == "not_applied") "TARGET_NOT_STABLE" else "INJECTION_UNCONFIRMED"
+        "INPUT_GEOMETRY_UNAVAILABLE" -> if (completion.effect == "not_applied") "TARGET_FACT_UNAVAILABLE" else "INJECTION_UNCONFIRMED"
         "TIMEOUT", "CANCELLED", "VERIFY_FAILED", "APP_NOT_FOREGROUND" -> completion.code
         "EXECUTION_SESSION_STOPPING" -> "CANCELLED"
         else -> if (completion.effect == "unknown") "INJECTION_UNCONFIRMED" else "INJECTION_FAILED"

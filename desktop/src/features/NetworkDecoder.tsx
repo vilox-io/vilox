@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { call, requestReference, type StudioRequestReference } from "../bridge";
-import { json } from "../components/ui";
+import { formatLosslessJSON, parseLosslessJSON } from "../lossless-json";
 import { StreamDecoder } from "./StreamDecoder";
 import type {
   NetworkDecoder,
   NetworkDecoderContext,
   NetworkFlowDecodeResult,
+  FlowDecodeOutput,
 } from "../generated/protocol";
 
 const statusLabels = {
@@ -24,10 +25,11 @@ export function NetworkDecoderResult({
   result: NetworkFlowDecodeResult;
   pluginName: string;
 }) {
+  const output = parseLosslessJSON(result.outputJSON) as FlowDecodeOutput;
   return (
     <div className="notice notice-block" role="status">
       <h4>
-        {pluginName} · {statusLabels[result.output.status]}
+        {pluginName} · {statusLabels[output.status]}
       </h4>
       <p>
         来源：<code>{result.pluginId}</code> · 版本{" "}
@@ -35,16 +37,16 @@ export function NetworkDecoderResult({
         <code>{result.decoderId}</code>
       </p>
       <p>
-        流量 <code>{result.output.flowId}</code> · 结果证据{" "}
+        流量 <code>{output.flowId}</code> · 结果证据{" "}
         <code>{result.evidenceId}</code>
       </p>
-      {result.output.status !== "decoded" && (
+      {output.status !== "decoded" && (
         <p className="warning-text">
           业务详情未完整解码。原始流量与证据仍可在下方查看。
         </p>
       )}
-      {!result.output.sections.length && <p>此解码器没有提供适用的详情。</p>}
-      {result.output.sections.map((section) => (
+      {!output.sections.length && <p>此解码器没有提供适用的详情。</p>}
+      {output.sections.map((section) => (
         <details key={section.id} open={section.status !== "decoded"}>
           <summary>
             {section.title} · {statusLabels[section.status]}
@@ -62,7 +64,7 @@ export function NetworkDecoderResult({
               ))}
             </p>
           )}
-          {section.data && <pre>{json(section.data)}</pre>}
+          {section.data && <pre>{formatLosslessJSON(section.data)}</pre>}
         </details>
       ))}
     </div>
@@ -384,7 +386,14 @@ export function NetworkDecoderPanel({
       {result && (
         <NetworkDecoderResult result={result.value} pluginName={result.name} />
       )}
-      <StreamDecoder workspace={workspace} flowId={flowId} online={online} decoder={selected} context={selectedContext} contextValid={!contextId || !!selectedContext} />
+      <StreamDecoder
+        workspace={workspace}
+        flowId={flowId}
+        online={online}
+        decoder={selected}
+        context={selectedContext}
+        contextValid={!contextId || !!selectedContext}
+      />
     </section>
   );
 }

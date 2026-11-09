@@ -9,6 +9,9 @@ import (
 )
 
 func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) ([]store.Doc, error) {
+	if isIOSSimulatorCapture(session) {
+		return n.iosSimulatorCaptureAdmissionLocked(ctx, session)
+	}
 	if isHostRouteCapture(session) {
 		return n.hostRouteProofLocked(ctx, session)
 	}
@@ -37,6 +40,9 @@ func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) 
 }
 
 func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.Doc, error) {
+	if isIOSSimulatorCapture(s) {
+		return n.iosSimulatorCaptureProofLocked(ctx, s)
+	}
 	if isHostRouteCapture(s) {
 		return n.hostRouteProofLocked(ctx, s)
 	}

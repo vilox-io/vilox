@@ -125,15 +125,16 @@ type Netplane struct {
 	CloseCaptureSource func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
 	FenceCaptureSource func(context.Context, string, string, string, string) (contracts.Device, error)
 	// Serializes source intents across route calls, which must run outside mu.
-	hostRouteMu   sync.Mutex
-	mu            sync.Mutex
-	listeners     map[string]*listener
-	carriers      map[string]*captureCarrierRuntime
-	drain         time.Duration
-	captureMemory *captureMemory
-	ruleMemory    *captureMemory
-	shuttingDown  bool
-	cursorKey     [32]byte
+	hostRouteMu         sync.Mutex
+	mu                  sync.Mutex
+	listeners           map[string]*listener
+	iosSimulatorBridges map[string]*iosSimulatorBridge
+	carriers            map[string]*captureCarrierRuntime
+	drain               time.Duration
+	captureMemory       *captureMemory
+	ruleMemory          *captureMemory
+	shuttingDown        bool
+	cursorKey           [32]byte
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
@@ -859,7 +860,7 @@ func sameSessionControl(a, b Session) bool {
 		a.Generation == b.Generation && a.State == b.State && a.BindingID == b.BindingID && a.Owner == b.Owner && a.Capture.ScopeHash == b.Capture.ScopeHash && a.Capture.GrantedRunID == b.Capture.GrantedRunID &&
 		a.RulesHash == b.RulesHash && a.MockSetID == b.MockSetID && a.MockRevision == b.MockRevision &&
 		a.RuleRevision == b.RuleRevision && slices.Equal(a.MockStates, b.MockStates) &&
-		a.RouteID == b.RouteID && a.Capture.Facts.NativeCaptureID == b.Capture.Facts.NativeCaptureID && a.Capture.Facts.HostRouteID == b.Capture.Facts.HostRouteID && a.Capture.Facts.HostRouteAttachmentID == b.Capture.Facts.HostRouteAttachmentID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
+		a.RouteID == b.RouteID && a.Capture.Facts.IosSimulatorCaptureID == b.Capture.Facts.IosSimulatorCaptureID && a.Capture.Facts.NativeCaptureID == b.Capture.Facts.NativeCaptureID && a.Capture.Facts.HostRouteID == b.Capture.Facts.HostRouteID && a.Capture.Facts.HostRouteAttachmentID == b.Capture.Facts.HostRouteAttachmentID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
 }
 
 func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (selected string, resultErr error) {
@@ -1028,6 +1029,9 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		}
 		// Engine loss invalidates the listener/client lifetime. Restore original
 		// resources, but never resurrect capture under a new address/generation.
+		if e = n.closeIOSSimulatorSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
+			return s, e
+		}
 		if e = n.CloseIOSPreparations(ctx, workspace, s.SessionID); e != nil {
 			return s, e
 		}
