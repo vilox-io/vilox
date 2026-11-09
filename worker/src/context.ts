@@ -13,8 +13,8 @@ import {duration} from "./duration.js";
 import {handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
-import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
-import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams,NetworkFlowDecodeResult} from "./generated/protocol.js";
+import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation,type NetworkDecodedFlowResult} from "./network.js";
+import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams} from "./generated/protocol.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -68,7 +68,7 @@ export interface TestContext {
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
     observe: ReturnType<typeof createNetworkScope>["observe"];
     capture: (match: NetworkRequestMatch, options?: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal }) => Promise<NetworkCapturedRequest>;
-    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options?: {signal?: AbortSignal}) => Promise<NetworkFlowDecodeResult>;
+    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options?: {signal?: AbortSignal}) => Promise<NetworkDecodedFlowResult>;
     record: (options?: AttemptNetRecordStartParams) => Promise<NetworkRecordingHandle>;
     replay: (assetPath: string) => Promise<NetworkMockHandle>;
     proxy: () => Promise<NetworkProxyEndpoint>;

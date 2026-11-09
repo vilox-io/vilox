@@ -1,5 +1,10 @@
 package dev.vilox.mobile
 
+/** Default-display coordinates retained by an admitted pointer operation. */
+internal data class InputDisplayGeometry(val rotation: Int, val width: Int, val height: Int) {
+    fun json() = org.json.JSONObject().put("rotation", rotation).put("width", width).put("height", height)
+}
+
 /** Private input geometry, separate from a node's native visible state and public bounds. */
 internal data class TouchRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val nonempty: Boolean get() = right > left && bottom > top

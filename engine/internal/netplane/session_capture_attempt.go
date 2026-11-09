@@ -16,6 +16,9 @@ func (n *Netplane) startIOSAttemptCapture(ctx context.Context, workspace string,
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &s); err != nil {
 		return false, err
 	}
+	if isIOSSimulatorCapture(s) {
+		return true, n.startIOSSimulatorAttempt(ctx, s, binding)
+	}
 	if s.Capture.Facts.Platform != "ios" {
 		return false, nil
 	}
@@ -27,7 +30,7 @@ func (n *Netplane) startIOSAttemptCapture(ctx context.Context, workspace string,
 		return true, err
 	}
 	if preparation.Plan.Scope == "shared-mac-host" {
-		return true, errIOSSimulatorIndependentProxyUnsupported
+		return true, errIOSSimulatorCaptureSetupRequired
 	}
 	if s.Owner.Kind != "run" || s.Owner.RunID != binding.OwnerID || s.Capture.GrantedRunID != binding.OwnerID || s.Capture.Scope.Authority.DefinitionHash != s.Owner.DefinitionHash || s.Capture.Grant.ScopeHash != s.Capture.ScopeHash {
 		return true, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
@@ -67,6 +70,9 @@ func (n *Netplane) detachIOSAttemptCapture(ctx context.Context, workspace string
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", endpoint.SessionID, workspace, &s); err != nil {
 		return false, err
 	}
+	if isIOSSimulatorCapture(s) {
+		return true, n.detachIOSSimulatorAttempt(ctx, s, endpoint)
+	}
 	if s.Capture.Facts.ProxyAttachmentID != "" {
 		r, _, err := n.attachmentRecord(ctx, s)
 		if err != nil {
@@ -104,6 +110,9 @@ func (n *Netplane) settleManualCapture(ctx context.Context, p contracts.NetworkS
 	if s.Handover.ManualCapture.Scope.Requested.Kind == "host-route" {
 		return s, errors.New("HOST_ROUTE_CAPTURE_SOURCE_HANDOVER_UNSUPPORTED")
 	}
+	if isIOSSimulatorCapture(s) {
+		return n.restoreIOSSimulatorManual(ctx, s)
+	}
 	if isHostRouteCapture(s) {
 		return s, nil
 	}
@@ -125,7 +134,7 @@ func (n *Netplane) settleManualCapture(ctx context.Context, p contracts.NetworkS
 			return s, err
 		}
 		if record.Plan.Scope == "shared-mac-host" {
-			return s, errIOSSimulatorIndependentProxyUnsupported
+			return s, errIOSSimulatorCaptureSetupRequired
 		}
 		record, err = n.IOSPreparation.manager.SetEndpoint(ctx, record.Plan.ID, record.Plan.Binding.ProxyAddress)
 		if err != nil || !record.ProxyVerified {
@@ -178,6 +187,9 @@ func (n *Netplane) readCaptureRouting(ctx context.Context, s Session) (contracts
 }
 
 func (n *Netplane) suspendSessionCapture(ctx context.Context, s Session) error {
+	if isIOSSimulatorCapture(s) {
+		return n.stopIOSSimulatorCapture(ctx, s)
+	}
 	if isHostRouteCapture(s) {
 		return n.closeHostRouteCapture(ctx, s)
 	}

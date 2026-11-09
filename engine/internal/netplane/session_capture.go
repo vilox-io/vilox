@@ -14,10 +14,11 @@ import (
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute/iospreparation"
+	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
 
-var errIOSSimulatorIndependentProxyUnsupported = errors.New("IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED")
+var errIOSSimulatorCaptureSetupRequired = errors.New(iossimcapture.SetupRequired)
 
 // Session owns product approval. Platform journals below it retain exact native
 // operation IDs and configuration CAS; a product grant cannot invent OS rights.
@@ -137,6 +138,9 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		}
 	}
 	resources := []string{"device-capture:" + s.DeviceID}
+	if device.Platform == "ios" && device.Kind == "simulator" && params.CaptureScope.Kind != "host-route" {
+		resources = append(resources, "ios-simulator-transparent-provider")
+	}
 	if params.CaptureScope.Kind == "host-route" {
 		resources = []string{"host-service-route:" + params.CaptureScope.HostRouteID}
 	}
@@ -170,7 +174,12 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	platform := device.Platform
 	if platform == "ios" && device.Kind == "simulator" && scope.Requested.Kind != "host-route" {
-		return s, errIOSSimulatorIndependentProxyUnsupported
+		if scope.Requested.Kind != "apps" || len(scope.ServiceIDs) != 0 {
+			return s, errors.New("IOS_SIMULATOR_CAPTURE_APP_SCOPE_REQUIRED")
+		}
+		if _, setupErr := iossimcapture.Resolve(ctx); setupErr != nil {
+			return s, setupErr
+		}
 	}
 	// The emulator uses its official HTTP proxy setting, never VPN admission.
 	if scope.Requested.Kind != "host-route" && !isHostRouteCapture(s) && platform == "harmony" && device.Kind == "simulator" {
@@ -208,6 +217,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				return s, err
 			}
 		case "ios":
+			if device.Kind == "simulator" {
+				break
+			}
 			if n.IOSPreparation == nil {
 				return s, ErrIOSWriterUnavailable
 			}
@@ -248,6 +260,14 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			}
 		}
 		return n.prepareHostRouteCapture(ctx, s, scope, device)
+	}
+	if platform == "ios" && device.Kind == "simulator" {
+		if isIOSSimulatorCapture(s) {
+			if err = n.closeIOSSimulatorSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
+				return s, err
+			}
+		}
+		return n.prepareIOSSimulatorCapture(ctx, s, scope, device)
 	}
 	if platform == "harmony" && device.Kind == "simulator" {
 		return n.prepareProxyAttachment(ctx, s, scope, device)
@@ -346,7 +366,7 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 			return s, err
 		}
 		if record.Plan.Scope == "shared-mac-host" {
-			return s, errIOSSimulatorIndependentProxyUnsupported
+			return s, errIOSSimulatorCaptureSetupRequired
 		}
 	}
 	if s.Capture.Grant.ScopeHash == s.Capture.ScopeHash && capturePermissionAdmissible(s.Capture) {
@@ -365,6 +385,9 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 	}
 	if isHostRouteCapture(s) {
 		return n.activateHostRouteCapture(ctx, s)
+	}
+	if isIOSSimulatorCapture(s) {
+		return n.authorizeIOSSimulatorCapture(ctx, s)
 	}
 	switch c.Facts.Platform {
 	case "harmony":
@@ -420,6 +443,9 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 	}
 	if isHostRouteCapture(s) {
 		return n.verifyHostRouteCapture(ctx, s)
+	}
+	if isIOSSimulatorCapture(s) {
+		return n.verifyIOSSimulatorCapture(ctx, s)
 	}
 	switch c.Facts.Platform {
 	case "harmony":
@@ -529,7 +555,7 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 		if result.Plan.Scope == "shared-mac-host" {
 			// Keep the original readback and cleanup owner. Verification must
 			// not reconnect a detached Mac proxy as simulator preparation.
-			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", errIOSSimulatorIndependentProxyUnsupported.Error()
+			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", errIOSSimulatorCaptureSetupRequired.Error()
 			return n.saveSessionCapture(ctx, s, c, "network.capture_independent_proxy_unavailable")
 		}
 		if result.ProxyVerified {
@@ -564,6 +590,9 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	}
 	if s.Capture.Facts.ProxyAttachmentID != "" {
 		return n.proxyAttachmentMaterials(ctx, s)
+	}
+	if isIOSSimulatorCapture(s) {
+		return n.iosSimulatorMaterials(ctx, s)
 	}
 	if s.Capture.Facts.Platform == "android" {
 		return n.androidCaptureMaterials(ctx, s)
@@ -628,10 +657,15 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 	case "ios":
 		out.CaptureMode = "system-proxy"
 		if device.Kind == "simulator" {
-			out.CaptureAvailable = false
-			out.CaptureErrorCode = errIOSSimulatorIndependentProxyUnsupported.Error()
-			out.Limitations = []string{"Independent iOS simulator capture is unavailable; Vilox does not change the Mac shared proxy or claim a fixed process list covers App relaunches", "A supported replacement requires a signed macOS Network Extension with the relevant entitlement and an explicit activation/approval lifecycle; this runtime does not provide that component", "URLSession per-session proxy settings would require target-App participation and cannot configure an unchanged external App", "UI testing and explicit host-service routes remain independent of general App capture"}
-			out.ManualSteps = []string{"当前 iOS 模拟器没有被 Vilox 验证的独立 HTTP(S) 代理接入；不会改动这台 Mac 的共享代理、路由或 DNS。", "完整独立接入需要新的签名 macOS Network Extension（透明代理 provider、Network Extension entitlement、安装与用户批准生命周期）；当前版本未包含该宿主组件，因此不能开始普通 App 抓包。", "不要把 URLSessionConfiguration 的 per-session 代理、App 启动环境变量或固定进程清单当作未改动 App 的通用接入或 App UID 证明。", "当前不会生成或安装 iOS simulator 的代理/信任材料；CA、HTTPS 信任和 App TLS 接受必须在真实接入路径具备后分别核对。若有明确拥有的 host-service route，可单独选择它进行 route-only 捕获；该路径只覆盖该路由的新连接，不代表一般 App 流量。"}
+			out.CaptureMode = "transparent-proxy"
+			out.RequestedScopes = []string{"apps"}
+			_, setupErr := iossimcapture.Resolve(ctx)
+			out.CaptureAvailable = setupErr == nil
+			if setupErr != nil {
+				out.CaptureErrorCode = iossimcapture.SetupRequired
+			}
+			out.Limitations = []string{"The signed macOS source-selective transparent provider preserves shared Mac proxy preferences, DNS and unselected flows; each new flow validates its full audit token and exact simulator/App path", "UDP/QUIC and unidentifiable delegated flows are outside this HTTP/TLS TCP carrier; source selection, CA trust and target-App HTTPS acceptance are separate facts"}
+			out.ManualSteps = iosSimulatorSetupSteps()
 			break
 		}
 		if n.IOSPreparation == nil {
@@ -705,8 +739,8 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 	if _, err := n.DB.Get(ctx, "device", deviceID, &device); err != nil {
 		return s, err
 	}
-	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" {
-		return reject(errIOSSimulatorIndependentProxyUnsupported.Error())
+	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" && !isIOSSimulatorCapture(s) {
+		return reject(iossimcapture.SetupRequired)
 	}
 	if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
 		return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
@@ -807,6 +841,20 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		if !slices.Contains(c.Facts.EvidenceRefs, r.ProofRef) {
 			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
 		}
+		return c, nil
+	}
+	if isIOSSimulatorCapture(s) {
+		if _, err := n.iosSimulatorCaptureProofLocked(ctx, s); err != nil {
+			return c, err
+		}
+		r, _, err := n.iosSimulatorRecord(ctx, s)
+		if err != nil {
+			return c, err
+		}
+		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+		c.Facts.ProxyVerified = false
+		c.Facts.RestoreVerified = true
+		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
 		return c, nil
 	}
 	switch c.Facts.Platform {

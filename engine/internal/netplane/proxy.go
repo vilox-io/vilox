@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 type boundKey struct{}
@@ -784,6 +785,12 @@ func (n *Netplane) websocket(l *listener, c *boundConn, w http.ResponseWriter, r
 		}
 		timer.Stop()
 	}
+	if complete {
+		// Hijack transfers net/http's reader too. Bytes read past the peer's
+		// terminal Close frame are not covered by the close handshake.
+		tail, _ := rw.Reader.Peek(rw.Reader.Buffered())
+		websocketTerminal(down, tail)
+	}
 	down.Close()
 	up.Close()
 	// Closing the two transport connections unblocks both pump readers. Their
@@ -828,9 +835,17 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 				return e
 			}
 		}
-		if _, e := w.Write(append(append(header, extra...), key...)); e != nil {
-			return e
+		closeFrame := header[0]&15 == 8
+		if closeFrame && (header[0] != 0x88 || header[1]&127 > 125 || length > 125 || length == 1 || (direction == "request") != (len(key) == 4)) {
+			return errors.New("WEBSOCKET_CLOSE_INVALID")
 		}
+		wireHeader := append(append(header, extra...), key...)
+		if count, e := w.Write(wireHeader); e != nil {
+			return e
+		} else if count != len(wireHeader) {
+			return io.ErrShortWrite
+		}
+		var closePayload []byte
 		payload := capture.beginFrame(length)
 		chunk := make([]byte, 32<<10)
 		for offset := uint64(0); offset < length; {
@@ -844,14 +859,19 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 			} else if count != len(part) {
 				return io.ErrShortWrite
 			}
-			if payload != nil {
+			if payload != nil || closeFrame {
 				if len(key) == 4 {
 					for i := range part {
 						part[i] ^= key[(offset+uint64(i))%4]
 					}
 				}
-				// Capacity was reserved before the frame; this append cannot grow.
-				payload.data = append(payload.data, part...)
+				if payload != nil {
+					// Capacity was reserved before the frame; this append cannot grow.
+					payload.data = append(payload.data, part...)
+				}
+				if closeFrame {
+					closePayload = append(closePayload, part...)
+				}
 			}
 			offset += size
 		}
@@ -859,7 +879,14 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 		frame := websocketFrame{Direction: direction, Seq: seq, Opcode: header[0] & 15, Fin: header[0]&128 != 0, RSV1: header[0]&64 != 0, RSV2: header[0]&32 != 0, RSV3: header[0]&16 != 0, Masked: len(key) == 4}
 		capture.add(frame, payload)
 
-		if header[0]&15 == 8 {
+		if closeFrame {
+			if len(closePayload) >= 2 {
+				code := binary.BigEndian.Uint16(closePayload[:2])
+				validCode := code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006 || code >= 3000 && code <= 4999
+				if !validCode || !utf8.Valid(closePayload[2:]) {
+					return errors.New("WEBSOCKET_CLOSE_INVALID")
+				}
+			}
 			return nil
 		}
 	}

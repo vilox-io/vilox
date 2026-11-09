@@ -10,11 +10,15 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 )
 
 type tunnelHTTPRetirement struct {
 	drainErr, actualCloseErr  error
+	carrierRetirementErr      error
+	protocolTerminalBasis     string
+	protocolTerminalFacts     map[string]any
 	applicationReadBytes      int64
 	applicationReadEOF        bool
 	applicationReadErr        error
@@ -50,10 +54,17 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	for key, err := range map[string]error{
 		"applicationReadError": r.applicationReadErr, "applicationHandoffError": r.applicationHandoffErr,
 		"drainError": r.drainErr, "actualCloseError": r.actualCloseErr, "closeContextError": r.closeContextErr,
+		"carrierRetirementError": r.carrierRetirementErr,
 	} {
 		if err != nil {
 			facts[key] = err.Error()
 		}
+	}
+	if r.protocolTerminalBasis != "" {
+		facts["protocolTerminalBasis"] = r.protocolTerminalBasis
+	}
+	if r.protocolTerminalFacts != nil {
+		facts["protocolTerminalFacts"] = r.protocolTerminalFacts
 	}
 	if r.drainFailureStage != "" {
 		facts["drainFailureStage"] = r.drainFailureStage
@@ -83,10 +94,12 @@ type retiringTunnelHTTPConn struct {
 	ctx              context.Context
 	physical         net.Conn
 	readMu           sync.Mutex
+	writeMu          sync.Mutex
 	mu               sync.Mutex
 	closing          bool
 	result           tunnelHTTPRetirement
 	applicationTail  hash.Hash
+	http2            *http2Retirement
 	once             sync.Once
 	closeOnce        sync.Once
 	stopCancellation func() bool
@@ -132,7 +145,13 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	if closing {
 		return 0, io.EOF
 	}
+	if c.http2 != nil {
+		b = b[:c.http2.readLimit(len(b))]
+	}
 	n, err := c.Conn.Read(b)
+	if c.http2 != nil && n != 0 {
+		c.http2.observe(b[:n], true)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.result.applicationReadBytes += int64(n)
@@ -144,14 +163,9 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 		c.result.applicationHandoffBytes += int64(n)
 		_, _ = c.applicationTail.Write(b[:n])
 		c.result.applicationHandoffErr = err
-		// Close's temporary read deadline joins the protocol reader. That
-		// reader must not resume HTTP parsing while the owner drains.
-		if err != nil {
-			var timeout net.Error
-			if !errors.Is(err, io.EOF) && !(errors.As(err, &timeout) && timeout.Timeout()) {
-				c.result.drainErr = errors.Join(c.result.drainErr, err)
-			}
-		}
+		// Close owns classification after joining this reader. The temporary
+		// deadline itself is not a failed peer drain; other errors and every
+		// intercepted byte remain in its retirement receipt.
 		return 0, io.EOF
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -160,6 +174,76 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	c.result.protocolReadBytes += int64(n)
 	c.result.protocolReadEOF = c.result.protocolReadEOF || errors.Is(err, io.EOF)
 	return n, err
+}
+
+func (c *retiringTunnelHTTPConn) Write(b []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	closing := c.closing
+	c.mu.Unlock()
+	if closing {
+		return 0, net.ErrClosed
+	}
+	n, err := c.Conn.Write(b)
+	if c.http2 != nil {
+		c.http2.observe(b[:n], false)
+		if err != nil || n != len(b) {
+			c.http2.countError("write_failed")
+		}
+	}
+	return n, err
+}
+
+// The WebSocket owner has joined both pumps and forwarded both valid Close
+// frames. Its hijacked reader may still hold read-ahead: retain that tail as
+// unparsed evidence rather than turning it into protocol completion.
+func websocketTerminal(conn net.Conn, tail []byte) {
+	for {
+		switch typed := conn.(type) {
+		case *notifyConn:
+			conn = typed.Conn
+		case *boundConn:
+			conn = typed.Conn
+		case *bufferedConn:
+			conn = typed.Conn
+		case *retiringTunnelHTTPConn:
+			typed.mu.Lock()
+			typed.result.protocolTerminalBasis = "websocket_close_handshake"
+			typed.result.applicationTailBytes += int64(len(tail))
+			_, _ = typed.applicationTail.Write(tail)
+			typed.mu.Unlock()
+			return
+		default:
+			return
+		}
+	}
+}
+
+// These are carrier teardown failures, not EOF. They may be separated from
+// protocol integrity only after an explicit protocol terminal and an empty
+// observed tail. Timeouts, TLS errors, cancellation and parser errors retain
+// their original failure classification.
+func terminalCarrierError(err error) bool {
+	if err == syscall.ECONNRESET || err == syscall.ENOTCONN || err == syscall.EPIPE {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !terminalCarrierError(cause) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return terminalCarrierError(wrapped.Unwrap())
+	}
+	return false
 }
 
 func (c *retiringTunnelHTTPConn) closeSocket() {
@@ -197,21 +281,51 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		c.mu.Lock()
 		c.closing = true
 		c.mu.Unlock()
-		// H2 can leave its frame reader inside Read when it closes its
-		// connection. Interrupt and join that read before taking ownership;
-		// this deadline is a handoff, not a peer-wait timeout.
+		// Join the protocol reader before examining framing or draining. This
+		// temporary deadline is a handoff, never evidence of peer termination.
 		stage := "interrupt_protocol_read"
 		err := c.Conn.SetReadDeadline(time.Now())
 		c.readMu.Lock()
 		defer c.readMu.Unlock()
+		// Flush receipts must be stable when GOAWAY and END_STREAM are
+		// examined. Fence new writes and join an in-flight server writer.
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
 		if err == nil {
 			stage = "restore_read_deadline"
 			err = c.Conn.SetReadDeadline(time.Time{})
 		}
+		c.mu.Lock()
+		if c.http2 != nil {
+			terminal, facts, protocolErr := c.http2.terminal()
+			err = errors.Join(err, protocolErr)
+			c.result.protocolTerminalFacts = facts
+			if terminal {
+				c.result.protocolTerminalBasis = "http2_graceful_goaway"
+			}
+		}
+		terminal := c.result.protocolTerminalBasis != ""
+		readErr, handoffErr := c.result.applicationReadErr, c.result.applicationHandoffErr
+		c.mu.Unlock()
+		var carrierErr error
+		separateCarrier := func(observed error) error {
+			if terminal && terminalCarrierError(observed) {
+				carrierErr = errors.Join(carrierErr, observed)
+				return nil
+			}
+			return observed
+		}
+		// Protocol termination can explain a later carrier reset, never a
+		// parser/TLS failure or cancellation. Preserve both original reads.
+		err = errors.Join(err, separateCarrier(readErr))
+		var timeout net.Error
+		if handoffErr != nil && !errors.Is(handoffErr, io.EOF) && !(errors.As(handoffErr, &timeout) && timeout.Timeout()) {
+			err = errors.Join(err, separateCarrier(handoffErr))
+		}
 		if err == nil {
 			if secure := tunnelHTTPUnderlyingTLS(c.Conn); secure != nil {
 				stage = "tls_close_write"
-				err = secure.CloseWrite()
+				err = separateCarrier(secure.CloseWrite())
 			}
 		}
 		if err == nil {
@@ -219,7 +333,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			var writer interface{ CloseWrite() error }
 			writer, err = tunnelHTTPWriteCloser(c.physical)
 			if err == nil {
-				err = writer.CloseWrite()
+				err = separateCarrier(writer.CloseWrite())
 			}
 		}
 		var applicationTail, rawTail int64
@@ -231,13 +345,13 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			applicationAttempted = true
 			applicationTail, err = io.Copy(c.applicationTail, c.Conn)
 			applicationEOF = err == nil
+			err = separateCarrier(err)
 			if err == nil && c.physical != c.Conn {
-				// TLS EOF proves close_notify, not TCP EOF. Keep reading the
-				// original buffered carrier until its actual FIN as well.
 				stage = "raw_drain"
 				rawAttempted = true
 				rawTail, err = io.Copy(rawDigest, c.physical)
 				rawEOF = err == nil
+				err = separateCarrier(err)
 			}
 		}
 		c.mu.Lock()
@@ -245,6 +359,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			c.result.drainFailureStage = stage
 		}
 		c.result.closeContextErr = c.ctx.Err()
+		c.result.carrierRetirementErr = carrierErr
 		c.result.drainErr = errors.Join(c.result.drainErr, err, c.result.closeContextErr)
 		c.result.applicationReadBytes += applicationTail
 		c.result.applicationReadEOF = c.result.applicationReadEOF || applicationEOF

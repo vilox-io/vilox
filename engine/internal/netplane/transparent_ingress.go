@@ -116,10 +116,14 @@ func (t *transparentIngress) facts(authority string) *contracts.NativeTransparen
 	}
 	serverName := t.serverName
 	t.mu.Unlock()
-	return &contracts.NativeTransparentTransportFacts{TunnelID: t.id, Protocol: t.protocol,
+	facts := &contracts.NativeTransparentTransportFacts{TunnelID: t.id, Protocol: t.protocol,
 		NativeConnectionID:  t.nativeConnectionID,
 		OriginalDestination: t.original.String(), DialDestination: destination,
 		ServerName: serverName, HttpAuthority: authority, OverrideHost: override}
+	if t.c.capture != nil {
+		facts.CaptureSourceID = t.c.capture.Owner.CaptureID
+	}
+	return facts
 }
 
 func transparentRequestFacts(r *http.Request) *contracts.NativeTransparentTransportFacts {

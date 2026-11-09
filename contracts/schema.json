@@ -13107,8 +13107,9 @@
           "type": "string",
           "minLength": 1
         },
-        "output": {
-          "$ref": "#/$defs/FlowDecodeOutput"
+        "outputJSON": {
+          "type": "string",
+          "description": "Lossless JSON text of the decoder output. Integer tokens retain their exact numeric spelling; consumers must not round them through a JavaScript number."
         }
       },
       "required": [
@@ -13116,7 +13117,7 @@
         "pluginVersion",
         "decoderId",
         "evidenceId",
-        "output"
+        "outputJSON"
       ],
       "additionalProperties": false
     },
@@ -18718,6 +18719,11 @@
     "NativeTransparentTransportFacts": {
       "type": "object",
       "properties": {
+        "captureSourceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Authenticated capture source identity, populated only by an Engine-owned capture bridge; unavailable to public proxy clients."
+        },
         "tunnelId": {
           "type": "string",
           "minLength": 1
@@ -20068,6 +20074,10 @@
           "type": "string",
           "minLength": 1
         },
+        "iosSimulatorCaptureId": {
+          "type": "string",
+          "minLength": 1
+        },
         "iosPlanId": {
           "type": "string",
           "minLength": 1
@@ -20467,7 +20477,8 @@
           "enum": [
             "app-vpn",
             "system-proxy",
-            "emulator-proxy"
+            "emulator-proxy",
+            "transparent-proxy"
           ],
           "description": "The platform-supported ingress family. captureAvailable separately states whether this runtime can prepare that mode."
         },

@@ -3,7 +3,11 @@ package dev.vilox.mobile
 /** An admitted input owns every event and every closing event in its sequence. */
 data class TouchPoint(val id: Int, val x: Float, val y: Float)
 data class NativeEvent(val kind: String, val action: String, val code: Int = 0, val x: Float = 0f, val y: Float = 0f, val down: Long = 0, val time: Long = 0, val metaState: Int = 0, val scanCode: Int = 0, val repeatCount: Int = 0, val flags: Int = 0, val deviceId: Int = -1, val source: Int = 257, val pointers: List<TouchPoint> = emptyList(), val actionIndex: Int = 0)
-interface InputSink { fun inject(event: NativeEvent): Boolean }
+interface InputSink {
+    /** Read-only admission before ownership or a possible native mutation begins. */
+    fun beforeInject(event: NativeEvent) {}
+    fun inject(event: NativeEvent): Boolean
+}
 /** One operation's temporary event ownership; nothing is written to disk. */
 internal data class InputCompletion(val status: String, val code: String, val partial: Boolean,
     val effect: String = if (partial) "unknown" else if (status == "completed") "applied" else "not_applied")
@@ -40,6 +44,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     fun send(event: NativeEvent): Boolean {
         check(!closed) { "sequence already closed" }
         checkActive()
+        sink.beforeInject(event)
         if (event.kind == "touch") contact = event
         if (event.kind == "key" && event.action == "down") keys[event.code] = event
         mutationsStarted++
@@ -102,6 +107,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         val effect = when {
             mutationsStarted == 0 -> "not_applied"
             completionUnavailable || rejectedMutation -> "unknown"
+            // A changed coordinate system after DOWN leaves receiver/effect
+            // unknown even when every emitted SDK event completed normally.
+            aborted in setOf("INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE") -> "unknown"
             events > 0 -> "applied"
             else -> "unknown"
         }

@@ -39,6 +39,9 @@ func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 // Keep the retiring session registered until its producers and exact route
 // have been reconciled. Other sessions retain their independent listeners.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
+	if err := n.closeIOSSimulatorSessionCapture(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
 	if err := n.closeHostRouteSessionCapture(ctx, workspace, id, shutdown); err != nil {
 		return err
 	}
