@@ -116,9 +116,9 @@ func flowDecode(ctx context.Context, data []byte, descriptor string) (bilibili.F
 			result.Sections = append(result.Sections, section)
 			continue
 		}
-		if !complete {
+		if !complete && !(direction == "request" && flow.RequestComplete) {
 			section.Status = "partial"
-			section.Error = &bilibili.DetailError{Code: "INCOMPLETE_FLOW", Message: "Body decoding requires a closed, complete flow; original traffic remains available."}
+			section.Error = &bilibili.DetailError{Code: "INCOMPLETE_FLOW", Message: "Body decoding requires a complete direction: a committed request upload or a closed, complete response; original traffic remains available."}
 			result.Sections = append(result.Sections, section)
 			continue
 		}
@@ -127,11 +127,16 @@ func flowDecode(ctx context.Context, data []byte, descriptor string) (bilibili.F
 			section.EvidenceIDs = []string{ref}
 		}
 		if bodyErr != nil {
-			section.Status = "unsupported"
-			if bodyErr.Error() == "PAYLOAD_IDENTITY_MISMATCH" {
-				section.Status = "error"
+			section.Status = "error"
+			code := bodyErr.Error()
+			switch code {
+			case "PAYLOAD_REQUIRED":
+				section.Status = "unsupported"
+			case "PAYLOAD_IDENTITY_MISMATCH":
+			default:
+				code = "HTTP_CONTENT_DECODE_FAILED"
 			}
-			section.Error = &bilibili.DetailError{Code: bodyErr.Error(), Message: "Supply this flow's complete HTTP-content-decoded evidence payload."}
+			section.Error = &bilibili.DetailError{Code: code, Message: bodyErr.Error()}
 			result.Sections = append(result.Sections, section)
 			continue
 		}
@@ -247,16 +252,6 @@ func flowBody(flow contracts.Flow, direction string, payloads map[string][]byte)
 	if direction == "response" {
 		ref, decodedRef, encoding, hash, size = flow.ResponseBodyRef, flow.ResponseDecodedBodyRef, flow.ResponseContentEncoding, flow.ResponseHash, flow.ResponseSize
 	}
-	if decodedRef != "" {
-		body, exists := payloads[decodedRef]
-		if !exists {
-			return nil, decodedRef, errors.New("PAYLOAD_REQUIRED")
-		}
-		return body, decodedRef, nil
-	}
-	if encoding != "" && encoding != "identity" {
-		return nil, ref, errors.New("HTTP_DECODED_PAYLOAD_REQUIRED")
-	}
 	body, exists := payloads[ref]
 	if ref == "" || !exists {
 		return nil, ref, errors.New("PAYLOAD_REQUIRED")
@@ -264,7 +259,17 @@ func flowBody(flow contracts.Flow, direction string, payloads map[string][]byte)
 	if hash != "" && digest.Hash(body) != hash || size != "" && fmt.Sprint(len(body)) != size {
 		return nil, ref, errors.New("PAYLOAD_IDENTITY_MISMATCH")
 	}
-	return body, ref, nil
+	if decodedRef != "" {
+		body, exists := payloads[decodedRef]
+		if !exists {
+			return nil, decodedRef, errors.New("PAYLOAD_REQUIRED")
+		}
+		return body, decodedRef, nil
+	}
+	// The request publisher seals original wire bytes before an upstream
+	// response finishes. Decode those exact bytes when no derived body exists.
+	decoded, err := netplane.DecodeHTTPContent(body, encoding)
+	return decoded, ref, err
 }
 
 func finishSection(section *bilibili.FlowSection, value any, err error) {

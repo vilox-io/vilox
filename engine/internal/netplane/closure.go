@@ -210,7 +210,7 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	}
 	n.mu.Unlock()
 	if listener == nil {
-		return contracts.Binding{}, nil
+		return contracts.Binding{}, n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, owner, "")
 	}
 	n.mu.Lock()
 	endpoints := []contracts.NetworkAttemptEndpoint{}

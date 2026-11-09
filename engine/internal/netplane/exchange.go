@@ -80,17 +80,18 @@ func exchangeBound(exchange contracts.NetworkExchange) int {
 	return 2048 + requestBound(exchange.Request) + requestBound(exchange.ForwardedRequest) + responseBound(exchange.Response) + responseBound(exchange.DeliveredResponse)
 }
 
-// WroteRequest is a distinct producer receipt: RoundTrip may return the response
-// while the transport's body writer is still active. Each connection attempt is
-// accounted independently, including retries that the HTTP transport itself owns.
+// Transport return and request-body retirement are independent producer receipts.
+// GotConn has no matching WroteRequest on some HTTP/2 admission/header failures;
+// WroteRequest describes wire completion, not the lifetime of a body reader.
+// The handler/tunnel still owns response publication and socket retirement.
 type outgoingTrace struct {
-	mu                            sync.Mutex
-	binding                       *runtimeBinding
-	headers, trailers             http.Header
-	headersDone                   bool
-	active                        int
-	returned, closed, writeFailed bool
-	done                          chan struct{}
+	mu                                          sync.Mutex
+	binding                                     *runtimeBinding
+	headers, trailers                           http.Header
+	headersDone                                 bool
+	active                                      int
+	returned, closed, wroteRequest, writeFailed bool
+	done                                        chan struct{}
 }
 
 func newOutgoingTrace(binding *runtimeBinding) *outgoingTrace {
@@ -108,11 +109,10 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 		GotConn: func(httptrace.GotConnInfo) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
-			trace.active++
-			trace.binding.Active.Add(1)
 			trace.headers = http.Header{}
 			trace.trailers = http.Header{}
 			trace.headersDone = false
+			trace.wroteRequest = false
 		},
 		WroteHeaderField: func(key string, values []string) {
 			trace.mu.Lock()
@@ -129,15 +129,85 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
-			if trace.active > 0 {
-				trace.active--
-				trace.binding.Active.Add(-1)
-			}
+			trace.wroteRequest = true
 			trace.writeFailed = trace.writeFailed || info.Err != nil
-			trace.completeLocked()
 		},
 	})
 }
+
+// The RoundTripper contract requires Body.Close even on errors, possibly after
+// RoundTrip returns. Keep the empty-body sentinel intact: wrapping http.NoBody
+// changes HTTP/2's END_STREAM boundary. A real body instead retains its captured
+// buffers until Close has returned and every admitted Read has finished.
+func (trace *outgoingTrace) body(body io.ReadCloser) io.ReadCloser {
+	if body == nil || body == http.NoBody {
+		return body
+	}
+	trace.mu.Lock()
+	trace.active++
+	trace.binding.Active.Add(1)
+	trace.mu.Unlock()
+	return &outgoingBody{body: body, trace: trace}
+}
+
+type outgoingBody struct {
+	body      io.ReadCloser
+	trace     *outgoingTrace
+	mu        sync.Mutex
+	reads     int
+	closing   bool
+	closed    bool
+	retired   bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (body *outgoingBody) Read(data []byte) (int, error) {
+	body.mu.Lock()
+	if body.closing {
+		body.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	body.reads++
+	body.mu.Unlock()
+	defer func() {
+		body.mu.Lock()
+		defer body.mu.Unlock()
+		body.reads--
+		body.retireLocked()
+	}()
+	return body.body.Read(data)
+}
+
+func (body *outgoingBody) Close() error {
+	body.closeOnce.Do(func() {
+		body.mu.Lock()
+		body.closing = true
+		body.mu.Unlock()
+		body.closeErr = body.body.Close()
+		if body.closeErr != nil {
+			body.trace.binding.recordCleanupFailure(body.closeErr)
+		}
+		body.mu.Lock()
+		defer body.mu.Unlock()
+		body.closed = true
+		body.retireLocked()
+	})
+	return body.closeErr
+}
+
+func (body *outgoingBody) retireLocked() {
+	if !body.closed || body.reads != 0 || body.retired {
+		return
+	}
+	body.retired = true
+	body.trace.mu.Lock()
+	defer body.trace.mu.Unlock()
+	body.trace.active--
+	body.trace.binding.Active.Add(-1)
+	body.trace.completeLocked()
+}
+
 func (trace *outgoingTrace) returnedFromTransport() {
 	trace.mu.Lock()
 	defer trace.mu.Unlock()
@@ -184,7 +254,7 @@ func (trace *outgoingTrace) snapshot(request *http.Request) (contracts.NetworkRe
 	if value := headers.Get("Transfer-Encoding"); value != "" {
 		metadata.TransferEncoding = strings.Split(value, ",")
 	}
-	return metadata, true, trace.closed && !trace.writeFailed
+	return metadata, true, trace.closed && trace.wroteRequest && !trace.writeFailed
 }
 
 type streamWriter struct {

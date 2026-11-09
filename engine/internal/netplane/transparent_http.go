@@ -49,7 +49,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		handlers.Add(1)
 		admission.Unlock()
 		defer handlers.Done()
-		handler.ServeHTTP(out, in)
+		handler.ServeHTTP(out, in.WithContext(context.WithValue(in.Context(), tunnelHTTPRetirementKey{}, retiring)))
 	})
 	defer func() {
 		admission.Lock()

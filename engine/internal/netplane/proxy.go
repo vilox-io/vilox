@@ -735,7 +735,7 @@ func (n *Netplane) websocket(l *listener, c *boundConn, w http.ResponseWriter, r
 	if !ok {
 		return false, errors.New("upgrade unavailable")
 	}
-	down, rw, e := h.Hijack()
+	down, rw, e := tunnelHTTPHijack(r.Context(), h)
 	if e != nil {
 		return false, e
 	}
