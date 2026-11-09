@@ -54,8 +54,9 @@ type captureOwner struct {
 	Activated      bool                   `json:"activatedByInstaller"`
 }
 
-// All entry points, including Studio's first launch, publish the same complete
-// companion under the bootstrap lock. Installation never activates an extension.
+// All entry points validate the same complete companion under the bootstrap
+// lock. A verified active/approval-pending owner is deferred, never replaced.
+// Installation never activates or deactivates an extension.
 func (p Paths) installSimulatorCapture(ctx context.Context, base, installationID string) error {
 	manifest, err := payload.Load(filepath.Join(base, "manifest.json"))
 	if err != nil {
@@ -170,16 +171,26 @@ func (p Paths) installSimulatorCapture(ctx context.Context, base, installationID
 				return err
 			}
 			if err = captureReplacementIdle(ctx, destination, owner.BuildIdentity); err != nil {
+				var deferred *simulatorCaptureDeferred
+				if errors.As(err, &deferred) {
+					return deferredSimulatorCapture(deferred.Pending.Reason, candidate.BuildIdentity, owner.BuildIdentity, destination)
+				}
 				return err
 			}
 		}
-		output, e := exec.CommandContext(ctx, "/usr/sbin/lsof", "-t", "+D", destination).Output()
-		var exit *exec.ExitError
-		if len(bytes.TrimSpace(output)) > 0 {
-			return errors.New("IOS_SIMULATOR_CAPTURE_REPLACEMENT_REQUIRES_STOP")
+		command := exec.CommandContext(ctx, "/usr/sbin/lsof", "-t", "+D", destination)
+		var diagnostic bytes.Buffer
+		command.Stderr = &diagnostic
+		output, e := command.Output()
+		if diagnostic.Len() != 0 {
+			return errors.New("IOS_SIMULATOR_CAPTURE_PROCESS_STATUS_UNAVAILABLE")
 		}
-		if e != nil && (!errors.As(e, &exit) || exit.ExitCode() != 1) {
+		var exit *exec.ExitError
+		if e != nil && (!errors.As(e, &exit) || exit.ExitCode() != 1 || len(bytes.TrimSpace(output)) != 0) {
 			return fmt.Errorf("IOS_SIMULATOR_CAPTURE_PROCESS_STATUS_UNAVAILABLE: %w", e)
+		}
+		if len(bytes.TrimSpace(output)) > 0 {
+			return deferredSimulatorCapture("IOS_SIMULATOR_CAPTURE_REPLACEMENT_REQUIRES_STOP", candidate.BuildIdentity, owner.BuildIdentity, destination)
 		}
 	}
 	if err = localipc.SecureDir(ownerDir); err != nil {
@@ -279,16 +290,26 @@ func captureReplacementIdle(ctx context.Context, app, identity string) error {
 	var state struct {
 		Identity   string `json:"buildIdentity"`
 		Properties *[]struct {
-			Enabled  bool `json:"enabled"`
-			Awaiting bool `json:"awaitingUserApproval"`
+			BundleID string `json:"bundleID"`
+			Enabled  *bool  `json:"enabled"`
+			Awaiting *bool  `json:"awaitingUserApproval"`
 		} `json:"properties"`
 	}
 	if json.Unmarshal(lines[len(lines)-1], &state) != nil || state.Identity != identity || state.Properties == nil {
 		return errors.New("IOS_SIMULATOR_CAPTURE_ACTIVATION_STATUS_UNAVAILABLE")
 	}
+	// Validate the whole readback before interpreting any known busy fact.
 	for _, property := range *state.Properties {
-		if property.Enabled || property.Awaiting {
-			return errors.New("IOS_SIMULATOR_CAPTURE_REPLACEMENT_REQUIRES_DEACTIVATION")
+		if property.BundleID != iossimcapture.ProviderID || property.Enabled == nil || property.Awaiting == nil {
+			return errors.New("IOS_SIMULATOR_CAPTURE_ACTIVATION_STATUS_UNAVAILABLE")
+		}
+	}
+	for _, property := range *state.Properties {
+		if *property.Awaiting {
+			return deferredSimulatorCapture("IOS_SIMULATOR_CAPTURE_SYSTEM_APPROVAL_REQUIRED", "", identity, app)
+		}
+		if *property.Enabled {
+			return deferredSimulatorCapture("IOS_SIMULATOR_CAPTURE_REPLACEMENT_REQUIRES_DEACTIVATION", "", identity, app)
 		}
 	}
 	return nil

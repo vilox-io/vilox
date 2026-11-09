@@ -340,6 +340,7 @@ export interface NativeNetworkCaptureStopRequest {
   timeoutMs: number;
 }
 export interface NativeObservationRequest {
+  fields?: Array<string>;
   sessionId: string;
   projection: ObservationProjection;
 }

@@ -57,6 +57,21 @@ func nativeTransportGap(event vpntunnel.Event) string {
 		return "native_event_unrecognized"
 	}
 	switch event.Kind {
+	case "udp_opened":
+		endpoint, valid := nativeDNSDestination(event.Destination)
+		// Only the current TUN-boundary producer makes socket opening pure
+		// metadata: every earlier UDP packet was published before stack delivery.
+		if valid && event.PacketSource == vpntunnel.PacketIOProducer && event.Destination.Protocol == "udp" &&
+			event.Destination.NativeConnectionID == "" && !nativeVirtualDNSAddress(endpoint.Addr()) &&
+			event.ActualDestination == event.Destination.OriginalDestination && event.Error == "" &&
+			event.Relay == nil && event.TCPInspection == nil && event.Packet == nil {
+			return ""
+		}
+		return "native_event_unrecognized"
+	case "tun_packet":
+		// Raw immutable bytes, not a kind/port hint, establish exclusion for
+		// each packet. Fragments and unknown transports retain their gaps.
+		return "native_transport_undecoded"
 	case "tcp_observed":
 		if event.Error == "" && (event.Destination.Protocol == "http" || event.Destination.Protocol == "tls") {
 			return ""

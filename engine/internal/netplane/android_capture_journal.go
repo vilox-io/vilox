@@ -308,7 +308,7 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 			}
 			gaps = append(gaps, fact)
 			var native vpntunnel.Event
-			if json.Unmarshal([]byte(event.EventJson), &native) == nil && native.EmptyBeforeApplication() {
+			if json.Unmarshal([]byte(event.EventJson), &native) == nil && (native.EmptyBeforeApplication() || nativePacketRetainable(native)) {
 				nativeProofs = append(nativeProofs, event)
 			}
 		}

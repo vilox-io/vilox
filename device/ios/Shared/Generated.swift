@@ -341,6 +341,7 @@ struct NativeNetworkCaptureStopRequest: Codable {
   var `timeoutMs`: Int64
 }
 struct NativeObservationRequest: Codable {
+  var `fields`: [String]?
   var `sessionId`: String
   var `projection`: ObservationProjection
 }

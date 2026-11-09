@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "646de165bdddcc58f1dae9ad4040e52f553da7e21299452d63e3093b000051d2"
-const NativeSchemaHash = "0e2fd167edaa214cdae9968281913314444af54fc682f0a3cc4d2bb90a337afd"
+const SchemaHash = "df0a58efa886c10b6972893f703d91c9072d14b2738e935da485fe8026ab042c"
+const NativeSchemaHash = "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2529,6 +2529,7 @@ type NativeNetworkCaptureStopRequest struct {
 	TimeoutMs       int64                     `json:"timeoutMs"`
 }
 type NativeObservationRequest struct {
+	Fields     []string              `json:"fields,omitempty,omitzero"`
 	SessionID  string                `json:"sessionId"`
 	Projection ObservationProjection `json:"projection"`
 }
@@ -4395,4 +4396,4 @@ var Methods = map[string]MethodInfo{
 	"run.assign":                         {"run", true, false, "required", "test assign", "vilox_test_run", "run", "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "86419bdea9d05d196e2407d2d35d10e6f0f113ccb9403055d25fffba6dbb95e4", "ios": "e058b33084e06773ce7315a37e03a98b9533d8fcd27bb991406102a69de72f3c", "harmony": "858d86dd817d6a3bcde196cf5d6936c87f61c603e218debd3bfa23b6f71cd296"}
+var NativeSourceHashes = map[string]string{"android": "518633963a252c9e190036998e56257001d7c92112aed1804cab0f9398640878", "ios": "c19abe3ec8480bc3e12395ac77a05dfb9ca8c0182f781ba4f384229896e3044d", "harmony": "59ae1fb78d1245d2f12391cd09442f8516461bedd6589bbf77ea5bfddfeece4e"}

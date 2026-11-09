@@ -100,8 +100,9 @@ type nativePreapplicationEvidence struct {
 	NativeEvents []contracts.NativeNetworkCaptureEvent `json:"nativeEvents,omitempty"`
 }
 
-// Native journal rows, the original gap, and its independently retained proof
-// commit together. The same native inspection producer serves both carriers.
+// Native journal rows, the original gap, and independently retained source
+// bytes commit together. This retains original TUN packets as well as initial
+// empty TCP reads; protocol exclusion is evaluated separately from retention.
 func (n *Netplane) publishNativePreapplicationGap(ctx context.Context, workspace, bindingID string, docs []store.Doc, data map[string]any, nativeEvents []contracts.NativeNetworkCaptureEvent) error {
 	failure := func(cause error) error {
 		gap := maps.Clone(data)
@@ -174,7 +175,9 @@ type requestSourceGap struct {
 // HTTP queries consume request-domain coverage, not raw transport completeness.
 // Exclusion requires immutable offset-zero evidence at the identified TCP or
 // completed-TLS application layer, a host-owned initial TLS handshake fact,
-// or the native initial read's positively proved zero-byte natural EOF.
+// the native initial read's positively proved zero-byte natural EOF, or each
+// independently retained complete UDP packet carrying a valid STUN Binding or
+// original DNS service message. A finite prefix says nothing about future IO.
 // Without proof the original
 // gap remains effective. The consumer's DB snapshot gives gaps and their proof
 // the same knowledge boundary.
@@ -266,7 +269,7 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 					return result, nil
 				}
 			case "harmony_transport_undecoded":
-				if n.HarmonyCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil || !source.Transport.EmptyBeforeApplication() {
+				if n.HarmonyCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil || !nativeOutsideHTTPRequestDomain(*source.Transport) {
 					result.Gap = true
 					return result, nil
 				}
@@ -309,7 +312,7 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 					return result, err
 				}
 				for _, fact := range source.NativeEventGaps {
-					if fact.Kind != "tcp_observed" && fact.Kind != "tcp_retired" && fact.Kind != "tcp_failed" {
+					if fact.Kind != "tcp_observed" && fact.Kind != "tcp_retired" && fact.Kind != "tcp_failed" && fact.Kind != "tun_packet" {
 						result.Gap = true
 						return result, nil
 					}
@@ -322,7 +325,7 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 						contracts.DecodeJSON([]byte(raw.EventJson), &native) != nil || native.Kind != fact.Kind || native.Destination.NativeConnectionID != fact.NativeConnectionID || captureNativeGap(raw.EventJson) != fact.Reason {
 						return result, errors.New("NETWORK_TRANSPORT_REFERENCE_INVALID")
 					}
-					if original, ok := nativeProofs[fact.Sequence]; ok && original == raw && native.EmptyBeforeApplication() {
+					if original, ok := nativeProofs[fact.Sequence]; ok && original == raw && nativeOutsideHTTPRequestDomain(native) {
 						refs[source.NativePreapplicationEvidenceRef] = true
 						continue
 					}
@@ -439,12 +442,12 @@ func (n *Netplane) verifyNativePreapplicationGap(ctx context.Context, workspace 
 	for _, raw := range original.NativeEvents {
 		var event vpntunnel.Event
 		if _, duplicate := events[raw.Sequence]; duplicate || raw.Sequence == "" || raw.Sha256 != digest.Hash([]byte(raw.EventJson)) ||
-			contracts.DecodeJSON([]byte(raw.EventJson), &event) != nil || !event.EmptyBeforeApplication() {
+			contracts.DecodeJSON([]byte(raw.EventJson), &event) != nil || !(event.EmptyBeforeApplication() || nativePacketRetainable(event)) {
 			return false, nil, errors.New("NETWORK_NATIVE_PREAPPLICATION_REFERENCE_INVALID")
 		}
 		events[raw.Sequence] = raw
 	}
-	if len(events) == 0 && (source.Transport == nil || !source.Transport.EmptyBeforeApplication()) {
+	if len(events) == 0 && (source.Transport == nil || !(source.Transport.EmptyBeforeApplication() || nativePacketRetainable(*source.Transport))) {
 		return false, nil, errors.New("NETWORK_NATIVE_PREAPPLICATION_REFERENCE_INVALID")
 	}
 	return true, events, nil

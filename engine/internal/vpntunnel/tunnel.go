@@ -89,7 +89,7 @@ func New(ctx context.Context, packets io.ReadWriteCloser, config Config) (*Tunne
 	// The one monitor below still propagates the parent's cancellation/deadline.
 	tunnelCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	t := &Tunnel{ctx: tunnelCtx, parent: ctx, cancel: cancel, config: config, connections: map[net.Conn]*connectionState{}, done: make(chan struct{}), ready: make(chan struct{})}
-	observed := &packetIO{ReadWriteCloser: packets, failed: make(chan error, 1), ctx: tunnelCtx, ready: t.ready}
+	observed := &packetIO{ReadWriteCloser: packets, failed: make(chan error, 1), ctx: tunnelCtx, ready: t.ready, observe: t.observePacket}
 	t.packets = observed
 	if err := ctx.Err(); err != nil {
 		return nil, t.constructionFailure(err, retirementParentCancelled)
@@ -388,25 +388,22 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 			t.finish(conn, err)
 			return
 		}
-		if port == 443 {
-			err := t.publish(Event{Kind: "udp443_blocked", Destination: destination})
-			t.finish(conn, err)
-			return
-		}
-		if port != 53 {
-			err := errors.New("UDP_PROTOCOL_UNSUPPORTED")
-			t.finish(conn, errors.Join(err, t.publish(Event{Kind: "udp_unsupported", Destination: destination, Error: err.Error()})))
-			return
-		}
 		actual := destination.OriginalDestination
 		if virtualDNS {
 			actual = t.config.DNSAddress
 		}
 		remote, err := t.config.DialContext(t.ctx, "udp", actual)
 		if err == nil {
-			err = t.publish(Event{Kind: "udp_dns_opened", Destination: destination, ActualDestination: actual})
+			kind := "udp_opened"
+			if port == 53 {
+				kind = "udp_dns_opened"
+			}
+			err = t.publish(Event{Kind: kind, Destination: destination, ActualDestination: actual, PacketSource: PacketIOProducer})
 			if err == nil {
-				err = t.pumpDatagrams(conn, remote)
+				recordFailure := func(cause error) error {
+					return t.publish(Event{Kind: "udp_failed", Destination: destination, Error: cause.Error()})
+				}
+				err = t.pumpDatagrams(conn, remote, recordFailure)
 			}
 			t.closeTransport(remote)
 		}
@@ -417,22 +414,30 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 	}()
 }
 
-func (t *Tunnel) pumpDatagrams(device, remote net.Conn) error {
+func (t *Tunnel) pumpDatagrams(device, remote net.Conn, recordFailure func(error) error) error {
 	retireCancellation := t.closeOnCancel(remote, device)
 	defer retireCancellation()
 	copyDatagrams := func(out io.Writer, in io.Reader) error {
 		packet := make([]byte, 65535)
 		for {
-			n, err := in.Read(packet)
-			if err != nil {
-				return err
+			n, readErr := in.Read(packet)
+			written := 0
+			var writeErr error
+			if readErr == nil {
+				written, writeErr = out.Write(packet[:n])
+				if writeErr == nil && written != n {
+					writeErr = io.ErrShortWrite
+				}
 			}
-			written, err := out.Write(packet[:n])
-			if err != nil {
-				return err
-			}
-			if written != n {
-				return io.ErrShortWrite
+			// TUN owns original packet publication before this socket queue.
+			// Retain actual relay failures even during concurrent retirement.
+			if cause := errors.Join(readErr, writeErr); cause != nil {
+				if !(n == 0 && errors.Is(readErr, net.ErrClosed) && t.ctx.Err() != nil) {
+					if publicationErr := recordFailure(cause); publicationErr != nil {
+						return errors.Join(cause, publicationErr)
+					}
+				}
+				return cause
 			}
 		}
 	}

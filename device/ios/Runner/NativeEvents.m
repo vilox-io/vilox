@@ -1118,8 +1118,8 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         if (facts[field] != nil) node[field] = facts[field];
         else [unavailable addObject:field];
     }
-    // Readiness deliberately has no hit-point facts. Keep its clickability
-    // unknown on the wire, rather than claiming enabled/visible means hittable.
+    // Structural observations and readiness reads have no hit-point facts.
+    // Keep clickability unknown; enabled/visible do not establish a hit point.
     if (facts[@"hittable"] != nil) node[@"clickable"] = facts[@"hittable"];
     else [unavailable addObject:@"clickable"];
     if (unavailable.count > 0) node[@"unavailableFields"] = unavailable;
@@ -1594,9 +1594,11 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
     }
 }
 
-+ (NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection error:(NSError **)error {
++ (NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection fields:(NSSet<NSString *> *)fields error:(NSError **)error {
     BOOL wantsTree = ![projection isEqualToString:@"pixels"];
     BOOL wantsPixels = ![projection isEqualToString:@"tree"];
+    ViloxHierarchyProjection hierarchyProjection = [fields containsObject:@"clickable"]
+        ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
         BOOL foreground = app.state == XCUIApplicationStateRunningForeground;
@@ -1656,8 +1658,13 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "visible-before-request");
             id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError) : nil;
-            ViloxCapturePhase(&timing, "facts-before/hitpoint");
-            captureFacts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyComplete, snapshots, children, editables, nil, &visibilityError) : nil;
+            ViloxCapturePhase(&timing, "facts-before");
+            // The hierarchy request already contains every structural/scalar
+            // fact. hitPoint/suggestedHitpoints would fault AX and transform
+            // coordinates separately for every occurrence, including nodes no
+            // input selects. Only an explicit clickability query pays this
+            // cost; input otherwise establishes its own bound target anchor.
+            captureFacts = root ? ViloxCaptureFacts(root, visibility, hierarchyProjection, snapshots, children, editables, nil, &visibilityError) : nil;
             if (!captureFacts || !ViloxSameCapturedElement(beforeFacts.firstObject, captureFacts.firstObject)) {
                 if (error && !*error) *error = visibilityError ?: ViloxEventError(@"XCTest complete native visibility root unavailable or changed");
                 return nil;
@@ -1668,8 +1675,8 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             for (NSUInteger index = 0; index < captureFacts.count; index++) {
                 NSDictionary *facts = captureFacts[index];
                 NSString *identity = facts[@"identity"];
-                // Native hit-point facts remain observable even when an AX
-                // identity has aliases. Such occurrences get no selector binding.
+                // Preserve every aliased occurrence in the structural tree,
+                // but never grant an ambiguous identity a selector binding.
                 if ([identityCounts[identity] unsignedIntegerValue] != 1) continue;
                 XCUIElementQuery *scope = index == 0 ? rootQuery : descendants;
                 XCUIElement *target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
@@ -1698,8 +1705,8 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                 shot = XCUIScreen.mainScreen.screenshot;
                 ViloxCapturePhase(&timing, "visible-after");
                 id<XCUIElementSnapshot> visibleAfter = ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError);
-                ViloxCapturePhase(&timing, "facts-after/hitpoint");
-                afterFacts = visibleAfter ? ViloxCaptureFacts(visibleAfter, visibility, ViloxHierarchyComplete,
+                ViloxCapturePhase(&timing, "facts-after");
+                afterFacts = visibleAfter ? ViloxCaptureFacts(visibleAfter, visibility, hierarchyProjection,
                     [NSMutableArray new], visibleAfterChildren, visibleAfterFields, nil, &visibilityError) : nil;
                 if (![captureFacts isEqualToArray:afterFacts] || ![children isEqualToArray:visibleAfterChildren]) {
                     if (error && !*error) *error = visibilityError ?: ViloxNativeError(

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,8 @@ type tunnelHTTPRetirement struct {
 	applicationReadErr        error
 	protocolReadBytes         int64
 	protocolReadEOF           bool
+	readInterruptDeadlineSet  bool
+	readDeadlineWasClear      bool
 	applicationTailBytes      int64
 	rawTailBytes              int64
 	applicationHandoffBytes   int64
@@ -53,6 +56,7 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	facts := map[string]any{
 		"applicationReadBytes": r.applicationReadBytes, "applicationReadEOF": r.applicationReadEOF,
 		"protocolReadBytes": r.protocolReadBytes, "protocolReadEOF": r.protocolReadEOF,
+		"protocolReadInterruptDeadlineSet": r.readInterruptDeadlineSet, "protocolReadDeadlineWasClear": r.readDeadlineWasClear,
 		"applicationTailBytes": r.applicationTailBytes, "rawTailBytes": r.rawTailBytes,
 		"applicationHandoffBytes": r.applicationHandoffBytes,
 		"applicationDrainBytes":   r.applicationDrainBytes, "applicationDrainAttempted": r.applicationDrainAttempted,
@@ -422,7 +426,11 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		// Join the protocol reader before examining framing or draining. This
 		// temporary deadline is a handoff, never evidence of peer termination.
 		stage := "interrupt_protocol_read"
+		c.mu.Lock()
+		c.result.readDeadlineWasClear = c.readDeadline.IsZero()
 		err := c.Conn.SetReadDeadline(time.Now())
+		c.result.readInterruptDeadlineSet = err == nil
+		c.mu.Unlock()
 		c.readMu.Lock()
 		defer c.readMu.Unlock()
 		// Flush receipts must be stable when GOAWAY and END_STREAM are
@@ -444,6 +452,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		}
 		terminal := c.result.protocolTerminalBasis != ""
 		readErr, handoffErr := c.result.applicationReadErr, c.result.applicationHandoffErr
+		ownedReadInterrupt := c.result.readInterruptDeadlineSet && c.result.readDeadlineWasClear && c.result.applicationHandoffBytes == 0
 		c.mu.Unlock()
 		var carrierErr error
 		separateCarrier := func(observed error) error {
@@ -456,8 +465,10 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		// Protocol termination can explain a later carrier reset, never a
 		// parser/TLS failure or cancellation. Preserve both original reads.
 		err = errors.Join(err, separateCarrier(readErr))
-		var timeout net.Error
-		if handoffErr != nil && !errors.Is(handoffErr, io.EOF) && !(errors.As(handoffErr, &timeout) && timeout.Timeout()) {
+		// Only this successful deadline handoff from a cleared deadline can
+		// explain the joined reader's OS deadline error. Preserve the raw error
+		// in applicationHandoffError; other timeouts remain capture failures.
+		if handoffErr != nil && !errors.Is(handoffErr, io.EOF) && !(ownedReadInterrupt && errors.Is(handoffErr, os.ErrDeadlineExceeded)) {
 			err = errors.Join(err, separateCarrier(handoffErr))
 		}
 		if err == nil {

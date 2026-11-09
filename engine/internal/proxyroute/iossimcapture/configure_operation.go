@@ -1,0 +1,348 @@
+package iossimcapture
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+
+	"dev.vilox/engine/internal/providers"
+)
+
+var ErrConfigurePending = errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_PENDING")
+
+// A launch failure before Start created any child is the only local error
+// that proves no writer was dispatched. Later failures keep the original intent.
+type ConfigureLaunchError struct{ Cause error }
+
+func (e *ConfigureLaunchError) Error() string { return "IOS_SIMULATOR_CAPTURE_CONFIGURE_LAUNCH_FAILED" }
+func (e *ConfigureLaunchError) Unwrap() error { return e.Cause }
+
+// ConfigureOperation is the original owned writer, not permission to replay it.
+// Its descriptor is stored with the capture intent before launch. The complete
+// host process identity is stored before stdin releases any configuration.
+type ConfigureOperation struct {
+	ID                string
+	ReceiptPath       string
+	ConfigurationHash string
+	BuildIdentity     string
+	SessionID         string
+	CaptureID         string
+	Generation        string
+	HostBoot          string
+	Process           *providers.RuntimeProcessIdentity
+}
+
+type ConfigureReceipt struct {
+	OperationID       string `json:"operationID"`
+	ConfigurationHash string `json:"configurationHash"`
+	BuildIdentity     string `json:"buildIdentity"`
+	SessionID         string `json:"sessionID"`
+	CaptureID         string `json:"captureID"`
+	Generation        string `json:"generation"`
+	PID               int    `json:"pid"`
+	Stage             string `json:"stage"`
+	Terminal          bool   `json:"terminal"`
+	Outcome           string `json:"outcome"`
+	ErrorDomain       string `json:"errorDomain,omitempty"`
+	ErrorCode         int    `json:"errorCode,omitempty"`
+}
+
+type configureExit struct {
+	Operation   ConfigureOperation
+	ExitCode    int
+	OutputError bool
+}
+
+type configureObserver struct {
+	done chan struct{}
+	err  error
+}
+
+var configureObservers = struct {
+	sync.Mutex
+	active map[string]*configureObserver
+}{active: make(map[string]*configureObserver)}
+
+type ConfigureObservation struct {
+	Receipt         *ConfigureReceipt
+	Exited          bool
+	ExitCode        *int
+	CancelRequested bool
+}
+
+func (c Component) NewConfigureOperation(root, id string, configuration Configuration) (ConfigureOperation, error) {
+	boot, err := providers.ReadHostRuntimeBoot()
+	if err != nil {
+		return ConfigureOperation{}, err
+	}
+	data, err := json.Marshal(configuration)
+	if err != nil {
+		return ConfigureOperation{}, err
+	}
+	hash := sha256.Sum256(data)
+	directory := filepath.Join(root, "ios-simulator-capture", "operations", id)
+	if err = os.MkdirAll(directory, 0700); err != nil {
+		return ConfigureOperation{}, err
+	}
+	return ConfigureOperation{ID: id, ReceiptPath: filepath.Join(directory, "receipt.json"), ConfigurationHash: hex.EncodeToString(hash[:]), BuildIdentity: c.Identity, SessionID: configuration.SessionID, CaptureID: configuration.CaptureID, Generation: configuration.Generation, HostBoot: boot}, nil
+}
+
+// Same fsync/rename/directory-fsync boundary as the existing proxy-preferences
+// transaction journal. No secret configuration is written to these receipts.
+func writeConfigureReceipt(path string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".receipt-")
+	if err != nil {
+		return err
+	}
+	temporary := f.Name()
+	defer os.Remove(temporary)
+	if _, err = f.Write(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = f.Sync(); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(temporary, path); err != nil {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(directory.Sync(), directory.Close())
+}
+
+// LaunchConfigure returns after dispatch. As with iospreparation transactions,
+// the child has no RPC timeout: human permission may outlive the requesting RPC.
+// Wait owns/reaps that exact process and publishes exit only after outputs close.
+func (c Component) LaunchConfigure(ctx context.Context, configuration Configuration, operation ConfigureOperation, admit func(ConfigureOperation) error) error {
+	if err := c.validate(ctx); err != nil {
+		return &ConfigureLaunchError{Cause: err}
+	}
+	data, err := json.Marshal(configuration)
+	if err != nil {
+		return &ConfigureLaunchError{Cause: err}
+	}
+	hash := sha256.Sum256(data)
+	if hex.EncodeToString(hash[:]) != operation.ConfigurationHash || operation.BuildIdentity != c.Identity {
+		return &ConfigureLaunchError{Cause: errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")}
+	}
+	command := exec.Command(c.Executable, "configure-operation", operation.ReceiptPath, operation.ID, operation.ConfigurationHash)
+	input, err := command.StdinPipe()
+	if err != nil {
+		return &ConfigureLaunchError{Cause: err}
+	}
+	// Controller stages and terminal results go to the fsynced receipt. Output is
+	// retained separately, never folded into public errors (it may contain OS data).
+	stdout, err := os.OpenFile(operation.ReceiptPath+".stdout", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close())}
+	}
+	stderr, err := os.OpenFile(operation.ReceiptPath+".stderr", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close(), stdout.Close())}
+	}
+	command.Stdout, command.Stderr = stdout, stderr
+	if err = command.Start(); err != nil {
+		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close(), stdout.Close(), stderr.Close())}
+	}
+	identity, alive, identityErr := providers.ReadRuntimeProcess(command.Process.Pid)
+	executable, pathErr := filepath.EvalSymlinks(c.Executable)
+	identityErr = errors.Join(identityErr, pathErr)
+	if identityErr == nil && (!alive || identity.Executable != executable || identity.UID != os.Getuid()) {
+		identityErr = errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_PROCESS_UNCONFIRMED")
+	}
+	if identityErr == nil {
+		operation.Process = &identity
+		identityErr = admit(operation)
+	}
+	// Even an admission failure has a supervised exit. Closing its still-empty
+	// stdin prevents that child from reaching load/save preferences.
+	observer := &configureObserver{done: make(chan struct{})}
+	configureObservers.Lock()
+	configureObservers.active[operation.ID] = observer
+	configureObservers.Unlock()
+	go func() {
+		waitErr := command.Wait()
+		code := -1
+		if command.ProcessState != nil {
+			code = command.ProcessState.ExitCode()
+		}
+		outputErr := errors.Join(stdout.Sync(), stderr.Sync(), stdout.Close(), stderr.Close())
+		// Errors remain queryable. A failed exit receipt is never treated as exit
+		// proof; ReadConfigure independently observes the retained process identity.
+		exit := configureExit{Operation: operation, ExitCode: code}
+		if waitErr != nil && code == 0 {
+			exit.ExitCode = -1
+		}
+		exit.OutputError = outputErr != nil
+		receiptErr := writeConfigureReceipt(operation.ReceiptPath+".exit", exit)
+		configureObservers.Lock()
+		observer.err = receiptErr
+		close(observer.done)
+		if receiptErr == nil {
+			delete(configureObservers.active, operation.ID)
+		}
+		configureObservers.Unlock()
+	}()
+	if identityErr != nil {
+		return errors.Join(identityErr, input.Close())
+	}
+	_, writeErr := input.Write(data)
+	return errors.Join(writeErr, input.Close())
+}
+
+func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObservation, error) {
+	var observation ConfigureObservation
+	configureObservers.Lock()
+	observer := configureObservers.active[operation.ID]
+	var observerErr error
+	if observer != nil {
+		observerErr = observer.err
+	}
+	configureObservers.Unlock()
+	if observerErr != nil {
+		return observation, observerErr
+	}
+	if operation.BuildIdentity != c.Identity {
+		return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")
+	}
+	raw, err := os.ReadFile(operation.ReceiptPath)
+	if err == nil {
+		var receipt ConfigureReceipt
+		if err = json.Unmarshal(raw, &receipt); err != nil {
+			return observation, err
+		}
+		if receipt.OperationID != operation.ID || receipt.ConfigurationHash != operation.ConfigurationHash || receipt.BuildIdentity != operation.BuildIdentity || receipt.SessionID != operation.SessionID || receipt.CaptureID != operation.CaptureID || receipt.Generation != operation.Generation || operation.Process == nil || receipt.PID != operation.Process.PID {
+			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_CHANGED")
+		}
+		switch receipt.Stage {
+		case "checking_preferences", "saving_preferences", "preferences_saved", "loading_preferences", "connecting":
+			if receipt.Terminal || receipt.Outcome != "pending" {
+				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
+			}
+		case "completed":
+			if !receipt.Terminal || receipt.Outcome != "configured" {
+				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
+			}
+		case "cancelled", "failed":
+			if !receipt.Terminal || receipt.Outcome != receipt.Stage {
+				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
+			}
+		default:
+			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
+		}
+		observation.Receipt = &receipt
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return observation, err
+	}
+	raw, err = os.ReadFile(operation.ReceiptPath + ".cancel")
+	if err == nil {
+		var cancel ConfigureOperation
+		if err = json.Unmarshal(raw, &cancel); err != nil {
+			return observation, err
+		}
+		a, _ := json.Marshal(cancel)
+		b, _ := json.Marshal(operation)
+		if string(a) != string(b) {
+			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_CANCEL_OWNER_CHANGED")
+		}
+		observation.CancelRequested = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return observation, err
+	}
+	// Wait's output synchronization and durable exit observation are part of
+	// retirement. A transient ESRCH must not outrun the live exit observer.
+	if observer != nil {
+		select {
+		case <-observer.done:
+		default:
+			return observation, nil
+		}
+	}
+	raw, err = os.ReadFile(operation.ReceiptPath + ".exit")
+	if err == nil {
+		var exit configureExit
+		if err = json.Unmarshal(raw, &exit); err != nil {
+			return observation, err
+		}
+		a, _ := json.Marshal(exit.Operation)
+		b, _ := json.Marshal(operation)
+		if string(a) != string(b) {
+			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_EXIT_OWNER_CHANGED")
+		}
+		if exit.OutputError {
+			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OUTPUT_UNCONFIRMED")
+		}
+		observation.Exited = true
+		observation.ExitCode = &exit.ExitCode
+		return observation, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return observation, err
+	}
+	if operation.Process == nil {
+		return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_PROCESS_UNCONFIRMED")
+	}
+	boot, err := providers.ReadHostRuntimeBoot()
+	if err != nil {
+		return observation, err
+	}
+	if boot != operation.HostBoot {
+		observation.Exited = true
+		return observation, nil
+	}
+	process, alive, err := providers.ReadRuntimeProcess(operation.Process.PID)
+	if err != nil {
+		return observation, err
+	}
+	observation.Exited = !alive || process != *operation.Process
+	return observation, nil
+}
+
+// Cancellation does not kill a permission writer or assert absence. Its original
+// callback consumes this exact owner request before any subsequent activation.
+func (c Component) CancelConfigure(operation ConfigureOperation) error {
+	return writeConfigureReceipt(operation.ReceiptPath+".cancel", operation)
+}
+
+// Run attachment/return may await the original completion, outside Netplane's
+// global mutex. Status and cancellation continue to service that same writer.
+// Restarted Engines query durable facts; they never create a replacement waiter
+// by redispatching a command or polling an uncertain producer.
+func (c Component) WaitConfigure(ctx context.Context, operation ConfigureOperation) error {
+	configureObservers.Lock()
+	observer := configureObservers.active[operation.ID]
+	configureObservers.Unlock()
+	if observer != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-observer.done:
+			configureObservers.Lock()
+			err := observer.err
+			configureObservers.Unlock()
+			return err
+		}
+	}
+	observation, err := c.ReadConfigure(operation)
+	if err != nil {
+		return err
+	}
+	if !observation.Exited {
+		return ErrConfigurePending
+	}
+	return nil
+}

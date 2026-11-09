@@ -40,8 +40,8 @@ private enum NativeVisualGuard {
     }
 }
 
-// Native hit points stay capture-local. A fresh read cannot authorize a new
-// location for an older observation, even when the accessibility frame agrees.
+// Native hit points stay local to an input's target activation anchor. A later
+// read cannot move that anchor, even when the accessibility frame agrees.
 private enum NativeHitPointGuard {
     enum Failure: Error { case invalid, changed }
     static func point(source: [Double]?, live: [Double]?, bounds: [Int], viewport: [String: Any]) throws -> CGPoint {
@@ -116,6 +116,9 @@ final class NativeExecutor {
         let nativeIdentities: [String]
         let hitPoints: [Int: [Double]]
         let activationCandidates: [Int: [[Double]]]
+        // Empty on structural observations. actionTarget returns a local copy
+        // with current activation evidence; retained observations never change.
+        let activationAnchors: Set<Int>
         let keyboardVisible: Bool?
         let png: Data
     }
@@ -179,13 +182,14 @@ final class NativeExecutor {
     }
 
     private func capture(_ app: String, projection: String, fields: Set<String>? = nil,
+                         observationFields: Set<String> = [],
                          readMethod: NativeReadMethod? = nil) throws -> (Capture, Data, [[String: Any]]?) {
         try checkReadable()
         let sessionId = session.id
         let value: [AnyHashable: Any]
         do {
             if let fields { value = try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields) }
-            else { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection) }
+            else { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection, fields: observationFields) }
         }
         catch {
             if let readMethod { NativeReadDiagnostic.record(error, method: readMethod, stage: .nativeCall) }
@@ -256,7 +260,7 @@ final class NativeExecutor {
         return (Capture(sequence: seq, sessionId: sessionId,
                         app: foreground ? app : "unknown",
                         orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground && projection != "pixels", targets: targets,
-                        nativeIdentities: nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates,
+                        nativeIdentities: nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: [],
                         keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil, png: png), png, peerTree)
     }
 
@@ -388,10 +392,10 @@ final class NativeExecutor {
         return result
     }
 
-    func observe(projection: String) throws -> [String: Any] {
+    func observe(projection: String, fields: Set<String> = []) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
-        let (frame, png, peerTree) = try capture(current, projection: projection, readMethod: .observe)
+        let (frame, png, peerTree) = try capture(current, projection: projection, observationFields: fields, readMethod: .observe)
         captures.append(frame)
         while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
         let method = projection == "tree" ? "tree-only-v1" : projection == "pixels" ? "pixels-only-v1" :
@@ -444,9 +448,9 @@ final class NativeExecutor {
         }
     }
 
-    private func selectedPoint(_ params: [String: Any], _ source: Capture, requestId: String, targetGuard: [String: Any]?, activation: Bool = false) throws -> CGPoint {
+    private func selectedPoint(_ params: [String: Any], _ selection: Capture, requestId: String, targetGuard: [String: Any]?, activation: Bool = false) throws -> CGPoint {
         if let x = params["x"] as? Double, let y = params["y"] as? Double {
-            return try logicalPoint([x, y], source)
+            return try logicalPoint([x, y], selection)
         }
         guard let targetGuard, let kind = targetGuard["kind"] as? String else { throw ViloxError.invalid("target guard required") }
         let targetFields: [String]?
@@ -461,16 +465,23 @@ final class NativeExecutor {
               selector["nodeId"]?.isEmpty == false else {
             throw ViloxError.invalid("selector required")
         }
-        let matches = source.nodes.filter { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }
+        let matches = selection.nodes.filter { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }
         guard matches.count == 1, matches[0]["enabled"] as? Bool == true,
-              matches[0]["clickable"] as? Bool == true,
               matches[0]["visible"] as? Bool == true else { throw ViloxError.invalid("selector must match one hittable element") }
-        let node = matches[0]
-        guard let nodeID = node["nodeId"] as? String,
-              let index = source.nodes.firstIndex(where: { $0["nodeId"] as? String == nodeID }),
-              let target = source.targets[index] else {
+        guard let nodeID = matches[0]["nodeId"] as? String,
+              let index = selection.nodes.firstIndex(where: { $0["nodeId"] as? String == nodeID }),
+              let target = selection.targets[index] else {
             throw ViloxError.invalid("captured accessibility identity has no unique native binding")
         }
+        // Selection belongs to the original observation. Activation belongs to
+        // this input: validate all consumed original facts and the exact AX
+        // binding before establishing a point, then independently re-read it.
+        // Modern Act may already have established this same local anchor.
+        let source: Capture
+        if selection.activationAnchors.contains(index) { source = selection }
+        else { source = try actionTarget(selection, index: index, requestId: requestId, fields: targetFields) }
+        let node = source.nodes[index]
+        guard node["clickable"] as? Bool == true else { throw ViloxError.invalid("selector must match one hittable element") }
         let value = try readTargetState(target, app: source.app, fields: NativeTargetValidation.requiredFields(targetFields))
         guard let raw = value["node"] as? [String: Any],
               let identity = value["nativeIdentity"] as? String,
@@ -507,9 +518,9 @@ final class NativeExecutor {
                 }
             }
             if !proven(point) {
-                // A fresh candidate cannot grant a new location to an older
-                // capture. Consume the frozen native list only when this same
-                // target still reports the exact list, including its order.
+                // A fresh candidate cannot move this input's target anchor.
+                // Consume its frozen list only when this same target still
+                // reports the exact list, including its order.
                 let before = source.activationCandidates[index]
                 let after = value["activationCandidates"] as? [[Double]]
                 if before != nil || after != nil {
@@ -553,7 +564,13 @@ final class NativeExecutor {
 
     // Bind action facts to the one occurrence chosen from the fresh selector
     // tree. Clickability is unknown in that tree until this native target read.
-    private func actionTarget(_ source: Capture, index: Int, fields: [String]?, requiresHitPoint: Bool = true) throws -> Capture {
+    private func actionTarget(_ source: Capture, index: Int, requestId: String, fields: [String]?, requiresHitPoint: Bool = true) throws -> Capture {
+        let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
+        Thread.current.threadDictionary["ViloxExecutionTrace"] = requestId
+        defer {
+            if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
+            else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
+        }
         guard let target = source.targets[index],
               let size = source.viewport["physicalSize"] as? [Int], size.count == 2,
               let transform = source.viewport["transform"] as? [Double], transform.count == 6 else {
@@ -566,7 +583,14 @@ final class NativeExecutor {
         var live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
             width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
         let before = source.nodes[index]
-        let selection = requiresHitPoint ? required.subtracting(["clickable"]) : required
+        var selection = required
+        // A structural read did not claim clickability. Establish that fact
+        // here, but preserve it when the original selector actually consumed
+        // a known value (or this input already established an anchor).
+        if requiresHitPoint && before["clickable"] == nil &&
+            (before["unavailableFields"] as? [String] ?? []).contains("clickable") {
+            selection.remove("clickable")
+        }
         let unavailable = Set(before["unavailableFields"] as? [String] ?? []).union(live["unavailableFields"] as? [String] ?? [])
         guard unavailable.isDisjoint(with: selection) else {
             if !requiresHitPoint { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
@@ -583,10 +607,21 @@ final class NativeExecutor {
                 throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
             }
         }
+        // An explicit clickability read may already have frozen a native
+        // point. Establishing the input anchor cannot move that known point.
+        if requiresHitPoint, let capturedPoint = source.hitPoints[index] {
+            guard let bounds = before["bounds"] as? [Int] else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            do {
+                _ = try NativeHitPointGuard.point(source: capturedPoint, live: point, bounds: bounds, viewport: source.viewport)
+            } catch NativeHitPointGuard.Failure.changed { throw NativeTargetValidation.Failure.changed }
+            catch { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+        }
         var nodes = source.nodes, hitPoints = source.hitPoints, activationCandidates = source.activationCandidates
         nodes[index] = live
         hitPoints[index] = point
-        if let candidates = value["activationCandidates"] as? [[Double]],
+        if requiresHitPoint, let capturedCandidates = source.activationCandidates[index] {
+            activationCandidates[index] = capturedCandidates
+        } else if let candidates = value["activationCandidates"] as? [[Double]],
            candidates.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isFinite) }) {
             activationCandidates[index] = candidates
         } else {
@@ -599,9 +634,13 @@ final class NativeExecutor {
                 return result
             }
         }
+        let anchors = requiresHitPoint ? source.activationAnchors.union([index]) : source.activationAnchors
+        if requiresHitPoint {
+            Self.inputLog.notice("event=target_activation_anchor requestId=\(requestId, privacy: .public) observation_seq=\(source.sequence, privacy: .public) index=\(index) source=retained_ax_target")
+        }
         return Capture(sequence: source.sequence, sessionId: source.sessionId, app: source.app, orientation: source.orientation,
             viewport: source.viewport, nodes: nodes, tree: replacing(source.tree), treeComplete: source.treeComplete,
-            targets: source.targets, nativeIdentities: source.nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates,
+            targets: source.targets, nativeIdentities: source.nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: anchors,
             keyboardVisible: source.keyboardVisible, png: source.png)
     }
 
@@ -680,7 +719,7 @@ final class NativeExecutor {
                 // Keyboard events go to the already focused, retained editor.
                 // Revalidate its selector facts and identity, without requiring
                 // a pointer hit point behind the keyboard.
-                _ = try actionTarget(source, index: index, fields: snapshotGuard ? nil : fields, requiresHitPoint: false)
+                _ = try actionTarget(source, index: index, requestId: requestId, fields: snapshotGuard ? nil : fields, requiresHitPoint: false)
             } else {
                 let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard, activation: true)
                 var tap = try record("tap", point: point)
@@ -1138,12 +1177,14 @@ extension NativeExecutor {
             }
             let frame: Capture
             do {
-                if request.capture == "afterTreeDiff" { frame = try executor.capture(request.app, projection: "tree").0 }
-                else {
-                    var requested = NativeTargetValidation.requiredFields([]).subtracting(["clickable"])
-                    for selector in [request.target?.selector, request.action.to?.selector, request.action.until, request.verify?.selector] {
-                        requested.formUnion(try fields(selector))
-                    }
+                var requested = NativeTargetValidation.requiredFields([]).subtracting(["clickable"])
+                for selector in [request.target?.selector, request.action.to?.selector, request.action.until, request.verify?.selector] {
+                    requested.formUnion(try fields(selector))
+                }
+                if request.capture == "afterTreeDiff" {
+                    let expensive: Set<String> = requested.contains("clickable") ? ["clickable"] : []
+                    frame = try executor.capture(request.app, projection: "tree", observationFields: expensive).0
+                } else {
                     if request.verify?.kind == "valueEquals" { requested.insert("text") }
                     if request.action.kind == "type" { requested.insert("focused") }
                     if request.action.kind == "scrollUntil" { requested.formUnion(Self.scrollContentFields) }
@@ -1486,8 +1527,8 @@ extension NativeExecutor {
                     return Target(index: index, bounds: bounds, point: nil)
                 }
             }
-            if requiresInput && request.capture != "afterTreeDiff" {
-                frame = try executor.actionTarget(frame, index: index, fields: try fields(selector))
+            if requiresInput {
+                frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: try fields(selector))
             }
             let node = frame.nodes[index]
             result.target = NativeActTargetInfo(bounds: (node["bounds"] as? [Int] ?? [0, 0, 0, 0]).map(Int64.init), matchCount: 1, nodeRef: reference(frame, index))

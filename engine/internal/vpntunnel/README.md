@@ -36,10 +36,37 @@ before creating an endpoint or dispatching a proxy connection. In particular,
 the virtual resolver does not impersonate a TLS resolver during system probes.
 Its `dns_service_refused` fact is distinct from an unknown application stream.
 
-External UDP DNS keeps its original destination. Outside the virtual resolver,
-UDP 443 is blocked and emits a tuple fact before any socket is opened; other
-UDP emits unsupported and is rejected. QUIC and arbitrary UDP are not decoded.
-The stack supports IPv4/IPv6; current device acceptance is recorded separately.
+External UDP keeps its original numeric destination through the protected
+dialer, including port 443; DNS retains its existing service contract. The same
+relay preserves each message boundary in both directions. `packetIO.Read`
+synchronously journals each original UDP/unknown packet before returning it
+to gVisor; a publication failure prevents delivery to the stack. The original
+TUN write boundary retains each upstream packet and its actual transferred
+length/error before returning. There is no socket-queue capture path or
+first-message classification. Partial packets, failed writes, unknown UDP and
+QUIC remain request-domain gaps; relay failures retain separate original facts.
+
+Engine exclusion requires the exact immutable raw event and ownership, a
+complete original unfragmented IPv4/IPv6 UDP packet, and the strict STUN Binding
+grammar from [RFC 8489 sections 5/14](https://www.rfc-editor.org/rfc/rfc8489.html).
+Header type, complete message length/alignment, magic cookie and every padded
+attribute boundary are checked; a present FINGERPRINT must also match. This is
+structural protocol recognition, not transaction authentication. No port is an
+exclusion rule. IP/UDP lengths and checksums are verified; fragments, IP options
+and IPv6 extension headers remain unknown. The existing DNS service additionally
+requires a complete standard DNS message with exact question/resource boundaries
+and its original service tuple, using the already pinned DNS parser. Every other
+packet retains its gap and original bytes.
+
+`recording.stop` synchronizes the original native journal's observed finite
+prefix before fixing host membership. Packets enter that prefix at the TUN
+boundary, before a UDP receive queue can hide them. `udp_opened` is metadata only
+with the exact current `packetSource` contract and original destination. It does
+not classify any packet or prove future socket IO. Capture loss, failed
+publication and unresolved native journal watermarks retain their independent
+gaps. This is a finite observation window, not a claim that no future packet
+can arrive. The stack supports IPv4/IPv6; current device acceptance is recorded
+separately.
 
 ## Socket and lifetime ownership
 

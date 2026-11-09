@@ -200,8 +200,13 @@ func (h *http2Retirement) endStream(id uint32, incoming bool) {
 func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	boundary := h.incoming.preface == 0 && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0 &&
-		h.outgoing.used == 0 && h.outgoing.left == 0 && h.outgoing.continuation == 0
+	outgoingBoundary := h.outgoing.used == 0 && h.outgoing.left == 0 && h.outgoing.continuation == 0
+	boundary := h.incoming.preface == 0 && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0 && outgoingBoundary
+	// ALPN selects HTTP/2 before the peer sends application bytes. An entirely
+	// untouched client preface is not a truncated frame. It authorizes only the
+	// transport owner's real close/drain, never graceful protocol completion;
+	// that owner must still prove actual EOF, no tail and no read/close errors.
+	unstarted := h.incoming.preface == len(http2.ClientPreface) && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0 && h.incoming.count == 0 && len(h.streams) == 0 && !h.pending && !h.readAck
 	// The server's flushed graceful GOAWAY closes admission. A peer GOAWAY
 	// is useful evidence but is not required by HTTP/2 for client closure.
 	complete := !h.failed && h.localAway && len(h.streams) == 0 && boundary && !h.pending && h.readAck
@@ -209,7 +214,7 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	if h.failed {
 		err = errors.New("HTTP2_PROTOCOL_TERMINATION_FAILED")
 	}
-	if !boundary || h.pending {
+	if (!boundary || h.pending) && !(unstarted && outgoingBoundary) {
 		err = errors.Join(err, errors.New("HTTP2_FRAME_CONSUMPTION_UNCONFIRMED"))
 	}
 	if len(h.streams) != 0 {
@@ -221,5 +226,6 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	}
 	return complete, map[string]any{"peerGoAway": h.peerAway, "localGoAway": h.localAway, "goAwayLastStreamId": h.cutoff,
 		"unfinishedStreams": len(h.streams), "frameBoundary": boundary, "lastFrameAcknowledged": !h.pending && h.readAck,
+		"clientPrefaceBytes": len(http2.ClientPreface) - h.incoming.preface, "clientPrefaceUnstarted": unstarted,
 		"protocolError": h.failed, "protocolErrors": protocolErrors, "incomingFrames": h.incoming.count, "outgoingFrames": h.outgoing.count}, err
 }

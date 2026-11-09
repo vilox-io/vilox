@@ -343,6 +343,7 @@ typealias NativeActFailure = String
   val `timeoutMs`: Long,
 )
 @Serializable data class NativeObservationRequest(
+  val `fields`: List<String>? = null,
   val `sessionId`: String,
   val `projection`: ObservationProjection,
 )

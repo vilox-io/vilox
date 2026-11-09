@@ -7,6 +7,8 @@ interface InputSink {
     /** Read-only admission before ownership or a possible native mutation begins. */
     fun beforeInject(event: NativeEvent) {}
     fun inject(event: NativeEvent): Boolean
+    /** SDK result after the owning FSM commits the actual contact state. */
+    fun afterInject(event: NativeEvent, accepted: Boolean?, contactOpen: Boolean, failure: Exception?) {}
 }
 /** One operation's temporary event ownership; nothing is written to disk. */
 internal data class InputCompletion(val status: String, val code: String, val partial: Boolean,
@@ -21,6 +23,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     private var rejectedMutation = false
     private var failed = false
     private var closed = false
+    val contactOpen: Boolean get() = contact != null
+    var completedTouchContacts = 0
+        private set
 
     fun verify(read: () -> Boolean): Boolean {
         check(!closed && contact == null && keys.isEmpty()) { "readback requires closed contacts" }
@@ -48,15 +53,30 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         if (event.kind == "touch") contact = event
         if (event.kind == "key" && event.action == "down") keys[event.code] = event
         mutationsStarted++
-        val accepted = try { sink.inject(event) } catch (error: Exception) { completionUnavailable = true; throw error }
-        if (accepted) {
-            events++
-            if (event.kind == "touch" && event.action in listOf("up", "cancel")) contact = null
-            if (event.kind == "touch" && event.action == "pointerUp")
-                contact = event.copy(action = "move", pointers = event.pointers.filterIndexed { index, _ -> index != event.actionIndex }, actionIndex = 0)
-            if (event.kind == "key" && event.action == "up") keys.remove(event.code)
-        } else { failed = true; rejectedMutation = true }
+        val accepted = try { injectOwned(event) } catch (error: Exception) { completionUnavailable = true; throw error }
+        if (!accepted) { failed = true; rejectedMutation = true }
         return accepted
+    }
+
+    private fun injectOwned(event: NativeEvent): Boolean {
+        var accepted: Boolean? = null
+        var failure: Exception? = null
+        try {
+            val result = sink.inject(event)
+            accepted = result
+            if (result) {
+                events++
+                if (event.kind == "touch" && event.action in listOf("up", "cancel")) {
+                    contact = null
+                    if (event.action == "up") completedTouchContacts++
+                }
+                if (event.kind == "touch" && event.action == "pointerUp")
+                    contact = event.copy(action = "move", pointers = event.pointers.filterIndexed { index, _ -> index != event.actionIndex }, actionIndex = 0)
+                if (event.kind == "key" && event.action == "up") keys.remove(event.code)
+            }
+            return result
+        } catch (error: Exception) { failure = error; throw error }
+        finally { sink.afterInject(event, accepted, contactOpen, failure) }
     }
 
     // Cancellation must still close the contacts and keys from this operation.
@@ -65,14 +85,12 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         var confirmed = true
         contact?.let { active ->
             try {
-                if (sink.inject(active.copy(action = "cancel"))) { contact = null; events++ }
-                else confirmed = false
+                if (!injectOwned(active.copy(action = "cancel"))) confirmed = false
             } catch (_: Exception) { confirmed = false }
         }
         for (key in keys.values.toList()) {
             try {
-                if (sink.inject(key.copy(action = "up", repeatCount = 0))) { keys.remove(key.code); events++ }
-                else confirmed = false
+                if (!injectOwned(key.copy(action = "up", repeatCount = 0))) confirmed = false
             } catch (_: Exception) { confirmed = false }
         }
         return confirmed && contact == null && keys.isEmpty()

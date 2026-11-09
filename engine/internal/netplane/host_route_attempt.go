@@ -623,7 +623,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	live := listenerLive(l)
 	n.mu.Unlock()
 	if !live {
-		return s, errors.New("HOST_ROUTE_CAPTURE_RECONCILIATION_REQUIRED")
+		return n.resumeRetiredHostRouteRun(ctx, s, lease)
 	}
 	if err = n.closeHostRouteCapture(ctx, s); err != nil {
 		return s, err
@@ -738,8 +738,19 @@ func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, d
 	if err != nil {
 		return err
 	}
-	if r.SessionID != session || r.DeviceID != device || r.RunID != run || r.State != "claimed" && r.State != "retired" {
+	if r.ID != session+":"+run || r.WorkspaceID != w || r.SessionID != session || r.DeviceID != device || r.RunID != run || r.State != "claimed" && r.State != "retired" {
 		return errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
+	}
+	if r.State == "retired" {
+		// This receipt was published only after the original lease was idle and
+		// all source producers closed. Recheck that independent proof rather
+		// than asking a replacement Engine to find the retired live relay.
+		docs, err := n.closedHostRouteResource(ctx, w, hostRouteRunResource(r), "host-route-run-producers-retired:"+r.ID+":"+r.Selection.OwnerHash)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, store.Doc{Kind: "host_route_run", ID: r.ID, Workspace: w, Expected: &rev, ReadOnly: true})
+		return n.DB.Batch(ctx, docs, "", r.ID, nil)
 	}
 	if err = n.HostRoutes.CaptureLeaseIdle(ctx, r.Selection, r.ID); err != nil {
 		return err
