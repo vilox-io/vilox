@@ -269,7 +269,7 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 					return result, nil
 				}
 			case "harmony_transport_undecoded":
-				if n.HarmonyCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil || !nativeOutsideHTTPRequestDomain(*source.Transport) {
+				if n.HarmonyCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil {
 					result.Gap = true
 					return result, nil
 				}
@@ -287,7 +287,7 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 				if err != nil {
 					return result, err
 				}
-				if !valid {
+				if !valid || !(nativeOutsideHTTPRequestDomain(*source.Transport) || event.Sequence <= after && nativePacketComplete(*source.Transport)) {
 					result.Gap = true
 					return result, nil
 				}
@@ -325,7 +325,11 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 						contracts.DecodeJSON([]byte(raw.EventJson), &native) != nil || native.Kind != fact.Kind || native.Destination.NativeConnectionID != fact.NativeConnectionID || captureNativeGap(raw.EventJson) != fact.Reason {
 						return result, errors.New("NETWORK_TRANSPORT_REFERENCE_INVALID")
 					}
-					if original, ok := nativeProofs[fact.Sequence]; ok && original == raw && nativeOutsideHTTPRequestDomain(native) {
+					// Only the immutable complete packet is bounded by this host
+					// publication. IO/journal loss and stream facts remain source
+					// intervals until their existing closure proof establishes more.
+					if original, ok := nativeProofs[fact.Sequence]; ok && original == raw &&
+						(nativeOutsideHTTPRequestDomain(native) || event.Sequence <= after && nativePacketComplete(native)) {
 						refs[source.NativePreapplicationEvidenceRef] = true
 						continue
 					}

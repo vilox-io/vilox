@@ -177,7 +177,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 				failure = &lifecycle.StepFailure{Code: "PREPARATION_EFFECT_UNCONFIRMED"}
 				var preparationError *providers.PrepareError
 				if errors.As(effectErr, &preparationError) {
-					failure.Code = preparationError.Code
+					failure.Code, failure.Proof = preparationError.Code, preparationError.Proof
 				}
 				if readCode := providers.NativeReadFailureCode(effectErr); readCode != "" {
 					failure.Code = readCode

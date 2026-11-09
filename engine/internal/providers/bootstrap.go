@@ -16,7 +16,10 @@ import (
 type PrepareError struct {
 	Code         string
 	BeforeEffect bool
-	Cause        error
+	// Proof is a terminal receipt for this step's closed resources, not proof
+	// that an earlier launcher or a later native session has been retired.
+	Proof string
+	Cause error
 }
 
 func (e *PrepareError) Error() string { return e.Code }
@@ -105,6 +108,20 @@ func (m *ManagedProcesses) Stop(key string) error {
 	default:
 	}
 	return child.Command.Process.Signal(os.Interrupt)
+}
+
+// ExitSignal observes only the exact retained child. Callers must already own
+// its launch receipt; a missing host child does not prove native termination.
+// Once obtained, the signal stays tied to that child across map retirement.
+func (m *ManagedProcesses) ExitSignal(key string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if child := m.children[key]; child != nil {
+		return child.Done
+	}
+	done := make(chan struct{})
+	close(done)
+	return done
 }
 
 // CheckShutdown never signals a child. A still-owned launcher is a live host
