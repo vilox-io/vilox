@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
@@ -626,7 +627,7 @@ func (n *Netplane) iosSimulatorMaterials(ctx context.Context, s Session) (contra
 	if err != nil {
 		return contracts.NetworkCaptureMaterials{}, err
 	}
-	return contracts.NetworkCaptureMaterials{Platform: "ios", CaDer: base64.StdEncoding.EncodeToString(ca.Cert.Raw), GuideHtml: "<!doctype html><meta charset=utf-8><p>Install this stable host CA using xcrun simctl keychain &lt;exact-simulator-UUID&gt; add-root-cert ca.cer. CA installation, source configuration, and actual target App HTTPS acceptance are separate facts. Certificate pinning is preserved.</p>", Sha256: map[string]string{"ca.cer": captureHash(ca.Cert.Raw)}, Installed: false, TrustVerified: false}, nil
+	return contracts.NetworkCaptureMaterials{Platform: "ios", CaDer: base64.StdEncoding.EncodeToString(ca.Cert.Raw), GuideHtml: "<!doctype html><meta charset=utf-8><p>Install this stable host CA using xcrun simctl keychain &lt;exact-simulator-UUID&gt; add-root-cert ca.cer. CA installation, source configuration, and actual target App HTTPS acceptance are separate facts. Certificate pinning is preserved.</p>", Sha256: map[string]string{"ca.cer": digest.Hash(ca.Cert.Raw)}, Installed: false, TrustVerified: false}, nil
 }
 
 func iosSimulatorSetupSteps() []string {
