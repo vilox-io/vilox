@@ -5,6 +5,7 @@ import UserNotifications
 // ---- login ---------------------------------------------------------------
 
 struct LoginScreen: View {
+    @State private var disabledTaps = 0
     @State private var username = ""
     @State private var password = ""
     @State private var nickname = ""
@@ -43,6 +44,10 @@ struct LoginScreen: View {
                     .accessibilityIdentifier("lab-login-submit")
                 if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("lab-login-error") }
                 if let welcome { Text("Welcome, \(welcome)").accessibilityIdentifier("lab-login-result") }
+                Button("Disabled action") { disabledTaps += 1 }
+                    .disabled(true)
+                    .accessibilityIdentifier("lab-ui-disabled")
+                Text("Disabled taps: \(disabledTaps)").accessibilityIdentifier("lab-ui-disabled-count")
             }
             .padding()
         }
@@ -255,6 +260,7 @@ struct NetworkScreen: View {
     @State private var bodyFacts: [String: String] = [:]
     @State private var results: [String: String] = [:]
     @State private var grpcFacts: String?
+    @State private var grpcBurstProgress: Net.GRPCBurstProgress?
     @State private var failed: String?
     @State private var retryOk = false
     @State private var flakyKey = String(UInt64.random(in: 0...UInt64.max), radix: 16)
@@ -290,6 +296,30 @@ struct NetworkScreen: View {
                 }
                 if let grpcFacts {
                     Text(grpcFacts).accessibilityIdentifier("lab-net-grpc-facts")
+                }
+                Button("Stress: gRPC burst — \(Net.grpcBurstRequests) requests / \(Net.grpcBurstConcurrency) concurrent") {
+                    guard tasks["grpc-burst"] == nil else { return }
+                    grpcBurstProgress = Net.GRPCBurstProgress()
+                    track(key: "grpc-burst") {
+                        await Net.grpcBurst { grpcBurstProgress = $0 }
+                    }
+                }
+                .accessibilityIdentifier("lab-net-grpc-burst")
+                .disabled(tasks["grpc-burst"] != nil)
+                Button("Cancel gRPC burst") { tasks["grpc-burst"]?.cancel() }
+                    .accessibilityIdentifier("lab-net-grpc-burst-cancel")
+                    .disabled(tasks["grpc-burst"] == nil)
+                if let progress = grpcBurstProgress {
+                    Text(progress.summary).accessibilityIdentifier("lab-net-grpc-burst-result")
+                    if let first = progress.firstServerCount, let last = progress.lastServerCount {
+                        Text("gRPC burst server counts: first=\(first), last=\(last)")
+                            .accessibilityIdentifier("lab-net-grpc-burst-server-counts")
+                    }
+                    if !progress.failures.isEmpty {
+                        Text(progress.failures.sorted { $0.request < $1.request }
+                            .map { "request=\($0.request): \($0.detail)" }.joined(separator: "\n"))
+                            .accessibilityIdentifier("lab-net-grpc-burst-errors")
+                    }
                 }
                 row("lab-net-ws", "WebSocket", "ws") {
                     do { return "WebSocket: " + (try await Net.wsEcho("ping")) } catch { return "WebSocket: error" }

@@ -1,8 +1,12 @@
 package netplane
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"hash"
+	"sort"
 	"sync"
 
 	"golang.org/x/net/http2"
@@ -15,20 +19,54 @@ import (
 // before reading again. Merely returning bytes to a buffered reader is not a
 // parser acknowledgement.
 type http2Retirement struct {
-	mu        sync.Mutex
-	incoming  http2RetirementFrames
-	outgoing  http2RetirementFrames
-	streams   map[uint32]http2RetirementStream
-	failed    bool
-	errors    map[string]int
-	peerAway  bool
-	localAway bool
-	cutoff    uint32
-	pending   bool
-	readAck   bool
+	mu                          sync.Mutex
+	incoming                    http2RetirementFrames
+	outgoing                    http2RetirementFrames
+	streams                     map[uint32]http2RetirementStream
+	failed                      bool
+	errors                      map[string]int
+	peerAway                    bool
+	localAway                   bool
+	cutoff                      uint32
+	pending                     bool
+	readAck                     bool
+	incomingBytes               int64
+	incomingDigest              hash.Hash
+	admittedRequests            int64
+	completedRequests           int64
+	lastAdmittedStreamID        uint32
+	requestAccountingIncomplete bool
 }
 
 type http2RetirementStream struct{ requestEnd, responseEnd bool }
+
+// This receipt describes only the original client request prefix consumed at
+// the HTTP/2 reader boundary. It does not assert transport/response completion;
+// the IO owner must independently prove natural client EOF and no unknown tail.
+type http2RequestPrefixFacts struct {
+	Producer                  string                    `json:"producer"`
+	ClientBytes               int64                     `json:"clientBytes"`
+	ClientSHA256              string                    `json:"clientSha256"`
+	ClientPrefaceBytes        int                       `json:"clientPrefaceBytes"`
+	IncomingFrames            int64                     `json:"incomingFrames"`
+	ClientFrameBoundary       bool                      `json:"clientFrameBoundary"`
+	LastFrameAcknowledged     bool                      `json:"lastFrameAcknowledged"`
+	AdmittedRequestStreams    int64                     `json:"admittedRequestStreams"`
+	CompletedRequestStreams   int64                     `json:"completedRequestStreams"`
+	UnfinishedRequestStreams  int                       `json:"unfinishedRequestStreams"`
+	UnfinishedResponseStreams int                       `json:"unfinishedResponseStreams"`
+	LastAdmittedStreamID      uint32                    `json:"lastAdmittedStreamId"`
+	StreamFactsComplete       bool                      `json:"streamFactsComplete"`
+	UnfinishedStreams         []http2RequestStreamFacts `json:"unfinishedStreams"`
+	ProtocolError             bool                      `json:"protocolError"`
+	ProtocolErrors            map[string]int            `json:"protocolErrors"`
+}
+
+type http2RequestStreamFacts struct {
+	StreamID          uint32 `json:"streamId"`
+	RequestEndStream  bool   `json:"requestEndStream"`
+	ResponseEndStream bool   `json:"responseEndStream"`
+}
 
 type http2RetirementFrames struct {
 	preface int
@@ -45,7 +83,7 @@ type http2RetirementFrames struct {
 }
 
 func newHTTP2Retirement() *http2Retirement {
-	return &http2Retirement{incoming: http2RetirementFrames{preface: len(http2.ClientPreface)}, streams: map[uint32]http2RetirementStream{}, errors: map[string]int{}}
+	return &http2Retirement{incoming: http2RetirementFrames{preface: len(http2.ClientPreface)}, streams: map[uint32]http2RetirementStream{}, errors: map[string]int{}, incomingDigest: sha256.New()}
 }
 
 func (h *http2Retirement) countError(kind string) {
@@ -59,6 +97,9 @@ func (h *http2Retirement) readLimit(size int) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	f := &h.incoming
+	if size == 0 {
+		return 0
+	}
 	if f.preface != 0 {
 		return min(size, f.preface)
 	}
@@ -77,6 +118,8 @@ func (h *http2Retirement) observe(bytes []byte, incoming bool) {
 	f := &h.outgoing
 	if incoming {
 		f = &h.incoming
+		h.incomingBytes += int64(len(bytes))
+		_, _ = h.incomingDigest.Write(bytes)
 	}
 	for len(bytes) != 0 {
 		if f.preface != 0 {
@@ -149,8 +192,17 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 			// streams only; an unbounded malicious stream list is not admitted.
 			if len(h.streams) >= 32 {
 				h.failed = true
+				h.requestAccountingIncomplete = true
 				return
 			}
+			// Closed stream IDs cannot be admitted again. The cumulative summary
+			// includes all accepted streams, while the existing active map stays
+			// bounded by the server's concurrency limit; this is not a sample.
+			if id <= h.lastAdmittedStreamID {
+				h.requestAccountingIncomplete = true
+			}
+			h.lastAdmittedStreamID = id
+			h.admittedRequests++
 			h.streams[id] = stream
 		}
 		if !flags.Has(http2.FlagHeadersEndHeaders) {
@@ -186,6 +238,11 @@ func (h *http2Retirement) endStream(id uint32, incoming bool) {
 		return
 	}
 	if incoming {
+		if !stream.requestEnd {
+			h.completedRequests++
+		} else {
+			h.requestAccountingIncomplete = true
+		}
 		stream.requestEnd = true
 	} else {
 		stream.responseEnd = true
@@ -224,7 +281,38 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	for kind, count := range h.errors {
 		protocolErrors[kind] = count
 	}
-	return complete, map[string]any{"peerGoAway": h.peerAway, "localGoAway": h.localAway, "goAwayLastStreamId": h.cutoff,
+	// Keep the request direction independent of the merged response/transport
+	// verdict. Every still-active stream is represented; completed streams are
+	// folded into cumulative counts rather than dropped from the request proof.
+	requestPrefix := http2RequestPrefixFacts{
+		Producer: "go_http2_client_request_prefix_v1", ClientBytes: h.incomingBytes,
+		ClientSHA256:           hex.EncodeToString(h.incomingDigest.Sum(nil)),
+		ClientPrefaceBytes:     len(http2.ClientPreface) - h.incoming.preface,
+		IncomingFrames:         h.incoming.count,
+		ClientFrameBoundary:    h.incoming.preface == 0 && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0,
+		LastFrameAcknowledged:  !h.pending && h.readAck,
+		AdmittedRequestStreams: h.admittedRequests, CompletedRequestStreams: h.completedRequests,
+		LastAdmittedStreamID: h.lastAdmittedStreamID, StreamFactsComplete: !h.requestAccountingIncomplete,
+		UnfinishedStreams: []http2RequestStreamFacts{}, ProtocolError: h.failed || h.requestAccountingIncomplete,
+		ProtocolErrors: protocolErrors,
+	}
+	for id, stream := range h.streams {
+		if !stream.requestEnd {
+			requestPrefix.UnfinishedRequestStreams++
+		}
+		if !stream.responseEnd {
+			requestPrefix.UnfinishedResponseStreams++
+		}
+		requestPrefix.UnfinishedStreams = append(requestPrefix.UnfinishedStreams,
+			http2RequestStreamFacts{StreamID: id, RequestEndStream: stream.requestEnd, ResponseEndStream: stream.responseEnd})
+	}
+	sort.Slice(requestPrefix.UnfinishedStreams, func(i, j int) bool {
+		return requestPrefix.UnfinishedStreams[i].StreamID < requestPrefix.UnfinishedStreams[j].StreamID
+	})
+	if h.admittedRequests-h.completedRequests != int64(requestPrefix.UnfinishedRequestStreams) {
+		requestPrefix.StreamFactsComplete, requestPrefix.ProtocolError = false, true
+	}
+	return complete, map[string]any{"requestPrefix": requestPrefix, "peerGoAway": h.peerAway, "localGoAway": h.localAway, "goAwayLastStreamId": h.cutoff,
 		"unfinishedStreams": len(h.streams), "frameBoundary": boundary, "lastFrameAcknowledged": !h.pending && h.readAck,
 		"clientPrefaceBytes": len(http2.ClientPreface) - h.incoming.preface, "clientPrefaceUnstarted": unstarted,
 		"protocolError": h.failed, "protocolErrors": protocolErrors, "incomingFrames": h.incoming.count, "outgoingFrames": h.outgoing.count}, err

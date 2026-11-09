@@ -4396,4 +4396,4 @@ var Methods = map[string]MethodInfo{
 	"run.assign":                         {"run", true, false, "required", "test assign", "vilox_test_run", "run", "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "518633963a252c9e190036998e56257001d7c92112aed1804cab0f9398640878", "ios": "c19abe3ec8480bc3e12395ac77a05dfb9ca8c0182f781ba4f384229896e3044d", "harmony": "59ae1fb78d1245d2f12391cd09442f8516461bedd6589bbf77ea5bfddfeece4e"}
+var NativeSourceHashes = map[string]string{"android": "87cd2f829d2f95265f5e710873fd2e3ca4f549971ef705fb40416f231999c969", "ios": "955431bf13f30c6badabc7c4c8965c9a2f7fe117f7aec7325e87e3e1dab01471", "harmony": "76850c0f06767bf1b2c248c1d9bb32066e871281cfda20b9af040503b71e3942"}

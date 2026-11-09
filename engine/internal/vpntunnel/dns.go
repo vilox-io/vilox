@@ -1,7 +1,10 @@
 package vpntunnel
 
 import (
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"net/netip"
 
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -15,12 +18,20 @@ func AdvertisedDNSAddresses() []netip.Addr {
 }
 
 func validateDNSService(config Config) error {
+	if (config.DNSExchange == nil) != (config.CancelDNS == nil) {
+		return errors.New("VIRTUAL_DNS_EXCHANGE_CANCELLATION_REQUIRED")
+	}
+	if config.DNSExchange != nil && config.DNSAddress != "" {
+		return errors.New("VIRTUAL_DNS_STRATEGY_CONFLICT")
+	}
 	if len(config.VirtualDNSAddresses) == 0 {
 		return nil
 	}
-	resolver, err := netip.ParseAddrPort(config.DNSAddress)
-	if err != nil || resolver.Port() == 0 || resolver.Addr().Zone() != "" {
-		return errors.New("VIRTUAL_DNS_LITERAL_RESOLVER_REQUIRED")
+	if config.DNSExchange == nil {
+		resolver, err := netip.ParseAddrPort(config.DNSAddress)
+		if err != nil || resolver.Port() == 0 || resolver.Addr().Zone() != "" {
+			return errors.New("VIRTUAL_DNS_LITERAL_RESOLVER_REQUIRED")
+		}
 	}
 	for _, address := range config.VirtualDNSAddresses {
 		if !address.IsValid() || address.Zone() != "" {
@@ -60,4 +71,172 @@ func (t *Tunnel) refuseDNSService(request *tcp.ForwarderRequest) {
 	// a socket. TUN write failures retain their independent tun_io_failed fact.
 	request.Complete(true)
 	_ = t.publish(Event{Kind: "dns_service_refused", Destination: transportDestination(&id, "tcp")})
+}
+
+// DNSExchangeFacts retains the complete original query when the platform
+// resolver returns an error. It proves message ownership, never DNS success,
+// an answer, socket delivery, queue emptiness, or an empty connection tail.
+const PlatformDNSExchangeProducer = "go_vpn_platform_dns_exchange_v1"
+
+type DNSExchangeFacts struct {
+	Producer      string `json:"producer"`
+	QuerySource   string `json:"querySource"`
+	Query         []byte `json:"query"`
+	ResolverError string `json:"resolverError"`
+}
+
+type dnsExchangeFailure struct {
+	facts DNSExchangeFacts
+	cause error
+}
+
+func (e *dnsExchangeFailure) Error() string { return e.cause.Error() }
+func (e *dnsExchangeFailure) Unwrap() error { return e.cause }
+
+func dnsFailureFacts(err error) *DNSExchangeFacts {
+	var failure *dnsExchangeFailure
+	if errors.As(err, &failure) {
+		return &failure.facts
+	}
+	return nil
+}
+
+func (t *Tunnel) resolveDNS(query []byte, source string) ([]byte, error) {
+	original := append([]byte(nil), query...)
+	answer, err := t.config.DNSExchange(query)
+	if err != nil {
+		return nil, &dnsExchangeFailure{facts: DNSExchangeFacts{
+			Producer: PlatformDNSExchangeProducer, QuerySource: source,
+			Query: original, ResolverError: err.Error(),
+		}, cause: err}
+	}
+	return answer, nil
+}
+
+// Retainability binds the original failure to its owning resolver call. DNS
+// grammar and the exact advertised service tuple are checked by the consumer.
+func (e Event) RetainableDNSExchange() bool {
+	f := e.DNSExchange
+	if f == nil || f.Producer != PlatformDNSExchangeProducer || len(f.Query) == 0 || len(f.Query) > 65535 ||
+		f.ResolverError == "" || e.Error != f.ResolverError || e.ActualDestination != "" || e.PacketSource != "" ||
+		e.Relay != nil || e.TCPInspection != nil || e.ClientStream != nil || e.Packet != nil || e.UDPRelay != nil || e.DNSRead != nil {
+		return false
+	}
+	return e.Kind == "udp_failed" && e.Destination.Protocol == "udp" && e.Destination.NativeConnectionID == "" && f.QuerySource == "gonet_udp_adapter" ||
+		e.Kind == "tcp_failed" && e.Destination.Protocol == "dns" && validNativeConnectionID(e.Destination.NativeConnectionID) && f.QuerySource == "gonet_tcp_adapter"
+}
+
+// DNSReadFacts is the original UDP query-reader's terminal observation. TUN
+// owns every original packet before this reader. A zero-byte notification does
+// not assert that a local close was natural or that either queue was empty.
+const PlatformDNSReadProducer = "go_vpn_platform_dns_datagram_read_v1"
+
+type DNSReadFacts struct {
+	Producer     string `json:"producer"`
+	QuerySource  string `json:"querySource"`
+	PacketSource string `json:"packetSource"`
+	ReadBytes    int64  `json:"readBytes"`
+	ReadResult   string `json:"readResult"`
+	ReadError    string `json:"readError"`
+}
+
+type dnsReadFailure struct {
+	facts DNSReadFacts
+	cause error
+}
+
+func (e *dnsReadFailure) Error() string { return e.cause.Error() }
+func (e *dnsReadFailure) Unwrap() error { return e.cause }
+func dnsReadFailureFacts(err error) *DNSReadFacts {
+	var failure *dnsReadFailure
+	if errors.As(err, &failure) {
+		return &failure.facts
+	}
+	return nil
+}
+func (e Event) RetainableDNSRead() bool {
+	f := e.DNSRead
+	return f != nil && f.Producer == PlatformDNSReadProducer && f.QuerySource == "gonet_udp_adapter" &&
+		f.PacketSource == PacketIOProducer && f.ReadBytes >= 0 && f.ReadBytes <= 65535 &&
+		(f.ReadResult == "eof" || f.ReadResult == "closed" || f.ReadResult == "read_error") && f.ReadError != "" &&
+		e.Kind == "udp_failed" && e.Error == f.ReadError && e.Destination.Protocol == "udp" && e.Destination.NativeConnectionID == "" &&
+		e.ActualDestination == "" && e.PacketSource == "" && e.Relay == nil && e.TCPInspection == nil &&
+		e.ClientStream == nil && e.Packet == nil && e.UDPRelay == nil && e.DNSExchange == nil
+}
+
+// The platform accepts one original DNS message and returns one real resolver
+// answer. Neither relay interprets records, selects a server, or retries a query.
+func (t *Tunnel) exchangeDNSUDP(device net.Conn) error {
+	packet := make([]byte, 65535)
+	for {
+		n, err := device.Read(packet)
+		if err != nil {
+			return &dnsReadFailure{facts: DNSReadFacts{Producer: PlatformDNSReadProducer,
+				QuerySource: "gonet_udp_adapter", PacketSource: PacketIOProducer,
+				ReadBytes: int64(n), ReadResult: udpReadResult(err), ReadError: err.Error()}, cause: err}
+		}
+		answer, err := t.resolveDNS(packet[:n], "gonet_udp_adapter")
+		if err != nil {
+			return err
+		}
+		if len(answer) == 0 || len(answer) > 65535 {
+			return errors.New("DNS_ANSWER_LENGTH_INVALID")
+		}
+		written, err := device.Write(answer)
+		if err != nil {
+			return err
+		}
+		if written != len(answer) {
+			return io.ErrShortWrite
+		}
+	}
+}
+
+func (t *Tunnel) exchangeDNSTCP(device net.Conn) error {
+	var header [2]byte
+	for {
+		n, err := io.ReadFull(device, header[:])
+		if err == io.EOF && n == 0 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		size := int(binary.BigEndian.Uint16(header[:]))
+		if size == 0 {
+			return errors.New("DNS_QUERY_LENGTH_INVALID")
+		}
+		query := make([]byte, size)
+		if _, err := io.ReadFull(device, query); err != nil {
+			return err
+		}
+		answer, err := t.resolveDNS(query, "gonet_tcp_adapter")
+		if err != nil {
+			return err
+		}
+		if len(answer) == 0 || len(answer) > 65535 {
+			return errors.New("DNS_ANSWER_LENGTH_INVALID")
+		}
+		binary.BigEndian.PutUint16(header[:], uint16(len(answer)))
+		if err := writeDNSFrame(device, header[:]); err != nil {
+			return err
+		}
+		if err := writeDNSFrame(device, answer); err != nil {
+			return err
+		}
+	}
+}
+
+func writeDNSFrame(out io.Writer, bytes []byte) error {
+	for len(bytes) != 0 {
+		n, err := out.Write(bytes)
+		bytes = bytes[n:]
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }

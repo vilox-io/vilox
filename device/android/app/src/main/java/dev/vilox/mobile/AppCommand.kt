@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
 
@@ -18,12 +19,16 @@ private class AppCommandCapture(private val limit: Int) {
     private val bytes = ByteArrayOutputStream()
     var truncated = false
         private set
+    var observedSize = 0L
+        private set
     @Synchronized fun append(buffer: ByteArray, count: Int) {
+        observedSize += count
         val kept = minOf(count, limit - bytes.size())
         bytes.write(buffer, 0, kept)
         if (kept < count) truncated = true
     }
     @Synchronized fun text(): String = bytes.toString(Charsets.UTF_8.name())
+    @Synchronized fun snapshot(): ByteArray = bytes.toByteArray()
     fun diagnostic(): String = JSONObject.quote(text()) + if (truncated) " (truncated)" else ""
 }
 
@@ -49,6 +54,10 @@ private class AppCommandStream(private val output: InputStream, private val erro
     fun diagnostic(): String = "stderr=" + if (error == null) "unavailable (SDK < 31)" else
         stderr.diagnostic() + (stderrFailure?.let { "; stderrReadFailure=${it.javaClass.simpleName}" } ?: "")
     fun attachFailure(failure: Exception) { stderrFailure?.let { failure.addSuppressed(it) } }
+    fun stderrSnapshot(): AppCommandOutput? = error?.let {
+        AppCommandOutput(stderr.snapshot(), stderr.observedSize, !stderr.truncated && stderrFailure == null,
+            stderr.truncated, stderrFailure?.javaClass?.simpleName)
+    }
     override fun close() {
         var failure: Exception? = null
         for (close in listOf<() -> Unit>({ output.close() }, { error?.close() }, { reader?.join() })) {
@@ -60,8 +69,47 @@ private class AppCommandStream(private val output: InputStream, private val erro
     }
 }
 
-internal data class AppCommandResult(val exitCode: Int, val output: String) {
+internal data class AppCommandOutput(val bytes: ByteArray, val observedSize: Long, val complete: Boolean, val truncated: Boolean,
+    val readFailure: String? = null)
+
+internal data class AppCommandResult(val exitCode: Int, val output: String, val marker: String,
+    val stdout: AppCommandOutput, val stderr: AppCommandOutput?) {
     val launched: Boolean get() = exitCode == 0 && output.lineSequence().any { it.trim() == "Status: ok" }
+
+    // Restricted logcat diagnostics only, not a sealed NativeInput receipt.
+    // Emit one failure bundle; ordered bounded chunks preserve the original
+    // bytes without depending on logcat accepting a 64-KiB message.
+    fun logLaunchFailure(requestId: String, sessionId: String, sequence: String, code: String) {
+        val diagnosticId = UUID.randomUUID().toString()
+        val chunkSize = 1536
+        fun description(stream: AppCommandOutput?): JSONObject {
+            if (stream == null) return JSONObject().put("availability", "missing")
+            return JSONObject().put("availability", "captured").put("capturedSize", stream.bytes.size)
+                .put("observedSize", stream.observedSize)
+                .put("sha256", MessageDigest.getInstance("SHA-256").digest(stream.bytes).joinToString("") { "%02x".format(it) })
+                .put("complete", stream.complete).put("truncated", stream.truncated)
+                .put("chunks", (stream.bytes.size + chunkSize - 1) / chunkSize)
+                .put("readFailure", stream.readFailure ?: JSONObject.NULL)
+        }
+        android.util.Log.e("ViloxAppCommand", JSONObject().put("event", "launch_failure_diagnostic")
+            .put("diagnosticId", diagnosticId).put("requestId", requestId).put("sessionId", sessionId)
+            .put("sequence", sequence).put("classification", code).put("exitCode", exitCode)
+            .put("markerMatched", true).put("marker", marker)
+            .put("activityManagerStderr", "merged_into_stdout").put("streams", "sdk_shell_pipes")
+            .put("stdout", description(stdout)).put("stderr", description(stderr)).toString())
+        for ((name, stream) in listOf("stdout" to stdout, "stderr" to stderr)) {
+            if (stream == null) continue
+            var offset = 0
+            while (offset < stream.bytes.size) {
+                val end = minOf(offset + chunkSize, stream.bytes.size)
+                android.util.Log.e("ViloxAppCommand", JSONObject().put("event", "launch_failure_bytes")
+                    .put("diagnosticId", diagnosticId).put("stream", name).put("index", offset / chunkSize)
+                    .put("offset", offset).put("base64", Base64.encodeToString(stream.bytes.copyOfRange(offset, end), Base64.NO_WRAP))
+                    .toString())
+                offset = end
+            }
+        }
+    }
 }
 
 /** Official ActivityManager argv; the prepared script reports its actual exit. */
@@ -150,6 +198,8 @@ internal class AppCommand(private val ui: UiAutomation, private val path: String
         if (!marker.startsWith(prefix)) unconfirmed()
         val code = marker.removePrefix(prefix).toIntOrNull()
         if (code == null || code !in 0..255) unconfirmed()
-        AppCommandResult(code, output.substring(0, end))
+        AppCommandResult(code, output.substring(0, end), marker,
+            AppCommandOutput(bytes.snapshot(), bytes.observedSize, complete = true, truncated = false),
+            (input as? AppCommandStream)?.stderrSnapshot())
     }
 }

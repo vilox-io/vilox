@@ -141,6 +141,8 @@ screens:
       - { id: lab-login-submit, kind: button, text: "登录" }
       - { id: lab-login-error, kind: text, behaviour: "Present only when validation or login fails." }
       - { id: lab-login-result, kind: text, text: "Welcome, {value}", behaviour: Present only after a successful login. }
+      - { id: lab-ui-disabled, kind: button, text: "Disabled action", behaviour: "Always disabled by the native platform control. Its ordinary click handler increments lab-ui-disabled-count if invoked; no overlay or tap-swallow handler simulates disabled state." }
+      - { id: lab-ui-disabled-count, kind: text, text: "Disabled taps: {n}", behaviour: "Initially 0 on each form entry. Records only invocations of the disabled button's ordinary click handler." }
     behaviour:
       - "Empty username: lab-login-error = 请输入用户名 (no request is sent)."
       - "Password shorter than 6: lab-login-error = 密码至少 6 位 (no request is sent)."

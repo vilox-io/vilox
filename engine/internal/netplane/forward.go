@@ -842,6 +842,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	response, err := transparentRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
 	if err != nil {
+		capture.upstreamFailed(err)
 		capture.flow.Incomplete = true
 		if capture.requestBody.completionError() != nil {
 			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")

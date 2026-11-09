@@ -178,6 +178,12 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 		// commit together. A native closed receipt alone never ends this
 		// source interval while its final journal is still outstanding.
 		data["captureSourceRetired"], data["proofRef"] = true, c.ProofRef
+		// The final cursor and original native Stop receipt are an exact source
+		// resource proof. They never assert that UDP socket queues were empty.
+		data["nativeSourceRetirement"] = nativeSourceRetirement{
+			Owner: c.Owner, Ownership: r.Ownership, PlanHash: r.Plan.PlanHash,
+			StopIntent: c.StopIntent, NativeResult: raw, EventAfter: c.EventAfter,
+		}
 	}
 	if len(nativeProofs) != 0 {
 		return s.n.publishNativePreapplicationGap(ctx, c.WorkspaceID, c.BindingID, docs, data, nativeProofs)
@@ -308,7 +314,7 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 			}
 			gaps = append(gaps, fact)
 			var native vpntunnel.Event
-			if json.Unmarshal([]byte(event.EventJson), &native) == nil && (native.EmptyBeforeApplication() || nativePacketRetainable(native)) {
+			if json.Unmarshal([]byte(event.EventJson), &native) == nil && (native.EmptyBeforeApplication() || nativePacketRetainable(native) || native.RetainableClientStream() || native.RetainableUDPRelay() || native.RetainableDNSExchange() || native.RetainableDNSRead()) {
 				nativeProofs = append(nativeProofs, event)
 			}
 		}

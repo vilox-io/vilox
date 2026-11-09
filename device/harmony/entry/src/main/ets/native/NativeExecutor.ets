@@ -1,5 +1,5 @@
 import { NativeReadAbandoned } from './NativeUiTest';
-import { UiTestBackend, NativeComponentHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage } from './UiTestBackend';
+import { UiTestBackend, NativePoint, NativeComponentHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
@@ -23,6 +23,12 @@ interface NodeFrame { sequence: string; app: string; sessionId: string; rotation
 export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
 interface CapturedTarget { frame: NodeFrame; node: UINode; identity: LayoutIdentity; }
+interface DispatchTargetFact { identity: LayoutIdentity; bounds: Array<number>; captureSeq: string; binding: string; }
+interface DispatchGeometryFact { widthPx: number; heightPx: number; rotation: number; }
+interface DispatchInput {
+  api: string; coordinateSpace: string; points?: Array<Array<number>>; pointerPaths?: Array<Array<Array<number>>>;
+  durationMs?: number; speedPxPerSecond?: number;
+}
 enum TextInputReadPurpose { Focus = 'focus', Edit = 'edit', Readback = 'readback' }
 interface TextInputState { text: string; bounds: Array<number>; focused: boolean; }
 interface OperationCompletion { status: string; code: string; }
@@ -87,11 +93,14 @@ export class NativeExecutor implements ActPort {
     const result: Record<string, Capability> = {};
     for (const operation of ['observe', 'tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch', 'terminate']) {
       const capability: Capability = { operation: operation, status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc', basis: 'Initialized official UiTest executor; completion is reported by the current SDK call' };
+      if (['tap', 'longPress', 'doubleTap', 'swipe', 'gesture', 'drag', 'pinch'].includes(operation)) {
+        capability.basis += '; geometry/retained-target guards precede each atomic SDK call; no per-pointer callback, in-flight geometry check or cancellation boundary; completion does not prove business consumption';
+      }
       if (operation === 'key') { capability.supportedKeys = ['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab']; }
       result[operation] = capability;
     }
     result['act'] = { operation: 'act', status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc',
-      basis: 'Local portable selectors and UiTest window/hash revalidation; focused editor reads use window-local inventory where supplied, while the public API26 Driver retains merged coverage. SDK completion is input evidence, not a render-frame or transparent-overlay guarantee. Minimum longPress is 1500ms; doubleTap uses the SDK interval; swipe/drag/pinch durations map to integer 200..40000px/s and reject outside that range. Directional swipe requires a selector container. Regex accepts a linear RE2 subset; plaintext valueEquals and keys text mode are unavailable.',
+      basis: 'Local portable selectors and UiTest window/hash revalidation; focused editor reads use window-local inventory where supplied, while the public API26 Driver retains merged coverage. SDK completion is input evidence, not business consumption or a render-frame/transparent-overlay guarantee. Pointer guards run before each atomic SDK call; UiTest exposes no per-pointer callback or in-flight geometry/cancel boundary within longClick, doubleClick, swipe, drag or multi-pointer injection. Minimum longPress is 1500ms; doubleTap uses the SDK interval; swipe/drag/pinch durations map to integer 200..40000px/s and reject outside that range. Directional swipe requires a selector container. Regex accepts a linear RE2 subset; plaintext valueEquals and keys text mode are unavailable.',
       actSupport: {
         actions: ['tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'drag', 'scrollUntil', 'pinch', 'setChecked'],
         selectorFields: ['id', 'class', 'package', 'role', 'text', 'label', 'hint', 'enabled', 'visible', 'clickable', 'checked', 'focused', 'scrollable', 'selected', 'editable'],
@@ -646,9 +655,39 @@ export class NativeExecutor implements ActPort {
     // or move this same target; its identity and value representation remain.
   }
   private async dispatchCurrent(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, action: () => Promise<void>,
-    coordinateTargets?: Array<CapturedTarget>): Promise<void> {
+    coordinateTargets?: Array<CapturedTarget>, input?: DispatchInput): Promise<void> {
     const started = actNow(); const timing = new ActStageTimer();
     let sdkStarted = false; let sdkCompleted = false; let completed = false; let failedStage: string | undefined;
+    let sizeReadStartMs: number | undefined; let sizeReadEndMs: number | undefined;
+    let rotationReadStartMs: number | undefined; let rotationReadEndMs: number | undefined;
+    let focusedWindowReadStartMs: number | undefined; let focusedWindowReadEndMs: number | undefined;
+    let sampledSize: Array<number> | undefined; let sampledRotation: number | undefined;
+    let focusedWindowFound: boolean | undefined; let contextAdmitted = false; let coordinateTargetsAdmitted = false;
+    let sdkStartMs: number | undefined; let sdkEndMs: number | undefined; let sdkCode: number | undefined;
+    // Identities/rectangles describe the retained admission target. They never
+    // claim which component consumed an SDK-generated DOWN or UP.
+    const params = command.params as Params;
+    const retained = coordinateTargets !== undefined ? coordinateTargets :
+      params.selector !== undefined && command.operation === 'tap' ? [this.capturedTarget(params.selector, command)] : [];
+    const targetFacts = retained.map((target: CapturedTarget): DispatchTargetFact => ({ identity: target.identity, bounds: target.node.bounds,
+      captureSeq: target.frame.sequence, binding: coordinateTargets === undefined ? 'sdk_component' : 'coordinate_snapshot' }));
+    const captureGeometry: DispatchGeometryFact = { widthPx: frame.width, heightPx: frame.height, rotation: frame.rotation };
+    const diagnostic = (phase: string): void => {
+      this.diagnostic('VILOX_INPUT_DISPATCH ' + JSON.stringify({ phase: phase, actionId: command.requestId,
+        sessionId: command.sessionId, sequence: command.sequence, captureSeq: frame.sequence, operation: command.operation,
+        clock: 'harmony.STARTUP.ms', timeMs: actNow(), clockAPI: 'systemDateTime.getUptime(STARTUP,false)',
+        captureGeometry: captureGeometry,
+        sizeReadStartMs: sizeReadStartMs, sizeReadEndMs: sizeReadEndMs, sampledSizePx: sampledSize,
+        rotationReadStartMs: rotationReadStartMs, rotationReadEndMs: rotationReadEndMs, sampledRotation: sampledRotation,
+        focusedWindowReadStartMs: focusedWindowReadStartMs, focusedWindowReadEndMs: focusedWindowReadEndMs,
+        focusedWindowFound: focusedWindowFound, contextAdmitted: contextAdmitted,
+        coordinateAdmissionRequired: coordinateTargets !== undefined && coordinateTargets.length > 0,
+        coordinateTargetsAdmitted: coordinateTargetsAdmitted, retainedTargets: targetFacts, input: input,
+        sdkStartMs: sdkStartMs, sdkEndMs: sdkEndMs, sdkCompleted: sdkCompleted, sdkCode: sdkCode,
+        guardScope: 'before_sdk_call', sdkBoundary: 'executor_backend_call', geometryReadsAtomic: false, inFlightGeometryRead: false,
+        perPointerEvidence: false, inFlightCancellation: false, sdkCompletionProvesBusinessConsumption: false,
+        completedEffects: task.completedEffects, inputInFlight: task.inFlight }));
+    };
     try {
       if ((command.params as Params).visualGuard !== undefined) { timing.start('visualGuard'); }
       await this.validateVisualGuard(command, frame);
@@ -658,31 +697,40 @@ export class NativeExecutor implements ActPort {
       }
       if (coordinateTargets !== undefined && coordinateTargets.length > 0) {
         timing.start('coordinateGuard'); await this.admitCoordinates(coordinateTargets, command);
+        coordinateTargetsAdmitted = true;
       }
-      timing.start('displaySize');
+      timing.start('displaySize'); sizeReadStartMs = actNow();
       const size = await this.driver.getDisplaySize();
-      timing.start('rotation');
+      sizeReadEndMs = actNow(); sampledSize = [size.x, size.y];
+      timing.start('rotation'); rotationReadStartMs = actNow();
       const rotation = await this.driver.getDisplayRotation();
+      rotationReadEndMs = actNow(); sampledRotation = rotation;
       // Match focus and bundle in one current SDK window inventory, after
       // geometry reads and immediately before dispatch. A getter on an older
       // window handle would refresh the same inventory again.
-      timing.start('focusedWindow');
+      timing.start('focusedWindow'); focusedWindowReadStartMs = actNow();
       const window = await this.driver.findWindow({ bundleName: frame.app, focused: true });
+      focusedWindowReadEndMs = actNow(); focusedWindowFound = window !== null;
       timing.start('contextGuard');
       if (!window) { throw new NativeTargetChanged('focused native window unavailable before dispatch'); }
       if (frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new NativeTargetChanged('native context changed before dispatch'); }
+      contextAdmitted = true;
       timing.start('stepAdmission');
       await this.session.step(task, async (): Promise<void> => {
-        sdkStarted = true; timing.start('sdk');
+        diagnostic('sdk_call_admitted');
+        sdkStarted = true; sdkStartMs = actNow(); timing.start('sdk');
         try { await action(); sdkCompleted = true; }
-        catch (error) { failedStage = 'sdk'; throw error as Error; }
-        finally { timing.start('stepSettlement'); }
+        catch (error) { sdkCode = nativeSDKCode(error as Object); failedStage = 'sdk'; throw error as Error; }
+        finally { sdkEndMs = actNow(); timing.start('stepSettlement'); }
       });
       completed = true;
     } finally {
       if (!completed && failedStage === undefined) { failedStage = timing.current(); }
       timing.stop();
       const ended = actNow();
+      // A resolved atomic SDK call remains resolved when layout changes during
+      // it. No post-call size read can reconstruct its internal pointer events.
+      diagnostic(sdkCompleted ? 'sdk_call_completed' : sdkStarted ? 'sdk_call_unconfirmed' : 'not_dispatched');
       this.diagnostic('VILOX_ACT_TIMING ' + JSON.stringify({ event: 'dispatch', actionId: command.requestId,
         sessionId: command.sessionId, sequence: command.sequence, captureSeq: frame.sequence, operation: command.operation,
         clock: 'device_uptime_ms', stageRelation: 'exclusive', parentRelation: 'included_in_input_execute',
@@ -1039,8 +1087,18 @@ export class NativeExecutor implements ActPort {
     }
       switch (command.operation) {
         case 'tap':
-          if (p.x !== undefined && p.y !== undefined) { if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x >= frame.width || p.y >= frame.height) { return this.completion( 'rejected', 'coordinates outside capture'); } await this.dispatchCurrent(command, task, frame, () => this.driver.click(Math.floor(p.x!), Math.floor(p.y!)), coordinateTargets); }
-          else { const component = await this.find(p.selector, command); await this.dispatchCurrent(command, task, frame, () => component.click()); }
+          if (p.x !== undefined && p.y !== undefined) {
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x >= frame.width || p.y >= frame.height) {
+              return this.completion('rejected', 'coordinates outside capture');
+            }
+            const point = [Math.floor(p.x), Math.floor(p.y)];
+            await this.dispatchCurrent(command, task, frame, () => this.driver.click(point[0], point[1]), coordinateTargets,
+              { api: 'Driver.click', coordinateSpace: 'display_px', points: [point] });
+          } else {
+            const component = await this.find(p.selector, command);
+            await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
+              { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
+          }
           break;
         case 'longPress': case 'doubleTap': {
           // UiTest documents 1500ms as the minimum longClickAt duration.
@@ -1062,7 +1120,9 @@ export class NativeExecutor implements ActPort {
           }
           const px = Math.floor(x); const py = Math.floor(y);
           await this.dispatchCurrent(command, task, frame, () => command.operation === 'longPress'
-            ? this.driver.longClick(px, py, p.durationMs!) : this.driver.doubleClick(px, py), targets);
+            ? this.driver.longClick(px, py, p.durationMs!) : this.driver.doubleClick(px, py), targets,
+            { api: command.operation === 'longPress' ? 'Driver.longClickAt' : 'Driver.doubleClickAt',
+              coordinateSpace: 'display_px', points: [[px, py]], durationMs: command.operation === 'longPress' ? p.durationMs : undefined });
           break;
         }
         case 'type': {
@@ -1105,7 +1165,9 @@ export class NativeExecutor implements ActPort {
           const from = p.from.map((n: number) => Math.floor(n));
           const to = p.to.map((n: number) => Math.floor(n));
           const speed = this.speed(Math.hypot(to[0] - from[0], to[1] - from[1]), p.durationMs, 300);
-          await this.dispatchCurrent(command, task, frame, () => command.operation === 'drag' ? this.driver.drag(from[0], from[1], to[0], to[1], speed) : this.driver.swipe(from[0], from[1], to[0], to[1], speed), coordinateTargets);
+          await this.dispatchCurrent(command, task, frame, () => command.operation === 'drag' ? this.driver.drag(from[0], from[1], to[0], to[1], speed) : this.driver.swipe(from[0], from[1], to[0], to[1], speed), coordinateTargets,
+            { api: command.operation === 'drag' ? 'Driver.drag' : 'Driver.swipe', coordinateSpace: 'display_px',
+              points: [from, to], speedPxPerSecond: speed });
           break;
         }
         case 'pinch': {
@@ -1126,13 +1188,16 @@ export class NativeExecutor implements ActPort {
           if (radius < 2) { return this.completion( 'rejected', 'pinch span outside capture'); }
           const endRadius = Math.max(1, Math.round(radius * scale));
           const speed = this.speed(Math.abs(endRadius - radius), p.durationMs);
-          const pointers = await this.driver.createPointers([
-            [{ x: Math.round(cx - radius), y: Math.round(cy) }, { x: Math.round(cx - endRadius), y: Math.round(cy) }],
-            [{ x: Math.round(cx + radius), y: Math.round(cy) }, { x: Math.round(cx + endRadius), y: Math.round(cy) }]
-          ]);
+          const paths = [
+            [[Math.round(cx - radius), Math.round(cy)], [Math.round(cx - endRadius), Math.round(cy)]],
+            [[Math.round(cx + radius), Math.round(cy)], [Math.round(cx + endRadius), Math.round(cy)]]
+          ];
+          const pointers = await this.driver.createPointers(paths.map((path: Array<Array<number>>) =>
+            path.map((point: Array<number>): NativePoint => ({ x: point[0], y: point[1] }))));
           await this.dispatchCurrent(command, task, frame, async () => {
             if (!(await pointers.inject(speed))) { throw new Error('multi-pointer completion unconfirmed'); }
-          }, targets);
+          }, targets, { api: 'Driver.injectMultiPointerAction', coordinateSpace: 'display_px', pointerPaths: paths,
+            speedPxPerSecond: speed });
           break;
         }
         case 'background': {

@@ -42,7 +42,6 @@ func nativeError(err error, out **C.char) {
 func ViloxTunnelStart(fd C.int, raw *C.char, token C.uintptr_t, errorOut **C.char, closedOut *C.int) C.longlong {
 	var config struct {
 		ProxyAddress string `json:"proxyAddress"`
-		DNSAddress   string `json:"dnsAddress"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(C.GoString(raw)))
 	decoder.DisallowUnknownFields()
@@ -61,7 +60,7 @@ func ViloxTunnelStart(fd C.int, raw *C.char, token C.uintptr_t, errorOut **C.cha
 		nativeError(errors.Join(err, closed), errorOut)
 		return 0
 	}
-	for _, address := range []string{config.ProxyAddress, config.DNSAddress} {
+	for _, address := range []string{config.ProxyAddress} {
 		if endpoint, err := netip.ParseAddrPort(address); err != nil || endpoint.Port() == 0 {
 			closed := unix.Close(int(fd))
 			if closed == nil {
@@ -78,7 +77,35 @@ func ViloxTunnelStart(fd C.int, raw *C.char, token C.uintptr_t, errorOut **C.cha
 		return nil
 	})
 	tunnel, closed, err := vpntunnel.AdoptFD(context.Background(), int(fd), vpntunnel.Config{
-		OpenTCP: vpntunnel.ProxyConnector(config.ProxyAddress, dial), DialContext: dial, DNSAddress: config.DNSAddress,
+		OpenTCP: vpntunnel.ProxyConnector(config.ProxyAddress, dial), DialContext: dial,
+		DNSExchange: func(query []byte) ([]byte, error) {
+			original := C.CBytes(query)
+			defer C.free(original)
+			var answer unsafe.Pointer
+			var size C.size_t
+			var failure *C.char
+			ok := C.vilox_resolve_dns(token, original, C.size_t(len(query)), &answer, &size, &failure)
+			defer C.free(answer)
+			defer C.free(unsafe.Pointer(failure))
+			if ok != 1 {
+				if failure != nil {
+					return nil, errors.New(C.GoString(failure))
+				}
+				return nil, errors.New("VPN_DNS_CALLBACK_FAILED")
+			}
+			if size == 0 || size > 65535 {
+				return nil, errors.New("VPN_DNS_ANSWER_LENGTH_INVALID")
+			}
+			return C.GoBytes(answer, C.int(size)), nil
+		},
+		CancelDNS: func() error {
+			failure := C.vilox_cancel_dns(token)
+			if failure == nil {
+				return nil
+			}
+			defer C.free(unsafe.Pointer(failure))
+			return errors.New(C.GoString(failure))
+		},
 		VirtualDNSAddresses: vpntunnel.AdvertisedDNSAddresses(),
 		OnEvent: func(event vpntunnel.Event) error {
 			raw, err := json.Marshal(struct {

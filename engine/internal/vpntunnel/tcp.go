@@ -5,14 +5,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
@@ -64,8 +67,117 @@ type Event struct {
 	Error             string              `json:"error,omitempty"`
 	Relay             *TCPRelayFacts      `json:"relay,omitempty"`
 	TCPInspection     *TCPInspectionFacts `json:"tcpInspection,omitempty"`
+	ClientStream      *TCPStreamFacts     `json:"clientStream,omitempty"`
 	Packet            *PacketFacts        `json:"packet,omitempty"`
 	PacketSource      string              `json:"packetSource,omitempty"`
+	UDPRelay          *UDPRelayFacts      `json:"udpRelay,omitempty"`
+	DNSExchange       *DNSExchangeFacts   `json:"dnsExchange,omitempty"`
+	DNSRead           *DNSReadFacts       `json:"dnsRead,omitempty"`
+}
+
+const TCPStreamPrefixBytes = 16 << 10
+const TCPClientStreamProducer = "go_vpn_tcp_client_stream"
+
+// Read progress belongs to the original source, before inspection replay or
+// carrier writes. Neither a prefix nor a completed reader proves delivery.
+type TCPStreamFacts struct {
+	Producer       string `json:"producer"`
+	Offset         int64  `json:"offset"`
+	ReadBytes      int64  `json:"readBytes"`
+	ReadSHA256     string `json:"readSha256"`
+	Prefix         []byte `json:"prefix"`
+	PrefixSHA256   string `json:"prefixSha256"`
+	PrefixComplete bool   `json:"prefixComplete"`
+	ReadEOF        bool   `json:"readEOF"`
+	ReadError      string `json:"readError,omitempty"`
+	// Positive only when this owner fences every original local close.
+	ReadEOFBeforeLocalClose bool `json:"readEOFBeforeLocalClose"`
+}
+
+type TCPStreamObserver struct {
+	mu          sync.Mutex
+	facts       TCPStreamFacts
+	digest      hash.Hash
+	localClosed bool
+	tracksClose bool
+}
+
+func NewTCPStreamObserver(producer string, tracksClose bool) *TCPStreamObserver {
+	return &TCPStreamObserver{facts: TCPStreamFacts{Producer: producer}, digest: sha256.New(), tracksClose: tracksClose}
+}
+
+// Observe is called exactly once for each actual source Read, never for replay.
+// The bounded original prefix and digest of all observed bytes are independent.
+func (o *TCPStreamObserver) Observe(raw []byte, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.facts.ReadBytes += int64(len(raw))
+	_, _ = o.digest.Write(raw)
+	if remaining := TCPStreamPrefixBytes - len(o.facts.Prefix); remaining > 0 {
+		o.facts.Prefix = append(o.facts.Prefix, raw[:min(remaining, len(raw))]...)
+	}
+	if err == io.EOF {
+		o.facts.ReadEOF = true
+		o.facts.ReadEOFBeforeLocalClose = o.facts.ReadEOFBeforeLocalClose || o.tracksClose && !o.localClosed
+	} else if err != nil {
+		if o.facts.ReadError == "" {
+			o.facts.ReadError = err.Error()
+		} else {
+			o.facts.ReadError = errors.Join(errors.New(o.facts.ReadError), err).Error()
+		}
+	}
+}
+
+func (o *TCPStreamObserver) BeforeLocalClose() {
+	o.mu.Lock()
+	o.localClosed = true
+	o.mu.Unlock()
+}
+
+func (o *TCPStreamObserver) Snapshot() *TCPStreamFacts {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	facts := o.facts
+	facts.Prefix = bytes.Clone(facts.Prefix)
+	facts.ReadSHA256 = hex.EncodeToString(o.digest.Sum(nil))
+	prefixHash := sha256.Sum256(facts.Prefix)
+	facts.PrefixSHA256 = hex.EncodeToString(prefixHash[:])
+	facts.PrefixComplete = int64(len(facts.Prefix)) == facts.ReadBytes
+	return &facts
+}
+
+// Retainability validates source bytes, not their protocol or completeness.
+func (f *TCPStreamFacts) Valid(producer string) bool {
+	if f == nil || f.Producer != producer || f.Offset != 0 || f.ReadBytes < 0 ||
+		len(f.Prefix) > TCPStreamPrefixBytes || int64(len(f.Prefix)) > f.ReadBytes ||
+		f.PrefixComplete != (int64(len(f.Prefix)) == f.ReadBytes) ||
+		len(f.ReadSHA256) != 64 || strings.Trim(f.ReadSHA256, "0123456789abcdef") != "" {
+		return false
+	}
+	h := sha256.Sum256(f.Prefix)
+	return f.PrefixSHA256 == hex.EncodeToString(h[:]) && (!f.PrefixComplete || f.ReadSHA256 == f.PrefixSHA256) &&
+		(!f.ReadEOFBeforeLocalClose || f.ReadEOF)
+}
+
+func (e Event) RetainableClientStream() bool {
+	return (e.Kind == "tcp_observed" || e.Kind == "tcp_retired" || e.Kind == "tcp_failed") &&
+		validNativeConnectionID(e.Destination.NativeConnectionID) && e.ClientStream.Valid(TCPClientStreamProducer)
+}
+
+type observedTCPConn struct {
+	adapter.TCPConn
+	observer *TCPStreamObserver
+}
+
+func (c *observedTCPConn) Read(raw []byte) (int, error) {
+	n, err := c.TCPConn.Read(raw)
+	c.observer.Observe(raw[:n], err)
+	return n, err
+}
+
+func (c *observedTCPConn) Close() error {
+	c.observer.BeforeLocalClose()
+	return c.TCPConn.Close()
 }
 
 // Inspection is of a fresh client's original offset-zero TCP stream. The

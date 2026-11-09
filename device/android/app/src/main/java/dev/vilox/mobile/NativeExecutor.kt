@@ -415,6 +415,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("geometry", fact.geometry?.json() ?: JSONObject.NULL)
                 .put("geometryErrorType", fact.errorType ?: JSONObject.NULL)
                 .put("geometryGuardActive", fact.guardActive).put("contactOpen", fact.contactOpen)
+                .put("cleanupConfirmed", sequence.cleanupConfirmed)
                 .put("accepted", fact.accepted ?: JSONObject.NULL)
                 .put("injectionErrorType", fact.injectionErrorType ?: JSONObject.NULL)
                 .put("injectionErrorAt", fact.injectionErrorAt ?: JSONObject.NULL)
@@ -565,11 +566,17 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             session.step(admitted) { stream=appCommand.start(sequence,operation,args);true }
         } catch (_:ExecutionSession.Stopped) { return session.finish(admitted,"rejected","EXECUTION_SESSION_STOPPING") }
         val result=appCommand.finish(requireNotNull(stream),sequence,operation)
-        if(result.exitCode!=0) return session.finish(admitted,"failed","ActivityManager_completed_error",true)
         // The original am start -W result confirms this explicit launch. A restored
         // task may resume another package's child Activity; UI reads own readiness.
-        if(operation=="launch" && !result.launched)
-            return session.finish(admitted,"failed","ActivityManager_launch_status_unconfirmed",true)
+        val failure = when {
+            result.exitCode != 0 -> "ActivityManager_completed_error"
+            operation == "launch" && !result.launched -> "ActivityManager_launch_status_unconfirmed"
+            else -> null
+        }
+        if (failure != null) {
+            if (operation == "launch") result.logLaunchFailure(command.getString("requestId"), session.id, sequence, failure)
+            return session.finish(admitted, "failed", failure, true)
+        }
         return session.finish(admitted,"completed","ActivityManager_"+operation+"_completed")
     }
 

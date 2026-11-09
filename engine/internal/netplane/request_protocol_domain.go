@@ -47,8 +47,16 @@ func requestDomainExclusionForLayerPrefix(prefix []byte, layer string) *store.Ne
 		return nil
 	}
 	first := prefix[0]
+	// At original TCP offset zero, NUL is neither an HTTP method/robustness
+	// whitespace (RFC 9112 sections 2.2/3) nor a TLS ContentType (RFC 8446
+	// appendix B.1 marks zero invalid). An SSLv2-compatible ClientHello needs
+	// the first length octet's high bit set (RFC 5246 appendix E.2). Require
+	// the complete five-byte record-header prefix; shorter input stays unknown.
+	if first == 0 && len(prefix) >= 5 {
+		return &store.NetworkRequestDomainExclusion{Domain: requestDomainDirectHTTP, Parser: requestDomainPrefixParser, Layer: layer}
+	}
 	// RFC 9112 sections 2.2/3 tolerate leading empty lines and whitespace.
-	// Keep all control-led prefixes conservative, including every current TLS
+	// Keep other control-led prefixes conservative, including every current TLS
 	// record ContentType (RFC 8446 sections 5.1/B.1), even if malformed later.
 	if first <= ' ' || first == 0x7f {
 		return nil

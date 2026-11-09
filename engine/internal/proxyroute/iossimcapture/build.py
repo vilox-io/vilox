@@ -128,11 +128,16 @@ def main():
     if not signed and list(app.glob('**/embedded.provisionprofile')):
         raise ValueError('Refusing unsigned rebuild over an existing provisioned bundle')
     provider = app / 'Contents/Library/SystemExtensions' / (PROVIDER_ID + '.systemextension')
-    common = {'CFBundleVersion': '1', 'CFBundleShortVersionString': '0.1.0', 'LSMinimumSystemVersion': '15.0'}
+    source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [ROOT / 'build.py', *sorted((ROOT / 'Sources').glob('*.swift'))]}
+    build_identity = hashlib.sha256(''.join(k + ':' + v + '\n' for k, v in sorted(source_hashes.items())).encode()).hexdigest()
+    # Version changes advertise an update to SystemExtensions; full signed
+    # identity and executable hashes, rather than this bounded display version,
+    # are the configure admission proof.
+    version_number = int(build_identity[:8], 16) % 99990000 + 10000
+    bundle_version = f'{version_number // 10000}.{version_number // 100 % 100}.{version_number % 100}'
+    common = {'CFBundleVersion': bundle_version, 'CFBundleShortVersionString': '0.1.0', 'LSMinimumSystemVersion': '15.0', 'ViloxBuildIdentity': build_identity}
     write_plist(app / 'Contents/Info.plist', common | {'CFBundleIdentifier': HOST_ID, 'CFBundleName': 'Vilox Simulator Capture', 'CFBundleExecutable': 'ViloxSimulatorCapture', 'CFBundlePackageType': 'APPL', 'NSSystemExtensionUsageDescription': 'Capture only explicitly selected iOS simulator app TCP flows for this Vilox session.'})
     write_plist(provider / 'Contents/Info.plist', common | {'CFBundleIdentifier': PROVIDER_ID, 'CFBundleName': 'Vilox Simulator Capture Provider', 'CFBundleExecutable': 'ViloxSimulatorCaptureProvider', 'CFBundlePackageType': 'SYSX', 'NSSystemExtensionUsageDescription': 'Capture only explicitly selected iOS simulator app TCP flows for this Vilox session.', 'NetworkExtension': {'NEMachServiceName': 'UNSIGNED.' + HOST_ID + '.service', 'NEProviderClasses': {'com.apple.networkextension.app-proxy': 'ViloxSimulatorCaptureProvider.SimulatorCaptureProvider'}}})
-    source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT / 'Sources').glob('*.swift'))}
-    build_identity = hashlib.sha256(''.join(k + ':' + v + '\n' for k, v in sorted(source_hashes.items())).encode()).hexdigest()
     identity_source = args.output / 'BuildIdentity.swift'
     identity_source.write_text('let buildIdentity = ' + json.dumps(build_identity) + '\n')
     for bundle, executable, source, frameworks in [(app, 'ViloxSimulatorCapture', 'Controller.swift', ['NetworkExtension', 'SystemExtensions']), (provider, 'ViloxSimulatorCaptureProvider', 'Provider.swift', ['NetworkExtension', 'Network', 'Security'])]:
@@ -150,7 +155,7 @@ def main():
         write_plist(args.output / (name + '.development.entitlements'), entitlements)
     manifest = {'format': 'vilox-ios-simulator-capture-build/v1', 'app': str(app.resolve()), 'architecture': 'arm64', 'minimumMacOS': '15.0', 'signedWithProvisioningProfiles': signed,
                 'activated': False, 'installed': False, 'captureVerified': False,
-                'buildIdentity': build_identity, 'sourceSHA256': source_hashes}
+                'buildIdentity': build_identity, 'bundleVersion': bundle_version, 'sourceSHA256': source_hashes}
     (args.output / 'build.json').write_text(json.dumps(manifest, indent=2) + '\n')
     write_plist(app / 'Contents/Resources/build.plist', manifest)
     (app / 'Contents/Resources/build.json').write_text(json.dumps(manifest, indent=2) + '\n')

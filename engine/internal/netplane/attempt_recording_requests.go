@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
+	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -46,66 +47,109 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		if recording.ThroughSeq != nil {
 			result.Window = &contracts.NetworkRequestWindow{RecordingID: recordingID, AfterSeq: recording.AfterSeq, ThroughSeq: *recording.ThroughSeq, Match: recording.Match, EvidenceRefs: append([]string{}, recording.EvidenceRefs...)}
 		}
-		if recording.State == "incomplete" || recording.State == "cancelled" {
+		if recording.State == "cancelled" {
 			return nil, nil
 		}
-		if recording.State != "complete" || recording.ThroughSeq == nil || recording.ArchiveEvidenceID == "" {
-			return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
+		if (recording.State != "complete" && recording.State != "incomplete") || recording.ThroughSeq == nil {
+			return nil, errors.New("NETWORK_RECORDING_NOT_CLOSED")
 		}
-		raw, _, release, err := n.Evidence.ReadOwned(read, recording.ArchiveEvidenceID, workspace)
+		// The recording archive owns complete exchanges. Request counting owns
+		// this same fixed first-publication window, including original request
+		// bytes whose response may have failed or remained incomplete.
+		original, err := compileRulePlan(read, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
 		if err != nil {
 			return nil, err
 		}
-		defer release()
-		if digest.Hash(raw) != recording.ArchiveHash {
-			return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
+		defer original.close()
+		type member struct {
+			request contracts.NetworkCapturedRequest
+			order   int64
 		}
-		// The evidence reader owns wire bytes. Charge the decoded archive and
-		// its strings separately until its fixed membership has been consumed.
-		if len(raw) > contracts.MaxWorkspaceCaptureMemoryBytes/2 || !n.ruleMemory.acquire(workspace, len(raw)*2) {
-			return nil, errRuleMemory
-		}
-		defer n.ruleMemory.release(workspace, len(raw)*2)
-		var archive contracts.NetworkRecordingArchive
-		if err := contracts.DecodeJSON(raw, &archive); err != nil {
-			return nil, err
-		}
-		if err := contracts.Validate("NetworkRecordingArchive", archive); err != nil {
-			return nil, err
-		}
-		if archive.Kind != "vilox-network-observation" || archive.Version != 1 || archive.RecordingID != recordingID || archive.BindingID != bindingID || archive.AttemptID != recording.AttemptID || int64(len(archive.Entries)) != recording.Count {
-			return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
-		}
-		seen := map[string]bool{}
+		members := []member{}
 		retainedBytes := 0
-		for _, entry := range archive.Entries {
-			flow := entry.Flow
-			if flow.BindingID != bindingID || flow.SessionID != binding.Info.SessionID || flow.DeviceID != binding.Info.DeviceID || flow.Generation != binding.Info.Revision || seen[flow.FlowID] || flow.Lifecycle != "closed" || !flow.RequestComplete || flow.Incomplete || flow.Truncated || flow.Error != "" {
-				return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
-			}
-			seen[flow.FlowID] = true
-			// Verify the original request bytes even for metadata-only matches;
-			// closed queries must not turn a damaged source into an exact count.
-			value, err := n.evaluateRequest(read, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+		pending := false
+		var cursor int64
+		for {
+			changes, next, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, cursor, 100)
 			if err != nil {
 				return nil, err
 			}
-			if value.pending {
-				return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
-			}
-			if value.matched {
-				encoded, err := json.Marshal(value.request)
+			for _, change := range changes {
+				if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
+					continue
+				}
+				var flow contracts.Flow
+				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+					return nil, err
+				}
+				if flow.BindingID != bindingID || flow.SessionID != binding.Info.SessionID || flow.DeviceID != binding.Info.DeviceID || flow.Generation != binding.Info.Revision {
+					return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
+				}
+				included, err := n.evaluateRequest(read, workspace, flow, original, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
 				if err != nil {
 					return nil, err
 				}
-				retainedBytes += len(encoded)
-				if retainedBytes > contracts.RPCResponseBytes {
-					return nil, errors.New("NETWORK_REQUEST_RESULT_TOO_LARGE")
+				pending = pending || included.pending
+				if !included.matched {
+					continue
 				}
-				result.Requests = append(result.Requests, value.request)
+				value, err := n.evaluateRequest(read, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+				if err != nil {
+					return nil, err
+				}
+				pending = pending || value.pending
+				if value.matched {
+					encoded, err := json.Marshal(value.request)
+					if err != nil {
+						return nil, err
+					}
+					retainedBytes += len(encoded)
+					if retainedBytes > contracts.RPCResponseBytes {
+						return nil, errors.New("NETWORK_REQUEST_RESULT_TOO_LARGE")
+					}
+					members = append(members, member{request: value.request, order: change.Order})
+				}
+			}
+			cursor = next
+			if !more {
+				break
 			}
 		}
-		result.Count, result.Complete = int64(len(result.Requests)), true
+		sort.Slice(members, func(i, j int) bool { return members[i].order < members[j].order })
+		for _, member := range members {
+			result.Requests = append(result.Requests, member.request)
+		}
+		seq, err := n.DB.Seq(read)
+		if err != nil {
+			return nil, err
+		}
+		knowledgeThrough, err := strconv.ParseInt(seq, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		coverage, err := n.requestCaptureWindowCoverage(read, workspace, bindingID, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original)
+		if err != nil {
+			return nil, err
+		}
+		attachmentGap, err := n.proxyAttachmentWindowGap(read, workspace, binding, recording.AfterSeq, *recording.ThroughSeq)
+		if err != nil {
+			return nil, err
+		}
+		refs := map[string]bool{}
+		for _, ref := range append(result.Window.EvidenceRefs, coverage.EvidenceRefs...) {
+			refs[ref] = true
+		}
+		for _, request := range result.Requests {
+			for _, ref := range request.EvidenceRefs {
+				refs[ref] = true
+			}
+		}
+		result.Window.EvidenceRefs = []string{}
+		for ref := range refs {
+			result.Window.EvidenceRefs = append(result.Window.EvidenceRefs, ref)
+		}
+		sort.Strings(result.Window.EvidenceRefs)
+		result.Count, result.Complete = int64(len(result.Requests)), !pending && !coverage.Gap && !attachmentGap
 		return nil, nil
 	})
 	if err == nil {

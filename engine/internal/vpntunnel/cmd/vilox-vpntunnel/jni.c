@@ -11,6 +11,8 @@ typedef struct {
     jobject callbacks;
     jmethodID protect;
     jmethodID event;
+    jmethodID resolve_dns;
+    jmethodID cancel_dns;
 } callback_bridge;
 
 static jstring utf8_string(JNIEnv *env, const char *raw) {
@@ -103,6 +105,73 @@ int vilox_event(uintptr_t token, const char *json) {
     return result == JNI_TRUE;
 }
 
+/* Copy the actual Java failure before detaching this native callback thread. */
+static char *dns_exception(JNIEnv *env) {
+    jthrowable failure = (*env)->ExceptionOccurred(env);
+    if (!failure) return NULL;
+    (*env)->ExceptionClear(env);
+    jclass type = (*env)->GetObjectClass(env, failure);
+    jmethodID describe = type ? (*env)->GetMethodID(env, type, "toString", "()Ljava/lang/String;") : NULL;
+    jstring text = describe ? (*env)->CallObjectMethod(env, failure, describe) : NULL;
+    char *result = NULL;
+    if (!(*env)->ExceptionCheck(env) && text) {
+        const char *raw = (*env)->GetStringUTFChars(env, text, NULL);
+        if (raw) {
+            result = strdup(raw);
+            (*env)->ReleaseStringUTFChars(env, text, raw);
+        }
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (text) (*env)->DeleteLocalRef(env, text);
+    if (type) (*env)->DeleteLocalRef(env, type);
+    (*env)->DeleteLocalRef(env, failure);
+    return result ? result : strdup("VPN_DNS_EXCEPTION_DETAIL_UNAVAILABLE");
+}
+
+int vilox_resolve_dns(uintptr_t token, const void *query, size_t query_length, void **answer, size_t *answer_length, char **error) {
+    callback_bridge *bridge = (callback_bridge *)token;
+    int attached;
+    JNIEnv *env = callback_env(bridge, &attached);
+    if (!env) { *error = strdup("VPN_DNS_JNI_ATTACH_FAILED"); return 0; }
+    jbyteArray input = NULL, output = NULL;
+    int ok = 0;
+    if (query_length == 0 || query_length > 65535) {
+        *error = strdup("VPN_DNS_QUERY_LENGTH_INVALID");
+        goto done;
+    }
+    input = (*env)->NewByteArray(env, (jsize)query_length);
+    if (input) (*env)->SetByteArrayRegion(env, input, 0, (jsize)query_length, query);
+    if (!(*env)->ExceptionCheck(env) && input) {
+        output = (*env)->CallObjectMethod(env, bridge->callbacks, bridge->resolve_dns, input);
+    }
+    if ((*env)->ExceptionCheck(env)) { *error = dns_exception(env); goto done; }
+    if (!output) { *error = strdup("VPN_DNS_CALLBACK_NO_ANSWER"); goto done; }
+    jsize size = (*env)->GetArrayLength(env, output);
+    if (size == 0 || size > 65535) { *error = strdup("VPN_DNS_ANSWER_LENGTH_INVALID"); goto done; }
+    *answer = malloc((size_t)size);
+    if (!*answer) { *error = strdup("VPN_DNS_JNI_ALLOCATION_FAILED"); goto done; }
+    (*env)->GetByteArrayRegion(env, output, 0, size, *answer);
+    if ((*env)->ExceptionCheck(env)) { *error = dns_exception(env); goto done; }
+    *answer_length = (size_t)size;
+    ok = 1;
+done:
+    if (output) (*env)->DeleteLocalRef(env, output);
+    if (input) (*env)->DeleteLocalRef(env, input);
+    if (attached) (*bridge->vm)->DetachCurrentThread(bridge->vm);
+    return ok;
+}
+
+char *vilox_cancel_dns(uintptr_t token) {
+    callback_bridge *bridge = (callback_bridge *)token;
+    int attached;
+    JNIEnv *env = callback_env(bridge, &attached);
+    if (!env) return strdup("VPN_DNS_JNI_ATTACH_FAILED");
+    (*env)->CallVoidMethod(env, bridge->callbacks, bridge->cancel_dns);
+    char *error = dns_exception(env);
+    if (attached) (*bridge->vm)->DetachCurrentThread(bridge->vm);
+    return error;
+}
+
 JNIEXPORT jlong JNICALL Java_dev_vilox_mobile_vpn_NativeTunnel_start(JNIEnv *env, jclass type, jint fd, jstring config, jobject callbacks) {
     (void)type;
     callback_bridge *bridge = calloc(1, sizeof(*bridge));
@@ -112,9 +181,11 @@ JNIEXPORT jlong JNICALL Java_dev_vilox_mobile_vpn_NativeTunnel_start(JNIEnv *env
     if (callback_type) {
         bridge->protect = (*env)->GetMethodID(env, callback_type, "protect", "(I)Z");
         if (bridge->protect) bridge->event = (*env)->GetMethodID(env, callback_type, "onEvent", "(Ljava/lang/String;)Z");
+        if (bridge->event) bridge->resolve_dns = (*env)->GetMethodID(env, callback_type, "resolveDns", "([B)[B");
+        if (bridge->resolve_dns) bridge->cancel_dns = (*env)->GetMethodID(env, callback_type, "cancelDns", "()V");
         (*env)->DeleteLocalRef(env, callback_type);
     }
-    if (!bridge->protect || !bridge->event || !config) {
+    if (!bridge->protect || !bridge->event || !bridge->resolve_dns || !bridge->cancel_dns || !config) {
         int closed = close(fd) == 0; free(bridge);
         if (!(*env)->ExceptionCheck(env)) throw_start_error(env, strdup("VPN_JNI_ARGUMENT_INVALID"), closed);
         return 0;

@@ -15,12 +15,18 @@ func nativePacketRetainable(event vpntunnel.Event) bool {
 	return event.Kind == "tun_packet" && d.Source == "" && d.OriginalDestination == "" && d.Protocol == "" &&
 		d.NativeConnectionID == "" && d.Host == "" && d.ServerName == "" && len(d.ALPN) == 0 &&
 		event.ActualDestination == "" && event.PacketSource == "" && event.Error == "" &&
-		event.Relay == nil && event.TCPInspection == nil && f != nil && f.Producer == vpntunnel.PacketIOProducer &&
+		event.Relay == nil && event.TCPInspection == nil && event.DNSExchange == nil && event.DNSRead == nil && f != nil && f.Producer == vpntunnel.PacketIOProducer &&
 		(f.Direction == "device_to_upstream" || f.Direction == "upstream_to_device") &&
 		len(f.Payload) > 0 && len(f.Payload) <= 65575 && f.Size == int64(len(f.Payload)) && f.Transferred >= 0 && f.Transferred <= f.Size
 }
 
 func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
+	if nativeDNSExchangeOutsideRequestDomain(event) || nativeDNSReadControlOutsideRequestDomain(event) {
+		return true
+	}
+	if event.DNSExchange != nil || event.DNSRead != nil {
+		return false
+	}
 	if event.EmptyBeforeApplication() {
 		return true
 	}
@@ -48,6 +54,31 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 	return isDNS && completeDNSDatagram(udp[8:])
 }
 
+// A resolver error does not make a known DNS query an HTTP request. Keep the
+// original error and exact query in evidence; absent/partial queries, failed
+// answer writes and unknown source-read errors have no such exclusion.
+func nativeDNSExchangeOutsideRequestDomain(event vpntunnel.Event) bool {
+	if !event.RetainableDNSExchange() {
+		return false
+	}
+	endpoint, valid := nativeDNSDestination(event.Destination)
+	query := event.DNSExchange.Query
+	return valid && nativeVirtualDNSAddress(endpoint.Addr()) && endpoint.Port() == 53 &&
+		len(query) >= 12 && binary.BigEndian.Uint16(query[2:4])&0x8000 == 0 && completeDNSDatagram(query)
+}
+
+// This source-read notification contains no payload. Its original TUN packets
+// have independent immutable grammar/loss checks; it cannot erase those gaps.
+func nativeDNSReadControlOutsideRequestDomain(event vpntunnel.Event) bool {
+	if !event.RetainableDNSRead() {
+		return false
+	}
+	endpoint, valid := nativeDNSDestination(event.Destination)
+	f := event.DNSRead
+	return valid && endpoint.Port() == 53 && nativeVirtualDNSAddress(endpoint.Addr()) && f.ReadBytes == 0 &&
+		(f.ReadResult == "eof" || f.ReadResult == "closed")
+}
+
 // A retained complete TUN packet is a finite producer unit. Its unknown
 // protocol affects its publication window, not every later capture window.
 func nativePacketComplete(event vpntunnel.Event) bool {
@@ -60,6 +91,39 @@ func nativePacketComplete(event vpntunnel.Event) bool {
 		return header >= 20 && header <= len(raw) && int(binary.BigEndian.Uint16(raw[2:4])) == len(raw) && internetChecksumValid(raw[:header])
 	}
 	return raw[0]>>4 == 6 && len(raw) >= 40 && int(binary.BigEndian.Uint16(raw[4:6])) == len(raw)-40
+}
+
+// A complete nonfragmented UDP packet is an independent finite producer unit.
+// Unknown payloads still gap their own window; they do not extend it to later
+// or earlier committed prefixes. Fragment/unknown-extension state can span
+// packets and is never bounded by this shortcut.
+func nativePacketOutsideWindow(event vpntunnel.Event, sequence, after, through int64) bool {
+	if sequence > after && sequence <= through || !nativePacketComplete(event) {
+		return false
+	}
+	return completeUDPPacket(event.Packet.Payload) != nil || completeMLDv2Report(event.Packet.Payload)
+}
+
+// The remote zero-payload read notification is a transport outcome, not missing
+// original client bytes: this exact producer journals each packet before stack
+// delivery. Packet gaps and journal/IO loss are adjudicated independently.
+// This does not prove queue emptiness, UDP delivery or transport completeness.
+func nativeUDPRelayControlOutsideRequestDomain(event vpntunnel.Event) bool {
+	if !event.RetainableUDPRelay() || event.Packet != nil || event.Relay != nil || event.TCPInspection != nil ||
+		event.ActualDestination != "" || event.PacketSource != "" || event.DNSExchange != nil || event.DNSRead != nil {
+		return false
+	}
+	destination, destinationErr := netip.ParseAddrPort(event.Destination.OriginalDestination)
+	source, sourceErr := netip.ParseAddrPort(event.Destination.Source)
+	if destinationErr != nil || sourceErr != nil || destination.Port() == 0 || source.Port() == 0 ||
+		destination.Addr().Zone() != "" || source.Addr().Zone() != "" || event.Destination.Host != "" ||
+		event.Destination.ServerName != "" || len(event.Destination.ALPN) != 0 {
+		return false
+	}
+	f := event.UDPRelay
+	return f.Direction == "upstream_to_device" && f.ReadSource == "protected_udp_socket" &&
+		f.LastReadBytes == 0 && !f.LastWriteAttempted && f.LastWrittenBytes == 0 &&
+		f.UnforwardedBytes == 0 && f.ReadBytes == f.WrittenBytes
 }
 
 // RFC 3810: recognize a complete MLDv2 report with the base Router Alert

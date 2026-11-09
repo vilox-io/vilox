@@ -70,6 +70,9 @@ func tunnelHTTP2PriorKnowledge(reader *bufio.Reader) (bool, error) {
 // Both explicit and transparent CONNECT use the same protocol/drain owner.
 func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.Conn, handler http.Handler, useH2 bool) (result tunnelHTTPRetirement) {
 	retiring := newRetiringTunnelHTTPConn(ctx, conn)
+	if !useH2 {
+		retiring.http1 = newHTTP1Retirement(n.captureMemory, c.listener.workspaceID)
+	}
 	conn = retiring
 	var protocolErr error
 	defer func() {
@@ -89,7 +92,15 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		handlers.Add(1)
 		admission.Unlock()
 		defer handlers.Done()
+		if !useH2 {
+			retiring.http1HandlerStarted(in)
+		}
 		handler.ServeHTTP(out, in.WithContext(context.WithValue(in.Context(), tunnelHTTPRetirementKey{}, retiring)))
+		if !useH2 {
+			// net/http calls finishRequest only after the handler returns.
+			// Panic and Hijack retain their existing independent retirement.
+			retiring.http1HandlerReturned()
+		}
 	})
 	defer func() {
 		admission.Lock()
@@ -184,6 +195,15 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			t.mu.Unlock()
 			return t.l.CA.Leaf(name)
 		}}
+		if t.wire != nil {
+			// Go TLS may read ahead beyond the current record. Keep unconsumed
+			// records in the original replay/source so retirement's raw drain
+			// can observe them even after TLS has accepted close_notify.
+			source = &tlsRecordBoundaryConn{Conn: source}
+			t.mu.Lock()
+			t.tlsRecordBoundaries = true
+			t.mu.Unlock()
+		}
 		tlsConn := tls.Server(source, config)
 		if err := tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return
@@ -206,6 +226,9 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 		if err := tlsConn.SetDeadline(time.Time{}); err != nil {
 			return
 		}
+		t.mu.Lock()
+		t.tlsHandshakeComplete = true
+		t.mu.Unlock()
 		if err := t.event("network.tls_completed", "open", ""); err != nil {
 			return
 		}
@@ -262,4 +285,34 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 	}
 
 	return
+}
+
+// Preserve the exact stream and partial/error results while preventing TLS
+// read-ahead across records. This is framing for observation, not TLS validation:
+// the standard TLS owner still validates every header and decrypted record.
+type tlsRecordBoundaryConn struct {
+	net.Conn
+	header    [5]byte
+	headerN   int
+	remaining int
+}
+
+func (c *tlsRecordBoundaryConn) Read(raw []byte) (int, error) {
+	limit := c.remaining
+	if c.headerN < len(c.header) {
+		limit = len(c.header) - c.headerN
+	}
+	n, err := c.Conn.Read(raw[:min(len(raw), limit)])
+	if c.headerN < len(c.header) {
+		c.headerN += copy(c.header[c.headerN:], raw[:n])
+		if c.headerN == len(c.header) {
+			c.remaining = int(c.header[3])<<8 | int(c.header[4])
+		}
+	} else {
+		c.remaining -= n
+	}
+	if c.headerN == len(c.header) && c.remaining == 0 {
+		c.headerN = 0
+	}
+	return n, err
 }

@@ -153,6 +153,24 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	return
 }
 
+// Check the same workspace-bound preparation before publishing product scope
+// and at native admission. Admission retains this exact record's CAS revision.
+func (n *Netplane) androidSessionCapturePreparation(ctx context.Context, session Session, device contracts.Device) (contracts.PreparationRecord, int64, error) {
+	if device.DeviceID != session.DeviceID || device.Platform != "android" || device.Fenced || device.Presence.Status != "present" || device.PreparationID == "" || device.PlatformIdentityRef == "" || device.DebugTarget == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" {
+		return contracts.PreparationRecord{}, 0, errors.New("ANDROID_CAPTURE_PREPARED_DEVICE_REQUIRED")
+	}
+	var preparation contracts.PreparationRecord
+	revision, err := n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, session.WorkspaceID, &preparation)
+	if err != nil {
+		return contracts.PreparationRecord{}, 0, err
+	}
+	prepared := preparation.CandidateDevice
+	if preparation.PreparationID != device.PreparationID || preparation.WorkspaceID != session.WorkspaceID || preparation.DeviceID != device.DeviceID || preparation.State != "completed" || prepared.DeviceID != device.DeviceID || prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef || prepared.BootIdentity != device.BootIdentity || prepared.ConnectionGeneration != device.ConnectionGeneration || prepared.DebugTarget != device.DebugTarget {
+		return contracts.PreparationRecord{}, 0, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
+	}
+	return preparation, revision, nil
+}
+
 // PrepareCapture checks read-only prerequisites before freezing the proposed
 // scope for effectful platform I/O. An uncertain plan is never replaced by a
 // new prepare ID. Handover closes only this Session's previous capture, retaining
@@ -201,6 +219,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		case "android":
 			if n.AndroidCapture == nil || scope.Requested.Kind != "apps" {
 				return s, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+			}
+			if _, _, err = n.androidSessionCapturePreparation(ctx, s, device); err != nil {
+				return s, err
 			}
 			adapter, ok := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureRoutingAdapter)
 			if !ok {
@@ -664,7 +685,7 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 			if setupErr != nil {
 				out.CaptureErrorCode = iossimcapture.SetupRequired
 			}
-			out.Limitations = []string{"The signed macOS source-selective transparent provider preserves shared Mac proxy preferences, DNS and unselected flows; each new flow validates its full audit token and exact simulator/App path", "UDP/QUIC and unidentifiable delegated flows are outside this HTTP/TLS TCP carrier; source selection, CA trust and target-App HTTPS acceptance are separate facts"}
+			out.Limitations = []string{"macOS transparent rules admit host-wide outbound TCP, including loopback; unselected flows return to direct OS routing after the provider's selection decision, and host isolation has not been runtime-qualified", "Target selection uses a prepared executable scope, native metadata and full audit-token path resolution; selected flows require signature verification before relay", "UDP/QUIC and unidentifiable delegated flows are outside this HTTP/TLS TCP carrier; source selection, CA trust and target-App HTTPS acceptance are separate facts"}
 			out.ManualSteps = iosSimulatorSetupSteps()
 			break
 		}

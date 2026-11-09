@@ -126,7 +126,7 @@ final class NativeExecutor {
         let record: Any
         var activationPoint: CGPoint? = nil
         var before: (() throws -> Void)? = nil
-        var after: (() throws -> Void)? = nil
+        var after: (kind: String, read: () throws -> Bool)? = nil
     }
     private let session: ExecutionSession
     private let deviceId: String
@@ -696,13 +696,21 @@ final class NativeExecutor {
             }
             guard let target = source.targets[index] else { throw ViloxError.invalid("captured editable binding is ambiguous") }
             let app = XCUIApplication(bundleIdentifier: source.app)
+            let identity = source.nativeIdentities[index]
+            func textState(expectedValue: String? = nil) throws -> [AnyHashable: Any] {
+                let value = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expectedValue)
+                guard value["nativeIdentity"] as? String == identity else { throw NativeTargetValidation.Failure.changed }
+                return value
+            }
             let replace = params["replace"] as? Bool ?? false
-            let state = replace ? nil : try ViloxNativeEvents.textState(for: target, application: app, expectedValue: nil)
-            let originalValue = state?["value"] as? String
-            guard replace || originalValue != nil || state?["secure"] as? Bool == true else {
+            let state = try textState()
+            let originalValue = state["value"] as? String
+            guard let originalEmpty = state["empty"] as? Bool,
+                  let secure = state["secure"] as? Bool,
+                  let deletionUnits = state["deletionUnits"] as? Int, deletionUnits >= 0,
+                  (deletionUnits == 0) == originalEmpty, originalValue != nil || secure else {
                 throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
             }
-            let identity = source.nativeIdentities[index]
             func hasFocus() throws -> Bool {
                 try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
             }
@@ -724,21 +732,28 @@ final class NativeExecutor {
                 let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard, activation: true)
                 var tap = try record("tap", point: point)
                 tap.activationPoint = point
-                tap.after = focused
+                tap.after = (kind: "keyboard_focus", read: hasFocus)
                 steps.append(tap)
             }
             if replace {
-                var clear = try record("clearText")
-                clear.before = focused
-                if !text.isEmpty {
-                    // Replacing in two records needs an empty editor before
-                    // the next text record. A final edit's App value belongs
-                    // to the request's explicit verification policy.
-                    clear.after = {
-                        _ = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: "")
+                if !originalEmpty {
+                    // One fixed deletion sequence from complete, untrimmed
+                    // native value units. Secure masking is not plaintext:
+                    // empty readback remains mandatory before replacement.
+                    let deletion = String(repeating: "\u{0008}\u{007F}", count: deletionUnits)
+                    var clear = try record("clearText", text: deletion)
+                    clear.before = {
+                        try focused()
+                        let current = try textState(expectedValue: originalValue)
+                        guard current["deletionUnits"] as? Int == deletionUnits,
+                              current["empty"] as? Bool == originalEmpty,
+                              current["secure"] as? Bool == secure else { throw NativeTargetValidation.Failure.changed }
                     }
+                    clear.after = (kind: "empty_value", read: {
+                        try textState()["empty"] as? Bool == true
+                    })
+                    steps.append(clear)
                 }
-                steps.append(clear)
             } else {
                 var caret = try record("caretEnd")
                 caret.before = focused
@@ -746,7 +761,10 @@ final class NativeExecutor {
             }
             if !text.isEmpty {
                 var type = try record("text", text: text)
-                type.before = focused
+                type.before = {
+                    try focused()
+                    if replace { _ = try textState(expectedValue: "") }
+                }
                 steps.append(type)
             }
             return steps
@@ -929,16 +947,40 @@ final class NativeExecutor {
                         guard success else { finish("interrupted", "NATIVE_EVENT_COMPLETION_UNCONFIRMED"); return }
                         completed += 1
                         self.session.recordCompletedEffect(task)
-                        do {
-                            let started = DispatchTime.now().uptimeNanoseconds
-                            defer { measured?("input_readback", started, DispatchTime.now().uptimeNanoseconds, nil) }
-                            do { try check() }
-                            catch let error as NativeActFailureError { finish("failed", error.code); return }
-                            catch { finish("failed", "NATIVE_SESSION_STOPPING"); return }
-                            do { try step.after?() }
-                            catch { finish("failed", "NATIVE_READBACK_FAILED"); return }
+                        var pending = false
+                        func readback() {
+                            guard !finished else { return }
+                            do {
+                                let started = DispatchTime.now().uptimeNanoseconds
+                                defer { measured?("input_readback", started, DispatchTime.now().uptimeNanoseconds, nil) }
+                                do { try check() }
+                                catch let error as NativeActFailureError { finish("failed", error.code); return }
+                                catch { finish("failed", "NATIVE_SESSION_STOPPING"); return }
+                                do {
+                                    if let condition = step.after {
+                                        if try !condition.read() {
+                                            if !pending {
+                                                Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=pending")
+                                                pending = true
+                                            }
+                                            // Yield the SDK lane to process App focus/value
+                                            // transitions. Only reread the same native target;
+                                            // the input record is never submitted again.
+                                            DispatchQueue.main.async { readback() }
+                                            return
+                                        }
+                                        Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=confirmed")
+                                    }
+                                } catch {
+                                    if let condition = step.after {
+                                        Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=unavailable")
+                                    }
+                                    finish("failed", "NATIVE_READBACK_FAILED"); return
+                                }
+                            }
+                            next()
                         }
-                        next()
+                        readback()
                     }
                 })
                 measured?("input_dispatch", submittedAt, DispatchTime.now().uptimeNanoseconds, true)
@@ -1834,15 +1876,26 @@ extension NativeExecutor {
                 var actionTarget = request.target
                 if request.action.kind == "scrollUntil" {
                     guard let until = request.action.until else { throw NativeActFailureError.code("INVALID_REQUEST") }
-                    if try untilVisible(frame, until) {
+                    var satisfied = try untilVisible(frame, until)
+                    if !satisfied {
+                        // A zero-swipe search consumes only the current predicate.
+                        // It must not wait for a gesture region it will never use.
+                        if request.action.maxSwipes == 0 { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
+                        // Settle the pending presentation before resolving a gesture
+                        // region: navigation can expose the target without a swipe.
+                        // This uses the same request deadline and barrier as admit().
+                        if quiescencePending {
+                            try waitForInputPresentation()
+                            frame = try await admissionSample()
+                            satisfied = try untilVisible(frame, until)
+                        }
+                    }
+                    if satisfied {
                         phase("verify")
                         try await verify(frame, nil)
                         try captureAfter(original)
                         try check(); phase("done"); return result
                     }
-                    // A zero-swipe search consumes only the current predicate.
-                    // It must not wait for a gesture region it will never use.
-                    if request.action.maxSwipes == 0 { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
                     if actionTarget == nil {
                         // The same IR establishes uniqueness over the complete
                         // live tree. Missing scrollability cannot become false.

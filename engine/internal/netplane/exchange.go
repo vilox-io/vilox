@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"context"
+	"crypto/tls"
 	"dev.vilox/engine/internal/contracts"
 	"io"
 	"mime"
@@ -92,6 +93,7 @@ type outgoingTrace struct {
 	active                                      int
 	returned, closed, wroteRequest, writeFailed bool
 	done                                        chan struct{}
+	upstream                                    upstreamTraceFacts
 }
 
 func newOutgoingTrace(binding *runtimeBinding) *outgoingTrace {
@@ -106,9 +108,33 @@ func (trace *outgoingTrace) completeLocked() {
 }
 func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) {
+		GetConn:      func(string) { trace.mu.Lock(); trace.upstream.GetConn++; trace.mu.Unlock() },
+		ConnectStart: func(string, string) { trace.mu.Lock(); trace.upstream.ConnectStarted++; trace.mu.Unlock() },
+		ConnectDone: func(_, _ string, err error) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
+			trace.upstream.ConnectCompleted++
+			if err != nil {
+				trace.upstream.Errors = append(trace.upstream.Errors, upstreamStageError{Stage: "connect", Error: upstreamErrors(err)})
+			}
+		},
+		TLSHandshakeStart: func() { trace.mu.Lock(); trace.upstream.TLSStarted++; trace.mu.Unlock() },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			trace.upstream.TLSCompleted++
+			if err != nil {
+				trace.upstream.Errors = append(trace.upstream.Errors, upstreamStageError{Stage: "tls_handshake", Error: upstreamErrors(err)})
+			}
+		},
+		GotFirstResponseByte: func() { trace.mu.Lock(); trace.upstream.FirstResponseByte++; trace.mu.Unlock() },
+		GotConn: func(info httptrace.GotConnInfo) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			trace.upstream.GotConn++
+			if info.Reused {
+				trace.upstream.ReusedConn++
+			}
 			trace.headers = http.Header{}
 			trace.trailers = http.Header{}
 			trace.headersDone = false
@@ -125,10 +151,14 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 				headers.Add(key, value)
 			}
 		},
-		WroteHeaders: func() { trace.mu.Lock(); trace.headersDone = true; trace.mu.Unlock() },
+		WroteHeaders: func() { trace.mu.Lock(); trace.headersDone = true; trace.upstream.WroteHeaders++; trace.mu.Unlock() },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
+			trace.upstream.WroteRequest++
+			if info.Err != nil {
+				trace.upstream.Errors = append(trace.upstream.Errors, upstreamStageError{Stage: "request_write", Error: upstreamErrors(info.Err)})
+			}
 			trace.wroteRequest = true
 			trace.writeFailed = trace.writeFailed || info.Err != nil
 		},

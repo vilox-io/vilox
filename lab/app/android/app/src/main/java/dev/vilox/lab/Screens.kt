@@ -85,6 +85,7 @@ fun ScrollPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
 
 @Composable
 fun LoginScreen() {
+    var disabledTaps by remember { mutableIntStateOf(0) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
@@ -126,6 +127,8 @@ fun LoginScreen() {
         }, Modifier.id("lab-login-submit")) { Text("登录") }
         error?.let { Text(it, Modifier.id("lab-login-error"), color = MaterialTheme.colorScheme.error) }
         welcome?.let { Text("Welcome, $it", Modifier.id("lab-login-result")) }
+        Button(onClick = { disabledTaps++ }, enabled = false, modifier = Modifier.id("lab-ui-disabled")) { Text("Disabled action") }
+        Text("Disabled taps: $disabledTaps", Modifier.id("lab-ui-disabled-count"))
     }
 }
 

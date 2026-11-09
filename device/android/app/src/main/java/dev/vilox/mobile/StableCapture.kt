@@ -1,6 +1,8 @@
 package dev.vilox.mobile
 
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 
 /** Selection offsets are not capture facts; input preflight reads the live caret. */
 internal class CaptureGeneration {
@@ -9,14 +11,64 @@ internal class CaptureGeneration {
         val after: Long get() = event.generation
     }
     @Volatile private var latest = Event(0, 0, -1, 0, 0)
+    data class Change(val event: Event, val source: AccessibilityNodeInfo?, val sourceFailure: Exception?)
+    private var activeRead: Read? = null
+
+    /** One capture operation owns its event handles, including screenshot bookends. */
+    inner class Read internal constructor() : java.io.Closeable {
+        internal val events = mutableListOf<Change>()
+        internal var overflow = false
+        fun changes(after: Long, through: Long): List<Change> = synchronized(this@CaptureGeneration) {
+            check(activeRead === this)
+            if (overflow) throw StableCapture.Unavailable(IllegalStateException("capture event budget exceeded"))
+            events.filter { it.event.generation > after && it.event.generation <= through }
+        }
+        @Suppress("DEPRECATION")
+        override fun close() = synchronized(this@CaptureGeneration) {
+            check(activeRead === this)
+            activeRead = null
+            val released = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+            events.forEach { change -> change.source?.let { if (released.add(it)) it.recycle() } }
+            events.clear()
+        }
+    }
+
+    fun beginRead(): Read = synchronized(this) {
+        check(activeRead == null)
+        Read().also { activeRead = it }
+    }
+    fun currentRead(): Read = synchronized(this) { checkNotNull(activeRead) }
+
+    // These notifications identify changes to properties on their source,
+    // rather than an unknown/structural subtree mutation. Actual captured
+    // values and child identities must still be revalidated by the consumer.
+    fun partial(event: Event): Boolean {
+        val properties = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION or
+            (if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else 0)
+        return event.type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && event.contentChanges != 0 &&
+            event.contentChanges and properties.inv() == 0
+    }
     fun get(): Long = latest.generation
     fun latestEvent(): Event = latest
-    fun record(eventType: Int, windowId: Int, contentChanges: Int, timeMs: Long): Boolean {
+    fun record(eventType: Int, windowId: Int, contentChanges: Int, timeMs: Long,
+               source: () -> AccessibilityNodeInfo? = { null }): Boolean {
         if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
         synchronized(this) {
             // Publish one immutable record. A generation must never be paired
             // with another event's window/type while a read is being discarded.
             latest = Event(latest.generation + 1, eventType, windowId, contentChanges, timeMs)
+            activeRead?.let { read ->
+                // Bound the same operation that owns the existing 10k-node
+                // tree budget. Overflow cannot silently forget a mutation.
+                if (read.events.size >= 10000) read.overflow = true
+                else {
+                    var node: AccessibilityNodeInfo? = null
+                    var failure: Exception? = null
+                    if (partial(latest)) try { node = source() } catch (error: Exception) { failure = error }
+                    read.events.add(Change(latest, node, failure))
+                }
+            }
         }
         return true
     }

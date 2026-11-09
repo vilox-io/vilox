@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed Sources/*.swift
+//go:embed Sources/*.swift build.py
 var sources embed.FS
 
 const ProviderID = "dev.vilox.simulatorcapture.provider"
@@ -28,6 +28,8 @@ const ProviderID = "dev.vilox.simulatorcapture.provider"
 // Installed by the standard plugin runtime installer as one managed companion.
 const ManagedApplication = "/Applications/Vilox Simulator Capture.app"
 const SetupRequired = "IOS_SIMULATOR_CAPTURE_COMPONENT_SETUP_REQUIRED"
+
+var ErrConfigurationPresent = errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
 
 type Target struct {
 	SimulatorID string   `json:"simulatorID"`
@@ -48,25 +50,43 @@ type Event struct {
 }
 
 func (e *Event) UnmarshalJSON(raw []byte) error {
-	if err := json.Unmarshal(raw, &e.Data); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&e.Data); err != nil {
 		return err
 	}
-	if v, ok := e.Data["sequence"].(float64); ok {
-		e.Sequence = uint64(v)
+	var header struct {
+		Sequence uint64 `json:"sequence"`
 	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return err
+	}
+	e.Sequence = header.Sequence
 	return nil
 }
 
 type ProviderStatus struct {
-	SessionID   string  `json:"sessionID"`
-	CaptureID   string  `json:"captureID"`
-	Generation  string  `json:"generation"`
-	ActiveFlows int     `json:"activeFlows"`
-	Sequence    uint64  `json:"sequence"`
-	EventsLost  bool    `json:"eventsLost"`
-	Events      []Event `json:"events"`
+	BuildIdentity  string  `json:"buildIdentity"`
+	SessionID      string  `json:"sessionID"`
+	CaptureID      string  `json:"captureID"`
+	Generation     string  `json:"generation"`
+	JournalID      string  `json:"journalID"`
+	ActiveFlows    int     `json:"activeFlows"`
+	Sequence       uint64  `json:"sequence"`
+	After          uint64  `json:"after"`
+	HighWatermark  uint64  `json:"highWatermark"`
+	Through        uint64  `json:"through"`
+	CommittedAfter uint64  `json:"committedAfter"`
+	More           bool    `json:"more"`
+	Draining       bool    `json:"draining"`
+	Drained        bool    `json:"drained"`
+	EventsLost     bool    `json:"eventsLost"`
+	JournalError   string  `json:"journalError"`
+	Events         []Event `json:"events"`
 }
+
 type Status struct {
+	configurationObserved  bool
 	BuildIdentity          string          `json:"buildIdentity"`
 	InstalledConfiguration bool            `json:"installedConfiguration"`
 	Enabled                bool            `json:"enabled"`
@@ -81,6 +101,43 @@ type Status struct {
 	Result    string `json:"result"`
 	Completed bool   `json:"completed"`
 }
+
+func (s *Status) UnmarshalJSON(data []byte) error {
+	type wire Status
+	var value wire
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	var presence struct {
+		InstalledConfiguration *bool `json:"installedConfiguration"`
+	}
+	if err := json.Unmarshal(data, &presence); err != nil {
+		return err
+	}
+	*s = Status(value)
+	s.configurationObserved = presence.InstalledConfiguration != nil
+	return nil
+}
+
+// This is a global preferences observation by the current signed component,
+// independent of an earlier component's capture or operation outcome.
+func (c Component) ObserveConfigurationAbsent(ctx context.Context) (Status, error) {
+	status, err := c.Run(ctx, nil, "status")
+	if err != nil {
+		return status, err
+	}
+	if status.BuildIdentity != c.Identity || !status.configurationObserved {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
+	}
+	if status.InstalledConfiguration {
+		return status, ErrConfigurationPresent
+	}
+	if status.Provider != nil {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
+	}
+	return status, nil
+}
+
 type Component struct {
 	App        string
 	Executable string
@@ -89,7 +146,7 @@ type Component struct {
 
 func SourceIdentity() string {
 	entries, _ := sources.ReadDir("Sources")
-	names := make([]string, 0, len(entries))
+	names := []string{"build.py"}
 	for _, e := range entries {
 		names = append(names, "Sources/"+e.Name())
 	}
@@ -174,6 +231,9 @@ func (c Component) Run(ctx context.Context, input *Configuration, args ...string
 	}
 	if err != nil {
 		return status, fmt.Errorf("IOS_SIMULATOR_CAPTURE_COMPONENT_OPERATION_UNCONFIRMED: %w", err)
+	}
+	if status.Provider != nil && status.Provider.BuildIdentity != c.Identity {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
 	}
 	if status.BuildIdentity != "" && status.BuildIdentity != c.Identity {
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")

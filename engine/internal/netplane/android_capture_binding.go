@@ -50,17 +50,9 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	if err != nil {
 		return r, nil, err
 	}
-	if device.DeviceID != session.DeviceID || device.Platform != "android" || device.Fenced || device.Presence.Status != "present" || device.PreparationID == "" || device.PlatformIdentityRef == "" || device.DebugTarget == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" {
-		return r, nil, errors.New("ANDROID_CAPTURE_PREPARED_DEVICE_REQUIRED")
-	}
-	var preparation contracts.PreparationRecord
-	pr, err := s.n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, workspace, &preparation)
+	preparation, pr, err := s.n.androidSessionCapturePreparation(ctx, session, device)
 	if err != nil {
 		return r, nil, err
-	}
-	prepared := preparation.CandidateDevice
-	if preparation.PreparationID != device.PreparationID || preparation.WorkspaceID != workspace || preparation.DeviceID != device.DeviceID || preparation.State != "completed" || prepared.DeviceID != device.DeviceID || prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef || prepared.BootIdentity != device.BootIdentity || prepared.ConnectionGeneration != device.ConnectionGeneration || prepared.DebugTarget != device.DebugTarget {
-		return r, nil, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
 	}
 	var route contracts.ProxyRoute
 	rr, err := s.n.DB.GetInWorkspace(ctx, "proxy_route", session.RouteID, workspace, &route)

@@ -9,6 +9,8 @@ public final class NativeTunnel {
     public static void ensureLoaded() {}
     public interface Callbacks {
         boolean protect(int socketFd);
+        byte[] resolveDns(byte[] originalQuery) throws IOException;
+        void cancelDns();
         boolean onEvent(String actualEventJson);
     }
     public static final class StartFailure extends IOException {

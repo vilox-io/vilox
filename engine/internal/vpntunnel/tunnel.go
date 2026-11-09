@@ -24,11 +24,17 @@ type Config struct {
 	// Every socket, including DNS and the carrier, must use the protected dialer.
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	// VirtualDNSAddresses are the DNS service endpoints advertised by the
-	// native VPN owner. Only these addresses map to DNSAddress; no service is
-	// installed implicitly when the list is empty.
+	// native VPN owner. Only these addresses use the explicitly selected DNS
+	// strategy; no service is installed implicitly when the list is empty.
 	VirtualDNSAddresses []netip.Addr
-	DNSAddress          string
-	OnEvent             func(Event) error
+	// DNSAddress selects a direct protected socket resolver. DNSExchange instead
+	// delegates original DNS messages to the platform resolver and must be paired
+	// with CancelDNS, which fences admission and wakes all pending exchanges.
+	// The two strategies are mutually exclusive.
+	DNSAddress  string
+	DNSExchange func([]byte) ([]byte, error)
+	CancelDNS   func() error
+	OnEvent     func(Event) error
 }
 
 type Tunnel struct {
@@ -53,7 +59,9 @@ type Tunnel struct {
 }
 
 type connectionState struct {
-	tcp *TCPDestination
+	tcp    *TCPDestination
+	client *TCPStreamObserver
+	relay  *TCPRelayFacts
 }
 
 type retirementReason string
@@ -177,7 +185,26 @@ func (t *Tunnel) finish(conn net.Conn, err error) {
 }
 
 func (t *Tunnel) closeTransport(conn io.Closer) {
-	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+	if original, ok := conn.(net.Conn); ok {
+		t.mu.Lock()
+		if state := t.connections[original]; state != nil && state.client != nil {
+			state.client.BeforeLocalClose()
+		}
+		t.mu.Unlock()
+	}
+	var closeErr error
+	if udp, ok := conn.(*udpObservedConn); ok {
+		t.mu.Lock()
+		reason := string(t.retirementReason)
+		t.mu.Unlock()
+		if reason == "" {
+			reason = "relay_peer_finished"
+		}
+		closeErr = udp.closeWithReason(reason)
+	} else {
+		closeErr = conn.Close()
+	}
+	if err := closeErr; err != nil && !errors.Is(err, net.ErrClosed) {
 		t.mu.Lock()
 		t.closeErrors = append(t.closeErrors, err)
 		t.mu.Unlock()
@@ -220,12 +247,20 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 		var prefix io.Reader
 		var err error
 		var inspection *TCPInspectionFacts
+		var client *TCPStreamObserver
 		if dns {
 			// DNS over TCP has its own length-prefixed stream. It never
 			// enters HTTP/TLS inspection or the transparent HTTP carrier.
 			destination, prefix = transportDestination(id, "dns"), conn
 		} else {
-			destination, prefix, err = inspectTCP(t.ctx, conn)
+			client = NewTCPStreamObserver(TCPClientStreamProducer, true)
+			t.mu.Lock()
+			t.connections[conn].client = client
+			if t.closed || t.retirementReason != "" || t.ctx.Err() != nil || t.parent.Err() != nil {
+				client.BeforeLocalClose()
+			}
+			t.mu.Unlock()
+			destination, prefix, err = inspectTCP(t.ctx, &observedTCPConn{TCPConn: conn, observer: client})
 		}
 		destination.NativeConnectionID = nativeConnectionID
 		t.mu.Lock()
@@ -238,9 +273,16 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 		t.connections[conn].tcp = &destination
 		t.mu.Unlock()
 		if err == nil && !dns {
-			err = t.publish(Event{Kind: "tcp_observed", Destination: destination})
+			err = t.publish(Event{Kind: "tcp_observed", Destination: destination, ClientStream: client.Snapshot()})
 		}
-		if err == nil {
+		if err == nil && dns && t.config.DNSExchange != nil {
+			err = t.publish(Event{Kind: "tcp_dns_opened", Destination: destination, PacketSource: PacketIOProducer})
+			if err == nil {
+				err = t.exchangeDNSTCP(conn)
+			}
+			t.closeTransport(conn)
+			err = errors.Join(err, t.publish(Event{Kind: "tcp_retired", Destination: destination}))
+		} else if err == nil {
 			var remote net.Conn
 			if dns {
 				remote, err = t.config.DialContext(t.ctx, "tcp", t.config.DNSAddress)
@@ -262,8 +304,14 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 			t.closeErrors = append(t.closeErrors, retirement)
 			t.mu.Unlock()
 		}
-		if err != nil && t.ctx.Err() == nil {
-			event := Event{Kind: "tcp_failed", Destination: destination, Error: err.Error(), TCPInspection: inspection}
+		if err != nil && (t.ctx.Err() == nil || dns && t.config.DNSExchange != nil) {
+			event := Event{Kind: "tcp_failed", Destination: destination, Error: err.Error(), TCPInspection: inspection, DNSExchange: dnsFailureFacts(err)}
+			if client != nil {
+				event.ClientStream = client.Snapshot()
+				t.mu.Lock()
+				event.Relay = t.connections[conn].relay
+				t.mu.Unlock()
+			}
 			publicationErr := t.publish(event)
 			if publicationErr == nil && t.config.OnEvent != nil && event.EmptyBeforeApplication() {
 				// The event owner accepted the original EOF and connection proof.
@@ -339,8 +387,10 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 	state := t.connections[device]
 	admittedTCP := state != nil && state.tcp != nil
 	var destination TCPDestination
+	var client *TCPStreamObserver
 	if admittedTCP {
 		destination = *state.tcp
+		client = state.client
 	}
 	reason := string(t.retirementReason)
 	if reason == "" {
@@ -358,7 +408,14 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 				facts.CarrierToDevice = result.facts
 			}
 		}
-		publicationErr = t.publish(Event{Kind: "tcp_retired", Destination: destination, Relay: &facts})
+		event := Event{Kind: "tcp_retired", Destination: destination, Relay: &facts}
+		if client != nil {
+			event.ClientStream = client.Snapshot()
+		}
+		t.mu.Lock()
+		state.relay = &facts
+		t.mu.Unlock()
+		publicationErr = t.publish(event)
 	}
 	// A peer may finish both TCP FINs before the final shutdownWrite reaches
 	// its kernel socket. Accept ENOTCONN only with EOF from both copies; it is
@@ -375,17 +432,39 @@ func (t *Tunnel) pump(device net.Conn, deviceReader io.Reader, remote net.Conn, 
 }
 
 func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
-	if !t.admit(conn) {
+	device := &udpObservedConn{Conn: conn}
+	if !t.admit(device) {
 		return
 	}
 	go func() {
+		sourceID, identityErr := newNativeConnectionID()
+		if identityErr != nil {
+			failure := errors.New("UDP_CONNECTION_ID_UNAVAILABLE")
+			t.mu.Lock()
+			t.errors = append(t.errors, failure)
+			t.mu.Unlock()
+			t.stop(retirementConnectionIdentityFailed)
+			t.finish(device, failure)
+			return
+		}
 		id := conn.ID()
 		port := id.LocalPort
 		destination := transportDestination(id, "udp")
 		virtualDNS := t.isVirtualDNS(id.LocalAddress)
 		if virtualDNS && port != 53 {
 			err := t.publish(Event{Kind: "dns_service_refused", Destination: destination})
-			t.finish(conn, err)
+			t.finish(device, err)
+			return
+		}
+		if virtualDNS && t.config.DNSExchange != nil {
+			err := t.publish(Event{Kind: "udp_dns_opened", Destination: destination, PacketSource: PacketIOProducer})
+			if err == nil {
+				err = t.exchangeDNSUDP(device)
+			}
+			if err != nil {
+				err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, Error: err.Error(), DNSExchange: dnsFailureFacts(err), DNSRead: dnsReadFailureFacts(err)}))
+			}
+			t.finish(device, err)
 			return
 		}
 		actual := destination.OriginalDestination
@@ -394,33 +473,49 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 		}
 		remote, err := t.config.DialContext(t.ctx, "udp", actual)
 		if err == nil {
+			observedRemote := &udpObservedConn{Conn: remote}
 			kind := "udp_opened"
 			if port == 53 {
 				kind = "udp_dns_opened"
 			}
 			err = t.publish(Event{Kind: kind, Destination: destination, ActualDestination: actual, PacketSource: PacketIOProducer})
 			if err == nil {
-				recordFailure := func(cause error) error {
-					return t.publish(Event{Kind: "udp_failed", Destination: destination, Error: cause.Error()})
+				recordFailure := func(cause error, facts *UDPRelayFacts) error {
+					return t.publish(Event{Kind: "udp_failed", Destination: destination, Error: cause.Error(), UDPRelay: facts})
 				}
-				err = t.pumpDatagrams(conn, remote, recordFailure)
+				err = t.pumpDatagrams(device, observedRemote, sourceID, recordFailure)
 			}
-			t.closeTransport(remote)
+			t.closeTransport(observedRemote)
 		}
 		if err != nil && t.ctx.Err() == nil {
 			err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, Error: err.Error()}))
 		}
-		t.finish(conn, err)
+		t.finish(device, err)
 	}()
 }
 
-func (t *Tunnel) pumpDatagrams(device, remote net.Conn, recordFailure func(error) error) error {
+func (t *Tunnel) pumpDatagrams(device, remote *udpObservedConn, sourceID string, recordFailure func(error, *UDPRelayFacts) error) error {
 	retireCancellation := t.closeOnCancel(remote, device)
 	defer retireCancellation()
-	copyDatagrams := func(out io.Writer, in io.Reader) error {
+	copyDatagrams := func(out, in *udpObservedConn, direction, readSource string) error {
+		facts := UDPRelayFacts{Producer: UDPRelayProducer, SourceID: sourceID, Direction: direction,
+			ReadSource: readSource, PacketSource: PacketIOProducer,
+			DeviceQueue: "original_packets_prejournaled_not_proven_empty", RemoteQueue: "unobserved"}
 		packet := make([]byte, 65535)
 		for {
+			beforeRead := in.closedSnapshot()
 			n, readErr := in.Read(packet)
+			facts.ReadOperations++
+			if n > 0 || readErr == nil {
+				facts.ReadDatagrams++
+			}
+			facts.ReadBytes += int64(n)
+			facts.LastReadBytes, facts.LastReadResult = int64(n), udpReadResult(readErr)
+			facts.LastReadError = ""
+			if readErr != nil {
+				facts.LastReadError = readErr.Error()
+			}
+			facts.ReadBeganAfterCloseAttempt = beforeRead.FirstSuccessfulAttempt
 			written := 0
 			var writeErr error
 			if readErr == nil {
@@ -429,11 +524,23 @@ func (t *Tunnel) pumpDatagrams(device, remote net.Conn, recordFailure func(error
 					writeErr = io.ErrShortWrite
 				}
 			}
+			facts.LastWriteAttempted = readErr == nil
+			facts.LastWrittenBytes = int64(written)
+			facts.LastWriteError = ""
+			if writeErr != nil {
+				facts.LastWriteError = writeErr.Error()
+			}
+			facts.WrittenBytes += int64(written)
+			if readErr == nil && writeErr == nil {
+				facts.WrittenDatagrams++
+			}
+			facts.UnforwardedBytes += int64(n - written)
 			// TUN owns original packet publication before this socket queue.
 			// Retain actual relay failures even during concurrent retirement.
 			if cause := errors.Join(readErr, writeErr); cause != nil {
 				if !(n == 0 && errors.Is(readErr, net.ErrClosed) && t.ctx.Err() != nil) {
-					if publicationErr := recordFailure(cause); publicationErr != nil {
+					facts.Close = in.closedSnapshot()
+					if publicationErr := recordFailure(cause, &facts); publicationErr != nil {
 						return errors.Join(cause, publicationErr)
 					}
 				}
@@ -442,8 +549,8 @@ func (t *Tunnel) pumpDatagrams(device, remote net.Conn, recordFailure func(error
 		}
 	}
 	results := make(chan error, 2)
-	go func() { results <- copyDatagrams(remote, device) }()
-	go func() { results <- copyDatagrams(device, remote) }()
+	go func() { results <- copyDatagrams(remote, device, "device_to_upstream", "gonet_udp_adapter") }()
+	go func() { results <- copyDatagrams(device, remote, "upstream_to_device", "protected_udp_socket") }()
 	first := <-results
 	t.closeTransport(remote)
 	t.closeTransport(device)
@@ -482,6 +589,15 @@ func (t *Tunnel) stop(reason retirementReason) {
 		}
 		t.mu.Unlock()
 		t.cancel()
+		// The platform resolver owns asynchronous query producers. Fence new
+		// queries and wake existing callbacks before waiting for any connection.
+		if t.config.CancelDNS != nil {
+			if err := t.config.CancelDNS(); err != nil {
+				t.mu.Lock()
+				t.closeErrors = append(t.closeErrors, err)
+				t.mu.Unlock()
+			}
+		}
 		t.readyOnce.Do(func() { close(t.ready) })
 		for _, conn := range connections {
 			t.closeTransport(conn)

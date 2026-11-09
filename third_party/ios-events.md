@@ -15,21 +15,73 @@ remain unresolved. Device/OS qualification is separately required before managed
 
 ## Focused editor clearing
 
-The keyboard-clear device event was checked against the same pinned upstream's
-`WebDriverAgentLib/Routing/FBXCDeviceEvent.{h,m}`,
-`WebDriverAgentLib/Categories/XCUIDevice+FBHelpers.m`, and
-`WebDriverAgentLib/Categories/XCUIElement+FBTyping.m`. Keyboard/Keypad page
-`0x07`, usage `0x9c` is its fast clear primitive. Vilox constructs the event
-before input, dispatches it once through XCTest, and still verifies that the
-same focused editor reports an empty complete value. No upstream retry or
-triple-tap fallback is included.
+Clearing uses one precomputed deletion string through
+`XCPointerEventPath.typeText:atOffset:typingSpeed:shouldRedact:` and the existing
+synthesizer lane. The pinned upstream's
+[`XCUIElement+FBTyping.m`](https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Categories/XCUIElement%2BFBTyping.m)
+also sends repeated U+0008/U+007F pairs through that string primitive. Vilox
+bounds the number of pairs by the complete native value's observed UTF-16
+units, without upstream whitespace trimming, placeholder equality shortcuts,
+HID shortcuts, triple taps or repeated deletion attempts.
 
-The prior Command-A/delete sequence acknowledged key delivery without proving
-a selected range. In a repeated iOS 27 run, clearing `Vilox` left `Vilo`.
-Keyboard Clear replaces that sequence; an SDK error or missing primitive does
-not silently switch back to selection shortcuts. Constructor/dispatch fixture
-tests do not qualify actual editor behavior; the original simulator cases must
-still prove ordinary, secure, long, placeholder-equal and append semantics.
+The same retained native editor supplies the complete value and identity.
+Immediately before deletion, input admission rechecks identity, unit count,
+empty/secure state, focus, and the original public value when available. The
+deletion record is submitted once. Its acknowledgement only proves SDK
+completion; the same editor must actually report empty before replacement
+text is sent. An already empty editor needs no deletion. Final content
+confirmation remains the request's verification policy. Append retains its
+caret-to-end and text records.
+
+Secure values remain inside the native value reader. Its internal
+`deletionUnits` field reports the observed complete native string's length,
+including masking, and never claims a plaintext password length. Nonempty
+secure replacement follows the same one-shot deletion and strong empty-value
+postcondition; a masking scheme that does not provide enough units cannot be
+mistaken for successful clearing. No masked or raw value enters diagnostics.
+
+A focus tap is also submitted once. Its completion is followed by a condition
+read of `hasKeyboardFocus` on the same native identity, rather than assuming
+focus from the event acknowledgement. Focus and empty-value conditions yield
+the main SDK lane between reads, consume the original request deadline, and
+respect cancellation. Missing/changed native facts fail; no new timeout,
+fixed sleep or input replay is added. Diagnostics distinguish the
+`keyboard_focus` and `empty_value` conditions.
+
+The installed Xcode SDK's arm64 `XCUIAutomation` metadata was inspected without
+executing the framework (SHA-256
+`ac1332bb1ac774d0dab362589fb6e2f3763551d5598827ff61b7bc983aeb0a64`).
+It declares text input as `v44@0:8@16d24Q32B40`, key input as
+`v40@0:8@16Q24d32`, and modifier changes as `v36@0:8Q16B24d28`, matching the
+existing declarations. Disassembly at `0x44938`, `0x44980` and `0x449c8` shows
+distinct string, key and modifier event construction. Thus the failed key
+shortcut is not evidence of an incorrect argument ABI or of successful text
+mutation; the replacement uses the mature string-deletion primitive instead.
+
+The real failures remain evidence. The earlier iOS 27 implementation sent
+Command-A in one record and then the Delete key's string through `typeText` in
+another, with a text-state read between them; clearing `Vilox` left `Vilo`.
+The subsequent Keyboard Clear device event (page `0x07`, usage `0x9c`, from the
+pinned upstream's `FBXCDeviceEvent`/`XCUIDevice+FBHelpers`/`XCUIElement+FBTyping`)
+also failed on Bili: input
+`native_child_920e286f1c1a9da408b483b08b31852d7d25a4d5ea95bb1452b7b3ce770dae4d`
+acknowledged its only submitted record, but the editor remained `手机` and its
+empty-value guard returned `VERIFY_FAILED`; the replacement text was not sent.
+The subsequent single-record Command-A/modifier-release/Delete sequence also
+failed on the focused Bili editor: input
+`native_child_4481fd3f0eec82ceb8d82059a9c02aac0a47b7491d68d4b831420ac9fc8fb905`
+completed its clear record, but the value remained `手机`. Separately, input
+`native_child_1976c1e83ba21eda9a59e2a84526d5591e5bafa310d904a64c39e924ce793b03`
+failed its focus-tap readback before clear was ever submitted; a later tree
+showed focus. Neither failure is a successful replacement or an append result.
+
+The current string-deletion and condition-completion changes still need
+runtime qualification: focus transition, real Bili replacement, ordinary,
+secure, long, placeholder-equal, empty replacement and append cases require
+actual editor readback. The original forms login's nonempty password
+replacement (`123` to `vilox123`) and wrong-password path remain required.
+Source inspection and record construction alone do not establish successful
+editing, password correctness or completed business handling.
 
 ## Native capture identity
 

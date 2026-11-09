@@ -408,7 +408,7 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 				after = cursor
 				if !more {
 					result.ReadAt = store.Now()
-					coverage, err := n.requestCaptureCoverage(read, workspace, bindingID, 0, cursor)
+					coverage, err := n.requestCaptureWindowCoverage(read, workspace, bindingID, 0, cursor, cursor, plan)
 					coverageGap = coverage.Gap
 					return nil, err
 				}
@@ -436,12 +436,12 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 				// snapshot. Without the native barrier it cannot prove coverage.
 				result.Complete = false
 			} else {
-				var gap bool
-				wake, gap, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, 0, after)
+				var coverage requestCoverage
+				wake, coverage, hostChangedDuringSync, err = n.syncAttemptCaptureWindowRequestFacts(queryCtx, workspace, binding, 0, after, after, plan)
 				if err != nil {
 					return queryError(err)
 				}
-				result.Complete = result.Complete && !gap
+				result.Complete = result.Complete && !coverage.Gap
 			}
 		}
 		encoded, err := json.Marshal(result)
@@ -485,6 +485,12 @@ func (n *Netplane) syncAttemptCaptureFacts(ctx context.Context, workspace string
 
 // A stopped recording freezes coverage separately from its update cursor.
 func (n *Netplane) syncAttemptCaptureWindowFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+	return n.syncAttemptCaptureWindowRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, nil)
+}
+
+// Request queries supply their exact original matcher; ordinary observations
+// and exchange recording continue to require coverage of the whole HTTP domain.
+func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
 	if err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID); err != nil {
 		return nil, coverage, false, err
 	}
@@ -514,7 +520,7 @@ func (n *Netplane) syncAttemptCaptureWindowFacts(ctx context.Context, workspace 
 		if err != nil {
 			return nil, err
 		}
-		coverage, err = n.requestCaptureCoverage(read, workspace, binding.Info.BindingID, from, through)
+		coverage, err = n.requestCaptureWindowCoverage(read, workspace, binding.Info.BindingID, from, coverageThrough, through, plan)
 		if err != nil {
 			return nil, err
 		}

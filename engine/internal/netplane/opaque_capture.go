@@ -260,6 +260,19 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 				if !r.MatchesBinding(workspace, binding) {
 					return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
 				}
+				if r.Kind == "tcp_host_retirement" {
+					if _, err := n.verifyTCPHostReceipt(read, workspace, r); err != nil {
+						return nil, err
+					}
+					for _, ref := range r.EvidenceRefs {
+						if !seen[ref] {
+							refs = append(refs, ref)
+							seen[ref] = true
+						}
+					}
+					after = event.Sequence
+					continue
+				}
 				if previous, ok := identities[r.TunnelID]; ok && (previous != r.NativeConnectionID || layers[r.TunnelID] != r.StreamLayer) || retired[r.TunnelID] {
 					return nil, errors.New("NETWORK_TRANSPORT_IDENTITY_CHANGED")
 				}

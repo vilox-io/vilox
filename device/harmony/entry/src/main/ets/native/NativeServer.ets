@@ -1,5 +1,6 @@
 import socket from '@ohos.net.socket';
 import util from '@ohos.util';
+import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
@@ -15,7 +16,11 @@ interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
-  if (path.startsWith('/v2/network-capture/')) { return path.substring('/v2/'.length); }
+  if (path.startsWith('/v2/network-capture/')) {
+    const method = path.substring('/v2/network-capture/'.length);
+    return ['routing', 'prepare', 'consent', 'start', 'stop', 'status', 'events', 'fence', 'retire-source'].includes(method) ?
+      'network-capture/' + method : 'unknown';
+  }
   switch (path) {
     case '/v2/hello': return 'hello';
     case '/v2/session/open': return 'session/open';
@@ -33,6 +38,7 @@ function requestMethod(path: string): string {
 export class NativeServer {
   private stopped?: () => void;
   private captureReadsClosed: boolean = false;
+  private connectionSequence: number = 0;
   private captureReadClosers: Set<() => void> = new Set<() => void>();
   async waitUntilClosed(): Promise<void> { await new Promise<void>((resolve) => { this.stopped = resolve; }); }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
@@ -61,6 +67,22 @@ export class NativeServer {
     let data = new Uint8Array(0);
     let handling = false;
     let unavailable = false;
+    const connectionId = this.config.preparationId + ':' + String(++this.connectionSequence);
+    let requestSequence = 0; let method = 'none';
+    let closeEventObserved = false; let closeRequested = false; let closeCompleted = false;
+    let closePromise: Promise<void> | undefined; let listenersDetached = false;
+    let sendStarted = false; let sendCompleted = false;
+    const diagnostic = (event: string, error?: BusinessError): void => {
+      // Only socket SDK errors enter this diagnostic. Do not log HTTP headers,
+      // request/response bodies or arbitrary parsing/handler exception messages.
+      console.info('VILOX_NATIVE_CONNECTION ' + JSON.stringify({ event: event, connectionId: connectionId,
+        requestSequence: requestSequence, method: method, clock: 'harmony.STARTUP.ms',
+        timeMs: systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false),
+        handling: handling, unavailable: unavailable, closeEventObserved: closeEventObserved,
+        closeRequested: closeRequested, closeCompleted: closeCompleted, sendStarted: sendStarted, sendCompleted: sendCompleted,
+        sdkCode: error?.code, sdkMessage: typeof error?.message === 'string' ? error.message.substring(0, 512) : undefined,
+        sdkMessageTruncated: typeof error?.message === 'string' && error.message.length > 512 }));
+    };
     const captureReadClosers: Set<() => void> = new Set<() => void>();
     const abandonCaptureReads = (): void => {
       unavailable = true;
@@ -74,21 +96,52 @@ export class NativeServer {
         return (): void => { captureReadClosers.delete(listener); this.captureReadClosers.delete(listener); };
       }
     };
-    const closed = (): void => { abandonCaptureReads(); if (!handling) { close(); } };
-    const failed = (error: BusinessError): void => { abandonCaptureReads(); if (!handling) { close(); } };
+    const detach = (): void => {
+      if (listenersDetached) { return; }
+      listenersDetached = true;
+      connection.off('message'); connection.off('close', closed); connection.off('error', failed);
+    };
+    const closed = (): void => {
+      closeEventObserved = true; abandonCaptureReads(); diagnostic('socket_close_observed');
+      // The SDK has already retired this client. Calling close() from its
+      // close event asks it to close a client that no longer exists.
+      detach();
+    };
+    const failed = (error: BusinessError): void => {
+      abandonCaptureReads(); diagnostic('socket_error', error);
+      if (!handling) { close(); }
+    };
     connection.on('close', closed);
     connection.on('error', failed);
     const close = async (): Promise<void> => {
       abandonCaptureReads();
-      connection.off('close', closed); connection.off('error', failed);
-      try { await connection.close(); }
-      catch (error) { console.error('VILOX_NATIVE_RESPONSE_CLOSE_FAILED'); }
+      if (closePromise !== undefined) { await closePromise; return; }
+      if (closeEventObserved) { detach(); return; }
+      closeRequested = true;
+      closePromise = (async (): Promise<void> => {
+        diagnostic('close_requested');
+        try { await connection.close(); closeCompleted = true; diagnostic('close_completed'); }
+        catch (error) {
+          diagnostic('close_failed', error as BusinessError);
+          console.error('VILOX_NATIVE_RESPONSE_CLOSE_FAILED connectionId=' + connectionId);
+        } finally { detach(); }
+      })();
+      await closePromise;
     };
+    diagnostic('accepted');
     const respond = async (status: string, result: Object, keep: boolean): Promise<void> => {
       const body = JSON.stringify(result);
       const length = new util.TextEncoder().encodeInto(body).length;
-      await connection.send({ data: 'HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) +
-        '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n' + body });
+      if (closeEventObserved || closeRequested) {
+        diagnostic('response_not_sent_closed');
+        throw new Error('NATIVE_RESPONSE_CONNECTION_CLOSED');
+      }
+      sendStarted = true; sendCompleted = false; diagnostic('response_send_started');
+      try {
+        await connection.send({ data: 'HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) +
+          '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n' + body });
+        sendCompleted = true; diagnostic('response_send_completed');
+      } catch (error) { diagnostic('response_send_failed', error as BusinessError); throw error as Error; }
     };
     const pump = (): void => {
       if (handling || unavailable || data.length === 0) { return; }
@@ -127,7 +180,8 @@ export class NativeServer {
         const body = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(data.slice(offset, offset + size));
         data = data.slice(offset + size);
         handling = true;
-        const method = requestMethod(first[1]);
+        method = requestMethod(first[1]); requestSequence++;
+        sendStarted = false; sendCompleted = false; diagnostic('request_received');
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
         const captureRead = method === 'network-capture/status' && readLifetime === 'connection';
         const keep = !connectionClose && !pureRead && !captureRead;
@@ -140,12 +194,11 @@ export class NativeServer {
           if (captureRead) { captureLifetime.current(); }
           stage = RequestStage.Send;
           await respond('200 OK', result, keep);
-          handling = false;
-          if (keep && !unavailable) { pump(); } else { await close(); }
+          if (!keep || unavailable) { await close(); }
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned || error instanceof CaptureReadAbandoned) { await close(); return; }
           const failedStage = stage;
-          console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage);
+          console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + ' connectionId=' + connectionId);
           let readFailure: NativeObservationFailure | undefined;
           if (pureRead && !(error instanceof ExecutionAdmissionFailure) && !(error instanceof ExecutionStopped)) {
             readFailure = error instanceof NativeObservationFailure ? error :
@@ -167,10 +220,13 @@ export class NativeServer {
                 readFailure.code === 'NATIVE_OBSERVATION_REQUEST_INVALID' ? '400 Bad Request' : '500 Internal Server Error';
               if (!current || !unavailable) { await respond(status, failure, false); }
             }
-          } catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send); }
+          } catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send + ' connectionId=' + connectionId); }
           await close();
+        }).finally((): void => {
+          handling = false; diagnostic('request_settled');
+          if (keep && !unavailable) { pump(); }
         });
-      } catch (error) { close(); }
+      } catch (error) { diagnostic('request_parse_failed'); close(); }
     };
     connection.on('message', (event: socket.SocketMessageInfo) => {
       if (unavailable) { return; }

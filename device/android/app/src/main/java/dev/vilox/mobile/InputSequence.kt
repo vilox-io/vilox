@@ -24,6 +24,8 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     private var failed = false
     private var closed = false
     val contactOpen: Boolean get() = contact != null
+    var cleanupConfirmed = false
+        private set
     var completedTouchContacts = 0
         private set
 
@@ -106,11 +108,11 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         catch (error: NativeActAbort) { aborted = error.code }
         catch (_: Exception) { completionUnavailable = true }
         finally {
-            if (!closeContacts()) completionUnavailable = true
+            cleanupConfirmed = closeContacts()
             closed = true
         }
         val status = when {
-            completionUnavailable -> "interrupted"
+            completionUnavailable || !cleanupConfirmed -> "interrupted"
             stopped && mutationsStarted == 0 -> "rejected"
             stopped || aborted != null || !returned || failed -> "failed"
             else -> "completed"
@@ -119,12 +121,15 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             completionUnavailable -> "SDK_COMPLETION_UNAVAILABLE"
             stopped -> "EXECUTION_SESSION_STOPPING"
             aborted != null -> aborted!!
+            // An unconfirmed closing event keeps the effect unknown, but
+            // must not replace the reason the admitted sequence stopped.
+            !cleanupConfirmed -> "SDK_COMPLETION_UNAVAILABLE"
             status == "completed" -> "SDK_COMPLETED"
             else -> "SDK_OR_READBACK_FAILED"
         }
         val effect = when {
             mutationsStarted == 0 -> "not_applied"
-            completionUnavailable || rejectedMutation -> "unknown"
+            completionUnavailable || !cleanupConfirmed || rejectedMutation -> "unknown"
             // A changed coordinate system after DOWN leaves receiver/effect
             // unknown even when every emitted SDK event completed normally.
             aborted in setOf("INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE") -> "unknown"

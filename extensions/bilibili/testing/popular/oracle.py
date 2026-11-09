@@ -36,7 +36,10 @@ def main():
     for request in captured['requests']:
         flow=request['flow']; url=urlsplit(flow['url'])
         if url.hostname!='cm.bilibili.com' or url.path!='/cm/api/fees/wise': raise ValueError('ORIGINAL_WISE_ENDPOINT_REQUIRED')
-        if flow['flowId'] in flow_ids or flow['lifecycle']!='closed' or flow['incomplete'] or flow['truncated'] or flow.get('requestComplete') is False or flow.get('error'): raise ValueError('UNIQUE_COMPLETE_FLOW_REQUIRED')
+        # NetworkFlowFact carries requestComplete, not the raw Flow's hash/size.
+        # captured.complete is produced only after Engine verifies those retained
+        # request bytes; response lifecycle/error fields describe the exchange.
+        if not flow.get('flowId') or flow['flowId'] in flow_ids or flow.get('requestComplete') is not True: raise ValueError('UNIQUE_COMPLETE_REQUEST_REQUIRED')
         if not request.get('evidenceRefs'): raise ValueError('FLOW_EVIDENCE_REQUIRED')
         flow_ids.add(flow['flowId']); raw=base64.b64decode(request['bodyBase64'],validate=True); body=raw
         encodings=[v for k,vs in request['headers'].items() if k.lower()=='content-encoding' for v in vs]

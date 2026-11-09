@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,28 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 	}
 	return p
 }
+
+// Keep the original control cause in the protected Engine log before authority
+// reports DEVICE_CONTROL_UNAVAILABLE. This does not reattach or retry a hello.
+func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
+	err := p.PlatformProvider.ProbeControl(ctx, d)
+	if err == nil {
+		return nil
+	}
+	attributes := []any{"deviceId", d.DeviceID, "preparationId", d.PreparationID,
+		"sessionId", d.SessionID, "connectionGeneration", d.ConnectionGeneration,
+		"causes", providers.FailureCauses(err)}
+	var transport *providers.TransportError
+	if errors.As(err, &transport) {
+		attributes = append(attributes, "transportWritten", transport.Written)
+	}
+	if cause := ctx.Err(); cause != nil {
+		attributes = append(attributes, "contextError", cause.Error())
+	}
+	slog.WarnContext(ctx, "Harmony native control probe failed", attributes...)
+	return err
+}
+
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string) ([]byte, error) {
 	if d.Platform != "harmony" || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {

@@ -1,6 +1,12 @@
 package vpntunnel
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"sync"
+)
 
 // PacketIOProducer commits original packets before device-to-stack delivery
 // and at the original stack-to-device write boundary. Socket queues cannot
@@ -44,4 +50,133 @@ func (t *Tunnel) observePacket(direction string, raw []byte, transferred int, io
 		facts.IOError = ioErr.Error()
 	}
 	return t.publish(Event{Kind: "tun_packet", Packet: facts})
+}
+
+// UDPRelayFacts describes the original failing copy operation. It does not
+// prove either socket queue empty, delivery, or a natural end of UDP traffic.
+const UDPRelayProducer = "go_vpn_udp_relay_retirement_v1"
+
+type UDPRelayFacts struct {
+	Producer           string `json:"producer"`
+	SourceID           string `json:"sourceId"`
+	Direction          string `json:"direction"`
+	ReadSource         string `json:"readSource"`
+	PacketSource       string `json:"packetSource"`
+	ReadOperations     int64  `json:"readOperations"`
+	ReadDatagrams      int64  `json:"readDatagrams"`
+	ReadBytes          int64  `json:"readBytes"`
+	WrittenDatagrams   int64  `json:"writtenDatagrams"`
+	WrittenBytes       int64  `json:"writtenBytes"`
+	UnforwardedBytes   int64  `json:"unforwardedBytes"`
+	LastReadBytes      int64  `json:"lastReadBytes"`
+	LastReadResult     string `json:"lastReadResult"`
+	LastReadError      string `json:"lastReadError,omitempty"`
+	LastWriteAttempted bool   `json:"lastWriteAttempted"`
+	LastWrittenBytes   int64  `json:"lastWrittenBytes"`
+	LastWriteError     string `json:"lastWriteError,omitempty"`
+	// Only a Read begun after an actual successful Close return has this fact.
+	// A Close fence preceding our observation of an in-flight Read is insufficient.
+	ReadBeganAfterCloseAttempt uint64        `json:"readBeganAfterCloseAttempt"`
+	Close                      UDPCloseFacts `json:"close"`
+	DeviceQueue                string        `json:"deviceQueue"`
+	RemoteQueue                string        `json:"remoteQueue"`
+}
+
+type UDPCloseFacts struct {
+	Attempts               uint64 `json:"attempts"`
+	Completed              uint64 `json:"completed"`
+	FirstSuccessfulAttempt uint64 `json:"firstSuccessfulAttempt"`
+	FirstSuccessfulReason  string `json:"firstSuccessfulReason,omitempty"`
+	Error                  string `json:"error,omitempty"`
+}
+
+// Every existing Close of this original object is observed, including owner
+// Stop, the opposite copy's retirement, and finish. No Close is added or joined.
+type udpObservedConn struct {
+	net.Conn
+	mu         sync.Mutex
+	closeFacts UDPCloseFacts
+}
+
+func (c *udpObservedConn) Close() error { return c.closeWithReason("connection_owner") }
+
+func (c *udpObservedConn) closeWithReason(reason string) error {
+	c.mu.Lock()
+	c.closeFacts.Attempts++
+	attempt := c.closeFacts.Attempts
+	c.mu.Unlock()
+	err := c.Conn.Close()
+	c.mu.Lock()
+	c.closeFacts.Completed++
+	if err == nil && c.closeFacts.FirstSuccessfulAttempt == 0 {
+		c.closeFacts.FirstSuccessfulAttempt = attempt
+		c.closeFacts.FirstSuccessfulReason = reason
+	}
+	if err != nil {
+		if c.closeFacts.Error == "" {
+			c.closeFacts.Error = err.Error()
+		} else {
+			c.closeFacts.Error = errors.Join(errors.New(c.closeFacts.Error), err).Error()
+		}
+	}
+	c.mu.Unlock()
+	return err
+}
+
+func (c *udpObservedConn) closedSnapshot() UDPCloseFacts {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closeFacts
+}
+
+// Retainability checks the private producer contract, never protocol relevance.
+func (e Event) RetainableUDPRelay() bool {
+	f := e.UDPRelay
+	if e.Kind != "udp_failed" || e.Error == "" || e.Destination.Protocol != "udp" ||
+		e.Destination.NativeConnectionID != "" || f == nil || f.Producer != UDPRelayProducer ||
+		!validNativeConnectionID(f.SourceID) || f.PacketSource != PacketIOProducer ||
+		f.DeviceQueue != "original_packets_prejournaled_not_proven_empty" || f.RemoteQueue != "unobserved" ||
+		f.ReadOperations < 1 || f.ReadDatagrams < 0 || f.ReadDatagrams > f.ReadOperations || f.ReadBytes < 0 ||
+		f.WrittenDatagrams < 0 || f.WrittenDatagrams > f.ReadDatagrams || f.WrittenBytes < 0 ||
+		f.UnforwardedBytes < 0 || f.WrittenBytes+f.UnforwardedBytes != f.ReadBytes ||
+		f.LastReadBytes < 0 || f.LastReadBytes > f.ReadBytes || f.LastWrittenBytes < 0 || f.LastWrittenBytes > f.LastReadBytes ||
+		f.Close.Completed > f.Close.Attempts || f.Close.FirstSuccessfulAttempt > f.Close.Attempts ||
+		f.ReadBeganAfterCloseAttempt > f.Close.Attempts {
+		return false
+	}
+	if !(f.Direction == "device_to_upstream" && f.ReadSource == "gonet_udp_adapter" ||
+		f.Direction == "upstream_to_device" && f.ReadSource == "protected_udp_socket") {
+		return false
+	}
+	if (f.Close.FirstSuccessfulAttempt == 0) != (f.Close.FirstSuccessfulReason == "") ||
+		f.Close.FirstSuccessfulAttempt != 0 && f.Close.Completed == 0 ||
+		f.ReadBeganAfterCloseAttempt != 0 && f.Close.FirstSuccessfulAttempt != f.ReadBeganAfterCloseAttempt {
+		return false
+	}
+	switch f.LastReadResult {
+	case "data":
+		if f.LastReadError != "" || !f.LastWriteAttempted || f.LastWriteError == "" {
+			return false
+		}
+	case "eof", "closed", "read_error":
+		if f.LastReadError == "" || f.LastWriteAttempted || f.LastWrittenBytes != 0 || f.LastWriteError != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func udpReadResult(err error) string {
+	switch {
+	case err == nil:
+		return "data"
+	case errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, net.ErrClosed):
+		return "closed"
+	default:
+		return "read_error"
+	}
 }

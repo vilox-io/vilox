@@ -11,6 +11,7 @@ import (
 
 const NetworkTransportChunkEvent = "network.transport_chunk_committed"
 const NetworkTransportRetiredEvent = "network.transport_capture_retired"
+const NetworkTCPHostRetiredEvent = "network.tcp_host_retired"
 
 // The original binding owns these immutable byte-stream publications. This is
 // storage provenance, not an HTTP Flow or an independent capture authority.
@@ -90,6 +91,10 @@ func (r NetworkTransportEvidenceRecord) valid(kind string) bool {
 	if kind == NetworkTransportRetiredEvent {
 		return r.Kind == "retirement" && len(r.EvidenceRefs) == 1
 	}
+	if kind == NetworkTCPHostRetiredEvent {
+		return r.Kind == "tcp_host_retirement" && r.StreamLayer == "tcp" && len(r.EvidenceRefs) == 1 && r.RequestDomainExclusion == nil &&
+			r.Direction == "" && r.Sequence == 0 && r.Offset == 0 && r.Size == 0 && r.PayloadHash == "" && r.PreviousHash == ""
+	}
 	return kind == NetworkTransportChunkEvent && r.Kind == "chunk" && len(r.EvidenceRefs) == 2 &&
 		(r.Direction == "device_to_upstream" || r.Direction == "upstream_to_device") &&
 		r.Sequence > 0 && r.Offset >= 0 && r.Size > 0 && r.Size <= contracts.NetworkStreamChunkBytes &&
@@ -114,6 +119,10 @@ func (s *Store) installNetworkTransportEvidenceReferences(ctx context.Context) e
  AND json_type(NEW.body,'$.nativePreapplicationEvidenceRef')='text'
  AND json_extract(NEW.body,'$.nativePreapplicationEvidenceRef')<>'' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+ END;
+ CREATE TRIGGER IF NOT EXISTS network_tcp_host_evidence_references
+ AFTER INSERT ON events WHEN NEW.kind='network.tcp_host_retired' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
  END;`)
 	return err
 }
@@ -126,12 +135,12 @@ func (s *Store) NetworkTransportEvidencePage(ctx context.Context, workspace, bin
 	}
 	if through == 0 {
 		if err := s.reader(ctx).QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM events INDEXED BY network_flow_events
- WHERE workspace=? AND kind IN ('network.transport_chunk_committed','network.transport_capture_retired') AND subject=?`, workspace, binding).Scan(&through); err != nil {
+ WHERE workspace=? AND kind IN ('network.transport_chunk_committed','network.transport_capture_retired','network.tcp_host_retired') AND subject=?`, workspace, binding).Scan(&through); err != nil {
 			return nil, 0, false, err
 		}
 	}
 	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT seq,kind,body FROM events INDEXED BY network_flow_events
- WHERE workspace=? AND kind IN ('network.transport_chunk_committed','network.transport_capture_retired') AND subject=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?`, workspace, binding, after, through, limit+1)
+ WHERE workspace=? AND kind IN ('network.transport_chunk_committed','network.transport_capture_retired','network.tcp_host_retired') AND subject=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?`, workspace, binding, after, through, limit+1)
 	if err != nil {
 		return nil, through, false, err
 	}
@@ -153,6 +162,32 @@ func (s *Store) NetworkTransportEvidencePage(ctx context.Context, workspace, bin
 		result = append(result, event)
 	}
 	return result, through, false, rows.Err()
+}
+
+// Exact native connection within one binding and committed knowledge prefix.
+// Multiple host owners are conflicting, never a latest-row recovery policy.
+func (s *Store) NetworkTCPHostReceipt(ctx context.Context, workspace, binding, connection string, through int64) (*NetworkTransportEvidenceRecord, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_flow_events
+ WHERE workspace=? AND kind='network.tcp_host_retired' AND subject=? AND seq<=?
+ AND json_extract(body,'$.nativeConnectionId')=? ORDER BY seq LIMIT 2`, workspace, binding, through, connection)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result *NetworkTransportEvidenceRecord
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var record NetworkTransportEvidenceRecord
+		if result != nil || contracts.DecodeJSON(raw, &record) != nil || !record.valid(NetworkTCPHostRetiredEvent) ||
+			record.WorkspaceID != workspace || record.BindingID != binding || record.NativeConnectionID != connection {
+			return nil, errors.New("NETWORK_TRANSPORT_REFERENCE_INVALID")
+		}
+		result = &record
+	}
+	return result, rows.Err()
 }
 
 // The original client prefix of this native connection, not the most recent

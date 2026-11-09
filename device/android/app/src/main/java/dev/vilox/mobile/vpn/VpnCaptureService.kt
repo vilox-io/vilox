@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -43,6 +44,12 @@ class VpnCaptureService : VpnService() {
             .addDnsServer("192.0.2.2").addDnsServer("2001:db8::2")
             .setUnderlyingNetworks(arrayOf(network))
         for (app in plan.apps) builder.addAllowedApplication(app.packageName)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val separator = plan.proxyAddress.lastIndexOf(':')
+            val host = plan.proxyAddress.substring(0, separator).removeSurrounding("[", "]")
+            val port = plan.proxyAddress.substring(separator + 1).toInt()
+            builder.setHttpProxy(ProxyInfo.buildDirectProxy(host, port))
+        }
         val descriptor = builder.establish() ?: throw IllegalStateException("VPN_ESTABLISH_NOT_AUTHORIZED")
         selected = plan
         return descriptor
