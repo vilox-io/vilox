@@ -217,6 +217,7 @@ function truncateUnits(s: string, limit: number): string {
 
 @Component
 struct LoginScreen {
+  @State disabledTaps: number = 0;
   @State username: string = '';
   @State password: string = '';
   @State nickname: string = '';
@@ -277,6 +278,8 @@ struct LoginScreen {
         Button('登录').id('lab-login-submit').onClick(() => { this.submit(); })
         if (this.error.length > 0) { Text(this.error).fontColor(Color.Red).id('lab-login-error') }
         if (this.welcome.length > 0) { Text('Welcome, ' + this.welcome).id('lab-login-result') }
+        Button('Disabled action').id('lab-ui-disabled').enabled(false).onClick(() => { this.disabledTaps++; })
+        Text('Disabled taps: ' + this.disabledTaps).id('lab-ui-disabled-count')
       }.padding(16).alignItems(HorizontalAlign.Start)
     }.height('100%').id('lab-login-scroll')
   }
@@ -446,7 +449,7 @@ struct OverlayScreen {
               // Translucent layer that swallows taps aimed at the button below.
               Column().width('100%').height('100%').backgroundColor('#66000000')
                 .id('lab-overlay-mask')
-                .hitTestBehavior(HitTestMode.Block)
+                .hitTestBehavior(HitTestMode.Default)
                 .onClick(() => {})
             }
           }.width('100%').height(56)
@@ -461,7 +464,7 @@ struct OverlayScreen {
               .onClick(() => { this.temporaryTaps++; })
             if (this.temporaryOverlayVisible) {
               Column().width('100%').height('100%').backgroundColor('#66000000')
-                .id('lab-overlay-temporary-mask').hitTestBehavior(HitTestMode.Block).onClick(() => {})
+                .id('lab-overlay-temporary-mask').hitTestBehavior(HitTestMode.Default).onClick(() => {})
             }
           }.width('100%').height(56)
         }.padding(16).alignItems(HorizontalAlign.Start).width('100%')

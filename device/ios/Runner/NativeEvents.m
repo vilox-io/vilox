@@ -17,8 +17,6 @@
 - (void)addPointerEventPath:(id)path;
 - (id)eventSynthesizer;
 - (void)synthesizeEvent:(id)record completion:(void (^)(BOOL, NSError *))completion;
-+ (id)deviceEventWithPage:(unsigned int)page usage:(unsigned int)usage duration:(double)duration;
-- (BOOL)performDeviceEvent:(id)event error:(NSError **)error;
 - (NSInteger)interfaceOrientation;
 - (BOOL)hasKeyboardFocus;
 - (BOOL)isTruncatedValue;
@@ -980,32 +978,56 @@ typedef struct {
     BOOL targetOwnsPresentationHit;
 } ViloxHitTestOwnershipFacts;
 
-// AX can hit a standard button's title label rather than its owning control.
-// UIKit exposes UIButton.titleLabel as UILabel, whose interaction is disabled
-// by default. Consume positive native Button/StaticText semantics only: an
-// unknown container, an action-bearing trait, or another control is not proof
-// that the selected button owns the hit. Business handling still needs its
-// independent assertion after dispatch; this does not inspect raw handlers.
+// A native hit on a button's presentation text belongs to that AX control when
+// the complete, uniquely identified target-to-hit chain has StaticText type
+// and trait, with no public independent control/action traits. Ancestry alone
+// is insufficient. UIKit traits are a combined mask, so extra metadata does
+// not negate StaticText or independently establish another action recipient.
+// This is standard AX subtree ownership, not proof about arbitrary App touch
+// handlers. Business handling still needs its post-dispatch assertion.
 static BOOL ViloxStandardButtonOwnsPresentationHit(id<XCUIElementSnapshot> target, NSArray *descendants) {
+    UIAccessibilityTraits actionTraits = UIAccessibilityTraitButton | UIAccessibilityTraitLink |
+        UIAccessibilityTraitSearchField | UIAccessibilityTraitKeyboardKey | UIAccessibilityTraitTabBar |
+        UIAccessibilityTraitPlaysSound | UIAccessibilityTraitStartsMediaSession | UIAccessibilityTraitAdjustable |
+        UIAccessibilityTraitAllowsDirectInteraction | UIAccessibilityTraitCausesPageTurn;
+    if (@available(iOS 17.0, *)) actionTraits |= UIAccessibilityTraitToggleButton | UIAccessibilityTraitSupportsZoom;
     BOOL known = ViloxHasTypedGetter(target, @selector(traits), @encode(unsigned long long));
     unsigned long long targetTraits = known ? [(id)target traits] : 0;
-    BOOL owned = known && target.elementType == XCUIElementTypeButton && target.enabled &&
+    BOOL targetEnabled = target.enabled;
+    BOOL owned = known && target.elementType == XCUIElementTypeButton && targetEnabled &&
         (targetTraits & UIAccessibilityTraitButton) != 0 && descendants.count > 0;
+    NSString *reason = !known ? @"target_traits_unavailable" :
+        target.elementType != XCUIElementTypeButton ? @"target_not_button" :
+        !targetEnabled ? @"target_disabled" :
+        (targetTraits & UIAccessibilityTraitButton) == 0 ? @"target_button_trait_missing" :
+        descendants.count == 0 ? @"descendant_chain_empty" : @"standard_button_presentation";
     NSMutableArray<NSString *> *types = [NSMutableArray new], *traits = [NSMutableArray new];
+    NSMutableArray<NSString *> *additionalTraits = [NSMutableArray new], *actions = [NSMutableArray new];
     for (id<XCUIElementSnapshot> child in descendants) {
         BOOL hasTraits = ViloxHasTypedGetter(child, @selector(traits), @encode(unsigned long long));
         unsigned long long childTraits = hasTraits ? [(id)child traits] : 0;
         [types addObject:[NSString stringWithFormat:@"%lu", (unsigned long)child.elementType]];
         [traits addObject:hasTraits ? [NSString stringWithFormat:@"%llu", childTraits] : @"unknown"];
+        [additionalTraits addObject:hasTraits ? [NSString stringWithFormat:@"%llu", childTraits & ~UIAccessibilityTraitStaticText] : @"unknown"];
+        [actions addObject:hasTraits ? [NSString stringWithFormat:@"%llu", childTraits & actionTraits] : @"unknown"];
+        if (owned) {
+            if (!hasTraits) reason = @"descendant_traits_unavailable";
+            else if (child.elementType != XCUIElementTypeStaticText) reason = @"descendant_not_static_text";
+            else if ((childTraits & UIAccessibilityTraitStaticText) == 0) reason = @"descendant_static_text_trait_missing";
+            else if ((childTraits & actionTraits) != 0) reason = @"descendant_action_traits";
+        }
         known = known && hasTraits;
         owned = owned && hasTraits && child.elementType == XCUIElementTypeStaticText &&
-            childTraits == UIAccessibilityTraitStaticText;
+            (childTraits & UIAccessibilityTraitStaticText) != 0 && (childTraits & actionTraits) == 0;
     }
     // Fixed fields and platform scalar facts only, never AX identities/values.
-    NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ targetType=%lu targetTraits=%llu chainTypes=%@ chainTraits=%@ known=%d owned=%d",
+    // known means readable typed traits. Keep additional bits as native facts
+    // without assigning undocumented interaction semantics to them.
+    NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ targetType=%lu targetTraits=%llu targetEnabled=%d chainTypes=%@ chainTraits=%@ chainAdditionalTraits=%@ actionTraitMask=%llu chainActionTraits=%@ reason=%@ known=%d owned=%d",
           NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"",
-          (unsigned long)target.elementType, targetTraits, [types componentsJoinedByString:@","],
-          [traits componentsJoinedByString:@","], known, owned);
+          (unsigned long)target.elementType, targetTraits, targetEnabled, [types componentsJoinedByString:@","],
+          [traits componentsJoinedByString:@","], [additionalTraits componentsJoinedByString:@","], (unsigned long long)actionTraits,
+          [actions componentsJoinedByString:@","], reason, known, owned);
     return known && owned;
 }
 
@@ -1952,9 +1974,9 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
         } else if ([hit processIdentifier] != [[(id)target accessibilityElement] processIdentifier]) {
             reaches = @NO;
         } else {
-            // Standard snapshots preserve native ancestry. A sibling is a
-            // different recipient; ancestry alone cannot establish which
-            // gesture/action a compound control will handle.
+            // A hit outside the target subtree is a different AX target.
+            // Related hits also need the public control/presentation semantics
+            // above; ancestry alone does not establish AX activation ownership.
             id<XCUIElementSnapshot> root = [app snapshotWithError:error];
             ViloxHitTestOwnershipFacts ownership = {0};
             NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
@@ -2046,7 +2068,11 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             return nil;
         }
         BOOL empty = text.length == 0;
-        NSMutableDictionary *state = [@{@"focused": fullAfter[@"focused"], @"secure": @(secure), @"empty": @(empty)} mutableCopy];
+        // This is the observed complete native string's unit count, including
+        // a secure field's masking. It is not a claim about password length;
+        // only a later empty-value read can confirm deletion actually finished.
+        NSMutableDictionary *state = [@{@"nativeIdentity": fullAfter[@"identity"], @"focused": fullAfter[@"focused"],
+                                        @"secure": @(secure), @"empty": @(empty), @"deletionUnits": @(text.length)} mutableCopy];
         if (!secure) state[@"value"] = text;
         return state;
     } @catch (NSException *exception) {
@@ -2094,17 +2120,6 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                duration:(double)duration text:(NSString *)text orientation:(NSInteger)orientation
                   error:(NSError **)error {
     @try {
-        if ([operation isEqualToString:@"clearText"]) {
-            Class deviceEventClass = NSClassFromString(@"XCDeviceEvent");
-            if (!ViloxRequires(deviceEventClass, @[@"deviceEventWithPage:usage:duration:"]) ||
-                !ViloxRequires(XCUIDevice.sharedDevice, @[@"performDeviceEvent:error:"])) {
-                if (error) *error = ViloxEventError(@"XCTest keyboard clear primitive unavailable");
-                return nil;
-            }
-            // Keyboard/Keypad Clear erases the focused editor's content.
-            // A Command-A event acknowledgement does not prove a selection.
-            return [deviceEventClass deviceEventWithPage:0x07 usage:0x9c duration:0.01];
-        }
         Class pathClass = NSClassFromString(@"XCPointerEventPath");
         Class recordClass = NSClassFromString(@"XCSynthesizedEventRecord");
         id allocated = [pathClass alloc];
@@ -2114,13 +2129,18 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             return nil;
         }
         id path;
-        if ([operation isEqualToString:@"text"] || [operation isEqualToString:@"caretEnd"]) {
+        if ([operation isEqualToString:@"text"] || [operation isEqualToString:@"caretEnd"] || [operation isEqualToString:@"clearText"]) {
             if (!ViloxRequires(allocated, @[@"initForTextInput", @"typeText:atOffset:typingSpeed:shouldRedact:"])) {
                 if (error) *error = ViloxEventError(@"XCTest text primitive unavailable");
                 return nil;
             }
             path = [allocated initForTextInput];
-            if ([operation isEqualToString:@"text"]) [path typeText:text atOffset:0 typingSpeed:120 shouldRedact:NO];
+            if ([operation isEqualToString:@"text"] || [operation isEqualToString:@"clearText"]) {
+                // clearText receives one prebounded deletion string from the
+                // same complete editor value, not a selection shortcut. Its
+                // completion still needs an independent empty-value readback.
+                [path typeText:text atOffset:0 typingSpeed:120 shouldRedact:NO];
+            }
             else {
                 if (!ViloxRequires(path, @[@"typeKey:modifiers:atOffset:", @"setModifiers:mergeWithCurrentModifierFlags:atOffset:"])) {
                     if (error) *error = ViloxEventError(@"XCTest text selection primitive unavailable");
@@ -2201,19 +2221,6 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
 }
 + (BOOL)submitRecord:(id)record completion:(void (^)(BOOL, NSString *))completion error:(NSError **)error {
     @try {
-        Class deviceEventClass = NSClassFromString(@"XCDeviceEvent");
-        if (deviceEventClass && [record isKindOfClass:deviceEventClass]) {
-            if (!ViloxRequires(XCUIDevice.sharedDevice, @[@"performDeviceEvent:error:"])) {
-                if (error) *error = ViloxEventError(@"XCTest keyboard clear primitive changed before dispatch");
-                return NO;
-            }
-            NSError *nativeError = nil;
-            BOOL success = [(id)XCUIDevice.sharedDevice performDeviceEvent:record error:&nativeError];
-            completion(success && nativeError == nil,
-                       success && nativeError == nil ? @"xctest_keyboard_clear_completed" :
-                       @"xctest_keyboard_clear_completion_unconfirmed");
-            return YES;
-        }
         id synthesizer = [(id)XCUIDevice.sharedDevice eventSynthesizer];
         if (!ViloxRequires(synthesizer, @[@"synthesizeEvent:completion:"])) {
             if (error) *error = ViloxEventError(@"XCTest event synthesizer changed before dispatch");

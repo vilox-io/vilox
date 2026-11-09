@@ -230,7 +230,7 @@ func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObserva
 			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_CHANGED")
 		}
 		switch receipt.Stage {
-		case "checking_preferences", "saving_preferences", "preferences_saved", "loading_preferences", "connecting":
+		case "checking_preferences", "preparing_executable_scope", "saving_preferences", "preferences_saved", "loading_preferences", "connecting":
 			if receipt.Terminal || receipt.Outcome != "pending" {
 				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
 			}

@@ -170,7 +170,9 @@ func (p Paths) installSimulatorCapture(ctx context.Context, base, installationID
 			if err = preserveSigningIdentity(ctx, []string{filepath.Join(app, "Contents/MacOS/ViloxSimulatorCapture")}, filepath.Join(destination, "Contents/MacOS/ViloxSimulatorCapture")); err != nil {
 				return err
 			}
-			if err = captureReplacementIdle(ctx, destination, owner.BuildIdentity); err != nil {
+			// Registration is global OS state. Observe it with the already verified
+			// candidate controller rather than requiring the old reader to work.
+			if err = captureReplacementIdle(ctx, app, candidate.BuildIdentity); err != nil {
 				var deferred *simulatorCaptureDeferred
 				if errors.As(err, &deferred) {
 					return deferredSimulatorCapture(deferred.Pending.Reason, candidate.BuildIdentity, owner.BuildIdentity, destination)

@@ -18,6 +18,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/vpntunnel"
 )
 
 const transparentProtocolHeader = "Vilox-Tunnel-Protocol"
@@ -53,9 +54,11 @@ type transparentIngress struct {
 	requests           atomic.Int64
 	readBytes          atomic.Int64
 	writeBytes         atomic.Int64
+	wire               *vpntunnel.TCPStreamObserver
 
 	tlsHandshakeError          string
 	tlsHandshakeComplete       bool
+	tlsRecordBoundaries        bool
 	tlsPreapplicationPublished bool
 	httpRetirement             *tunnelHTTPRetirement
 	opaqueLayer                string
@@ -360,6 +363,9 @@ type transparentSourceConn struct {
 func (c *transparentSourceConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	c.owner.readBytes.Add(int64(n))
+	if c.owner.wire != nil {
+		c.owner.wire.Observe(b[:n], err)
+	}
 	return n, err
 }
 func (c *transparentSourceConn) Write(b []byte) (int, error) {
@@ -504,6 +510,12 @@ func (t *transparentIngress) retire(source net.Conn, terminal string, cancelled 
 	if err := t.close(); err != nil {
 		cleanupErr = errors.Join(cleanupErr, errors.New("TRANSPARENT_UPSTREAM_CLOSE_UNCONFIRMED"), err)
 	}
+	if t.wire != nil {
+		if err := t.publishTCPHostReceipt(terminal, cancelled, cleanupErr); err != nil {
+			t.c.binding.recordCleanupFailure(err)
+			_ = t.gap("transparent_tcp_receipt_unconfirmed")
+		}
+	}
 	if cleanupErr != nil {
 		t.c.binding.recordCleanupFailure(cleanupErr)
 		_ = t.gap("transparent_tunnel_cleanup_unconfirmed")
@@ -543,6 +555,9 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 	defer raw.Close()
 	t := newTransparentIngress(n, l, c, protocol, target)
 	t.nativeConnectionID = identities[0]
+	// Only this fresh original carrier owns offset-zero TCP observations.
+	// Nested HTTP CONNECT children retain the native ID but a different layer.
+	t.wire = vpntunnel.NewTCPStreamObserver(tcpHostStreamProducer, false)
 	defer t.close()
 	stop := context.AfterFunc(t.ctx, func() {
 		if protocol != "opaque" {
@@ -592,6 +607,8 @@ func closeTransparentWrite(conn net.Conn) {
 		case *transparentSourceConn:
 			conn = typed.Conn
 		case *transparentUpstreamConn:
+			conn = typed.Conn
+		case *tlsRecordBoundaryConn:
 			conn = typed.Conn
 		default:
 			if half, ok := conn.(interface{ CloseWrite() error }); ok {

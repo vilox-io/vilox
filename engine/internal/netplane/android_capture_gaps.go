@@ -125,8 +125,16 @@ func nativeVirtualDNSAddress(address netip.Addr) bool {
 
 func nativeDNSOpenedValid(event vpntunnel.Event) bool {
 	endpoint, valid := nativeDNSDestination(event.Destination)
+	// A platform-resolver service has no selected raw socket endpoint. Opening
+	// it is metadata only; every UDP payload still has its original TUN fact.
+	if valid && endpoint.Port() == 53 && nativeVirtualDNSAddress(endpoint.Addr()) &&
+		event.ActualDestination == "" && event.PacketSource == vpntunnel.PacketIOProducer && event.Error == "" &&
+		event.Relay == nil && event.TCPInspection == nil && event.ClientStream == nil && event.Packet == nil && event.UDPRelay == nil && event.DNSExchange == nil && event.DNSRead == nil {
+		return event.Kind == "udp_dns_opened" && event.Destination.Protocol == "udp" && event.Destination.NativeConnectionID == "" ||
+			event.Kind == "tcp_dns_opened" && event.Destination.Protocol == "dns" && nativeCaptureConnectionIDValid(event.Destination.NativeConnectionID)
+	}
 	actual, err := netip.ParseAddrPort(event.ActualDestination)
-	if !valid || endpoint.Port() != 53 || err != nil || actual.Port() == 0 || actual.Addr().Zone() != "" || event.Error != "" || event.Relay != nil {
+	if !valid || endpoint.Port() != 53 || err != nil || actual.Port() == 0 || actual.Addr().Zone() != "" || event.Error != "" || event.Relay != nil || event.DNSExchange != nil || event.DNSRead != nil {
 		return false
 	}
 	if event.Kind == "tcp_dns_opened" {

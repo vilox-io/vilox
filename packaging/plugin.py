@@ -270,10 +270,14 @@ def reuse_ios_simulator_capture_component(source, output, previous, identity, ho
     if declared != expected:
         raise SystemExit('Reusable simulator capture differs from its complete runtime file inventory')
     manifest = read_json(app / 'Contents/Resources/build.json')
-    expected_sources = {'Sources/' + path.name: digest(path) for path in sorted((source / 'Sources').glob('*.swift'))}
+    expected_sources = {path.relative_to(source).as_posix(): digest(path) for path in [source / 'build.py', *sorted((source / 'Sources').glob('*.swift'))]}
+    expected_identity = hashlib.sha256(''.join(k + ':' + v + '\n' for k, v in sorted(expected_sources.items())).encode()).hexdigest()
+    version_number = int(expected_identity[:8], 16) % 99990000 + 10000
+    expected_version = f'{version_number // 10000}.{version_number // 100 % 100}.{version_number % 100}'
     if (manifest.get('format') != 'vilox-ios-simulator-capture-build/v1'
             or not isinstance(manifest.get('app'), str) or not Path(manifest['app']).is_absolute()
             or manifest.get('sourceSHA256') != expected_sources
+            or manifest.get('buildIdentity') != expected_identity or manifest.get('bundleVersion') != expected_version
             or manifest.get('architecture') != 'arm64' or manifest.get('minimumMacOS') != '15.0'
             or any(manifest.get(key) is not False for key in ('activated', 'installed', 'captureVerified'))
             or plistlib.loads((app / 'Contents/Resources/build.plist').read_bytes()) != manifest):
@@ -293,7 +297,8 @@ def reuse_ios_simulator_capture_component(source, output, previous, identity, ho
         info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
         if (info.get('CFBundleIdentifier') != bundle_id or info.get('CFBundleExecutable') != executable
                 or info.get('LSMinimumSystemVersion') != '15.0'
-                or info.get('CFBundleVersion') != '1' or info.get('CFBundleShortVersionString') != '0.1.0'):
+                or info.get('CFBundleVersion') != expected_version or info.get('ViloxBuildIdentity') != expected_identity
+                or info.get('CFBundleShortVersionString') != '0.1.0'):
             raise SystemExit('Reusable simulator capture bundle configuration changed: ' + bundle_id)
         if not is_host and info.get('NetworkExtension') != {
                 'NEMachServiceName': team + '.' + builder.HOST_ID + '.service',
@@ -348,7 +353,7 @@ def build_ios_simulator_capture_component(host, runtime, sign_identity=None, hos
     else:
         raw = json.loads(subprocess.check_output(command, cwd=host, text=True))
     app = runtime / IOS_CAPTURE_RELATIVE
-    expected_sources = {'Sources/' + path.name: digest(path) for path in sorted((source / 'Sources').glob('*.swift'))}
+    expected_sources = {path.relative_to(source).as_posix(): digest(path) for path in [source / 'build.py', *sorted((source / 'Sources').glob('*.swift'))]}
     identity = hashlib.sha256(''.join(name + ':' + value + '\n' for name, value in sorted(expected_sources.items())).encode()).hexdigest()
     if (raw.get('format') != 'vilox-ios-simulator-capture-build/v1'
             or not component and raw.get('app') != str(app.resolve())
@@ -377,8 +382,8 @@ def verify_ios_simulator_capture_component(runtime):
             or receipt.get('activated') is not False or receipt.get('captureVerified') is not False):
         raise SystemExit('Invalid simulator capture payload receipt')
     sources = receipt.get('sourceSHA256')
-    if (not isinstance(sources, dict) or not sources
-            or any(not re.fullmatch(r'Sources/[A-Za-z]+\.swift', name)
+    if (not isinstance(sources, dict) or 'build.py' not in sources
+            or any(name != 'build.py' and not re.fullmatch(r'Sources/[A-Za-z]+\.swift', name)
                    or not re.fullmatch(r'[a-f0-9]{64}', value) for name, value in sources.items())):
         raise SystemExit('Invalid simulator capture source identity')
     identity = hashlib.sha256(''.join(name + ':' + value + '\n' for name, value in sorted(sources.items())).encode()).hexdigest()

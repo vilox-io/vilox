@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -41,6 +42,7 @@ type iosSimulatorCaptureRecord struct {
 	Configuration            iossimcapture.Configuration
 	State                    string
 	Pending                  string
+	SourceCursor             *iosSimulatorSourceCursor
 	After                    uint64
 	LostEvents               bool
 	ProofRef                 string
@@ -62,6 +64,9 @@ func (n *Netplane) iosSimulatorRecord(ctx context.Context, s Session) (iosSimula
 	revision, err := n.DB.GetInWorkspace(ctx, "ios_simulator_capture", s.Capture.Facts.IosSimulatorCaptureID, s.WorkspaceID, &r)
 	if err == nil && (r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash) {
 		err = errors.New("IOS_SIMULATOR_CAPTURE_OWNER_CHANGED")
+	}
+	if err == nil {
+		err = n.loadIOSSimulatorCursor(ctx, &r)
 	}
 	return r, revision, err
 }
@@ -135,62 +140,228 @@ func (n *Netplane) prepareIOSSimulatorCapture(ctx context.Context, s Session, sc
 	return s, err
 }
 
+// The cursor and its source events commit in the same DB transaction. The
+// provider receives only this durable cursor, never an in-memory page position.
+// A separate generation-owned document avoids advancing the capture operation's
+// revision while it is waiting for a platform effect/readback.
+type iosSimulatorSourceCursor struct {
+	SessionID, CaptureID, Generation, JournalID                    string
+	After, HighWatermark, ObservedSequence, ProviderCommittedAfter uint64
+	Drained, LostEvents, StopDispatched                            bool
+	Connections                                                    map[string]string
+}
+
+func iosSimulatorCursorID(r *iosSimulatorCaptureRecord) string {
+	operation := "unknown"
+	if r.ConfigureOperation != nil {
+		operation = r.ConfigureOperation.ID
+	}
+	return r.ID + ":" + r.Configuration.Generation + ":" + operation
+}
+
+func (n *Netplane) loadIOSSimulatorCursor(ctx context.Context, r *iosSimulatorCaptureRecord) error {
+	var cursor iosSimulatorSourceCursor
+	_, err := n.DB.GetInWorkspace(ctx, "ios_simulator_source_cursor", iosSimulatorCursorID(r), r.WorkspaceID, &cursor)
+	if errors.Is(err, store.ErrNotFound) {
+		cursor = iosSimulatorSourceCursor{SessionID: r.SessionID, CaptureID: r.ID, Generation: r.Configuration.Generation, After: r.After, Connections: maps.Clone(r.Connections)}
+	} else if err != nil {
+		return err
+	}
+	if cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != r.Configuration.Generation {
+		return errors.New("IOS_SIMULATOR_CAPTURE_CURSOR_OWNER_CHANGED")
+	}
+	r.SourceCursor = &cursor
+	r.After, r.Connections = cursor.After, maps.Clone(cursor.Connections)
+	r.LostEvents = r.LostEvents || cursor.LostEvents
+	return nil
+}
+
 func (n *Netplane) iosSimulatorEvents(ctx context.Context, r *iosSimulatorCaptureRecord, status *iossimcapture.ProviderStatus) error {
 	if status == nil {
 		return nil
 	}
-	if status.CaptureID != r.ID || status.Generation != r.Configuration.Generation {
-		return errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_CHANGED")
+	if status.SessionID != r.SessionID || status.CaptureID != r.ID || status.Generation != r.Configuration.Generation || status.JournalID == "" {
+		return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_CHANGED"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_owner_changed"))
+	}
+	cursor := *r.SourceCursor
+	cursor.Connections = maps.Clone(cursor.Connections)
+	lost := status.EventsLost || status.JournalError != "" || status.Sequence < cursor.After || (cursor.JournalID != "" && cursor.JournalID != status.JournalID)
+	if status.After != cursor.After || status.HighWatermark < cursor.After || status.HighWatermark > status.Sequence || status.Through < cursor.After || status.Through > status.HighWatermark || status.More != (status.Through < status.HighWatermark) || len(status.Events) > 128 {
+		return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_EVENT_PAGE_INVALID"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_page_invalid"))
+	}
+	if !lost && status.CommittedAfter != cursor.After {
+		return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_CURSOR_COMMIT_UNCONFIRMED"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_commit_unconfirmed"))
 	}
 	docs := []store.Doc{}
-	lost := status.EventsLost || status.Sequence < r.After
+	through := cursor.After
 	for _, event := range status.Events {
-		if event.Sequence <= r.After {
-			continue
+		if event.Sequence != through+1 || event.Sequence > status.HighWatermark || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != status.JournalID {
+			return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_EVENT_PAGE_INVALID"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_page_invalid"))
 		}
-		if event.Sequence != r.After+1 {
-			lost = true
-		}
-		eventID := fmt.Sprintf("%s:%s:%d", r.ID, r.Configuration.Generation, event.Sequence)
-		var prior map[string]any
+		eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, status.JournalID, event.Sequence)
+		var prior iossimcapture.Event
 		_, readErr := n.DB.GetInWorkspace(ctx, "ios_simulator_capture_event", eventID, r.WorkspaceID, &prior)
 		if readErr == nil {
-			if captureHash(prior) != captureHash(event.Data) {
-				return errors.New("IOS_SIMULATOR_CAPTURE_EVENT_CHANGED")
+			if captureHash(prior.Data) != captureHash(event.Data) {
+				return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_EVENT_CHANGED"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_event_changed"))
 			}
 		} else if errors.Is(readErr, store.ErrNotFound) {
 			docs = append(docs, store.Doc{Kind: "ios_simulator_capture_event", ID: eventID, Workspace: r.WorkspaceID, Value: event.Data, CreateOnly: true})
 		} else {
 			return readErr
 		}
-		if event.Data["event"] == "flow_selected" && event.Data["captureID"] == r.ID && event.Data["generation"] == r.Configuration.Generation {
+		if event.Data["event"] == "flow_selected" {
 			if connectionID, ok := event.Data["connectionID"].(string); ok && connectionID != "" {
-				if r.Connections == nil {
-					r.Connections = map[string]string{}
+				if cursor.Connections == nil {
+					cursor.Connections = map[string]string{}
 				}
-				r.Connections[connectionID] = "ios-simulator-source-event:" + eventID
+				cursor.Connections[connectionID] = "ios-simulator-source-event:" + eventID
 			}
 		}
-		r.After = event.Sequence
+		through = event.Sequence
 	}
-	if status.Sequence > r.After {
-		lost = true
+	if through != status.Through || (!lost && status.More && through == cursor.After) {
+		return errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_EVENT_PAGE_INVALID"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_page_invalid"))
 	}
-	r.LostEvents = r.LostEvents || lost
-	if len(docs) == 0 && !lost {
-		return nil
+	// A changed journal cannot inherit a prior process's committed source facts.
+	if cursor.JournalID == "" {
+		cursor.JournalID = status.JournalID
 	}
+	cursor.After, cursor.HighWatermark = through, max(cursor.HighWatermark, status.HighWatermark)
+	cursor.ObservedSequence = max(cursor.ObservedSequence, status.Sequence)
+	cursor.ProviderCommittedAfter = status.CommittedAfter
+	cursor.Drained = status.Drained && status.ActiveFlows == 0 && !status.More && through == status.Sequence && !lost
+	cursor.LostEvents = cursor.LostEvents || lost || r.LostEvents
 	kind := "network.ios_simulator_source_events"
-	data := map[string]any{"captureSourceId": r.ID, "bindingId": r.Configuration.Generation, "sessionId": r.SessionID, "deviceId": r.DeviceID, "eventAfter": r.After}
+	data := map[string]any{"captureSourceId": r.ID, "bindingId": r.Configuration.Generation, "sessionId": r.SessionID, "deviceId": r.DeviceID, "journalId": status.JournalID, "eventAfter": through, "highWatermark": status.HighWatermark, "providerCommittedAfter": status.CommittedAfter, "more": status.More, "drained": status.Drained}
 	if lost {
 		kind = "network.capture_gap"
 		data["reason"] = "ios_simulator_source_events_lost"
+		data["journalError"] = status.JournalError
 	}
-	return n.DB.Batch(ctx, docs, kind, r.Configuration.Generation, data)
+	if len(docs) == 0 && !lost && captureHash(cursor) == captureHash(*r.SourceCursor) {
+		return nil
+	}
+	return n.saveIOSSimulatorCursor(ctx, r, cursor, docs, kind, data)
+}
+
+func (n *Netplane) saveIOSSimulatorCursor(ctx context.Context, r *iosSimulatorCaptureRecord, cursor iosSimulatorSourceCursor, docs []store.Doc, kind string, data map[string]any) error {
+	var prior iosSimulatorSourceCursor
+	id := iosSimulatorCursorID(r)
+	revision, err := n.DB.GetInWorkspace(ctx, "ios_simulator_source_cursor", id, r.WorkspaceID, &prior)
+	doc := store.Doc{Kind: "ios_simulator_source_cursor", ID: id, Workspace: r.WorkspaceID, Value: cursor}
+	if errors.Is(err, store.ErrNotFound) {
+		doc.CreateOnly = true
+	} else if err != nil {
+		return err
+	} else {
+		if prior.After != r.After || prior.JournalID != r.SourceCursor.JournalID || prior.StopDispatched != r.SourceCursor.StopDispatched {
+			return store.ErrConflict
+		}
+		doc.Expected = &revision
+	}
+	docs = append(docs, doc)
+	if err = n.DB.Batch(ctx, docs, kind, r.Configuration.Generation, data); err != nil {
+		return err
+	}
+	r.SourceCursor, r.After, r.Connections, r.LostEvents = &cursor, cursor.After, maps.Clone(cursor.Connections), cursor.LostEvents
+	return nil
+}
+
+func (n *Netplane) iosSimulatorSourceGap(ctx context.Context, r *iosSimulatorCaptureRecord, reason string) error {
+	cursor := *r.SourceCursor
+	cursor.LostEvents = true
+	return n.saveIOSSimulatorCursor(ctx, r, cursor, nil, "network.capture_gap", map[string]any{"captureSourceId": r.ID, "bindingId": r.Configuration.Generation, "journalId": cursor.JournalID, "eventAfter": cursor.After, "highWatermark": cursor.HighWatermark, "observedSequence": cursor.ObservedSequence, "providerCommittedAfter": cursor.ProviderCommittedAfter, "reason": reason})
+}
+
+// One immutable high-watermark per collection, so newly arriving traffic cannot
+// extend the operation forever. A final read acknowledges the last durable page.
+func (n *Netplane) collectIOSSimulatorEvents(ctx context.Context, r *iosSimulatorCaptureRecord, action string) (iossimcapture.Status, error) {
+	if err := n.loadIOSSimulatorCursor(ctx, r); err != nil {
+		return iossimcapture.Status{}, err
+	}
+	var high uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return iossimcapture.Status{}, err
+		}
+		args := []string{action}
+		if action == "drain" {
+			args = append(args, r.ID, r.Configuration.Generation)
+		}
+		args = append(args, strconv.FormatUint(r.After, 10), strconv.FormatUint(high, 10), r.SourceCursor.JournalID)
+		status, err := r.Component.Run(ctx, nil, args...)
+		if err != nil {
+			return status, err
+		}
+		if status.InstalledConfiguration && !sameIOSSimulatorPublicConfiguration(status.Configuration, r.Configuration) {
+			return status, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_OWNER_CHANGED")
+		}
+		page := status.Provider
+		if page == nil {
+			if (r.State == "active" || r.SourceCursor.JournalID != "") && !r.SourceCursor.Drained {
+				if err = n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_unread_tail"); err != nil {
+					return status, err
+				}
+			}
+			return status, nil
+		}
+		if high != 0 && page.HighWatermark != high {
+			return status, errors.Join(errors.New("IOS_SIMULATOR_CAPTURE_HIGH_WATERMARK_CHANGED"), n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_high_watermark_changed"))
+		}
+		before := r.After
+		if err = n.iosSimulatorEvents(ctx, r, page); err != nil {
+			return status, err
+		}
+		high = page.HighWatermark
+		if page.EventsLost || page.JournalError != "" {
+			return status, nil
+		}
+		if !page.More && before == r.After {
+			return status, nil
+		}
+		action = "status"
+	}
+}
+
+func (n *Netplane) stopIOSSimulatorSource(ctx context.Context, r *iosSimulatorCaptureRecord) (iossimcapture.Status, error) {
+	status, err := n.collectIOSSimulatorEvents(ctx, r, "drain")
+	if err != nil {
+		return status, err
+	}
+	return n.finishIOSSimulatorStop(ctx, r, status)
+}
+
+func (n *Netplane) finishIOSSimulatorStop(ctx context.Context, r *iosSimulatorCaptureRecord, status iossimcapture.Status) (iossimcapture.Status, error) {
+	if status.Provider == nil {
+		if !r.SourceCursor.Drained && !r.SourceCursor.LostEvents {
+			if err := n.iosSimulatorSourceGap(ctx, r, "ios_simulator_source_unread_tail"); err != nil {
+				return status, err
+			}
+		}
+		// No producer remains to stop; independent readback still proves detach.
+		if status.Status != 1 && status.InstalledConfiguration {
+			return status, errors.New("IOS_SIMULATOR_CAPTURE_STOP_UNCONFIRMED")
+		}
+		return status, nil
+	}
+	page := status.Provider
+	if !page.Drained || page.ActiveFlows != 0 {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_DRAIN_UNCONFIRMED")
+	}
+	if r.SourceCursor.StopDispatched {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_STOP_COMPLETION_UNKNOWN")
+	}
+	cursor := *r.SourceCursor
+	cursor.StopDispatched = true
+	if err := n.saveIOSSimulatorCursor(ctx, r, cursor, nil, "network.ios_simulator_source_stop_dispatch", map[string]any{"captureSourceId": r.ID, "bindingId": r.Configuration.Generation, "journalId": cursor.JournalID, "eventAfter": cursor.After, "highWatermark": page.HighWatermark, "eventsLost": cursor.LostEvents}); err != nil {
+		return status, err
+	}
+	return r.Component.Run(ctx, nil, "stop", r.ID, r.Configuration.Generation, strconv.FormatUint(r.After, 10), strconv.FormatUint(page.HighWatermark, 10), r.SourceCursor.JournalID)
 }
 
 func (n *Netplane) iosSimulatorReadback(ctx context.Context, r *iosSimulatorCaptureRecord) (iossimcapture.Status, error) {
-	status, err := r.Component.Run(ctx, nil, "status", strconv.FormatUint(r.After, 10))
+	status, err := n.collectIOSSimulatorEvents(ctx, r, "status")
 	if err != nil {
 		return status, err
 	}
@@ -211,9 +382,6 @@ func (n *Netplane) iosSimulatorReadback(ctx context.Context, r *iosSimulatorCapt
 		if status.Provider.SessionID != r.SessionID {
 			return status, errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_READBACK_CHANGED")
 		}
-	}
-	if err = n.iosSimulatorEvents(ctx, r, status.Provider); err != nil {
-		return status, err
 	}
 	switch status.Status {
 	case 3:
@@ -272,6 +440,29 @@ func (n *Netplane) iosSimulatorOperationReadback(ctx context.Context, r *iosSimu
 // A missing manager alone never settles an original writer. New configure
 // operations additionally require its exact terminal receipt and process exit.
 func (n *Netplane) reconcileIOSSimulatorOperation(ctx context.Context, r *iosSimulatorCaptureRecord) error {
+	if r.Pending == "stop" {
+		if err := n.loadIOSSimulatorCursor(ctx, r); err != nil {
+			return err
+		}
+		if !r.SourceCursor.StopDispatched {
+			status, err := n.collectIOSSimulatorEvents(ctx, r, "status")
+			if err != nil {
+				return err
+			}
+			if status.Provider != nil && !status.Provider.Drained {
+				if status.Provider.Draining {
+					return errors.New("IOS_SIMULATOR_CAPTURE_DRAIN_UNCONFIRMED")
+				}
+				_, err = n.stopIOSSimulatorSource(ctx, r)
+			} else {
+				_, err = n.finishIOSSimulatorStop(ctx, r, status)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+
 	if r.Pending == "configure" && r.ConfigureOperation != nil {
 		observation, err := r.Component.ReadConfigure(*r.ConfigureOperation)
 		if err != nil {
@@ -291,7 +482,7 @@ func (n *Netplane) reconcileIOSSimulatorOperation(ctx context.Context, r *iosSim
 		if observation.Receipt.Outcome != "configured" {
 			// A final callback + retired writer + fresh platform observation
 			// can close this intent without claiming it never changed the OS.
-			status, readErr := r.Component.Run(ctx, nil, "status", strconv.FormatUint(r.After, 10))
+			status, readErr := r.Component.Run(ctx, nil, "status")
 			if readErr != nil {
 				return readErr
 			}
@@ -315,9 +506,6 @@ func (n *Netplane) reconcileIOSSimulatorOperation(ctx context.Context, r *iosSim
 	}
 	if err := n.iosSimulatorOperationReadback(ctx, r, r.Pending); err != nil {
 		return err
-	}
-	if r.Pending == "stop" {
-		r.LostEvents = true
 	}
 	r.Pending = ""
 	return nil
@@ -449,6 +637,8 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 		}
 		r.Configuration = *configuration
 		r.After = 0
+		r.Connections = nil
+		r.SourceCursor = nil
 		if len(upstream) > 0 {
 			r.EndpointAddress = upstream[0]
 		}
@@ -497,7 +687,7 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 		}
 		return r, iossimcapture.ErrConfigurePending
 	case "stop":
-		result, err = r.Component.Run(ctx, nil, "stop", r.ID, r.Configuration.Generation)
+		result, err = n.stopIOSSimulatorSource(ctx, &r)
 	case "remove":
 		result, err = r.Component.Run(ctx, nil, "remove", r.ID, r.Configuration.Generation)
 	default:
@@ -506,17 +696,8 @@ func (n *Netplane) operateIOSSimulatorLocked(ctx context.Context, s Session, act
 	if err != nil {
 		return r, err
 	}
-	if action == "stop" {
-		// Only stop can return a drained event snapshot. Configure's completion
-		// receipt is not a provider status; its source must be read separately.
-		if result.Provider != nil && result.Provider.CaptureID != "" {
-			if err = n.iosSimulatorEvents(ctx, &r, result.Provider); err != nil {
-				return r, err
-			}
-		} else {
-			// A provider already disconnected has no drain receipt.
-			r.LostEvents = true
-		}
+	if action == "stop" && result.Provider == nil && !r.SourceCursor.Drained {
+		r.LostEvents = true
 	}
 	if err = n.iosSimulatorOperationReadback(ctx, &r, action); err != nil {
 		return r, err
@@ -673,33 +854,65 @@ func (n *Netplane) closeIOSSimulatorSessionCapture(ctx context.Context, workspac
 	if err != nil || r.State == "closed" {
 		return err
 	}
-	if r.SourceRetirement != nil || r.Pending == "configure" && r.ConfigureOperation == nil {
-		r, err = n.retireUnknownIOSSimulatorSource(ctx, s, r, !shutdown)
-		if err != nil {
-			return err
+	detached := false
+	if s.Owner.Kind == "manual" && r.Pending == "configure" && r.ConfigureOperation != nil &&
+		(!shutdown || r.SourceRetirement != nil && r.SourceRetirement.DetachedConfiguration != nil) {
+		observer, resolveErr := iossimcapture.Resolve(ctx)
+		if resolveErr != nil {
+			return resolveErr
 		}
-	} else {
-		if r.Pending != "" {
-			if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
-				return err
+		independentAbsence := observer.Identity != r.Component.Identity
+		if !independentAbsence {
+			observation, readErr := r.Component.ReadConfigure(*r.ConfigureOperation)
+			if readErr != nil {
+				return readErr
 			}
-			r, _, err = n.iosSimulatorRecord(ctx, s)
+			if observation.Exited {
+				_, absenceErr := observer.ObserveConfigurationAbsent(ctx)
+				if absenceErr == nil {
+					independentAbsence = true
+				} else if !errors.Is(absenceErr, iossimcapture.ErrConfigurationPresent) {
+					return absenceErr
+				}
+			}
+		}
+		if independentAbsence {
+			r, err = n.retireAbsentIOSSimulatorSource(ctx, s, r, observer, !shutdown)
 			if err != nil {
 				return err
 			}
+			detached = true
 		}
-		status, err := r.Component.Run(ctx, nil, "status")
-		if err != nil {
-			return err
-		}
-		if status.InstalledConfiguration {
-			if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+	}
+	if !detached {
+		if r.SourceRetirement != nil || r.Pending == "configure" && r.ConfigureOperation == nil {
+			r, err = n.retireUnknownIOSSimulatorSource(ctx, s, r, !shutdown)
+			if err != nil {
 				return err
 			}
-		}
-		if status.InstalledConfiguration {
-			if _, err = n.operateIOSSimulatorLocked(ctx, s, "remove", nil); err != nil {
+		} else {
+			if r.Pending != "" {
+				if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+					return err
+				}
+				r, _, err = n.iosSimulatorRecord(ctx, s)
+				if err != nil {
+					return err
+				}
+			}
+			status, err := r.Component.Run(ctx, nil, "status")
+			if err != nil {
 				return err
+			}
+			if status.InstalledConfiguration {
+				if _, err = n.operateIOSSimulatorLocked(ctx, s, "stop", nil); err != nil {
+					return err
+				}
+			}
+			if status.InstalledConfiguration {
+				if _, err = n.operateIOSSimulatorLocked(ctx, s, "remove", nil); err != nil {
+					return err
+				}
 			}
 		}
 	}

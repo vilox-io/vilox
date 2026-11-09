@@ -6,7 +6,7 @@
   "files": {
     "desktop/src-tauri/src/generated_limits.rs": "305e1ef6de5df9faa5582a13ffbadac4bfc77a112446dfa4354fd57769df2bd7",
     "contracts/generated/operations.md": "e73a288331e5830210ed678e6a9adddc4b391a1ff400ca2f207229d1f39442d1",
-    "engine/internal/contracts/generated.go": "04792e363a6e11b2a8ac3ea7a549f64202fbe182857c49b6136f37ce1fde5f2c",
+    "engine/internal/contracts/generated.go": "a744f3d352b4dd13ea112a5cf8b4b8b5ee1d2a1f48bc75e3a11042b23f2c210a",
     "engine/internal/contracts/schema.json": "df0a58efa886c10b6972893f703d91c9072d14b2738e935da485fe8026ab042c",
     "contracts/generated/protocol.ts": "3dafc6f1dd82cafd3ee5a58e5be3d5c1dc7fb1ff2d8098e44f998bb56c2f579c",
     "contracts/generated/schema.json": "df0a58efa886c10b6972893f703d91c9072d14b2738e935da485fe8026ab042c",
@@ -21,9 +21,9 @@
     "device/ios/Shared/schema.json": "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "b285aa9d54b96a482da2514b09a24473ed972157a20b1013aa11235b748316fa",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "d7ec30ace77dabfdfec3834e1c844da8166b9147a2c837abb7f5aac2c436afa7",
-    "device/ios/Shared/NativeIdentity.swift": "20faac752f996ca4764dd9ec74eb6693203d8635a4feef7d2b75392e20f28efd",
-    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "d73cb159f5964e0fcebd7dc67c5222474578176dab9b8a3697ac5b92a116ee97",
-    "contracts/generated/native-source-manifest.json": "6cc5be96bbf0d57342d4e4f98d4126ee9cc3182d4de3954358a8389974fe0ea8"
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "fcc9dea2f764602bda7dac4b270c5083150a7ca1d52685aec15e4afc3a156401",
+    "device/ios/Shared/NativeIdentity.swift": "186f62847507104e5f320675063ba20793069f4af5481e2f81f58f747e1fd9e4",
+    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "a138d468f958ba1c72169815584067cb598d49ade1439a15ee7c91b46723eb23",
+    "contracts/generated/native-source-manifest.json": "6b29c965c83d68ce161aec6340082b29fef5e409e5ed5223e32d617a5c955029"
   }
 }

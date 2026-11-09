@@ -30,17 +30,20 @@ class VpnCaptureController {
         var consentActivity: VpnConsentActivity? = null
         var consentDestroyed = CountDownLatch(0)
         var service: VpnCaptureService? = null
+        var dnsResolver: PlatformDnsResolver? = null
+        var dnsRetired = true
         var handle = 0L
         var tunClosed = true
         var retired = true
         var error: String? = null
         fun receipt() = VpnCaptureReceipt(plan.captureId, plan.generation, plan.networkSessionId, plan.routeId, plan.planHash,
-            state, plan.apps.toList(), plan.underlyingNetworkHandle, tunClosed, retired && handle == 0L && finished.count == 0L && consentDestroyed.count == 0L && (service == null || (serviceDestroyed.count == 0L && serviceCleanupError == null)), error)
+            state, plan.apps.toList(), plan.underlyingNetworkHandle, tunClosed, retired && dnsRetired && handle == 0L && finished.count == 0L && consentDestroyed.count == 0L && (service == null || (serviceDestroyed.count == 0L && serviceCleanupError == null)), error)
     }
     private var current: Session? = null
 
     @Synchronized
     fun prepare(context: Context, requested: VpnCapturePlan, events: VpnCaptureEvents): VpnCaptureReceipt {
+        check(Build.VERSION.SDK_INT >= 29) { "VPN_PLATFORM_DNS_UNAVAILABLE" }
         val plan = requested.frozen()
         val previous = current
         if (previous != null) {
@@ -180,6 +183,8 @@ class VpnCaptureController {
             }
             val plan = session.plan
             val network = plan.network(service, rejectOtherVpn = true)
+            val dnsResolver = PlatformDnsResolver(network)
+            synchronized(session.changed) { session.dnsResolver = dnsResolver; session.dnsRetired = false }
             service.observeIdentity(plan, network)
             plan.validateApps(service)
             plan.network(service, rejectOtherVpn = true)
@@ -197,11 +202,15 @@ class VpnCaptureController {
                 synchronized(session.changed) { session.tunClosed = true; session.retired = true; session.state = "retiring" }
                 return
             }
-            val configuration = JSONObject().put("proxyAddress", plan.proxyAddress).put("dnsAddress", plan.dnsAddress).toString()
+            // dnsAddress is an observed plan snapshot, not a chosen resolver.
+            // Android resolves each raw transaction on the pinned Network.
+            val configuration = JSONObject().put("proxyAddress", plan.proxyAddress).toString()
             val fd = parcel.detachFd()
             detached = true // JNI takes ownership on entry even when construction fails.
             val handle = NativeTunnel.start(fd, configuration, object : NativeTunnel.Callbacks {
                 override fun protect(socketFd: Int): Boolean = !session.stopRequested.get() && service.protectSocket(plan, network, socketFd)
+                override fun resolveDns(originalQuery: ByteArray): ByteArray = dnsResolver.resolve(originalQuery)
+                override fun cancelDns() = dnsResolver.cancel()
                 override fun onEvent(actualEventJson: String): Boolean = session.events.publish(plan, actualEventJson)
             })
             synchronized(session.nativeLock) {
@@ -249,7 +258,13 @@ class VpnCaptureController {
                 changed(session)
             }
         } finally {
-            val retired = synchronized(session.changed) { session.retired && session.tunClosed }
+            try {
+                synchronized(session.changed) { session.dnsResolver }?.awaitRetirement()
+                synchronized(session.changed) { session.dnsRetired = true }
+            } catch (error: Throwable) {
+                synchronized(session.changed) { addError(session, error.toString()); session.state = "unresolved" }
+            }
+            val retired = synchronized(session.changed) { session.retired && session.tunClosed && session.dnsRetired }
             if (retired) {
                 try {
                     service.finishCapture()
@@ -320,13 +335,13 @@ class VpnCaptureController {
                     }
                 }
             }
-            val service = synchronized(session.changed) { if (session.retired && session.tunClosed) session.service else null }
+            val service = synchronized(session.changed) { if (session.retired && session.tunClosed && session.dnsRetired) session.service else null }
             if (service != null && session.serviceDestroyed.count != 0L) {
                 service.finishCapture()
                 await(session.serviceDestroyed)
             }
             synchronized(session.changed) {
-                val complete = session.retired && session.tunClosed && session.handle == 0L && session.consentDestroyed.count == 0L &&
+                val complete = session.retired && session.tunClosed && session.dnsRetired && session.handle == 0L && session.consentDestroyed.count == 0L &&
                     (session.service == null || (session.serviceDestroyed.count == 0L && session.serviceCleanupError == null))
                 session.state = if (complete) "closed" else "unresolved"
                 changed(session)
@@ -338,6 +353,7 @@ class VpnCaptureController {
     private fun requestNativeStop(session: Session) = synchronized(session.nativeLock) {
         val handle = synchronized(session.changed) { session.handle }
         if (handle != 0L) NativeTunnel.stop(handle)
+        else synchronized(session.changed) { session.dnsResolver }?.cancel()
     }
 
     private fun addError(session: Session, error: String?) {

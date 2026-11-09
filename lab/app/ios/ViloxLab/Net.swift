@@ -56,6 +56,96 @@ enum Net {
         return try response.echoReply()
     }
 
+    static let grpcBurstRequests = 700
+    static let grpcBurstConcurrency = 8
+
+    struct GRPCBurstFailure: Sendable {
+        let request: Int
+        let detail: String
+    }
+
+    struct GRPCBurstProgress: Sendable {
+        let planned = Net.grpcBurstRequests
+        let concurrency = Net.grpcBurstConcurrency
+        var scheduled = 0
+        var completed = 0
+        var succeeded = 0
+        var failed = 0
+        var running = true
+        var cancelled = false
+        var firstServerCount: Int64?
+        var lastServerCount: Int64?
+        var failures: [GRPCBurstFailure] = []
+
+        var outcome: String {
+            if running { return "running" }
+            if cancelled { return "cancelled" }
+            return completed == planned && succeeded == planned && failed == 0 ? "passed" : "failed"
+        }
+        var summary: String {
+            "gRPC burst: planned=\(planned), scheduled=\(scheduled), completed=\(completed), succeeded=\(succeeded), failed=\(failed), unscheduled=\(planned - scheduled), concurrency=\(concurrency), running=\(running), outcome=\(outcome)"
+        }
+    }
+
+    private enum GRPCBurstReply: Sendable {
+        case succeeded(request: Int, serverCount: Int64)
+        case failed(request: Int, error: String)
+    }
+
+    private static func grpcBurstRequest(_ ordinal: Int) async -> GRPCBurstReply {
+        do {
+            try Task.checkCancellation()
+            // Reuse the real unary call: its bootstrap creates one connection
+            // and closes it when that invocation ends. No retries or pooling.
+            let reply = try await grpcEcho("hello")
+            guard reply.message == "hello", reply.count > 0 else {
+                return .failed(request: ordinal, error: "Echo response mismatch: message=\(String(reflecting: reply.message)), count=\(reply.count)")
+            }
+            return .succeeded(request: ordinal, serverCount: reply.count)
+        } catch {
+            let native = error as NSError
+            return .failed(request: ordinal, error: "\(native.domain)(\(native.code)): \(native.localizedDescription)")
+        }
+    }
+
+    /// Explicit fixture pressure: 700 real calls, at most eight in flight.
+    /// Cancellation stops scheduling and propagates through the existing gRPC
+    /// cancellation handler to close active connections; every error is kept.
+    @MainActor
+    static func grpcBurst(onProgress: (GRPCBurstProgress) -> Void) async {
+        var progress = GRPCBurstProgress()
+        await withTaskGroup(of: GRPCBurstReply.self) { group in
+            while progress.scheduled < min(progress.planned, progress.concurrency), !Task.isCancelled {
+                progress.scheduled += 1
+                let ordinal = progress.scheduled
+                group.addTask { await grpcBurstRequest(ordinal) }
+            }
+            onProgress(progress)
+            while let reply = await group.next() {
+                progress.completed += 1
+                switch reply {
+                case .failed(let request, let error):
+                    progress.failed += 1
+                    progress.failures.append(GRPCBurstFailure(request: request, detail: error))
+                case .succeeded(_, let count):
+                    progress.succeeded += 1
+                    progress.firstServerCount = min(progress.firstServerCount ?? count, count)
+                    progress.lastServerCount = max(progress.lastServerCount ?? count, count)
+                }
+                if Task.isCancelled { group.cancelAll() }
+                if progress.scheduled < progress.planned, !Task.isCancelled {
+                    progress.scheduled += 1
+                    let ordinal = progress.scheduled
+                    group.addTask { await grpcBurstRequest(ordinal) }
+                }
+                onProgress(progress)
+            }
+        }
+        progress.running = false
+        progress.cancelled = Task.isCancelled
+        onProgress(progress)
+    }
+
     static func wsEcho(_ text: String) async throws -> String {
         var comps = URLComponents(url: try url("/api/ws"), resolvingAgainstBaseURL: false)!
         comps.scheme = comps.scheme == "https" ? "wss" : "ws"

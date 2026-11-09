@@ -113,6 +113,15 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	if err != nil {
 		return nil, err
 	}
+	if route.Kind == "reverse" {
+		addresses, err := n.DB.ReservedDeviceReverseAddresses(ctx, route.PlatformIdentityRef)
+		if err != nil {
+			return nil, err
+		}
+		for _, address := range addresses {
+			reserved[route.PlatformIdentityRef+":"+address] = true
+		}
+	}
 	host, _, err := net.SplitHostPort(session.Address)
 	if err != nil {
 		return nil, err

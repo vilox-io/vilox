@@ -60,15 +60,43 @@ func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hol
 		return errors.New("RUN_NATIVE_SCOPE_MISMATCH")
 	}
 	for _, existing := range scope.Holds {
-		if existing.DeviceID == hold.DeviceID || existing.HoldID == hold.HoldID {
-			if existing.HoldID == hold.HoldID && existing.DeviceID == hold.DeviceID && existing.Epoch == hold.Epoch {
+		if existing.HoldID == hold.HoldID {
+			if existing.DeviceID == hold.DeviceID && existing.Epoch == hold.Epoch {
 				return nil
 			}
 			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
 		}
+		if existing.DeviceID != hold.DeviceID {
+			continue
+		}
+		// A lane may return to waiting before any attempt starts, or have
+		// another never-started cell explicitly assigned after it closes.
+		// Preserve every admission; only a formally released old holder can
+		// precede a new holder for this device in the same run.
+		previous, err := o.Authority.Hold(ctx, existing.HoldID, run.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if previous.HoldID != existing.HoldID || previous.OwnerKind != "run" || previous.OwnerID != run.RunID ||
+			previous.DeviceID != existing.DeviceID || previous.Epoch != existing.Epoch || previous.State != "released" || previous.ReleaseProof == "" {
+			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
+		}
+		var closure contracts.ResourceClosure
+		if _, err := o.Store.GetInWorkspace(ctx, "closure", existing.HoldID, run.WorkspaceID, &closure); err != nil {
+			return err
+		}
+		if closure.ResourceID != existing.HoldID || closure.Kind != "device_hold" || closure.OwnerScope != "run" ||
+			closure.OwnerID != run.RunID || closure.DeviceID != existing.DeviceID || closure.Status != "closed" || closure.ProofRef != previous.ReleaseProof {
+			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
+		}
 	}
 	scope.Holds = append(scope.Holds, RunNativeHold{HoldID: hold.HoldID, DeviceID: hold.DeviceID, Epoch: hold.Epoch})
-	sort.Slice(scope.Holds, func(i, j int) bool { return scope.Holds[i].DeviceID < scope.Holds[j].DeviceID })
+	sort.Slice(scope.Holds, func(i, j int) bool {
+		if scope.Holds[i].DeviceID == scope.Holds[j].DeviceID {
+			return scope.Holds[i].HoldID < scope.Holds[j].HoldID
+		}
+		return scope.Holds[i].DeviceID < scope.Holds[j].DeviceID
+	})
 	return o.Store.Batch(ctx, []store.Doc{{Kind: "run_native_scope", ID: run.RunID, Workspace: run.WorkspaceID, Value: scope, Expected: &revision}}, "run.native_holder_recorded", run.RunID, map[string]any{"holdId": hold.HoldID, "deviceId": hold.DeviceID})
 }
 
@@ -86,10 +114,10 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 		if err != nil {
 			return scope, nil, nil, nil, err
 		}
-		if _, duplicate := holders[frozen.DeviceID]; duplicate || !contains(run.DeviceIDs, frozen.DeviceID) || hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != frozen.DeviceID || hold.Epoch != frozen.Epoch {
+		if _, duplicate := holders[frozen.HoldID]; duplicate || hold.HoldID != frozen.HoldID || !contains(run.DeviceIDs, frozen.DeviceID) || hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != frozen.DeviceID || hold.Epoch != frozen.Epoch {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
 		}
-		holders[frozen.DeviceID] = frozen
+		holders[frozen.HoldID] = frozen
 	}
 	byAttempt := map[string]contracts.Attempt{}
 	for _, attempt := range attempts {
@@ -108,8 +136,8 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	origins := []NativeInputOrigin{}
 	byInput := map[string]contracts.NativeInput{}
 	for _, input := range inputs {
-		hold, exists := holders[input.DeviceID]
-		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.HoldID != hold.HoldID || input.Epoch != hold.Epoch {
+		hold, exists := holders[input.HoldID]
+		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.DeviceID != hold.DeviceID || input.HoldID != hold.HoldID || input.Epoch != hold.Epoch {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
 		}
 		reply := input.Execution

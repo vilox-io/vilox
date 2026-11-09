@@ -325,8 +325,8 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 	}
 	matched := 0
 	for _, original := range scope.Holds {
-		if original.HoldID == hold.HoldID || original.DeviceID == input.DeviceID {
-			if original.HoldID != hold.HoldID || original.DeviceID != input.DeviceID || original.Epoch != input.Epoch {
+		if original.HoldID == hold.HoldID {
+			if original.DeviceID != input.DeviceID || original.Epoch != input.Epoch {
 				return nil
 			}
 			matched++

@@ -28,9 +28,13 @@ Cleartext HTTP/2 uses the same HTTP carrier and its original preface. Opaque
 forwarding is a capture gap, not an HTTP Flow or proof of absence.
 
 `Config.VirtualDNSAddresses` explicitly installs the resolver addresses
-advertised by the native VPN owner. Only those addresses map DNS over UDP or
-TCP on port 53 to `Config.DNSAddress`, through the protected dialer, with the
-original application bytes and both destinations retained. Other services on
+advertised by the native VPN owner. DNS over UDP or TCP on port 53 uses one
+explicit strategy: `Config.DNSAddress` through the protected dialer, or the
+paired `DNSExchange`/`CancelDNS` platform resolver callbacks. These strategies
+are mutually exclusive. Android uses its original Network resolver callbacks,
+with original query and answer bytes retained; it does not select the first
+LinkProperties DNS server or fall back to a fixed resolver. The callback owner
+cancels pending work for every tunnel stop cause before producers join. Other services on
 these virtual addresses are refused locally; TCP refusal rejects the SYN
 before creating an endpoint or dispatching a proxy connection. In particular,
 the virtual resolver does not impersonate a TLS resolver during system probes.

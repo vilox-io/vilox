@@ -3,6 +3,7 @@ import NetworkExtension
 import SystemExtensions
 import CryptoKit
 import Darwin
+import Security
 
 private let providerID = "dev.vilox.simulatorcapture.provider"
 private let captureDescription = "Vilox Simulator Capture"
@@ -67,9 +68,70 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
     private var configureData: Data?
     private var observer: NSObjectProtocol?
     private var drainedProvider: Any = [:]
-    func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
-        output(["buildIdentity": buildIdentity, "properties": properties.map { ["bundleID": $0.bundleIdentifier, "enabled": $0.isEnabled, "awaitingUserApproval": $0.isAwaitingUserApproval] }]); exit(0)
+    private var extensionReady: (() -> Void)?
+    private var extensionReplacementAllowed = false
+    // The OS registration URL is root-protected and is not an artifact-read
+    // capability. Before configuration, prove registered metadata matches the
+    // signed embedded expectation; live provider identity is proved separately.
+    private func verifyExtensionMetadata(_ actual: OSSystemExtensionProperties) throws {
+        guard actual.bundleIdentifier == providerID,
+              let embedded = Bundle(url: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions/" + providerID + ".systemextension")),
+              embedded.object(forInfoDictionaryKey: "ViloxBuildIdentity") as? String == buildIdentity,
+              actual.bundleVersion == embedded.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+            throw NSError(domain: "PROVIDER_EXTENSION_UPDATE_REQUIRED", code: 1)
+        }
+        let expected = try validatedStaticCode(embedded.bundleURL)
+        guard expected.identifier == providerID else {
+            throw NSError(domain: "PROVIDER_EXTENSION_BUILD_MISMATCH", code: 1)
+        }
     }
+    private func requireCurrentExtension(_ ready: @escaping () -> Void) {
+        extensionReady = ready
+        let request = OSSystemExtensionRequest.propertiesRequest(forExtensionWithIdentifier: providerID, queue: .main)
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+    private func verifyProviderIdentity(_ session: NETunnelProviderSession, configuration: CaptureConfiguration?, completion: @escaping () -> Void) {
+        do {
+            let message = try JSONSerialization.data(withJSONObject: ["action": "identity"])
+            try session.sendProviderMessage(message) { response in
+                guard let response, let actual = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
+                      actual["buildIdentity"] as? String == buildIdentity else {
+                    self.fail(NSError(domain: "PROVIDER_BUILD_IDENTITY_UNCONFIRMED", code: 1))
+                }
+                if let configuration {
+                    guard actual["sessionID"] as? String == configuration.sessionID,
+                          actual["captureID"] as? String == configuration.captureID,
+                          actual["generation"] as? String == configuration.generation else {
+                        self.fail(NSError(domain: "PROVIDER_MESSAGE_OWNER_CHANGED", code: 1))
+                    }
+                }
+                completion()
+            }
+        } catch { fail(error) }
+    }
+    func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
+        if let ready = extensionReady {
+            extensionReady = nil
+            do {
+                let enabled = properties.filter { $0.isEnabled }
+                guard enabled.count == 1, let actual = enabled.first,
+                      !actual.isAwaitingUserApproval else {
+                    throw NSError(domain: "PROVIDER_EXTENSION_UPDATE_REQUIRED", code: 1)
+                }
+                try verifyExtensionMetadata(actual)
+                cancelBeforeActivation()
+                ready()
+            } catch { fail(error) }
+            return
+        }
+        let values: [[String: Any]] = properties.map {
+            ["bundleID": $0.bundleIdentifier, "bundleVersion": $0.bundleVersion, "url": $0.url.path,
+             "enabled": $0.isEnabled, "awaitingUserApproval": $0.isAwaitingUserApproval]
+        }
+        output(["buildIdentity": buildIdentity, "identityProof": "os_registration_metadata_only", "properties": values]); exit(0)
+    }
+
     private func stage(_ name: String) {
         do { try configureJournal?.record(name) } catch { journalFailure(error) }
     }
@@ -91,14 +153,26 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         } catch { journalFailure(error) }
     }
     func wait(_ manager: NETransparentProxyManager, for status: NEVPNStatus, operation: @escaping () throws -> Void) {
+        var finishing = false
+        let observed = {
+            guard manager.connection.status == status, !finishing else { return }
+            finishing = true
+            if let observer = self.observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+            let complete: () -> Void = { self.completed(["status": status.rawValue, "completed": true, "buildIdentity": buildIdentity, "provider": self.drainedProvider]) }
+            if status == .connected {
+                guard let session = manager.connection as? NETunnelProviderSession,
+                      let data = self.configureData, let configuration = try? JSONDecoder().decode(CaptureConfiguration.self, from: data) else {
+                    self.fail(NSError(domain: "PROVIDER_CONFIGURATION_IDENTITY_UNAVAILABLE", code: 1))
+                }
+                self.verifyProviderIdentity(session, configuration: configuration, completion: complete)
+            } else { complete() }
+        }
         observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: manager.connection, queue: .main) { _ in
-            if manager.connection.status == status {
-                self.completed(["status": status.rawValue, "completed": true, "buildIdentity": buildIdentity, "provider": self.drainedProvider])
-            }
+            observed()
             if manager.connection.status == .invalid { self.fail(NSError(domain: "PROVIDER_CONFIGURATION_INVALID", code: 1)) }
         }
         do { try operation() } catch { fail(error) }
-        if manager.connection.status == status { self.completed(["status": status.rawValue, "completed": true, "buildIdentity": buildIdentity, "provider": self.drainedProvider]) }
+        observed()
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.fail(NSError(domain: "PROVIDER_TRANSITION_UNCONFIRMED", code: 1)) }
     }
 
@@ -112,9 +186,11 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         output(["result": "system_approval_required", "providerID": providerID]); exit(2)
     }
     func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties, withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
-        // Replacement is a separate explicit operation; never replace a live
-        // provider as an incidental activation of another capture session.
-        return .cancel
+        // Only the explicit activation command may replace an already disabled
+        // extension. Configure never activates/replaces an OS component.
+        guard extensionReplacementAllowed, !existing.isEnabled else { return .cancel }
+        do { try verifyExtensionMetadata(ext); return .replace }
+        catch { return .cancel }
     }
     func fail(_ error: Error) -> Never {
         do { try configureJournal?.record("failed", terminal: true, outcome: "failed", error: error) } catch { journalFailure(error) }
@@ -122,7 +198,7 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
     }
     func run() {
         let arguments = CommandLine.arguments
-        guard arguments.count >= 2 else { fail(NSError(domain: "Usage: status [after] | activate | configure config.json | stop | remove | deactivate", code: 1)) }
+        guard arguments.count >= 2 else { fail(NSError(domain: "Usage: status [after highWatermark journalID] | drain/stop captureID generation after highWatermark journalID | activate | configure config.json | remove captureID generation | deactivate", code: 1)) }
         let tracked = arguments[1] == "configure-operation"
         if tracked {
             guard arguments.count == 5 else { fail(NSError(domain: "CONFIGURE_OPERATION_ARGUMENTS_REQUIRED", code: 1)) }
@@ -145,10 +221,22 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
             OSSystemExtensionManager.shared.submitRequest(request)
             return
         }
-        if action == "activate" || action == "deactivate" {
-            let request = action == "activate"
-                ? OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: providerID, queue: .main)
-                : OSSystemExtensionRequest.deactivationRequest(forExtensionWithIdentifier: providerID, queue: .main)
+        if action == "activate" {
+            NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                if let error { self.fail(error) }
+                let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                guard owned.allSatisfy({ !$0.isEnabled && ($0.connection.status == .disconnected || $0.connection.status == .invalid) }) else {
+                    self.fail(NSError(domain: "PROVIDER_STOP_AND_DISABLE_BEFORE_EXTENSION_UPDATE", code: 1))
+                }
+                self.extensionReplacementAllowed = true
+                let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: providerID, queue: .main)
+                request.delegate = self
+                OSSystemExtensionManager.shared.submitRequest(request)
+            }
+            return
+        }
+        if action == "deactivate" {
+            let request = OSSystemExtensionRequest.deactivationRequest(forExtensionWithIdentifier: providerID, queue: .main)
             request.delegate = self
             OSSystemExtensionManager.shared.submitRequest(request)
             return
@@ -162,33 +250,53 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
             let current = currentData.flatMap { try? JSONDecoder().decode(CaptureConfiguration.self, from: $0) }
             var publicConfiguration = currentData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
             publicConfiguration.removeValue(forKey: "ingressToken")
-            if action == "status" {
+            if action == "status" || action == "drain" || action == "stop" {
                 guard let manager = existing else { output(["installedConfiguration": false, "buildIdentity": buildIdentity]); exit(0) }
                 let base: [String: Any] = ["installedConfiguration": true, "enabled": manager.isEnabled, "status": manager.connection.status.rawValue, "buildIdentity": buildIdentity, "configuration": publicConfiguration]
-                guard manager.connection.status == .connected, let session = manager.connection as? NETunnelProviderSession else { output(base); exit(0) }
-                do {
-                    let request = try JSONSerialization.data(withJSONObject: ["action": "status", "after": arguments.count > 2 ? UInt64(arguments[2]) ?? 0 : 0])
-                    try session.sendProviderMessage(request) { response in
-                        if let response, let data = try? JSONSerialization.jsonObject(with: response) { output(base.merging(["provider": data], uniquingKeysWith: { _, new in new })) }
-                        else { output(base.merging(["providerReadback": "unavailable"], uniquingKeysWith: { _, new in new })) }
-                        exit(0)
-                    }
-                } catch { self.fail(error) }
-                return
-            }
-            if action == "stop" {
-                guard let manager = existing else { output(["installedConfiguration": false, "buildIdentity": buildIdentity]); exit(0) }
-                guard arguments.count == 4, current?.captureID == arguments[2], current?.generation == arguments[3] else { self.fail(NSError(domain: "PROVIDER_STOP_OWNER_CHANGED", code: 1)) }
+                let offset = action == "status" ? 2 : 4
+                guard (action == "status" && arguments.count == 2) || arguments.count == offset + 3,
+                      action == "status" || (current?.captureID == arguments[2] && current?.generation == arguments[3]) else { self.fail(NSError(domain: "PROVIDER_MESSAGE_OWNER_CHANGED", code: 1)) }
                 guard manager.connection.status == .connected, let session = manager.connection as? NETunnelProviderSession else {
-                    self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }; return
+                    if action == "stop" { self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }; return }
+                    output(base); exit(0)
                 }
-                do {
-                    try session.sendProviderMessage(Data("{\"action\":\"drain\"}".utf8)) { data in
-                        guard let data, let provider = try? JSONSerialization.jsonObject(with: data) else { self.fail(NSError(domain: "PROVIDER_DRAIN_UNCONFIRMED", code: 1)) }
-                        self.drainedProvider = provider
-                        self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }
-                    }
-                } catch { self.fail(error) }
+                guard let current,
+                      let after = UInt64(arguments.count > offset ? arguments[offset] : "0"),
+                      let high = UInt64(arguments.count > offset + 1 ? arguments[offset + 1] : "0") else { self.fail(NSError(domain: "PROVIDER_CURSOR_REQUIRED", code: 1)) }
+                self.verifyProviderIdentity(session, configuration: current) {
+                    do {
+                        let request = try JSONSerialization.data(withJSONObject: [
+                            "expectedBuildIdentity": buildIdentity,
+                            "action": action == "drain" ? "drain" : "status", "after": after, "highWatermark": high,
+                            "journalID": arguments.count > offset + 2 ? arguments[offset + 2] : "",
+                            "sessionID": current.sessionID, "captureID": current.captureID, "generation": current.generation])
+                        try session.sendProviderMessage(request) { response in
+                            guard let response, let provider = try? JSONSerialization.jsonObject(with: response) as? [String: Any] else {
+                                if action == "status" { output(base.merging(["providerReadback": "unavailable"], uniquingKeysWith: { _, new in new })); exit(0) }
+                                self.fail(NSError(domain: "PROVIDER_DRAIN_UNCONFIRMED", code: 1))
+                            }
+                            guard provider["buildIdentity"] as? String == buildIdentity else {
+                                self.fail(NSError(domain: "PROVIDER_BUILD_IDENTITY_UNCONFIRMED", code: 1))
+                            }
+                            if action == "stop" {
+                                // Engine has durably consumed the frozen source before normal
+                                // stop. A failed journal permits retirement with an explicit gap,
+                                // never a claim that its unread tail was committed.
+                                let lost = provider["eventsLost"] as? Bool == true
+                                let sequence = (provider["sequence"] as? NSNumber)?.uint64Value
+                                guard provider["drained"] as? Bool == true,
+                                      provider["activeFlows"] as? Int == 0,
+                                      lost || (sequence == after && sequence == high && (provider["committedAfter"] as? NSNumber)?.uint64Value == after && (provider["through"] as? NSNumber)?.uint64Value == after) else {
+                                    self.fail(NSError(domain: "PROVIDER_DRAIN_UNCOMMITTED", code: 1))
+                                }
+                                self.drainedProvider = provider
+                                self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }
+                                return
+                            }
+                            output(base.merging(["provider": provider], uniquingKeysWith: { _, new in new })); exit(0)
+                        }
+                    } catch { self.fail(error) }
+                }
                 return
             }
             if action == "remove" {
@@ -206,35 +314,117 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
                 if let prepared = self.configureData { data = prepared }
                 else if arguments[2] == "-" { data = FileHandle.standardInput.readDataToEndOfFile() }
                 else { data = try Data(contentsOf: URL(fileURLWithPath: arguments[2])) }
-                let configuration = try JSONDecoder().decode(CaptureConfiguration.self, from: data)
-                try configuration.validate()
+                let requested = try JSONDecoder().decode(CaptureConfiguration.self, from: data)
+                try requested.validate()
+                self.stage("preparing_executable_scope")
+                self.cancelBeforeActivation()
+                let configuration = try prepareExecutableScope(requested)
+                self.cancelBeforeActivation()
+                let preparedData = try JSONEncoder().encode(configuration)
                 if let current, current.captureID != configuration.captureID { self.fail(NSError(domain: "PROVIDER_CONFIGURATION_OWNED_BY_ANOTHER_CAPTURE", code: 1)) }
                 if let existing, existing.connection.status != .disconnected && existing.connection.status != .invalid { self.fail(NSError(domain: "PROVIDER_ALREADY_RUNNING_STOP_BEFORE_CONFIGURE", code: 1)) }
-                let manager = existing ?? NETransparentProxyManager()
-                let proto = NETunnelProviderProtocol()
-                proto.providerBundleIdentifier = providerID
-                proto.serverAddress = "127.0.0.1"
-                proto.providerConfiguration = ["captureConfiguration": data]
-                manager.protocolConfiguration = proto
-                manager.localizedDescription = captureDescription
-                manager.isEnabled = true
-                self.cancelBeforeActivation()
-                self.stage("saving_preferences")
-                manager.saveToPreferences { error in
-                    if let error { self.fail(error) }
-                    self.stage("preferences_saved")
+                self.configureData = data
+                self.requireCurrentExtension {
+                    let manager = existing ?? NETransparentProxyManager()
+                    let proto = NETunnelProviderProtocol()
+                    proto.providerBundleIdentifier = providerID
+                    proto.serverAddress = "127.0.0.1"
+                    proto.providerConfiguration = ["captureConfiguration": preparedData]
+                    manager.protocolConfiguration = proto
+                    manager.localizedDescription = captureDescription
+                    manager.isEnabled = true
                     self.cancelBeforeActivation()
-                    self.stage("loading_preferences")
-                    manager.loadFromPreferences { error in
+                    self.stage("saving_preferences")
+                    manager.saveToPreferences { error in
                         if let error { self.fail(error) }
+                        self.stage("preferences_saved")
                         self.cancelBeforeActivation()
-                        self.stage("connecting")
-                        self.wait(manager, for: .connected) { try manager.connection.startVPNTunnel() }
+                        self.stage("loading_preferences")
+                        manager.loadFromPreferences { error in
+                            if let error { self.fail(error) }
+                            self.cancelBeforeActivation()
+                            self.stage("connecting")
+                            self.wait(manager, for: .connected) { try manager.connection.startVPNTunnel() }
+                        }
                     }
                 }
             } catch { self.fail(error) }
         }
     }
+}
+
+// Disk access and signature verification belong to configure, before global NE
+// diversion. A relaunch reuses these executable identities, never a PID list.
+private func prepareExecutableScope(_ configuration: CaptureConfiguration) throws -> CaptureConfiguration {
+    let fm = FileManager.default
+    var executables: [CaptureExecutable] = []
+    for target in configuration.targets {
+        let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/CoreSimulator/Devices")
+            .appendingPathComponent(target.simulatorID).appendingPathComponent("data/Containers/Bundle/Application")
+        let containers = try fm.contentsOfDirectory(at: applications, includingPropertiesForKeys: [.isDirectoryKey])
+        var found = Set<String>()
+        for container in containers {
+            guard try container.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
+            for app in try fm.contentsOfDirectory(at: container, includingPropertiesForKeys: [.isDirectoryKey]) where app.pathExtension == "app" {
+                guard let bundle = Bundle(url: app), let appID = bundle.bundleIdentifier, target.appIDs.contains(appID) else { continue }
+                guard found.insert(appID).inserted else { throw NSError(domain: "TARGET_APP_INSTALLATION_AMBIGUOUS", code: 1) }
+                let outer = try validatedStaticCode(app)
+                guard outer.identifier == appID else { throw NSError(domain: "TARGET_APP_SIGNING_ID_CHANGED", code: 1) }
+                let appPath = app.resolvingSymlinksInPath().path + "/"
+                var paths = Set([outer.executable.path])
+                var enumerationError: Error?
+                guard let files = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], errorHandler: { _, error in
+                    enumerationError = error; return false
+                }) else { throw NSError(domain: "TARGET_APP_EXECUTABLE_ENUMERATION_FAILED", code: 1) }
+                for case let file as URL in files {
+                    let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    guard values.isRegularFile == true, values.isSymbolicLink != true,
+                          fm.isExecutableFile(atPath: file.path) else { continue }
+                    let handle = try FileHandle(forReadingFrom: file)
+                    let header: Data
+                    do { header = try handle.read(upToCount: 4) ?? Data(); try handle.close() }
+                    catch { try? handle.close(); throw error }
+                    // Mach-O / universal images only; scripts and ordinary resources
+                    // do not have the native signed-executable identity NE reports.
+                    let magic = Array(header)
+                    if [[0xfe,0xed,0xfa,0xce],[0xce,0xfa,0xed,0xfe],[0xfe,0xed,0xfa,0xcf],[0xcf,0xfa,0xed,0xfe],
+                        [0xca,0xfe,0xba,0xbe],[0xbe,0xba,0xfe,0xca],[0xca,0xfe,0xba,0xbf],[0xbf,0xba,0xfe,0xca]].contains(magic.map(Int.init)) {
+                        paths.insert(file.resolvingSymlinksInPath().path)
+                    }
+                }
+                if let enumerationError { throw enumerationError }
+                for path in paths.sorted() {
+                    guard path.hasPrefix(appPath) else { throw NSError(domain: "TARGET_EXECUTABLE_OUTSIDE_APP", code: 1) }
+                    let identity = path == outer.executable.path ? outer : try validatedStaticCode(URL(fileURLWithPath: path))
+                    guard identity.executable.path == path else { throw NSError(domain: "TARGET_EXECUTABLE_PATH_CHANGED", code: 1) }
+                    executables.append(CaptureExecutable(simulatorID: target.simulatorID, appID: appID,
+                        path: path, signingID: identity.identifier, codeHashes: identity.hashes))
+                }
+            }
+        }
+        guard found == Set(target.appIDs) else { throw NSError(domain: "TARGET_APP_INSTALLATION_NOT_FOUND", code: 1) }
+    }
+    let prepared = configuration.prepared(with: executables)
+    try prepared.validatePreparedScope()
+    return prepared
+}
+
+private func validatedStaticCode(_ url: URL) throws -> (identifier: String, executable: URL, hashes: [Data]) {
+    var code: SecStaticCode?
+    let created = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
+    guard created == errSecSuccess, let code else { throw NSError(domain: "TARGET_STATIC_CODE_CREATE", code: Int(created)) }
+    let valid = SecStaticCodeCheckValidity(code, [], nil)
+    guard valid == errSecSuccess else { throw NSError(domain: "TARGET_STATIC_CODE_INVALID", code: Int(valid)) }
+    var raw: CFDictionary?
+    let copied = SecCodeCopySigningInformation(code, [], &raw)
+    guard copied == errSecSuccess, let info = raw as? [String: Any],
+          let identifier = info[kSecCodeInfoIdentifier as String] as? String, !identifier.isEmpty,
+          let executable = info[kSecCodeInfoMainExecutable as String] as? URL,
+          let unique = info[kSecCodeInfoUnique as String] as? Data, !unique.isEmpty else {
+        throw NSError(domain: "TARGET_STATIC_CODE_IDENTITY_UNAVAILABLE", code: Int(copied))
+    }
+    let hashes = (info[kSecCodeInfoCdHashes as String] as? [Data]) ?? [unique]
+    return (identifier, executable.resolvingSymlinksInPath(), Array(Set(hashes + [unique])).sorted { $0.lexicographicallyPrecedes($1) })
 }
 
 @main

@@ -19,34 +19,38 @@ import (
 )
 
 type tunnelHTTPRetirement struct {
-	drainErr, actualCloseErr  error
-	carrierRetirementErr      error
-	protocolTerminalBasis     string
-	protocolTerminalFacts     map[string]any
-	httpHijackReadErr         error
-	httpHijackReadInterrupted bool
-	httpHijackCompleted       bool
-	httpConnectRetirement     map[string]any
-	applicationReadBytes      int64
-	applicationReadEOF        bool
-	applicationReadErr        error
-	protocolReadBytes         int64
-	protocolReadEOF           bool
-	readInterruptDeadlineSet  bool
-	readDeadlineWasClear      bool
-	applicationTailBytes      int64
-	rawTailBytes              int64
-	applicationHandoffBytes   int64
-	applicationHandoffErr     error
-	applicationDrainBytes     int64
-	applicationDrainAttempted bool
-	applicationDrainEOF       bool
-	rawDrainAttempted         bool
-	rawDrainEOF               bool
-	drainFailureStage         string
-	closeContextErr           error
-	applicationTailSHA256     string
-	rawTailSHA256             string
+	drainErr, actualCloseErr        error
+	carrierRetirementErr            error
+	protocolTerminalBasis           string
+	protocolTerminalFacts           map[string]any
+	httpHijackReadErr               error
+	httpHijackReadInterrupted       bool
+	httpHijackCompleted             bool
+	http1ReadInterruptCount         int64
+	http1ReadInterruptErr           error
+	httpConnectRetirement           map[string]any
+	applicationReadBytes            int64
+	applicationReadEOF              bool
+	applicationReadErr              error
+	protocolReadBytes               int64
+	protocolReadEOF                 bool
+	protocolReadEOFBeforeLocalClose bool
+	readInterruptDeadlineSet        bool
+	readDeadlineWasClear            bool
+	applicationTailBytes            int64
+	rawTailBytes                    int64
+	applicationHandoffBytes         int64
+	applicationHandoffErr           error
+	applicationDrainBytes           int64
+	applicationDrainAttempted       bool
+	applicationDrainEOF             bool
+	rawDrainAttempted               bool
+	rawDrainEOF                     bool
+	drainFailureStage               string
+	closeContextErr                 error
+	applicationTailSHA256           string
+	rawTailSHA256                   string
+	http1RequestPrefix              *http1RequestPrefixFacts
 }
 
 // These are retirement observations, not a claim that HTTP parsed the bytes.
@@ -56,22 +60,28 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	facts := map[string]any{
 		"applicationReadBytes": r.applicationReadBytes, "applicationReadEOF": r.applicationReadEOF,
 		"protocolReadBytes": r.protocolReadBytes, "protocolReadEOF": r.protocolReadEOF,
+		"protocolReadEOFBeforeLocalClose":  r.protocolReadEOFBeforeLocalClose,
 		"protocolReadInterruptDeadlineSet": r.readInterruptDeadlineSet, "protocolReadDeadlineWasClear": r.readDeadlineWasClear,
 		"applicationTailBytes": r.applicationTailBytes, "rawTailBytes": r.rawTailBytes,
 		"applicationHandoffBytes": r.applicationHandoffBytes,
 		"applicationDrainBytes":   r.applicationDrainBytes, "applicationDrainAttempted": r.applicationDrainAttempted,
 		"applicationDrainEOF": r.applicationDrainEOF, "rawDrainAttempted": r.rawDrainAttempted, "rawDrainEOF": r.rawDrainEOF,
 		"httpHijackReadInterrupted": r.httpHijackReadInterrupted, "httpHijackCompleted": r.httpHijackCompleted,
+		"http1ReadInterruptCount": r.http1ReadInterruptCount,
 	}
 	for key, err := range map[string]error{
 		"applicationReadError": r.applicationReadErr, "applicationHandoffError": r.applicationHandoffErr,
 		"drainError": r.drainErr, "actualCloseError": r.actualCloseErr, "closeContextError": r.closeContextErr,
-		"carrierRetirementError": r.carrierRetirementErr,
-		"httpHijackReadError":    r.httpHijackReadErr,
+		"carrierRetirementError":  r.carrierRetirementErr,
+		"httpHijackReadError":     r.httpHijackReadErr,
+		"http1ReadInterruptError": r.http1ReadInterruptErr,
 	} {
 		if err != nil {
 			facts[key] = err.Error()
 		}
+	}
+	if r.http1RequestPrefix != nil {
+		facts["http1RequestPrefix"] = r.http1RequestPrefix
 	}
 	if r.protocolTerminalBasis != "" {
 		facts["protocolTerminalBasis"] = r.protocolTerminalBasis
@@ -107,24 +117,29 @@ func (r tunnelHTTPRetirement) cleanEmpty() bool {
 // capture: unread application data and failed drains remain separate facts.
 type retiringTunnelHTTPConn struct {
 	net.Conn
-	ctx               context.Context
-	physical          net.Conn
-	readMu            sync.Mutex
-	writeMu           sync.Mutex
-	mu                sync.Mutex
-	closing           bool
-	readDeadline      time.Time
-	httpHijacking     bool
-	httpHijackAbort   bool
-	httpHijackReadErr error
-	httpConnectDone   chan struct{}
-	result            tunnelHTTPRetirement
-	applicationTail   hash.Hash
-	http2             *http2Retirement
-	once              sync.Once
-	closeOnce         sync.Once
-	stopCancellation  func() bool
-	cancelled         chan struct{}
+	ctx                   context.Context
+	physical              net.Conn
+	readMu                sync.Mutex
+	writeMu               sync.Mutex
+	mu                    sync.Mutex
+	closing               bool
+	localCloseStarted     bool
+	readDeadline          time.Time
+	httpHijacking         bool
+	httpHijackAbort       bool
+	httpHijackReadErr     error
+	httpConnectDone       chan struct{}
+	http1ResponseReturned bool
+	http1ReadAbort        bool
+	http1ReadAbortErr     error
+	result                tunnelHTTPRetirement
+	applicationTail       hash.Hash
+	http2                 *http2Retirement
+	http1                 *http1Retirement
+	once                  sync.Once
+	closeOnce             sync.Once
+	stopCancellation      func() bool
+	cancelled             chan struct{}
 }
 
 func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunnelHTTPConn {
@@ -191,7 +206,12 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		var timeout net.Error
-		if n == 0 && c.httpHijacking && c.httpHijackAbort && errors.As(err, &timeout) && timeout.Timeout() {
+		if n == 0 && len(b) == 1 && c.http1ReadAbort && errors.As(err, &timeout) && timeout.Timeout() {
+			// finishRequest joins its speculative one-byte reader before
+			// restoring the deadline. Keep this candidate separate until
+			// that actual restoration confirms the server-owned handoff.
+			c.http1ReadAbortErr = errors.Join(c.http1ReadAbortErr, err)
+		} else if n == 0 && c.httpHijacking && c.httpHijackAbort && errors.As(err, &timeout) && timeout.Timeout() {
 			// net/http joins its speculative reader before handing the socket
 			// to Hijack. Keep the observed abort separate until Hijack succeeds
 			// and confirms that its forced deadline was restored.
@@ -202,8 +222,16 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
 		}
 	}
+	if c.http1 != nil {
+		c.http1.observe(b[:n])
+	}
 	c.result.protocolReadBytes += int64(n)
 	c.result.protocolReadEOF = c.result.protocolReadEOF || errors.Is(err, io.EOF)
+	// Only an actual protocol Read observed before this owner's close fence
+	// and cancellation qualifies. Close's synthetic EOF and joined handoff do
+	// not establish a naturally exhausted client prefix.
+	c.result.protocolReadEOFBeforeLocalClose = c.result.protocolReadEOFBeforeLocalClose ||
+		errors.Is(err, io.EOF) && !c.localCloseStarted && c.ctx.Err() == nil
 	return n, err
 }
 
@@ -239,6 +267,11 @@ func (c *retiringTunnelHTTPConn) SetReadDeadline(deadline time.Time) error {
 	err := c.Conn.SetReadDeadline(deadline)
 	if err == nil {
 		c.observeReadDeadline(deadline)
+	} else {
+		if c.http1ReadAbort {
+			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
+		}
+		c.settleHTTP1ReadAbortLocked(false)
 	}
 	return err
 }
@@ -249,20 +282,72 @@ func (c *retiringTunnelHTTPConn) SetDeadline(deadline time.Time) error {
 	err := c.Conn.SetDeadline(deadline)
 	if err == nil {
 		c.observeReadDeadline(deadline)
+	} else {
+		if c.http1ReadAbort {
+			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
+		}
+		c.settleHTTP1ReadAbortLocked(false)
 	}
 	return err
 }
 
 // Called under mu after the actual deadline setter succeeds. No particular
 // net/http sentinel timestamp is assumed; the owned interruption must change
-// a cleared read deadline into an immediately expired one while Hijack is joining
-// its background reader (which may not have entered Read yet).
+// a cleared read deadline into an immediately expired one while the explicit
+// Hijack or HTTP/1 response owner joins its background reader.
 func (c *retiringTunnelHTTPConn) observeReadDeadline(deadline time.Time) {
 	now := time.Now()
 	if c.httpHijacking && !deadline.IsZero() && deadline.Before(now) && c.readDeadline.IsZero() {
 		c.httpHijackAbort = true
 	}
+	if c.http1ReadAbort {
+		c.settleHTTP1ReadAbortLocked(deadline.IsZero() && !c.closing && c.ctx.Err() == nil)
+	}
+	// The HTTP/1 handler adapter owns this exact finishRequest interval.
+	// Header/idle/body deadlines and Hijack have different owners; a past
+	// deadline alone never identifies a normal response's background abort.
+	if c.http1ResponseReturned && !c.closing && !c.httpHijacking && c.ctx.Err() == nil &&
+		c.readDeadline.IsZero() && !deadline.IsZero() && deadline.Before(now) {
+		c.http1ReadAbort = true
+	}
+	if !deadline.IsZero() && !deadline.Before(now) {
+		c.http1ResponseReturned = false
+	}
 	c.readDeadline = deadline
+}
+
+func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
+	if err := c.http1ReadAbortErr; err != nil {
+		if confirmed {
+			c.result.http1ReadInterruptCount++
+			c.result.http1ReadInterruptErr = errors.Join(c.result.http1ReadInterruptErr, err)
+		} else {
+			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
+		}
+	}
+	c.http1ReadAbort, c.http1ReadAbortErr = false, nil
+	c.http1ResponseReturned = false
+}
+
+func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) {
+	c.mu.Lock()
+	c.settleHTTP1ReadAbortLocked(false)
+	c.http1ResponseReturned = false
+	if c.http1 != nil {
+		c.http1.admittedRequest(request)
+	}
+	c.mu.Unlock()
+}
+
+func (c *retiringTunnelHTTPConn) http1HandlerReturned() {
+	c.mu.Lock()
+	if c.http1 != nil {
+		c.http1.returned++
+	}
+	if !c.closing && !c.result.httpHijackCompleted {
+		c.http1ResponseReturned = true
+	}
+	c.mu.Unlock()
 }
 
 type tunnelHTTPConnectRetirement struct {
@@ -378,6 +463,9 @@ func terminalCarrierError(err error) bool {
 
 func (c *retiringTunnelHTTPConn) closeSocket() {
 	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.localCloseStarted = true
+		c.mu.Unlock()
 		err := c.physical.Close()
 		c.mu.Lock()
 		c.result.actualCloseErr = err
@@ -396,6 +484,8 @@ func tunnelHTTPWriteCloser(conn net.Conn) (interface{ CloseWrite() error }, erro
 			conn = typed.Conn
 		case *transparentSourceConn:
 			conn = typed.Conn
+		case *tlsRecordBoundaryConn:
+			conn = typed.Conn
 		default:
 			writer, ok := conn.(interface{ CloseWrite() error })
 			if !ok {
@@ -408,8 +498,16 @@ func tunnelHTTPWriteCloser(conn net.Conn) (interface{ CloseWrite() error }, erro
 
 func (c *retiringTunnelHTTPConn) Close() error {
 	c.once.Do(func() {
+		defer func() {
+			c.mu.Lock()
+			if c.http1 != nil {
+				c.result.http1RequestPrefix = c.http1.finish(c.result.httpHijackCompleted)
+			}
+			c.mu.Unlock()
+		}()
 		c.mu.Lock()
 		c.closing = true
+		c.settleHTTP1ReadAbortLocked(false)
 		transferred := c.httpConnectDone
 		c.mu.Unlock()
 		if transferred != nil {

@@ -4,7 +4,8 @@ This library builds the JNI packet engine and Android NetworkSession/route
 controller. The main App compiles the existing VPN sources and generates only
 its native libraries through Gradle; its manifest declares the Service and
 consent Activity. Canonical Native operations and the Engine route lifecycle
-are not wired yet. No device activation or App traffic acceptance has occurred.
+use the same owned capture plan. Build success alone does not establish App
+traffic acceptance; runtime evidence is recorded in the implementation matrix.
 
 ## Local build and verification
 
@@ -50,8 +51,13 @@ not actual system consent or kernel VpnService/TUN tests.
 ## Controller contract
 
 `VpnCapturePlan` freezes capture/generation, NetworkSession/route IDs, plan
-hash, exact package/UID allowlist, numeric carrier and DNS endpoints, and the
-underlying Android network handle. A test attempt never creates its own VPN
+hash, exact package/UID allowlist, numeric carrier endpoint, observed primary
+DNS address, and the underlying Android network handle. The observed DNS
+address is provenance, not a selected upstream resolver. Android API 29+ uses
+`DnsResolver.rawQuery` on that exact Network; Android owns server selection and
+Private DNS policy. The raw query and answer bytes cross JNI unchanged, with
+no additional proxy cache, fixed resolver, or application retry. Older Android
+versions explicitly reject this capture capability before starting resources. A test attempt never creates its own VPN
 or duplicates the Netplane binding ledger. A different plan/owner is refused
 until the preceding owner has confirmed retirement.
 
@@ -91,10 +97,12 @@ means this controller never takes over an existing VPN.
 The JNI API is deliberately narrow: start(adoptedFd, config, callbacks),
 stop(handle), waitForRetirement(handle,budget), release(handle). FD ownership
 passes on entry even on failure; typed StartFailure.fdClosed records the
-confirmed failure cleanup. Start JSON accepts only numeric proxyAddress and
-dnsAddress; unknown/trailing input is rejected. Java callbacks return false
-on failed protection or durable event publication; exceptions cannot become
-success. Registry/global refs are retained until all native producers exit.
+confirmed failure cleanup. Start JSON accepts only numeric `proxyAddress`;
+unknown/trailing input is rejected. Java callbacks provide raw DNS exchange and
+owner cancellation, socket protection and durable event publication. DNS errors
+remain errors, and every stop cause cancels pending resolver work before joining
+producers. Registry/global refs are retained until native retirement, followed
+by the platform callback executor joining; cancellation is never a fake answer.
 
 Go OnEvent emits one JSON object with root `kind`, the event's root transport
 fields and UTC RFC3339Nano `at`. It never emits an `event` envelope or a JNI
