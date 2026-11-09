@@ -758,9 +758,21 @@ def install_runtime(runtime):
     installed = json.loads(subprocess.check_output(
         [str(runtime / 'bin/vilox'), 'engine', 'install', '--runtime', str(runtime)],
         cwd='/tmp', text=True))
-    if (not isinstance(installed, dict) or set(installed) != {'manifest', 'version', 'buildId', 'installationId'}
-            or not all(isinstance(value, str) for value in installed.values())):
+    identity_fields = {'manifest', 'version', 'buildId', 'installationId'}
+    if (not isinstance(installed, dict)
+            or set(installed) not in (identity_fields, identity_fields | {'simulatorCapturePending'})
+            or not all(isinstance(installed.get(key), str) for key in identity_fields)):
         raise SystemExit('Invalid shared runtime installation receipt')
+    pending = installed.get('simulatorCapturePending')
+    if 'simulatorCapturePending' in installed:
+        component = read_json(runtime / 'native/ios-simulator-capture.json')
+        if (not isinstance(pending, dict)
+                or set(pending) != {'state', 'reason', 'expectedBuildIdentity', 'currentBuildIdentity', 'path'}
+                or not all(isinstance(value, str) and value for value in pending.values())
+                or pending['state'] != 'deferred'
+                or pending['expectedBuildIdentity'] != component['buildIdentity']
+                or pending['path'] != component['installPath']):
+            raise SystemExit('Invalid simulator capture pending receipt')
     selected = Path(installed['manifest'])
     if (not selected.is_absolute() or selected != selected.resolve() or selected.name != 'manifest.json'
             or installed['version'] != version or installed['buildId'] != build_id
@@ -776,7 +788,7 @@ def install_runtime(runtime):
     # Go serializes its own small installation manifest. Full material checks
     # here use the original build inventory, not manifest byte equality.
     verify_runtime(selected.parent, manifest)
-    return selected.parent
+    return selected.parent, pending
 
 
 def install(plugin, destination):
@@ -792,7 +804,7 @@ def install(plugin, destination):
         previous_runtime = Path(read_json(destination / '.codex-plugin/installation.json')['runtime'])
         require_signature_update(runtime_signing(plugin / 'runtime'),
                                  [previous_runtime / 'bin' / name for name in ('vilox-engine', 'vilox')])
-    immutable = install_runtime(plugin / 'runtime')
+    immutable, capture_pending = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.vilox-install-', dir=destination.parent) as temporary:
         stage = Path(temporary) / 'plugin'
@@ -826,7 +838,9 @@ def install(plugin, destination):
     receipt.update({'sourcePromoted': True, 'runtime': str(immutable), 'backup': None,
                     'codexCacheRefreshed': False, 'studioStarted': False,
                     'iosSimulatorCapture': {**verify_ios_simulator_capture_component(immutable),
-                                            'installed': True, 'activatedByInstaller': False}})
+                                            'installed': capture_pending is None,
+                                            **({'pending': capture_pending} if capture_pending else {}),
+                                            'activatedByInstaller': False}})
     print(json.dumps(receipt))
     return receipt
 
@@ -838,7 +852,7 @@ def install_cli(plugin, destination):
         raise SystemExit('Refusing to replace an unreviewed CLI symlink or non-file')
     if destination.exists():
         require_signature_update(runtime_signing(plugin / 'runtime'), [cli_signing_subject(destination)])
-    runtime = install_runtime(plugin / 'runtime')
+    runtime, capture_pending = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
     previous = digest(destination) if destination.exists() else None
     descriptor, temporary = tempfile.mkstemp(prefix='.vilox-cli-', dir=destination.parent)
@@ -860,7 +874,9 @@ def install_cli(plugin, destination):
                       'version': compiled['version'], 'sourceTreeSha256': compiled['sourceTreeSha256'],
                       'wrapperSha256': digest(destination), 'studioStarted': False,
                       'iosSimulatorCapture': {**verify_ios_simulator_capture_component(runtime),
-                                              'installed': True, 'activatedByInstaller': False}}))
+                                              'installed': capture_pending is None,
+                                              **({'pending': capture_pending} if capture_pending else {}),
+                                              'activatedByInstaller': False}}))
 
 
 def main():
