@@ -14,6 +14,7 @@ target/
 .gradle/
 .idea/
 .kotlin/
+.cxx/
 build/
 local.properties
 .hvigor/
