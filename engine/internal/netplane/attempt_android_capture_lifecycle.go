@@ -42,6 +42,9 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if binding.BindingID != bindingID || binding.OwnerScope != "run" || binding.OwnerID == "" || binding.AttemptID == "" || endpoint.EndpointID != binding.EndpointID || endpoint.WorkspaceID != workspace || endpoint.BindingID != bindingID || endpoint.RunID != binding.OwnerID || endpoint.AttemptID != binding.AttemptID || endpoint.SessionID != binding.SessionID || endpoint.DeviceID != binding.DeviceID || route.EndpointID != endpoint.EndpointID || route.RunID != endpoint.RunID || route.AttemptID != endpoint.AttemptID || route.SessionID != endpoint.SessionID || route.DeviceID != endpoint.DeviceID || route.WorkspaceID != workspace {
 		return false, errors.New("ANDROID_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
+	if isExplicitProxyCapture(sourceSession) {
+		return false, nil
+	}
 	var index androidAttemptCapture
 	_, err := n.DB.GetInWorkspace(ctx, "android_attempt_capture", binding.AttemptID, workspace, &index)
 	if err == nil {
@@ -87,6 +90,9 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 // SyncAttemptCapture reads the original native operation once, then drains
 // its observed finite watermark. It never starts or replays a mutation.
 func (n *Netplane) SyncAttemptCapture(ctx context.Context, workspace, bindingID string) error {
+	if handled, err := n.syncExplicitProxyCapture(ctx, workspace, bindingID); handled || err != nil {
+		return err
+	}
 	required, err := n.AttemptCaptureRequired(ctx, workspace, bindingID)
 	if err != nil || !required {
 		return err

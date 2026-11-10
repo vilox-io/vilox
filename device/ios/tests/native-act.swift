@@ -14,14 +14,14 @@ private struct Record {
     var text = ""
 }
 private struct XCUIApplication { let bundleIdentifier: String }
-private enum XCUIElement { enum ElementType: UInt { case keyboard = 19 } }
+private enum XCUIElement { enum ElementType: UInt { case keyboard = 19, scrollView = 46, table = 26, collectionView = 32 } }
 private enum ViloxNativeEvents {
     static var targetReply: [String: Any] = [:]
     static func targetState(for: String, application: XCUIApplication, fields: Set<String>) throws -> [String: Any] { targetReply }
     static var textReply: [String: Any] = [:]
     static var textRequests: [String?] = []
     static var textRead: ((String?) throws -> [String: Any])?
-    static func textState(for: String, application: XCUIApplication, expectedValue: String?) throws -> [String: Any] {
+    static func textState(for: String, application: XCUIApplication, expectedValue: String?, latestValue: Bool) throws -> [String: Any] {
         textRequests.append(expectedValue)
         return try textRead?(expectedValue) ?? textReply
     }
@@ -171,6 +171,7 @@ private final class NativeExecutor {
             }
             return NSNumber(value: focused)
         }
+        // PRODUCTION_KEYBOARD_PREPARATION
         switch "type" {
         // PRODUCTION_TYPE_PREPARATION
         default: fatalError("only production type preparation is included")
@@ -637,7 +638,7 @@ private struct NativeActChecks {
             check(!scroll.capturedFields.first!!.contains("scrollable"), "explicit region does not request an unconsumed scrollability fact")
         }
         for scenario in ["transient-target", "until-during-target-wait"] {
-            var surface = node("surface"); surface["scrollable"] = true
+            var surface = node("surface"); surface["scrollable"] = true; surface["class"] = "46"
             let continued = NativeExecutor(frame([surface]))
             var scrollInput = request(continued, "scrollUntil"); scrollInput.target = nil
             scrollInput.action.direction = "up"; scrollInput.action.maxSwipes = 2
@@ -660,7 +661,7 @@ private struct NativeActChecks {
                   "scrollUntil rechecks transient target state within original deadline, without replaying prior swipe: \(scenario)")
         }
         for scenario in ["already-visible", "unique", "ambiguous", "unknown", "offscreen", "surface-disappears"] {
-            var surface = node("surface"); surface["scrollable"] = true
+            var surface = node("surface"); surface["scrollable"] = true; surface["class"] = "46"
             var arrived = node("arrived"); arrived["scrollable"] = false
             let scroll = NativeExecutor(frame([surface]))
             var input = request(scroll, "scrollUntil", timeout: 1000); input.target = nil
@@ -668,8 +669,8 @@ private struct NativeActChecks {
             var expectedEffect = "applied", expectedFailure: String? = nil, expectedInputs = 1
             switch scenario {
             case "already-visible": scroll.frame = frame([arrived]); expectedEffect = "not_applied"; expectedInputs = 0
-            case "ambiguous": var second = node("second"); second["scrollable"] = true; scroll.frame = frame([surface, second]); expectedEffect = "not_applied"; expectedFailure = "AMBIGUOUS"; expectedInputs = 0
-            case "unknown": scroll.frame = frame([surface, node("unknown")]); expectedEffect = "not_applied"; expectedFailure = "TARGET_FACT_UNAVAILABLE"; expectedInputs = 0
+            case "ambiguous": var second = node("second"); second["scrollable"] = true; second["class"] = "46"; scroll.frame = frame([surface, second]); expectedEffect = "not_applied"; expectedFailure = "AMBIGUOUS"; expectedInputs = 0
+            case "unknown": var unknown = node("unknown"); unknown.removeValue(forKey: "class"); scroll.frame = frame([surface, unknown]); expectedEffect = "not_applied"; expectedFailure = "TARGET_FACT_UNAVAILABLE"; expectedInputs = 0
             case "offscreen": arrived["visible"] = false; scroll.frame = frame([surface, arrived])
             default: break
             }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { call } from "../bridge";
 import { EngineSettings } from "./EngineSettings";
 import { ModelSettings } from "./ModelSettings";
+import { WorkspaceManagement } from "./WorkspaceManagement";
 import { APP_PLATFORMS, workspaceApps, workspaceAllowedApps } from "../workspace-apps";
 import type { Perform } from "../types";
 import type { Workspace } from "../generated/protocol";
@@ -75,6 +76,7 @@ export function Settings({
               工作区名称
               <input name="name" defaultValue={project.name} required />
             </label>
+            <p className="muted">建议按项目或用途命名，便于长期复用。</p>
             <p className="muted">主 App 是本平台的默认目标；额外 App 只加入该平台的项目交互范围，无需重复填写主 App。</p>
             {APP_PLATFORMS.map((p) => (
               <div key={p}>
@@ -104,6 +106,7 @@ export function Settings({
             </button>
           </form>
         )}
+        {tab === "project" && <WorkspaceManagement current={project} online={online} perform={perform} />}
         {tab === "models" && <ModelSettings workspace={workspace} online={online} perform={perform} />}
         {tab === "permissions" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
         {tab === "permissions" && project && (

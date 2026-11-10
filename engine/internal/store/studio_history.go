@@ -124,10 +124,11 @@ type StudioPosition struct {
 type StudioRows struct {
 	Items       []json.RawMessage
 	DocumentIDs []string // Same order as Items; from storage, never from document bodies.
+	Revisions   []int64  // Storage CAS revisions in the same page snapshot.
 	Next        *StudioPosition
 }
 
-const studioPageSQL = `SELECT created,id,length(body),CASE WHEN length(body)<=? THEN body ELSE NULL END FROM docs INDEXED BY docs_studio_page WHERE kind=? AND workspace=?`
+const studioPageSQL = `SELECT created,id,revision,length(body),CASE WHEN length(body)<=? THEN body ELSE NULL END FROM docs INDEXED BY docs_studio_page WHERE kind=? AND workspace=?`
 
 // StudioRows reads only a keyset page, never historical rows before the cursor.
 // Oversized documents are detected by SQL without materializing their bodies.
@@ -158,8 +159,9 @@ func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *S
 	for rows.Next() {
 		var position StudioPosition
 		var size int
+		var revision int64
 		var body []byte
-		if err = rows.Scan(&position.Created, &position.ID, &size, &body); err != nil {
+		if err = rows.Scan(&position.Created, &position.ID, &revision, &size, &body); err != nil {
 			return result, err
 		}
 		if len(result.Items) == limit {
@@ -179,7 +181,7 @@ func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *S
 		}
 		// A rejected document returns its storage ID instead of its body. Both
 		// forms must fit even when malformed JSON is smaller than its ID.
-		encodedSize := max(studioJSONSize(body), len(encodedID)+64)
+		encodedSize := max(studioJSONSize(body), len(encodedID)+256)
 		if encodedSize > maxBytes-overhead {
 			if len(result.Items) == 0 {
 				return result, errors.New("STUDIO_PAGE_ITEM_TOO_LARGE")
@@ -193,6 +195,7 @@ func (s *Store) StudioRows(ctx context.Context, kind, workspace string, after *S
 		}
 		result.Items = append(result.Items, json.RawMessage(body))
 		result.DocumentIDs = append(result.DocumentIDs, position.ID)
+		result.Revisions = append(result.Revisions, revision)
 		used += encodedSize + 1
 		previous = position
 	}

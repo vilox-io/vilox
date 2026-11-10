@@ -3,6 +3,7 @@ node_modules/
 /outputs/
 /.playwright-cli/
 .vilox/
+__vilox_draft__.vilox.ts
 __pycache__/
 *.pyc
 .env

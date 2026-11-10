@@ -31,8 +31,9 @@ import (
 
 type boundKey struct{}
 type boundConn struct {
-	capture   *captureIngressSource
-	hostRoute *contracts.HostRouteFlowSource
+	capture       *captureIngressSource
+	hostRoute     *contracts.HostRouteFlowSource
+	explicitProxy *contracts.ExplicitProxyFlowSource
 	net.Conn
 	owner           *Netplane
 	listener        *listener
@@ -197,7 +198,17 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			c.Close()
 			continue
 		}
-		bc := &boundConn{Conn: c, owner: b.n, listener: b.l, binding: current}
+		var source *contracts.ExplicitProxyFlowSource
+		if isExplicitProxyCapture(b.l.session) {
+			var err error
+			source, err = b.n.explicitProxySocketLocked(b.l, current, c)
+			if err != nil {
+				b.n.mu.Unlock()
+				c.Close()
+				continue
+			}
+		}
+		bc := &boundConn{Conn: c, owner: b.n, listener: b.l, binding: current, explicitProxy: source}
 		b.l.conns[bc] = true
 		b.n.mu.Unlock()
 		return bc, nil
@@ -497,6 +508,10 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing connection ownership", 500)
 		return
 	}
+	if !n.explicitProxyRequestAllowed(l, c) {
+		http.Error(w, "explicit proxy scope is not admitted", http.StatusForbidden)
+		return
+	}
 	r.Header.Del("Proxy-Authorization")
 	if r.Method == http.MethodConnect {
 		n.connect(l, c, w, r)
@@ -506,6 +521,10 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 }
 func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
 	if _, present := r.Header[http.CanonicalHeaderKey(transparentProtocolHeader)]; present {
+		if c.explicitProxy != nil {
+			http.Error(w, "EXPLICIT_PROXY_STANDARD_CONNECT_REQUIRED", http.StatusBadRequest)
+			return
+		}
 		n.connectTransparent(l, c, w, r)
 		return
 	}
@@ -629,6 +648,10 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+		if !n.explicitProxyRequestAllowed(l, c) {
+			http.Error(out, "explicit proxy scope is not admitted", http.StatusForbidden)
+			return
+		}
 		if scheme == "http" && (in.ProtoMajor != 1 || strings.EqualFold(in.Header.Get("Upgrade"), "h2c")) {
 			recordGap("http_tunnel_h2c_unsupported", nil)
 			out.Header().Set("Connection", "close")

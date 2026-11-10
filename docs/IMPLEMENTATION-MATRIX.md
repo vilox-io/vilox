@@ -6,20 +6,65 @@
 
 ## 当前结论
 
-37/37 原卡在本轮约定范围内已有本地验收收据；必需剩余0。
+本轮三模拟器回归与清理已收口：固定82原用例/210格全部执行，207发布必需格全部取得资格；3格平台能力专项保留1通过/2失败。持续阻挡与独立续跑6格另列，真实3失败/3通过符合已批准处理流程。原复杂模型目标及固定复跑闭环已完成，18类原工作流完成限定范围复核，新增运行/设备记录已清空。真机、全部70行B站覆盖和跨版本整体提速未在本轮宣称完成。
 
-本轮37卡本地验收已闭合。共享Engine/CLI/Studio为R305同源候选71c26ce7；R310原58业务链12/12pass、80证据父验真、6输入结算、资源关闭，R311最终交付审计通过。三模拟器与选定样本范围外不声明通过。
+本轮按固定原用例分母、实际补验与原工作流依赖逐项复核收口。保留每次源码/安装/运行/封存身份及真实失败，不冒称全部用例都在最后R16重复运行；不新增或运行单测，不保留旧协议/旧数据reader，不改Mac全局代理或App原请求。
 
-源码接续基线：分支 v2，快照 cecbe2235228194daec818cb39fbe83dcd025f17；main d2fcc59dc321cfa74d88cb482e0d021b0edfe225。更新时间 2026-11-09T18:12:28.523551+00:00。当前HEAD与其他任务未提交成果均保留；本轮交付以R305源码快照/实际安装身份和R310/R311验收收据为准，未提交、推送、发布或合入main。
+源码接续基线：分支 main，快照 9b42cd8862b0eff87e048ab419b033b7d1d29df9；main 9b42cd8862b0eff87e048ab419b033b7d1d29df9。更新时间 2026-11-10T05:33:13.029099+00:00。本地main/v2已快进合并至9b42cd8；新一轮未提交改动独立记录。旧R305/R310/R311仅为历史交付证据，不能代表本轮新源码通过；未推送或发布。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- 本轮设备验收限定Android/iOS/Harmony三台模拟器，选定业务样本与本机交付验收已闭合；当前不操作真机。
-- 真机支持仍属产品目标，后续获得对应证据再宣称；当前不操作用户真机。
-- 不得新增单测或以单测数量推进任务；保留已有检查，不冒充已执行。
-- 本地基线已提交；新一轮修改前核对实际分支、工作区新增改动与文件所有权，保留其他任务成果。
+- 本轮仅Android、iOS、Harmony三台模拟器；不操作真机。
+- 执行当前仓库全部适用Lab、原Demo、扩展样例和明确参数的性能负载，登记原用例ID×平台；不以历史收据回填。
+- 父线程统一调度设备与本机Engine/CLI/Studio换装；子线程仅在互不重叠的源码范围工作，使用GPT-6.1 Sol / high。
+- 不增加旧协议/旧数据reader，不恢复旧执行器，不削弱断言、不自动重放未知输入；不修改Mac全局代理或App原请求。
+- 清理不兼容历史和可重建的过期构建输出，保留有效配置、凭证、当前资产、原始失败证据及其他任务资源，不备份复制。
+- 资源列表和历史清理已部署验收；仍受真机或其他拥有者阻塞的历史记录保留，具体数量见当前清理账本，不强制释放。
+
+### 本轮固定分母与实际结果
+
+固定 82 个注册用例，展开 210 个适用格。底层实际结果：207 通过、3 失败、0 未确定、0 未执行。
+
+原始资格通过 208 格，其中正例 207 格、唯一原视觉负资格 1 格。负资格的底层失败保留。
+
+按用户批准的实际阻挡流程，固定清单中发布必需 207 格，资格通过 207 格，未通过 0 格；平台能力专项 3 格，实际结果 1 通过、2 失败。分类不改变原始结果，也不代表公共工作流或全产品已验收。
+
+| 集合 | 适用格 | 通过 | 失败 | 未确定 | 未执行 |
+|---|---:|---:|---:|---:|---:|
+| demo-cases | 82 | 82 | 0 | 0 | 0 |
+| demo-extension | 3 | 3 | 0 | 0 | 0 |
+| lab-bench | 12 | 12 | 0 | 0 | 0 |
+| lab-main | 108 | 106 | 2 | 0 | 0 |
+| lab-qualification | 5 | 4 | 1 | 0 | 0 |
+
+固定210格的原始结果仍为207通过、3失败，资格208格。用户明确批准实际阻挡处理流程；原任意自定义拦截能力3格统一列为诊断（iOS通过、Android/鸿蒙失败），发布必需207格取得207个资格，其中206正例及1原视觉负向资格。新持续阻挡场景另列补验，不回填固定清单；各格保留各自真实运行身份，不能由该case矩阵宣称全产品或R13同包整体通过。
+
+来源：[.checks/full-regression-20261109/inventory/current-runtime-summary.json](../.checks/full-regression-20261109/inventory/current-runtime-summary.json)<br>[.checks/full-regression-20261109/inventory/current-remaining-evidence-review.json](../.checks/full-regression-20261109/inventory/current-remaining-evidence-review.json)。
+
+实际阻挡流程验收：按实际阻挡处理流程验收（推荐）。原任意自定义触摸拦截的点击前拒绝用例、断言和逐平台真实结果保留；iOS通过，Android/鸿蒙未通过。三格统一列为平台能力专项，不计为发布必需格，固定210格原始分母及底层结果不变。
+
+持续阻挡补验状态：三端已实测：持续阻挡各保留1条明确失败，后续独立用例各1条通过；57份原始证据已核对，30个输入全部结算；[.checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json](../.checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json)。
+
+本轮作者就绪条件修正：仅Demo键盘项增加显式键盘出现等待、iOS execution的overlay分支增加已知遮罩隐藏等待；原输入及全部必需断言保留。已验证删除新增等待后精确还原原文件SHA和编译回调AST。Android/Harmony既有键盘格仍是原作者定义的本轮证据，未冒称新等待字节也在这两端重跑。
+
+### 公共工作流与当前安装边界
+
+18类原公共工作流已逐项复核当前事实、原范围实证与拥有层依赖，复核映射和复用边界保留。W05真实字段修改交付、W07断点续跑、W14选定B站业务与五平台只读链、W16双项目及双节点已完成本轮实际验证；最后W08原复杂目标完成，生成同一资产经2次禁止模型资格运行、人工冻结、2次零模型固定回归，共20项业务检查、85输入全部结算、121份完整载荷验证，所有必需资源关闭。W06录制来源、未知写拒绝发布、编辑冲突以及XMind/SDK等不变链路保留原实证及明确依赖审查，未冒称18类在R16下全部重新执行。原210格、能力专项和历史失败均保留；本轮范围闭合不等于全部历史业务组合或真机已验收。
+
+工作流复核记录：[.checks/full-regression-20261109/final-closeout/parent-final-review.json](../.checks/full-regression-20261109/final-closeout/parent-final-review.json)。
+
+Engine/CLI/插件/Studio已同源换装R16；该批修复DevEco官方可执行文件身份及运行标记与端口不一致时的进程/监听端口核实，真实刷新后鸿蒙被确认为simulator，三端持续阻挡补验已执行。原210格仍按各自批次与封存身份，不冒称R16整套重跑。随后只更新验收文档，不因此改变已安装二进制身份。
+
+当前安装包来源：[.checks/full-regression-20261109/build-r16/plugin/build-receipt.json](../.checks/full-regression-20261109/build-r16/plugin/build-receipt.json)<br>[.checks/full-regression-20261109/build-r16/studio/build-receipt.json](../.checks/full-regression-20261109/build-r16/studio/build-receipt.json)。
+
+固定20测量+3预热、4指标均保留：AH8格/184样本，R10 iOS4格/92样本真实通过；三端共12指标/276样本。R10原生沿用R9字节，iOS点击P50/P95=511.93/641.84ms，20字替换2356.78/2499.35ms；路由/准备均正式关闭。与R5非受控交替对照，不宣称整套提速。
+
+基准依赖与样本证据：[.checks/full-regression-20261109/inventory/benchmark-dependency-evidence-review.json](../.checks/full-regression-20261109/inventory/benchmark-dependency-evidence-review.json)。
+
+本轮补验后的三个原生准备、抓包会话和后端路由均正式关闭；Engine正常停止后再次执行离线维护，运行、报告、输入、抓包、设备登记归零。作者资产、模型配置、证书及所需基线文件前后hash相同；DB quick_check=ok、外键0；R16 Engine已重新启动，Studio窗口已打开，设备清单仍为空。原外部未知效果不被改判。
+
 
 ### 最近完整模拟器记录（历史候选，非当前通过声明）
 
@@ -30,21 +75,20 @@
 | 8e92c66f | Harmony 模拟器 | 26 | 3 | 6 | 35 | [.checks/v2-8e92-harmony-simulator-acceptance-20261101/](../.checks/v2-8e92-harmony-simulator-acceptance-20261101/) |
 
 - 以上是最后保留的同候选原35条Lab完整矩阵，95项检查另见原报告；不是当前源码全部结果。
-- 后续e4d34a1a等候选保留定向记录；本轮已实查并运行1e0ba5cb，当前首轮5条表单与其余30条仍分开记录，未合并成完整通过。
-- main旧Demo与Lab不是等价集合；不能用这张表计算v2相对main的速度或正确率。
-- 历史验收之后的源码已纳入 dd493aa5 本地快照；历史包仍不能代表该快照，接手时只做必要的源码与安装物对应核对。
+- 本节 2026-11-01 原35条记录与旧候选只供追溯，不进入本轮固定210格的通过数；当前36条主Lab按真实collector登记。
+- main旧Demo与Lab不是等价集合，不能互相替代或计算不同工作负载的性能优劣。
 - 旧验收账本完整保存在research/history/acceptance-ledger-before-consolidation-20261101.json；原收据不改写。
 
 ## 执行顺序
 
-本轮 Goal 已完成。从当前v2工作区、安装包与唯一落实清单接续后续新增需求；原70格未选业务轴和真机等未执行范围继续保留，不回填为通过。
+三端实际阻挡流程已闭合；在不重复稳定绿项和不新增故障注入的前提下，优先补原复杂模型业务与录制工作流的当前缺证条款，核对其余原条款，完成最终清理。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
-| A：完整工作流先跑通 | M0-01、M0-02、M1-01～05、M2-01～03、M2-05、M3-01/03/04、M4-01/03、M8-01 | 三模拟器完成同一固定竖切，普通失败后继续，网络与UI结果有证据；不以所有模块重写作为前置。本批只闭合这些任务中竖切必需部分，不把所有子项全部做完当开跑前置。 |
-| B：多入口与智能产物可复用 | M1-06、M2-04、M3-02/05、M4-02/04、M5-01～04 | 独立Studio、Dev交接、手工调试、自然语言探索使用同一资产；关闭模型能复跑合格用例。 |
-| C：业务替代与通用性 | M5-05、M6-01～05 | 实际B站数据/SDK/平台链及另一类工作流完成；独立App不依赖业务扩展；旧资产迁移有真实样本。 |
-| D：团队与发布 | M7-01/02、M8-02/03 | 本机、业务、团队分层验收；更新和报告实际可用；只对有证据的设备能力声明支持。 |
+| 1 清理与拥有层复核 | 历史数据、全部三端执行链、网络、当前作者与入口 | 无兼容reader；当前拥有权不被删除；具体问题在拥有层修复并经父审。 |
+| 2 修复批次构建与换装 | 每个实际批次绑定生成合同、执行器、Worker、Engine、CLI、Studio身份 | 该批源码、构建与安装收据对应；既有其他批次通过不升级为新批次整套通过。 |
+| 3 完整实际回归 | 固定清单的Lab、原Demo、扩展及性能；跨App通用性 | 逐case×平台结果、真实证据、输入结算与资源关闭，普通失败继续独立项。 |
+| 4 修复、复验和出炉 | 原失败定向复验、受影响完整集合、文档与工作区 | 完整分母必需项实际通过；剩余能力边界清楚；未达标不宣布完成。 |
 
 批次不是互相等待全部完成的瀑布。优先使用已有实现，数据准备和独立界面工作可并行；同一条设备调用链与公共 schema 由明确 owner 集成。
 
@@ -56,91 +100,17 @@
 4. 遇到错误在拥有该语义的层修复，保留原失败样本；不要用重试、延时、默认值或Lab特例掩盖。
 5. 停止点是任务卡的用户可观察结果及约定验收；外部阻塞记录具体事实，其他独立任务继续。
 6. 仅更新本清单的机器源requirements.json并生成，不追加新的进度MD或最终方案。
-7. 本轮已获全部待提交内容的本地提交授权，快照位于 v2，未推送或合并。下一轮共享本机换装沿用用户已给授权并统一调度；提交、外部发布和破坏性操作按届时明确授权执行，不反复为每个候选要求换装确认。
+7. 本轮工作保留在本地 main 的未提交改动中；文档不授予提交、推送、发布、部署、设备或系统资源操作权限。执行范围与调度沿用用户明确授权及当前拥有权。
 
 每项分别记录source、build/package、install、runtime/business四层证据；没有当前实际运行记录就保持待验。任务数不等于工时，不报虚假的整体完成百分比。
 
-## 下一轮 Goal 启动配置
-
-本轮Goal已完成：37/37本地验收，范围为三模拟器、选定业务样本与本机交付。以下模型/席位规则保留为后续新增工作参考，不表示仍有待启动的本轮任务。
-
-按用户2026-11-05最新选择，主线程当前Sol high，后续所有子线程GPT-6.1 Sol high。
-
-| 执行角色 | 模型 | 推理程度 | 职责 |
-|---|---|---|---|
-| 主线程 | GPT-6.1 Sol | high | 产品边界、根因判断、公共合同、跨端集成、审查与完成判断 |
-| Engine / iOS / Harmony / 网络子线程 | GPT-6.1 Sol | high | 已有失败证据涉及状态机、异步回执、平台约束及网络生效语义 |
-| Android / Worker / Studio与入口 / 业务扩展子线程 | GPT-6.1 Sol | high | 在明确合同和任务卡下分析、实现、修复并交付可检查结果 |
-
-用户最新明确选择：主线程当前 high，所有后续子线程统一 Sol / high。此设置取代此前按平台区分 xhigh/high 的安排，不据此承诺固定速度或成功率。
-
-依据：[OpenAI 模型选择指南](https://developers.openai.com/api/docs/guides/model-selection)；[GPT-6.1 Sol 模型说明](https://developers.openai.com/api/docs/models/gpt-6.1-sol)；[推理程度与延迟权衡](https://developers.openai.com/api/docs/guides/deployment-checklist)。
-
-### 主线程与八个编码席位
-
-下表是写入范围上限，不是整目录重写指令。派单时从任务卡挑出实际文件、生产者/消费者及验收样本。同一文件同时只有一个写入者；所有生成输出均排除在子线程直接编辑范围之外，由主线程运行正式生成器。跨目录改动先交给该目录 owner，空闲后可明确移交，不靠两个线程同时改同一文件。
-
-- 拥有 PRODUCT-PLAN、requirements.json 及生成的落实清单；维护每卡实际改动、当前证据和剩余项。所有子线程的结论由主线程查 diff、上游输入、下游消费及实际结果后确认。
-- 拥有 contracts/**、公共错误/选择器/平台合同、生成器及输出、lab/spec.yaml、lab/bench/**、scripts/** 和 packaging/**；先复用当前合同。只在具体失败或需求证明不合理时调整，给各端同步明确的新字段与语义，不添加兼容分支。
-- 未分配的共享路径由主线程负责或显式转交，包括公共 provider、runtimecontrol/localipc、依赖清单与锁文件。主线程安排公共合同和实现一起交付，避免等所有模块重构完才开始调用。
-- 共享 Engine、CLI 插件、Studio 的打包换装只有一个调度者。主线程可以指定一名执行者操作三台模拟器，主线程继续复核；指定期间不得从另一个线程并行换包或操作同一设备。
-
-| 席位 | 负责结果与任务卡 | 推理 | 写入边界 | 首批可审查交付 |
-|---|---|---|---|---|
-| 1 · Engine与执行调度 | M0、M1恢复、M2调度/报告；与席位5协作M5目标执行 | high | engine/internal/{authority,orchestrator,store,lifecycle,api,appsource,events,evidence,executiontrace,diagnostics}/**；engine/cmd/vilox-engine/** | 沿实际请求串起调度→输入→回执→报告；普通失败后继续、设备隔离、未知历史与后续新操作分开。保留原失败样本；API适配也由本席位写。 |
-| 2 · Android | M1三端共同行为、M8 Lab与性能 | high | device/android/**；engine/internal/providers/android/**；lab/app/android/** | 先解决原失败/无法判定项；交付真实定位、完整文本、滚动/坐标、动作结果与当前Lab场景。Android VPN/JNI桥由本席位按网络owner合同实现。 |
-| 3 · iOS | M1三端共同行为、M8 Lab与性能 | high | device/ios/**；engine/internal/providers/ios/**；lab/app/ios/** | 以原失败步骤验证XCTest与WebView调用、文本追加和长值、动作回执及会话恢复。模拟器验收不冒充真机；复用设备适配层。 |
-| 4 · Harmony | M1三端共同行为、M8 Lab与性能 | high | device/harmony/**；engine/internal/providers/harmony/**；lab/app/harmony/** | 查UiTest真实读写与控件身份、文本和滚动行为，完成对应Lab场景；以当前鸿蒙调用证据修复，避免移植其他端假设。 |
-| 5 · Worker与智能产物 | M2运行/资产、M5模型/复用/SDK；M4录制 | high | worker/**；engine/internal/{workersup,model,recording,appsdk,webview}/**；lab/tests/**；lab/app/web/** | 把自然语言/录制/Dev交接落实为同一可编辑用例资产，模型退出后能复跑；修实际Worker/SDK链路。orchestrator/API改动交席位1，不新增单测。 |
-| 6 · 网络与Mock | M3全链路、M8业务后端 | high | engine/internal/netplane/**（排除bilibili/**）；engine/internal/{proxyroute,devicehostroute,vpntunnel,flowdecode}/**；lab/server/** | 按当前环境建立路由，验证Mock生效屏障、设备隔离、原始/生效报文及UI/网络断言。宿主共享vpntunnel归本席位，Android原生桥归席位2。 |
-| 7 · Studio与统一入口 | M4全部、M2报告界面、M3调试界面、M5配置界面 | high | desktop/**；engine/cmd/{vilox,vilox-ui-bridge}/**；engine/internal/{cli,mcpserver,client,webui}/**（cli排除gradationair/**）；skills/** | 任务工作台能真实发起、观察、继续和复跑；CLI/MCP消费相同事实。修界面及入口的实际断链，不在UI另写状态机；更新测试使用说明。 |
-| 8 · 业务扩展与迁移 | M6全部，与席位5/7协作M5交接/SDK | high | extensions/**；engine/internal/extensions/**；engine/internal/netplane/bilibili/**；engine/internal/cli/gradationair/** | 平台CLI、业务资产、协议解码和旧样本转换留在正确扩展边界；用真实样本核对搜索及另一日常场景。通用Test不引入KNTR源码知识；不以Lab替代内部链路证明。 |
-
-后续席位复用及边界：
-
-- M7 Hub团队能力没有删除。席位1完成首轮执行链收口后，主线程复用该席位处理 engine/internal/hub/** 和 engine/cmd/vilox-hub/**；主线程与席位7接入证据共享、Studio入口及发布材料。不为Hub增加第九个活跃子线程，也不让其他七席全部等待Hub。
-- Lab不单开第九席：三端靶场分属席位2/3/4，共用Web/现有业务用例属席位5，后端属席位6，场景定义和性能对照由主线程整合。
-- 对其他仓库的Vilox Dev改动，先定位已有独立会话/分支和授权，由主线程确认文件所有权后派单。当前仓库的交接合同可以先完成，不能直接覆盖其他会话的Dev成果。
-- 每次派单包含目标/不在范围、精确写入文件、现有合同、先修样本、验收出口。子线程完成后报告实际修改、调用结果、失败和未验项；不能只交一份评估，也不能自行宣布整张跨模块任务卡已完成。
-
-### 启动与集成顺序
-
-1. 核对当前v2和本地快照后的差异，阅读产品方案、本清单及历史失败原件。确认旧子线程是否仍写文件，先分配所有权；不从头再做一轮全产品方案，也不重新证明已明确的历史事实。
-2. 主线程先定本批可复用接口和原失败样本，将有清楚输入/输出的任务立即并行派给最多八席。依赖不清的席位先做本范围内独立实现，禁止虚构公共接口或为凑八个而并发改同一链路。
-3. 首批目标是一条实际工作流：选择现有App→当前环境网络接入/Mock→真实操作→UI与网络断言→一次失败后继续独立用例→查看报告→保存复跑。当前已有代码能用就直接跑，边调用边定位归属。
-4. 子线程做必要的受影响检查；主线程按可运行功能批次合并审查、生成合同、构建一次并统一换装。沿用已给的本机换装授权，候选来源记录一次即可；发现新差异才重新核对。不并发跑八套全仓构建。
-5. 指定唯一设备操作owner，在一条协调执行链中并发跑Android、iOS、Harmony三个模拟器。各端普通用例失败继续后续独立项；一端环境阻塞不拖住另两端。其他线程继续静态分析和代码修复，不抢设备或切换共享Runtime。
-6. 原失败场景先复验，再跑同一固定完整集合；按端记录结果和找控件/读取/输入/等待/断言各阶段时间，比较相同样本与相同设备。可靠性未证明前不以耗时下降宣称优化。
-7. 工作流A跑通后继续B/C/D，不把一次Lab全绿当结束；复用空闲席位补Hub、业务迁移与交付。主线程持续更新这份落实清单，处理自身审查发现后再验受影响路径，避免只有子线程自证。
-
-### 完成判据
-
-- 37张任务卡全部有当前源码改动/已满足项、必须的实际证据和剩余结论。已有实现经过核对即可计入，不要求为每卡重写；有必需未验或外部阻塞时，整体仍未完成。
-- 当前授权设备范围是三台模拟器。真机支持的产品目标保留，真机实测在本轮范围外，不为等待真机占住本Goal；交付报告明确只对已验范围下结论。
-- 完整工作流、独立业务扩展、团队交付各自按任务卡验收。B站或Dev缺真实输入/环境时明确记录缺哪项并继续其他任务；不能拿伪造业务数据或Lab通过替代其必需证明。
-- 不新增单测；实际调用与固定完整场景是本轮证据重点，保留必要的编译、类型/契约和diff检查。source、build/package、install、runtime/business四层分开，禁止旧包/旧结果冒充当前通过。
-- 不添加兼容逻辑、Demo/包名特例或未经证明的兜底；不弱化断言、不靠无依据的延时/重试跑绿，不重放可能已发生的输入。性能、准确性与稳定性一并观察。
-- 主线程最终检查所有跨层差异和实际交付物，关闭本轮自己的资源并给出可复跑入口、按端结果、遗留范围。Goal完成不是“代码已写”或“文档已定稿”；未经授权不推送、发布或合入main。
-
-### 可直接交给主线程的 Goal 文本
-
-~~~text
-执行 Vilox Goal，在当前 v2 上完整落实 docs/PRODUCT-PLAN.md 与 docs/IMPLEMENTATION-MATRIX.md 的37张任务卡及最新用户修正。已有 v2 实现先核对复用，不另建 v3 引擎，不追加另一份产品方案或进度文档。
-
-主线程使用用户当前选择的 GPT-6.1 Sol / high。最多同时运行8个 GPT-6.1 Sol 子线程，全部使用 high。按落实清单的写入边界派单，子线程自己分析并写代码，主线程独立复核合同、上下游、最终diff和证据。Hub与后续任务复用空闲席位。
-
-先用当前实现串通完整工作流并修复原失败样本，不等待所有模块重写。共享合同/生成器/打包由主线程整合；本机共享换装沿用我已给的授权，一批可运行变更统一换装，不为每个候选反复问我。模拟器操作只交一个owner调度，三个平台并发；其他子线程不得抢设备或更换共享Runtime。
-
-当前只验证Android、iOS、Harmony三台模拟器，不使用真机，不新增单测。实际调用优先，失败继续后续独立用例，一端受阻继续其他端。记录分端正确性、稳定性和各阶段耗时；原失败修复后完成同一固定完整集合，再完成独立业务扩展、AI资产复跑、团队与交付任务。用当前证据区分源码、构建、安装和实际业务运行，不用旧包、Lab结果或静态检查代替未执行的验收。
-
-不得新增兼容逻辑或业务特例，不为跑绿弱化断言、盲目重试或重放未知输入。保留其他任务修改及资源所有权。遇到不合理设计在所属层整体修正；遇到外部阻塞写清缺项并继续独立工作，不虚报完成。持续更新唯一落实清单，直至本轮约定范围和必需验收闭合。不得自动推送、发布或合入main。
-~~~
-
 ## 任务总表
 
-“部分实现”表示已有相关源码，不代表本卡每项已实现；“待当前版本验证”表示尚无完整当前交付证据。每次更新必须写明实际改动、验收范围和剩余项。
+下列任务卡的状态与收据沿用各卡原约定的本地验收范围，不代表本轮固定回归或公共工作流已完成。“部分实现”表示已有相关源码；“待当前版本验证”表示尚无完整当前交付证据。当前全产品结论以上方本轮汇总为准。
 
-| ID | 交付结果 | 源码状态 | 验收状态 | 依赖 |
+源码状态列保留接续基线的盘点结果；当前改动、收据和未闭合项见每卡及上方本轮结果，不能把这一列当成当前完成比例。
+
+| ID | 交付结果 | 接续基线源码状态 | 验收状态与范围 | 依赖 |
 |---|---|---|---|---|
 | M0-01 | 固定可比较的执行样本与全链路分段时间 | 部分实现 | 已有本地收据（不代表真机） | 无 |
 | M0-02 | 收敛公共合同和模块归属 | 部分实现 | 已有本地收据（不代表真机） | 无 |
@@ -452,11 +422,11 @@ R184父线程按原两条验收复核R107实际SDK回执丢失/零重发/隔离�
 **实际验收：**
 
 - Web表单、跨域iframe和原生返回实际完成；图像文字不冒充树文本。
-- 已授权App弹层处理后任务继续；系统权限需人工时其他设备继续。三端分别实测临时遮罩可见、自动消失、重新定位点击与计数；原永久遮罩反例独立保留，不用新通过替换旧失败。
+- 已授权App弹层按目标处理并核对结果；系统权限需人工时其他设备继续。临时遮罩消失后重新定位并点击；已知持续遮罩超时须明确失败、目标零点击、保留现场并继续独立用例。任意自定义拦截的提前拒绝作为平台能力专项，原用例/断言/结果全部保留。
 
 **边界：**按当前任务与目标区分临时等待、业务模态操作、保留错误、不阻挡目标的浮层；执行器不内置App特例，不自动关闭所有弹窗，不以模型confidence充当真实命中。
 
-**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/ios-full35-r15/parent-audit.json](../.checks/goal-workflow-20261101/ios-full35-r15/parent-audit.json)<br>[.checks/goal-workflow-20261101/ios-full35-r17-02/parent-audit.json](../.checks/goal-workflow-20261101/ios-full35-r17-02/parent-audit.json)<br>[.checks/goal-workflow-20261101/harmony-full35-r17/suite-report.get.json](../.checks/goal-workflow-20261101/harmony-full35-r17/suite-report.get.json)<br>[.checks/goal-workflow-20261101/android-occlusion-r17/draft-report.get.json](../.checks/goal-workflow-20261101/android-occlusion-r17/draft-report.get.json)<br>[.checks/goal-workflow-20261101/temporary-overlay-r19/parent-runtime-audit.json](../.checks/goal-workflow-20261101/temporary-overlay-r19/parent-runtime-audit.json)<br>[.checks/goal-workflow-20261101/ios-occlusion-r19/parent-review.json](../.checks/goal-workflow-20261101/ios-occlusion-r19/parent-review.json)<br>[.checks/goal-workflow-20261101/harmony-permanent-overlay-r19d-run/draft-run.details.json](../.checks/goal-workflow-20261101/harmony-permanent-overlay-r19d-run/draft-run.details.json)<br>[.checks/goal-workflow-20261101/permanent-occlusion-r29/parent-review.json](../.checks/goal-workflow-20261101/permanent-occlusion-r29/parent-review.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-denial-parent-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-denial-parent-readback.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-official-android-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-official-android-readback.json)<br>[.checks/goal-workflow-20261101/r68-project-app-scope/parent-source-review.json](../.checks/goal-workflow-20261101/r68-project-app-scope/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-live-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-live-readback.json)<br>[.checks/goal-workflow-20261101/r70-current-workflow/parent-current-workflow-acceptance.json](../.checks/goal-workflow-20261101/r70-current-workflow/parent-current-workflow-acceptance.json)<br>[.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-runtime-review.json](../.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-runtime-review.json)<br>[.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-live-model-review.json](../.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-live-model-review.json)<br>[.checks/goal-workflow-20261101/r148-worker-exit/post-exit-recovery/post-exit-sealed-report-response.json](../.checks/goal-workflow-20261101/r148-worker-exit/post-exit-recovery/post-exit-sealed-report-response.json)<br>[.checks/goal-workflow-20261101/r150-android-dialog-actionability/parent-source-review.json](../.checks/goal-workflow-20261101/r150-android-dialog-actionability/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r150-android-actual/parent-popup-runtime-review.json](../.checks/goal-workflow-20261101/r150-android-actual/parent-popup-runtime-review.json)<br>[.checks/goal-workflow-20261101/r150-native-target-regression/parent-runtime-review.json](../.checks/goal-workflow-20261101/r150-native-target-regression/parent-runtime-review.json)<br>[.checks/goal-workflow-20261101/r275-ios-overlay-actual/parent-evidence-verification.json](../.checks/goal-workflow-20261101/r275-ios-overlay-actual/parent-evidence-verification.json)<br>[.checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json](../.checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json)<br>[.checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json](../.checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json)<br>[.checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json](../.checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json)
+**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/ios-full35-r15/parent-audit.json](../.checks/goal-workflow-20261101/ios-full35-r15/parent-audit.json)<br>[.checks/goal-workflow-20261101/ios-full35-r17-02/parent-audit.json](../.checks/goal-workflow-20261101/ios-full35-r17-02/parent-audit.json)<br>[.checks/goal-workflow-20261101/harmony-full35-r17/suite-report.get.json](../.checks/goal-workflow-20261101/harmony-full35-r17/suite-report.get.json)<br>[.checks/goal-workflow-20261101/android-occlusion-r17/draft-report.get.json](../.checks/goal-workflow-20261101/android-occlusion-r17/draft-report.get.json)<br>[.checks/goal-workflow-20261101/temporary-overlay-r19/parent-runtime-audit.json](../.checks/goal-workflow-20261101/temporary-overlay-r19/parent-runtime-audit.json)<br>[.checks/goal-workflow-20261101/ios-occlusion-r19/parent-review.json](../.checks/goal-workflow-20261101/ios-occlusion-r19/parent-review.json)<br>[.checks/goal-workflow-20261101/harmony-permanent-overlay-r19d-run/draft-run.details.json](../.checks/goal-workflow-20261101/harmony-permanent-overlay-r19d-run/draft-run.details.json)<br>[.checks/goal-workflow-20261101/permanent-occlusion-r29/parent-review.json](../.checks/goal-workflow-20261101/permanent-occlusion-r29/parent-review.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-denial-parent-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-denial-parent-readback.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-official-android-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-official-android-readback.json)<br>[.checks/goal-workflow-20261101/r68-project-app-scope/parent-source-review.json](../.checks/goal-workflow-20261101/r68-project-app-scope/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-live-readback.json](../.checks/goal-workflow-20261101/r66-bilibili-business/permission-allow-live-readback.json)<br>[.checks/goal-workflow-20261101/r70-current-workflow/parent-current-workflow-acceptance.json](../.checks/goal-workflow-20261101/r70-current-workflow/parent-current-workflow-acceptance.json)<br>[.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-runtime-review.json](../.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-runtime-review.json)<br>[.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-live-model-review.json](../.checks/goal-workflow-20261101/r149-simulator-acceptance/parent-popup-live-model-review.json)<br>[.checks/goal-workflow-20261101/r148-worker-exit/post-exit-recovery/post-exit-sealed-report-response.json](../.checks/goal-workflow-20261101/r148-worker-exit/post-exit-recovery/post-exit-sealed-report-response.json)<br>[.checks/goal-workflow-20261101/r150-android-dialog-actionability/parent-source-review.json](../.checks/goal-workflow-20261101/r150-android-dialog-actionability/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r150-android-actual/parent-popup-runtime-review.json](../.checks/goal-workflow-20261101/r150-android-actual/parent-popup-runtime-review.json)<br>[.checks/goal-workflow-20261101/r150-native-target-regression/parent-runtime-review.json](../.checks/goal-workflow-20261101/r150-native-target-regression/parent-runtime-review.json)<br>[.checks/goal-workflow-20261101/r275-ios-overlay-actual/parent-evidence-verification.json](../.checks/goal-workflow-20261101/r275-ios-overlay-actual/parent-evidence-verification.json)<br>[.checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json](../.checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json)<br>[.checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json](../.checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json)<br>[.checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json](../.checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json)<br>[.checks/goal-workflow-20261101/r235-parent-runtime/full-regression-20261109-lab-report-result.json](../.checks/goal-workflow-20261101/r235-parent-runtime/full-regression-20261109-lab-report-result.json)<br>[.checks/full-regression-20261109/actual/parent-sealed-report-review-r10-ui-readiness.json](../.checks/full-regression-20261109/actual/parent-sealed-report-review-r10-ui-readiness.json)<br>[.checks/full-regression-20261109/actual/parent-sealed-report-review-r10-execution-readiness.json](../.checks/full-regression-20261109/actual/parent-sealed-report-review-r10-execution-readiness.json)<br>[.checks/full-regression-20261109/keyboard-readiness-correction/compiled-author-proof.json](../.checks/full-regression-20261109/keyboard-readiness-correction/compiled-author-proof.json)<br>[.checks/full-regression-20261109/execution-readiness-correction/compiled-author-proof.json](../.checks/full-regression-20261109/execution-readiness-correction/compiled-author-proof.json)<br>[.checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json](../.checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json)<br>[.checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json](../.checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json)
 
 **本轮实际改动：**iOS在输入前独立调用原生daemon命中查询并核对完整AX身份，原遮挡样本严格三断言已通过；保留原首点击not_applied和移除后同目标applied证据。 用户澄清正常流程应等待遮罩消失；原生作者API新增state:hidden，直接使用已有Engine条件等待；三端Lab新增独立自动消失遮罩，旧失败样本不变。 用户再次强调通用性，产品方案明确上述四类处置；统一自动处置入口仍是部分实现，不能以Lab通过宣称全部完成。
 R66已按用户明确授权，在原Android模拟器通过正式Studio将本次控制限定到系统权限页，实际拒绝不需要的照片/视频权限并取得settled_ok回执；临时系统准备5/5资源已关闭有proof，项目及当前prepare均恢复为仅B站。此为手工处置实证，不代表通用自动弹窗处置完成。
@@ -467,8 +437,9 @@ R70按用户明确修正，照片/视频权限已实读为允许。原协议初�
 R149显式App弹层处置已贯通Worker作者API、结构化AuthorPlan合同、静态TS生成器和模型草稿提示，并统一实装候选8dee7b03。三模拟器同一冻结4case并发12/12、39检查通过、57输入全部settled_ok；父线程逐份读取并校验51个处置附件，证明一次关闭、临时消失后fresh定位、缺席零处置输入、非阻挡继续。真实case.planDraft产生ui.handleInterruption并保留明确UI业务检查，生成稿未执行/未资格。
 R150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。
 R280父审联结既有三端Web表单/iframe/原生返回、图像文字独立来源、已授权App弹层和临时遮罩证据；新增同一构建iOS系统扩展审批pending期间，鸿蒙独立执行原2检查pass、7输入结算及8资源关闭，随后系统审批完成。仅证明权限等待不阻塞另一端；不证明Mac网络隔离或iOS抓包成功。永久遮罩旧失败独立保留。
+R16在用户明确调整验收范围后补齐上述三端实际阻挡负向流程；原自定义拦截专项真实结果保留，不再阻塞该卡已约定范围。
 
-**尚缺：**原卡条款已完成对应本地验收；不扩大为所有平台、任意自定义拦截或完整产品通过。
+**尚缺：**原任意自定义触摸拦截点击前拒绝专项：iOS通过，Android/鸿蒙仍失败；按用户明确批准独立列为诊断。实际阻挡流程的三端补验已闭合；此资格不等于识别所有未知自定义遮挡或自动处理所有系统授权。
 
 ### M2-01 · 保持常驻Worker而隔离每次尝试
 
@@ -808,13 +779,14 @@ R195父独立审查并统一安装10d038候选后，原三模拟器实跑。Andr
 
 **边界：**不隐藏原始内容，不把decoder示例返回当真实业务解码。
 
-**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/protobuf-field-editor-source-20261102/parent-source-review.json](../.checks/goal-workflow-20261101/protobuf-field-editor-source-20261102/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r45-protobuf-workflow/actual-workflow.json](../.checks/goal-workflow-20261101/r45-protobuf-workflow/actual-workflow.json)<br>[.checks/goal-workflow-20261101/r46-protobuf-workflow/actual-workflow.json](../.checks/goal-workflow-20261101/r46-protobuf-workflow/actual-workflow.json)<br>[.checks/goal-workflow-20261101/r53-proto-lab-ios/actual/parent-review.json](../.checks/goal-workflow-20261101/r53-proto-lab-ios/actual/parent-review.json)<br>[.checks/goal-workflow-20261101/r53-proto-lab-harmony/r2/actual/parent-review.json](../.checks/goal-workflow-20261101/r53-proto-lab-harmony/r2/actual/parent-review.json)<br>[.checks/goal-workflow-20261101/r54-capture-ingress/parent-source-review.json](../.checks/goal-workflow-20261101/r54-capture-ingress/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r55-actual-preparation/parent-studio-protocol-review.json](../.checks/goal-workflow-20261101/r55-actual-preparation/parent-studio-protocol-review.json)<br>[.checks/goal-workflow-20261101/r55-actual-preparation/parent-android-protobuf-actual-review.json](../.checks/goal-workflow-20261101/r55-actual-preparation/parent-android-protobuf-actual-review.json)<br>[.checks/goal-workflow-20261101/r57-actual-preparation/parent-aggregate-review.json](../.checks/goal-workflow-20261101/r57-actual-preparation/parent-aggregate-review.json)<br>[.checks/goal-workflow-20261101/r58-preserve-absent-user-agent/parent-source-review.json](../.checks/goal-workflow-20261101/r58-preserve-absent-user-agent/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r58-actual-preparation/parent-harmony-original-ten-review.json](../.checks/goal-workflow-20261101/r58-actual-preparation/parent-harmony-original-ten-review.json)<br>[.checks/goal-workflow-20261101/r58-actual-preparation/parent-android-ab-report-review.json](../.checks/goal-workflow-20261101/r58-actual-preparation/parent-android-ab-report-review.json)<br>[.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-ui-observation.json](../.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-ui-observation.json)<br>[.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-byte-verification.json](../.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-byte-verification.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/binary-flow-read-response.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/binary-flow-read-response.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/r168-body-binary.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/r168-body-binary.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-review.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-review.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-byte-oracle/actual-byte-oracle.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-byte-oracle/actual-byte-oracle.json)<br>[.checks/goal-workflow-20261101/r170-stream-proof/actual/audit-result.json](../.checks/goal-workflow-20261101/r170-stream-proof/actual/audit-result.json)<br>[.checks/goal-workflow-20261101/r169-chunk-capture/parent-source-review.json](../.checks/goal-workflow-20261101/r169-chunk-capture/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r204-grpc-replay-actual/parent-final-review.json](../.checks/goal-workflow-20261101/r204-grpc-replay-actual/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r205-ascii-replay-actual/original-failure-reviewed.json](../.checks/goal-workflow-20261101/r205-ascii-replay-actual/original-failure-reviewed.json)<br>[.checks/goal-workflow-20261101/r206-parent-integration/parent-source-review.json](../.checks/goal-workflow-20261101/r206-parent-integration/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r206-parent-integration/actual/parent-final-review.json](../.checks/goal-workflow-20261101/r206-parent-integration/actual/parent-final-review.json)
+**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/protobuf-field-editor-source-20261102/parent-source-review.json](../.checks/goal-workflow-20261101/protobuf-field-editor-source-20261102/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r45-protobuf-workflow/actual-workflow.json](../.checks/goal-workflow-20261101/r45-protobuf-workflow/actual-workflow.json)<br>[.checks/goal-workflow-20261101/r46-protobuf-workflow/actual-workflow.json](../.checks/goal-workflow-20261101/r46-protobuf-workflow/actual-workflow.json)<br>[.checks/goal-workflow-20261101/r53-proto-lab-ios/actual/parent-review.json](../.checks/goal-workflow-20261101/r53-proto-lab-ios/actual/parent-review.json)<br>[.checks/goal-workflow-20261101/r53-proto-lab-harmony/r2/actual/parent-review.json](../.checks/goal-workflow-20261101/r53-proto-lab-harmony/r2/actual/parent-review.json)<br>[.checks/goal-workflow-20261101/r54-capture-ingress/parent-source-review.json](../.checks/goal-workflow-20261101/r54-capture-ingress/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r55-actual-preparation/parent-studio-protocol-review.json](../.checks/goal-workflow-20261101/r55-actual-preparation/parent-studio-protocol-review.json)<br>[.checks/goal-workflow-20261101/r55-actual-preparation/parent-android-protobuf-actual-review.json](../.checks/goal-workflow-20261101/r55-actual-preparation/parent-android-protobuf-actual-review.json)<br>[.checks/goal-workflow-20261101/r57-actual-preparation/parent-aggregate-review.json](../.checks/goal-workflow-20261101/r57-actual-preparation/parent-aggregate-review.json)<br>[.checks/goal-workflow-20261101/r58-preserve-absent-user-agent/parent-source-review.json](../.checks/goal-workflow-20261101/r58-preserve-absent-user-agent/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r58-actual-preparation/parent-harmony-original-ten-review.json](../.checks/goal-workflow-20261101/r58-actual-preparation/parent-harmony-original-ten-review.json)<br>[.checks/goal-workflow-20261101/r58-actual-preparation/parent-android-ab-report-review.json](../.checks/goal-workflow-20261101/r58-actual-preparation/parent-android-ab-report-review.json)<br>[.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-ui-observation.json](../.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-ui-observation.json)<br>[.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-byte-verification.json](../.checks/goal-workflow-20261101/r167-studio-network-editor/parent-actual/parent-byte-verification.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/binary-flow-read-response.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/binary-flow-read-response.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/r168-body-binary.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-actual/r168-body-binary.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-review.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-review.json)<br>[.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-byte-oracle/actual-byte-oracle.json](../.checks/goal-workflow-20261101/r168-network-value-roundtrip/parent-r169-byte-oracle/actual-byte-oracle.json)<br>[.checks/goal-workflow-20261101/r170-stream-proof/actual/audit-result.json](../.checks/goal-workflow-20261101/r170-stream-proof/actual/audit-result.json)<br>[.checks/goal-workflow-20261101/r169-chunk-capture/parent-source-review.json](../.checks/goal-workflow-20261101/r169-chunk-capture/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r204-grpc-replay-actual/parent-final-review.json](../.checks/goal-workflow-20261101/r204-grpc-replay-actual/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r205-ascii-replay-actual/original-failure-reviewed.json](../.checks/goal-workflow-20261101/r205-ascii-replay-actual/original-failure-reviewed.json)<br>[.checks/goal-workflow-20261101/r206-parent-integration/parent-source-review.json](../.checks/goal-workflow-20261101/r206-parent-integration/parent-source-review.json)<br>[.checks/goal-workflow-20261101/r206-parent-integration/actual/parent-final-review.json](../.checks/goal-workflow-20261101/r206-parent-integration/actual/parent-final-review.json)<br>[.checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json](../.checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json)
 
 **本轮实际改动：**成功解析的Protobuf消息可按原.proto字段路径编排set/clear/switchOneof，复用同一规则草稿和原保存/审查/明确应用流程；绑定原始消息证据、descriptor、方向与gRPC framing，不由显示JSON重编码wire。Engine父消息Mutable与末段共用显式oneof切换检查。父线程已独立审查生产/消费及异步归属，Go全包编译、Studio类型检查、22份生成合同及diff检查通过；没有新增或运行单测。 R45编辑器已随同源Studio安装；实际验收停在原gRPC捕获入口，未生成可编辑真实流量，尚未证明保存/审查/应用和App呈现。 R46实际Studio完成解码→message及int64字符串set→同草稿保存→原流量匹配审查→明确应用→App呈现；实际交付wire保留9223372036854775807。会话关闭并归还配置。 R55同源已换装。Android正常owned reverse route捕获原URL的完整HTTP/2 gRPC；主线程在实际Studio读取完整报文、用原proto解析hello/count/optionalempty/oneof/child，再生成clear presence有序规则草稿并正式语义预览。未据语义预览宣称变换生效，设备线程继续十项实际编辑。 R55 Android原十项协议场景实际完成，父线程核对逐flow原始/转发/交付字节与真实App证据：八个正例、两个原预期failClosed反例均符合；R57通用FDS完整输入链源实现完成。 R57鸿蒙原十项全部真实执行，响应/App10/10；严格原请求全等0/10，唯一发现Go新增默认UA，原失败保留。R58在通用最终转发层保留缺失UA语义，显式UA/规则结果不变，正在原断言复验。 R58鸿蒙原十项严格10/10，父线程逐flow独立比对完整原/转发request字典与body，未过滤UA；独立解析PB保留字段、核对真实App唯一visible值及每labRun恰好一次backend。两个原预期502 failClosed仍保留原incomplete/error。
 R167父线程在实际安装Studio选择真实App请求，JSON字段编辑→保存→原流量语义审查→明确应用MockSet→新App运行呈现唯一token→查看原始121字节及有效143字节响应，完整闭环已实测。两Run6/6检查、18条封存证据；原请求body逐字节不变，转发仅保留明确列出的HTTP标准头规范化，未冒称所有transport metadata全等。会话及路由已正常关闭。
 R169通用stream证据发布保留8批内存快路径，溢出写每stream独占私有临时spool并FIFO读回，沿原owner/CAS完整发布；无输入重放。父线程实际原App两大body用例2/2、10检查全通过，独立逐字节oracle通过：ASCII3145728字节，binary12段sequence/offset连续，拼接3145728字节SHA与原/交付body及固定pattern相同。原R168丢9段证据的失败保留。独立审计及父审完成，本卡两条原验收闭合。
 R204父实际验证Android原捕获gRPC ReplayArchive作为冻结资产，原App回放6检查通过、10输入正常结算、后端原端点0请求。原58字节/PB计数6/presence/oneof/HTTP2/trailer逐字节与源资产一致，两类归档均封存且16证据hash核对，资源关闭。R205原3MiB资产回放注册出现真实规则图重复clone/计费预算失败，未修改资产/断言/上限；拥有层修复已父审，当前运行包验收待R206。
 R206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。
+2026-11-10当前R10补验：原Studio实际JSON响应字段编辑→保存→应用→App显示与完整字节差异已通过；3MiB ASCII/二进制完整实收与ASCII/gRPC原字节回放4/4、22项检查通过，gRPC为HTTP/2.0、58字节原帧与grpc-status=0，回放后端计数为0。初次错误动态端口配置与结果未滚入视区的原失败保留；恢复原资产URL的反向接线，作者仅补结果滚动、保留全部断言。PB编辑与64位数值的旧收据仍按原范围保留，不声称本次全重跑。
 
 **尚缺：**本卡原Studio编辑闭环和超大/二进制/presence/oneof/int64往返验收已闭合；大body实际限定3MiB两种，未声称超过32MiB或任意平台TLS/流式场景完成，其他网络任务继续各自验收。
 
@@ -874,13 +846,14 @@ R177–R179父线程在实际安装Studio完成已有冻结case→实际失败�
 
 **边界：**不能把坐标轨迹自动标跨平台；不能为了低代码创建第二作者格式。
 
-**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-recording-replay-review.json](../.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-recording-replay-review.json)<br>[.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-negative-review.json](../.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-negative-review.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/parent-original-trial-review.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/parent-original-trial-review.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/postgrant-exact-owner-schema-and-visibility-proof.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/postgrant-exact-owner-schema-and-visibility-proof.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/original-r2-installed-author-analysis.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/original-r2-installed-author-analysis.json)<br>[.checks/goal-workflow-20261101/r65-original-r2-qualification/actual-run/parent-original-evidence-acceptance.json](../.checks/goal-workflow-20261101/r65-original-r2-qualification/actual-run/parent-original-evidence-acceptance.json)<br>[.checks/goal-workflow-20261101/r129-recording-debug-actual/parent-final-review.json](../.checks/goal-workflow-20261101/r129-recording-debug-actual/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r129-recording-debug-actual/installed-final-runtime-review.json](../.checks/goal-workflow-20261101/r129-recording-debug-actual/installed-final-runtime-review.json)<br>[.checks/goal-workflow-20261101/r132-contract-parent/parent-runtime-review.json](../.checks/goal-workflow-20261101/r132-contract-parent/parent-runtime-review.json)<br>[.checks/goal-workflow-20261101/r133-targeted-query-parent/parent-final-review.json](../.checks/goal-workflow-20261101/r133-targeted-query-parent/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r137-native-recording-interruption/parent-final-review.json](../.checks/goal-workflow-20261101/r137-native-recording-interruption/parent-final-review.json)
+**当前结果：**已有本地收据（不代表真机）。证据：[.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-recording-replay-review.json](../.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-recording-replay-review.json)<br>[.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-negative-review.json](../.checks/goal-workflow-20261101/r59-recording-current-runtime/parent-negative-review.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/parent-original-trial-review.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/parent-original-trial-review.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/postgrant-exact-owner-schema-and-visibility-proof.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/postgrant-exact-owner-schema-and-visibility-proof.json)<br>[.checks/goal-workflow-20261101/r64-original-r2-replay/original-r2-installed-author-analysis.json](../.checks/goal-workflow-20261101/r64-original-r2-replay/original-r2-installed-author-analysis.json)<br>[.checks/goal-workflow-20261101/r65-original-r2-qualification/actual-run/parent-original-evidence-acceptance.json](../.checks/goal-workflow-20261101/r65-original-r2-qualification/actual-run/parent-original-evidence-acceptance.json)<br>[.checks/goal-workflow-20261101/r129-recording-debug-actual/parent-final-review.json](../.checks/goal-workflow-20261101/r129-recording-debug-actual/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r129-recording-debug-actual/installed-final-runtime-review.json](../.checks/goal-workflow-20261101/r129-recording-debug-actual/installed-final-runtime-review.json)<br>[.checks/goal-workflow-20261101/r132-contract-parent/parent-runtime-review.json](../.checks/goal-workflow-20261101/r132-contract-parent/parent-runtime-review.json)<br>[.checks/goal-workflow-20261101/r133-targeted-query-parent/parent-final-review.json](../.checks/goal-workflow-20261101/r133-targeted-query-parent/parent-final-review.json)<br>[.checks/goal-workflow-20261101/r137-native-recording-interruption/parent-final-review.json](../.checks/goal-workflow-20261101/r137-native-recording-interruption/parent-final-review.json)<br>[.checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json](../.checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json)
 
 **本轮实际改动：**R59原录制回放真实发现内部app字段与正式SDK参数不一致；在录制生成器/公共expectedApp断言/冻结App派发的拥有层修复，不新增兼容别名。新包独立录制8/8，保存新case r2，主线程审核仅生命周期整理且原4断言与Unicode输入不变；普通试跑4/4，正式禁用模型的两个fresh资格尝试8/8、10输入settled_ok。错误App断言单独Run真实ATTEMPT_APP_MISMATCH、零NativeInput，原报告仍undetermined。旧R58失败未改写。 R64原网络录制r2未改源码和规则，在真实Studio试跑后UI/网络2/2通过；net.record.stop已正常返回，6输入全部结算、完整75事件无模型，Run与attempt资源关闭及manual归还已父审。
 R65 原r2同源码/规则经正式Studio提交两次fresh禁模型资格：4/4 UI/网络检查、12/12输入结算、137事件零模型；封存原件12份证据及21项关闭证明经父线程独立核对。
 R129 普通鸿蒙Browser真实录制并保存r3，生命周期/固定HTTP窗口断言由作者明确补入：禁模型双fresh资格10/10、同定义冻结回归5/5，报告导出及输入/关闭事实已父审。Android已审核锁定义真实debug单步→下一checkpoint暂停→continue全4/4，消费后checkpoint拒绝重放；旧revision并发保存REVISION_CONFLICT且r3源码未变。Android实际取消的部分手势未写成成功步骤，但这不等同unknown。iOS普通Settings录制保存，双资格6/6；同定义冻结回归home/restore通过、preferences读取超时unverified，原始失败保留。
 R129最终ecb3dd源码已统一实装到Engine/CLI/Studio及fresh身份iOS执行器：Android原冻结回归4/4，鸿蒙普通Browser原冻结5/5；iOS原文本义项12/12。普通Settings原冻结定义仍preferences OBSERVATION_TIMEOUT，原输入全部settled_ok，原期限10000ms不变。实测无文字分支已生效，慢段是visibility snapshot请求10949.791ms，并非继续重复几何query；继续根因修复。
 R133普通iOS Settings原冻结定义连续两次3/3，保留原10000ms期限和失败记录。R137在原生record_submit已确认、原input仍running、其他11工作区1161条Run均已封存的前提下，执行一次获明确授权的Engine异常退出。正式recover保留原input为interrupted/ENGINE_RESTARTED，录制incomplete、保留pendingOperationId，3条成功前缀之外没有未知type动作，也未发布draft。原通道无法接回后，正式resetExecution关闭原准备资源再开fresh session；原input经过Stop、查询、源关闭和归还仍完全不变。新会话/hold/preparation已正常关闭，iOS模拟器idle且无fence，其他任务未知历史逐项相同。已确认CANCELLED/partial样本另存，不冒充unknown证据。
+2026-11-10当前R10补验原锁用例：同一run/attempt在launch前暂停，step仅释放该原SDK操作，下一check.ui再次暂停后continue；原4项检查全通过、4个输入全部settled_ok，报告完整证据与资源关闭经父审。
 
 **尚缺：**本卡普通App录制、UI/HTTP网络断言、禁模型回放、debug单步/消费后拒绝重放、旧revision冲突和实际unknown写录制边界已分别取得本地收据；R137仅一次iOS模拟器故障，不推定任意平台故障矩阵、真机或全产品完成。
 
@@ -926,7 +899,7 @@ R135父线程复核七处完整启动意图链并统一换装。CLI/新MCP、Stu
 
 **现有基础：**已有React/Tauri和打包；浏览器fixture不能证明已安装Mac App可用。
 
-**先读：**[desktop/src/](../desktop/src/)<br>[desktop/src-tauri/](../desktop/src-tauri/)<br>[packaging/](../packaging/)
+**先读：**[desktop/src/](../desktop/src/)<br>[desktop/src-tauri/](../desktop/src-tauri/)<br>[packaging/](../packaging/)<br>[desktop/src/features/WorkspaceManagement.tsx](../desktop/src/features/WorkspaceManagement.tsx)<br>[engine/internal/api/workspace_admission.go](../engine/internal/api/workspace_admission.go)<br>[engine/internal/store/workspace_retirement.go](../engine/internal/store/workspace_retirement.go)
 
 **实施步骤：**
 
@@ -1486,7 +1459,7 @@ R293平台DNS事件与请求域消费者同源换装；R294原58仍8pass/2unveri
 R305在既有Android按App批准的VPN声明标准HTTP代理，普通CONNECT复用同一数据面，真实路由事实不伪装原生连接归属；iOS/Harmony执行器与Mac扩展未换新或启用，Mac代理前后相同。R306原定义真实HTTP200、11pass/1视觉未验证，证明旧IPv6 TLS失败已绕开而非重试该原始请求；截图先于响应，原用例缺少内容等待。R307/R309只增加原网址页面内容就绪条件，依据真实树限定命名WebView；原12项断言、6次输入、Mock与URL字节均未改，原失败定义及R308歧义失败保留。R310修正后真实业务链12/12pass、6输入settled_ok、80封存载荷由主线程逐一核验，实际像素显示百度标识与搜索框，客户端click/top_button完整窗口恰好1次且字段精确；不冒称Mock ACK证明后端计费。必需运行资源关闭；外层端口首次清理明确未派发，核对同boot/carrier后经正式关闭入口归还。
 R311主线程完成最终只读交付审计：37卡ID未改变、735个源码/证据路径全部存在，R305实际安装身份与当前运行Engine一致，当前产品源码仍匹配构建快照。R310与R306六次原输入payload及Mock set/revision逐项相同，12条原义务未改；唯一作者差异是网页内容就绪等待。80载荷、真实像素、6输入结算、资源关闭与Mac代理未变均已独立核对。本轮三模拟器、选定业务样本和本地交付层闭合，不外推为原70格全过、真机全过或通用扩展联网绝无影响。
 
-**尚缺：**本轮约定的三模拟器、选定业务样本及本地交付层无未闭合必需项。原70格未选业务轴、真机、跨Mac/Linux、发布和全三版本像素等价未在本轮被证明，不计为通过。
+**尚缺：**历史R311约定的三模拟器、选定业务及本地交付范围曾闭合，不代表本次全量复核。当前固定210格尚有AH永久遮罩2格未过；18工作流按本轮/历史证据分列。原70格未选轴、真机、跨Mac/Linux及发布未在本次证明。
 
 ## 维护与文档检查
 
@@ -1498,6 +1471,6 @@ python3 scripts/coverage-matrix.py --check --check-links
 git diff --check
 ~~~
 
-静态任务定义 SHA-256：84df0c424df901744085c2322771bc4b523744fcf8aff6ae4041364e0c4502de。
+静态任务定义 SHA-256：21310b6a549d8c4800967202c63a5c8bbd7731b709b85c55cbfbce454ccf084f。
 
 本次文档检查不执行产品单测、构建或设备动作。后续实际验收结果逐项写入本表，不再增加另一份交接/最终方案。

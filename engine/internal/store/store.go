@@ -409,6 +409,16 @@ func (s *Store) Events(ctx context.Context, after int64, workspace string, limit
 
 // BeginRequest reserves an immutable intent before the mutation. Pending intents never reexecute.
 func (s *Store) BeginRequest(ctx context.Context, principal, workspace, method, id, hash string) (json.RawMessage, bool, error) {
+	return s.beginRequest(ctx, principal, workspace, method, id, hash, false)
+}
+
+// BeginWorkspaceRequest checks active metadata in the receipt transaction.
+// The caller's workspace gate covers dispatch through receipt completion.
+func (s *Store) BeginWorkspaceRequest(ctx context.Context, principal, workspace, method, id, hash string, requireActive bool) (json.RawMessage, bool, error) {
+	return s.beginRequest(ctx, principal, workspace, method, id, hash, requireActive)
+}
+
+func (s *Store) beginRequest(ctx context.Context, principal, workspace, method, id, hash string, requireActive bool) (json.RawMessage, bool, error) {
 	if err := s.DispatchError(); err != nil {
 		return nil, false, err
 	}
@@ -446,6 +456,11 @@ func (s *Store) BeginRequest(ctx context.Context, principal, workspace, method, 
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
+	}
+	if requireActive && workspace != "" {
+		if err := requireActiveWorkspace(ctx, tx, workspace); err != nil {
+			return nil, false, err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO requests(principal,workspace,method,id,payload_hash,status,created) VALUES(?,?,?,?,?,'pending',?)", principal, workspace, method, id, hash, stamp); err != nil {
 		return nil, false, err

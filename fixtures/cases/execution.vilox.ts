@@ -17,6 +17,9 @@ for (const [scenario, title] of scenarios) {
     await context.app.launch({ arguments: { VILOX_DEMO_SCENARIO: scenario } });
     await context.ui.locator({ id: "probe-arm" }).click();
     await expect(await context.ui.locator({ id: "probe-phase" }).textContent(), "armed").toEqual("running");
+    if (scenario === "overlay") {
+      await context.ui.locator({ id: "probe-blocker" }).waitFor({ state: "hidden" });
+    }
     const started = performance.now();
     await context.ui.locator({ id: "probe-target" }).click();
     const actionMs = performance.now() - started;

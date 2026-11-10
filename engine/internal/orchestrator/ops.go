@@ -427,7 +427,11 @@ func nonEmptyRefs(values ...string) []string {
 }
 
 func (o *Orchestrator) attemptObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection) (contracts.Observation, error) {
-	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID, projection, providers.CaptureOptions{Keyboard: true})
+	return o.captureAttemptObservation(ctx, workspace, a, projection, providers.CaptureOptions{Keyboard: true})
+}
+
+func (o *Orchestrator) captureAttemptObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, error) {
+	observation, err := o.Authority.Observe(ctx, workspace, a.HoldID, projection, options)
 	if err != nil {
 		return contracts.Observation{}, err
 	}
@@ -450,7 +454,13 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 	if err != nil {
 		return contracts.Observation{}, err
 	}
-	observation, err := o.attemptObservation(ctx, workspace, a, projection)
+	options := providers.CaptureOptions{Keyboard: true}
+	if contracts.ObservationHasTree(projection) {
+		// Action enumeration needs native hittability; ordinary observations do
+		// not request this extra fact. Unknown clickable values remain unknown.
+		options.Fields = []string{"clickable"}
+	}
+	observation, err := o.captureAttemptObservation(ctx, workspace, a, projection, options)
 	if err != nil {
 		return contracts.Observation{}, err
 	}

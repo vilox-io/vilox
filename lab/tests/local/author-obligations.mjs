@@ -59,11 +59,15 @@ export function inspectLabObligations(sources) {
           const matcher = node.expression.name.text;
           let receiver = node.expression.expression;
           if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'not') receiver = receiver.expression;
-          if (ts.isCallExpression(receiver) && ts.isIdentifier(receiver.expression) && receiver.expression.text === 'expect') {
+          const uiState = ts.isCallExpression(receiver) && ts.isPropertyAccessExpression(receiver.expression)
+            && ts.isIdentifier(receiver.expression.expression) && receiver.expression.expression.text === 'expect'
+            && receiver.expression.name.text === 'uiState';
+          if (ts.isCallExpression(receiver) && (uiState || (ts.isIdentifier(receiver.expression) && receiver.expression.text === 'expect'))) {
             // toEqual's optional second argument overrides expect's label in
             // the actual SDK. UI terminal matchers use expect's second argument.
-            const id = literal(matcher === 'toEqual' && node.arguments[1] ? node.arguments[1] : receiver.arguments[1]);
-            const sourceKind = matcher === 'toEqual' ? 'value'
+            const id = literal(uiState ? receiver.arguments[0]
+              : matcher === 'toEqual' && node.arguments[1] ? node.arguments[1] : receiver.arguments[1]);
+            const sourceKind = uiState ? (matcher === 'toEqual' ? 'ui' : undefined) : matcher === 'toEqual' ? 'value'
               : ['toHaveText', 'toBeVisible', 'toBeChecked'].includes(matcher) ? 'ui' : undefined;
             const line = syntax.getLineAndCharacterOfPosition(node.getStart(syntax)).line + 1;
             if (id === undefined) issue('LAB_LITERAL_CHECK_LABEL_REQUIRED', undefined, line);

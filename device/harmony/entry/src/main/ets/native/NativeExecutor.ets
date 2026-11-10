@@ -512,10 +512,16 @@ export class NativeExecutor implements ActPort {
     try {
       const captured = this.capturedTarget(selector, command);
       const source = captured.frame; const expected = captured.node; const identity = captured.identity;
+      // Only Component binding consumes an int32 AX selector. Coordinate
+      // primitives retain the full window/hash/AX tuple without narrowing it.
+      if (identity.accessibilityId.length > 10 || Number(identity.accessibilityId) > 2147483647) {
+        if (this.actFrame !== undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        throw new Error('UiTest selector cannot represent captured accessibility identity');
+      }
       timing.start('beforeLayout');
       const before = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen);
       timing.start('beforeTargetGuard');
-      this.currentTarget(before, identity, expected, command.targetGuard);
+      this.currentBindingTarget(before, identity, expected, command.targetGuard);
       // This selector is the captured numeric accessibility ID. UiTest
       // retains the returned widget's native hash and
       // window identity through its eventual click/text-edit dispatch.
@@ -536,7 +542,7 @@ export class NativeExecutor implements ActPort {
       timing.start('afterLayout');
       const after = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen);
       timing.start('afterTargetGuard');
-      this.currentTarget(after, identity, expected, command.targetGuard);
+      this.currentBindingTarget(after, identity, expected, command.targetGuard);
       outcome = 'completed'; return target;
     } catch (error) {
       failedStage = timing.current(); sdkCode = nativeSDKCode(error as Object);
@@ -565,10 +571,17 @@ export class NativeExecutor implements ActPort {
     for (let index = 0; index < layout.identities.length; index++) {
       if (sameLayoutIdentity(identity, layout.identities[index])) { indices.push(index); }
     }
-    const count = this.accessibilityCount(layout, identity.accessibilityId);
-    if (this.actFrame !== undefined && (indices.length > 1 || count > 1)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    if (indices.length !== 1 || count !== 1) { throw new NativeTargetChanged('captured native identity disappeared or became ambiguous'); }
+    if (this.actFrame !== undefined && indices.length > 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    if (indices.length !== 1) { throw new NativeTargetChanged('captured native identity disappeared or became ambiguous'); }
     this.currentTargetFacts(layout.nodes[indices[0]], expected, plan);
+  }
+  private currentBindingTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode, plan: NativeTargetGuard | undefined): void {
+    // Numeric Component lookup must be unique in its SDK scope. A coordinate
+    // guard instead consumes the exact captured tuple and never does that lookup.
+    const count = this.accessibilityCount(layout, identity.accessibilityId);
+    if (this.actFrame !== undefined && count > 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    if (count !== 1) { throw new NativeTargetChanged('native accessibility selector became absent or ambiguous'); }
+    this.currentTarget(layout, identity, expected, plan);
   }
   private currentTargetFacts(actual: UINode, expected: UINode, plan: NativeTargetGuard | undefined): void {
     if (!plan || (plan.kind !== 'snapshot' && plan.kind !== 'selector')) { throw new Error('target guard required'); }

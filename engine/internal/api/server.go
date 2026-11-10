@@ -24,24 +24,25 @@ import (
 )
 
 type Server struct {
-	DecodeStreams  *flowdecode.FlowStreamService
-	SDK            *appsdk.Manager
-	Media          *authority.Media
-	Store          *store.Store
-	Auth           *authz.Auth
-	Authority      *authority.Authority
-	Orchestrator   *orchestrator.Orchestrator
-	Net            *netplane.Netplane
-	HostRoutes     *devicehostroute.Manager
-	Evidence       *evidence.Store
-	Model          *model.Gateway
-	Socket         string
-	OperatorSocket string
-	Runtime        *runtimecontrol.Lifecycle
-	server         *http.Server
-	mutation       sync.Mutex
-	archiveStreams sync.Map
-	archiveClosing atomic.Bool
+	DecodeStreams      *flowdecode.FlowStreamService
+	SDK                *appsdk.Manager
+	Media              *authority.Media
+	Store              *store.Store
+	Auth               *authz.Auth
+	Authority          *authority.Authority
+	Orchestrator       *orchestrator.Orchestrator
+	Net                *netplane.Netplane
+	HostRoutes         *devicehostroute.Manager
+	Evidence           *evidence.Store
+	Model              *model.Gateway
+	Socket             string
+	OperatorSocket     string
+	Runtime            *runtimecontrol.Lifecycle
+	server             *http.Server
+	mutation           sync.Mutex
+	workspaceAdmission sync.Map
+	archiveStreams     sync.Map
+	archiveClosing     atomic.Bool
 }
 
 // Serve reports readiness only after the private socket and HTTP handler exist.

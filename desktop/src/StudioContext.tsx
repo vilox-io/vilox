@@ -59,6 +59,7 @@ export function useStudioController(readOnlyReport = false) {
   const [sessions, setSessions] = binding("sessions");
   const [history, setHistory] = binding("history");
   const historyCurrent = useRef<HistoryState>({});
+  const freshHistory = useRef<Set<StudioCollection> | null>(null);
   const [loadingPages, setLoadingPages] = binding("loadingPages");
   const [historyError, setHistoryError] = binding("historyError");
   const [connection, setConnection] = binding("connection");
@@ -328,7 +329,7 @@ export function useStudioController(readOnlyReport = false) {
             return call("studio.snapshot", workspace, {
               collections: job.collections,
               knownRevisions: Object.fromEntries(
-                Object.entries(historyCurrent.current).map(([name, state]) => [
+                Object.entries(historyCurrent.current).filter(([name]) => !freshHistory.current?.has(name as StudioCollection)).map(([name, state]) => [
                   name,
                   state!.revision,
                 ]),
@@ -495,6 +496,16 @@ export function useStudioController(readOnlyReport = false) {
     },
     [workspace, visit, chooseWorkspace],
   );
+  async function refreshHistoryEligibility() {
+    const collections = STUDIO_COLLECTIONS.filter(collection => historyCurrent.current[collection]?.rejected.length);
+    const request = new Set(collections);
+    freshHistory.current = request;
+    try {
+      return await refresh(collections);
+    } finally {
+      if (freshHistory.current === request) freshHistory.current = null;
+    }
+  }
   async function loadMore(collection: StudioCollection) {
     const cursor = historyCurrent.current[collection]?.nextCursor;
     const owner = refreshOwner.current;
@@ -715,6 +726,7 @@ export function useStudioController(readOnlyReport = false) {
     chooseWorkspace,
     refresh,
     loadMore,
+    refreshHistoryEligibility,
     perform,
     openReport,
     openDraft,

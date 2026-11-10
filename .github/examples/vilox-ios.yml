@@ -10,6 +10,11 @@ on:
       device:
         description: Explicit iOS device or simulator ID owned by this job
         required: true
+      coverage:
+        description: Exact iOS platform and runtime kind required by this job
+        type: choice
+        options: ['ios:simulator', 'ios:physical']
+        required: true
       project:
         description: Exact named iOS project declared in vilox.config.ts
         required: true
@@ -33,9 +38,10 @@ jobs:
         env:
           VILOX_WORKSPACE: ${{ inputs.workspace }}
           VILOX_DEVICE: ${{ inputs.device }}
+          VILOX_COVERAGE: ${{ inputs.coverage }}
           VILOX_PROJECT: ${{ inputs.project }}
           VILOX_TEST_FILE: ${{ inputs.files }}
-        run: vilox test "$VILOX_TEST_FILE" --project "$VILOX_PROJECT" --device "$VILOX_DEVICE" --reporter junit,html,trace --output "$RUNNER_TEMP/vilox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: vilox test "$VILOX_TEST_FILE" --project "$VILOX_PROJECT" --coverage "$VILOX_COVERAGE" --device "$VILOX_DEVICE" --reporter junit,html,trace --output "$RUNNER_TEMP/vilox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Preserve JUnit, HTML, trace ZIP and manifest receipt even on failure
         if: always()
         uses: actions/upload-artifact@v4

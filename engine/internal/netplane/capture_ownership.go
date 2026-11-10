@@ -9,6 +9,9 @@ import (
 )
 
 func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) ([]store.Doc, error) {
+	if isExplicitProxyCapture(session) {
+		return n.explicitProxyGuardsLocked(ctx, session)
+	}
 	if isIOSSimulatorCapture(session) {
 		return n.iosSimulatorCaptureAdmissionLocked(ctx, session)
 	}
@@ -40,6 +43,9 @@ func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) 
 }
 
 func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.Doc, error) {
+	if isExplicitProxyCapture(s) {
+		return nil, nil
+	} // Ordinary route/endpoint closure owns these sockets.
 	if isIOSSimulatorCapture(s) {
 		return n.iosSimulatorCaptureProofLocked(ctx, s)
 	}

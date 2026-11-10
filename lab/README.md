@@ -107,7 +107,8 @@ rather than removing the case from platform coverage:
 After rebuilding Worker, run `node lab/check.mjs` with the product Node 24 runtime.
 It typechecks Lab against the built author declarations without skipping declaration
 checks, requires TypeScript to reject an invalid native observation projection, runs the real Worker
-collector, verifies all 35 cases and their obligation registrations, then checks
+collector, matches every case in `labAuthorEntries` against the source obligation
+audit without a separately hardcoded case count, then checks
 preparation selection/rejection and launch arguments against that collected frozen
 snapshot. It also statically verifies that the production iOS executor transports
 that map through `launchEnvironment` and that the Lab consumes only that channel.

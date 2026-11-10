@@ -8,6 +8,7 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -17,18 +18,29 @@ var errDeviceFactsBusy = errors.New("DEVICE_FACTS_BUSY")
 
 // Discovery records presence. It never selects a replacement carrier, retires
 // a producer, releases ownership or settles a dispatched input.
-func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device, error) {
+func (a *Authority) List(ctx context.Context, refresh bool, deviceIDs ...string) ([]contracts.Device, error) {
 	if refresh {
-		// A foreground caller waits for its own complete refresh. The current
-		// owner may be a scoped monitor, whose result cannot satisfy this call.
+		var scope []contracts.Device
+		if len(deviceIDs) > 0 {
+			var err error
+			scope, err = a.inventorySelection(ctx, deviceIDs)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Each foreground caller refreshes its own selection. A scoped monitor
+		// or another caller's inventory cannot satisfy this request.
 		if err := a.discovery.LockContext(ctx); err != nil {
 			return nil, err
 		}
-		err := a.refreshInventory(ctx, nil)
+		err := a.refreshInventory(ctx, scope)
 		a.discovery.Unlock()
 		if err != nil {
 			return nil, err
 		}
+	}
+	if len(deviceIDs) > 0 {
+		return a.inventorySelection(ctx, deviceIDs)
 	}
 	rows, err := a.Store.List(ctx, "device", "")
 	if err != nil {
@@ -43,6 +55,21 @@ func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device,
 		result = append(result, device)
 	}
 	return result, nil
+}
+
+func (a *Authority) inventorySelection(ctx context.Context, deviceIDs []string) ([]contracts.Device, error) {
+	devices := make([]contracts.Device, 0, len(deviceIDs))
+	for _, id := range deviceIDs {
+		device, err := a.Device(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("DEVICE_INVENTORY_SELECTION_NOT_FOUND: %s", id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, device)
+	}
+	return devices, nil
 }
 
 type discoveryResult struct {

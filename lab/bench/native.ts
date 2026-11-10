@@ -20,6 +20,10 @@ function passed(value: unknown, observed: unknown = value): void {
   if (!object(value) || value.status !== 'pass') throw new Error('BENCH_CHECK_NOT_PASSED', { cause: observed });
 }
 
+function equal(actual: unknown, expected: unknown, observed: unknown = { actual, expected }): void {
+  if (actual !== expected) throw new Error('BENCH_CHECK_NOT_PASSED', { cause: observed });
+}
+
 /** Failures stop this attempt. In particular, an unknown input is never retried. */
 export async function sample(context: TestContext, plan: Plan, metric: Metric,
   phase: 'warmup' | 'measured', index: number, operation: () => Promise<unknown>,
@@ -62,7 +66,7 @@ export async function sample(context: TestContext, plan: Plan, metric: Metric,
   if (failed) throw failure;
 }
 
-export function treeSummary(value: unknown, deviceId: string): Record<string, unknown> {
+export function treeSummary(value: unknown, deviceId: string, requireVisible = false): Record<string, unknown> {
   if (!object(value) || value.deviceId !== deviceId || value.appContext !== 'dev.vilox.lab' ||
       value.projection !== 'tree' || value.treeComplete !== true || !Array.isArray(value.tree) ||
       !['hierarchical', 'flat'].includes(String(value.treeStructure)) ||
@@ -76,7 +80,14 @@ export function treeSummary(value: unknown, deviceId: string): Record<string, un
       if (!object(node) || typeof node.nodeId !== 'string' || !node.nodeId ||
           (node.children !== undefined && !Array.isArray(node.children))) throw new Error('BENCH_TREE_STRUCTURE_INVALID');
       nodeCount++;
-      if (node.id === 'lab-render-surface') targetCount++;
+      if (node.id === 'lab-render-surface') {
+        targetCount++;
+        if (requireVisible && (node.visible !== true ||
+            Array.isArray(node.unavailableFields) && node.unavailableFields.includes('visible') ||
+            !Array.isArray(node.bounds) || node.bounds.length !== 4 || !node.bounds.every(Number.isFinite) ||
+            node.bounds[2] <= node.bounds[0] || node.bounds[3] <= node.bounds[1]))
+          throw new Error('BENCH_VISIBLE_NOT_VERIFIED');
+      }
       if (Array.isArray(node.children)) visit(node.children);
     }
   };
@@ -96,13 +107,18 @@ export async function runMetric(context: TestContext, plan: Plan, metric: Metric
   await open(context, metric === 'type20' ? 'login' : 'render', { renderDelay: 'off' });
   const target = id(context, metric === 'type20' ? 'lab-login-nickname' : 'lab-render-surface');
   passed(await expect(target, 'ready').toBeVisible());
+  const actuals: unknown[] = [], expecteds: unknown[] = [];
+  const recordValue = (actual: unknown, expected: unknown, observed?: unknown) => {
+    equal(actual, expected, observed);
+    actuals.push(actual); expecteds.push(expected);
+  };
   if (metric === 'type20') {
     // Keep the keyboard and focus established before measuring replacement.
     await target.fill('x'.repeat(20), { capture: 'none' });
     const initial = await target.inputValue();
-    passed(await expect(initial, 'correctness').toEqual('x'.repeat(20)));
+    recordValue(initial, 'x'.repeat(20));
   } else if (metric === 'tap') {
-    passed(await expect(await id(context, 'lab-render-taps').textContent(), 'correctness').toEqual('Custom taps: 0'));
+    recordValue(await id(context, 'lab-render-taps').textContent(), 'Custom taps: 0');
   }
   let ordinal = 0;
   for (const phase of ['warmup', 'measured'] as const) {
@@ -112,25 +128,26 @@ export async function runMetric(context: TestContext, plan: Plan, metric: Metric
       if (metric === 'tap') {
         await sample(context, plan, metric, phase, index, () => target.click({ capture: 'none' }), async () => {
           const actual = await id(context, 'lab-render-taps').textContent();
-          passed(await expect(actual, 'correctness').toEqual('Custom taps: ' + ordinal), { actual, expected: 'Custom taps: ' + ordinal });
+          recordValue(actual, 'Custom taps: ' + ordinal);
           return { actual, expected: 'Custom taps: ' + ordinal };
         });
       } else if (metric === 'type20') {
         const value = 'v' + String(ordinal).padStart(19, '0');
         await sample(context, plan, metric, phase, index, () => target.fill(value, { capture: 'none' }), async () => {
           const actual = await target.inputValue();
-          passed(await expect(actual, 'correctness').toEqual(value), { actual, expected: value, utf16Length: value.length });
+          recordValue(actual, value, { actual, expected: value, utf16Length: value.length });
           return { actual, expected: value, utf16Length: value.length };
         });
       } else if (metric === 'visible') {
-        await sample(context, plan, metric, phase, index, () => expect(target, 'correctness').toBeVisible(), async result => {
-          passed(result);
-          return { expected: 'visible', status: 'pass' };
+        await sample(context, plan, metric, phase, index, () => target.waitFor({ state: 'visible', timeoutMs: 10000 }), async result => {
+          // Public wait returns its matched Observation; timeouts and unknown
+          // facts throw. Retain and verify that actual visible source receipt.
+          return { ...treeSummary(result, context.deviceId, true), expected: 'visible', status: 'matched' };
         });
       } else {
         await sample(context, plan, metric, phase, index, () => context.ui.observe({ projection: 'tree' }), async result => {
           const summary = treeSummary(result, context.deviceId);
-          passed(await expect(summary.targetCount, 'correctness').toEqual(1), summary);
+          recordValue(summary.targetCount, 1, summary);
           return summary;
         }, result => {
           // Preserve malformed responses too, without serializing another full tree.
@@ -141,4 +158,8 @@ export async function runMetric(context: TestContext, plan: Plan, metric: Metric
       }
     }
   }
+  // Required checks settle once. Every sample has already validated its real
+  // result and persisted evidence; any failure above leaves correctness unrun.
+  if (metric === 'visible') passed(await expect(target, 'correctness').toBeVisible());
+  else passed(await expect(actuals, 'correctness').toEqual(expecteds));
 }

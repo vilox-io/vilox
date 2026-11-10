@@ -21,7 +21,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.files", "workspace.fileRead":
 		return s.workspaceFiles(ctx, r)
 	case "workspace.list":
-		return s.allowedWorkspaces(ctx, p)
+		return s.allowedWorkspaces(ctx, p, boolean(x, "includeRetired"))
 	case "workspace.create":
 		root, e := filepath.EvalSymlinks(str(x, "root"))
 		if e != nil {
@@ -50,6 +50,27 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			return nil, err
 		}
 		return w, s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
+	case "workspace.retire":
+		targetID := str(x, "targetWorkspaceId")
+		if targetID == ws {
+			return nil, errors.New("WORKSPACE_RETIRE_SELF")
+		}
+		if err := p.Require("policy.admin", targetID, true); err != nil {
+			return nil, err
+		}
+		var source, target contracts.Workspace
+		sourceRevision, err := s.Store.GetScoped(ctx, "workspace", ws, ws, &source)
+		if err != nil {
+			return nil, err
+		}
+		targetRevision, err := s.Store.GetScoped(ctx, "workspace", targetID, targetID, &target)
+		if err != nil {
+			return nil, err
+		}
+		if source.WorkspaceID != ws || target.WorkspaceID != targetID {
+			return nil, errors.New("WORKSPACE_IDENTITY_MISMATCH")
+		}
+		return s.Store.RetireWorkspace(ctx, source, sourceRevision, target, targetRevision)
 	case "workspace.update":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()

@@ -12,6 +12,8 @@ import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
+import { HistoryCleanup } from "./features/HistoryCleanup";
+import { ResourceLedger } from "./features/ResourceLedger";
 import { LiveRun, PendingRunAssignments } from "./features/LiveRun";
 import { Workbench, InputRecovery } from "./features/Workbench";
 import { downloadMessage } from "./native-download";
@@ -241,6 +243,7 @@ export function App() {
                 ? "这台 Mac · 执行引擎在线" : "执行引擎连接失败 · 已保存报告只读"}
           </div>
           <div className="top-actions">
+            <ResourceLedger key={workspace} workspace={workspace} disabled={!online || !!archive} />
             <button className="subtle" onClick={() => setSearch(true)}>
               搜索 <kbd>⌘K</kbd>
             </button>
@@ -281,13 +284,15 @@ export function App() {
         )}
         {historyError && <div className="error-banner" role="alert">{historyError}</div>}
         {rejectedDocuments.length > 0 && <section className="notice notice-block" role="status" aria-label="无法读取的历史记录">
-          <p>有 {rejectedDocuments.length} 条历史记录不符合当前数据格式，无法读取或操作。原始记录仍保留，其他记录可以继续使用。</p>
+          <p>已载入 {rejectedDocuments.length} 条不符合当前数据格式的历史记录。可清理已停止且没有本地资源占用的不兼容运行历史；外部资源的未解决事实保留在资源账本中。清理不会归还资源或改变原未知结果。</p>
           <details>
             <summary>查看记录 ID 与错误码</summary>
             <ul>{rejectedDocuments.map(document => <li key={document.collection + ":" + document.documentId}>
               {collectionLabels[document.collection]} · <code>{document.documentId}</code> · <code>{document.code}</code>
+              {document.blockedReason && <> · <code>{document.blockedReason}</code></>}
             </li>)}</ul>
           </details>
+          <HistoryCleanup key={workspace} workspace={workspace} documents={rejectedDocuments} disabled={!online || busy || !!archive} perform={perform} reload={studio.refreshHistoryEligibility} />
         </section>}
         {notice && (
           <div className="notice" role="status">

@@ -316,6 +316,7 @@ func (a *Agent) Tick(ctx context.Context) error {
 	sort.Strings(projects)
 	// Original work must reach cancellation and settlement even when discovery
 	// or the later admission heartbeat fails. Its lease binding stays decisive.
+	ownedDevices := map[string]bool{}
 	for _, project := range projects {
 		var owned struct {
 			Tasks []Task `json:"tasks"`
@@ -324,28 +325,21 @@ func (a *Agent) Tick(ctx context.Context) error {
 			return err
 		}
 		for _, task := range owned.Tasks {
-			if err := a.advance(ctx, task, false); err != nil {
+			released, err := a.advance(ctx, task, false)
+			if err != nil {
 				return err
+			}
+			if !released {
+				ownedDevices[task.Lease.DeviceID] = true
 			}
 		}
 	}
-	b, err := a.Engine.Call(ctx, "device.list", "", id("inventory"), map[string]any{"refresh": true})
-	if err != nil {
-		return err
-	}
-	inventory, err := readDevices(b)
+	inventory, err := a.admissionInventory(ctx, ownedDevices)
 	if err != nil {
 		return err
 	}
 	devices := []Device{}
-	selected := map[string]bool{}
-	for _, deviceID := range a.Config.DeviceIDs {
-		selected[deviceID] = true
-	}
 	for _, d := range inventory {
-		if a.Config.DeviceIDs != nil && !selected[d.DeviceID] {
-			continue
-		}
 		if d.Presence.Status != "present" || d.Control.Status != "connected" || d.Readiness["native"].Status != "ready" || d.Readiness["program"].Status != "ready" || d.Fenced || d.PlatformIdentityRef == "" || d.HoldID != "" || d.ActiveInputID != "" {
 			continue
 		}
@@ -383,37 +377,78 @@ func (a *Agent) Tick(ctx context.Context) error {
 			return err
 		}
 		if claim.Task != nil {
-			if err = a.advance(ctx, *claim.Task, true); err != nil {
+			if _, err = a.advance(ctx, *claim.Task, true); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
 }
-func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
+
+func (a *Agent) admissionInventory(ctx context.Context, ownedDevices map[string]bool) ([]contracts.Device, error) {
+	selected := a.Config.DeviceIDs
+	if selected == nil && len(ownedDevices) > 0 {
+		// Whole-Engine mode first reads only registered IDs while owned work is
+		// active. These facts select a refresh; they never advertise readiness.
+		raw, err := a.Engine.Call(ctx, "device.list", "", id("inventory_scope"), map[string]any{"refresh": false})
+		if err != nil {
+			return nil, err
+		}
+		known, err := readDevices(raw)
+		if err != nil {
+			return nil, err
+		}
+		selected = make([]string, 0, len(known))
+		for _, device := range known {
+			selected = append(selected, device.DeviceID)
+		}
+	}
+	params := map[string]any{"refresh": true}
+	if selected != nil {
+		available := make([]string, 0, len(selected))
+		for _, deviceID := range selected {
+			if !ownedDevices[deviceID] {
+				available = append(available, deviceID)
+			}
+		}
+		if len(available) == 0 {
+			return []contracts.Device{}, nil
+		}
+		params["deviceIds"] = available
+	}
+	raw, err := a.Engine.Call(ctx, "device.list", "", id("inventory"), params)
+	if err != nil {
+		return nil, err
+	}
+	return readDevices(raw)
+}
+
+// released is true only after the Hub accepts the original completion with
+// proven device release. A renewal or an unknown outcome still owns the device.
+func (a *Agent) advance(ctx context.Context, t Task, fresh bool) (released bool, err error) {
 	if t.Lease == nil {
-		return fail("HUB_LEASE_REQUIRED")
+		return false, fail("HUB_LEASE_REQUIRED")
 	}
 	binding, exists := a.Config.Projects[t.ProjectID]
 	workspace := binding.WorkspaceID
 	if !exists || workspace == "" {
-		return fail("HUB_AGENT_SCOPE_REQUIRED")
+		return false, fail("HUB_AGENT_SCOPE_REQUIRED")
 	}
 	if t.Lease.WorkspaceID != workspace || binding.Definitions[t.CaseVersionID] != t.Lease.DefinitionHash {
-		return fail("HUB_AGENT_BINDING_CHANGED")
+		return false, fail("HUB_AGENT_BINDING_CHANGED")
 	}
 	if t.State == "leased" {
 		// A leased task has no Engine request until this durable dispatch
 		// checkpoint succeeds. Losing this reply never licenses a run.start.
 		var dispatched Task
 		if err := a.call(ctx, t.ProjectID, "tasks.dispatch", t.Lease.ID+"_dispatch", map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID}, &dispatched); err != nil {
-			return err
+			return false, err
 		}
 		t = dispatched
 		fresh = true
 	}
 	if t.Lease.EngineRequestID == "" {
-		return nil
+		return false, nil
 	} // Expired pre-dispatch ownership stays unknown.
 	var run contracts.Run
 	if t.Lease.RunID == "" {
@@ -439,17 +474,17 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 			}
 		}
 		if err != nil {
-			return a.unknown(ctx, t, map[string]any{"stage": "run.start", "error": err.Error()})
+			return false, a.unknown(ctx, t, map[string]any{"stage": "run.start", "error": err.Error()})
 		}
 		if run, err = readRun(b); err != nil {
-			return a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": err.Error()})
+			return false, a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": err.Error()})
 		}
 		if !runMatchesLease(run, t.Lease) {
-			return a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": "HUB_ENGINE_RUN_MISMATCH"})
+			return false, a.unknown(ctx, t, map[string]any{"stage": "run.receipt", "error": "HUB_ENGINE_RUN_MISMATCH"})
 		}
 		var bound Task
 		if err = a.call(ctx, t.ProjectID, "tasks.bind", "bind_"+digest([]byte(t.Lease.ID+":"+run.RunID)), map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID, "engineRequestId": t.Lease.EngineRequestID, "runId": run.RunID}, &bound); err != nil {
-			return err
+			return false, err
 		}
 		t = bound
 	}
@@ -458,7 +493,7 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		if t.Lease.CancelRequestID == "" {
 			var checkpoint Task
 			if err := a.call(ctx, t.ProjectID, "tasks.cancelDispatch", t.Lease.ID+"_cancel_dispatch", map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID}, &checkpoint); err != nil {
-				return err
+				return false, err
 			}
 			t = checkpoint
 			freshCancel = true
@@ -486,29 +521,29 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		}
 		if cancelErr != nil {
 			if err := a.unknown(ctx, t, map[string]any{"stage": "run.cancel", "error": cancelErr.Error()}); err != nil {
-				return err
+				return false, err
 			}
 			t.State = "unknown"
 		}
 	}
 	b, err := a.Engine.Call(ctx, "run.status", workspace, id("status"), map[string]any{"runId": t.Lease.RunID})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if run, err = readRun(b); err != nil {
-		return err
+		return false, err
 	}
 	if run.RunID != t.Lease.RunID || !runMatchesLease(run, t.Lease) {
-		return fail("HUB_ENGINE_RUN_MISMATCH")
+		return false, fail("HUB_ENGINE_RUN_MISMATCH")
 	}
 	if run.SealedAt == "" {
 		if t.State == "running" {
-			return a.call(ctx, t.ProjectID, "tasks.renew", id("renew"), map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID}, nil)
+			return false, a.call(ctx, t.ProjectID, "tasks.renew", id("renew"), map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID}, nil)
 		}
-		return nil
+		return false, nil
 	}
 	if !runCriticalCleanupClosed(run) {
-		return a.unknown(ctx, t, map[string]any{"run": run, "stage": "cleanup"})
+		return false, a.unknown(ctx, t, map[string]any{"run": run, "stage": "cleanup"})
 	}
 	result := map[string]any{"run": run}
 	report, reportErr := a.Engine.Call(ctx, "report.get", workspace, id("report"), map[string]any{"runId": run.RunID})
@@ -525,7 +560,7 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		if reportErr != nil {
 			result["evidenceFailure"] = reportErr.Error()
 		}
-		return a.unknown(ctx, t, result)
+		return false, a.unknown(ctx, t, result)
 	}
 	var archiveFatal error
 	if reportErr == nil {
@@ -559,16 +594,16 @@ func (a *Agent) advance(ctx context.Context, t Task, fresh bool) error {
 		// A no-holder run needs the actual sealed empty inventory in its stored
 		// report. An unconfirmed upload cannot consume the completion identity.
 		result["stage"] = "report_archive"
-		return a.unknown(ctx, t, result)
+		return false, a.unknown(ctx, t, result)
 	}
 	outcome := "failed"
 	if run.Verdict.ExitCode == 0 {
 		outcome = "completed"
 	}
 	if err := a.call(ctx, t.ProjectID, "tasks.complete", t.Lease.ID+"_complete", map[string]any{"taskId": t.ID, "leaseId": t.Lease.ID, "engineRequestId": t.Lease.EngineRequestID, "runId": run.RunID, "outcome": outcome, "result": result}, nil); err != nil {
-		return err
+		return false, err
 	}
-	return archiveFatal
+	return true, archiveFatal
 }
 
 func (a *Agent) originalReportUpload(ctx context.Context, t Task, run contracts.Run) (Artifact, []byte, error) {

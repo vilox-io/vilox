@@ -276,8 +276,8 @@ struct LifecycleScreen: View {
     @EnvironmentObject var state: LabState
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Cold starts: \(state.coldStarts)").accessibilityIdentifier("lab-life-cold")
-            Text("Resumes: \(state.resumes)").accessibilityIdentifier("lab-life-resumes")
+            Text(verbatim: "Cold starts: \(state.coldStarts)").accessibilityIdentifier("lab-life-cold")
+            Text(verbatim: "Resumes: \(state.resumes)").accessibilityIdentifier("lab-life-resumes")
             Text("Deep link: \(state.deepLink ?? "none")").accessibilityIdentifier("lab-life-deeplink")
             Text("Process: \(LabConfig.processId)").accessibilityIdentifier("lab-life-process")
             Text("Crash source: \(state.crashSource)").accessibilityIdentifier("lab-life-crash-source")

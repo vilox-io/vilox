@@ -874,7 +874,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
 		return "", err
 	}
-	if !isHostRouteCapture(before) && before.Capture.Facts.Platform == "android" {
+	if !isHostRouteCapture(before) && !isExplicitProxyCapture(before) && before.Capture.Facts.Platform == "android" {
 		routing, err := n.readCaptureRouting(ctx, before)
 		if err != nil {
 			return "", err
