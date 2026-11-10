@@ -99,7 +99,7 @@ def render(data, source_hash):
     lines.extend(['', '### 本轮固定分母与实际结果', '',
         f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['undetermined']} 未确定、{current['pending']} 未执行。",
         '', f"资格核对 {current['qualifiedCells']} 格，其中实际通过 {current['positivePassCells']} 格、预期失败行为核对 {current['negativeQualificationPassCells']} 格。预期失败保留原始失败结果，不计为实际通过。",
-        '', f"本轮要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。预期失败不改判为通过；这也不代表公共工作流或全产品已验收。", '',
+        '', f"本轮要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。预期失败不改判为通过；公共工作流另按下列实际证据核对，不由用例数量推定通过。", '',
         '| 集合 | 适用格 | 通过 | 失败 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|'])
     for name, group in current['byGroup'].items():
         verdicts = group['actualVerdicts']
@@ -133,7 +133,7 @@ def render(data, source_hash):
     lines.extend(f"{i}. {line}" for i, line in enumerate(delivery['handoff'], 1))
     lines.extend(['', delivery['completeRule'], '',
                   '## 任务总表', '',
-                  '下列任务卡的状态与收据沿用各卡原约定的本地验收范围，不代表本轮固定回归或公共工作流已完成。“部分实现”表示已有相关源码；“待当前版本验证”表示尚无完整当前交付证据。当前全产品结论以上方本轮汇总为准。', '',
+                  '下列任务卡按各卡原约定的本地验收范围登记收据；本轮固定回归、公共工作流与运行包身份以上方实际证据为准。“部分实现”表示已有相关源码；“待当前版本验证”表示尚无完整当前交付证据。本地收据不推定真机或其他宿主通过。', '',
                   '源码状态列保留接续基线的盘点结果；当前改动、收据和未闭合项见每卡及上方本轮结果，不能把这一列当成当前完成比例。', '',
                   '| ID | 交付结果 | 接续基线源码状态 | 验收状态与范围 | 依赖 |', '|---|---|---|---|---|'])
     for item in requirements:
