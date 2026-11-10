@@ -25,7 +25,7 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 			return contracts.NativeOperationOutcome{}, err
 		}
 	}
-	bounded, cancel, err := nativeBudget(ctx, request.TimeoutMs, 30000)
+	bounded, cancel, err := nativeActionBudget(ctx, request.TimeoutMs)
 	if err != nil {
 		return contracts.NativeOperationOutcome{}, err
 	}
@@ -43,10 +43,7 @@ func (a *Authority) ScrollNative(ctx context.Context, workspace, hold, attempt s
 	if request.MaxSwipes != nil {
 		action["maxSwipes"] = *request.MaxSwipes
 	}
-	timeout := request.TimeoutMs
-	if timeout == 0 {
-		timeout = 30000
-	}
+	timeout := nativeActionRemaining(bounded)
 	params := map[string]any{"action": action, "timeoutMs": timeout}
 	if request.Container != nil {
 		// An explicit container identifies the gesture region, including custom

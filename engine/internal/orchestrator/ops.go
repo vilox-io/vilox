@@ -701,9 +701,6 @@ func durationParam(p map[string]any, defaultMs int) time.Duration {
 	if n < 1 {
 		n = 1
 	}
-	if n > 60000 {
-		n = 60000
-	}
 	return time.Duration(n) * time.Millisecond
 }
 

@@ -31,7 +31,12 @@ func validateAuthorBudgets(d workersup.Definition) error {
 			if !ok {
 				return errors.New("INVALID_PROJECT_RUN_POLICY")
 			}
-			for _, budget := range []struct{ key, code string }{{"test", "INVALID_TEST_TIMEOUT"}, {"inputSettle", "INVALID_INPUT_SETTLEMENT_BUDGET"}, {"lifecycleSettle", "INVALID_LIFECYCLE_SETTLEMENT_BUDGET"}, {"actionability", "INVALID_ACTIONABILITY_BUDGET"}} {
+			for key := range timeouts {
+				if key != "test" && key != "assertion" && key != "lifecycleSettle" {
+					return errors.New("INVALID_PROJECT_TIMEOUT_POLICY")
+				}
+			}
+			for _, budget := range []struct{ key, code string }{{"test", "INVALID_TEST_TIMEOUT"}, {"assertion", "INVALID_ASSERTION_TIMEOUT"}, {"lifecycleSettle", "INVALID_LIFECYCLE_SETTLEMENT_BUDGET"}} {
 				if raw, exists := timeouts[budget.key]; exists {
 					text, ok := raw.(string)
 					if !ok {

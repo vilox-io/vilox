@@ -99,7 +99,11 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 		if err != nil {
 			return d, err
 		}
-		closing.Status, closing.ProofRef = "closing", ""
+		// Repeated Stop still controls the same executor, but cannot revoke
+		// the durable closure proof already recorded for this exact session.
+		if closing.Status != "closed" || closing.ProofRef != "native-session-stopped:"+d.SessionID {
+			closing.Status, closing.ProofRef = "closing", ""
+		}
 		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
 	}
 	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
@@ -330,6 +334,12 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	if unresolved, err := a.sdkSessionUnresolved(ctx, workspace, d); err != nil || unresolved {
 		return d, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
 	}
+	// The shared connection retains its setup owner when another workspace
+	// resumes it. Validate the old binding before publishing the new session.
+	preparation, err := a.completedPreparationBinding(ctx, d)
+	if err != nil {
+		return d, err
+	}
 	d.SessionID, d.NativeSequence, d.ActiveInputID, d.Fenced = hello.Session.SessionID, 0, "", false
 	if readStopVersion != nil {
 		owner := a.deviceLane(d.DeviceID)
@@ -337,17 +347,9 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	}
 	d.Capabilities = providers.RuntimeCapabilities(d.Platform, hello.Capabilities)
 	d.Control = readyControl(d, "fresh native execution session")
-	var preparation contracts.PreparationRecord
-	_, err = a.Store.GetInWorkspace(ctx, "preparation", d.PreparationID, workspace, &preparation)
-	if err != nil {
-		return d, err
-	}
-	if preparation.State != "completed" || preparation.CandidateDevice.SessionID != expected.SessionID || preparation.BindingProof == nil {
-		return d, errors.New("NATIVE_PREPARATION_CHANGED")
-	}
 	preparation.CandidateDevice = d
 	preparation.BindingProof["sessionId"] = d.SessionID
-	docs := []store.Doc{{Kind: "device", ID: d.DeviceID, Value: d}, {Kind: "preparation", ID: d.PreparationID, Workspace: workspace, Value: preparation}}
+	docs := []store.Doc{{Kind: "device", ID: d.DeviceID, Value: d}, {Kind: "preparation", ID: d.PreparationID, Workspace: preparation.WorkspaceID, Value: preparation}}
 	if d.HoldID != "" {
 		hold, err := a.Hold(ctx, d.HoldID, workspace)
 		if err != nil {
@@ -356,7 +358,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 		hold.SessionID = d.SessionID
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Value: hold})
 	}
-	err = a.Store.Batch(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID})
+	err = a.Store.BatchEvents(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID}, []string{workspace, preparation.WorkspaceID})
 	if err == nil && readStopVersion != nil {
 		if opening := a.deviceLane(d.DeviceID).readOpening; opening != nil && sameRecoveryGeneration(expected, opening.from) {
 			opening.to = d.SessionID
@@ -368,12 +370,36 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 func (a *Authority) restartExecutor(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	// The platform adapter closes only this preparation's executor/test process.
 	// It does not reboot the operating system or clear App data.
-	var record contracts.PreparationRecord
-	if _, err := a.Store.GetInWorkspace(ctx, "preparation", expected.PreparationID, workspace, &record); err != nil {
+	lane := a.lane(expected.DeviceID)
+	lane.Lock()
+	record, err := func() (contracts.PreparationRecord, error) {
+		var record contracts.PreparationRecord
+		current, err := a.Device(ctx, expected.DeviceID)
+		if err != nil {
+			return record, err
+		}
+		if !sameRecoveryGeneration(expected, current) || !current.Fenced {
+			return record, errors.New("NATIVE_SESSION_OWNER_CHANGED")
+		}
+		if current.HoldID != "" {
+			if _, err := a.Hold(ctx, current.HoldID, workspace); err != nil {
+				return record, err
+			}
+		}
+		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &record); err != nil {
+			return record, err
+		}
+		if record.PreparationID != current.PreparationID || record.DeviceID != current.DeviceID || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, current) {
+			return record, errors.New("NATIVE_PREPARATION_CHANGED")
+		}
+		return record, nil
+	}()
+	lane.Unlock()
+	if err != nil {
 		return expected, err
 	}
 	owner := preparationClosure{holdID: expected.HoldID, retainBinding: true}
-	if _, err := a.closePreparation(ctx, workspace, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
+	if _, err := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
 		return expected, err
 	}
 	if err := a.closeLiveCalls(ctx, expected.DeviceID); err != nil {
@@ -387,7 +413,6 @@ func (a *Authority) restartExecutor(ctx context.Context, workspace string, expec
 	if err != nil {
 		return fresh.CandidateDevice, err
 	}
-	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
 	d, err := a.Device(ctx, expected.DeviceID)

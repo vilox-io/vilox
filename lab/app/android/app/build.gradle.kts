@@ -5,6 +5,9 @@ android {
     buildToolsVersion = "36.0.0"
     defaultConfig { applicationId = "dev.vilox.lab"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.1.1" }
     buildFeatures { compose = true }
+    // Native UI/performance uses Release. WebView ownership currently needs
+    // Debug's run-as access; both local test variants use the same certificate.
+    buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("debug") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
     // hybrid.html is shared by all Lab platforms.

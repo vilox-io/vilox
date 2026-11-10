@@ -55,8 +55,11 @@ func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
 		}
 		ownerHold := device.HoldID
 		if ownerHold != "" {
-			hold, err := a.Hold(ctx, ownerHold, record.WorkspaceID)
-			if err != nil || hold.DeviceID != device.DeviceID {
+			// Setup effects and the current input hold may belong to different
+			// workspaces; shutdown owns the attached producer, not either hold.
+			var hold contracts.Hold
+			_, err := a.Store.Get(ctx, "hold", ownerHold, &hold)
+			if err != nil || hold.HoldID != ownerHold || hold.DeviceID != device.DeviceID || hold.WorkspaceID == "" || hold.OwnerID == "" || (hold.OwnerKind != "run" && hold.OwnerKind != "manual") {
 				failures = append(failures, fmt.Errorf("%s: PREPARATION_OWNER_UNCONFIRMED", device.DeviceID))
 				continue
 			}

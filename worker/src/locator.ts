@@ -95,52 +95,51 @@ export class Locator {
     return outcome;
   }
   async click(options: NativeActionOptions = {}): Promise<unknown> {
-    return this.native("native.action", { ...options, operationId: randomUUID(), action: "tap", selector: this.selector, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+    return this.native("native.action", { ...options, operationId: randomUUID(), action: "tap", selector: this.selector });
   }
   async tap(options: NativeActionOptions = {}): Promise<unknown> { return this.click(options); }
   async longPress(options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "longPress", selector: this.selector,
-      durationMs: options.durationMs ?? 1500, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+      durationMs: options.durationMs ?? 1500 });
   }
   async doubleTap(options: NativeActionOptions = {}): Promise<unknown> {
-    return this.native("native.action", { ...options, operationId: randomUUID(), action: "doubleTap", selector: this.selector,
-      timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+    return this.native("native.action", { ...options, operationId: randomUUID(), action: "doubleTap", selector: this.selector });
   }
   async fill(text: string, options: NativeActionOptions = {}): Promise<unknown> { return this.type(text, { ...options, replace: true }); }
   async type(text: string, options: NativeActionOptions & { replace?: boolean } = {}): Promise<unknown> {
-    return this.native("native.action", { ...options, operationId: randomUUID(), action: "type", selector: this.selector, text, replace: options.replace ?? false, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+    return this.native("native.action", { ...options, operationId: randomUUID(), action: "type", selector: this.selector, text, replace: options.replace ?? false });
   }
   async clear(options: NativeActionOptions = {}): Promise<unknown> { return this.fill("", options); }
   async check(options: NativeActionOptions = {}): Promise<void> {
-    await this.native("native.action", { ...options, operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: true, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+    await this.native("native.action", { ...options, operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: true });
   }
   async uncheck(options: NativeActionOptions = {}): Promise<void> {
-    await this.native("native.action", { ...options, operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: false, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+    await this.native("native.action", { ...options, operationId: randomUUID(), action: "setChecked", selector: this.selector, checked: false });
   }
   async dragTo(target: Locator, options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     if (target.context !== this.context) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "drag", selector: this.selector, targetSelector: target.selector,
-      durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+      durationMs: options.durationMs ?? 800 });
   }
   async pinch(scale: number, options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "pinch", selector: this.selector, scale,
-      durationMs: options.durationMs ?? 800, timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+      durationMs: options.durationMs ?? 800 });
   }
   async waitFor(options: NativeWaitOptions = {}): Promise<unknown> {
     const state = options.state ?? "visible";
     if (state !== "visible" && state !== "hidden") throw new SelectorError("NATIVE_WAIT_STATE_INVALID");
-    return op("wait", { selector: this.selector, condition: "visible", expected: state === "visible", timeoutMs: options.timeoutMs ?? 10000 });
+    return op("wait", { selector: this.selector, condition: "visible", expected: state === "visible", timeoutMs: options.timeoutMs ?? this.context.timeouts.assertionMs });
   }
   async scroll(direction: "up" | "down" | "left" | "right", options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "scroll", selector: this.selector, direction,
-      ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }), timeoutMs: options.timeoutMs ?? this.context.timeouts.actionabilityMs });
+      ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }) });
   }
-  /** Scrolls under the operation deadline (30 seconds by default); maxSwipes is optional and has no hidden default. */
+  /** Shares the case deadline unless a shorter operation timeout is declared. */
   async scrollIntoViewIfNeeded(options: NativeActionOptions & { direction?: "up" | "down" | "left" | "right"; container?: Locator; maxSwipes?: number } = {}): Promise<NativeOperationOutcome> {
     if (options.container !== undefined && (!(options.container instanceof Locator) || options.container.context !== this.context)) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
     return this.native("native.scroll", { ...options, container: options.container?.selector, operationId: randomUUID(), selector: this.selector,
       direction: options.direction ?? "up",
-      ...(options.maxSwipes === undefined ? {} : { maxSwipes: options.maxSwipes }), timeoutMs: options.timeoutMs ?? 30000 });
+      ...(options.maxSwipes === undefined ? {} : { maxSwipes: options.maxSwipes }) });
   }
   async collect(options: CollectOptions<Locator>): Promise<CollectResult> {
     return ownOperation(async () => {
@@ -148,7 +147,7 @@ export class Locator {
       const outcome = await op<NativeOperationOutcome>("native.collect", { ...(options.app === undefined ? {} : {app:options.app}), operationId: randomUUID(), rowSelector: this.selector,
         container: options.container.selector, start: options.start.selector, end: options.end.selector,
         fields: Object.fromEntries(Object.entries(options.fields).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])),
-        stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, timeoutMs: options.timeoutMs ?? 30000 });
+        stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}) });
       if (outcome.status === "interrupted") runtime().fenced = true;
       if (!outcome.collect) throw new OpError(outcome.code || "COLLECT_RESULT_UNAVAILABLE", outcome);
       const collection = outcome.collect as CollectResult; // scalar fields are enforced by NativeCollectResult schema

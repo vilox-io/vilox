@@ -1,6 +1,7 @@
 import http from '@ohos.net.http'
 import webview from '@ohos.web.webview'
 import { BusinessPage } from './BusinessPage'
+import { ExecutionProbe } from './ExecutionProbe'
 
 interface ContractResponse { message: string }
 // Immutable rows; the Demo never changes the data source after construction.
@@ -14,6 +15,7 @@ class DemoRows implements IDataSource {
 @Entry
 @Component
 struct Index {
+  @StorageLink('viloxDemoScenario') scenario: string = ''
   @State checked: boolean = false
   @State proxy: string = ''
   @State networkResult: string = 'Network: idle'
@@ -60,7 +62,9 @@ struct Index {
   }
 
   build() {
-    if (this.businessVisible) {
+    if (this.scenario.length > 0) {
+      ExecutionProbe({ scenario: this.scenario })
+    } else if (this.businessVisible) {
       BusinessPage({ back: () => { this.businessVisible = false } })
     } else if (this.hybridVisible) {
       Column() {

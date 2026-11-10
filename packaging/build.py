@@ -23,7 +23,7 @@ def write_json(path, value):
 def file_inventory(folder):
     return {path.relative_to(folder).as_posix(): {
         'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'size': path.stat().st_size,
-    } for path in sorted(folder.rglob('*')) if path.is_file()}
+    } for path in sorted(folder.rglob('*')) if path.is_file() and path.name != '.DS_Store'}
 
 
 def verify_frontend_config(config):

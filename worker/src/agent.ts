@@ -150,11 +150,11 @@ export class Agent {
 
   async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: AgentWaitOptions = {}): Promise<T> {
     return this.run(async () => {
-      const timeout = options.timeoutMs ?? 10000, interval = options.intervalMs ?? 150, projection = options.projection ?? "tree";
-      if (typeof predicate !== "function" || !Number.isInteger(timeout) || timeout < 1 || timeout > 120000 ||
+      const timeout = options.timeoutMs ?? this.context.timeouts.assertionMs, interval = options.intervalMs ?? 150, projection = options.projection ?? "tree";
+      if (typeof predicate !== "function" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 9223372036854 ||
           !Number.isInteger(interval) || interval < 25 || interval > 5000 ||
           !["tree", "pixels", "combined", "none"].includes(projection)) throw new AgentWaitError("AGENT_WAIT_INVALID");
-      const deadline = performance.now() + timeout, budget = new AbortController();
+      const deadline = performance.now() + Math.min(timeout, this.context.timeouts.remainingMs()), budget = new AbortController();
       const signal = AbortSignal.any([this.context.signal, budget.signal]);
       const reason = () => new AgentWaitError(this.context.signal.aborted ? "AGENT_WAIT_ABORTED" : "AGENT_WAIT_TIMEOUT");
       let onAbort!: () => void;
@@ -164,7 +164,11 @@ export class Agent {
       });
       // An abort between reads is still observed even before the next race.
       void interrupted.catch(() => {});
-      const timer = setTimeout(() => budget.abort(), timeout);
+      // Node timers accept signed 32-bit delays. Long waits re-arm against the
+      // same deadline; a timer chunk never becomes a fresh assertion budget.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => { const remaining = deadline - performance.now(); if (remaining <= 0) budget.abort(); else timer = setTimeout(arm, Math.min(remaining, 2147483647)); };
+      arm();
       const check = () => {
         if (signal.aborted) throw reason();
         if (performance.now() >= deadline) throw new AgentWaitError("AGENT_WAIT_TIMEOUT");

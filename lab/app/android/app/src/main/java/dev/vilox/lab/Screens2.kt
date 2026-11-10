@@ -38,6 +38,8 @@ fun HybridScreen() {
             val url = "file:///android_asset/hybrid.html?from=native&server=" + Uri.encode(LabConfig.server)
             AndroidView(
                 factory = { ctx ->
+                    // Load the provider only when this screen creates a WebView.
+                    WebView.setWebContentsDebuggingEnabled(true)
                     WebView(ctx).apply {
                         id("lab-webview")
                         settings.javaScriptEnabled = true

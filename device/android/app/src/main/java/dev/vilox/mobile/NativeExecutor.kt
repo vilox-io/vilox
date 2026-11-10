@@ -105,7 +105,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 return actDriver.inputWithControlCheck(action, target, destination, scopedCurrent, current)
             }
         }
-        val timing = if (request.action.kind in setOf("tap", "doubleTap")) mutableListOf<PointerTiming>() else null
+        val timing = if (request.action.kind in setOf("tap", "doubleTap", "setChecked")) mutableListOf<PointerTiming>() else null
         pointerTiming = timing
         activeAct = request
         return try { NativeAct(scoped).run(request, check) }

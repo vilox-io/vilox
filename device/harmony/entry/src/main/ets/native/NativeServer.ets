@@ -46,13 +46,21 @@ export class NativeServer {
   private config: Bootstrap;
   private validator: SchemaValidator;
   private files: string;
+  private output: (message: string) => void;
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
     output: (message: string) => void) {
     this.config = config;
     this.files = files;
+    this.output = output;
     this.validator = new SchemaValidator(schema);
     this.runtime = new NativeRuntime(config, driver, files, output);
     LocalRuntime.record(this.files, 'prepared');
+  }
+  private failureDiagnostic(message: string): void {
+    console.error(message);
+    // Hilog is transient; retain the same fixed diagnostics in the owned
+    // runner stream alongside input and lifecycle receipts.
+    this.output(message);
   }
   async start(): Promise<void> {
     if (this.config.listenHost !== '127.0.0.1') { throw new Error('HDC carrier uses explicit loopback forward'); }
@@ -198,7 +206,7 @@ export class NativeServer {
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned || error instanceof CaptureReadAbandoned) { await close(); return; }
           const failedStage = stage;
-          console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + ' connectionId=' + connectionId);
+          this.failureDiagnostic('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + ' connectionId=' + connectionId);
           let readFailure: NativeObservationFailure | undefined;
           if (pureRead && !(error instanceof ExecutionAdmissionFailure) && !(error instanceof ExecutionStopped)) {
             readFailure = error instanceof NativeObservationFailure ? error :
@@ -212,7 +220,7 @@ export class NativeServer {
             }
             if (stage === RequestStage.Handle && readFailure !== undefined) {
               for (const diagnostic of readFailure.diagnostics) {
-                console.error('VILOX_NATIVE_CAPTURE_FAILED stage=' + diagnostic.stage + (diagnostic.sdkCode === undefined ? '' : ' sdkCode=' + String(diagnostic.sdkCode)));
+                this.failureDiagnostic('VILOX_NATIVE_CAPTURE_FAILED stage=' + diagnostic.stage + (diagnostic.sdkCode === undefined ? '' : ' sdkCode=' + String(diagnostic.sdkCode)));
               }
               const failure: ResponseError = { code: readFailure.code, method: method };
               const status = ['NATIVE_OBSERVATION_BUSY', 'NATIVE_OBSERVATION_SESSION_CHANGED', 'NATIVE_OBSERVATION_SESSION_STOPPING',
@@ -220,7 +228,7 @@ export class NativeServer {
                 readFailure.code === 'NATIVE_OBSERVATION_REQUEST_INVALID' ? '400 Bad Request' : '500 Internal Server Error';
               if (!current || !unavailable) { await respond(status, failure, false); }
             }
-          } catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send + ' connectionId=' + connectionId); }
+          } catch (sendError) { this.failureDiagnostic('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send + ' connectionId=' + connectionId); }
           await close();
         }).finally((): void => {
           handling = false; diagnostic('request_settled');

@@ -103,13 +103,13 @@ test("输入按键和 Locator 读取", {
   await expect(await input.inputValue(), "cleared").toEqual("");
 });
 
-test("鸿蒙键盘状态与收起", { platforms: ["harmony"], recovery: { max: 1, baseline: "beforeEach" }, requires: { shown: "value", hidden: "value", foreground: "value", text: "ui" } }, async context => {
+test("键盘状态与收起", { recovery: { max: 1, baseline: "beforeEach" }, requires: { shown: "value", hidden: "value", foreground: "value", text: "ui", submitted: "ui" } }, async context => {
   const input = control(context, "vilox-input");
   await input.fill("keyboard");
   if (!await context.ui.keyboardVisible()) await input.click();
   await expect(await context.ui.keyboardVisible(), "shown").toEqual(true);
-  await context.ui.key("Back");
-  // Key completion precedes the system keyboard's window transition. Require
+  await control(context, "vilox-submit").click();
+  // Button completion precedes the system keyboard's window transition. Require
   // an observed false; missing metadata never counts as a hidden keyboard.
   const hidden = await context.agent.waitFor(observation => {
     const state = observation as { keyboardVisible?: boolean };
@@ -119,6 +119,7 @@ test("鸿蒙键盘状态与收起", { platforms: ["harmony"], recovery: { max: 1
   const observation = await context.ui.observe() as { appContext: string };
   await expect(observation.appContext, "foreground").toEqual("dev.vilox.demo");
   await expect(input, "text").toHaveText("keyboard");
+  await expect(control(context, "vilox-submitted"), "submitted").toHaveText("Submitted: keyboard");
 });
 
 test("横向容器可往返定位", { recovery: { max: 1, baseline: "beforeEach" }, requires: { end: "ui", start: "ui" } }, async context => {
@@ -143,8 +144,8 @@ test("拖动绑定源与目标元素", { recovery: { max: 1, baseline: "beforeEa
   await expect(control(context, "vilox-drag-result"), "drop").toHaveText("Drop count: 1");
 });
 
-for (const platform of ["android", "ios"]) test(`${platform} 双指缩放`, {
-  platforms: [platform], recovery: { max: 1, baseline: "beforeEach" }, requires: { pinch: "ui" },
+test("双指缩放", {
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { pinch: "ui" },
 }, async context => {
   await control(context, "vilox-open-lists").click();
   const pad = control(context, "vilox-gesture-pad");

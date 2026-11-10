@@ -1,5 +1,5 @@
 {
-  "planSha256": "d37b5434c961bebdcf89db312f88481fcb18abf39323c8d1dad67a26d5b60662",
+  "planSha256": "f7ad5edb25b599661aed4af1661260bafcad9e6e0768fad20cf38731ee53e74c",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -301,7 +301,11 @@
         ".checks/goal-workflow-20261101/r275-ios-overlay-actual/parent-evidence-verification.json",
         ".checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json",
         ".checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json",
-        ".checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json"
+        ".checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-final-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-source-review.json",
+        ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-flow-review.json",
+        ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-final-review.json"
       ],
       "existing": "已有三端Act与原ID查询，仍有平台可操作性和回执实际边界需验证。",
       "changes": [
@@ -316,8 +320,8 @@
       "boundary": "不承诺read/inject绝对同一帧；不把所有断言、读取塞进Act。",
       "checks": "持续视频/转圈时普通按钮可操作；禁用、重名、真实不可达目标不会误点。；取消后旧SDK任务确已退出才能接受后续输入；超时不会重新派发原动作。",
       "nextAction": "保留原失败和边界，推进其他未闭合原卡。",
-      "actualChanges": "r12已实际通过候选投影后的表单/对话框/Option2模型探索、鸿蒙前后台切换和长按/双击；r13模型决策共同入口先读取同一binding新事实并评估until，复杂登录/商城目标通过，确定性路径不新增模型采集。 后续完整原35集合已真实封存并父审：iOS r20为35/35；Android r20为33/35，其中999行Lab布局问题r21原例单独通过；Harmony r23为34/35。三端临时遮罩等待消失后重新定位点击已实际通过，不再沿用磁盘中断待重跑状态。\nR74真实Back输入两次settled_ok；R75用当前同源iOS模拟器执行器观察能力与真实Studio：Enter/Backspace可用、Escape/Back禁用，未发iOS输入。iOS旧产物缺可执行文件后重建同源签名包，旧资源正式关闭。\nR104修复前最后live guard读到目标变化便立即拒绝的问题：仅在任何输入派发前重采完整样本和重新定位，沿用原期限；所有guard与InputSequence原效应结算保留。源码父审通过，设备验收待进行。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR192已安装包三台原模拟器同冻结定义各6/6、36输入settled_ok；三端非活动会话反例明确未派发，不再把会话失活说成设备隔离。任意同窗口自定义拦截等原边界不变。\nR280三端原生disabled=false目标各一次真实tap请求：等待到声明期限后TIMEOUT，原生注入act=0ms、effect=not_applied、原input均rejected_before_effect；前后原生树计数均0，全部手工hold正式关闭。父审联结既有持续动画、作用域重名、取消/来源退休和零重放证据；内部TARGET_NOT_ENABLED不是必须对外返回的终态。任意自定义拦截仍遵守产品§6.6边界，旧失败不改。",
-      "remaining": "原卡条款已完成对应本地验收；不扩大为所有平台、任意自定义拦截或完整产品通过。",
+      "actualChanges": "r12已实际通过候选投影后的表单/对话框/Option2模型探索、鸿蒙前后台切换和长按/双击；r13模型决策共同入口先读取同一binding新事实并评估until，复杂登录/商城目标通过，确定性路径不新增模型采集。 后续完整原35集合已真实封存并父审：iOS r20为35/35；Android r20为33/35，其中999行Lab布局问题r21原例单独通过；Harmony r23为34/35。三端临时遮罩等待消失后重新定位点击已实际通过，不再沿用磁盘中断待重跑状态。\nR74真实Back输入两次settled_ok；R75用当前同源iOS模拟器执行器观察能力与真实Studio：Enter/Backspace可用、Escape/Back禁用，未发iOS输入。iOS旧产物缺可执行文件后重建同源签名包，旧资源正式关闭。\nR104修复前最后live guard读到目标变化便立即拒绝的问题：仅在任何输入派发前重采完整样本和重新定位，沿用原期限；所有guard与InputSequence原效应结算保留。源码父审通过，设备验收待进行。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR192已安装包三台原模拟器同冻结定义各6/6、36输入settled_ok；三端非活动会话反例明确未派发，不再把会话失活说成设备隔离。任意同窗口自定义拦截等原边界不变。\nR280三端原生disabled=false目标各一次真实tap请求：等待到声明期限后TIMEOUT，原生注入act=0ms、effect=not_applied、原input均rejected_before_effect；前后原生树计数均0，全部手工hold正式关闭。父审联结既有持续动画、作用域重名、取消/来源退休和零重放证据；内部TARGET_NOT_ENABLED不是必须对外返回的终态。任意自定义拦截仍遵守产品§6.6边界，旧失败不改。\n本轮R9 Android原移动目标与复杂Hybrid5/5通过；R10受影响Lab76格完成，iOS2Hybrid和商城滚动原失败通过。Android目标采用100ms局部稳定观察，iOS不再让已完成注入等待全局动画静止；原期限、最终guard、回读和业务断言保留。\n用户最新撤下旧严格遮挡专项，改用通用handleInterruption完整流程。最终三模拟器：临时遮挡、主动移除后重新定位点击、后继独立续跑各3/3通过；持续阻挡3条精确超时、目标零输入、原始fail保留。Android同源码Release下原长列表两项通过，未放宽断言和期限；不从单次对照外推全面稳定性。；期限统一：Engine绝对用例截止时间传至Worker，普通动作/输入继承剩余时间，显式短期限优先，断言默认由冻结run.timeouts.assertion配置，资源收尾独立。当前三端57格的正常流程与原始负向结果已父审，12个期限专项合格，详见currentAcceptance.deadlinePolicyAcceptance。",
+      "remaining": "本卡实际阻挡流程在三模拟器已核对；任意未知私有触摸接收者的点击前推断不在当前承诺内。真机未在本轮复验。",
       "actual": "R280三端原生disabled=false目标各一次真实tap请求：等待到声明期限后TIMEOUT，原生注入act=0ms、effect=not_applied、原input均rejected_before_effect；前后原生树计数均0，全部手工hold正式关闭。父审联结既有持续动画、作用域重名、取消/来源退休和零重放证据；内部TARGET_NOT_ENABLED不是必须对外返回的终态。任意自定义拦截仍遵守产品§6.6边界，旧失败不改。"
     },
     {
@@ -434,7 +438,9 @@
         ".checks/goal-workflow-20261101/r192-parent-integration/parent-actual-review.json",
         ".checks/goal-workflow-20261101/r272-rotation-parent-review/parent-review.json",
         ".checks/goal-workflow-20261101/r274-parent-integration/android-rotation-new-source-review.json",
-        ".checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json"
+        ".checks/goal-workflow-20261101/r280-parent-card-closure/parent-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-final-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-source-review.json"
       ],
       "existing": "已有scrollUntil、拖拽、双击等实现；当前Lab滚动/手势仍有失败与未执行。",
       "changes": [
@@ -449,7 +455,7 @@
       "boundary": "不硬编码第999行/特定App补偿；不重引固定滚动次数上限。",
       "checks": "原长列表、横向嵌套、拖拽、双击样本跑完；未找到和无进展有不同结果。；输入期间旋转/移动不会悄悄点邻近控件；逐端比较真实操作次数和耗时。",
       "nextAction": "保留原失败和边界，推进其他未闭合原卡。",
-      "actualChanges": "R81把已发生事件代际变化的快照在遍历节点时尽早丢弃，保留原每节点refresh、窗口/呈现/身份及输入前检查和完整成功快照。Android长列表3项、原有动画/临时遮罩/弹层/重名/键盘/随机渲染6场景16项实际通过，43次输入均settled_ok。尚未以此证明跨端或全产品完成。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR167原长列表、重名、重渲染、拖拽、捏合、长按/双击等7条原语句三端21/21、48检查通过；两个Run分别14/14和7/7，不把分批执行误报为受控性能A/B。\nR168父审确认公开scrollIntoViewIfNeeded原成功结果被void丢弃，现同名同参直接返回既有NativeOperationOutcome，生产构建/生成声明通过；不增加输入或重试。no_progress可表示无新观察事实的不完整搜索，仍不能据此声称范围穷尽；三端原生终止分支尚未实现。\nR169同一冻结定义三原模拟器实跑：Android/Harmony各4/4、15检查通过；iOS3/4，有限作用域无进展原例60秒TIMEOUT，后续独立用例及原999行长列表通过。负例原TIMEOUT/partial历史不篡改。\nR171修正单次作用域搜索的已见事实判断，默认额外诊断关闭；原定义fc46d20c首轮iOS4/4、15检查通过，原R169 TIMEOUT记录保留。\nR171原定义fc46d20c两轮各4/4、15检查通过，合计8/8及30检查；默认额外native诊断关闭，原R169失败保留。两轮由父线程审查，不作为受控性能A/B。\nR180修正iOS可选actionability读取边界：未知hit-point保留结构/visible并显式保留clickable未知，不再让无关节点使整树失败；选中目标仍须fresh事实和daemon命中证明。原冻结旋转基线c942a211未改，三原模拟器各10/10，36次输入settled_ok，旧观察均STALE_OBSERVATION、目标最终1次/邻项0次，全部收尾关闭。父审封存报告与15附件；尚未证明单次输入过程中旋转，M1-04保持partial。\nR181仅在未派发输入阶段处理已有typed captureChanged，保持deadline/取消/命中与未知输入不重放。原alternate定义未改：Android/iOS各6检查通过，Harmony仍在输入前selectorLookup失败；父审sealed hash及全部原附件，未将点击效果解释为触摸期间旋转。\nR183保留原alternate源码/定义、retry0，三原模拟器各6/6、36输入均settled_ok；Harmony两次零匹配及一次布局变化在SDK派发前拒绝，最终只有一次SDK输入完成、target1/neighbor0。已修复官方extension成功null的零匹配语义，真正SDK错误不吞；尚不以最终计数代替触摸期间变换证据或完整性能A/B。\nR186同原定义三端并发：Android/iOS各6/6，Harmony于观察阶段OBSERVATION_CAPTURE_CHANGED提前结束；34输入全部正常结算，失败保留。R187将已证实画面变动的只读取样交给原调用deadline，无deadline保持单样本，取消/独立读取错误及已知失效诊断不吞。生产构建及统一换装后同原定义实测：Android/Harmony各6/6，iOS旋转时目标准入TARGET_FACT_UNAVAILABLE、effect not_applied、dispatch0，六检查未执行，原失败不改绿；33输入正常结算及1输入派发前拒绝，32原证据逐字节验hash、所有必需资源关闭。iOS具体准入失败正在拥有层追查，不把尚未派发的事实缺口当触摸期间正确性证明。\nR189实际原旋转定义Android/iOS各6/6；iOS retained identity no-match修复已生产构建并安装。原任务首次iOS冷启动准备超时保留，正式关闭本会话准备资源、另建成功准备后仅分派原未启动iOS格子。Harmony同任务tap在实际派发前INJECTION_FAILED，6检查未运行，继续追拒绝路径；未以iOS正例宣称触摸跨变换或整卡闭合。\nR190父审将Harmony拥有Act内的派发前窗口/尺寸失效交给既有typed重采样，不改deadline、命中门槛或重放输入。当前统一包同原旋转定义三台模拟器各6/6，36次输入全settled_ok、42份原证据逐字节验hash、所有必需资源关闭。Harmony原单次tap的动态读取/布局/零匹配在派发前重新取样，最终仅一次SDK派发、target1/neighbor0；本次日志不能单独证明新改的两个早期分支被触发，亦不能据此证明触摸期间旋转。\nR192原冻结旋转定义不变，三台原模拟器各6/6；36输入全正常结算、42证据读回验hash、所需资源关闭。未新增或声称触摸派发期间旋转的证据。\nR271当前Android原longPress定义六检查通过、12输入全部settled_ok；父核对原16证据后发现resolve8807ms已经耗尽8秒交替episode，actual target_tapped在alternate_finished之后3396ms。因此保持partial，保留故意author_error，不将计数通过升级为输入期间旋转证据。\nR280父审联结原R167三端21/21手势正例、R169/R172未找到/无进展反例及R274/R279同次实际DOWN触发旋转证据。三端每次一个2200ms长按，实际act约2345/2443/2303ms；没有邻居激活。Android原INPUT_GEOMETRY_CHANGED/interrupted/unknown及失败CANCEL不改；iOS物理UP观察缺失不伪造，原Run undetermined不改。原卡要求不悄悄误点，并未要求独立物理UP传感器或新一套逐事件API。",
+      "actualChanges": "R81把已发生事件代际变化的快照在遍历节点时尽早丢弃，保留原每节点refresh、窗口/呈现/身份及输入前检查和完整成功快照。Android长列表3项、原有动画/临时遮罩/弹层/重名/键盘/随机渲染6场景16项实际通过，43次输入均settled_ok。尚未以此证明跨端或全产品完成。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR167原长列表、重名、重渲染、拖拽、捏合、长按/双击等7条原语句三端21/21、48检查通过；两个Run分别14/14和7/7，不把分批执行误报为受控性能A/B。\nR168父审确认公开scrollIntoViewIfNeeded原成功结果被void丢弃，现同名同参直接返回既有NativeOperationOutcome，生产构建/生成声明通过；不增加输入或重试。no_progress可表示无新观察事实的不完整搜索，仍不能据此声称范围穷尽；三端原生终止分支尚未实现。\nR169同一冻结定义三原模拟器实跑：Android/Harmony各4/4、15检查通过；iOS3/4，有限作用域无进展原例60秒TIMEOUT，后续独立用例及原999行长列表通过。负例原TIMEOUT/partial历史不篡改。\nR171修正单次作用域搜索的已见事实判断，默认额外诊断关闭；原定义fc46d20c首轮iOS4/4、15检查通过，原R169 TIMEOUT记录保留。\nR171原定义fc46d20c两轮各4/4、15检查通过，合计8/8及30检查；默认额外native诊断关闭，原R169失败保留。两轮由父线程审查，不作为受控性能A/B。\nR180修正iOS可选actionability读取边界：未知hit-point保留结构/visible并显式保留clickable未知，不再让无关节点使整树失败；选中目标仍须fresh事实和daemon命中证明。原冻结旋转基线c942a211未改，三原模拟器各10/10，36次输入settled_ok，旧观察均STALE_OBSERVATION、目标最终1次/邻项0次，全部收尾关闭。父审封存报告与15附件；尚未证明单次输入过程中旋转，M1-04保持partial。\nR181仅在未派发输入阶段处理已有typed captureChanged，保持deadline/取消/命中与未知输入不重放。原alternate定义未改：Android/iOS各6检查通过，Harmony仍在输入前selectorLookup失败；父审sealed hash及全部原附件，未将点击效果解释为触摸期间旋转。\nR183保留原alternate源码/定义、retry0，三原模拟器各6/6、36输入均settled_ok；Harmony两次零匹配及一次布局变化在SDK派发前拒绝，最终只有一次SDK输入完成、target1/neighbor0。已修复官方extension成功null的零匹配语义，真正SDK错误不吞；尚不以最终计数代替触摸期间变换证据或完整性能A/B。\nR186同原定义三端并发：Android/iOS各6/6，Harmony于观察阶段OBSERVATION_CAPTURE_CHANGED提前结束；34输入全部正常结算，失败保留。R187将已证实画面变动的只读取样交给原调用deadline，无deadline保持单样本，取消/独立读取错误及已知失效诊断不吞。生产构建及统一换装后同原定义实测：Android/Harmony各6/6，iOS旋转时目标准入TARGET_FACT_UNAVAILABLE、effect not_applied、dispatch0，六检查未执行，原失败不改绿；33输入正常结算及1输入派发前拒绝，32原证据逐字节验hash、所有必需资源关闭。iOS具体准入失败正在拥有层追查，不把尚未派发的事实缺口当触摸期间正确性证明。\nR189实际原旋转定义Android/iOS各6/6；iOS retained identity no-match修复已生产构建并安装。原任务首次iOS冷启动准备超时保留，正式关闭本会话准备资源、另建成功准备后仅分派原未启动iOS格子。Harmony同任务tap在实际派发前INJECTION_FAILED，6检查未运行，继续追拒绝路径；未以iOS正例宣称触摸跨变换或整卡闭合。\nR190父审将Harmony拥有Act内的派发前窗口/尺寸失效交给既有typed重采样，不改deadline、命中门槛或重放输入。当前统一包同原旋转定义三台模拟器各6/6，36次输入全settled_ok、42份原证据逐字节验hash、所有必需资源关闭。Harmony原单次tap的动态读取/布局/零匹配在派发前重新取样，最终仅一次SDK派发、target1/neighbor0；本次日志不能单独证明新改的两个早期分支被触发，亦不能据此证明触摸期间旋转。\nR192原冻结旋转定义不变，三台原模拟器各6/6；36输入全正常结算、42证据读回验hash、所需资源关闭。未新增或声称触摸派发期间旋转的证据。\nR271当前Android原longPress定义六检查通过、12输入全部settled_ok；父核对原16证据后发现resolve8807ms已经耗尽8秒交替episode，actual target_tapped在alternate_finished之后3396ms。因此保持partial，保留故意author_error，不将计数通过升级为输入期间旋转证据。\nR280父审联结原R167三端21/21手势正例、R169/R172未找到/无进展反例及R274/R279同次实际DOWN触发旋转证据。三端每次一个2200ms长按，实际act约2345/2443/2303ms；没有邻居激活。Android原INPUT_GEOMETRY_CHANGED/interrupted/unknown及失败CANCEL不改；iOS物理UP观察缺失不伪造，原Run undetermined不改。原卡要求不悄悄误点，并未要求独立物理UP传感器或新一套逐事件API。\n本轮原Demo移动目标已在Android修复并原5项通过；R10 Lab Android/iOS两端完整复验。iOS原商城滚动无进展用例本轮通过，首次native list准入日志读取到10个真实cell；旧23节点帧的实际包装结构不可恢复，不宣称已证实旧帧cell库存。",
       "remaining": "原卡条款已完成对应本地验收；不扩大为所有平台、任意自定义拦截或完整产品通过。",
       "actual": "R280父审联结原R167三端21/21手势正例、R169/R172未找到/无进展反例及R274/R279同次实际DOWN触发旋转证据。三端每次一个2200ms长按，实际act约2345/2443/2303ms；没有邻居激活。Android原INPUT_GEOMETRY_CHANGED/interrupted/unknown及失败CANCEL不改；iOS物理UP观察缺失不伪造，原Run undetermined不改。原卡要求不悄悄误点，并未要求独立物理UP传感器或新一套逐事件API。"
     },
@@ -550,7 +556,9 @@
         ".checks/full-regression-20261109/keyboard-readiness-correction/compiled-author-proof.json",
         ".checks/full-regression-20261109/execution-readiness-correction/compiled-author-proof.json",
         ".checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json",
-        ".checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json"
+        ".checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json",
+        ".checks/visible-workspace-rerun-20261110/android-web-debug/parent-replacement-review.json",
+        ".checks/visible-workspace-rerun-20261110/android-web-debug/parent-deadline-review.json"
       ],
       "existing": "已有WebView、视觉target与OCR用途；动态遮挡原失败现纳入本轮修复。",
       "changes": [
@@ -563,11 +571,11 @@
         "Web表单、跨域iframe和原生返回实际完成；图像文字不冒充树文本。",
         "已授权App弹层按目标处理并核对结果；系统权限需人工时其他设备继续。临时遮罩消失后重新定位并点击；已知持续遮罩超时须明确失败、目标零点击、保留现场并继续独立用例。任意自定义拦截的提前拒绝作为平台能力专项，原用例/断言/结果全部保留。"
       ],
-      "boundary": "按当前任务与目标区分临时等待、业务模态操作、保留错误、不阻挡目标的浮层；执行器不内置App特例，不自动关闭所有弹窗，不以模型confidence充当真实命中。",
+      "boundary": "按当前任务与目标区分临时等待、业务模态操作、保留错误、不阻挡目标的浮层；执行器不内置App特例，不自动关闭所有弹窗，不以模型confidence充当真实命中。 Android DOM套接字归属由run-as核对，本轮Lab使用Debug；仅启用WebView调试不等于非debuggable Release可使用该入口。",
       "checks": "Web表单、跨域iframe和原生返回实际完成；图像文字不冒充树文本。；已授权App弹层按目标处理并核对结果；系统权限需人工时其他设备继续。临时遮罩消失后重新定位并点击；已知持续遮罩超时须明确失败、目标零点击、保留现场并继续独立用例。任意自定义拦截的提前拒绝作为平台能力专项，原用例/断言/结果全部保留。",
-      "nextAction": "不重复已通过的临时等待和弹窗用例；保留能力专项真实失败，后续只在相关平台事实或产品设计有变化时复验。",
-      "remaining": "原任意自定义触摸拦截点击前拒绝专项：iOS通过，Android/鸿蒙仍失败；按用户明确批准独立列为诊断。实际阻挡流程的三端补验已闭合；此资格不等于识别所有未知自定义遮挡或自动处理所有系统授权。",
-      "actualChanges": "iOS在输入前独立调用原生daemon命中查询并核对完整AX身份，原遮挡样本严格三断言已通过；保留原首点击not_applied和移除后同目标applied证据。 用户澄清正常流程应等待遮罩消失；原生作者API新增state:hidden，直接使用已有Engine条件等待；三端Lab新增独立自动消失遮罩，旧失败样本不变。 用户再次强调通用性，产品方案明确上述四类处置；统一自动处置入口仍是部分实现，不能以Lab通过宣称全部完成。\nR66已按用户明确授权，在原Android模拟器通过正式Studio将本次控制限定到系统权限页，实际拒绝不需要的照片/视频权限并取得settled_ok回执；临时系统准备5/5资源已关闭有proof，项目及当前prepare均恢复为仅B站。此为手工处置实证，不代表通用自动弹窗处置完成。\n按用户更正，原Android模拟器B站照片和视频权限已通过Android官方Package Manager授予，系统两项granted=true；这属于明确授权的环境管理，不冒称点击弹窗或用例通过。R68项目设置额外App范围编辑已编码并独立父审，尚未部署；统一自动处置仍待闭合。\nR69再次从原模拟器系统读回B站照片/视频两项granted=true；原拒绝历史保留，通用自动处置尚未闭合。\nR70按用户明确修正，照片/视频权限已实读为允许。原协议初始化ANR保留为历史；当前真实首页已恢复。ADB carrier在10:13:29 UTC中断、原launcher同刻exit255，随后UiAutomation DeadObjectException；未据此推断底层断连原因。正式device.resetExecution闭合旧6项准备资源并建立新连接，未重启系统/卸载/清数据/重放未知输入。实际Web检查器按原生唯一expand_search目标重新核对后单次点击succeeded/settled_ok，真实进入搜索页；完整严格keyword/Mock wire/UI/上报仍待验。\n\nR149显式App弹层处置已贯通Worker作者API、结构化AuthorPlan合同、静态TS生成器和模型草稿提示，并统一实装候选8dee7b03。三模拟器同一冻结4case并发12/12、39检查通过、57输入全部settled_ok；父线程逐份读取并校验51个处置附件，证明一次关闭、临时消失后fresh定位、缺席零处置输入、非阻挡继续。真实case.planDraft产生ui.handleInterruption并保留明确UI业务检查，生成稿未执行/未资格。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR280父审联结既有三端Web表单/iframe/原生返回、图像文字独立来源、已授权App弹层和临时遮罩证据；新增同一构建iOS系统扩展审批pending期间，鸿蒙独立执行原2检查pass、7输入结算及8资源关闭，随后系统审批完成。仅证明权限等待不阻塞另一端；不证明Mac网络隔离或iOS抓包成功。永久遮罩旧失败独立保留。\nR16在用户明确调整验收范围后补齐上述三端实际阻挡负向流程；原自定义拦截专项真实结果保留，不再阻塞该卡已约定范围。",
+      "nextAction": "本轮Android两项已按用户选择换Debug并在同设备、同冻结定义下通过，不重复已通过运行；非debuggable Android Release DOM能力未被本次替换实现或验收。",
+      "remaining": "本卡约定的模拟器实际阻挡流程和受影响Web复验已闭合；Android DOM当前要求debuggable目标。任意未知自定义拦截、自动处理所有系统授权及非debuggable Release DOM能力不能从本次通过外推。",
+      "actualChanges": "iOS在输入前独立调用原生daemon命中查询并核对完整AX身份，原遮挡样本严格三断言已通过；保留原首点击not_applied和移除后同目标applied证据。 用户澄清正常流程应等待遮罩消失；原生作者API新增state:hidden，直接使用已有Engine条件等待；三端Lab新增独立自动消失遮罩，旧失败样本不变。 用户再次强调通用性，产品方案明确上述四类处置；统一自动处置入口仍是部分实现，不能以Lab通过宣称全部完成。\nR66已按用户明确授权，在原Android模拟器通过正式Studio将本次控制限定到系统权限页，实际拒绝不需要的照片/视频权限并取得settled_ok回执；临时系统准备5/5资源已关闭有proof，项目及当前prepare均恢复为仅B站。此为手工处置实证，不代表通用自动弹窗处置完成。\n按用户更正，原Android模拟器B站照片和视频权限已通过Android官方Package Manager授予，系统两项granted=true；这属于明确授权的环境管理，不冒称点击弹窗或用例通过。R68项目设置额外App范围编辑已编码并独立父审，尚未部署；统一自动处置仍待闭合。\nR69再次从原模拟器系统读回B站照片/视频两项granted=true；原拒绝历史保留，通用自动处置尚未闭合。\nR70按用户明确修正，照片/视频权限已实读为允许。原协议初始化ANR保留为历史；当前真实首页已恢复。ADB carrier在10:13:29 UTC中断、原launcher同刻exit255，随后UiAutomation DeadObjectException；未据此推断底层断连原因。正式device.resetExecution闭合旧6项准备资源并建立新连接，未重启系统/卸载/清数据/重放未知输入。实际Web检查器按原生唯一expand_search目标重新核对后单次点击succeeded/settled_ok，真实进入搜索页；完整严格keyword/Mock wire/UI/上报仍待验。\n\nR149显式App弹层处置已贯通Worker作者API、结构化AuthorPlan合同、静态TS生成器和模型草稿提示，并统一实装候选8dee7b03。三模拟器同一冻结4case并发12/12、39检查通过、57输入全部settled_ok；父线程逐份读取并校验51个处置附件，证明一次关闭、临时消失后fresh定位、缺席零处置输入、非阻挡继续。真实case.planDraft产生ui.handleInterruption并保留明确UI业务检查，生成稿未执行/未资格。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR280父审联结既有三端Web表单/iframe/原生返回、图像文字独立来源、已授权App弹层和临时遮罩证据；新增同一构建iOS系统扩展审批pending期间，鸿蒙独立执行原2检查pass、7输入结算及8资源关闭，随后系统审批完成。仅证明权限等待不阻塞另一端；不证明Mac网络隔离或iOS抓包成功。永久遮罩旧失败独立保留。\nR16在用户明确调整验收范围后补齐上述三端实际阻挡负向流程；原自定义拦截专项真实结果保留，不再阻塞该卡已约定范围。；当前12秒默认Web断言由iOS/鸿蒙4格及Android Debug原2项实际通过证实。Android Release原日志确认run-as拒绝非debuggable Lab；按用户选择换Debug后，同设备、同冻结定义和原断言2/2通过，8条DOM检查通过，20原生输入settled_ok，55份证据校验通过。Release原始结果保留，不宣称已支持非debuggable Release DOM。",
       "actual": "按用户批准的实际阻挡流程，R16三端各一次持续已知遮挡：OBSERVATION_WAIT_TIMEOUT保留附件，unblocked必需检查明确失败，目标输入为0，遮罩仍在且计数0；随后独立用例移除遮挡并点击，业务计数1。正式Run底层3fail/3pass不改写；21检查中18pass/3预声明失败，30输入全部settled_ok，57完整证据逐份校验。原210格原始结果和refused断言不变。"
     },
     {
@@ -2267,7 +2275,9 @@
         ".checks/goal-workflow-20261101/r278-parent-integration/parent-runtime-qualification.json",
         ".checks/goal-workflow-20261101/r278-harmony-overlay-actual/parent-evidence-verification.json",
         ".checks/goal-workflow-20261101/r281-final-workflow-review/review.json",
-        ".checks/goal-workflow-20261101/r281-parent-review/m8-01-parent-review.json"
+        ".checks/goal-workflow-20261101/r281-parent-review/m8-01-parent-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-final-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-source-review.json"
       ],
       "existing": "当前Lab原35条/95检查及旧Demo仍有可用证据；新样本不能替代旧失败。",
       "changes": [
@@ -2282,7 +2292,7 @@
       "boundary": "当前验收仅三台模拟器，不使用真机；源码与构建不能替代实际运行。",
       "checks": "原35条逐端报告完整，补充case单列；故意异常与基础设施异常准确区分。；Lab不含使底座特判通过的接口；至少一个独立App复核。",
       "nextAction": "将受控能力、独立App、业务工作流的验收集合分开；固定原失败样本与正反例。",
-      "actualChanges": "r17 iOS与鸿蒙原35条均全部派发封存，均为34pass，iOS剩1undetermined、鸿蒙剩1fail；iOS原遮挡通过，未知输入为0，后端路由已关闭。 新增独立临时遮罩正常等待样本，原35条及旧断言保留；新样本单列，不修改历史分母。 r19新增临时遮罩三端均实测通过；iOS原输入及遮挡等5个样本11断言通过。鸿蒙真实布局证明旧mask尺寸错误，已修Lab布局，原counted/untouched通过、refused仍失败。 当前原36完整集合已按端父审：Android33pass/1fail/2undetermined，iOS36pass，Harmony此前35pass/1fail；原断言和原失败证据均保留。 R58鸿蒙原十项HTTP/2协议编辑与Android跨attempt工作流实际通过并独立父审，准备与运行资源正常归还。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR110三端原表单各5/5；原10条业务流程Android/iOS各10/10，Harmony首次9pass/1undetermined。R112未修改断言/超时的计时复跑10/10，32检查及78输入全部结算；原偶发超时未被宣称修复，WebView owner阶段计时已保留。\nR114当前候选重新运行三端未改源的原flows，各10/10、32/32检查和78/78输入settled_ok；逐份封存hash与资源关闭已父审。三端合计30用例/96检查/234输入；原forms的R110历史通过保留，未冒称本次重新运行。\nR128保留真实AI锁原生导航/Unicode输入/恢复样本及错误文字断言、期限边界和视觉差异样本；期望失败按实际失败封存，不以改断言或基线跑绿。仅Android模拟器局部验收，不冒称三端完整集合已重跑。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR191首次Harmony网络页因labServer缺失发生真实Lab JS崩溃，未发送REST输入；R192仅加不输出参数内容的配置事实日志并真实安装，冷启动、存活进程terminate→launch及同Ability onNewWant均收到五参数且存储相等、服务器label实际匹配。原崩溃根因仍未证实，未改成通过；诊断不是默认值/重试修复。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR281父线程逐份重验原三端35条/95检查的完整封存报告，hash与原manifest一致，所有原失败/无法判定保留；另实读Harmony普通Browser资格及冻结回归、Android WebView Shell独立App证据。原验收要求报告完整及正反例分类，不要求将每个历史失败改写成绿色。M1当前定向修复与新反例证据另有R280父审绑定，不声称本次重跑105项。",
+      "actualChanges": "r17 iOS与鸿蒙原35条均全部派发封存，均为34pass，iOS剩1undetermined、鸿蒙剩1fail；iOS原遮挡通过，未知输入为0，后端路由已关闭。 新增独立临时遮罩正常等待样本，原35条及旧断言保留；新样本单列，不修改历史分母。 r19新增临时遮罩三端均实测通过；iOS原输入及遮挡等5个样本11断言通过。鸿蒙真实布局证明旧mask尺寸错误，已修Lab布局，原counted/untouched通过、refused仍失败。 当前原36完整集合已按端父审：Android33pass/1fail/2undetermined，iOS36pass，Harmony此前35pass/1fail；原断言和原失败证据均保留。 R58鸿蒙原十项HTTP/2协议编辑与Android跨attempt工作流实际通过并独立父审，准备与运行资源正常归还。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR110三端原表单各5/5；原10条业务流程Android/iOS各10/10，Harmony首次9pass/1undetermined。R112未修改断言/超时的计时复跑10/10，32检查及78输入全部结算；原偶发超时未被宣称修复，WebView owner阶段计时已保留。\nR114当前候选重新运行三端未改源的原flows，各10/10、32/32检查和78/78输入settled_ok；逐份封存hash与资源关闭已父审。三端合计30用例/96检查/234输入；原forms的R110历史通过保留，未冒称本次重新运行。\nR128保留真实AI锁原生导航/Unicode输入/恢复样本及错误文字断言、期限边界和视觉差异样本；期望失败按实际失败封存，不以改断言或基线跑绿。仅Android模拟器局部验收，不冒称三端完整集合已重跑。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR191首次Harmony网络页因labServer缺失发生真实Lab JS崩溃，未发送REST输入；R192仅加不输出参数内容的配置事实日志并真实安装，冷启动、存活进程terminate→launch及同Ability onNewWant均收到五参数且存储相等、服务器label实际匹配。原崩溃根因仍未证实，未改成通过；诊断不是默认值/重试修复。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR281父线程逐份重验原三端35条/95检查的完整封存报告，hash与原manifest一致，所有原失败/无法判定保留；另实读Harmony普通Browser资格及冻结回归、Android WebView Shell独立App证据。原验收要求报告完整及正反例分类，不要求将每个历史失败改写成绿色。M1当前定向修复与新反例证据另有R280父审绑定，不声称本次重跑105项。\n本轮全部249格实际执行，3884份证据完整载荷逐hash核对，2441个当前选定输入均有终态（2440 settled_ok、1 rejected_before_effect）。真实失败和持续阻挡预期失败分列，全部原断言保留，AI9用例仍在lab/tests/generated中。",
       "remaining": "本卡原报告完整性、异常分类和独立App原验收已父审闭合；历史失败、后续补充样本及各自安装身份继续保留。其他业务与网络卡仍按各自原门槛验收，不由本卡通过代替。",
       "actual": "R281父审：原3份35条/95检查报告与2份独立Browser报告的封存payload/hash重算一致；真实异常与故意负例分列，未改旧verdict。"
     },
@@ -2399,7 +2409,7 @@
         "M8-02"
       ],
       "implementationState": "partial",
-      "review": "verified_local",
+      "review": "partial",
       "evidence": [
         ".checks/goal-workflow-20261101/r108-independent-text/parent-android-runtime-review.json",
         ".checks/goal-workflow-20261101/r119-ordinary-browser-network/parent-runtime-review.json",
@@ -2467,7 +2477,10 @@
         ".checks/goal-workflow-20261101/r309-page-content-selector/parent-source-review.json",
         ".checks/goal-workflow-20261101/r310-parent-actual/parent-actual-review.json",
         ".checks/goal-workflow-20261101/r310-parent-actual/host-proxy-after.json",
-        ".checks/goal-workflow-20261101/r311-final-audit/parent-closeout-audit.json"
+        ".checks/goal-workflow-20261101/r311-final-audit/parent-closeout-audit.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-final-review.json",
+        ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-source-review.json",
+        ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-final-review.json"
       ],
       "existing": "当前整体未验收；模拟器最后完整Lab矩阵仍有失败与无法判定。",
       "changes": [
@@ -2482,8 +2495,8 @@
       "boundary": "不通过删case、放宽断言、隐式重试或大量新单测制造“成熟”。",
       "checks": "每个承诺有对应case/证据/安装身份和明确结果；没有用单测/旧包替代当前实际执行。；报告给出各端剩余项而非总百分比；所有目标验收项闭合才宣称对应交付层完成。",
       "nextAction": "闭合当前固定清单的原失败与设计边界，按真实报告更新交付结论；不重建已连接的功能或重跑无关绿项。",
-      "actualChanges": "\nR108公开保留首候选实际失败、作者跨App范围缺失及value-only未定报告；新候选/作者修订的成功分别记录，不覆盖失败或夸大全产品完成。\nR166同源Engine/CLI/Worker/Studio已统一本机换装，build 7ba24a28/source 0c2f1b7a；R166/R167三端原生子集、Android真实网络边界和Studio实际Mock闭环父审及证据完整，保持按端和工作流分组。iOS独立抓包、B站业务判据、滚动终止与旋转及其他未闭合项不因这些通过被清零。\nR192当前统一安装包完成原三模拟器6/6各端定向回归及inactive-hold实际反例；Studio实际打开同Run封存报告。其余原卡、原B站70格与外部服务/样本缺口不删分母，Goal仍active。\nR213/R214/R215/R216更新总验收入口：当前37卡为24 verified_local、12 partial、1 pending_current_verification；已纳入B站Release录制完整性根因、M6-05通用性边界、iOS执行器准备与独立捕获不可用回执。总Goal保持active，未把局部通过、静态检查或旧Run结果清零。\nR218/R219/R216接入最新拥有层改动与外部边界：B站补样本工具、Harmony终止可靠性修复、iOS独立捕获能力拒绝与材料说明均由主线程核对；仍保留业务、平台和协议未决项，不宣称总Goal完成。\nR220主线程集成复核当前v2候选：矩阵/链接/diff/目标包构建检查通过；Harmony终止、B站补样本、iOS能力边界和当前未闭合卡均与唯一清单一致。未提交、未推送、未发布、未合main。\nR221真实Release采集已接入总验收：App启动成功但没有产生search/recommend，仅观察到resolver和未结束broadcast长连接；会话已关闭，不把其他协议流替代缺失业务样本。\nM6-05本地验收已由R227动态搜索业务链与R132独立Settings App链闭合；总Goal仍保留其他场景和平台边界，不做全产品推断。\nR287同源Engine/CLI/Studio联合候选与新iOS runner已打包换装；主线程独立复核scroll readiness和未启动cell再入场的producer/consumer合同。后者保留同device原hold，仅在正式释放及精确closure证明后追加新hold，报告/安装历史按holdId精确关联。两项静态构建成功不代替实际复验，Goal保持active。\nR287原iOS有限序列6必需检查pass，10输入结算、20证据父验真；同Run从准备待处理、零attempt经原cell再分配进入唯一attempt并封存pass，nativeScope保留正式释放的旧hold和新hold，原等待deviceFailure不删。两项拥有层修复实际通过；新版Studio已实际打开并显示执行引擎在线。\nR288当前同一R287运行包完成原两项准备修正后的真实复验，2pass/14checks/7正常结算；126份证据与原封存SHA独立父核，像素和实际送达字节均符合原判据，正常释放网络。并行审计确认搜索交互/落地及所需版本对照不能由本六项视觉子批次或Popular样本替代；总Goal仍active，M6-04保持partial，本卡待最终交付。\nR289实际执行原58按钮点击→上报→返回：9pass/2fail/1unverified，6个原生输入全部settled_ok，142份封存payload由父核验hash/size，必需资源与网络会话正常关闭。SearchAll唯一原Mock、按钮唯一、client click/top_button字段精确且完整窗口count1、返回原query均通过；百度目标请求为0且实际像素仅加载，不能判落地通过。原VPN原始记录有201条DNS query而无response，当前选择[fec0::3]:53且native protected UDP原写入成功；仅作为DNS回程线索，所属层调查中，不改目标URL/请求/原判据，不以重试跑绿。\nR291同源Engine/CLI/Studio及Android平台DNS执行器已换装。R292原冻结58定义实际5pass/7not_run，SearchAll原Mock和query通过，但在完整录制检查处终止，未执行点击/落地；46份封存证据父核hash/size、4输入全部settled_ok、必需资源和网络会话关闭。原始80事件包含14个DNS查询、零回答，均在0.27–8.05秒内由关闭取消，不能据此判上游不可用或Java死锁。新平台DNS事件与归档消费者未同步正在修复；不改变原URL/原义务/70分母。\nR293平台DNS事件与请求域消费者同源换装；R294原58仍8pass/2unverified/2not_run，实际平台DNS超时和加载像素保留。正式关闭全部自有捕获/准备后，原Android模拟器以已验证当前DNS正常重启。R296同一冻结定义5pass/7not_run，4输入全部settled_ok，92份证据父核hash/size、必需资源与外层会话全部关闭；22个原DNS查询收到21条逐项精确匹配的完整响应（19–164ms），无超时，不能独立分离各环境设置贡献。当前在录制完整性处停止，未执行点击；原生DNS读通知与取消的TCP尾部证明仍在拥有层修复，原失败/70格分母及未执行轴保留。最终只读审计未发现原58之外新增必需运行时缺口，交付卡仍待本链实际通过。 R298同源换装、R299原定义完整执行：10通过/1失败/1未验证，录制完整与精确一次客户端上报已通过；TCP连接成功后上游失败仍待定位，父审139载荷/6已结算输入和资源关闭。\nR305在既有Android按App批准的VPN声明标准HTTP代理，普通CONNECT复用同一数据面，真实路由事实不伪装原生连接归属；iOS/Harmony执行器与Mac扩展未换新或启用，Mac代理前后相同。R306原定义真实HTTP200、11pass/1视觉未验证，证明旧IPv6 TLS失败已绕开而非重试该原始请求；截图先于响应，原用例缺少内容等待。R307/R309只增加原网址页面内容就绪条件，依据真实树限定命名WebView；原12项断言、6次输入、Mock与URL字节均未改，原失败定义及R308歧义失败保留。R310修正后真实业务链12/12pass、6输入settled_ok、80封存载荷由主线程逐一核验，实际像素显示百度标识与搜索框，客户端click/top_button完整窗口恰好1次且字段精确；不冒称Mock ACK证明后端计费。必需运行资源关闭；外层端口首次清理明确未派发，核对同boot/carrier后经正式关闭入口归还。\nR311主线程完成最终只读交付审计：37卡ID未改变、735个源码/证据路径全部存在，R305实际安装身份与当前运行Engine一致，当前产品源码仍匹配构建快照。R310与R306六次原输入payload及Mock set/revision逐项相同，12条原义务未改；唯一作者差异是网页内容就绪等待。80载荷、真实像素、6输入结算、资源关闭与Mac代理未变均已独立核对。本轮三模拟器、选定业务样本和本地交付层闭合，不外推为原70格全过、真机全过或通用扩展联网绝无影响。",
-      "remaining": "历史R311约定的三模拟器、选定业务及本地交付范围曾闭合，不代表本次全量复核。当前固定210格尚有AH永久遮罩2格未过；18工作流按本轮/历史证据分列。原70格未选轴、真机、跨Mac/Linux及发布未在本次证明。"
+      "actualChanges": "\nR108公开保留首候选实际失败、作者跨App范围缺失及value-only未定报告；新候选/作者修订的成功分别记录，不覆盖失败或夸大全产品完成。\nR166同源Engine/CLI/Worker/Studio已统一本机换装，build 7ba24a28/source 0c2f1b7a；R166/R167三端原生子集、Android真实网络边界和Studio实际Mock闭环父审及证据完整，保持按端和工作流分组。iOS独立抓包、B站业务判据、滚动终止与旋转及其他未闭合项不因这些通过被清零。\nR192当前统一安装包完成原三模拟器6/6各端定向回归及inactive-hold实际反例；Studio实际打开同Run封存报告。其余原卡、原B站70格与外部服务/样本缺口不删分母，Goal仍active。\nR213/R214/R215/R216更新总验收入口：当前37卡为24 verified_local、12 partial、1 pending_current_verification；已纳入B站Release录制完整性根因、M6-05通用性边界、iOS执行器准备与独立捕获不可用回执。总Goal保持active，未把局部通过、静态检查或旧Run结果清零。\nR218/R219/R216接入最新拥有层改动与外部边界：B站补样本工具、Harmony终止可靠性修复、iOS独立捕获能力拒绝与材料说明均由主线程核对；仍保留业务、平台和协议未决项，不宣称总Goal完成。\nR220主线程集成复核当前v2候选：矩阵/链接/diff/目标包构建检查通过；Harmony终止、B站补样本、iOS能力边界和当前未闭合卡均与唯一清单一致。未提交、未推送、未发布、未合main。\nR221真实Release采集已接入总验收：App启动成功但没有产生search/recommend，仅观察到resolver和未结束broadcast长连接；会话已关闭，不把其他协议流替代缺失业务样本。\nM6-05本地验收已由R227动态搜索业务链与R132独立Settings App链闭合；总Goal仍保留其他场景和平台边界，不做全产品推断。\nR287同源Engine/CLI/Studio联合候选与新iOS runner已打包换装；主线程独立复核scroll readiness和未启动cell再入场的producer/consumer合同。后者保留同device原hold，仅在正式释放及精确closure证明后追加新hold，报告/安装历史按holdId精确关联。两项静态构建成功不代替实际复验，Goal保持active。\nR287原iOS有限序列6必需检查pass，10输入结算、20证据父验真；同Run从准备待处理、零attempt经原cell再分配进入唯一attempt并封存pass，nativeScope保留正式释放的旧hold和新hold，原等待deviceFailure不删。两项拥有层修复实际通过；新版Studio已实际打开并显示执行引擎在线。\nR288当前同一R287运行包完成原两项准备修正后的真实复验，2pass/14checks/7正常结算；126份证据与原封存SHA独立父核，像素和实际送达字节均符合原判据，正常释放网络。并行审计确认搜索交互/落地及所需版本对照不能由本六项视觉子批次或Popular样本替代；总Goal仍active，M6-04保持partial，本卡待最终交付。\nR289实际执行原58按钮点击→上报→返回：9pass/2fail/1unverified，6个原生输入全部settled_ok，142份封存payload由父核验hash/size，必需资源与网络会话正常关闭。SearchAll唯一原Mock、按钮唯一、client click/top_button字段精确且完整窗口count1、返回原query均通过；百度目标请求为0且实际像素仅加载，不能判落地通过。原VPN原始记录有201条DNS query而无response，当前选择[fec0::3]:53且native protected UDP原写入成功；仅作为DNS回程线索，所属层调查中，不改目标URL/请求/原判据，不以重试跑绿。\nR291同源Engine/CLI/Studio及Android平台DNS执行器已换装。R292原冻结58定义实际5pass/7not_run，SearchAll原Mock和query通过，但在完整录制检查处终止，未执行点击/落地；46份封存证据父核hash/size、4输入全部settled_ok、必需资源和网络会话关闭。原始80事件包含14个DNS查询、零回答，均在0.27–8.05秒内由关闭取消，不能据此判上游不可用或Java死锁。新平台DNS事件与归档消费者未同步正在修复；不改变原URL/原义务/70分母。\nR293平台DNS事件与请求域消费者同源换装；R294原58仍8pass/2unverified/2not_run，实际平台DNS超时和加载像素保留。正式关闭全部自有捕获/准备后，原Android模拟器以已验证当前DNS正常重启。R296同一冻结定义5pass/7not_run，4输入全部settled_ok，92份证据父核hash/size、必需资源与外层会话全部关闭；22个原DNS查询收到21条逐项精确匹配的完整响应（19–164ms），无超时，不能独立分离各环境设置贡献。当前在录制完整性处停止，未执行点击；原生DNS读通知与取消的TCP尾部证明仍在拥有层修复，原失败/70格分母及未执行轴保留。最终只读审计未发现原58之外新增必需运行时缺口，交付卡仍待本链实际通过。 R298同源换装、R299原定义完整执行：10通过/1失败/1未验证，录制完整与精确一次客户端上报已通过；TCP连接成功后上游失败仍待定位，父审139载荷/6已结算输入和资源关闭。\nR305在既有Android按App批准的VPN声明标准HTTP代理，普通CONNECT复用同一数据面，真实路由事实不伪装原生连接归属；iOS/Harmony执行器与Mac扩展未换新或启用，Mac代理前后相同。R306原定义真实HTTP200、11pass/1视觉未验证，证明旧IPv6 TLS失败已绕开而非重试该原始请求；截图先于响应，原用例缺少内容等待。R307/R309只增加原网址页面内容就绪条件，依据真实树限定命名WebView；原12项断言、6次输入、Mock与URL字节均未改，原失败定义及R308歧义失败保留。R310修正后真实业务链12/12pass、6输入settled_ok、80封存载荷由主线程逐一核验，实际像素显示百度标识与搜索框，客户端click/top_button完整窗口恰好1次且字段精确；不冒称Mock ACK证明后端计费。必需运行资源关闭；外层端口首次清理明确未派发，核对同boot/carrier后经正式关闭入口归还。\nR311主线程完成最终只读交付审计：37卡ID未改变、735个源码/证据路径全部存在，R305实际安装身份与当前运行Engine一致，当前产品源码仍匹配构建快照。R310与R306六次原输入payload及Mock set/revision逐项相同，12条原义务未改；唯一作者差异是网页内容就绪等待。80载荷、真实像素、6输入结算、资源关闭与Mac代理未变均已独立核对。本轮三模拟器、选定业务样本和本地交付层闭合，不外推为原70格全过、真机全过或通用扩展联网绝无影响。\n本轮固定89注册/249适用格，实际244pass/5fail/0undetermined/0pending。3fail为持续阻挡预期失败行为，2fail为尚未实现的严格能力；每个选定格均关联真实Run/定义/构建，旧失败保留，Studio可见当前记录。\n最新用户明确撤下旧严格专项，修订清单仍为89注册/249格：246实际pass、3预期超时行为资格、0未确定/未执行。最终45格在build 6f25dc9a实跑，204格保持原构建来源；Studio显示本轮运行且三端占用正式关闭。",
+      "remaining": "本轮修订后的三模拟器case范围已核对完成；这不扩大为全产品、18类公共工作流整体、原B站70行或真机全部通过，后续范围另行验收。"
     }
   ],
   "focusedRequirements": [
@@ -2495,21 +2508,21 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-10T05:33:13.029099+00:00",
+    "updatedAt": "2026-11-10T12:29:58.047338+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "9b42cd8862b0eff87e048ab419b033b7d1d29df9",
-    "main": "9b42cd8862b0eff87e048ab419b033b7d1d29df9",
-    "mode": "本轮按固定原用例分母、实际补验与原工作流依赖逐项复核收口。保留每次源码/安装/运行/封存身份及真实失败，不冒称全部用例都在最后R16重复运行；不新增或运行单测，不保留旧协议/旧数据reader，不改Mac全局代理或App原请求。",
-    "overall": "本轮三模拟器回归与清理已收口：固定82原用例/210格全部执行，207发布必需格全部取得资格；3格平台能力专项保留1通过/2失败。持续阻挡与独立续跑6格另列，真实3失败/3通过符合已批准处理流程。原复杂模型目标及固定复跑闭环已完成，18类原工作流完成限定范围复核，新增运行/设备记录已清空。真机、全部70行B站覆盖和跨版本整体提速未在本轮宣称完成。",
-    "next": "三端实际阻挡流程已闭合；在不重复稳定绿项和不新增故障注入的前提下，优先补原复杂模型业务与录制工作流的当前缺证条款，核对其余原条款，完成最终清理。",
+    "head": "f912ef7d1fef8df1edf2f0b491f8f2ec8f70f938",
+    "main": "f912ef7d1fef8df1edf2f0b491f8f2ec8f70f938",
+    "mode": "当前结果按精确case×平台×模拟器登记，修复复验仅覆盖实际执行的同身份格；作者文件和共同导入源字节核对一致，保留全部原断言、失败及每轮构建身份。没有新增或运行单测，没有自动重放未知输入，没有改Mac全局代理或App原请求。",
+    "overall": "当前三模拟器的Demo、Lab、AI生成用例、性能基准和扩展示例已按修订后的清单取得运行证据：89注册/249适用格，246实际通过、3条持续阻挡按预期超时、0未确定、0未执行。用户明确撤下旧任意私有拦截专项，以完整阻挡处置替代；不是把旧失败改绿。新批45格为42通过及3条已核对的预期失败；Android两项长列表原断言/期限未改，Release包复验通过。Studio已更新，运行记录可见。该结论限定本轮模拟器case范围，不宣称全产品、真机或同一包整套通过。",
+    "next": "本轮模拟器case范围已核对完成且释放占用；后续真机验收由用户另行安排。当前记录保留真实通过、预期超时与旧批次来源。不要再把已撤下的严格专项列为待实现项，也不以单次Release对照宣称整体稳定性或性能因果已证明。",
     "scope": [
       "本轮仅Android、iOS、Harmony三台模拟器；不操作真机。",
       "执行当前仓库全部适用Lab、原Demo、扩展样例和明确参数的性能负载，登记原用例ID×平台；不以历史收据回填。",
       "父线程统一调度设备与本机Engine/CLI/Studio换装；子线程仅在互不重叠的源码范围工作，使用GPT-6.1 Sol / high。",
       "不增加旧协议/旧数据reader，不恢复旧执行器，不削弱断言、不自动重放未知输入；不修改Mac全局代理或App原请求。",
       "清理不兼容历史和可重建的过期构建输出，保留有效配置、凭证、当前资产、原始失败证据及其他任务资源，不备份复制。",
-      "资源列表和历史清理已部署验收；仍受真机或其他拥有者阻塞的历史记录保留，具体数量见当前清理账本，不强制释放。"
+      "此前运行/设备清空属于历史操作；按用户后续要求，本轮运行、失败、报告和三模拟器登记保留，不能再次清空当前验收历史。"
     ],
     "historicalMatrix": [
       {
@@ -2542,7 +2555,7 @@
     ],
     "historyNotes": [
       "以上是最后保留的同候选原35条Lab完整矩阵，95项检查另见原报告；不是当前源码全部结果。",
-      "本节 2026-11-01 原35条记录与旧候选只供追溯，不进入本轮固定210格的通过数；当前36条主Lab按真实collector登记。",
+      "本节 2026-11-01 原35条记录与旧候选只供追溯，不进入此前固定210格的通过数；当前36条主Lab按真实collector登记。",
       "main旧Demo与Lab不是等价集合，不能互相替代或计算不同工作负载的性能优劣。",
       "旧验收账本完整保存在research/history/acceptance-ledger-before-consolidation-20261101.json；原收据不改写。"
     ],
@@ -2578,7 +2591,7 @@
       "本轮工作保留在本地 main 的未提交改动中；文档不授予提交、推送、发布、部署、设备或系统资源操作权限。执行范围与调度沿用用户明确授权及当前拥有权。"
     ],
     "completeRule": "每项分别记录source、build/package、install、runtime/business四层证据；没有当前实际运行记录就保持待验。任务数不等于工时，不报虚假的整体完成百分比。",
-    "snapshotNote": "本地main/v2已快进合并至9b42cd8；新一轮未提交改动独立记录。旧R305/R310/R311仅为历史交付证据，不能代表本轮新源码通过；未推送或发布。",
+    "snapshotNote": "main基线f912ef7；本轮未提交、未推送。Engine/CLI/插件/Studio为deadline build f6124bed/source d3bec56e。核心57格：51正常通过、3持续阻挡原始fail、3用例到期原始incomplete，12个期限专项均按父审核对；补充Web为iOS/鸿蒙4通过、Android按用户选择换Debug后原2项通过。Android Release的run-as拒绝及原未确定结果保留。此前249格保持原来源，不代表本候选同包整套验收。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -2616,8 +2629,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "current_simulator_regression_scope_closed",
-    "updatedAt": "2026-11-10T05:33:13.029099+00:00",
+    "state": "simulator_actual_blocker_workflow_qualified",
+    "updatedAt": "2026-11-10",
     "currentWholeProductAccepted": false,
     "previousAcceptedScope": {
       "state": "r311_agreed_local_goal_complete",
@@ -2631,9 +2644,9 @@
       "all70BusinessCellsPassed": false,
       "physicalDevicesAcceptedThisGoal": false
     },
-    "baselineCommit": "9b42cd8862b0eff87e048ab419b033b7d1d29df9",
-    "auditRoot": ".checks/full-regression-20261109",
-    "inventory": ".checks/full-regression-20261109/inventory",
+    "baselineCommit": "f912ef7d1fef8df1edf2f0b491f8f2ec8f70f938",
+    "auditRoot": ".checks/visible-workspace-rerun-20261110",
+    "inventory": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/current-summary.json",
     "stateInventory": ".checks/full-regression-20261109/state-inventory/summary.json",
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
@@ -2667,9 +2680,332 @@
       },
       "historicalInvalidRecordsBlockedByCurrentResources": 3,
       "finalOfflineReset": ".checks/full-regression-20261109/final-closeout/history-reset-receipt.json.completed.json",
-      "currentBoundary": "此前分批清理仅为历史过程；用户后来明确删除全部运行和设备记录。最后补验后再次离线清理已完成，保留资产hash一致，运行/设备/输入/网络历史均0，无剩余清理阻塞。"
+      "currentBoundary": "历史离线清理收据继续保留；后续用户要求看到当前真实运行，因此本轮重新建立并保留三模拟器、运行及报告，不再把历史0记录状态称为当前状态。"
     },
     "currentRuntimeAggregation": {
+      "path": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/current-summary.json",
+      "registeredCases": 89,
+      "total": 249,
+      "pass": 246,
+      "fail": 3,
+      "undetermined": 0,
+      "pending": 0,
+      "observedCells": 249,
+      "positivePassCells": 246,
+      "negativeQualificationPassCells": 3,
+      "qualifiedCells": 249,
+      "mandatoryNotPassed": 0,
+      "requiredCells": 249,
+      "requiredQualifiedCells": 249,
+      "requiredPositivePassCells": 246,
+      "requiredNegativeQualificationPassCells": 3,
+      "diagnosticCells": 0,
+      "diagnosticActualVerdicts": {},
+      "byGroup": {
+        "ai": {
+          "cells": 27,
+          "actualVerdicts": {
+            "pass": 27
+          }
+        },
+        "benchmark": {
+          "cells": 12,
+          "actualVerdicts": {
+            "pass": 12
+          }
+        },
+        "demo": {
+          "cells": 93,
+          "actualVerdicts": {
+            "pass": 93
+          }
+        },
+        "extension": {
+          "cells": 3,
+          "actualVerdicts": {
+            "pass": 3
+          }
+        },
+        "lab": {
+          "cells": 114,
+          "actualVerdicts": {
+            "pass": 111,
+            "fail": 3
+          }
+        }
+      },
+      "byPlatform": {
+        "android": {
+          "cells": 83,
+          "actualVerdicts": {
+            "pass": 82,
+            "fail": 1
+          }
+        },
+        "harmony": {
+          "cells": 83,
+          "actualVerdicts": {
+            "pass": 82,
+            "fail": 1
+          }
+        },
+        "ios": {
+          "cells": 83,
+          "actualVerdicts": {
+            "pass": 82,
+            "fail": 1
+          }
+        }
+      },
+      "distinctFormalRuns": 9,
+      "currentSingleCandidateWholeSetAccepted": false,
+      "futureCandidateAccepted": false,
+      "remainingEvidenceReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-final-review.json",
+      "identityBoundary": "用户最新明确撤下旧任意私有触摸拦截专项：移除1注册/3格，增加完整遮挡处置1注册/3格。当前仍为89注册/249格，但属于明确修订后的清单，不能说分母身份未变。新批45格在最终安装包实际执行，另204格保留此前R8/R9/R10真实定义及构建来源；不宣称249格均在最终同一包重跑。3条持续阻挡原始fail保留，行为资格经精确超时、目标零输入和后继独立pass核对。",
+      "authorReadinessBoundary": "新遮挡处置用例明确观察遮罩、移除、重新定位并核对点击结果；撤下旧严格用例是用户批准的要求变更，不冒充底座实现了任意私有触摸预判。其余15条本批manifest与首批保留记录完全一致，长列表原断言/options/期限均未改。",
+      "sourceAttributionReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/inventory-revision.json",
+      "finalBatch": {
+        "runId": "run_0a5a9bae502ed09448c0990c73bc2ab6",
+        "definitionHash": "1d0b3b8681f612b19737c93cd2f90f146492becb69709bd569fd95656860e727",
+        "actualVerdicts": {
+          "pass": 42,
+          "fail": 3
+        },
+        "nativeInputs": 285,
+        "inputSettlementCounts": {
+          "settled_ok": 285
+        },
+        "payloadCount": 203,
+        "payloadBytes": 1854357,
+        "payloadsHashVerified": true
+      },
+      "previousBaselineReview": ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-final-review.json"
+    },
+    "historicalR1RuntimeResults": {
+      "buildId": "f703488c438048498542e684cdc2f5d4",
+      "sourceTreeSha256": "9e803adcf3629bf426d9295c04904bdde3bf30dce08e4104841c658a553da71a",
+      "runtimeId": "runtime_030236731d7d114c5d606ec4d5b2c783",
+      "lab": {
+        "runId": "run_89913ad796245f69d79bd35055a963d1",
+        "total": 108,
+        "pass": 102,
+        "fail": 3,
+        "undetermined": 3,
+        "report": ".checks/goal-workflow-20261101/r235-parent-runtime/full-regression-20261109-lab-report-result.json",
+        "inputRecords": 794,
+        "routesClosed": true
+      },
+      "demoUI": {
+        "runId": "run_7ff2dd358c697d34eee254f5f9cc70aa",
+        "applicableCells": 52,
+        "pass": 24,
+        "fail": 2,
+        "undetermined": 26,
+        "state": "finished",
+        "fixtureAndNativeRepairsPending": true,
+        "androidRepairRun": {
+          "runId": "run_35272338f13931a6c1498fecccf617d6",
+          "pass": 14,
+          "undetermined": 2,
+          "originalAssertionsChanged": false
+        }
+      },
+      "r159Qualification": {
+        "android": "run_9a575ab3349080533564353bc6770527",
+        "ios": "run_b925d10268928edf0c4fdd75a7e75ed6",
+        "pass": 2
+      },
+      "originalAssertionsChanged": false,
+      "unitTestsRun": false
+    },
+    "runtimeFactsReadFromSavedReceiptsOnly": false,
+    "latestInstalledCandidate": {
+      "stage": "case-deadline-inheritance",
+      "buildId": "f6124bed245847eb9125e8c113cdf499",
+      "sourceTreeSha256": "d3bec56e1b73c6c7a9e1b9fc659b98004719be7d516479a85e0e4a404decaee4",
+      "runtimeId": "runtime_1fe980a0ea9d1c908b78b03d97efb6b6",
+      "payloadId": "install_c6e8caeb9e760995170b12f917ac02d3",
+      "buildReceipt": ".checks/visible-workspace-rerun-20261110/candidate/deadline-signed/build-receipt.json",
+      "studioReceipt": ".checks/visible-workspace-rerun-20261110/candidate/studio-deadline-signed/build-receipt.json",
+      "runtimeReceipt": ".checks/visible-workspace-rerun-20261110/candidate/deadline-signed-engine-start.json",
+      "installReceipt": ".checks/visible-workspace-rerun-20261110/candidate/deadline-studio-install.json",
+      "boundary": "Engine、CLI、插件、Studio统一更新。当前核心57格及额外Web6格真实运行于本候选；系统抓包扩展未启用。旧249格仅保留各自版本事实，不升级为本候选整套通过。"
+    },
+    "workflowAcceptance": {
+      "fixedWorkflowFamilies": 18,
+      "fullyQualifiedWorkflows": 0,
+      "review": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
+      "boundary": "本轮当前模拟器case范围已完成：Demo93/93、AI27/27、扩展3/3、基准12/12实际通过；Lab111实际通过及3条持续阻挡预期失败行为核对。45格为最终新批，204格保留原真实构建证据。这不等于18类公共工作流、全产品、真机或原B站70格全部验收。",
+      "shippingGapTriage": ".checks/full-regression-20261109/inventory/shipping-gap-triage.json",
+      "currentOwningLayerReview": ".checks/full-regression-20261109/finish-import-sdk/final-minimum-review.md",
+      "historicalReview": ".checks/full-regression-20261109/inventory/current-workflow-evidence-review.json",
+      "boundedCurrentFactFamilies": 18,
+      "historicalOnlyFamilies": 0,
+      "wholeWorkflowQualificationsAdded": 0,
+      "parentReview": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
+      "previousAttributionReview": ".checks/full-regression-20261109/inventory/workflow-final-attribution.json",
+      "historicalOnlyWorkflowIds": [],
+      "currentBoundedSummary": ".checks/full-regression-20261109/workflows/current-bounded-summary.json",
+      "currentProviderFunctionalReads": {
+        "state": "all_four_previous_blocks_closed",
+        "proof": ".checks/full-regression-20261109/workflows/current-bilibili-closures/providers-current-network/parent-review.json",
+        "newFunctionalReads": 4,
+        "commandsChanged": false,
+        "networkOrCredentialChanges": false
+      },
+      "historicalEvidenceStatuses": {
+        "partial_current_runtime_evidence": 13,
+        "not_executed_in_current_evidence_set": 5
+      },
+      "currentFactStatusCounts": {
+        "bounded_current_evidence": 18,
+        "without_current_bounded_evidence": 0
+      },
+      "reviewedCurrentScopeFamilies": 18,
+      "currentScopeFollowupClosed": true,
+      "currentSimulatorRunReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-final-review.json"
+    },
+    "benchmarkAcceptance": {
+      "review": ".checks/visible-workspace-rerun-20261110/closeout-benchmark/parent-evidence-verification.json",
+      "originalRunId": "run_dfff22928866a1662d840bbe45a6e19b",
+      "completeBenchmarkAccepted": true,
+      "boundary": "本轮三模拟器原4项基准共12/12通过，20次测量+3次预热参数未变；582份证据已逐载荷hash核对。不以这一次负载结果宣称跨版本整套提速。"
+    },
+    "resourceLedger": {
+      "state": "current_run_resources_closed_history_retained",
+      "proof": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/cleanup-review.json",
+      "runtimeProof": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/final-engine-status.json",
+      "boundary": "本轮三条设备路由和三份原生准备均经正式接口关闭；Engine ready且inFlight=0，仅保留3条自身Worker lane资源。未留本轮设备/代理占用，Studio保持在线。本轮未启用Mac抓包扩展，未改Mac全局代理。"
+    },
+    "reviewedModelAssetWorkflow": {
+      "state": "bounded_original_path_passed",
+      "workspaceId": "workspace_de7938b503b6977486cb872e25328a6d",
+      "caseId": "case_6403e8e3d5639ad17536b6cae64c8004",
+      "revision": 2,
+      "explorationRunId": "explore_570f7b68eabf5dab86e504bbcf0e1e3a",
+      "qualificationRunId": "run_94fa9fe6ec70db49b6ccdb1a42117be9",
+      "replayRunIds": [
+        "run_b73fa8883b9774e8a07c97a0f3a33f38",
+        "run_f2352fb9216fab2fe4249953bb46f2ee"
+      ],
+      "parentReview": ".checks/full-regression-20261109/workflows/model-assets/actual-r5-b/parent-review.json",
+      "evidenceReview": ".checks/full-regression-20261109/actual/parent-model-workflow-evidence-review.json",
+      "boundary": "原R12完整目标由当前模型完成；父审真实中间昵称证据并在Studio同草稿r2补必需断言，两次全新modelPolicy=forbidden资格通过，冻结同版本后两次回归全通过且完整trace零模型事件，实际模型绑定未清空。仅证明此有界路径，不代替复杂登录/网络目标或完整18工作流。",
+      "complexFollowup": ".checks/full-regression-20261109/finish-model/parent-final-review.json"
+    },
+    "installedEntryPointReview": {
+      "path": ".checks/full-regression-20261109/actual/r10-entry-points/parent-review.json",
+      "nativeMacResourceLedgerObserved": true,
+      "freshInstalledMcpSameReport": true,
+      "existingChatMcpUpdated": false,
+      "wholeUserWorkflowAccepted": false,
+      "studioClientExitRunSurvived": true,
+      "studioReopenedOnline": true,
+      "scope": "原入口/生命周期证据保持原范围；本批统一换装及实际Studio运行页另有精确收据，不推断旧会话MCP已换进程。",
+      "currentStudioVisibleReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/studio-visible-review.json"
+    },
+    "currentRootCauseReviews": {
+      "modelHybrid": ".checks/full-regression-20261109/goal-model-capture-repair/ROOTCAUSE.md",
+      "keyboard": ".checks/full-regression-20261109/ios-runtime-repair/r10-keyboard-facts/review.md",
+      "shipping": ".checks/full-regression-20261109/finish-import-sdk/final-minimum-review.md",
+      "keyboardState": "像素优先诊断确认软件键盘当时确实暂时收起，随后原生读取false一致；作者显式等待状态后，新定义原输入/全部断言不变，R10 UI16/16通过。底座仍保持一次原生读取，不以焦点猜true。",
+      "customMaskState": "旧严格专项按最新明确要求撤下。最终三模拟器通过完整可观察阻挡处置流程；未声明实现任意未知私有触摸拦截预判。",
+      "keyboardBookends": ".checks/full-regression-20261109/actual/r10-ios-keyboard-bookends/parent-review.json",
+      "keyboardPixelsFirst": ".checks/full-regression-20261109/actual/r10-ios-keyboard-pixels-first/parent-review.json",
+      "keyboardReadiness": ".checks/full-regression-20261109/keyboard-readiness-correction/compiled-author-proof.json",
+      "overlayReadiness": ".checks/full-regression-20261109/execution-readiness-correction/compiled-author-proof.json",
+      "customMaskPlatformInvestigation": ".checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json",
+      "customMaskStrictDecision": {
+        "state": "superseded_by_approved_practical_acceptance",
+        "previousUserChoice": "保留严格目标，继续寻找平台级能力",
+        "userChoice": "按实际阻挡处理流程验收（推荐）",
+        "acceptanceScopeChanged": true,
+        "proof": ".checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json"
+      },
+      "complexGoalNetworkSource": ".checks/full-regression-20261109/finish-model/parent-final-review.json",
+      "visibleSimulatorRerun": ".checks/visible-workspace-rerun-20261110/closeout-audit/parent-source-review.json",
+      "androidLongListState": "首批启动回执未完成及横向滚动超时分别记录；AX读取约5.3秒、手势收尾约7.3秒，伴随Compose类校验慢日志。同源码非调试Release包中两项原用例通过，启动约1.7秒、横向滚动约11.8秒。断言和期限不变；单次对照支持调试包耗时因素，不能排除主机负载或宣称普遍稳定性已统计证明。"
+    },
+    "currentNetworkReadback": {
+      "captureProviderStatus": ".checks/full-regression-20261109/actual/r10-entry-points/capture-status.json",
+      "installedCaptureConfiguration": false,
+      "osExtensionRegisteredEnabled": true,
+      "captureActivatedByThisTurn": false,
+      "macProxyReadback": ".checks/full-regression-20261109/build-r10/mac-proxy-final.txt",
+      "macProxyChanged": false,
+      "scope": "原R10只读快照，未冒称当前OS全量状态；本轮最终阶段未启用抓包扩展、未改Mac代理。"
+    },
+    "generatedArtifactCleanup": {
+      "priorCleanup": ".checks/full-regression-20261109/build-r10/superseded-artifact-cleanup-result.json",
+      "additionalCleanup": ".checks/full-regression-20261109/build-r10/superseded-studio-artifact-cleanup-result.json",
+      "additionalRetiredStudioBundles": 14,
+      "additionalRemovedFileBytes": 4364000977,
+      "backupsCreated": false,
+      "currentPackagesAndReceiptsRetained": true,
+      "finalExtraBuildGarbage": {
+        "bytes": 3219430821,
+        "proof": ".checks/full-regression-20261109/final-closeout/build-garbage-removed.json",
+        "boundary": "只删除R10–R15已结束候选的重复构建目录；保留收据和当前R16安装来源，不建备份。"
+      }
+    },
+    "currentWorkflowFollowup": {
+      "parentReview": ".checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json",
+      "sealedReportReview": ".checks/full-regression-20261109/workflows/current-native-closures/parent-sealed-report-review.json",
+      "fixedDenominatorChanged": false,
+      "physicalDevicesUsed": false,
+      "unitTestsRun": false,
+      "newBuildOrDeployment": false,
+      "finalParentReview": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
+      "complexModelFollowup": ".checks/full-regression-20261109/finish-model/parent-final-review.json",
+      "scopeClosed": true
+    },
+    "interruptionAcceptance": {
+      "decision": {
+        "source": "direct user answer to call_7be1e12fc9af46f59eff8548129f3c49",
+        "answer": "按实际阻挡处理流程验收（推荐）",
+        "supersedes": "call_5170afbfacad48448d84a489aa30d23c",
+        "acceptedAt": "2026-11-10T04:30:59.709242+00:00",
+        "scopeChanged": true,
+        "latestDirectInstruction": "不需要保留。",
+        "withdrawnRegistration": "cf7a5efddb1104c19729d007f2354160",
+        "replacementRegistration": "6c76622210b8b3fc3faebcdba88e5c8d"
+      },
+      "diagnosticTestIds": [],
+      "requiredBehavior": [
+        "临时遮挡等待消失，重新定位后单次点击并核对业务结果。",
+        "业务弹窗按目标和授权处理，核对弹窗结果与后续状态。",
+        "持续阻挡超时明确失败并保存现场，不盲点、不自动重试，继续独立用例。",
+        "输入派发与业务成功分别记录，业务检查不通过不能算任务通过。"
+      ],
+      "diagnosticBoundary": "按用户最新“不需要保留”明确撤下旧任意私有触摸拦截专项，改用完整阻挡处置用例；原封存报告不改写，旧专项不再列当前必需项或遗留缺口。",
+      "supplementaryRuntimeReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-flow-review.json",
+      "supplementaryState": "最终三端临时遮挡、主动移除后重新定位点击及独立续跑各3/3通过；持续阻挡3条原始fail均为精确OBSERVATION_WAIT_TIMEOUT，目标零输入、计数0、遮罩保留，随后独立用例pass。",
+      "supplementaryResult": {
+        "actualVerdicts": {
+          "pass": 9,
+          "fail": 3
+        },
+        "parentQualifiedExpectedFailureBehaviors": 3,
+        "review": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-flow-review.json",
+        "runtimeVerdictsChanged": false
+      },
+      "inventoryRevision": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/inventory-revision.json"
+    },
+    "currentGoalScopeClosed": true,
+    "finalParentReview": ".checks/visible-workspace-rerun-20261110/flow-release-confirmation/parent-final-review.json",
+    "reviewedComplexModelWorkflow": {
+      "state": "verified_current_runtime",
+      "proof": ".checks/full-regression-20261109/finish-model/parent-final-review.json",
+      "actualAttempts": 5,
+      "requiredChecks": 20,
+      "nativeInputs": 85,
+      "qualificationModelPolicy": "forbidden",
+      "frozenRegressions": 2,
+      "frozenRegressionModelEvents": 0,
+      "verifiedEvidencePayloads": 121,
+      "boundary": "原登录/数据/多页/Mock/订单/后台目标实际完成；同一生成资产经两次禁止模型资格运行、人工冻结和两次固定回归；全部输入结算，原环境接线失败与策略拒绝均保留。没有改变模型全局配置、Mac代理或App请求。"
+    },
+    "previousRuntimeAggregationBeforeVisibleRerun": {
       "path": ".checks/full-regression-20261109/inventory/current-runtime-summary.json",
       "registeredCases": 82,
       "total": 210,
@@ -2806,266 +3142,70 @@
         "pass": 1
       }
     },
-    "historicalR1RuntimeResults": {
-      "buildId": "f703488c438048498542e684cdc2f5d4",
-      "sourceTreeSha256": "9e803adcf3629bf426d9295c04904bdde3bf30dce08e4104841c658a553da71a",
-      "runtimeId": "runtime_030236731d7d114c5d606ec4d5b2c783",
-      "lab": {
-        "runId": "run_89913ad796245f69d79bd35055a963d1",
-        "total": 108,
-        "pass": 102,
-        "fail": 3,
-        "undetermined": 3,
-        "report": ".checks/goal-workflow-20261101/r235-parent-runtime/full-regression-20261109-lab-report-result.json",
-        "inputRecords": 794,
-        "routesClosed": true
+    "deadlinePolicyAcceptance": {
+      "coreState": "verified_local",
+      "wholeProductAccepted": false,
+      "coreRunId": "run_95268a4d86f5742e583ee56f813d65ac",
+      "coreDefinitionHash": "7569daace76566acc0a0a1624062f1db0c519b4ce2d8d0491b1effc740e680f7",
+      "coreCells": 57,
+      "positivePass": 51,
+      "persistentBlockerRawFail": 3,
+      "caseExpiryRawIncomplete": 3,
+      "unexpectedCoreResults": 0,
+      "deadlineQualificationCells": 12,
+      "nativeSettlements": {
+        "settled_ok": 342,
+        "rejected_before_effect": 6
       },
-      "demoUI": {
-        "runId": "run_7ff2dd358c697d34eee254f5f9cc70aa",
-        "applicableCells": 52,
-        "pass": 24,
-        "fail": 2,
-        "undetermined": 26,
-        "state": "finished",
-        "fixtureAndNativeRepairsPending": true,
-        "androidRepairRun": {
-          "runId": "run_35272338f13931a6c1498fecccf617d6",
-          "pass": 14,
+      "unknownNativeInputs": 0,
+      "payloadsHashVerified": 410,
+      "coreReview": ".checks/visible-workspace-rerun-20261110/deadline-acceptance-executed/parent-deadline-review.json",
+      "blockerReview": ".checks/visible-workspace-rerun-20261110/deadline-acceptance-executed/parent-flow-review.json",
+      "additionalWebReview": ".checks/visible-workspace-rerun-20261110/deadline-web-acceptance/parent-deadline-review.json",
+      "additionalWebActual": {
+        "runId": "run_5c0b5b7802e4fad39a66ef89dfbd6dca",
+        "pass": 4,
+        "undetermined": 2,
+        "platformsPassed": [
+          "ios",
+          "harmony"
+        ],
+        "androidError": "ANDROID_ADB_SHELL_FAILED",
+        "boundary": "原补充Web运行和Android Release重查的两个未确定结果保留。具体失败由原日志确认：run-as拒绝非debuggable Lab。按用户选择换装Debug后，同设备、同冻结定义及原断言2/2通过；与iOS/鸿蒙4格组成三端覆盖，不证明非debuggable Android Release DOM能力。",
+        "androidErrorCause": "run-as: package not debuggable: dev.vilox.lab",
+        "androidReleaseRecheck": {
+          "runId": "run_7f7d8dea75f2eaa18f945ab9ae81be00",
           "undetermined": 2,
-          "originalAssertionsChanged": false
+          "originalResultsRetained": true,
+          "errorEvidence": ".checks/visible-workspace-rerun-20261110/android-web-recheck/original-adb-errors.log"
+        },
+        "androidDebugReplacement": {
+          "runId": "run_7a46ff47db2e6e307b5209920509ea68",
+          "definitionHash": "c3d7a995e873e592fa7a1de9f0cb0cdf0f4c14e6e152d75368ff8443f6c42c70",
+          "pass": 2,
+          "sameTestDefinitionAsReleaseRecheck": true,
+          "sameAssertions": true,
+          "nativeInputsSettledOk": 20,
+          "domChecksPassed": 8,
+          "domAssertionTimeoutMs": 12000,
+          "apkSha256": "e746e73827d4f887a9576b1b996d06ff8fc9e67a35c52b9624f9c333a2a79cf9"
+        },
+        "resolvedCoverage": {
+          "pass": 6,
+          "platforms": [
+            "android",
+            "ios",
+            "harmony"
+          ],
+          "androidVariant": "debug"
         }
       },
-      "r159Qualification": {
-        "android": "run_9a575ab3349080533564353bc6770527",
-        "ios": "run_b925d10268928edf0c4fdd75a7e75ed6",
-        "pass": 2
-      },
-      "originalAssertionsChanged": false,
-      "unitTestsRun": false
-    },
-    "runtimeFactsReadFromSavedReceiptsOnly": true,
-    "latestInstalledCandidate": {
-      "stage": "R16",
-      "buildId": "0f8b1d56390149f583e68ba958e7cc05",
-      "sourceTreeSha256": "c1015402fb2a125c48d872e34d121ada75011897e663eefc56a3deb0c9e0048b",
-      "runtimeId": "runtime_5d04a27b8d0f91401d1bdb7b35e9962e",
-      "payloadId": "install_566917548be062a61f52920936693b63",
-      "buildReceipt": ".checks/full-regression-20261109/build-r16/plugin/build-receipt.json",
-      "studioReceipt": ".checks/full-regression-20261109/build-r16/studio/build-receipt.json",
-      "runtimeReceipt": ".checks/full-regression-20261109/build-r16/engine-start.json",
-      "boundary": "Engine/CLI/插件/Studio已同源换装R16；该批修复DevEco官方可执行文件身份及运行标记与端口不一致时的进程/监听端口核实，真实刷新后鸿蒙被确认为simulator，三端持续阻挡补验已执行。原210格仍按各自批次与封存身份，不冒称R16整套重跑。随后只更新验收文档，不因此改变已安装二进制身份。"
-    },
-    "workflowAcceptance": {
-      "fixedWorkflowFamilies": 18,
-      "fullyQualifiedWorkflows": 0,
-      "review": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
-      "boundary": "18类原公共工作流已逐项复核当前事实、原范围实证与拥有层依赖，复核映射和复用边界保留。W05真实字段修改交付、W07断点续跑、W14选定B站业务与五平台只读链、W16双项目及双节点已完成本轮实际验证；最后W08原复杂目标完成，生成同一资产经2次禁止模型资格运行、人工冻结、2次零模型固定回归，共20项业务检查、85输入全部结算、121份完整载荷验证，所有必需资源关闭。W06录制来源、未知写拒绝发布、编辑冲突以及XMind/SDK等不变链路保留原实证及明确依赖审查，未冒称18类在R16下全部重新执行。原210格、能力专项和历史失败均保留；本轮范围闭合不等于全部历史业务组合或真机已验收。",
-      "shippingGapTriage": ".checks/full-regression-20261109/inventory/shipping-gap-triage.json",
-      "currentOwningLayerReview": ".checks/full-regression-20261109/finish-import-sdk/final-minimum-review.md",
-      "historicalReview": ".checks/full-regression-20261109/inventory/current-workflow-evidence-review.json",
-      "boundedCurrentFactFamilies": 18,
-      "historicalOnlyFamilies": 0,
-      "wholeWorkflowQualificationsAdded": 0,
-      "parentReview": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
-      "previousAttributionReview": ".checks/full-regression-20261109/inventory/workflow-final-attribution.json",
-      "historicalOnlyWorkflowIds": [],
-      "currentBoundedSummary": ".checks/full-regression-20261109/workflows/current-bounded-summary.json",
-      "currentProviderFunctionalReads": {
-        "state": "all_four_previous_blocks_closed",
-        "proof": ".checks/full-regression-20261109/workflows/current-bilibili-closures/providers-current-network/parent-review.json",
-        "newFunctionalReads": 4,
-        "commandsChanged": false,
-        "networkOrCredentialChanges": false
-      },
-      "historicalEvidenceStatuses": {
-        "partial_current_runtime_evidence": 13,
-        "not_executed_in_current_evidence_set": 5
-      },
-      "currentFactStatusCounts": {
-        "bounded_current_evidence": 18,
-        "without_current_bounded_evidence": 0
-      },
-      "reviewedCurrentScopeFamilies": 18,
-      "currentScopeFollowupClosed": true
-    },
-    "benchmarkAcceptance": {
-      "review": ".checks/full-regression-20261109/inventory/benchmark-dependency-evidence-review.json",
-      "originalRunId": "run_756a2d58bddb0a8345b20fa161fa5d68",
-      "originalActual": {
-        "undetermined": 12
-      },
-      "correctedAH": {
-        "runId": "run_4453714016e3c8f3b6bc426ef84bb39b",
-        "pass": 8,
-        "samples": 184,
-        "iterations": 20,
-        "warmup": 3
-      },
-      "correctedIOS": {
-        "runId": "run_9a0b8cc23a01d8de9f101bd6dae23346",
-        "report": ".checks/full-regression-20261109/actual/fixed-benchmark-r10-ios/report.json",
-        "pass": 4,
-        "samples": 92,
-        "iterations": 20,
-        "warmup": 3,
-        "routeClosed": true,
-        "preparationState": "resources_closed",
-        "parentReview": ".checks/full-regression-20261109/actual/fixed-benchmark-r10-ios/parent-latency-review.json"
-      },
-      "completeBenchmarkAccepted": true,
-      "boundary": "固定20测量+3预热、4指标均保留：AH8格/184样本，R10 iOS4格/92样本真实通过；三端共12指标/276样本。R10原生沿用R9字节，iOS点击P50/P95=511.93/641.84ms，20字替换2356.78/2499.35ms；路由/准备均正式关闭。与R5非受控交替对照，不宣称整套提速。",
-      "correctedIOSHistoricalR3": {
-        "runId": "run_e6eaae8d0556b29e2b6225d72f6bcf5b",
-        "report": ".checks/full-regression-20261109/actual/fixed-benchmark-r3-ios/report.json",
-        "undetermined": 4,
-        "samples": 0,
-        "routeClosed": true,
-        "preparationState": "resources_closed",
-        "diagnosticBoundary": "正式 runner diagnostic 保留完整流 sha；已导出 stdout 仅为截断 tail，导出字节逐一等于正式 base64 tail，不冒称已导出或重新验真全部完整流。"
-      },
-      "correctedIOSHistoricalR5": {
-        "runId": "run_a39d288560a60d754ab0154038212825",
-        "report": ".checks/full-regression-20261109/actual/fixed-benchmark-r5-ios/report.json",
-        "pass": 4,
-        "samples": 92,
-        "iterations": 20,
-        "warmup": 3,
-        "routeClosed": true,
-        "preparationState": "resources_closed",
-        "parentReview": ".checks/full-regression-20261109/actual/fixed-benchmark-r5-ios/parent-latency-review.json"
-      }
-    },
-    "resourceLedger": {
-      "state": "post_validation_history_and_device_reset_complete",
-      "boundary": "本轮补验后的三个原生准备、抓包会话和后端路由均正式关闭；Engine正常停止后再次执行离线维护，运行、报告、输入、抓包、设备登记归零。作者资产、模型配置、证书及所需基线文件前后hash相同；DB quick_check=ok、外键0；R16 Engine已重新启动，Studio窗口已打开，设备清单仍为空。原外部未知效果不被改判。",
-      "proof": ".checks/full-regression-20261109/final-closeout/parent-final-review.json"
-    },
-    "reviewedModelAssetWorkflow": {
-      "state": "bounded_original_path_passed",
-      "workspaceId": "workspace_de7938b503b6977486cb872e25328a6d",
-      "caseId": "case_6403e8e3d5639ad17536b6cae64c8004",
-      "revision": 2,
-      "explorationRunId": "explore_570f7b68eabf5dab86e504bbcf0e1e3a",
-      "qualificationRunId": "run_94fa9fe6ec70db49b6ccdb1a42117be9",
-      "replayRunIds": [
-        "run_b73fa8883b9774e8a07c97a0f3a33f38",
-        "run_f2352fb9216fab2fe4249953bb46f2ee"
-      ],
-      "parentReview": ".checks/full-regression-20261109/workflows/model-assets/actual-r5-b/parent-review.json",
-      "evidenceReview": ".checks/full-regression-20261109/actual/parent-model-workflow-evidence-review.json",
-      "boundary": "原R12完整目标由当前模型完成；父审真实中间昵称证据并在Studio同草稿r2补必需断言，两次全新modelPolicy=forbidden资格通过，冻结同版本后两次回归全通过且完整trace零模型事件，实际模型绑定未清空。仅证明此有界路径，不代替复杂登录/网络目标或完整18工作流。",
-      "complexFollowup": ".checks/full-regression-20261109/finish-model/parent-final-review.json"
-    },
-    "installedEntryPointReview": {
-      "path": ".checks/full-regression-20261109/actual/r10-entry-points/parent-review.json",
-      "nativeMacResourceLedgerObserved": true,
-      "freshInstalledMcpSameReport": true,
-      "existingChatMcpUpdated": false,
-      "wholeUserWorkflowAccepted": false,
-      "studioClientExitRunSurvived": true,
-      "studioReopenedOnline": true,
-      "scope": "原R10入口/生命周期实际证据；最终R16本机启动及清理结果见finalParentReview，不把原限定路径状态当本轮未完成。"
-    },
-    "currentRootCauseReviews": {
-      "modelHybrid": ".checks/full-regression-20261109/goal-model-capture-repair/ROOTCAUSE.md",
-      "keyboard": ".checks/full-regression-20261109/ios-runtime-repair/r10-keyboard-facts/review.md",
-      "shipping": ".checks/full-regression-20261109/finish-import-sdk/final-minimum-review.md",
-      "keyboardState": "像素优先诊断确认软件键盘当时确实暂时收起，随后原生读取false一致；作者显式等待状态后，新定义原输入/全部断言不变，R10 UI16/16通过。底座仍保持一次原生读取，不以焦点猜true。",
-      "customMaskState": "原任意自定义触摸拦截反例及拒绝/未触发/计数断言全部保留：iOS通过，Android/鸿蒙未通过。用户随后在call_7be1e12fc9af46f59eff8548129f3c49明确批准按实际阻挡处理流程验收，替代此前严格平台命中门槛；三格列能力专项，不改底层结果。三端实际持续阻挡超时保留明确失败、未派发目标输入，后继独立用例成功；原临时遮挡等待后点击结果也保留。",
-      "keyboardBookends": ".checks/full-regression-20261109/actual/r10-ios-keyboard-bookends/parent-review.json",
-      "keyboardPixelsFirst": ".checks/full-regression-20261109/actual/r10-ios-keyboard-pixels-first/parent-review.json",
-      "keyboardReadiness": ".checks/full-regression-20261109/keyboard-readiness-correction/compiled-author-proof.json",
-      "overlayReadiness": ".checks/full-regression-20261109/execution-readiness-correction/compiled-author-proof.json",
-      "customMaskPlatformInvestigation": ".checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json",
-      "customMaskStrictDecision": {
-        "state": "superseded_by_approved_practical_acceptance",
-        "previousUserChoice": "保留严格目标，继续寻找平台级能力",
-        "userChoice": "按实际阻挡处理流程验收（推荐）",
-        "acceptanceScopeChanged": true,
-        "proof": ".checks/full-regression-20261109/harmony-mask-repair/platform-capability-followup.json"
-      },
-      "complexGoalNetworkSource": ".checks/full-regression-20261109/finish-model/parent-final-review.json"
-    },
-    "currentNetworkReadback": {
-      "captureProviderStatus": ".checks/full-regression-20261109/actual/r10-entry-points/capture-status.json",
-      "installedCaptureConfiguration": false,
-      "osExtensionRegisteredEnabled": true,
-      "captureActivatedByThisTurn": false,
-      "macProxyReadback": ".checks/full-regression-20261109/build-r10/mac-proxy-final.txt",
-      "macProxyChanged": false,
-      "scope": "原R10只读快照，未冒称当前OS全量状态；本轮最终阶段未启用抓包扩展、未改Mac代理。"
-    },
-    "generatedArtifactCleanup": {
-      "priorCleanup": ".checks/full-regression-20261109/build-r10/superseded-artifact-cleanup-result.json",
-      "additionalCleanup": ".checks/full-regression-20261109/build-r10/superseded-studio-artifact-cleanup-result.json",
-      "additionalRetiredStudioBundles": 14,
-      "additionalRemovedFileBytes": 4364000977,
-      "backupsCreated": false,
-      "currentPackagesAndReceiptsRetained": true,
-      "finalExtraBuildGarbage": {
-        "bytes": 3219430821,
-        "proof": ".checks/full-regression-20261109/final-closeout/build-garbage-removed.json",
-        "boundary": "只删除R10–R15已结束候选的重复构建目录；保留收据和当前R16安装来源，不建备份。"
-      }
-    },
-    "currentWorkflowFollowup": {
-      "parentReview": ".checks/full-regression-20261109/workflows/current-native-closures/parent-final-review.json",
-      "sealedReportReview": ".checks/full-regression-20261109/workflows/current-native-closures/parent-sealed-report-review.json",
-      "fixedDenominatorChanged": false,
-      "physicalDevicesUsed": false,
+      "observedBehavior": "三端默认动作实际使用约39.5–43秒等待，未被旧30秒限制截断；45秒用例到期、原生确认未输入，独立续跑通过。800ms显式动作期限生效；默认12秒断言和显式90秒断言均由当前冻结配置/报告确认。",
+      "boundary": "核心57格保留原始负向结果；补充Web为iOS/鸿蒙4通过、Android换Debug后原2项通过，Release失败历史不改写。不以旧249格覆盖当前验收，不宣称整套整体提速、真机或全产品通过。新增作者源独立冻结；包构建后仅有验收作者类型/场景与文档注释调整，运行时代码未再改变。",
       "unitTestsRun": false,
-      "newBuildOrDeployment": false,
-      "finalParentReview": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
-      "complexModelFollowup": ".checks/full-regression-20261109/finish-model/parent-final-review.json",
-      "scopeClosed": true
-    },
-    "interruptionAcceptance": {
-      "decision": {
-        "source": "direct user answer to call_7be1e12fc9af46f59eff8548129f3c49",
-        "answer": "按实际阻挡处理流程验收（推荐）",
-        "supersedes": "call_5170afbfacad48448d84a489aa30d23c",
-        "acceptedAt": "2026-11-10T04:30:59.709242+00:00",
-        "scopeChanged": true
-      },
-      "diagnosticTestIds": [
-        "cf7a5efddb1104c19729d007f2354160"
-      ],
-      "requiredBehavior": [
-        "临时遮挡等待消失，重新定位后单次点击并核对业务结果。",
-        "业务弹窗按目标和授权处理，核对弹窗结果与后续状态。",
-        "持续阻挡超时明确失败并保存现场，不盲点、不自动重试，继续独立用例。",
-        "输入派发与业务成功分别记录，业务检查不通过不能算任务通过。"
-      ],
-      "diagnosticBoundary": "原任意自定义触摸拦截的点击前拒绝用例、断言和逐平台真实结果保留；iOS通过，Android/鸿蒙未通过。三格统一列为平台能力专项，不计为发布必需格，固定210格原始分母及底层结果不变。",
-      "supplementaryRuntimeReview": ".checks/full-regression-20261109/harmony-mask-repair/practical-acceptance-review.json",
-      "supplementaryState": "三端已实测：持续阻挡各保留1条明确失败，后续独立用例各1条通过；57份原始证据已核对，30个输入全部结算",
-      "supplementaryResult": {
-        "runId": "run_7c35833266693c6339d4ee5c89d6e684",
-        "definitionHash": "925ea9b7c8b771ce69670d32ede5d97f9cef694e825d55d8402487602768c312",
-        "actualVerdicts": {
-          "fail": 3,
-          "pass": 3,
-          "undetermined": 0
-        },
-        "nativeInputs": 30,
-        "unknownInputs": 0,
-        "evidencePayloadsReadAndHashVerified": 57,
-        "allRequiredResourcesClosed": true
-      }
-    },
-    "currentGoalScopeClosed": true,
-    "finalParentReview": ".checks/full-regression-20261109/final-closeout/parent-final-review.json",
-    "reviewedComplexModelWorkflow": {
-      "state": "verified_current_runtime",
-      "proof": ".checks/full-regression-20261109/finish-model/parent-final-review.json",
-      "actualAttempts": 5,
-      "requiredChecks": 20,
-      "nativeInputs": 85,
-      "qualificationModelPolicy": "forbidden",
-      "frozenRegressions": 2,
-      "frozenRegressionModelEvents": 0,
-      "verifiedEvidencePayloads": 121,
-      "boundary": "原登录/数据/多页/Mock/订单/后台目标实际完成；同一生成资产经两次禁止模型资格运行、人工冻结和两次固定回归；全部输入结算，原环境接线失败与策略拒绝均保留。没有改变模型全局配置、Mac代理或App请求。"
+      "resourceReview": ".checks/visible-workspace-rerun-20261110/deadline-acceptance/final-resource-review.json",
+      "androidDebugReplacementReview": ".checks/visible-workspace-rerun-20261110/android-web-debug/parent-replacement-review.json",
+      "androidDebugResourceReview": ".checks/visible-workspace-rerun-20261110/android-web-recheck/final-resource-review.json"
     }
   }
 }

@@ -80,7 +80,7 @@ export function handleInterruption(context: TestContext, declaration: Interrupti
       throw new OpError("INTERRUPTION_APP_NOT_AUTHORIZED",{app});
     if (!(request.blocking ? ["wait-until-hidden","tap-once"] : ["observe-only"]).includes(request.policy.kind))
       throw new OpError("INTERRUPTION_POLICY_INVALID",{});
-    const timeoutMs = "timeoutMs" in request ? request.timeoutMs ?? context.timeouts.actionabilityMs : context.timeouts.actionabilityMs;
+    const timeoutMs = "timeoutMs" in request ? request.timeoutMs ?? context.timeouts.remainingMs() : context.timeouts.remainingMs();
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new OpError("INTERRUPTION_TIMEOUT_INVALID",{});
     const deadline = performance.now() + timeoutMs;
     const remaining = () => {

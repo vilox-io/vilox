@@ -16,6 +16,10 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
   if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
   const platform = process.env.VILOX_DEVICE_PLATFORM;
   if (!isDevicePlatform(platform)) throw new Error("ATTEMPT_DEVICE_PLATFORM_REQUIRED");
+  const deadlineEpochMs = Number(process.env.VILOX_ATTEMPT_DEADLINE_MS);
+  if (!Number.isSafeInteger(deadlineEpochMs) || deadlineEpochMs < 1) throw new Error("ATTEMPT_DEADLINE_REQUIRED");
+  // Convert the Engine deadline once; local elapsed time uses a monotonic clock.
+  const deadline = performance.now() + (deadlineEpochMs - Date.now());
   const s = (await readJSON(snapshotPath)) as Snapshot;
   const { hash: claimed, ...rest } = s;
   if (
@@ -39,6 +43,7 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     attemptId: process.env.VILOX_ATTEMPT_ID,
     deviceId,
     platform,
+    deadline,
     debug: process.env.VILOX_DEBUG === "1",
     signal,
     fenced: false,

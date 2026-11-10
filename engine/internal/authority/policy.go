@@ -11,12 +11,11 @@ import (
 
 // Input grants and workspace configuration share one revision before admission.
 type inputScope struct {
-	workspace        contracts.Workspace
-	revision         int64
-	guards           []store.Doc
-	run              *contracts.Run
-	attempt          *contracts.Attempt
-	ownerRefreshUsed bool
+	workspace contracts.Workspace
+	revision  int64
+	guards    []store.Doc
+	run       *contracts.Run
+	attempt   *contracts.Attempt
 }
 
 func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (contracts.Workspace, int64, error) {
@@ -61,77 +60,47 @@ func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, 
 	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
 }
 
-// Commits only native effect-free admission transactions. One
-// unrelated run/attempt update may refresh its CAS revision; cancellation,
-// sealing, owner/scope changes and every other guard still reject admission.
+// Both FULL admission barriers compare owner grants inside their write
+// transaction. Other devices may keep updating run progress between barriers;
+// those revisions do not change this input's authority. Workspace, holder,
+// device and every other guard still require their exact captured revision.
 func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope, device string, docs []store.Doc, event, id string) error {
-	commit := func() error {
-		guard := store.Doc{Kind: "workspace", ID: scope.workspace.WorkspaceID, Workspace: scope.workspace.WorkspaceID, Expected: &scope.revision, ReadOnly: true}
-		all := append([]store.Doc{guard}, scope.guards...)
-		all = append(all, docs...)
-		recording, err := a.recordingInputGuard(ctx, scope.workspace.WorkspaceID, device, scope.guards)
-		if err != nil {
-			return err
+	guard := store.Doc{Kind: "workspace", ID: scope.workspace.WorkspaceID, Workspace: scope.workspace.WorkspaceID, Expected: &scope.revision, ReadOnly: true}
+	all := []store.Doc{guard}
+	for _, guard := range scope.guards {
+		switch {
+		case guard.Kind == "run" && scope.run != nil:
+			previous := *scope.run
+			guard.Expected = nil
+			guard.Check = func(raw json.RawMessage) error {
+				var current contracts.Run
+				if json.Unmarshal(raw, &current) != nil || current.RunID != previous.RunID || current.WorkspaceID != previous.WorkspaceID || current.Kind != previous.Kind || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt || current.CancelRequested != previous.CancelRequested || containsString(current.CancelledDeviceIDs, device) != containsString(previous.CancelledDeviceIDs, device) {
+					return store.ErrConflict
+				}
+				return nil
+			}
+		case guard.Kind == "attempt" && scope.attempt != nil:
+			previous := *scope.attempt
+			guard.Expected = nil
+			guard.Check = func(raw json.RawMessage) error {
+				var current contracts.Attempt
+				if json.Unmarshal(raw, &current) != nil || current.AttemptID != previous.AttemptID || current.RunID != previous.RunID || current.DeviceID != previous.DeviceID || current.HoldID != previous.HoldID || current.EpochAtStart != previous.EpochAtStart || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt {
+					return store.ErrConflict
+				}
+				return nil
+			}
 		}
-		if recording != nil {
-			all = append(all, *recording)
-		}
-		return a.Store.Batch(ctx, all, event, id, nil)
+		all = append(all, guard)
 	}
-	err := commit()
-	if !errors.Is(err, store.ErrConflict) || scope.run == nil || scope.ownerRefreshUsed {
+	all = append(all, docs...)
+	recording, err := a.recordingInputGuard(ctx, scope.workspace.WorkspaceID, device, scope.guards)
+	if err != nil {
 		return err
 	}
-	refreshed := append([]store.Doc{}, scope.guards...)
-	changed := false
-	// A simultaneous workspace/holder/device change is never refreshed, even if
-	// an unrelated run update also happened in the same interval.
-	var current contracts.Workspace
-	wr, readErr := a.Store.GetInWorkspace(ctx, "workspace", scope.workspace.WorkspaceID, scope.workspace.WorkspaceID, &current)
-	if readErr != nil || wr != scope.revision {
-		return err
+	if recording != nil {
+		all = append(all, *recording)
 	}
-	for i, guard := range refreshed {
-		var revision int64
-		switch guard.Kind {
-		case "run":
-			var current contracts.Run
-			revision, readErr = a.Store.GetInWorkspace(ctx, "run", guard.ID, guard.Workspace, &current)
-			previous := scope.run
-			if readErr != nil || current.RunID != previous.RunID || current.WorkspaceID != previous.WorkspaceID || current.Kind != previous.Kind || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt || current.CancelRequested != previous.CancelRequested || containsString(current.CancelledDeviceIDs, device) != containsString(previous.CancelledDeviceIDs, device) {
-				return err
-			}
-		case "attempt":
-			var current contracts.Attempt
-			revision, readErr = a.Store.GetInWorkspace(ctx, "attempt", guard.ID, guard.Workspace, &current)
-			previous := scope.attempt
-			if previous == nil || readErr != nil || current.AttemptID != previous.AttemptID || current.RunID != previous.RunID || current.DeviceID != previous.DeviceID || current.HoldID != previous.HoldID || current.EpochAtStart != previous.EpochAtStart || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt {
-				return err
-			}
-		default:
-			var raw json.RawMessage
-			if guard.Workspace == "" {
-				revision, readErr = a.Store.Get(ctx, guard.Kind, guard.ID, &raw)
-			} else {
-				revision, readErr = a.Store.GetInWorkspace(ctx, guard.Kind, guard.ID, guard.Workspace, &raw)
-			}
-			if readErr != nil || guard.Expected == nil || revision != *guard.Expected {
-				return err
-			}
-		}
-		if guard.Expected == nil {
-			return err
-		}
-		if revision != *guard.Expected {
-			changed = true
-		}
-		refreshed[i].Expected = &revision
-	}
-	if !changed {
-		return err
-	}
-	scope.guards, scope.ownerRefreshUsed = refreshed, true
-	return commit()
+	return a.Store.Batch(ctx, all, event, id, nil)
 }
 func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold, current contracts.Workspace, retiring bool) (contracts.Workspace, error) {
 	var record contracts.Attempt
@@ -242,8 +211,14 @@ func actInputBudget(params map[string]any) (time.Duration, error) {
 }
 
 func (a *Authority) inputBudget(ctx context.Context, holder contracts.Hold, attempt, operation string) (time.Duration, error) {
+	if deadline, bounded := ctx.Deadline(); bounded {
+		if remaining := time.Until(deadline); remaining > 0 {
+			return remaining, nil
+		}
+		return 0, context.DeadlineExceeded
+	}
 	budget := a.settle
-	key := "inputSettle"
+	key := ""
 	invalidCode := "INVALID_INPUT_SETTLEMENT_BUDGET"
 	if operation == "install" || operation == "reset" {
 		// Installation tools allow two minutes, with identity checks around the
@@ -251,6 +226,9 @@ func (a *Authority) inputBudget(ctx context.Context, holder contracts.Hold, atte
 		budget = a.lifecycleSettle
 		key = "lifecycleSettle"
 		invalidCode = "INVALID_LIFECYCLE_SETTLEMENT_BUDGET"
+	}
+	if key == "" {
+		return budget, nil
 	}
 	definitionID := ""
 	if attempt != "" {

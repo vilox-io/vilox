@@ -294,42 +294,55 @@ export class NativeExecutor implements ActPort {
   async candidate(fields: Array<string>, current?: () => void): Promise<NativeCandidate> {
     if (current) { current(); }
     const driver = current === undefined ? this.driver : this.driver.forObservation(current);
+    const started = actNow();
     let stage: CaptureStage = CaptureStage.Window;
+    let readAPI = 'Driver.findWindow';
+    let validation: string | undefined;
     let failure: NativeObservationFailure | undefined;
     let candidate: NativeCandidate | undefined;
     try {
       const sessionId = this.session.id;
       const window = await driver.findWindow({ focused: true });
       if (current) { current(); }
-      if (!window) { throw new Error('focused native window unavailable'); }
+      if (!window) { validation = 'focused_window_missing'; throw new Error('focused native window unavailable'); }
+      readAPI = 'UiWindow.getBundleName';
       const app = await window.getBundleName();
       if (current) { current(); }
-      if (typeof app !== 'string' || app.length === 0) { throw new Error('foreground application unavailable'); }
+      if (typeof app !== 'string' || app.length === 0) { validation = 'foreground_app_invalid'; throw new Error('foreground application unavailable'); }
       stage = CaptureStage.Geometry;
+      readAPI = 'Driver.getDisplaySize';
       const size = await driver.getDisplaySize();
       if (current) { current(); }
+      readAPI = 'Driver.getDisplayRotation';
       const rotation = await driver.getDisplayRotation();
       if (current) { current(); }
       if (!Number.isSafeInteger(size.x) || !Number.isSafeInteger(size.y) || size.x < 1 || size.y < 1 ||
-          !Number.isInteger(rotation) || rotation < 0 || rotation > 3) { throw new Error('display geometry unavailable'); }
+          !Number.isInteger(rotation) || rotation < 0 || rotation > 3) { validation = 'display_geometry_invalid'; throw new Error('display geometry unavailable'); }
       const sequence = String(this.seq + 1);
       stage = CaptureStage.Layout;
       // Candidate is read-only and retains no input handle. Its App tree needs
       // neither foreign-window AX collision inventory nor unrequested fields.
       // UiTest still supplies one complete dump; no extra per-field SDK reads.
-      const layout = parseNativeLayoutRead(await driver.layout(LayoutReadPurpose.Screen), app, sequence, size.x, size.y, false, fields);
+      readAPI = 'UiTestBackend.layout';
+      const read = await driver.layout(LayoutReadPurpose.Screen);
+      readAPI = 'parseNativeLayoutRead';
+      const layout = parseNativeLayoutRead(read, app, sequence, size.x, size.y, false, fields);
       if (current) { current(); }
       stage = CaptureStage.FinalRead;
+      readAPI = 'Driver.getDisplaySize';
       const finalSize = await driver.getDisplaySize();
       if (current) { current(); }
+      readAPI = 'Driver.getDisplayRotation';
       const finalRotation = await driver.getDisplayRotation();
       if (current) { current(); }
+      readAPI = 'Driver.findWindow';
       const after = await driver.findWindow({ bundleName: app, focused: true });
       if (current) { current(); }
-      if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
+      if (!after) { validation = 'final_window_missing'; throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
       if (!Number.isSafeInteger(finalSize.x) || !Number.isSafeInteger(finalSize.y) || finalSize.x < 1 || finalSize.y < 1 ||
-          !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { throw new Error('display context unavailable'); }
+          !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { validation = 'final_geometry_invalid'; throw new Error('display context unavailable'); }
       if (sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) {
+        validation = 'capture_context_changed';
         throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead);
       }
       const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
@@ -339,6 +352,9 @@ export class NativeExecutor implements ActPort {
       if (error instanceof NativeReadAbandoned) { throw error; }
       failure = error instanceof NativeObservationFailure ? error : new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);
       if (failure.diagnostics.length === 0) { failure.recordStage(stage); }
+      this.diagnostic('VILOX_CANDIDATE_READ_FAILED ' + JSON.stringify({ sessionId: this.session.id,
+        timeMs: actNow(), elapsedMs: Math.max(0, actNow() - started), stage: stage, readAPI: readAPI,
+        code: failure.code, validation: validation, sdkCode: nativeSDKCode(error as Object) }));
       throw failure;
     }
     if (current) { current(); }

@@ -65,7 +65,7 @@ const attribute = (name: string, value: string) => `[${name}="${value.replace(/[
 
 /** These clients only speak Engine ops. They never receive a debugger URL,
  * device credential, direct socket, lease, or another mutation retry loop. */
-export function createWebViews(read: WebCall, input: WebInput, lifecycle: AuthorOperationLifecycle): WebViews {
+export function createWebViews(read: WebCall, input: WebInput, lifecycle: AuthorOperationLifecycle, assertionMs: number): WebViews {
   if (!lifecycle || typeof lifecycle.run !== "function" || !lifecycle.signal || typeof lifecycle.signal.addEventListener !== "function")
     throw new TypeError("AUTHOR_OPERATION_LIFECYCLE_REQUIRED");
   const bind = (request: WebBindRequest): Promise<WebPage> => lifecycle.run(async () => {
@@ -74,7 +74,7 @@ export function createWebViews(read: WebCall, input: WebInput, lifecycle: Author
     webActive(lifecycle);
     if (!binding.contextId || !binding.documentId || !binding.app || !binding.deviceId || binding.url !== request.url)
       throw new WebOperationError("WEB_BINDING_INVALID");
-    return new WebPage(binding, read, input, bind, lifecycle);
+    return new WebPage(binding, read, input, bind, lifecycle, assertionMs);
   });
   return {
     targets: () => lifecycle.run(async () => { webActive(lifecycle); return read<WebTarget[]>("web.targets"); }),
@@ -89,6 +89,7 @@ export class WebPage {
     private readonly input: WebInput,
     private readonly bind: (request: WebBindRequest) => Promise<WebPage>,
     private readonly lifecycle: AuthorOperationLifecycle,
+    readonly assertionMs: number,
   ) {}
   locator(value: string): WebLocator { return new WebLocator(this, selector([css(value)]), this.lifecycle); }
   getByTestId(value: string): WebLocator { return new WebLocator(this, selector([query("testId", value)]), this.lifecycle); }
@@ -155,7 +156,7 @@ export class WebPage {
       return this.input(operation, params);
     });
   }
-  assertion(value: WebSelector, obligationId: string, matcher: OperationParams<"check.web">["matcher"], expected: unknown, negated: boolean, timeoutMs = 10000): Promise<unknown> {
+  assertion(value: WebSelector, obligationId: string, matcher: OperationParams<"check.web">["matcher"], expected: unknown, negated: boolean, timeoutMs = this.assertionMs): Promise<unknown> {
     if (!obligationId) throw new WebOperationError("WEB_OBLIGATION_REQUIRED");
     return this.read("check.web", { obligationId, contextId: this.binding.contextId, selector: value, matcher, expected, negated, timeoutMs });
   }
@@ -202,10 +203,10 @@ export class WebLocator {
   clear(): Promise<unknown> { return this.fill(""); }
   async waitFor(options: { state?: "visible" | "hidden" | "attached" | "detached"; timeoutMs?: number } = {}): Promise<void> {
     return this.lifecycle.run(async () => {
-      const state = options.state ?? "visible", timeout = options.timeoutMs ?? 10000;
-      if (!["visible", "hidden", "attached", "detached"].includes(state) || !Number.isInteger(timeout) || timeout < 1 || timeout > 120000)
+      const state = options.state ?? "visible", timeout = options.timeoutMs ?? this.page.assertionMs;
+      if (!["visible", "hidden", "attached", "detached"].includes(state) || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 9223372036854)
         throw new WebWaitError("WEB_WAIT_INVALID");
-      const deadline = performance.now() + timeout, budget = new AbortController();
+      const deadline = Math.min(performance.now() + timeout, this.lifecycle.deadline), budget = new AbortController();
       const signal = AbortSignal.any([this.lifecycle.signal, budget.signal]);
       const reason = () => new WebWaitError(this.lifecycle.signal.aborted ? "WEB_WAIT_ABORTED" : "WEB_WAIT_TIMEOUT");
       let onAbort!: () => void;
@@ -214,7 +215,9 @@ export class WebLocator {
         if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
       });
       void interrupted.catch(() => {});
-      const timer = setTimeout(() => budget.abort(), timeout);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => { const remaining = deadline - performance.now(); if (remaining <= 0) budget.abort(); else timer = setTimeout(arm, Math.min(remaining, 2147483647)); };
+      arm();
       const check = () => {
         if (signal.aborted) throw reason();
         if (performance.now() >= deadline) throw new WebWaitError("WEB_WAIT_TIMEOUT");
@@ -255,8 +258,8 @@ export interface WebLocatorAssertion {
 }
 export function webAssertion(locator: WebLocator, obligationId: string, negated = false): WebLocatorAssertion {
   const check = (matcher: OperationParams<"check.web">["matcher"], expected: unknown, options: { timeoutMs?: number } = {}) => {
-    const timeout = options.timeoutMs ?? 10000;
-    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120000) throw new WebOperationError("WEB_CHECK_TIMEOUT_INVALID");
+    const timeout = options.timeoutMs ?? locator.page.assertionMs;
+    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 9223372036854) throw new WebOperationError("WEB_CHECK_TIMEOUT_INVALID");
     return locator.page.assertion(locator.selector, obligationId, matcher, expected, negated, timeout);
   };
   return {

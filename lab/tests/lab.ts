@@ -87,20 +87,29 @@ export const deviceBackendURL = (context: TestContext, path: string) =>
   new URL(path, selectedPreparation(context).endpoint).href;
 
 /** Both addresses come from the frozen definition, never ambient environment. */
-export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
+export async function launchArguments(context: TestContext, run: string, renderDelay = 'off', options: { network?: boolean } = {}) {
   const { preparation, host, endpoint } = selectedPreparation(context);
   const server = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: host });
   if (server.instance !== preparation.serverInstance) throw new Error('LAB_PREPARATION_SERVER_REPLACED');
   const fixture = fixtureArgument(context, preparation);
+  let httpProxy: string | undefined;
+  if (options.network && runtime().platform === 'ios') {
+    if (fixture !== undefined || new URL(endpoint).protocol !== 'http:')
+      throw new Error('LAB_HTTP_PROXY_REQUIRES_HTTP_ORIGIN');
+    const proxy = await context.net.proxy();
+    if (proxy.proxyAuthRequired) throw new Error('LAB_HTTP_PROXY_AUTH_INJECTION_UNAVAILABLE');
+    httpProxy = 'http://' + proxy.proxyAddress;
+  }
   return { labServer: endpoint, labServerInstance: preparation.serverInstance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off',
-    ...(fixture === undefined ? {} : { labFixtureTLS: fixture }) };
+    ...(fixture === undefined ? {} : { labFixtureTLS: fixture }),
+    ...(httpProxy === undefined ? {} : { labHTTPProxy: httpProxy }) };
 }
 
 /** Cold start with an explicitly prepared route and a distinct request identity. */
-export async function open(context: TestContext, screen: string, options: { renderDelay?: string } = {}): Promise<string> {
+export async function open(context: TestContext, screen: string, options: { renderDelay?: string; network?: boolean } = {}): Promise<string> {
   const run = randomUUID();
-  const args = await launchArguments(context, run, options.renderDelay ?? 'random');
+  const args = await launchArguments(context, run, options.renderDelay ?? 'random', options);
   await context.app.terminate();
   await context.app.launch({ arguments: args });
   if (screen !== 'home') {

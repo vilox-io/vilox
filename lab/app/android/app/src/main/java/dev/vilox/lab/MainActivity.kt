@@ -5,7 +5,6 @@ package dev.vilox.lab
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -90,7 +89,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        WebView.setWebContentsDebuggingEnabled(true)
         readConfig(intent)
         if (!LabState.processCounted) {
             LabState.processCounted = true
