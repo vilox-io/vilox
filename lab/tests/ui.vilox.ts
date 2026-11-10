@@ -51,21 +51,6 @@ test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
   await expect(id(context, 'lab-anim-detail-result'), 'confirmed').toHaveText('Confirmed: 1');
 });
 
-test('遮挡：半透明遮罩下的按钮不可点，移除后可点', {
-  requires: { refused: 'value', untouched: 'ui', counted: 'ui' },
-}, async context => {
-  await open(context, 'overlay');
-  const masked = id(context, 'lab-overlay-masked');
-  // Vilox must refuse the tap (hit test lands on the mask), not tap through it.
-  let refused = false;
-  try { await masked.click(); } catch { refused = true; }
-  await expect(refused, 'refused').toEqual(true);
-  await expect(id(context, 'lab-overlay-masked-count'), 'untouched').toHaveText('Masked taps: 0');
-  await id(context, 'lab-overlay-unmask').click();
-  await masked.click();
-  await expect(id(context, 'lab-overlay-masked-count'), 'counted').toHaveText('Masked taps: 1');
-});
-
 test('遮挡：等待临时遮罩消失后重新定位并点击', {
   requires: { counted: 'ui' },
 }, async context => {

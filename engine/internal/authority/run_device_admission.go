@@ -53,11 +53,13 @@ func (a *Authority) ValidateRunDevice(ctx context.Context, workspace, deviceID, 
 		}
 		var own contracts.Hold
 		if device.HoldID != "" {
-			own, err = a.Hold(read, device.HoldID, workspace)
+			// The device names the global occupancy. A different workspace owns
+			// a busy device, not a caller authorization failure; expose no owner.
+			_, err = a.Store.Get(read, "hold", device.HoldID, &own)
 			if err != nil {
 				return nil, err
 			}
-			if runID == "" || own.HoldID != device.HoldID || own.DeviceID != deviceID || own.OwnerKind != "run" || own.OwnerID != runID ||
+			if runID == "" || own.WorkspaceID != workspace || own.HoldID != device.HoldID || own.DeviceID != deviceID || own.OwnerKind != "run" || own.OwnerID != runID ||
 				own.State != "active" || own.SessionID != device.SessionID || own.Epoch != device.Epoch {
 				return nil, errors.New("DEVICE_BUSY")
 			}

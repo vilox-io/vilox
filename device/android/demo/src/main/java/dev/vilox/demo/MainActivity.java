@@ -21,8 +21,10 @@ public final class MainActivity extends Activity {
     private int confirmations;
     private BusinessPage businessPage;
     private android.webkit.WebView hybridView;
+    private ExecutionProbeView executionProbe;
 
     @Override public void onDestroy() {
+        if (executionProbe != null) executionProbe.close();
         if (businessPage != null) businessPage.close();
         if (hybridView != null) hybridView.destroy();
         super.onDestroy();
@@ -88,6 +90,13 @@ public final class MainActivity extends Activity {
         Window window = getWindow();
         window.setStatusBarColor(Color.rgb(17, 24, 39));
         window.setNavigationBarColor(Color.rgb(17, 24, 39));
+        if (getIntent().hasExtra("VILOX_DEMO_SCENARIO")) {
+            String scenario = getIntent().getStringExtra("VILOX_DEMO_SCENARIO");
+            if (scenario == null) throw new IllegalArgumentException("VILOX_DEMO_SCENARIO must be a string");
+            executionProbe = new ExecutionProbeView(this, scenario);
+            setContentView(executionProbe);
+            return;
+        }
 
         ScrollView scroll = new ScrollView(this);
         DemoIdentity.bind(scroll, "vilox-list");

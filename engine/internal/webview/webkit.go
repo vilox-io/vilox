@@ -462,7 +462,7 @@ func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context
 }
 func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (inspectorApp, WebKitOwner, error) {
 	owner, err := b.verify(ctx)
-	if err != nil || owner.Native.App != b.app || owner.Native.ProcessID == "" || !ValidApp(owner.ApplicationIdentifier) {
+	if err != nil || owner.Native.App != b.app || owner.Native.ProcessID == "" || owner.Native.Proof == "" {
 		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_OWNER_UNCONFIRMED")
 	}
 	id := "PID:" + owner.Native.ProcessID
@@ -472,7 +472,15 @@ func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (i
 	wire.mu.Lock()
 	app := wire.apps[id]
 	wire.mu.Unlock()
-	if !app.Active || app.Bundle != owner.ApplicationIdentifier {
+	// The relay routes by exact PID, independently proven against the installed
+	// App above. Its Bundle field can be a process label on Simulator, rather
+	// than the installed bundle or a Mach-O entitlement. Retain it in the relay
+	// generation/proof bookends without treating its spelling as native identity.
+	if !app.Active {
+		slog.Warn("WebKit native application relay rejected", "wire", wire.identifier, "traceId", executiontrace.TraceID(ctx),
+			"nativeApp", owner.Native.App, "nativePID", owner.Native.ProcessID, "nativeProcessStart", owner.Native.ProcessStart,
+			"relayApp", app.ID, "relayPID", app.PID,
+			"relayBundle", app.Bundle, "relayActive", app.Active, "relayGeneration", app.Generation)
 		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_NOT_ACTIVE")
 	}
 	return app, owner, nil

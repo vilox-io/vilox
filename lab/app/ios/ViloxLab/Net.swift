@@ -10,11 +10,26 @@ import LabNetworking
 enum Net {
     private static let fixtureTLS = Result { try LabFixtureTLS.launchArgument(
         LabConfig.value("labFixtureTLS"), instance: LabConfig.serverInstance) }
-    static let session: Result<URLSession, Error> = fixtureTLS.map { fixture in
+    private enum ConfigurationError: LocalizedError {
+        case invalidHTTPProxy
+        var errorDescription: String? { "LAB_HTTP_PROXY_INVALID" }
+    }
+    static let session: Result<URLSession, Error> = Result {
+        let fixture = try fixtureTLS.get()
         let c = URLSessionConfiguration.ephemeral
         c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
                                   "X-Lab-Server-Instance": LabConfig.serverInstance]
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if let raw = LabConfig.value("labHTTPProxy") {
+            guard let parts = URLComponents(string: raw), parts.scheme == "http",
+                  let host = parts.url?.host, !host.isEmpty,
+                  let port = parts.port, port > 0, port < 65536,
+                  parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+                  parts.path.isEmpty || parts.path == "/" else { throw ConfigurationError.invalidHTTPProxy }
+            // Explicit App-cooperative HTTP capture. The original request URL,
+            // method, headers and body stay unchanged; loopback origins may bypass it.
+            c.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": host, "HTTPPort": port]
+        }
         return fixture?.session(configuration: c) ?? URLSession(configuration: c)
     }
     static var serverDescription: String {

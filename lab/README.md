@@ -1,5 +1,28 @@
 # Vilox Lab preparation and acceptance
 
+`tests/acceptance/deadlines.vilox.ts` verifies the actual three-platform deadline
+path: default action inheritance, an explicit short action budget, outer-case
+expiry and independent continuation. Its outer-expiry counterexample must retain
+a raw failed attempt; acceptance separately checks native settlement and absence
+of input. Collect it with current sources and `run.timeouts.assertion` to verify
+the configurable assertion default. It does not reuse historical definitions.
+
+Android native UI/performance acceptance uses the non-debuggable Release Lab, signed with the
+local Android debug certificate because Lab is a local test target. Build it from
+the repository root with
+`.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleRelease --no-daemon`;
+the APK is
+`lab/app/android/app/build/outputs/apk/release/app-release.apk`. Debug builds remain
+for interactive debugging. The same test assertions and deadlines apply to both;
+a slow Debug run must not be counted as a Release acceptance result.
+
+Android DOM acceptance currently also requires a debuggable target: the adapter
+uses `run-as` to prove the process owns the WebView socket. Enabling WebView
+debugging alone does not grant that process read. Build Lab's Debug variant with
+`:app:assembleDebug` and use `app/build/outputs/apk/debug/app-debug.apk` for those
+cases. Keep Debug and Release evidence separate; replacing the target does not
+establish DOM support for a non-debuggable Release App.
+
 `prepare.py` creates device-to-host routes through the existing Engine operator RPC,
 collects an immutable suite definition with those actual receipts, starts one formal draft
 run, and waits for its sealed result before closing its route IDs in `finally`.

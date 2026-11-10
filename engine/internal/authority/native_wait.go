@@ -340,6 +340,25 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 	return nil
 }
 
+// Actions inherit an existing owner deadline. Only standalone/manual entry
+// points without an owner deadline receive the default operation budget.
+func nativeActionBudget(ctx context.Context, milliseconds int64) (context.Context, context.CancelFunc, error) {
+	if milliseconds == 0 {
+		if _, bounded := ctx.Deadline(); bounded {
+			child, cancel := context.WithCancel(ctx)
+			return child, cancel, nil
+		}
+	}
+	return nativeBudget(ctx, milliseconds, 30000)
+}
+
+// The native protocol takes a relative budget. Spend admission/observation time
+// before converting, and preserve the same parent deadline for every child.
+func nativeActionRemaining(ctx context.Context) int64 {
+	deadline, _ := ctx.Deadline()
+	return max(int64(1), time.Until(deadline).Milliseconds())
+}
+
 func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Context, context.CancelFunc, error) {
 	return nativeBudgetWithCause(ctx, milliseconds, fallback, context.DeadlineExceeded)
 }

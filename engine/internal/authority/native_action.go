@@ -105,7 +105,7 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 	if request.Action == "pinch" && request.DurationMs > 2000 {
 		return contracts.NativeOperationOutcome{}, errors.New("PINCH_DURATION_INVALID")
 	}
-	bounded, cancel, err := nativeBudget(ctx, request.TimeoutMs, 30000)
+	bounded, cancel, err := nativeActionBudget(ctx, request.TimeoutMs)
 	if err != nil {
 		return contracts.NativeOperationOutcome{}, err
 	}
@@ -114,6 +114,7 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 	if operation == nil || err != nil {
 		return prior, err
 	}
+	request.TimeoutMs = nativeActionRemaining(bounded)
 	params := nativeActionParams(request, value)
 	if request.App == "" {
 		app, err := operation.scope.readAppContext(bounded)

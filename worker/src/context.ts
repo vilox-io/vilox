@@ -32,7 +32,7 @@ export function fixture<T>(
 export type BackendOptions = Pick<AttemptBackendParams, "origin">;
 export interface TestContext {
   readonly deviceId: string;
-  readonly timeouts: Readonly<{ actionabilityMs: number }>;
+  readonly timeouts: Readonly<{ assertionMs: number; remainingMs: () => number }>;
   web: WebViews;
   agent: Agent;
   app: {
@@ -100,9 +100,14 @@ export async function makeContext(
   if (r.mode !== "attempt" || typeof r.deviceId !== "string" || !r.deviceId.trim())
     throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
   const deviceId = r.deviceId;
-  const actionability = ((r.projectConfig?.run as { timeouts?: { actionability?: string } } | undefined)?.timeouts?.actionability);
-  if (typeof actionability !== "string") throw new Error("FROZEN_ACTIONABILITY_BUDGET_REQUIRED");
-  const actionabilityMs = duration(actionability);
+  const assertion = ((r.projectConfig?.run as { timeouts?: { assertion?: string } } | undefined)?.timeouts?.assertion);
+  if (typeof assertion !== "string") throw new Error("FROZEN_ASSERTION_BUDGET_REQUIRED");
+  const assertionMs = duration(assertion);
+  const remainingMs = () => {
+    const remaining = Math.floor(r.deadline - performance.now());
+    if (remaining < 1) throw new OpError("TEST_TIMEOUT", { notAdmitted: true });
+    return remaining;
+  };
   const fixtures = new Map<
     string,
     { identity: Fixture<unknown>; ready: Promise<unknown>; release: () => void; finished: Promise<void>; opened: boolean; dependencies: Set<string> }
@@ -147,9 +152,9 @@ export async function makeContext(
   };
   const context: TestContext = {
     deviceId,
-    timeouts: Object.freeze({ actionabilityMs }),
+    timeouts: Object.freeze({ assertionMs, remainingMs }),
     agent: undefined as unknown as Agent,
-    web: createWebViews(op, input, { run: ownOperation, signal: r.signal }),
+    web: createWebViews(op, input, { run: ownOperation, signal: r.signal, deadline: r.deadline }, assertionMs),
     app: {
       ai: undefined as unknown as LockedAI,
       sdk:createAppSDK(),
@@ -180,7 +185,7 @@ export async function makeContext(
         if (!result.available || typeof result.value !== "boolean") throw new Error("KEYBOARD_STATE_UNAVAILABLE");
         return result.value;
       },
-      wait: (selector, timeoutMs = 10000) => op("wait", { selector, timeoutMs }),
+      wait: (selector, timeoutMs = assertionMs) => op("wait", { selector, timeoutMs }),
       handleInterruption: request => handleInterruption(context,request),
       resolve: params => op<AttemptResolveResult>("resolve", params),
       ...locators,
@@ -196,7 +201,7 @@ export async function makeContext(
         op("check.network", {
           obligationId: id,
           rule: opts.rule,
-          timeoutMs: duration(opts.within ?? "10s"),
+          timeoutMs: duration(opts.within ?? `${assertionMs}ms`),
           sourceStrength: opts.sourceStrength ?? "route-only",
         }),
     },

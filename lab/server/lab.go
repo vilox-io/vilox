@@ -65,7 +65,7 @@ type Lab struct {
 	faults     []*Fault
 	flaky      map[string]int
 	orders     []Order
-	nextOrder  int
+	nextOrder  map[string]int
 	logins     int
 	wsMessages int
 	sseStreams int
@@ -106,6 +106,14 @@ func NewLab() *Lab {
 	m.HandleFunc("POST /vilox.lab.v1.Lab/Echo", l.grpcEcho)
 	m.HandleFunc("GET /web/frame", frame)
 	m.HandleFunc("GET /qa/state", l.state)
+	m.HandleFunc("GET /qa/orders", func(w http.ResponseWriter, r *http.Request) {
+		run := r.URL.Query().Get("run")
+		if run == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "run required"})
+			return
+		}
+		l.writeOrders(w, run)
+	})
 	m.HandleFunc("POST /qa/reset", func(w http.ResponseWriter, _ *http.Request) {
 		l.reset()
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -125,7 +133,7 @@ func (l *Lab) reset() {
 	defer l.mu.Unlock()
 	l.requests, l.faults, l.orders = nil, nil, nil
 	l.flaky = map[string]int{}
-	l.nextOrder = 1
+	l.nextOrder = map[string]int{}
 	l.logins, l.wsMessages, l.sseStreams, l.grpcCalls = 0, 0, 0, 0
 }
 
@@ -310,15 +318,21 @@ func (l *Lab) createOrder(w http.ResponseWriter, r *http.Request) {
 		total += p.PriceCents * it.Qty
 	}
 	l.mu.Lock()
-	o := Order{ID: fmt.Sprintf("O-%04d", l.nextOrder), TotalCents: total, Items: body.Items, Run: r.Header.Get("X-Lab-Run")}
-	l.nextOrder++
+	run := r.Header.Get("X-Lab-Run")
+	// Each prepared run owns its order sequence as well as its order list.
+	// Concurrent devices must not change one another's first-order identity.
+	l.nextOrder[run]++
+	o := Order{ID: fmt.Sprintf("O-%04d", l.nextOrder[run]), TotalCents: total, Items: body.Items, Run: run}
 	l.orders = append(l.orders, o)
 	l.mu.Unlock()
 	writeJSON(w, 201, o)
 }
 
 func (l *Lab) listOrders(w http.ResponseWriter, r *http.Request) {
-	run := r.Header.Get("X-Lab-Run")
+	l.writeOrders(w, r.Header.Get("X-Lab-Run"))
+}
+
+func (l *Lab) writeOrders(w http.ResponseWriter, run string) {
 	l.mu.Lock()
 	out := []Order{}
 	for i := len(l.orders) - 1; i >= 0; i-- {

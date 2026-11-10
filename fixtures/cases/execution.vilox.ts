@@ -10,7 +10,6 @@ const scenarios = [
 
 for (const [scenario, title] of scenarios) {
   test(title, {
-    platforms: ["ios"],
     requires: { armed: "value", hits: "ui", blocker: "ui", early: "ui", phase: "ui" },
   }, async context => {
     await context.app.terminate();

@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "c251f9ad7a9e37abbd4d735f9f1d3019fcf10c46f660196e0d87ee78fe0817a3"
+const SchemaHash = "84da56395ba0d258738d1a96470e3c0c82edae8cff069be1b8d9484773812bf3"
 const NativeSchemaHash = "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4465,4 +4465,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "8e9c7bc7395ba713f6d77ccdcb3ad5fbe3ba861d4d5f197c7d46a1ec78a15001", "ios": "97c1c31388e71e6bd0dc728e35aaca04b0302bc5e06598cf6757ea060f154cdd", "harmony": "a86b053338d532bc789aa33bb82a716feb6d59a3b3fe76fe9b28e600c28a0407"}
+var NativeSourceHashes = map[string]string{"android": "b62025a564be3619a6c6f4b35d76e49039cc7768e5292833da764cbd9f4f7292", "ios": "b081841cb5cffa32ae611572156791ac50cad218d93b830b58d168e6733577d5", "harmony": "9910f18e84ed34bb5c0028e6eac9a77191d66323530125e22fc9254dacf360d4"}

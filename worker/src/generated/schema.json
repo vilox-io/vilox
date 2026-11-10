@@ -1913,7 +1913,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         },
         "sourceStrength": {
           "type": "string"
@@ -1976,7 +1976,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         },
         "observationId": {
           "type": "string",
@@ -2226,7 +2226,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 120000
+          "maximum": 9223372036854
         },
         "negated": {
           "type": "boolean"
@@ -4752,7 +4752,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         },
         "sourceStrength": {
           "type": "string"
@@ -4810,7 +4810,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         }
       },
       "required": [
@@ -4974,7 +4974,7 @@
             "timeoutMs": {
               "type": "integer",
               "minimum": 1,
-              "description": "Total handling deadline; defaults to the current author context actionability deadline."
+              "description": "Total handling budget; omitted inherits the remaining case deadline. Detection, dismissal and disappearance share this budget."
             }
           },
           "required": [
@@ -5238,8 +5238,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "direction": {
           "type": "string",
@@ -5691,8 +5690,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "app": {
           "type": "string",
@@ -5754,8 +5752,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "app": {
           "type": "string",
@@ -9411,7 +9408,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         },
         "sourceStrength": {
           "enum": [
@@ -9514,7 +9511,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 9223372036854
         },
         "observationId": {
           "type": "string",
@@ -9693,7 +9690,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 120000
+          "maximum": 9223372036854
         },
         "negated": {
           "type": "boolean"
@@ -13882,8 +13879,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "direction": {
           "type": "string",
@@ -14619,8 +14615,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "app": {
           "type": "string",
@@ -16778,8 +16773,7 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "default": 30000,
-          "description": "Total operation budget in milliseconds; defaults to 30000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+          "description": "Total operation budget in milliseconds. Omitted inherits the owning case/RPC deadline; a standalone call without an outer deadline defaults to 30000. An explicit shorter timeout and earlier cancellation take precedence."
         },
         "app": {
           "type": "string",

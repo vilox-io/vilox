@@ -67,7 +67,7 @@ func TestInputAdmissionRefreshesOnlyUnrelatedOwnerRevisionsBeforeEffect(t *testi
 	}
 }
 
-func TestInputAdmissionPlanningRefreshIsBoundedAndNeverRefreshesCancel(t *testing.T) {
+func TestInputAdmissionPlanningChecksOwnerGrantAtEveryBarrier(t *testing.T) {
 	a, _, h, _ := inputScopeFixture(t, nil, nil, inputScopePrimary, true)
 	ctx := context.Background()
 	scope, err := a.inputPolicy(ctx, "w", "", h)
@@ -80,15 +80,15 @@ func TestInputAdmissionPlanningRefreshIsBoundedAndNeverRefreshesCancel(t *testin
 	if err := a.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.commitInputAdmission(ctx, &scope, h.DeviceID, []store.Doc{{Kind: "audit", ID: "before-effect", Workspace: "w", Value: map[string]any{}, CreateOnly: true}}, "test.planned", "input"); err != nil || !scope.ownerRefreshUsed {
-		t.Fatal("planning did not refresh harmless update", err)
+	if err := a.commitInputAdmission(ctx, &scope, h.DeviceID, []store.Doc{{Kind: "audit", ID: "before-effect", Workspace: "w", Value: map[string]any{}, CreateOnly: true}}, "test.planned", "input"); err != nil {
+		t.Fatal("planning rejected harmless owner update", err)
 	}
 	run.AttemptIDs = append(run.AttemptIDs, "another-device-attempt")
 	if err := a.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.commitInputAdmission(ctx, &scope, h.DeviceID, nil, "test.second_refresh", "input"); !errors.Is(err, store.ErrConflict) {
-		t.Fatal("admission refreshed more than once", err)
+	if err := a.commitInputAdmission(ctx, &scope, h.DeviceID, nil, "test.second_barrier", "input"); err != nil {
+		t.Fatal("second barrier rejected harmless owner update", err)
 	}
 	newScope, err := a.inputPolicy(ctx, "w", "", h)
 	if err != nil {

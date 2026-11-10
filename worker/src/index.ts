@@ -8,7 +8,7 @@ export {OpError,op} from "./operation.js";
 export {Locator,locatorId} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";
-export type {ValueAssertion,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
+export type {ValueAssertion,AssertionOptions,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
 export {fixture,makeContext} from "./context.js";
 export type {Fixture,TestContext,BackendOptions} from "./context.js";
 export type {InterruptionRequest,InterruptionSource,InterruptionPolicy,InterruptionCapture,InterruptionResult} from "./interruption.js";

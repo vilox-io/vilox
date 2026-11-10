@@ -98,8 +98,8 @@ def render(data, source_hash):
     current = acceptance['currentRuntimeAggregation']
     lines.extend(['', '### 本轮固定分母与实际结果', '',
         f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['undetermined']} 未确定、{current['pending']} 未执行。",
-        '', f"原始资格通过 {current['qualifiedCells']} 格，其中正例 {current['positivePassCells']} 格、唯一原视觉负资格 {current['negativeQualificationPassCells']} 格。负资格的底层失败保留。",
-        '', f"按用户批准的实际阻挡流程，固定清单中发布必需 {current['requiredCells']} 格，资格通过 {current['requiredQualifiedCells']} 格，未通过 {current['mandatoryNotPassed']} 格；平台能力专项 {current['diagnosticCells']} 格，实际结果 {current['diagnosticActualVerdicts'].get('pass', 0)} 通过、{current['diagnosticActualVerdicts'].get('fail', 0)} 失败。分类不改变原始结果，也不代表公共工作流或全产品已验收。", '',
+        '', f"资格核对 {current['qualifiedCells']} 格，其中实际通过 {current['positivePassCells']} 格、预期失败行为核对 {current['negativeQualificationPassCells']} 格。预期失败保留原始失败结果，不计为实际通过。",
+        '', f"本轮要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。预期失败不改判为通过；这也不代表公共工作流或全产品已验收。", '',
         '| 集合 | 适用格 | 通过 | 失败 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|'])
     for name, group in current['byGroup'].items():
         verdicts = group['actualVerdicts']

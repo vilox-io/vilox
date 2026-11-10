@@ -279,7 +279,8 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 			return nil, err
 		}
 	}
-	request := map[string]any{"type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "debug": debug, "workspaceId": workspace, "token": token, "socket": s.Socket, "executionTimings": executiontrace.Enabled()}
+	deadline, _ := ctx.Deadline()
+	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "debug": debug, "workspaceId": workspace, "token": token, "socket": s.Socket, "executionTimings": executiontrace.Enabled()}
 	err = writeWorkerFrame(lane.control, request)
 	var frame map[string]any
 	if err == nil {

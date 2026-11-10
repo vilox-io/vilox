@@ -149,7 +149,7 @@ func TestWebKitUsesSelectedAppPageAndSingleSendProtocol(t *testing.T) {
 	resources := &resourcesDouble{closed: map[string]bool{}}
 	var calls atomic.Int64
 	verify := func(context.Context) (WebKitOwner, error) {
-		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-app-executable"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-app-executable"}}, nil
 	}
 	browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", inspectorDouble("dev.vilox.demo", false, &calls), verify, resources)
 	if err != nil {
@@ -197,7 +197,7 @@ func TestWebKitPinnedNativeOwnerDetectsAReconnectedSamePID(t *testing.T) {
 	defer cancel()
 	resources := &resourcesDouble{closed: map[string]bool{}}
 	var calls atomic.Int64
-	pinned := WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "original-process", Proof: "installed-executable"}, ApplicationIdentifier: "dev.vilox.demo"}
+	pinned := WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "original-process", Proof: "installed-executable"}}
 	browser, err := NewWebKitBrowser(ctx, pinned.Native.App, inspectorDouble(pinned.Native.App, false, &calls), func(context.Context) (WebKitOwner, error) { return pinned, nil }, resources)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestWebKitPinnedNativeOwnerDetectsAReconnectedSamePID(t *testing.T) {
 	}
 	for _, message := range []map[string]any{
 		{"__selector": "_rpc_applicationDisconnected:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:10"}},
-		{"__selector": "_rpc_applicationConnected:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:10", "WIRApplicationBundleIdentifierKey": pinned.ApplicationIdentifier, "WIRIsApplicationActiveKey": uint64(2)}},
+		{"__selector": "_rpc_applicationConnected:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:10", "WIRApplicationBundleIdentifierKey": "dev.vilox.demo", "WIRIsApplicationActiveKey": uint64(2)}},
 	} {
 		if err := browser.wire.receive(message); err != nil {
 			t.Fatal(err)
@@ -241,7 +241,7 @@ func TestWebKitLostMutationReplyIsUnknownAndIsNotResent(t *testing.T) {
 	resources := &resourcesDouble{closed: map[string]bool{}}
 	var calls atomic.Int64
 	browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", inspectorDouble("dev.vilox.demo", true, &calls), func(context.Context) (WebKitOwner, error) {
-		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "100", Proof: "native"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "100", Proof: "native"}}, nil
 	}, resources)
 	if err != nil {
 		t.Fatal(err)
@@ -263,16 +263,7 @@ func TestWebKitLostMutationReplyIsUnknownAndIsNotResent(t *testing.T) {
 	}
 }
 
-func TestWebKitCannotReadCrossAppTargetsOrData(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	var calls atomic.Int64
-	if browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", inspectorDouble("other.app", false, &calls), func(context.Context) (WebKitOwner, error) {
-		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", ProcessStart: "100", Proof: "native"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
-	}, &resourcesDouble{closed: map[string]bool{}}); err == nil {
-		browser.Close()
-		t.Fatal("other bundle was selected by PID/name")
-	}
+func TestWebKitCannotReadCrossAppData(t *testing.T) {
 	wire := &inspectorWire{apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 1), selectedApp: "PID:10"}
 	raw, _ := json.Marshal(map[string]any{"method": "Target.targetCreated", "params": map[string]any{}})
 	err := wire.receive(map[string]any{"__selector": "_rpc_applicationSentData:", "__argument": map[string]any{"WIRApplicationIdentifierKey": "PID:999", "WIRMessageDataKey": raw}})
@@ -288,7 +279,7 @@ func TestWebKitAdmittedMutationDrainsMatchingReplyAfterCancellation(t *testing.T
 	var calls atomic.Int64
 	dial := inspectorDouble("dev.vilox.demo", false, &calls, func() { cancel() })
 	browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", dial, func(context.Context) (WebKitOwner, error) {
-		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-app-executable"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-app-executable"}}, nil
 	}, resources)
 	if err != nil {
 		t.Fatal(err)

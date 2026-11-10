@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "8e9c7bc7395ba713f6d77ccdcb3ad5fbe3ba861d4d5f197c7d46a1ec78a15001",
+    "sourceHash": "b62025a564be3619a6c6f4b35d76e49039cc7768e5292833da764cbd9f4f7292",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -48,7 +48,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeAct.kt",
-        "sha256": "0f9e75f3dcc6d37b392ae5c576633fd86e698dfb970ff90463b584cd444107e0"
+        "sha256": "6757fc039f9dfebe020bd6b97b55368cde6e187c1739afd3a60349f5a9ea8ac5"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
@@ -56,7 +56,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
-        "sha256": "d660d8a5f6525c1ae3c0f401cf5a593542e7b40155dea4082d4782517ff6234d"
+        "sha256": "3333d96b9d6981eff65e260c9fc7ed720c6ea69e6f8f7f78f902bc5b07cc2197"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeHttp.kt",
@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "97c1c31388e71e6bd0dc728e35aaca04b0302bc5e06598cf6757ea060f154cdd",
+    "sourceHash": "b081841cb5cffa32ae611572156791ac50cad218d93b830b58d168e6733577d5",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -277,11 +277,11 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "99ab6182481f51adc56d53945a6d73500f7bc0d9063d4db5ca43151785c0b088"
+        "sha256": "732c78dcdde8df77e33b808a1faff462aecb5eb6daeb56478239edaf76fb2d34"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "b4278c158c843a4030901968c504244cedc9f58ea769d659aea064eef66c0dae"
+        "sha256": "800120ca0b125404a9a6266f422724464e369a6667619af593c7e9e19f4ddf24"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -326,7 +326,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "a86b053338d532bc789aa33bb82a716feb6d59a3b3fe76fe9b28e600c28a0407",
+    "sourceHash": "9910f18e84ed34bb5c0028e6eac9a77191d66323530125e22fc9254dacf360d4",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -410,7 +410,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "c8f92507b3e541753cc9532b4cc14ed883c416840c4dd5cd709e172ef0b9049a"
+        "sha256": "5d14f6beca860760a0949d459662d9534570382d1f5bc58260751772958af4a0"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
@@ -434,7 +434,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeServer.ets",
-        "sha256": "3421cd586c12e5f60c2b00a8ae390600e3f3be51eb6fbd5aaf94fbfa570216c5"
+        "sha256": "62691f55c2b3dfee6422e67a679ad5902ddccf813fbe1421f646efa30ce21c52"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",

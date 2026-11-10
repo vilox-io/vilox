@@ -46,14 +46,17 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 	var result contracts.NativeActResult
 	if err := agent.Call(ctx, "act", params, &result); err != nil {
 		// The action and its HTTP delivery share the authored deadline. At
-		// expiry the peer can have committed a terminal ledger entry while the
-		// response is still being serialized. Read that exact identity before
-		// the owner closes its session; never resend or increase its timeout.
+		// expiry the peer may still own SDK cleanup before it can commit a
+		// terminal ledger entry. Read that exact identity before the owner
+		// closes its session; never resend or increase its action timeout.
 		var transport *TransportError
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.As(err, &transport) && transport.Written {
-			confirmation, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeControlTimeout)
+			// NativeActQuery permits one long poll of at most 10000 ms. Its
+			// native wait and the control response delivery have separate budgets:
+			// a response produced at the wait boundary still needs transport time.
+			query := contracts.NativeActQuery{ActionID: command.RequestID, SessionID: command.SessionID, WaitMs: 10000}
+			confirmation, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(query.WaitMs)*time.Millisecond+nativeControlTimeout)
 			defer cancel()
-			query := contracts.NativeActQuery{ActionID: command.RequestID, SessionID: command.SessionID, WaitMs: nativeControlTimeout.Milliseconds()}
 			var retained contracts.NativeActQueryResult
 			if queryErr := agent.Call(confirmation, "act/query", query, &retained); queryErr == nil &&
 				contracts.Validate("NativeActQueryResult", retained) == nil && retained.ActionID == command.RequestID && retained.Status == "finished" {

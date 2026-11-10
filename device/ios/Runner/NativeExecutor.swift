@@ -852,7 +852,7 @@ final class NativeExecutor {
         do { try checkCommand(task) }
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
-        guard let deadline = task.deadline,
+        guard task.deadline != nil,
               let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
               let target = params["app"] as? String, allowed.contains(target) else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
@@ -919,16 +919,15 @@ final class NativeExecutor {
         } catch NativeTargetValidation.Failure.changed {
             terminal("rejected", "NATIVE_TARGET_CHANGED"); return
         } catch { terminal("rejected", "NATIVE_PREFLIGHT_REJECTED"); return }
-        perform(steps, task: task, application: app, deadline: deadline,
-                check: { try self.checkCommand(task) }) { status, code, completed in
+        perform(steps, task: task, check: { try self.checkCommand(task) }) { status, code, completed in
             terminal(status, code, partial: completed > 0)
         }
     }
 
     // Direct commands and Act share record submission, callback ownership,
     // focus/readback steps and stop admission. Neither owns a second SDK lane.
-    private func perform(_ steps: [Step], task: ExecutionSession.Task, application: XCUIApplication,
-                         deadline: UInt64, check: @escaping () throws -> Void,
+    private func perform(_ steps: [Step], task: ExecutionSession.Task,
+                         check: @escaping () throws -> Void,
                          beforeDispatch: (() throws -> Void)? = nil,
                          measured: ((String, UInt64, UInt64, Bool?) -> Void)? = nil,
                          completion: @escaping (String, String?, Int) -> Void) {
@@ -973,26 +972,10 @@ final class NativeExecutor {
                         guard success else { finish("interrupted", "NATIVE_EVENT_COMPLETION_UNCONFIRMED"); return }
                         completed += 1
                         self.session.recordCompletedEffect(task)
-                        do {
-                            let started = DispatchTime.now().uptimeNanoseconds
-                            defer { measured?("input_presentation", started, DispatchTime.now().uptimeNanoseconds, nil) }
-                            do {
-                                try check()
-                                let now = DispatchTime.now().uptimeNanoseconds
-                                guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
-                                // All records use XCTest's post-event barrier:
-                                // a pointer ACK can precede scroll inertia just
-                                // as a text ACK can precede editor presentation.
-                                let remaining = Double(deadline - now) / 1_000_000_000
-                                let ready = try ViloxNativeEvents.waitForQuiescence(for: application, timeout: remaining)
-                                try check()
-                                guard ready.boolValue else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-                            } catch let error as NativeActFailureError {
-                                finish("failed", error.code); return
-                            } catch {
-                                finish("failed", "NATIVE_READBACK_FAILED"); return
-                            }
-                        }
+                        // SDK acknowledgement closes this record. Application-wide
+                        // animation idle is neither input delivery nor business
+                        // success. Required editor readback below, the next
+                        // record's guards and Act verification own those facts.
                         var pending = false
                         func readback() {
                             guard !finished else { return }
@@ -1303,6 +1286,50 @@ extension NativeExecutor {
             let nodes = try NativeSelector(tree: frame.tree, current: check).resolve(object(selector))
             let ids = Set(nodes.compactMap { $0["nodeId"] as? String })
             return frame.nodes.indices.filter { ids.contains(frame.nodes[$0]["nodeId"] as? String ?? "") }
+        }
+        private func emptyNativeList(_ frame: Capture, _ target: Target?) throws -> Bool {
+            guard let index = target?.index,
+                  [XCUIElement.ElementType.table, .collectionView].map({ String($0.rawValue) })
+                    .contains(frame.nodes[index]["class"] as? String ?? "") else { return false }
+            let id = frame.nodes[index]["nodeId"] as! String
+            func findEmpty(_ nodes: [[String: Any]]) throws -> Bool {
+                for node in nodes {
+                    try check()
+                    let children = node["children"] as! [[String: Any]]
+                    if node["nodeId"] as! String == id {
+                        // Native list decoration can exist before its data rows.
+                        // Count actual SDK cells in this complete captured subtree;
+                        // wrapper children alone cannot admit the first gesture.
+                        var classes: [String: Int] = [:]
+                        var cellCount = 0
+                        func inventory(_ descendants: [[String: Any]]) throws {
+                            for child in descendants {
+                                try check()
+                                let type = child["class"] as! String
+                                classes[type, default: 0] += 1
+                                if type == String(XCUIElement.ElementType.cell.rawValue) { cellCount += 1 }
+                                try inventory(child["children"] as! [[String: Any]])
+                            }
+                        }
+                        try inventory(children)
+                        if Self.scrollProgressDiagnostics {
+                            let summary: [String: Any] = ["event": "scroll_list_admission",
+                                "actionId": request.actionId, "sessionId": request.sessionId,
+                                "sequence": request.sequence, "captureSeq": frame.sequence,
+                                "containerClass": node["class"]!, "containerBounds": node["bounds"]!,
+                                "descendantClasses": classes, "cellCount": cellCount,
+                                "inputCount": scrollInputsCompleted,
+                                "decision": cellCount == 0 ? "observe_empty_native_list" : "admit_nonempty_native_list"]
+                            let data = try jsonBytes(summary)
+                            NativeExecutor.inputLog.notice("event=scroll_list_admission data=\(String(decoding: data, as: UTF8.self), privacy: .public)")
+                        }
+                        return cellCount == 0
+                    }
+                    if try findEmpty(children) { return true }
+                }
+                return false
+            }
+            return try findEmpty(frame.tree)
         }
         private func implicitScrollRegion(_ frame: Capture, until: Selector) throws -> Int {
             // SDK classes are complete structural facts. Generic views retain
@@ -1782,8 +1809,7 @@ extension NativeExecutor {
                 // App. Geometry admits each next record, not the callback of
                 // the record which already completed. Session/deadline checks
                 // still run after every native acknowledgement.
-                executor.perform(steps, task: task, application: XCUIApplication(bundleIdentifier: request.app),
-                                 deadline: deadline, check: { try self.check() },
+                executor.perform(steps, task: task, check: { try self.check() },
                                  beforeDispatch: { try self.executor.validateForeground(frame) },
                                  measured: self.recordMeasurement) { status, code, completed in
                     continuation.resume(returning: (status, code, completed))
@@ -1925,8 +1951,8 @@ extension NativeExecutor {
             catch { try check(); throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             try check()
             guard ready.boolValue else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-            // The admission barrier precedes the authored action; perform()
-            // also settles each completed record before its outcome is read.
+            // This barrier admits pointer input and settles scroll search's
+            // terminal predicate; record completion itself is owned by perform().
             quiescencePending = false
         }
         private func admit(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (Capture, Target?, [Step]) {
@@ -1959,6 +1985,15 @@ extension NativeExecutor {
                         // waits, then resolves again from post-wait facts.
                         frame = try await admissionSample()
                         continue
+                    }
+                    // A native list can appear before its asynchronous rows.
+                    // A frame without native cells cannot admit a traversal:
+                    // rows may arrive during dispatch and the first swipe can
+                    // skip the unobserved target. Observe under the same deadline;
+                    // custom gesture regions retain their authored semantics.
+                    if request.action.kind == "scrollUntil", scrollInputsCompleted == 0,
+                       try emptyNativeList(frame, target) {
+                        throw NativeActFailureError.code("TARGET_NOT_STABLE")
                     }
                     prepared = try prepare(&frame, &target)
                     if request.action.kind == "scrollUntil" { admittedScrollProgress = try scrollProgress(observed, target) }
@@ -2037,12 +2072,26 @@ extension NativeExecutor {
                     var seenFacts = Set<Data>()
                     var noNewFacts = 0
                     while true {
-                        if try untilVisible(frame, until) { break }
+                        if try untilVisible(frame, until) {
+                            if swipes == 0 { break }
+                            // A closed input record and a fresh visible AX frame
+                            // admit another search gesture during scroll inertia.
+                            // Success additionally requires the predicate to survive
+                            // the SDK's full presentation barrier and a new read.
+                            phase("wait")
+                            try waitForInputPresentation()
+                            frame = try await admissionSample()
+                            if try untilVisible(frame, until) { break }
+                            if let max = request.action.maxSwipes, swipes >= max { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
+                            (frame, target, prepared) = try await admit(frame, actionTarget)
+                            phase("act")
+                            continue
+                        }
                         if let max = request.action.maxSwipes, swipes >= max { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
                         // Admission retains facts from its actual fresh AX read,
                         // before target-only refinement. Each next iteration is
                         // reached only after one confirmed completed swipe,
-                        // its SDK presentation barrier and post-input read.
+                        // a fresh native read and target admission for the next.
                         let progress = admittedScrollProgress
                         let seenBefore = seenFacts.count
                         var newFactCount: Int?
@@ -2072,8 +2121,8 @@ extension NativeExecutor {
                             throw NativeActFailureError.code("SCROLL_NO_PROGRESS")
                         }
                         try await inject(prepared, frame: frame); swipes += 1
-                        frame = try sample()
-                        if try untilVisible(frame, until) { break }
+                        frame = try await admissionSample()
+                        if try untilVisible(frame, until) { continue }
                         // The last permitted swipe already completed. Do not
                         // turn exhaustion into a wait for another input target.
                         if let max = request.action.maxSwipes, swipes >= max { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }

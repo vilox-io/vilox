@@ -61,15 +61,15 @@ func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Devi
 	if count != 1 {
 		return webview.WebKitOwner{}, errors.New("IOS_WEBVIEW_SIMULATOR_PROCESS_MISSING_OR_AMBIGUOUS")
 	}
-	identity, digest, err := simulatorWebKitIdentity(ctx, executable, d.Architectures, info.ID)
+	digest, err := simulatorWebKitExecutable(ctx, executable, d.Architectures)
 	if err != nil {
 		return webview.WebKitOwner{}, err
 	}
-	owner.Proof = webview.Proof([]any{owner, identity, digest})
+	owner.Proof = webview.Proof([]any{owner, digest})
 	if err := a.foreground(ctx, d, app); err != nil {
 		return webview.WebKitOwner{}, err
 	}
-	return webview.WebKitOwner{Native: owner, ApplicationIdentifier: identity}, nil
+	return webview.WebKitOwner{Native: owner}, nil
 }
 
 type physicalApp struct {
@@ -204,7 +204,6 @@ func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app st
 		pinned, err = a.simulatorOwner(ctx, d, app)
 	} else {
 		pinned.Native, err = a.physicalOwner(ctx, d, app)
-		pinned.ApplicationIdentifier = app
 	}
 	if err != nil {
 		return nil, err

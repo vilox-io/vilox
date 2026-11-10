@@ -95,7 +95,7 @@ interface RuntimeState {
 }
 export type Runtime = RuntimeState & (
   { mode: "collect"; deviceId?: never; platform?: never } |
-  { mode: "attempt"; deviceId: string; platform: Device["platform"] }
+  { mode: "attempt"; deviceId: string; platform: Device["platform"]; deadline: number }
 );
 export function isDevicePlatform(value: unknown): value is Device["platform"] {
   return value === "android" || value === "ios" || value === "harmony";

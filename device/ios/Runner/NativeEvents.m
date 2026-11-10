@@ -1801,7 +1801,12 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
 
 + (NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error {
     @try {
-        return @(app.state == XCUIApplicationStateRunningForeground);
+        XCUIApplicationState state = app.state;
+        if (state == XCUIApplicationStateUnknown) {
+            if (error) *error = ViloxEventError(@"XCTest application state unavailable");
+            return nil;
+        }
+        return @(state == XCUIApplicationStateRunningForeground);
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest application state unavailable");
         return nil;

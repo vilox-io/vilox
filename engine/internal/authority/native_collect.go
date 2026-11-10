@@ -248,7 +248,7 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 			return contracts.NativeOperationOutcome{}, err
 		}
 	}
-	bounded, cancel, err := nativeBudget(ctx, request.TimeoutMs, 30000)
+	bounded, cancel, err := nativeActionBudget(ctx, request.TimeoutMs)
 	if err != nil {
 		return contracts.NativeOperationOutcome{}, err
 	}
@@ -440,10 +440,7 @@ func (a *Authority) CollectNative(ctx context.Context, workspace, hold, attempt 
 		if err = operation.save(ctx); err != nil {
 			return operation.journal.Outcome, err
 		}
-		timeout := request.TimeoutMs
-		if timeout == 0 {
-			timeout = 30000
-		}
+		timeout := nativeActionRemaining(bounded)
 		params := map[string]any{"app": page.observation.AppContext, "target": map[string]any{"selector": map[string]any{"kind": "and", "locators": []any{request.Container, map[string]any{"scrollable": true}}}}, "action": map[string]any{"kind": "swipe", "direction": direction, "durationMs": int64(400)}, "timeoutMs": timeout}
 		if _, err = operation.act(bounded, params); err != nil {
 			return finish("interrupted", false, err)

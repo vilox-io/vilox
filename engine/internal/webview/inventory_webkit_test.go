@@ -11,7 +11,7 @@ func TestWebKitInventoryUsesTwoNativeReadsForTheSameRelayGeneration(t *testing.T
 	var nativeReads, protocolCalls atomic.Int64
 	verify := func(context.Context) (WebKitOwner, error) {
 		nativeReads.Add(1)
-		return WebKitOwner{Native: inventoryOwner("dev.vilox.demo", "10", 1), ApplicationIdentifier: "dev.vilox.demo"}, nil
+		return WebKitOwner{Native: inventoryOwner("dev.vilox.demo", "10", 1)}, nil
 	}
 	browser, err := NewWebKitBrowser(ctx, "dev.vilox.demo", inspectorDouble("dev.vilox.demo", false, &protocolCalls), verify, &resourcesDouble{closed: map[string]bool{}})
 	if err != nil {
@@ -40,7 +40,7 @@ func TestWebKitInventoryRejectsChangesInsideItsNativeAndRelayBoundary(t *testing
 			var changeEnabled atomic.Bool
 			verify := func(context.Context) (WebKitOwner, error) {
 				call := nativeReads.Add(1)
-				owner := WebKitOwner{Native: inventoryOwner("dev.vilox.demo", "10", 1), ApplicationIdentifier: "dev.vilox.demo"}
+				owner := WebKitOwner{Native: inventoryOwner("dev.vilox.demo", "10", 1)}
 				if changeEnabled.Load() && call == 2 {
 					if changed == "native-process" {
 						owner.Native.ProcessStart = "new-birth"

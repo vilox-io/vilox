@@ -77,6 +77,9 @@ def plugin_inventory(plugin):
             name = path.relative_to(plugin).as_posix()
             if path.is_symlink():
                 raise SystemExit('Plugin material contains a symlink: ' + name)
+            # Finder changes this directory metadata independently of payloads.
+            if path.name == '.DS_Store' and path.is_file():
+                continue
             if name == 'runtime':
                 if not path.is_dir():
                     raise SystemExit('Plugin runtime must be a real directory')
@@ -558,7 +561,7 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
     write_json(output / 'source-after.json', after)
     stable = before == after
     files = {p.relative_to(runtime).as_posix(): {'sha256': digest(p), 'size': p.stat().st_size}
-             for p in sorted(runtime.rglob('*')) if p.is_file()}
+             for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
                'sourceTreeSha256': source_hash, 'sourceStable': stable,
                'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
@@ -606,8 +609,9 @@ def configure_entry(plugin, runtime):
 def verify_runtime(runtime, manifest):
     if not isinstance(manifest.get('files'), dict) or not 0 < len(manifest['files']) <= 25000:
         raise SystemExit('Invalid runtime file inventory')
+    # Finder metadata is neither executable material nor an authored resource.
     observed = {path.relative_to(runtime).as_posix() for path in runtime.rglob('*')
-                if path.is_file() and path != runtime / 'manifest.json'}
+                if path.is_file() and path.name != '.DS_Store' and path != runtime / 'manifest.json'}
     if observed != set(manifest['files']):
         raise SystemExit('Runtime contains missing or unlisted payload files')
     for name in REQUIRED:

@@ -159,11 +159,13 @@ func (o *Orchestrator) checkWeb(ctx context.Context, w contracts.Workspace, a co
 	if err := contracts.Validate("AttemptCheckWebParams", params); err != nil {
 		return contracts.CheckResult{}, err
 	}
-	end := time.Now().Add(durationParam(params, 10000))
+	checkCtx, cancel := context.WithTimeout(ctx, durationParam(params, 10000))
+	defer cancel()
+	end, _ := checkCtx.Deadline()
 	status, message := "fail", "DOM did not satisfy the frozen expectation"
 	refs := []string{}
 	for {
-		value, err := o.webOperation(ctx, w, a, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
+		value, err := o.webOperation(checkCtx, w, a, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
 		if err != nil {
 			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", "unverified", refs, "DOM observation unavailable: "+err.Error(), executedCheckRequest{"check.web", params})
 		}
@@ -186,8 +188,11 @@ func (o *Orchestrator) checkWeb(ctx context.Context, w contracts.Workspace, a co
 			break
 		}
 		select {
-		case <-ctx.Done():
-			return contracts.CheckResult{}, ctx.Err()
+		case <-checkCtx.Done():
+			if ctx.Err() != nil {
+				return contracts.CheckResult{}, ctx.Err()
+			}
+			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", status, refs, message, executedCheckRequest{"check.web", params})
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

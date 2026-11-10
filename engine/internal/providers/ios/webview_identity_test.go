@@ -26,8 +26,8 @@ func simulatorIdentityPlist(t *testing.T, identity any) []byte {
 	return raw
 }
 
-// This is a real Mach-O section/load-command fixture, not an alternate identity
-// parser. Offsets, sizes and XML bytes are consumed by the production reader.
+// This fixture supplies actual Mach-O headers and load commands to the
+// executable proof reader. Entitlement bytes are opaque executable content.
 func simulatorIdentityImage(raw []byte, sections int) []byte {
 	commands := 24 + 72 + 80*sections
 	start := 32 + commands
@@ -85,9 +85,9 @@ func TestSimulatorWebKitIdentityBoundsMachOHeadersBeforeParsing(t *testing.T) {
 	binary.LittleEndian.PutUint32(x86[4:], uint32(macho.CpuAmd64))
 	fat := simulatorIdentityFat(arm, x86)
 	for _, architectures := range [][]string{{"arm64"}, {"x86_64"}, {"arm64", "x86_64"}} {
-		identity, err := simulatorEntitlementIdentity(bytes.NewReader(fat), int64(len(fat)), architectures)
-		if err != nil || identity != "IT.dev.vilox.demo" {
-			t.Fatal("valid universal Simulator image rejected", architectures, identity, err)
+		err := validateSimulatorWebKitExecutable(bytes.NewReader(fat), int64(len(fat)), architectures)
+		if err != nil {
+			t.Fatal("valid universal Simulator image rejected", architectures, err)
 		}
 	}
 	for _, test := range []struct {
@@ -103,23 +103,23 @@ func TestSimulatorWebKitIdentityBoundsMachOHeadersBeforeParsing(t *testing.T) {
 		{"duplicate-cpu", simulatorIdentityFat(arm, arm)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := simulatorEntitlementIdentity(bytes.NewReader(test.raw), int64(len(test.raw)), []string{"arm64"}); err == nil {
+			if err := validateSimulatorWebKitExecutable(bytes.NewReader(test.raw), int64(len(test.raw)), []string{"arm64"}); err == nil {
 				t.Fatal("unbounded or ambiguous image parsed")
 			}
 		})
 	}
 }
 
-func TestSimulatorWebKitIdentityReadsActualSectionAndDigest(t *testing.T) {
+func TestSimulatorWebKitExecutableReadsActualDigest(t *testing.T) {
 	raw := simulatorIdentityImage(simulatorIdentityPlist(t, "IT.dev.vilox.demo"), 1)
 	path := filepath.Join(t.TempDir(), "Demo")
 	if err := os.WriteFile(path, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
-	identity, digest, err := simulatorWebKitIdentity(context.Background(), path, []string{"arm64"}, "dev.vilox.demo")
+	digest, err := simulatorWebKitExecutable(context.Background(), path, []string{"arm64"})
 	expected := sha256.Sum256(raw)
-	if err != nil || identity != "IT.dev.vilox.demo" || digest != hex.EncodeToString(expected[:]) {
-		t.Fatal(identity, digest, err)
+	if err != nil || digest != hex.EncodeToString(expected[:]) {
+		t.Fatal(digest, err)
 	}
 	// Same pathname, architecture and entitlement are insufficient when the
 	// executable changes. Its proof digest must change too.
@@ -127,13 +127,13 @@ func TestSimulatorWebKitIdentityReadsActualSectionAndDigest(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, changed, err := simulatorWebKitIdentity(context.Background(), path, []string{"arm64"}, "dev.vilox.demo")
+	changed, err := simulatorWebKitExecutable(context.Background(), path, []string{"arm64"})
 	if err != nil || changed == digest {
 		t.Fatal("changed executable retained its owner proof", changed, err)
 	}
 }
 
-func TestSimulatorWebKitIdentityRejectsUnprovedFilesAndSections(t *testing.T) {
+func TestSimulatorWebKitExecutableRejectsUnprovedFiles(t *testing.T) {
 	valid := simulatorIdentityPlist(t, "IT.dev.vilox.demo")
 	for _, test := range []struct {
 		name          string
@@ -141,19 +141,9 @@ func TestSimulatorWebKitIdentityRejectsUnprovedFilesAndSections(t *testing.T) {
 		architectures []string
 		alter         func([]byte)
 	}{
-		{name: "duplicate-section", raw: simulatorIdentityImage(valid, 2)},
 		{name: "wrong-architecture", architectures: []string{"x86_64"}},
 		{name: "unknown-architecture", architectures: []string{}},
 		{name: "physical-platform", alter: func(raw []byte) { binary.LittleEndian.PutUint32(raw[40:], 2) }},
-		{name: "section-outside-file", alter: func(raw []byte) { binary.LittleEndian.PutUint32(raw[176:], uint32(len(raw)+1)) }},
-		{name: "section-overlaps-commands", alter: func(raw []byte) { binary.LittleEndian.PutUint32(raw[176:], 32) }},
-		{name: "section-outside-segment", alter: func(raw []byte) { binary.LittleEndian.PutUint64(raw[104:], 32) }},
-		{name: "zero-fill-section", alter: func(raw []byte) { binary.LittleEndian.PutUint32(raw[192:], 1) }},
-		{name: "oversized-section", raw: simulatorIdentityImage(make([]byte, maxSimulatorEntitlements+1), 1)},
-		{name: "missing-identity", raw: simulatorIdentityImage([]byte(`<plist version="1.0"><dict/></plist>`), 1)},
-		{name: "non-string-identity", raw: simulatorIdentityImage(simulatorIdentityPlist(t, true), 1)},
-		{name: "invalid-identity", raw: simulatorIdentityImage(simulatorIdentityPlist(t, " IT.dev.vilox.demo"), 1)},
-		{name: "duplicate-identity", raw: simulatorIdentityImage([]byte(`<plist version="1.0"><dict><key>application-identifier</key><string>IT.dev.vilox.demo</string><key>application-identifier</key><string>other.app</string></dict></plist>`), 1)},
 		{name: "truncated-macho", raw: []byte{0xcf, 0xfa, 0xed, 0xfe}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -172,8 +162,8 @@ func TestSimulatorWebKitIdentityRejectsUnprovedFilesAndSections(t *testing.T) {
 			if err := os.WriteFile(path, raw, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if identity, digest, err := simulatorWebKitIdentity(context.Background(), path, architectures, "dev.vilox.demo"); err == nil || identity != "" || digest != "" {
-				t.Fatal("unproved identity admitted", identity, digest, err)
+			if digest, err := simulatorWebKitExecutable(context.Background(), path, architectures); err == nil || digest != "" {
+				t.Fatal("unproved executable admitted", digest, err)
 			}
 		})
 	}
@@ -185,7 +175,7 @@ func TestSimulatorWebKitIdentityRejectsUnprovedFilesAndSections(t *testing.T) {
 		if err := os.Symlink(path, path+"-link"); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := simulatorWebKitIdentity(context.Background(), path+"-link", []string{"arm64"}, "dev.vilox.demo"); err == nil {
+		if _, err := simulatorWebKitExecutable(context.Background(), path+"-link", []string{"arm64"}); err == nil {
 			t.Fatal("symlink replaced exact executable identity")
 		}
 	})
@@ -200,7 +190,7 @@ func TestSimulatorWebKitIdentityRejectsUnprovedFilesAndSections(t *testing.T) {
 			t.Fatal(err)
 		}
 		file.Close()
-		if _, _, err := simulatorWebKitIdentity(context.Background(), path, []string{"arm64"}, "dev.vilox.demo"); err == nil {
+		if _, err := simulatorWebKitExecutable(context.Background(), path, []string{"arm64"}); err == nil {
 			t.Fatal("unbounded executable read admitted")
 		}
 	})
@@ -222,13 +212,13 @@ func TestSimulatorWebKitIdentityReadsSDKProducedMachO(t *testing.T) {
 	if raw, err := command.CombinedOutput(); err != nil {
 		t.Fatal("SDK fixture compilation failed", err, strings.TrimSpace(string(raw)))
 	}
-	identity, digest, err := simulatorWebKitIdentity(context.Background(), executable, []string{"arm64"}, "dev.vilox.demo")
-	if err != nil || identity != "IT.dev.vilox.demo" || len(digest) != 64 {
-		t.Fatal("actual linked Simulator entitlement not resolved", identity, digest, err)
+	digest, err := simulatorWebKitExecutable(context.Background(), executable, []string{"arm64"})
+	if err != nil || len(digest) != 64 {
+		t.Fatal("actual linked Simulator executable not resolved", digest, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := simulatorWebKitIdentity(ctx, executable, []string{"arm64"}, "dev.vilox.demo"); err == nil {
+	if _, err := simulatorWebKitExecutable(ctx, executable, []string{"arm64"}); err == nil {
 		t.Fatal("cancelled identity read admitted an owner")
 	}
 }

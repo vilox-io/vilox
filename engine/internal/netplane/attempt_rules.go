@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -138,7 +139,7 @@ func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID 
 
 func (n *Netplane) attemptScopeGuards(ctx context.Context, workspace string, binding *runtimeBinding) ([]store.Doc, error) {
 	var attempt contracts.Attempt
-	ar, err := n.DB.GetInWorkspace(ctx, "attempt", binding.Info.AttemptID, workspace, &attempt)
+	_, err := n.DB.GetInWorkspace(ctx, "attempt", binding.Info.AttemptID, workspace, &attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -146,14 +147,41 @@ func (n *Netplane) attemptScopeGuards(ctx context.Context, workspace string, bin
 		return nil, errors.New("NETWORK_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
-	rr, err := n.DB.GetInWorkspace(ctx, "run", attempt.RunID, workspace, &run)
+	_, err = n.DB.GetInWorkspace(ctx, "run", attempt.RunID, workspace, &run)
 	if err != nil {
 		return nil, err
 	}
 	if run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, attempt.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
-	docs := []store.Doc{{Kind: "attempt", ID: attempt.AttemptID, Workspace: workspace, Expected: &ar, ReadOnly: true}, {Kind: "run", ID: attempt.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true}}
+	// Other devices advance this Run while this binding owns its rule mutation.
+	// Check the same live owner in the publication transaction; progress and
+	// evidence updates are not changes to the admitted attempt or definition.
+	docs := []store.Doc{
+		{Kind: "attempt", ID: attempt.AttemptID, Workspace: workspace, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current contracts.Attempt
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if current.AttemptID != attempt.AttemptID || current.BindingID != binding.Info.BindingID || current.RunID != binding.Info.OwnerID || current.DeviceID != binding.Info.DeviceID || current.SealedAt != "" || current.Lifecycle != "running" || current.DefinitionHash != attempt.DefinitionHash || current.HoldID != attempt.HoldID || current.EpochAtStart != attempt.EpochAtStart || current.SessionIDAtStart != attempt.SessionIDAtStart || current.CellID != attempt.CellID || current.AssignmentRevision != attempt.AssignmentRevision {
+				return errors.New("NETWORK_ATTEMPT_SEALED")
+			}
+			return nil
+		}},
+		{Kind: "run", ID: attempt.RunID, Workspace: workspace, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current contracts.Run
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if current.RunID != run.RunID || current.WorkspaceID != run.WorkspaceID || current.DefinitionHash != run.DefinitionHash || current.Kind != run.Kind || current.NetworkSessions[attempt.DeviceID] != run.NetworkSessions[attempt.DeviceID] || current.SealedAt != "" {
+				return errors.New("NETWORK_ATTEMPT_SEALED")
+			}
+			if current.CancelRequested || slices.Contains(current.CancelledDeviceIDs, attempt.DeviceID) {
+				return errors.New("ATTEMPT_CANCELLED")
+			}
+			return nil
+		}},
+	}
 	if source, rev, e := n.hostRouteAttempt(ctx, workspace, attempt.AttemptID); e == nil {
 		if source.State != "active" || source.BindingID != binding.Info.BindingID || source.RunID != attempt.RunID {
 			return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")

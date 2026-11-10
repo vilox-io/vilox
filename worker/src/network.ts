@@ -32,7 +32,9 @@ export class NetworkRequestExpectation {
   wait(options: NetworkWaitOptions | NetworkRecordedRequestOptions = {}): Promise<NetworkRequestResult> { return this.read(this.match, options); }
   private read(match: NetworkRequestMatch, options: NetworkWaitOptions | NetworkRecordedRequestOptions, obligationId?: string): Promise<NetworkRequestResult> {
     const params: AttemptNetRequestParams = {match,
-      ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}),
+      ...(options.recordingId !== undefined ? {} : obligationId
+        ? {timeoutMs: options.timeoutMs ?? runtime().context!.timeouts.assertionMs}
+        : options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}),
       ...(options.times === undefined ? {} : {times: options.times}),
       ...(options.recordingId === undefined ? {} : {recordingId: options.recordingId}),
       ...(obligationId === undefined ? {} : {obligationId})};

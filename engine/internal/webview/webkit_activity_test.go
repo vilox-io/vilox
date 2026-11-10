@@ -83,7 +83,7 @@ func TestWebKitApplicationActivitySupportedPlistProfile(t *testing.T) {
 	}
 }
 
-func TestWebKitIntegerActivityDoesNotReplaceNativeOwnerOrBundleProof(t *testing.T) {
+func TestWebKitIntegerActivityDoesNotReplaceNativeOwnerProof(t *testing.T) {
 	for _, test := range []struct {
 		name, app, pid, bundle, code string
 		err                          error
@@ -91,7 +91,6 @@ func TestWebKitIntegerActivityDoesNotReplaceNativeOwnerOrBundleProof(t *testing.
 		{"owner-error", "dev.vilox.demo", "10", "dev.vilox.demo", "WEBKIT_NATIVE_APP_OWNER_UNCONFIRMED", errors.New("foreground unavailable")},
 		{"owner-app", "other.app", "10", "dev.vilox.demo", "WEBKIT_NATIVE_APP_OWNER_UNCONFIRMED", nil},
 		{"owner-pid", "dev.vilox.demo", "", "dev.vilox.demo", "WEBKIT_NATIVE_APP_OWNER_UNCONFIRMED", nil},
-		{"wire-bundle", "dev.vilox.demo", "10", "other.app", "WEBKIT_NATIVE_APP_PROCESS_NOT_ACTIVE", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			wire := activityWire()
@@ -102,7 +101,7 @@ func TestWebKitIntegerActivityDoesNotReplaceNativeOwnerOrBundleProof(t *testing.
 			app.Bundle = test.bundle
 			wire.apps["PID:10"] = app
 			browser := &WebKitBrowser{app: "dev.vilox.demo", wire: wire, verify: func(context.Context) (WebKitOwner, error) {
-				return WebKitOwner{Native: Owner{App: test.app, ProcessID: test.pid, Proof: "native-fixture"}, ApplicationIdentifier: "dev.vilox.demo"}, test.err
+				return WebKitOwner{Native: Owner{App: test.app, ProcessID: test.pid, Proof: "native-fixture"}}, test.err
 			}}
 			if _, _, err := browser.application(context.Background(), wire); err == nil || err.Error() != test.code {
 				t.Fatal("integer activity replaced native ownership", err)
@@ -117,7 +116,7 @@ func TestWebKitIntegerInactiveTransitionInvalidatesOwnerGeneration(t *testing.T)
 		t.Fatal(err)
 	}
 	browser := &WebKitBrowser{app: "dev.vilox.demo", wire: wire, verify: func(context.Context) (WebKitOwner, error) {
-		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-fixture"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+		return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: "10", Proof: "native-fixture"}}, nil
 	}}
 	before, err := browser.Verify(context.Background())
 	if err != nil {
@@ -161,7 +160,7 @@ func TestWebKitIntegerActivityRejectsChangedOrConflictingPID(t *testing.T) {
 			if calls > 1 {
 				pid = "11"
 			}
-			return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: pid, Proof: "native-fixture"}, ApplicationIdentifier: "dev.vilox.demo"}, nil
+			return WebKitOwner{Native: Owner{App: "dev.vilox.demo", ProcessID: pid, Proof: "native-fixture"}}, nil
 		}}
 		if _, err := browser.Verify(context.Background()); err == nil || err.Error() != "WEBKIT_NATIVE_APP_PROCESS_CHANGED" || calls != 2 {
 			t.Fatal("active integer followed a different native PID", err, calls)
