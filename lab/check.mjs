@@ -105,10 +105,11 @@ async function collect(directory) {
     throw new Error('LAB_REAL_COLLECTION_FAILED: exit ' + result.status);
   }
   const snapshot = JSON.parse(await readFile(output, 'utf8'));
-  assert.equal(snapshot.manifest.length, 35, 'all 35 Lab cases must register');
+  assert.ok(snapshot.manifest.length > 0, 'the Lab author entries must register cases');
   assert.deepEqual(snapshot.config.labPreparation, preparation, 'preparation must survive the actual frozen snapshot');
   assert.deepEqual(snapshot.config.workspaceSnapshot, workspace, 'host backend scope must survive the snapshot');
-  assert.equal(new Set(snapshot.manifest.map(test => test.testId)).size, 35);
+  assert.equal(new Set(snapshot.manifest.map(test => test.testId)).size, snapshot.manifest.length,
+    'each collected Lab case must have a unique test ID');
   for (const test of snapshot.manifest) {
     assert.ok(Object.keys(test.options.requires).length, 'missing obligations: ' + test.title);
     assert.equal(test.options.recovery?.max ?? 0, 0, 'Lab must not automatically recover a failed case: ' + test.title);

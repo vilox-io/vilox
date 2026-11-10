@@ -42,6 +42,12 @@ func (s *Server) systemOperation(ctx context.Context, p authz.Principal, r contr
 			return nil, err
 		}
 		return s.snapshot(ctx, p, ws, request)
+	case "studio.resources.page":
+		return s.studioResourcesPage(ctx, ws, x)
+	case "studio.history.blockers":
+		return s.studioHistoryBlockers(ctx, p, ws, x)
+	case "studio.history.delete":
+		return s.deleteInvalidStudioHistory(ctx, ws, x)
 	case "studio.page":
 		limit, err := decodeParams[int](x["limit"])
 		if err != nil {

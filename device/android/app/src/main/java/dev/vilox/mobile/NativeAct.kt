@@ -97,6 +97,40 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         }
         fun select(frame: ActFrame, selector: JSONObject) = try { NativeSelector(frame.nodes, ::check).resolve(selector) }
             catch (error: IllegalArgumentException) { throw NativeActAbort(if (error.message == "selector facts unavailable") "TARGET_FACT_UNAVAILABLE" else "INVALID_REQUEST") }
+        fun implicitScrollRegion(frame: ActFrame): List<JSONObject> {
+            fun outermost(tree: JSONArray): List<JSONObject> = buildList {
+                for (index in 0 until tree.length()) {
+                    check()
+                    val node = tree.getJSONObject(index)
+                    if (knownBoolean(node, "scrollable")) add(node)
+                    else addAll(outermost(node.getJSONArray("children")))
+                }
+            }
+            fun enclosing(node: JSONObject): List<JSONObject> {
+                for (parent in nodePath(frame, node).dropLast(1).asReversed()) {
+                    check()
+                    if (knownBoolean(parent, "scrollable")) return listOf(parent)
+                }
+                return emptyList()
+            }
+            val until = JSONObject(requireNotNull(request.action.until).toString())
+            if (until.optString("kind") == "descendant") {
+                // An authored scope remains authoritative when virtualized
+                // content has not materialized, or has several enclosing views.
+                val anchors = select(frame, until.getJSONObject("ancestor"))
+                if (anchors.size != 1) return anchors
+                val anchor = anchors.single()
+                if (knownBoolean(anchor, "scrollable")) return listOf(anchor)
+                val regions = outermost(anchor.getJSONArray("children"))
+                return if (regions.isNotEmpty()) regions else enclosing(anchor)
+            }
+            val matches = select(frame, until)
+            if (matches.size > 1) throw NativeActAbort("AMBIGUOUS")
+            // Actual parent edges constrain a materialized target. Otherwise
+            // only one outer scroll root is inferable; parallel roots retain
+            // the normal ambiguity rejection rather than choosing tree order.
+            return matches.singleOrNull()?.let(::enclosing) ?: outermost(frame.nodes)
+        }
         fun target(frame: ActFrame, spec: NativeActTarget, pointer: Boolean, actionable: Boolean = true): ActTarget? {
             if (spec.point != null) {
                 val point = spec.point[0].toFloat() to spec.point[1].toFloat()
@@ -106,8 +140,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     else TouchRect(0, 0, frame.width, frame.height)
                 return ActTarget(frame, null, point, box)
             }
-            val selector = JSONObject(requireNotNull(spec.selector).toString())
-            val matches = select(frame, selector)
+            val matches = if (request.action.kind == "scrollUntil" && request.target == null)
+                implicitScrollRegion(frame) else select(frame, JSONObject(requireNotNull(spec.selector).toString()))
             val selection = SelectionTrace(frame, matches.size, matches.singleOrNull()?.getString("nodeId"))
             if (firstSelection == null) firstSelection = selection
             lastSelection = selection
@@ -368,7 +402,9 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             // Ensuring an existing state and checking a zero-swipe search do
             // not require pointer authority when they need no input at all.
             var frame = sample(pointer && kind !in setOf("setChecked", "scrollUntil"))
-            before = JSONArray(frame.nodes.toString())
+            // Capture JSON is frozen before this frame is returned. Native
+            // handle refresh/release cannot mutate its exported values.
+            if (request.capture == "afterTreeDiff") before = frame.nodes
             if (kind == "setChecked") {
                 val currentTarget = target(frame, request.target!!, false)
                 pointer = currentTarget == null || checked(currentTarget) != request.action.checked
@@ -377,9 +413,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 scrollNeedsInput = !scrollVisible(frame) && request.action.maxSwipes != 0L
                 pointer = scrollNeedsInput
                 if (scrollNeedsInput) {
-                    // Resolve this predicate afresh in every frame. It accepts
-                    // one proven native container, never an arbitrary root or
-                    // the first match in a hierarchy with several containers.
+                    // target() resolves the implicit region from the authored
+                    // scope and real hierarchy afresh in each sampled frame.
                     if (inputTarget == null) inputTarget = NativeActTarget(selector = kotlinx.serialization.json.Json.parseToJsonElement("""{"scrollable":true}"""))
                     frame = sample(true)
                 }
@@ -646,7 +681,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
         fun bounds(node: JSONObject): TouchRect = (NativeNodeFacts.value(node, "bounds") as? JSONArray
             ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")).let { TouchRect(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) }
-        private fun clipped(frame: ActFrame, selected: JSONObject): TouchRect? {
+        private fun nodePath(frame: ActFrame, selected: JSONObject): List<JSONObject> {
             fun visit(tree: JSONArray, parents: List<JSONObject>): List<JSONObject>? {
                 for (index in 0 until tree.length()) {
                     val node = tree.getJSONObject(index)
@@ -656,9 +691,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 }
                 return null
             }
-            val path = visit(frame.nodes, emptyList()) ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+            return visit(frame.nodes, emptyList()) ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+        }
+        private fun clipped(frame: ActFrame, selected: JSONObject): TouchRect? {
             var box = TouchRect(0, 0, frame.width, frame.height)
-            for (node in path) box = box.intersect(bounds(node)) ?: return null
+            for (node in nodePath(frame, selected)) box = box.intersect(bounds(node)) ?: return null
             return box
         }
         fun flatten(tree: JSONArray): List<JSONObject> = buildList {

@@ -26,7 +26,7 @@ final class BusinessPage implements AutoCloseable {
     final View view;
 
     private <T extends View> T add(LinearLayout column, T value, String id) {
-        value.setContentDescription(id);
+        DemoIdentity.bind(value, id);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         size.topMargin = 12;
         column.addView(value, size);

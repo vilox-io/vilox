@@ -26,12 +26,10 @@
 | 智能测试底座升级：11仓、41份历史研究来源；实施及补充决定以当前方案/状态为准 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) · [现行落实清单（旧入口已撤销）](../IMPLEMENTATION-MATRIX.md) · [专项研究快照](updates/2026-10-24-decision-driven-testing.md) · [固定来源](updates/2026-10-24-decision-driven-testing.sources.json) |
 | Android 执行器宿主候选、本轮失败探针与未采用边界 | [宿主核对与只读探针](updates/2026-10-24-android-executor-host-probe.md) |
 | 全部项目、分类、上游版本、来源与吸收状态 | [项目跟踪总表](UPSTREAM-TRACKING.md) · [机器可读登记](UPSTREAM-TRACKING.json) |
-| 本次已确认、正在实施的最终设备底座方案：明确三端通道、结果存储、恢复与验收 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
 | 最新三端连接／无线调试／原操作结果恢复：主线程源码核对、现状纠正与待实施替换方案 | [三端连接与操作结果](updates/2026-10-23-device-connections-and-operation-results.md) · [逐仓提交、选读范围与边界](updates/2026-10-23-device-connections-and-operation-results.sources.json) |
 | 这次回查会话的范围、补录与未确认项 | [历史会话补录](USER-PROJECT-HISTORY.md) |
 | CLI / MCP / SDK 应怎样统一，当前到底缺什么 | [接口一致性分析](CLI-MCP-SDK-CONSISTENCY.md) |
 | Opus 从需求独立设计、再对照与争论的原稿和结论 | [独立设计与父级复核](independent-design-20261022/README.md) |
-| 调研转成的改造顺序、性能负载与完成标准 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
 | 最新三路审查、17 项发现、整改顺序与逐项验收标准（当前仅文档） | [整体复核与整改清单](FOUNDATION-AUDIT-20261023.md) |
 | 前次 Go 包边界、历史增长热点、定向修复与未完成项 | [Go 底座审计](FOUNDATION-AUDIT-20261022.md) |
 | 最新执行底层：15 仓远程 HEAD、55 份明确选读范围、99.1 归属与快路径设计 | [执行机制深读](EXECUTION-MECHANISMS-20261022.md) · [逐仓来源与采用判断](EXECUTION-MECHANISMS-20261022.sources.json) |
@@ -40,8 +38,6 @@
 | 旧报告纠错及来源边界 | [来源更正](SOURCE-ERRATA.md) |
 | 历史：网页唯一 GUI 的 Opus 续审（已被 Mac 决定替代，不代表当前方案通过） | [网页产品与底座续审](WEB-PRODUCT-AUDIT-20261022.md) · [来源/覆盖](WEB-PRODUCT-AUDIT-20261022.sources.json) |
 | 历史：Mac App＋CLI＋MCP 共同运行时讨论；其中五分钟空闲退出已取消，当前以最终架构为准 | [当时修订](updates/2026-10-22-mac-runtime-lifecycle.md) · [当时来源/检查](updates/2026-10-22-mac-runtime-lifecycle.sources.json) |
-| 当前产品总体架构与实施流程 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) · [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md) |
-| CLI 实际已有命令、完整目标目录、参数/输出与 MCP 对应 | [现行产品方案（旧入口已撤销）](../PRODUCT-PLAN.md)（现有与目标分列，目标未计为实现） |
 | 原收敛版 v3 的 Opus 复核与未验证边界（不覆盖后续安装修订） | [收敛版复核](OVERALL-PLAN-REVIEW-20261022.md) · [内容与读取指纹](OVERALL-PLAN-REVIEW-20261022.sources.json) |
 | CLI/MCP/Mac 调用与共同底座安装的后续修订 | [入口与安装对比](updates/2026-10-22-entry-and-installation.md) · [本次固定来源](updates/2026-10-22-entry-and-installation.sources.json) |
 

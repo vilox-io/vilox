@@ -94,6 +94,29 @@ def render(data, source_hash):
         '### 当前边界', '',
     ]
     lines.extend('- ' + line for line in delivery['scope'])
+    acceptance = data['currentAcceptance']
+    current = acceptance['currentRuntimeAggregation']
+    lines.extend(['', '### 本轮固定分母与实际结果', '',
+        f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['undetermined']} 未确定、{current['pending']} 未执行。",
+        '', f"原始资格通过 {current['qualifiedCells']} 格，其中正例 {current['positivePassCells']} 格、唯一原视觉负资格 {current['negativeQualificationPassCells']} 格。负资格的底层失败保留。",
+        '', f"按用户批准的实际阻挡流程，固定清单中发布必需 {current['requiredCells']} 格，资格通过 {current['requiredQualifiedCells']} 格，未通过 {current['mandatoryNotPassed']} 格；平台能力专项 {current['diagnosticCells']} 格，实际结果 {current['diagnosticActualVerdicts'].get('pass', 0)} 通过、{current['diagnosticActualVerdicts'].get('fail', 0)} 失败。分类不改变原始结果，也不代表公共工作流或全产品已验收。", '',
+        '| 集合 | 适用格 | 通过 | 失败 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|'])
+    for name, group in current['byGroup'].items():
+        verdicts = group['actualVerdicts']
+        lines.append(f"| {name} | {group['cells']} | {verdicts.get('pass', 0)} | {verdicts.get('fail', 0)} | {verdicts.get('undetermined', 0)} | {verdicts.get('pending', 0)} |")
+    interruption = acceptance['interruptionAcceptance']
+    lines.extend(['', current['identityBoundary'], '', '来源：' + links([current['path'], current['remainingEvidenceReview']]) + '。', '',
+        '实际阻挡流程验收：' + interruption['decision']['answer'] + '。' + interruption['diagnosticBoundary'], '',
+        '持续阻挡补验状态：' + interruption['supplementaryState'] + '；' + links([interruption['supplementaryRuntimeReview']]) + '。', '',
+        '本轮作者就绪条件修正：' + current['authorReadinessBoundary'], '',
+        '### 公共工作流与当前安装边界', '', acceptance['workflowAcceptance']['boundary'], '',
+        '工作流复核记录：' + links([acceptance['workflowAcceptance']['review']]) + '。', '',
+        acceptance['latestInstalledCandidate']['boundary'], '',
+        '当前安装包来源：' + links([acceptance['latestInstalledCandidate']['buildReceipt'], acceptance['latestInstalledCandidate']['studioReceipt']]) + '。', '',
+        acceptance['benchmarkAcceptance']['boundary'], '',
+        '基准依赖与样本证据：' + links([acceptance['benchmarkAcceptance']['review']]) + '。', '',
+        acceptance['resourceLedger']['boundary'], ''])
+
     lines.extend(['', '### 最近完整模拟器记录（历史候选，非当前通过声明）', '',
                   '| 候选 | 平台 | 通过 | 失败 | 无法判定 | 总数 | 证据 |',
                   '|---|---|---:|---:|---:|---:|---|'])
@@ -108,29 +131,11 @@ def render(data, source_hash):
     lines.extend(['', '批次不是互相等待全部完成的瀑布。优先使用已有实现，数据准备和独立界面工作可并行；同一条设备调用链与公共 schema 由明确 owner 集成。', '',
                   '## 后续实现模型的接手约定', ''])
     lines.extend(f"{i}. {line}" for i, line in enumerate(delivery['handoff'], 1))
-    lines.extend(['', delivery['completeRule'], '', '## 下一轮 Goal 启动配置', ''])
-    launch = delivery['goalLaunch']
-    lines.extend([launch['status'], '', launch['recommendation'], '',
-                  '| 执行角色 | 模型 | 推理程度 | 职责 |', '|---|---|---|---|'])
-    for row in launch['models']:
-        lines.append(f"| {text(row['role'])} | {text(row['model'])} | {text(row['effort'])} | {text(row['purpose'])} |")
-    lines.extend(['', launch['rationale'], '', '依据：' + '；'.join(
-        f"[{reference['title']}]({reference['url']})" for reference in launch['references']) + '。', '',
-        '### 主线程与八个编码席位', '', launch['ownershipRule'], ''])
-    lines.extend('- ' + line for line in launch['mainResponsibilities'])
-    lines.extend(['', '| 席位 | 负责结果与任务卡 | 推理 | 写入边界 | 首批可审查交付 |', '|---|---|---|---|---|'])
-    for row in launch['workers']:
-        lines.append(f"| {row['slot']} · {text(row['role'])} | {text(row['tasks'])} | {row['effort']} | {text(row['files'])} | {text(row['deliverable'])} |")
-    lines.extend(['', '后续席位复用及边界：', ''])
-    lines.extend('- ' + line for line in launch['laterAssignments'])
-    lines.extend(['', '### 启动与集成顺序', ''])
-    lines.extend(f"{i}. {line}" for i, line in enumerate(launch['schedule'], 1))
-    lines.extend(['', '### 完成判据', ''])
-    lines.extend('- ' + line for line in launch['acceptanceRules'])
-    lines.extend(['', '### 可直接交给主线程的 Goal 文本', '', '~~~text', launch['goalPrompt'], '~~~', '',
+    lines.extend(['', delivery['completeRule'], '',
                   '## 任务总表', '',
-                  '“部分实现”表示已有相关源码，不代表本卡每项已实现；“待当前版本验证”表示尚无完整当前交付证据。每次更新必须写明实际改动、验收范围和剩余项。', '',
-                  '| ID | 交付结果 | 源码状态 | 验收状态 | 依赖 |', '|---|---|---|---|---|'])
+                  '下列任务卡的状态与收据沿用各卡原约定的本地验收范围，不代表本轮固定回归或公共工作流已完成。“部分实现”表示已有相关源码；“待当前版本验证”表示尚无完整当前交付证据。当前全产品结论以上方本轮汇总为准。', '',
+                  '源码状态列保留接续基线的盘点结果；当前改动、收据和未闭合项见每卡及上方本轮结果，不能把这一列当成当前完成比例。', '',
+                  '| ID | 交付结果 | 接续基线源码状态 | 验收状态与范围 | 依赖 |', '|---|---|---|---|---|'])
     for item in requirements:
         state = item['implementationState']
         if state not in IMPLEMENTATION_STATES:
@@ -181,7 +186,7 @@ def self_test(data):
     ledger_only['requirements'][0]['review'] = 'pending_release'
     ledger_only['requirements'][0]['evidence'] = ['README.md']
     ledger_only['independentReview'] = {'verdict': 'test-only-changed-record'}
-    ledger_only['currentAcceptance'] = {'state': 'test-only-changed-record'}
+    ledger_only['currentAcceptance']['state'] = 'test-only-changed-record'
     assert definition_hash(ledger_only) == baseline_hash, 'mutable evidence/review changed source projection'
     assert render(ledger_only, definition_hash(ledger_only)) != baseline, 'visible progress did not reflect the ledger'
     requirement_change = copy.deepcopy(data)

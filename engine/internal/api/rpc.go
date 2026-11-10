@@ -120,10 +120,18 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 		defer finish()
 	}
+	finishWorkspace, err := s.beginWorkspaceAdmission(request, info.Mutates)
+	if err != nil {
+		s.write(w, nil, err, 409)
+		return
+	}
+	if finishWorkspace != nil {
+		defer finishWorkspace()
+	}
 	if info.Mutates {
 		payload, _ := json.Marshal(request.Params)
 		digest := digest.Hash(payload)
-		cached, fresh, err := s.Store.BeginRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest)
+		cached, fresh, err := s.Store.BeginWorkspaceRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest, workspaceActivity(request, true))
 		if err != nil {
 			status := 409
 			if errs.HasCode(err, "REQUEST_EXPIRED") {
@@ -135,6 +143,12 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		if !fresh {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(cached)
+			return
+		}
+	}
+	if !info.Mutates && request.WorkspaceID != "" && workspaceActivity(request, false) {
+		if err := s.Store.RequireActiveWorkspace(r.Context(), request.WorkspaceID); err != nil {
+			s.write(w, nil, err, 409)
 			return
 		}
 	}
@@ -157,4 +171,28 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+// Historical derivations and settlement keep their original workspace scope.
+// Every other mutation requires an active workspace, including metadata edits.
+func workspaceActivity(request contracts.APIRequest, mutates bool) bool {
+	if mutates {
+		if closureMethod(request.Method) {
+			return false
+		}
+		switch request.Method {
+		case "report.export", "report.brief", "report.open", "report.renew", "report.close", "report.exportClose",
+			"media.close", "input.reconcile", "device.app.reconcile", "device.app.recovery.execute", "device.app.sdk.reconcile",
+			"auth.revokeProgram", "network.decoder.context.delete", "device.executorReplacement.get":
+			return false
+		}
+		return true
+	}
+	switch request.Method {
+	case "manual.observe", "manual.wait", "attempt.op", "network.ca", "device.app.list", "device.app.inspect":
+		return true
+	case "device.list":
+		return boolean(request.Params, "refresh")
+	}
+	return false
 }

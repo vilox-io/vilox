@@ -73,8 +73,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val targets: Map<String, AccessibilityNodeInfo>, val presentation: Long?, val generation: Long,
         val captureSeq: String, val invalidatedReads: Long, val rotation: Int?,
     ) : java.io.Closeable {
+        // Frame windows and viewport are frozen. Live routing still goes
+        // through requireUnchanged; path points share this captured union.
+        private val touchGeometry by lazy(LazyThreadSafetyMode.NONE) { TouchGeometry(windowId, windows, width, height) }
         override fun close() = releaseTargets(targets)
-        fun geometry() = TouchGeometry(windowId, windows, width, height)
+        fun geometry() = touchGeometry
     }
 
     /** A completed native presentation timestamp is independent of AX cache equality. */

@@ -19,16 +19,16 @@ import (
 const maxWebKitExecutable = 512 << 20
 const maxSimulatorEntitlements = 64 << 10
 
-// Simulator application entitlements are stored in the executable, separately
-// from its ad-hoc code signature and Info.plist. Read the actual installed
-// executable; a relay prefix is never constructed from the public bundle ID.
-func simulatorWebKitIdentity(ctx context.Context, path string, architectures []string) (string, string, error) {
+// A Simulator executable may carry an application-identifier entitlement. Its
+// explicit absence leaves the installed bundle identity; malformed entitlements
+// never authorize that identity. A relay prefix is never constructed.
+func simulatorWebKitIdentity(ctx context.Context, path string, architectures []string, bundle string) (string, string, error) {
 	invalid := errors.New("IOS_WEBVIEW_SIMULATOR_IDENTITY_UNCONFIRMED")
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
 	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > maxWebKitExecutable || len(architectures) == 0 {
+	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > maxWebKitExecutable || len(architectures) == 0 || !webview.ValidApp(bundle) {
 		return "", "", invalid
 	}
 	file, err := os.Open(path)
@@ -52,6 +52,9 @@ func simulatorWebKitIdentity(ctx context.Context, path string, architectures []s
 	if err != nil {
 		return "", "", invalid
 	}
+	if identity == "" {
+		identity = bundle
+	}
 	// Bind the parsed facts and digest to one unchanged open file and pathname.
 	// A changed executable must invalidate the previous browser owner.
 	hash.Reset()
@@ -73,6 +76,8 @@ func sameWebKitExecutable(a, b os.FileInfo) bool {
 	return a.Mode().IsRegular() && b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
+// Empty with no error proves every matching Simulator image lacks this section.
+// Missing and present sections across matching slices are not one identity.
 func simulatorEntitlementIdentity(reader io.ReaderAt, size int64, architectures []string) (string, error) {
 	invalid := errors.New("IOS_SIMULATOR_ENTITLEMENTS_INVALID")
 	if err := boundedSimulatorMachO(reader, size); err != nil {
@@ -104,6 +109,7 @@ func simulatorEntitlementIdentity(reader io.ReaderAt, size int64, architectures 
 		images = append(images, image{thin, uint64(size)})
 	}
 	identity := ""
+	matched, absent := false, false
 	for _, image := range images {
 		abi, err := machoPlatform(image.file, "simulator")
 		if err != nil || image.file.Type != macho.TypeExec {
@@ -116,6 +122,7 @@ func simulatorEntitlementIdentity(reader io.ReaderAt, size int64, architectures 
 		if !matches {
 			continue
 		}
+		matched = true
 		var section *macho.Section
 		for _, candidate := range image.file.Sections {
 			if candidate.Name == "__entitlements" {
@@ -126,7 +133,17 @@ func simulatorEntitlementIdentity(reader io.ReaderAt, size int64, architectures 
 			}
 		}
 		text := image.file.Segment("__TEXT")
-		if section == nil || text == nil || section.Size == 0 || section.Size > maxSimulatorEntitlements || section.Flags&0xff != 0 ||
+		if text == nil || text.Filesz == 0 || text.Offset > image.size || text.Filesz > image.size-text.Offset {
+			return "", invalid
+		}
+		if section == nil {
+			if identity != "" {
+				return "", invalid
+			}
+			absent = true
+			continue
+		}
+		if absent || section.Size == 0 || section.Size > maxSimulatorEntitlements || section.Flags&0xff != 0 ||
 			uint64(section.Offset) < 32+uint64(image.file.Cmdsz) || uint64(section.Offset) > image.size || section.Size > image.size-uint64(section.Offset) ||
 			uint64(section.Offset) < text.Offset || uint64(section.Offset)-text.Offset > text.Filesz || section.Size > text.Filesz-(uint64(section.Offset)-text.Offset) ||
 			section.Addr < text.Addr || section.Addr-text.Addr != uint64(section.Offset)-text.Offset {
@@ -142,7 +159,7 @@ func simulatorEntitlementIdentity(reader io.ReaderAt, size int64, architectures 
 		}
 		identity = value
 	}
-	if identity == "" {
+	if !matched {
 		return "", invalid
 	}
 	return identity, nil

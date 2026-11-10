@@ -202,6 +202,10 @@
         "networkEnvironment": {
           "$ref": "#/$defs/NetworkEnvironment",
           "x-preserve-presence": true
+        },
+        "retiredInto": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -479,7 +483,9 @@
             "run",
             "manual",
             "studio",
-            "management"
+            "management",
+            "device",
+            "network_session"
           ]
         },
         "ownerId": {
@@ -495,6 +501,7 @@
           "type": "string",
           "enum": [
             "pending",
+            "closing",
             "closed",
             "failed",
             "unresolved",
@@ -1408,6 +1415,10 @@
           "$ref": "#/$defs/HostRouteFlowSource",
           "x-preserve-presence": true,
           "description": "Actual route connection provenance. Never proof of App process or UID attribution."
+        },
+        "explicitProxySource": {
+          "$ref": "#/$defs/ExplicitProxyFlowSource",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -6527,6 +6538,10 @@
           "$ref": "#/$defs/HostRouteFlowSource",
           "x-preserve-presence": true,
           "description": "Actual route connection provenance. Never proof of App process or UID attribution."
+        },
+        "explicitProxySource": {
+          "$ref": "#/$defs/ExplicitProxyFlowSource",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -19783,7 +19798,8 @@
             "device",
             "apps",
             "shared-host",
-            "host-route"
+            "host-route",
+            "explicit-proxy"
           ]
         },
         "appIds": {
@@ -19961,12 +19977,9 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "enum": [
-                    "connection",
-                    "device",
-                    "apps",
-                    "shared-host"
-                  ]
+                  "not": {
+                    "const": "host-route"
+                  }
                 }
               },
               "required": [
@@ -20505,6 +20518,10 @@
           "type": "string",
           "minLength": 1,
           "description": "A stable public configuration or readiness error for the primary captureMode only. Independent owned host-route availability remains separately reported; the error never proves that any source is ready or approved."
+        },
+        "explicitProxyAvailable": {
+          "type": "boolean",
+          "description": "An explicit HTTP proxy scope is supported for this associated Session independently of native capture. Preparation separately verifies the exact owned route and listener; no system proxy setting is changed."
         }
       },
       "required": [
@@ -20513,7 +20530,8 @@
         "limitations",
         "captureMode",
         "captureAvailable",
-        "hostRouteAvailable"
+        "hostRouteAvailable",
+        "explicitProxyAvailable"
       ],
       "additionalProperties": false
     },
@@ -20670,7 +20688,7 @@
     },
     "StudioRejectedDocument": {
       "type": "object",
-      "description": "An existing stored row rejected by the current canonical document schema. The source row is preserved without repair, compatibility conversion, or operational authority.",
+      "description": "An existing stored row rejected by the current canonical schema. Cleanup eligibility is a current ownership fact; deletion must recheck the exact storage revision and ownership in its write transaction.",
       "properties": {
         "documentId": {
           "type": "string",
@@ -20679,11 +20697,27 @@
         "code": {
           "type": "string",
           "const": "STUDIO_DOCUMENT_INVALID"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deletable": {
+          "type": "boolean"
+        },
+        "blockedReason": {
+          "type": "string",
+          "enum": [
+            "STUDIO_HISTORY_RESOURCE_ACTIVE",
+            "STUDIO_HISTORY_RUN_ACTIVE"
+          ]
         }
       },
       "required": [
         "documentId",
-        "code"
+        "code",
+        "revision",
+        "deletable"
       ],
       "additionalProperties": false
     },
@@ -22943,6 +22977,323 @@
         }
       ],
       "description": "Replay is available only when every complete observation can be represented by the separate Mock replay protocol. Unsupported replay never makes a complete capture incomplete."
+    },
+    "StudioHistoryDeletion": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "$ref": "#/$defs/StudioCollection"
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "collection",
+        "documentId",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "StudioHistoryDeleted": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudioHistoryDeletion"
+          },
+          "minItems": 1,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "StudioHistoryBlocker": {
+      "type": "object",
+      "description": "One current canonical resource reference or live owner registry entry. Optional ownership/status fields are emitted only when actually present; referencePath identifies the exact current-ledger field matching matchedOwnerId. Registry entries are sampled separately from the SQLite asOf and grant no cleanup authority.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hold",
+            "closure",
+            "input",
+            "principal",
+            "binding",
+            "network_endpoint",
+            "run_registry",
+            "session_registry"
+          ]
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "matchedOwnerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "referencePath": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "ownerScope": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "currentStatus": {
+          "type": "string"
+        },
+        "resourceKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "documentId",
+        "workspaceId",
+        "matchedOwnerId"
+      ],
+      "additionalProperties": false
+    },
+    "StudioHistoryBlockersPage": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "$ref": "#/$defs/StudioCollection"
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudioHistoryBlocker"
+          },
+          "maxItems": 100
+        },
+        "registryBlockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudioHistoryBlocker"
+          },
+          "maxItems": 1
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        }
+      },
+      "required": [
+        "collection",
+        "documentId",
+        "revision",
+        "asOf",
+        "blockers",
+        "registryBlockers"
+      ],
+      "additionalProperties": false
+    },
+    "ExplicitProxyFlowSource": {
+      "type": "object",
+      "description": "Actual socket admitted through an explicitly approved HTTP proxy listener. Managed client metadata does not prove App process or UID identity.",
+      "properties": {
+        "connectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "scopeHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "routeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "localAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "remoteAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "endpointId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sourceStrength": {
+          "type": "string",
+          "const": "route-only"
+        }
+      },
+      "required": [
+        "connectionId",
+        "scopeHash",
+        "routeId",
+        "localAddress",
+        "remoteAddress",
+        "sourceStrength"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "endpointId"
+            ]
+          },
+          "then": {
+            "required": [
+              "attemptId"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "attemptId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "StudioResourceDocument": {
+      "type": "object",
+      "description": "One current canonical closure and its exact storage revision/body digest. Independent of any Run or history document; no inferred lifecycle facts.",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bodySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "resource": {
+          "$ref": "#/$defs/ResourceClosure"
+        }
+      },
+      "required": [
+        "documentId",
+        "revision",
+        "bodySha256",
+        "resource"
+      ],
+      "additionalProperties": false
+    },
+    "StudioResourcesPage": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudioResourceDocument"
+          },
+          "maxItems": 100
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudioRejectedResource"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "workspaceId",
+        "asOf",
+        "items",
+        "rejected"
+      ],
+      "additionalProperties": false
+    },
+    "StudioRejectedResource": {
+      "type": "object",
+      "description": "An invalid current canonical closure identity, with its unchanged storage revision/body digest and a fixed failure code. No malformed resource body is decoded into current authority or returned.",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bodySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "STUDIO_RESOURCE_SCHEMA_INVALID",
+            "STUDIO_RESOURCE_DECODE_INVALID",
+            "STUDIO_RESOURCE_IDENTITY_MISMATCH"
+          ]
+        }
+      },
+      "required": [
+        "documentId",
+        "revision",
+        "bodySha256",
+        "code"
+      ],
+      "additionalProperties": false
     }
   },
   "x-methods": {
@@ -22971,7 +23322,11 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "includeRetired": {
+            "type": "boolean"
+          }
+        },
         "required": [],
         "additionalProperties": false
       },
@@ -23135,6 +23490,16 @@
         "properties": {
           "refresh": {
             "type": "boolean"
+          },
+          "deviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Exact existing Engine device selection. Refresh and results are limited to these devices; an unknown ID is rejected before discovery. Omit for complete inventory."
           }
         },
         "required": [],
@@ -23143,7 +23508,7 @@
       "workspace": "optional",
       "cli": "devices",
       "mcp": "vilox_devices",
-      "description": "device.list through the authoritative Vilox Engine.",
+      "description": "List authoritative device facts. An explicit deviceIds selection scopes discovery publication and results before any device fact locks are acquired; omission requests the complete inventory.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -24756,6 +25121,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "includeRetired": {
+            "type": "boolean"
           }
         },
         "required": [],
@@ -25946,15 +26314,14 @@
           }
         },
         "required": [
-          "collection",
-          "cursor"
+          "collection"
         ],
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "history list",
       "mcp": "",
-      "description": "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation.",
+      "description": "Read one bounded current history page, including incompatible document IDs, storage revisions and cleanup eligibility. Omit cursor for the first page. A changed collection returns STUDIO_PAGE_STALE; history is never implicitly unbounded.",
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/StudioHistoryPage"
@@ -28383,6 +28750,139 @@
       "description": "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.",
       "result": {
         "$ref": "#/$defs/Run"
+      }
+    },
+    "studio.history.delete": {
+      "scope": "policy.admin",
+      "mutates": true,
+      "human": true,
+      "workspace": "required",
+      "cli": "history delete",
+      "mcp": "",
+      "mcpPolicy": "",
+      "lifetime": "rpc",
+      "destructive": true,
+      "description": "Permanently delete only the explicitly listed incompatible canonical history documents at their exact storage revisions. Recheck current ownership atomically; active or unknown resource owners block the entire batch. Inputs, resources, reports and evidence are retained. No compatibility conversion or resource release.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/StudioHistoryDeletion"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "documents"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/StudioHistoryDeleted"
+      }
+    },
+    "studio.history.blockers": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "cli": "history blockers",
+      "mcp": "",
+      "mcpPolicy": "",
+      "lifetime": "rpc",
+      "destructive": false,
+      "description": "Inspect one exact stored history identity through the current active resource ledger and live owner registry. Return bounded concrete blockers and exact matched ownership references; never interpret obsolete history fields, release resources or repair data. Registry facts are sampled separately from the SQLite asOf. A changed ledger invalidates pagination.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "$ref": "#/$defs/StudioCollection"
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "collection",
+          "documentId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/StudioHistoryBlockersPage"
+      }
+    },
+    "studio.resources.page": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "cli": "resources list",
+      "mcp": "",
+      "mcpPolicy": "",
+      "lifetime": "rpc",
+      "destructive": false,
+      "description": "Read a bounded workspace page of current canonical resource closures, including original unresolved and closed facts, without requiring or decoding a Run/history document. No resource settlement or release. Each page has its own SQLite asOf; workspace-bound stable creation-key pagination continues through unrelated writes, while newly inserted rows require an explicit first-page refresh. Storage body digest and revision identify unchanged resource bytes.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/StudioResourcesPage"
+      }
+    },
+    "workspace.retire": {
+      "scope": "policy.admin",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "targetWorkspaceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "targetWorkspaceId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "workspace retire",
+      "mcp": "",
+      "description": "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/Workspace"
       }
     }
   },

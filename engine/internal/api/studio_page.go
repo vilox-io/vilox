@@ -93,10 +93,29 @@ func (s *Server) studioCollectionPage(ctx context.Context, workspace, collection
 		if err := contracts.Validate(studioDefinitions[collection], raw); err != nil {
 			// Validation errors can include document values. Expose only the
 			// original storage ID and a fixed code, never the invalid body.
-			rejected = append(rejected, contracts.StudioRejectedDocument{DocumentID: rows.DocumentIDs[index], Code: "STUDIO_DOCUMENT_INVALID"})
+			rejected = append(rejected, contracts.StudioRejectedDocument{DocumentID: rows.DocumentIDs[index], Code: "STUDIO_DOCUMENT_INVALID", Revision: rows.Revisions[index]})
 			continue
 		}
 		items = append(items, raw)
+	}
+	targets := make([]contracts.StudioHistoryDeletion, 0, len(rejected))
+	for _, document := range rejected {
+		targets = append(targets, contracts.StudioHistoryDeletion{Collection: collection, DocumentID: document.DocumentID, Revision: document.Revision})
+	}
+	blocked, err := s.Store.StudioHistoryBlockers(ctx, workspace, targets)
+	if err != nil {
+		return nil, err
+	}
+	for index := range rejected {
+		document := &rejected[index]
+		document.BlockedReason = blocked[studioCollections[collection]+":"+document.DocumentID]
+		if collection == "runs" && s.Orchestrator.StudioHistoryRunActive(document.DocumentID) {
+			document.BlockedReason = "STUDIO_HISTORY_RUN_ACTIVE"
+		}
+		if collection == "sessions" && s.Net.StudioHistorySessionRegistered(document.DocumentID) {
+			document.BlockedReason = "STUDIO_HISTORY_RESOURCE_ACTIVE"
+		}
+		document.Deletable = document.BlockedReason == ""
 	}
 	result := map[string]any{"collection": collection, "revision": revision, "unchanged": false, "items": items, "rejected": rejected}
 	if rows.Next != nil {

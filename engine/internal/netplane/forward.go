@@ -503,6 +503,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			return
 		}
 	}
+	flow.ExplicitProxySource = c.explicitProxy
 	flow.HostRouteSource = c.hostRoute
 	flow.TransportFacts = transparentRequestFacts(r)
 	flow.RuleRevision = binding.Info.RuleRevision
@@ -841,6 +842,11 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	capture.outgoing = outgoing
 	response, err := transparentRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
+	if facts := capture.flow.TransportFacts; facts != nil {
+		if destination := capture.trace.destination(); destination != "" {
+			facts.DialDestination = destination
+		}
+	}
 	if err != nil {
 		capture.upstreamFailed(err)
 		capture.flow.Incomplete = true

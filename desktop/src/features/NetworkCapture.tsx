@@ -15,14 +15,17 @@ const proxyCaptureStates = {
   authorization_required: "代理路由与监听尚未确认", preparing: "正在核对代理路由与监听",
   ready: "代理路由与监听已就绪", active: "代理接入已启用",
 };
+const explicitProxyCaptureStates = {
+  ...proxyCaptureStates, authorization_required: "等待批准显式代理范围", ready: "显式代理范围已就绪",
+};
 const hostRouteCaptureStates = {
   ...captureStates,
-  authorization_required: "等待 Studio 批准路由范围", preparing: "正在接入所选路由",
+  authorization_required: "等待批准路由范围", preparing: "正在接入所选路由",
   ready: "路由捕获接入已就绪", active: "路由捕获接入已启用",
 };
 const permissions = { unknown: "尚未确认", required: "等待系统授权", denied: "系统授权被拒绝", granted: "已取得", revoked: "系统权限已撤销", unsupported: "当前执行器不支持" };
 const strengths = { "route-only": "仅连接路由", connection: "连接级", "shared-host": "这台 Mac 的共享系统代理", device: "整台设备", targetApp: "目标 App" };
-const scopes = { "host-route": "明确选择的设备反向路由", connection: "关联连接", device: "整台设备", apps: "明确的 App", "shared-host": "这台 Mac 的共享系统代理" };
+const scopes = { "explicit-proxy": "客户端显式 HTTP 代理连接", "host-route": "明确选择的设备反向路由", connection: "关联连接", device: "整台设备", apps: "明确的 App", "shared-host": "这台 Mac 的共享系统代理" };
 const captureModes: Record<NetworkCaptureEnvironment["captureMode"], string> = {
   "app-vpn": "设备 VPN（按批准的 App 范围捕获）",
   "system-proxy": "系统 HTTP 代理",
@@ -55,7 +58,8 @@ function SourceTerminationDetails({ proof }: { proof: CaptureSourceTerminationPr
 
 export function NetworkCaptureStatus({ session, device }: { session: NetworkSession; device?: Device }) {
   const capture = session.capture;
-  const proxyAttachment = !!capture?.facts.proxyAttachmentId;
+  const explicitProxy = capture?.scope.requested.kind === "explicit-proxy";
+  const proxyAttachment = !!capture?.facts.proxyAttachmentId || explicitProxy;
   const hostRouteCapture = capture?.scope.requested.kind === "host-route";
   const hostRouteDefinition = hostRouteCapture && capture?.scope.authority.kind === "definition";
   const retirementRefs = hostRouteCapture && capture?.facts.hostRouteAttachmentId
@@ -76,17 +80,18 @@ export function NetworkCaptureStatus({ session, device }: { session: NetworkSess
       <p>{capture.scope.authority.kind === "definition" ? <>已准备的权限绑定冻结目标：<code>{capture.scope.authority.definitionHash}</code></>
         : <>已准备的手工权限主体：<code>{capture.scope.authority.principalId}</code></>}</p>
       <dl className="capture-facts">
-        <div><dt>{hostRouteCapture ? "路由接入状态" : proxyAttachment ? "代理接入状态" : "采集状态"}</dt><dd>{unsupportedSimulatorVpn && capture.state !== "closed" ? "此 VPN 采集记录不受模拟器支持" : hostRouteDefinition && capture.state === "ready" ? session.owner.kind === "run" ? "本次尝试正在接入所选路由" : "冻结目标范围已就绪，等待 Run 借用" : (hostRouteCapture ? hostRouteCaptureStates : proxyAttachment ? proxyCaptureStates : captureStates)[capture.state]}</dd></div>
-        {!hostRouteCapture && (!proxyAttachment || systemConsent) && <div><dt>原系统授权请求</dt><dd>{systemConsent ? unsupportedSimulatorVpn && systemConsent.state === "pending" ? "原 VPN 系统授权结果尚未确认" : systemConsentStates[systemConsent.state] : "未提供原系统授权请求事实"}</dd></div>}
-        <div><dt>{hostRouteCapture ? "路由捕获资源关闭" : "资源关闭确认"}</dt><dd>{hostRouteCapture ? routeCaptureClosed ? "本次采集接入已关闭，退休引用已读回" : capture.state === "closed" ? "本次采集已标记关闭，退休引用尚未提供" : "本次路由采集接入尚未关闭" : admissionProof ? admissionProofs[admissionProof.basis] : "尚无关闭确认"}</dd></div>
-        {!hostRouteCapture && <div><dt>采集源退出</dt><dd>{sourceTermination ? "采集源已确认终止" : "尚无采集源退出确认"}</dd></div>}
-        <div><dt>{hostRouteCapture || proxyAttachment ? "Studio 范围批准" : unsupportedSimulatorVpn ? "原 VPN 系统权限记录" : "系统权限"}</dt><dd>{hostRouteCapture || proxyAttachment ? scopeApproved ? "已在 Studio 批准" : "尚未在 Studio 批准" : unsupportedSimulatorVpn && capture.facts.permission === "required" ? "原 VPN 采集未取得授权" : permissions[capture.facts.permission]}</dd></div>
+        <div><dt>{hostRouteCapture ? "路由接入状态" : proxyAttachment ? "代理接入状态" : "采集状态"}</dt><dd>{unsupportedSimulatorVpn && capture.state !== "closed" ? "此 VPN 采集记录不受模拟器支持" : hostRouteDefinition && capture.state === "ready" ? session.owner.kind === "run" ? "本次尝试正在接入所选路由" : "冻结目标范围已就绪，等待 Run 借用" : (explicitProxy ? explicitProxyCaptureStates : hostRouteCapture ? hostRouteCaptureStates : proxyAttachment ? proxyCaptureStates : captureStates)[capture.state]}</dd></div>
+        {!explicitProxy && !hostRouteCapture && (!proxyAttachment || systemConsent) && <div><dt>原系统授权请求</dt><dd>{systemConsent ? unsupportedSimulatorVpn && systemConsent.state === "pending" ? "原 VPN 系统授权结果尚未确认" : systemConsentStates[systemConsent.state] : "未提供原系统授权请求事实"}</dd></div>}
+        <div><dt>{hostRouteCapture ? "路由捕获资源关闭" : "资源关闭确认"}</dt><dd>{explicitProxy ? capture.state === "closed" && capture.facts.evidenceRefs.some(ref => ref.startsWith("explicit-proxy-route-retired:")) ? "代理监听与路由已关闭，退休引用已读回" : "监听、尝试与路由按各自资源状态收尾" : hostRouteCapture ? routeCaptureClosed ? "本次采集接入已关闭，退休引用已读回" : capture.state === "closed" ? "本次采集已标记关闭，退休引用尚未提供" : "本次路由采集接入尚未关闭" : admissionProof ? admissionProofs[admissionProof.basis] : "尚无关闭确认"}</dd></div>
+        {!explicitProxy && !hostRouteCapture && <div><dt>采集源退出</dt><dd>{sourceTermination ? "采集源已确认终止" : "尚无采集源退出确认"}</dd></div>}
+        <div><dt>{hostRouteCapture || proxyAttachment ? "范围批准" : unsupportedSimulatorVpn ? "原 VPN 系统权限记录" : "系统权限"}</dt><dd>{hostRouteCapture || proxyAttachment ? scopeApproved ? "已批准" : "尚未批准" : unsupportedSimulatorVpn && capture.facts.permission === "required" ? "原 VPN 采集未取得授权" : permissions[capture.facts.permission]}</dd></div>
         <div><dt>实际归属强度</dt><dd>{strengths[capture.facts.sourceStrength]}</dd></div>
         <div><dt>{hostRouteCapture ? "此路由的新连接流量" : proxyAttachment ? "真实请求捕获" : "代理配置"}</dt><dd>{hostRouteCapture ? capture.facts.trafficVerified ? "已读回此路由的流量证据" : "尚无此路由的流量证明" : proxyAttachment ? capture.facts.proxyVerified ? "已捕获此连接的真实请求" : "尚无真实请求证明" : capture.facts.proxyVerified ? "已核对" : "未证明"}</dd></div>
         <div><dt>{proxyAttachment ? "HTTPS 证书信任" : "证书信任"}</dt><dd>{capture.facts.trustVerified ? "已证明" : "未证明"}</dd></div>
         <div><dt>{proxyAttachment ? "App HTTPS 接受情况" : "App TLS"}</dt><dd>{capture.facts.appTlsVerified ? "已证明" : "未证明"}</dd></div>
-        {!hostRouteCapture && <div><dt>原配置归还</dt><dd>{capture.facts.restoreVerified ? "已核对" : "尚未证明"}</dd></div>}
+        {!explicitProxy && !hostRouteCapture && <div><dt>原配置归还</dt><dd>{capture.facts.restoreVerified ? "已核对" : "尚未证明"}</dd></div>}
       </dl>
+      {explicitProxy && <p>仅接收已批准 HTTP 代理端点上的真实连接。客户端自行使用显式代理；不启动 VPN 或系统扩展，不修改系统代理，不证明 App 进程或 UID 归属。流量、HTTPS 信任和资源关闭分别核验。</p>}
       {hostRouteCapture && <>
         <p>所选路由：<code>{capture.scope.requested.hostRouteId}</code> · 接入记录：{capture.facts.hostRouteAttachmentId ? <code>{capture.facts.hostRouteAttachmentId}</code> : "尚未提供"}</p>
         {capture.facts.hostRouteId && <p>实际路由：<code>{capture.facts.hostRouteId}</code></p>}
@@ -96,7 +101,7 @@ export function NetworkCaptureStatus({ session, device }: { session: NetworkSess
         <p className="muted">路由接入、实际流量、HTTPS 证书信任、App 接受 TLS 和本次采集接入关闭分别核对。接入记录存在不证明已经捕获流量或取得 TLS 信任；此范围无需 VPN 系统授权。</p>
         <p className="muted">可按需读取本会话的 CA 与接入说明；读取或下载不会安装或信任证书。HTTP 无需证书材料，HTTPS 信任与目标 App 接受情况仍需独立证据。</p>
       </>}
-      {proxyAttachment && !hostRouteCapture && <>
+      {proxyAttachment && !explicitProxy && !hostRouteCapture && <>
         <p className="muted">此代理范围可能包含模拟器中其他 App 的流量，连接请求不证明目标 App 进程归属。代理路由与监听就绪、真实请求捕获、HTTPS 证书信任和 App 接受 HTTPS 分别核对。</p>
         <p className="muted">正常 Run 的 App 请求会提供流量证明；无需先发送诊断请求。尚无真实流量或某个观察窗口没有流量证明时，结果仍未确定；不能据此认定该窗口抓包成功或没有请求。</p>
         <p className="muted">模拟器代理设置由你管理；结束会话只关闭本次监听，不证明已恢复模拟器原配置。</p>
@@ -203,7 +208,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const inFlight = useRef(false);
   const device = devices.find(item => item.deviceId === session.deviceId);
   const capture = session.capture;
-  const proxyAttachment = !!capture?.facts.proxyAttachmentId;
+  const proxyAttachment = !!capture?.facts.proxyAttachmentId || capture?.scope.requested.kind === "explicit-proxy";
   const hostRouteCapture = capture?.scope.requested.kind === "host-route";
   const hostRouteDefinition = hostRouteCapture && capture?.scope.authority.kind === "definition";
   const authorityMatches = captureAuthorityMatches(session, authority);
@@ -257,18 +262,18 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     capture.scope.sessionId === session.sessionId && capture.scope.deviceId === session.deviceId
     ? routes.find(route => route.routeId === capture.scope.requested.hostRouteId && route.routeId === capture.facts.hostRouteId) : undefined;
   const available = capturePreparationScopes(environment);
-  const defaultScopes = available.filter(value => value !== "host-route");
+  const defaultScopes = available.filter(value => value !== "host-route" && value !== "explicit-proxy");
   const existingKind = capture?.scope.requested.kind;
   const kind = requestedKind || (existingKind && available.includes(existingKind) ? existingKind : defaultScopes.includes("apps") && requestedApps.trim() ? "apps" : defaultScopes.includes("connection") ? "connection" : defaultScopes.length === 1 ? defaultScopes[0] : "");
   const apps = requestedApps.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-  const serviceIds = kind === "host-route" ? [] : environment?.hostProxy?.primaryServices ?? [];
+  const serviceIds = kind === "host-route" || kind === "explicit-proxy" ? [] : environment?.hostProxy?.primaryServices ?? [];
   const preparationAvailable = capturePreparationAvailable(environment);
-  const currentCaptureAvailable = hostRouteCapture ? !!environment?.hostRouteAvailable : preparationAvailable;
+  const currentCaptureAvailable = kind === "host-route" ? !!environment?.hostRouteAvailable : kind === "explicit-proxy" ? !!environment?.explicitProxyAvailable : !!environment?.captureAvailable && environment.requestedScopes.some(scope => scope === kind);
   const canPrepare = preparationAvailable && !!environment && !!kind && available.includes(kind) &&
-    (kind === "host-route" ? !!selectedRoute : (kind !== "apps" || apps.length > 0) && (!environment.hostProxy || serviceIds.length > 0));
+    (kind === "host-route" ? !!selectedRoute : (kind !== "apps" || apps.length > 0) && (kind === "explicit-proxy" || !environment.hostProxy || serviceIds.length > 0));
   const preparationKey = JSON.stringify([key, preparationAuthority, kind, apps, serviceIds, requestedHostRouteId, device?.platformIdentityRef, device?.bootIdentity, device?.connectionGeneration]);
   const blocked = !locatorLoaded || busy || !!pending || !!locatorError;
-  useEffect(() => { onBlocked?.(blocked || edited || !!environment?.captureErrorCode && !hostRouteCapture); }, [blocked, edited, environment?.captureErrorCode, hostRouteCapture, onBlocked]);
+  useEffect(() => { onBlocked?.(blocked || edited || !!environment?.captureErrorCode && kind !== "host-route" && kind !== "explicit-proxy"); }, [blocked, edited, environment?.captureErrorCode, kind, onBlocked]);
   useEffect(() => { onAvailability?.(currentCaptureAvailable); }, [currentCaptureAvailable, onAvailability]);
   const unavailable = !online || blocked || session.owner.kind !== "manual";
   const disabled = unavailable || session.state !== "active";
@@ -343,7 +348,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     if (value && owner.current.mounted && owner.current.revision === visit) { setEdited(false); setManualPreparation(false); }
   }
   useEffect(() => {
-    if (kind === "host-route" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing", "unresolved"].includes(capture.state)) return;
+    if (kind === "host-route" || kind === "explicit-proxy" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing", "unresolved"].includes(capture.state)) return;
     if (prepared.current.has(preparationKey)) return;
     void prepare();
   }, [automatic, edited, disabled, canPrepare, matching, key, session.generation, kind, requestedApps, environment, hostRouteCapture, authority.kind]);
@@ -374,26 +379,27 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     {!session.deviceId && <p>此会话只开启独立代理。设备权限准备需要明确关联设备；电脑客户端按当前代理地址自行接入。</p>}
     {environment && <>
       <dl className="capture-facts">
-        <div><dt>{kind === "host-route" ? "所选接入方式" : "平台默认接入方式"}</dt><dd>{kind === "host-route" ? "已拥有的设备反向路由（显式选择）" : captureModes[environment.captureMode]}</dd></div>
+        <div><dt>{kind === "host-route" ? "所选接入方式" : "平台默认接入方式"}</dt><dd>{kind === "explicit-proxy" ? "客户端显式 HTTP 代理连接" : kind === "host-route" ? "已拥有的设备反向路由（显式选择）" : captureModes[environment.captureMode]}</dd></div>
         <div><dt>产品支持的准备范围</dt><dd>{capturePreparationAvailable(environment) ? capturePreparationScopes(environment).map(value => scopes[value]).join("、") : "暂无可用范围"}</dd></div>
       </dl>
-      {environment.captureErrorCode && <p role="status" className="warning-text">{environment.captureErrorCode === "IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED"
+      {kind !== "explicit-proxy" && environment.captureErrorCode && <p role="status" className="warning-text">{environment.captureErrorCode === "IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED"
         ? <>当前 iOS 模拟器尚不支持独立 HTTP(S) 代理接入；不会改用 Mac 共享网络配置。原有会话可继续读取结果并收尾，UI 测试可独立运行。</>
         : <>平台默认接入方式（{captureModes[environment.captureMode]}）配置或就绪错误：<code>{environment.captureErrorCode}</code>。默认方式尚未就绪；已拥有的反向路由仍按实际清单、范围批准和接入事实独立核对。</>}</p>}
-      {kind !== "host-route" && environment.proxyEndpoint && <section aria-label="标准代理接入地址">
+      {kind !== "host-route" && kind !== "explicit-proxy" && environment.proxyEndpoint && <section aria-label="标准代理接入地址">
         <dl className="capture-facts">
           <div><dt>模拟器代理地址</dt><dd><code>{environment.proxyEndpoint.deviceAddress}</code></dd></div>
           <div><dt>Vilox 监听地址</dt><dd><code>{environment.proxyEndpoint.hostAddress}</code></dd></div>
         </dl>
         <p>在官方模拟器工具栏“更多 → 网络代理”中配置上述模拟器代理地址，目标 App 的业务请求保持原样。批准捕获范围后可开始普通 Run，由正常 App 请求提供流量证明；HTTPS 证书信任与 App 接受情况仍需分别核对。</p>
       </section>}
-      {kind !== "host-route" && !!environment.manualSteps?.length && <ol aria-label="标准代理设置步骤">{environment.manualSteps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
+      {kind !== "host-route" && kind !== "explicit-proxy" && !!environment.manualSteps?.length && <ol aria-label="标准代理设置步骤">{environment.manualSteps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
       {!preparationAvailable && <p role="status" className="warning-text">{environment.captureMode === "emulator-proxy"
         ? "当前模拟器的 HTTP 代理接入不可用，不能准备新的抓包。已有会话仍可读取结果并收尾。"
         : "当前设备接入暂不可用，不能准备新的抓包。已有会话仍可读取结果并收尾。"}</p>}
     </>}
+    {kind === "explicit-proxy" && <p>客户端须已支持显式 HTTP 代理，并使用当前会话或尝试提供的端点。此模式只捕获该端点的真实连接；范围批准后可开始 Run，实际请求仍须流量证据。不修改系统网络配置。</p>}
     {environment?.hostRouteAvailable && preparationAuthority.kind === "definition" && <p className="muted">冻结目标可使用明确选择的原反向路由。请手工选择并准备路由范围，再按读回范围批准；准备不会自动选择路由、授权或启用捕获。</p>}
-    {kind !== "host-route" && environment?.limitations.map((item, index) => <p className="warning-text" key={index}>{item}</p>)}
+    {kind !== "host-route" && kind !== "explicit-proxy" && environment?.limitations.map((item, index) => <p className="warning-text" key={index}>{item}</p>)}
     {session.owner.kind === "manual" && session.deviceId && session.state === "active" && <>
       {preparationAvailable && !matching && <p>可为{authority.kind === "definition" ? "本次冻结目标" : "手工联调"}准备接入。批准仅绑定本会话、设备及所示范围。</p>}
       {manualPreparation && <div>
@@ -420,9 +426,9 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
           </>}
           <p>仅捕获此路由在本次采集接入启用后建立的新连接，旧连接不自动纳入；不证明 App UID 归属，不改写 App 请求，不修改这台 Mac 的网络配置。路由就绪不证明已有流量或 TLS 信任。</p>
         </section>}
-        {(!automatic || edited || kind === "host-route") && <button type="button" disabled={disabled || !canPrepare} onClick={() => void prepare()}>{manualPreparation ? "准备手工捕获范围" : "准备设备流量接入"}</button>}
+        {(!automatic || edited || kind === "host-route" || kind === "explicit-proxy") && <button type="button" disabled={disabled || !canPrepare} onClick={() => void prepare()}>{manualPreparation ? "准备手工捕获范围" : "准备设备流量接入"}</button>}
         {edited && <p role="status">范围已修改，请先准备新范围，再按引擎读回的范围批准。</p>}
-        {automatic && preparationAvailable && !canPrepare && <p className="warning-text">请补齐实际支持的范围、App 或所选路由；路由捕获须点击按钮明确准备，其他范围明确后自动准备，尚未发起运行。</p>}
+        {automatic && preparationAvailable && !canPrepare && <p className="warning-text">请补齐实际支持的范围、App 或所选路由；路由捕获与客户端显式代理须点击按钮明确准备，其他范围明确后自动准备，尚未发起运行。</p>}
       </div>}
       {capture && authorityMatches && !edited && <>
         <div className="capture-authorization" aria-label="本次网络权限范围">
@@ -440,10 +446,10 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
             const request = requestReference("network.authorize", workspace);
             void mutate(request, () => call("network.authorize", workspace, { sessionId: session.sessionId, expectedGeneration: session.generation, scopeHash: capture.scopeHash }, request.requestId));
           }}>{hostRouteCapture ? hostRouteDefinition ? "批准此冻结目标的路由捕获范围" : granted ? "核对此路由接入" : "批准此路由的新连接捕获范围" : proxyAttachment ? granted ? "核对此代理接入" : "批准此代理捕获范围" : granted ? "完成必要系统授权" : "批准此范围并完成必要系统授权"}</button>}
-          {preparationAvailable && (approvedPreparationPending ? <p role="status">{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已在 Studio 批准，正在核对原路由准备；实际捕获由 Run 的各次尝试独立接入，此操作不请求 VPN 系统权限。" : "此路由范围已在 Studio 批准，正在接入所选路由。此操作不请求 VPN 系统权限；请读取当前路由接入事实。" : proxyAttachment
-            ? "此代理范围已在 Studio 批准，正在核对代理路由与监听；可点击“核对代理路由与捕获状态”读取当前事实。"
+          {preparationAvailable && (approvedPreparationPending ? <p role="status">{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已批准，正在核对原路由准备；实际捕获由 Run 的各次尝试独立接入，此操作不请求 VPN 系统权限。" : "此路由范围已批准，正在接入所选路由。此操作不请求 VPN 系统权限；请读取当前路由接入事实。" : proxyAttachment
+            ? "此代理范围已批准，正在核对代理路由与监听；可点击“核对代理路由与捕获状态”读取当前事实。"
             : "此范围已批准，授权请求已接受；设备许可或接入仍在处理中。如果设备显示系统授权提示，请先完成，再点击“核对系统授权与当前接入”继续已有准备。系统权限与实际接入以当前读回事实为准。"}</p>
-            : granted && <p>{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的原路由范围已在 Studio 批准；准备就绪不代表已启用捕获，实际接入、流量与证书信任分别读回。" : "此路由的新连接范围已在 Studio 批准；接入、真实流量与证书信任分别读回。" : proxyAttachment ? "此代理范围已在 Studio 批准；代理路由与监听、真实请求捕获以各自的读回事实为准。" : "此范围已批准；系统权限以当前读回事实为准。"}</p>)}
+            : granted && <p>{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的原路由范围已批准；准备就绪不代表已启用捕获，实际接入、流量与证书信任分别读回。" : "此路由的新连接范围已批准；接入、真实流量与证书信任分别读回。" : proxyAttachment ? "此代理范围已批准；代理路由与监听、真实请求捕获以各自的读回事实为准。" : "此范围已批准；系统权限以当前读回事实为准。"}</p>)}
           {ready && <p role="status">{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已准备就绪，可开始 Run；此时尚未启用捕获。每次尝试由引擎独立接入，新连接流量与各观察窗口的结果仍须实际证据，不证明 App UID 归属或 TLS 信任。" : "所选路由的捕获接入已就绪，可继续手工联调；新连接流量与各观察窗口的结果仍须实际证据，路由接入不证明 App UID 归属或 TLS 信任。" : proxyAttachment
             ? "代理路由与监听已就绪，可开始普通 Run；运行中的首个正常 App 请求自然提供流量证明。每个观察窗口的捕获结果仍以该窗口的实际流量证据为准。"
             : capture.facts.permission === "unknown"
@@ -530,7 +536,7 @@ export function TaskNetworkPreparation({ workspace, definitionHash, devices, dev
     const session = chosen.find(item => item.deviceId === deviceId)?.session;
     const executable = !!device && !device.fenced && !device.holdId && !device.activeInputId && device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
       (!selected[deviceId] || !!session && availability[session.sessionId] && confirmed[session.sessionId] === captureKey(session) && captureReady(session, authority, device));
-    return { deviceId, executable, hostRoute: executable && session?.capture?.scope.requested.kind === "host-route", proxyAttachment: executable && !!session?.capture?.facts.proxyAttachmentId, permissionUnconfirmed: executable && session?.capture?.facts.permission === "unknown" };
+    return { deviceId, executable, hostRoute: executable && session?.capture?.scope.requested.kind === "host-route", proxyAttachment: executable && (!!session?.capture?.facts.proxyAttachmentId || session?.capture?.scope.requested.kind === "explicit-proxy"), permissionUnconfirmed: executable && session?.capture?.facts.permission === "unknown" };
   });
   const ready = legal && lanes.some(lane => lane.executable);
   const partial = ready && lanes.some(lane => !lane.executable);

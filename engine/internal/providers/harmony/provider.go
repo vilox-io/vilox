@@ -27,7 +27,7 @@ type Provider struct {
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof"}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof"}
 	p.RuntimeBoot = func(_ context.Context, _ contracts.Device, hello contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
 		return bootIdentityFromHello(hello)
 	}

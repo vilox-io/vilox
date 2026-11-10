@@ -154,7 +154,10 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `run.status` | `vilox test status` | `vilox_test_run` | view | required | `view` |
 | `run.trace` | — | `vilox_trace` | view | required | `view` |
 | `run.triage` | `vilox trace triage` | `vilox_trace` | run | required | `run` |
-| `studio.page` | — | — | — | required | `view` |
+| `studio.history.blockers` | `vilox history blockers` | — | — | required | `view` |
+| `studio.history.delete` | `vilox history delete` | — | — | required | `policy.admin` |
+| `studio.page` | `vilox history list` | — | — | required | `view` |
+| `studio.resources.page` | `vilox resources list` | — | — | required | `view` |
 | `studio.snapshot` | — | — | — | optional | `view` |
 | `studio.status` | — | — | — | optional | `view` |
 | `verification.report` | — | `vilox_test_run` | view | required | `view` |
@@ -164,4 +167,5 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `workspace.fileRead` | — | — | — | required | `view` |
 | `workspace.files` | — | — | — | required | `view` |
 | `workspace.list` | `vilox workspace list` | `vilox_workspace` | view | optional | `view` |
+| `workspace.retire` | `vilox workspace retire` | — | — | required | `policy.admin` |
 | `workspace.update` | `vilox workspace update` | — | — | required | `policy.admin` |

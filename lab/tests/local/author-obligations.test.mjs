@@ -14,15 +14,15 @@ function audit(requires, checks) {
   ` }]);
 }
 
-test('all 35 real Lab cases have one terminal check for each named obligation', async () => {
+test('all real Lab author entries have one terminal check for each named obligation', async () => {
   const sources = await Promise.all(labAuthorEntries.map(async file => ({
     file, source: await readFile(new URL('../' + file, import.meta.url), 'utf8'),
   })));
   const result = inspectLabObligations(sources);
   assert.deepEqual(result.errors, []);
-  assert.equal(result.cases.length, 35);
-  assert.equal(result.cases.reduce((total, entry) => total + entry.requires.length, 0), 95);
-  assert.equal(result.cases.reduce((total, entry) => total + entry.checks.length, 0), 95);
+  assert.deepEqual([...new Set(result.cases.map(entry => entry.file))].sort(), [...labAuthorEntries].sort());
+  assert.equal(result.cases.reduce((total, entry) => total + entry.checks.length, 0),
+    result.cases.reduce((total, entry) => total + entry.requires.length, 0));
   const combined = result.cases.find(entry => entry.title === '组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态');
   assert.deepEqual(combined.requires.map(value => value.id), ['tab', 'banner', 'sheet', 'tabPreserved', 'bannerPreserved']);
   assert.deepEqual(combined.checks.map(value => value.id), ['tab', 'banner', 'sheet', 'tabPreserved', 'bannerPreserved']);

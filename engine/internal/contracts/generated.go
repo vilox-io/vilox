@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "df0a58efa886c10b6972893f703d91c9072d14b2738e935da485fe8026ab042c"
+const SchemaHash = "c251f9ad7a9e37abbd4d735f9f1d3019fcf10c46f660196e0d87ee78fe0817a3"
 const NativeSchemaHash = "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1663,6 +1663,16 @@ type ExecutorReplacement struct {
 	ProofRef            string   `json:"proofRef,omitempty,omitzero"`
 	ReleasedAt          string   `json:"releasedAt,omitempty,omitzero"`
 }
+type ExplicitProxyFlowSource struct {
+	ConnectionID   string `json:"connectionId"`
+	ScopeHash      string `json:"scopeHash"`
+	RouteID        string `json:"routeId"`
+	LocalAddress   string `json:"localAddress"`
+	RemoteAddress  string `json:"remoteAddress"`
+	EndpointID     string `json:"endpointId,omitempty,omitzero"`
+	AttemptID      string `json:"attemptId,omitempty,omitzero"`
+	SourceStrength string `json:"sourceStrength"`
+}
 type ExplorationExecutionContext struct {
 	Plan       AuthorPlan               `json:"plan"`
 	MockScopes map[string][]NetworkRule `json:"mockScopes,omitempty,omitzero"`
@@ -1773,6 +1783,7 @@ type Flow struct {
 	RequestComplete          bool                             `json:"requestComplete,omitempty,omitzero"`
 	TransportFacts           *NativeTransparentTransportFacts `json:"transportFacts,omitempty,omitzero"`
 	HostRouteSource          *HostRouteFlowSource             `json:"hostRouteSource,omitempty,omitzero"`
+	ExplicitProxySource      *ExplicitProxyFlowSource         `json:"explicitProxySource,omitempty,omitzero"`
 }
 type FlowDecodeError struct {
 	Code    string `json:"code"`
@@ -2753,16 +2764,17 @@ type NetworkCaptureDecode struct {
 	SchemaDescriptorBase64 string            `json:"schemaDescriptorBase64,omitempty,omitzero"`
 }
 type NetworkCaptureEnvironment struct {
-	Platform           string                      `json:"platform"`
-	RequestedScopes    []string                    `json:"requestedScopes"`
-	HostProxy          IOSProxySnapshot            `json:"hostProxy,omitempty,omitzero"`
-	Limitations        []string                    `json:"limitations"`
-	CaptureMode        string                      `json:"captureMode"`
-	CaptureAvailable   bool                        `json:"captureAvailable"`
-	ProxyEndpoint      NetworkCaptureProxyEndpoint `json:"proxyEndpoint,omitempty,omitzero"`
-	ManualSteps        []string                    `json:"manualSteps,omitempty,omitzero"`
-	HostRouteAvailable bool                        `json:"hostRouteAvailable"`
-	CaptureErrorCode   string                      `json:"captureErrorCode,omitempty,omitzero"`
+	Platform               string                      `json:"platform"`
+	RequestedScopes        []string                    `json:"requestedScopes"`
+	HostProxy              IOSProxySnapshot            `json:"hostProxy,omitempty,omitzero"`
+	Limitations            []string                    `json:"limitations"`
+	CaptureMode            string                      `json:"captureMode"`
+	CaptureAvailable       bool                        `json:"captureAvailable"`
+	ProxyEndpoint          NetworkCaptureProxyEndpoint `json:"proxyEndpoint,omitempty,omitzero"`
+	ManualSteps            []string                    `json:"manualSteps,omitempty,omitzero"`
+	HostRouteAvailable     bool                        `json:"hostRouteAvailable"`
+	CaptureErrorCode       string                      `json:"captureErrorCode,omitempty,omitzero"`
+	ExplicitProxyAvailable bool                        `json:"explicitProxyAvailable"`
 }
 type NetworkCaptureFacts struct {
 	Platform              string                         `json:"platform"`
@@ -2990,28 +3002,29 @@ type NetworkFlowRead struct {
 	NextCursor  string `json:"nextCursor"`
 }
 type NetworkFlowSummary struct {
-	FlowID           string               `json:"flowId"`
-	SessionID        string               `json:"sessionId"`
-	BindingID        string               `json:"bindingId"`
-	DeviceID         string               `json:"deviceId,omitempty,omitzero"`
-	Generation       string               `json:"generation"`
-	Status           int64                `json:"status,omitempty,omitzero"`
-	SourceLevel      string               `json:"sourceLevel"`
-	At               string               `json:"at"`
-	Protocol         string               `json:"protocol,omitempty,omitzero"`
-	Grpc             bool                 `json:"grpc,omitempty,omitzero"`
-	Lifecycle        string               `json:"lifecycle,omitempty,omitzero"`
-	Incomplete       bool                 `json:"incomplete,omitempty,omitzero"`
-	Truncated        bool                 `json:"truncated,omitempty,omitzero"`
-	ExchangeRef      string               `json:"exchangeRef,omitempty,omitzero"`
-	StreamChunkCount int64                `json:"streamChunkCount,omitempty,omitzero"`
-	URLPreview       string               `json:"urlPreview"`
-	URLTruncated     bool                 `json:"urlTruncated"`
-	MethodPreview    string               `json:"methodPreview"`
-	MethodTruncated  bool                 `json:"methodTruncated"`
-	RuleIDPreview    string               `json:"ruleIdPreview"`
-	RuleIDTruncated  bool                 `json:"ruleIdTruncated"`
-	HostRouteSource  *HostRouteFlowSource `json:"hostRouteSource,omitempty,omitzero"`
+	FlowID              string                   `json:"flowId"`
+	SessionID           string                   `json:"sessionId"`
+	BindingID           string                   `json:"bindingId"`
+	DeviceID            string                   `json:"deviceId,omitempty,omitzero"`
+	Generation          string                   `json:"generation"`
+	Status              int64                    `json:"status,omitempty,omitzero"`
+	SourceLevel         string                   `json:"sourceLevel"`
+	At                  string                   `json:"at"`
+	Protocol            string                   `json:"protocol,omitempty,omitzero"`
+	Grpc                bool                     `json:"grpc,omitempty,omitzero"`
+	Lifecycle           string                   `json:"lifecycle,omitempty,omitzero"`
+	Incomplete          bool                     `json:"incomplete,omitempty,omitzero"`
+	Truncated           bool                     `json:"truncated,omitempty,omitzero"`
+	ExchangeRef         string                   `json:"exchangeRef,omitempty,omitzero"`
+	StreamChunkCount    int64                    `json:"streamChunkCount,omitempty,omitzero"`
+	URLPreview          string                   `json:"urlPreview"`
+	URLTruncated        bool                     `json:"urlTruncated"`
+	MethodPreview       string                   `json:"methodPreview"`
+	MethodTruncated     bool                     `json:"methodTruncated"`
+	RuleIDPreview       string                   `json:"ruleIdPreview"`
+	RuleIDTruncated     bool                     `json:"ruleIdTruncated"`
+	HostRouteSource     *HostRouteFlowSource     `json:"hostRouteSource,omitempty,omitzero"`
+	ExplicitProxySource *ExplicitProxyFlowSource `json:"explicitProxySource,omitempty,omitzero"`
 }
 type NetworkFlowsReadResult struct {
 	EvidenceID string           `json:"evidenceId"`
@@ -3894,10 +3907,61 @@ type StudioDraftsPage struct {
 	NextCursor string                   `json:"nextCursor,omitempty,omitzero"`
 	Rejected   []StudioRejectedDocument `json:"rejected,omitempty,omitzero"`
 }
+type StudioHistoryBlocker struct {
+	Kind           string `json:"kind"`
+	DocumentID     string `json:"documentId"`
+	WorkspaceID    string `json:"workspaceId"`
+	MatchedOwnerID string `json:"matchedOwnerId"`
+	ReferencePath  string `json:"referencePath,omitempty,omitzero"`
+	DeviceID       string `json:"deviceId,omitempty,omitzero"`
+	OwnerScope     string `json:"ownerScope,omitempty,omitzero"`
+	OwnerID        string `json:"ownerId,omitempty,omitzero"`
+	CurrentStatus  string `json:"currentStatus,omitempty,omitzero"`
+	ResourceKind   string `json:"resourceKind,omitempty,omitzero"`
+}
+type StudioHistoryBlockersPage struct {
+	Collection       StudioCollection       `json:"collection"`
+	DocumentID       string                 `json:"documentId"`
+	Revision         int64                  `json:"revision"`
+	AsOf             string                 `json:"asOf"`
+	Blockers         []StudioHistoryBlocker `json:"blockers"`
+	RegistryBlockers []StudioHistoryBlocker `json:"registryBlockers"`
+	NextCursor       string                 `json:"nextCursor,omitempty,omitzero"`
+}
+type StudioHistoryDeleted struct {
+	Deleted []StudioHistoryDeletion `json:"deleted"`
+}
+type StudioHistoryDeletion struct {
+	Collection StudioCollection `json:"collection"`
+	DocumentID string           `json:"documentId"`
+	Revision   int64            `json:"revision"`
+}
 type StudioHistoryPage = any
 type StudioRejectedDocument struct {
+	DocumentID    string `json:"documentId"`
+	Code          string `json:"code"`
+	Revision      int64  `json:"revision"`
+	Deletable     bool   `json:"deletable"`
+	BlockedReason string `json:"blockedReason,omitempty,omitzero"`
+}
+type StudioRejectedResource struct {
 	DocumentID string `json:"documentId"`
+	Revision   int64  `json:"revision"`
+	BodySha256 string `json:"bodySha256"`
 	Code       string `json:"code"`
+}
+type StudioResourceDocument struct {
+	DocumentID string          `json:"documentId"`
+	Revision   int64           `json:"revision"`
+	BodySha256 string          `json:"bodySha256"`
+	Resource   ResourceClosure `json:"resource"`
+}
+type StudioResourcesPage struct {
+	WorkspaceID string                   `json:"workspaceId"`
+	AsOf        string                   `json:"asOf"`
+	Items       []StudioResourceDocument `json:"items"`
+	NextCursor  string                   `json:"nextCursor,omitempty,omitzero"`
+	Rejected    []StudioRejectedResource `json:"rejected"`
 }
 type StudioRevisions struct {
 	Runs     string `json:"runs,omitempty,omitzero"`
@@ -4200,6 +4264,7 @@ type Workspace struct {
 	CreatedAt          string              `json:"createdAt"`
 	Evidence           map[string]any      `json:"evidence"`
 	NetworkEnvironment *NetworkEnvironment `json:"networkEnvironment,omitempty,omitzero"`
+	RetiredInto        string              `json:"retiredInto,omitempty,omitzero"`
 }
 type WorkspaceFileContent struct {
 	Path   string `json:"path"`
@@ -4237,7 +4302,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.list":                     {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "workspace.list through the authoritative Vilox Engine.", "rpc", false},
 	"workspace.create":                   {"policy.admin", true, false, "optional", "workspace create", "", "", "workspace.create through the authoritative Vilox Engine.", "rpc", false},
 	"workspace.update":                   {"policy.admin", true, true, "required", "workspace update", "", "", "workspace.update through the authoritative Vilox Engine.", "rpc", false},
-	"device.list":                        {"view", false, false, "optional", "devices", "vilox_devices", "view", "device.list through the authoritative Vilox Engine.", "rpc", false},
+	"device.list":                        {"view", false, false, "optional", "devices", "vilox_devices", "view", "List authoritative device facts. An explicit deviceIds selection scopes discovery publication and results before any device fact locks are acquired; omission requests the complete inventory.", "rpc", false},
 	"device.readiness":                   {"view", false, false, "optional", "devices readiness", "vilox_devices", "view", "device.readiness through the authoritative Vilox Engine.", "rpc", false},
 	"device.prepare":                     {"control.manual", true, false, "required", "agent install", "vilox_devices", "device", "device.prepare through the authoritative Vilox Engine.", "rpc", false},
 	"device.alias":                       {"policy.admin", true, false, "required", "devices alias", "", "", "device.alias through the authoritative Vilox Engine.", "rpc", false},
@@ -4319,7 +4384,7 @@ var Methods = map[string]MethodInfo{
 	"device.app.terminate":               {"device.manage", true, false, "optional", "app terminate", "vilox_app", "device", "Terminate the exact app using the selected platform management tool.", "caller", false},
 	"device.app.open-url":                {"device.manage", true, false, "optional", "app open-url", "vilox_app", "device", "Open a URL in an explicitly selected app, subject to platform support.", "caller", false},
 	"auth.delegateDevice":                {"bootstrap.mcp", true, false, "optional", "", "", "", "auth.delegateDevice through the authoritative Vilox Engine.", "rpc", false},
-	"studio.page":                        {"view", false, false, "required", "", "", "", "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation.", "rpc", false},
+	"studio.page":                        {"view", false, false, "required", "history list", "", "", "Read one bounded current history page, including incompatible document IDs, storage revisions and cleanup eligibility. Omit cursor for the first page. A changed collection returns STUDIO_PAGE_STALE; history is never implicitly unbounded.", "rpc", false},
 	"case.get":                           {"view", false, false, "required", "", "vilox_test_run", "view", "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.", "rpc", false},
 	"manual.wait":                        {"control.manual", false, false, "required", "", "vilox_assert", "device", "Native wait through the shared Vilox Device execution path.", "caller", false},
 	"manual.action":                      {"control.manual", true, false, "required", "", "vilox_act", "device", "Native action through the shared Vilox Device execution path.", "caller", false},
@@ -4394,6 +4459,10 @@ var Methods = map[string]MethodInfo{
 	"device.app.sdk.reconcile":           {"control.manual", true, false, "required", "app sdk reconcile", "vilox_app", "device", "Read the original SDK bridge receipt without connecting to the App or invoking its tool. Persist a matching terminal proof separately from the original unknown input; absence or a lost App reply never releases the fence.", "caller", false},
 	"device.app.inspect":                 {"view", false, false, "optional", "app inspect", "vilox_app", "view", "Read the selected installed App and platform-declared launch components without launching it or preparing a UI executor. Harmony components are explicit selectable entries, never inferred defaults.", "rpc", false},
 	"run.assign":                         {"run", true, false, "required", "test assign", "vilox_test_run", "run", "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.", "rpc", false},
+	"studio.history.delete":              {"policy.admin", true, true, "required", "history delete", "", "", "Permanently delete only the explicitly listed incompatible canonical history documents at their exact storage revisions. Recheck current ownership atomically; active or unknown resource owners block the entire batch. Inputs, resources, reports and evidence are retained. No compatibility conversion or resource release.", "rpc", true},
+	"studio.history.blockers":            {"view", false, false, "required", "history blockers", "", "", "Inspect one exact stored history identity through the current active resource ledger and live owner registry. Return bounded concrete blockers and exact matched ownership references; never interpret obsolete history fields, release resources or repair data. Registry facts are sampled separately from the SQLite asOf. A changed ledger invalidates pagination.", "rpc", false},
+	"studio.resources.page":              {"view", false, false, "required", "resources list", "", "", "Read a bounded workspace page of current canonical resource closures, including original unresolved and closed facts, without requiring or decoding a Run/history document. No resource settlement or release. Each page has its own SQLite asOf; workspace-bound stable creation-key pagination continues through unrelated writes, while newly inserted rows require an explicit first-page refresh. Storage body digest and revision identify unchanged resource bytes.", "rpc", false},
+	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "87cd2f829d2f95265f5e710873fd2e3ca4f549971ef705fb40416f231999c969", "ios": "955431bf13f30c6badabc7c4c8965c9a2f7fe117f7aec7325e87e3e1dab01471", "harmony": "76850c0f06767bf1b2c248c1d9bb32066e871281cfda20b9af040503b71e3942"}
+var NativeSourceHashes = map[string]string{"android": "8e9c7bc7395ba713f6d77ccdcb3ad5fbe3ba861d4d5f197c7d46a1ec78a15001", "ios": "97c1c31388e71e6bd0dc728e35aaca04b0302bc5e06598cf6757ea060f154cdd", "harmony": "a86b053338d532bc789aa33bb82a716feb6d59a3b3fe76fe9b28e600c28a0407"}

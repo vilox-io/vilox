@@ -52,6 +52,9 @@ func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, bi
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &sourceSession); err != nil {
 		return err
 	}
+	if isExplicitProxyCapture(sourceSession) {
+		return n.startExplicitProxyAttempt(ctx, sourceSession, binding)
+	}
 	if isHostRouteCapture(sourceSession) {
 		return n.startHostRouteAttempt(ctx, workspace, binding)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -76,35 +77,32 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	if err != nil {
 		return nil, nil, err
 	}
-	// DevEco 6.1's CLI may report persisted isRunning=false/port=notset
-	// while its own -start process is listening. In that case establish the
-	// live instance through its exact executable, startup arguments and owned
-	// loopback listener; the shape of an HDC address supplies no such proof.
+	// DevEco's running flag and saved port may disagree with its live process.
+	// Establish live instances from the exact executable, startup arguments and
+	// owned listener, then validate the combined inventory. Keep original data
+	// for every instance that has no such independent runtime proof.
 	var listed []emulatorRuntime
 	if contracts.DecodeJSON(raw, &listed) != nil {
 		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
-	}
-	needsLive := false
-	for _, instance := range listed {
-		needsLive = needsLive || instance.Name != "" && instance.Running == "false"
-	}
-	if !needsLive {
-		return instances, failures, nil
 	}
 	live, liveErr := p.liveEmulators(ctx, listed)
 	if liveErr != nil {
 		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
 		return instances, failures, nil
 	}
-	for target, instance := range live {
-		if previous, exists := instances[target]; exists && previous.UUID != instance.UUID {
-			delete(instances, target)
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
-			continue
+	for _, instance := range live {
+		for index := range listed {
+			if listed[index].UUID == instance.UUID {
+				listed[index].Running = "true"
+				listed[index].Port = instance.Port
+			}
 		}
-		instances[target] = instance
 	}
-	return instances, failures, nil
+	merged, err := json.Marshal(listed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return parseEmulatorInventory(merged)
 }
 
 // The official inventory names the instance directory. The CLI's instancePath
@@ -229,7 +227,7 @@ func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) 
 		}
 		command := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0])), fields[1]))
 		for _, instance := range listed {
-			if instance.Running != "false" || !emulatorUUID.MatchString(instance.UUID) || identities[instance.UUID] != 1 {
+			if instance.Running != "false" && instance.Running != "true" || !emulatorUUID.MatchString(instance.UUID) || identities[instance.UUID] != 1 {
 				continue
 			}
 			port, match := liveEmulatorPort(command, p.emulatorTool, instance)

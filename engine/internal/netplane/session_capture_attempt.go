@@ -16,6 +16,9 @@ func (n *Netplane) startIOSAttemptCapture(ctx context.Context, workspace string,
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &s); err != nil {
 		return false, err
 	}
+	if isExplicitProxyCapture(s) {
+		return false, nil
+	}
 	if isIOSSimulatorCapture(s) {
 		return true, n.startIOSSimulatorAttempt(ctx, s, binding)
 	}
@@ -70,6 +73,9 @@ func (n *Netplane) detachIOSAttemptCapture(ctx context.Context, workspace string
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", endpoint.SessionID, workspace, &s); err != nil {
 		return false, err
 	}
+	if isExplicitProxyCapture(s) {
+		return false, nil
+	}
 	if isIOSSimulatorCapture(s) {
 		return true, n.detachIOSSimulatorAttempt(ctx, s, endpoint)
 	}
@@ -107,6 +113,9 @@ func (n *Netplane) detachIOSAttemptCapture(ctx context.Context, workspace string
 }
 
 func (n *Netplane) settleManualCapture(ctx context.Context, p contracts.NetworkSessionOwner, s Session) (Session, error) {
+	if isExplicitProxyCapture(s) {
+		return s, nil
+	}
 	if s.Handover.ManualCapture.Scope.Requested.Kind == "host-route" {
 		return s, errors.New("HOST_ROUTE_CAPTURE_SOURCE_HANDOVER_UNSUPPORTED")
 	}
@@ -187,6 +196,9 @@ func (n *Netplane) readCaptureRouting(ctx context.Context, s Session) (contracts
 }
 
 func (n *Netplane) suspendSessionCapture(ctx context.Context, s Session) error {
+	if isExplicitProxyCapture(s) {
+		return nil
+	} // Borrow/close fence the actual bindings and sockets.
 	if isIOSSimulatorCapture(s) {
 		return n.stopIOSSimulatorCapture(ctx, s)
 	}

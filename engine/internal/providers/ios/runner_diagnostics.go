@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,44 +23,171 @@ import (
 // The native runner can live for hours. Keep its last diagnostic bytes, not an
 // ever-growing stdout file. Hash and byte count describe the full drained stream.
 const runnerTailBytes = 64 << 10
+const runnerKeyTailBytes = 16 << 10
+const runnerLineBytes = 8 << 10
 const runnerReceiptLimit = 256 << 10
 const runnerSummaryLimit = 64 << 10
 
 type runnerOutput struct {
-	Tail       []byte `json:"tail"`
-	TotalBytes int64  `json:"totalBytes"`
-	SHA256     string `json:"sha256"`
-	Truncated  bool   `json:"truncated"`
+	Tail           []byte          `json:"tail"`
+	TotalBytes     int64           `json:"totalBytes"`
+	SHA256         string          `json:"sha256"`
+	Truncated      bool            `json:"truncated"`
+	KeyDiagnostics runnerKeyOutput `json:"keyDiagnostics"`
 }
 type runnerTail struct {
 	mu     sync.Mutex
 	data   []byte
 	total  int64
 	digest hash.Hash
+	key    runnerKeyTail
 }
 
-func newRunnerTail() *runnerTail { return &runnerTail{digest: sha256.New()} }
+// Key diagnostics are a filtered byte stream of bounded native log lines in
+// source order. A final fragment is explicitly flagged. Oversized source lines
+// (including any unclassified content) are counted and excluded in full; the
+// original stream still hashes every source byte.
+type runnerKeyOutput struct {
+	Tail             []byte `json:"tail"`
+	TotalBytes       int64  `json:"totalBytes"`
+	SHA256           string `json:"sha256"`
+	Truncated        bool   `json:"truncated"`
+	TotalLines       int64  `json:"totalLines"`
+	OversizedLines   int64  `json:"oversizedLines"`
+	OversizedBytes   int64  `json:"oversizedBytes"`
+	UnterminatedLine bool   `json:"unterminatedLine"`
+}
+type runnerKeyTail struct {
+	data           []byte
+	total          int64
+	digest         hash.Hash
+	lines          int64
+	line           []byte
+	oversized      bool
+	oversizedLines int64
+	oversizedBytes int64
+	unterminated   bool
+}
+
+func appendRunnerTail(tail, p []byte, limit int) []byte {
+	if len(p) >= limit {
+		return append(tail[:0], p[len(p)-limit:]...)
+	}
+	if excess := len(tail) + len(p) - limit; excess > 0 {
+		copy(tail, tail[excess:])
+		tail = tail[:len(tail)-excess]
+	}
+	return append(tail, p...)
+}
+
+// Match actual Runner message prefixes, not arbitrary occurrences in Xcode
+// warnings or source excerpts. The fixed event allowlist excludes observation
+// capture_phase, candidate_read_plan and sample_facts traffic.
+func runnerKeyLine(line []byte) bool {
+	payload := bytes.TrimSpace(line)
+	if i := bytes.Index(payload, []byte("ViloxAutomation-Runner[")); i >= 0 {
+		end := bytes.Index(payload[i:], []byte("] "))
+		if end < 0 {
+			return false
+		}
+		payload = bytes.TrimSpace(payload[i+end+2:])
+		// Unified logging may add a category after the process identity.
+		if bytes.HasPrefix(payload, []byte("[")) {
+			end = bytes.Index(payload, []byte("] "))
+			if end < 0 {
+				return false
+			}
+			payload = bytes.TrimSpace(payload[end+2:])
+		}
+	} else {
+		return false
+	}
+	if bytes.HasPrefix(payload, []byte("Vilox execution_timing requestId=")) || bytes.HasPrefix(payload, []byte("Vilox native Runner sourceHash=")) {
+		return true
+	}
+	if bytes.HasPrefix(payload, []byte("Vilox native diagnostic: ")) {
+		payload = bytes.TrimPrefix(payload, []byte("Vilox native diagnostic: "))
+		if !bytes.HasPrefix(payload, []byte("event=")) {
+			return true
+		}
+		for _, event := range []string{"activation_owner_facts", "activation_hit_test", "activation_peer_facts", "quiescence_begin", "quiescence_end", "quiescence_exception", "editable_capture_reject", "text_state_rejected", "lifecycle_state", "read_failure"} {
+			if bytes.HasPrefix(payload, []byte("event="+event+" ")) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, event := range []string{"act_phase_summary", "scroll_progress", "scroll_until_frame"} {
+		if bytes.HasPrefix(payload, []byte("event="+event+" data=")) {
+			return true
+		}
+	}
+	return false
+}
+func (k *runnerKeyTail) record(line []byte) {
+	if !runnerKeyLine(line) {
+		return
+	}
+	k.total += int64(len(line))
+	k.lines++
+	_, _ = k.digest.Write(line)
+	k.data = appendRunnerTail(k.data, line, runnerKeyTailBytes)
+}
+func (k *runnerKeyTail) write(p []byte) {
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		size := len(p)
+		if end >= 0 {
+			size = end + 1
+		}
+		part := p[:size]
+		p = p[size:]
+		if k.oversized {
+			k.oversizedBytes += int64(len(part))
+		} else if len(k.line)+len(part) > runnerLineBytes {
+			k.oversized = true
+			k.oversizedLines++
+			k.oversizedBytes += int64(len(k.line) + len(part))
+			k.line = k.line[:0]
+		} else {
+			k.line = append(k.line, part...)
+		}
+		if end >= 0 {
+			if !k.oversized {
+				k.record(k.line)
+			}
+			k.line = k.line[:0]
+			k.oversized = false
+		}
+	}
+}
+func (k *runnerKeyTail) finish() runnerKeyOutput {
+	// Terminal snapshots are taken only after the process output is drained.
+	k.unterminated = k.unterminated || len(k.line) > 0 || k.oversized
+	if len(k.line) > 0 {
+		k.record(k.line)
+		k.line = k.line[:0]
+	}
+	return runnerKeyOutput{Tail: append([]byte{}, k.data...), TotalBytes: k.total, SHA256: hex.EncodeToString(k.digest.Sum(nil)), Truncated: k.total > int64(len(k.data)), TotalLines: k.lines, OversizedLines: k.oversizedLines, OversizedBytes: k.oversizedBytes, UnterminatedLine: k.unterminated}
+}
+
+func newRunnerTail() *runnerTail {
+	return &runnerTail{digest: sha256.New(), key: runnerKeyTail{digest: sha256.New()}}
+}
 func (b *runnerTail) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
 	b.total += int64(n)
 	_, _ = b.digest.Write(p)
-	if len(p) >= runnerTailBytes {
-		b.data = append(b.data[:0], p[len(p)-runnerTailBytes:]...)
-	} else {
-		if excess := len(b.data) + len(p) - runnerTailBytes; excess > 0 {
-			copy(b.data, b.data[excess:])
-			b.data = b.data[:len(b.data)-excess]
-		}
-		b.data = append(b.data, p...)
-	}
+	b.data = appendRunnerTail(b.data, p, runnerTailBytes)
+	b.key.write(p)
 	return n, nil
 }
 func (b *runnerTail) snapshot() runnerOutput {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return runnerOutput{Tail: append([]byte{}, b.data...), TotalBytes: b.total, SHA256: hex.EncodeToString(b.digest.Sum(nil)), Truncated: b.total > int64(len(b.data))}
+	return runnerOutput{Tail: append([]byte{}, b.data...), TotalBytes: b.total, SHA256: hex.EncodeToString(b.digest.Sum(nil)), Truncated: b.total > int64(len(b.data)), KeyDiagnostics: b.key.finish()}
 }
 
 type runnerDiagnosticOwner struct {
@@ -142,7 +270,7 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 	}
 	out, diagnostic := newRunnerTail(), newRunnerTail()
 	save := func(waitErr error, started bool) error {
-		receipt := runnerTerminal{Version: "1", Owner: owner, State: "exited", ProducerClosed: true, At: time.Now().UTC().Format(time.RFC3339Nano), Stdout: out.snapshot(), Stderr: diagnostic.snapshot()}
+		receipt := runnerTerminal{Version: "2", Owner: owner, State: "exited", ProducerClosed: true, At: time.Now().UTC().Format(time.RFC3339Nano), Stdout: out.snapshot(), Stderr: diagnostic.snapshot()}
 		if !started {
 			receipt.State = "not_started"
 		}
@@ -231,7 +359,7 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	owner := diagnosticOwner(r)
-	diagnostic := runnerDiagnostic{Version: "1", Owner: owner}
+	diagnostic := runnerDiagnostic{Version: "2", Owner: owner}
 	for _, res := range r.Resources {
 		if res.Kind == "private_material" {
 			continue
@@ -268,12 +396,16 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			if err != nil {
 				return result, errors.Join(errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_UNAVAILABLE"), err)
 			}
-			if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || (terminal.State != "exited" && terminal.State != "not_started") {
+			if terminal.Version != "2" || terminal.Owner != owner || !terminal.ProducerClosed || (terminal.State != "exited" && terminal.State != "not_started") {
 				return result, errors.New("IOS_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
 			}
 			for _, output := range []runnerOutput{terminal.Stdout, terminal.Stderr} {
 				if output.TotalBytes < int64(len(output.Tail)) || len(output.Tail) > runnerTailBytes || output.Truncated != (output.TotalBytes > int64(len(output.Tail))) || len(output.SHA256) != 64 {
 					return result, errors.New("IOS_RUNNER_DIAGNOSTIC_OUTPUT_INVALID")
+				}
+				key := output.KeyDiagnostics
+				if key.TotalBytes < int64(len(key.Tail)) || len(key.Tail) > runnerKeyTailBytes || key.Truncated != (key.TotalBytes > int64(len(key.Tail))) || len(key.SHA256) != 64 || key.TotalLines < 0 || key.OversizedLines < 0 || key.OversizedBytes < 0 || key.TotalBytes+key.OversizedBytes > output.TotalBytes || (key.OversizedLines == 0) != (key.OversizedBytes == 0) {
+					return result, errors.New("IOS_RUNNER_DIAGNOSTIC_KEY_OUTPUT_INVALID")
 				}
 			}
 			diagnostic.Terminal = &terminal

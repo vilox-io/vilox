@@ -2,7 +2,7 @@ import type { Device, HostServiceRoute, NetworkCaptureScope, NetworkCaptureAutho
 
 export function capturePreparationScopes(environment: NetworkCaptureEnvironment | null): NetworkCaptureScope["kind"][] {
   if (!environment) return [];
-  const scopes = environment.captureAvailable ? environment.requestedScopes : [];
+  const scopes: NetworkCaptureScope["kind"][] = [...(environment.captureAvailable ? environment.requestedScopes : []), ...(environment.explicitProxyAvailable ? ["explicit-proxy" as const] : [])];
   return environment.hostRouteAvailable ? [...scopes, "host-route"] : scopes;
 }
 
@@ -20,7 +20,7 @@ export function captureHostRoutes(routes: HostServiceRoute[], workspace: string,
 
 export function captureSourceTerminationSelection(session: NetworkSession, device?: Device): NetworkCaptureSourceTerminationRequest | undefined {
   const capture = session.capture;
-  if (!capture || capture.scope.requested.kind === "host-route" || capture.facts.platform !== "harmony") return;
+  if (!capture || (capture.scope.requested.kind === "host-route" || capture.scope.requested.kind === "explicit-proxy") || capture.facts.platform !== "harmony") return;
   const terminated = capture.facts.sourceTermination;
   // A continuation always targets the retired source, even after a new device preparation.
   if (terminated) return { preparationId: terminated.preparationId, connectionGeneration: terminated.connectionGeneration };

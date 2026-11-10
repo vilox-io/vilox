@@ -165,7 +165,7 @@ final class NativeExecutor {
                     : "Required XCTest input primitive unavailable"]
             if operation == "key" && available { capability["supportedKeys"] = ["Enter", "Backspace"] }
             if operation == "act" && available {
-                capability["basis"] = "Local portable selectors (no regex or capture-local nodeId), retained native AX target guard, independent daemon hit test for selector activation and native record completion; type replace/append (no keys mode), Enter/Backspace; directional swipe/scrollUntil require a selector. AX ancestry alone cannot prove activation ownership; unrepresented overlays remain outside AX facts."
+                capability["basis"] = "Local portable selectors (no regex or capture-local nodeId), retained native AX target guard, independent daemon hit test for selector activation and native record completion; type replace/append (no keys mode), Enter/Backspace with optional editable selector target; directional swipe/scrollUntil require a selector. AX ancestry alone cannot prove activation ownership; unrepresented overlays remain outside AX facts."
                 capability["actSupport"] = [
                     "actions": ["tap", "longPress", "doubleTap", "type", "key", "swipe", "drag", "pinch"].filter { exposed[$0] == true } + (touch ? ["setChecked"] : []) + (swipe ? ["scrollUntil"] : []),
                     "selectorFields": ["id", "text", "class", "package", "role", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable"],
@@ -673,6 +673,34 @@ final class NativeExecutor {
             return Step(record: try ViloxNativeEvents.record(forOperation: kind, point: points[0], end: points[1],
                                                      duration: duration, text: text, orientation: source.orientation))
         }
+        // Text records use the keyboard destination, not the pointer target.
+        // Both typing and targeted keys must retain and confirm that same editor.
+        func keyboardTarget(_ index: Int) throws -> (steps: [Step], focused: () throws -> Void) {
+            guard source.nodes[index]["editable"] as? Bool == true else { throw NativeActFailureError.code("TARGET_NOT_EDITABLE") }
+            guard let target = source.targets[index] else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            let app = XCUIApplication(bundleIdentifier: source.app), identity = source.nativeIdentities[index]
+            func hasFocus() throws -> Bool {
+                try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
+            }
+            func focused() throws {
+                guard try hasFocus() else { throw ViloxError.invalid("captured target lost native keyboard focus") }
+            }
+            if try hasFocus() {
+                let snapshotGuard = targetGuard?["kind"] as? String == "snapshot"
+                let fields = targetGuard?["fields"] as? [String]
+                guard snapshotGuard || (targetGuard?["kind"] as? String == "selector" && fields != nil) else {
+                    throw ViloxError.invalid("keyboard target guard required")
+                }
+                _ = try actionTarget(source, index: index, requestId: requestId,
+                    fields: snapshotGuard ? nil : fields, requiresHitPoint: false)
+                return ([], focused)
+            }
+            let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard, activation: true)
+            var tap = try record("tap", point: point)
+            tap.activationPoint = point
+            tap.after = (kind: "keyboard_focus", read: hasFocus)
+            return ([tap], focused)
+        }
         switch operation {
         case "tap", "longPress", "doubleTap":
             let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard, activation: true)
@@ -697,8 +725,8 @@ final class NativeExecutor {
             guard let target = source.targets[index] else { throw ViloxError.invalid("captured editable binding is ambiguous") }
             let app = XCUIApplication(bundleIdentifier: source.app)
             let identity = source.nativeIdentities[index]
-            func textState(expectedValue: String? = nil) throws -> [AnyHashable: Any] {
-                let value = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expectedValue)
+            func textState(expectedValue: String? = nil, latestValue: Bool = false) throws -> [AnyHashable: Any] {
+                let value = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expectedValue, latestValue: latestValue)
                 guard value["nativeIdentity"] as? String == identity else { throw NativeTargetValidation.Failure.changed }
                 return value
             }
@@ -711,36 +739,21 @@ final class NativeExecutor {
                   (deletionUnits == 0) == originalEmpty, originalValue != nil || secure else {
                 throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
             }
-            func hasFocus() throws -> Bool {
-                try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
-            }
-            func focused() throws {
-                guard try hasFocus() else { throw ViloxError.invalid("captured target lost native keyboard focus") }
-            }
-            var steps: [Step] = []
-            if try hasFocus() {
-                let snapshotGuard = targetGuard?["kind"] as? String == "snapshot"
-                let fields = targetGuard?["fields"] as? [String]
-                guard snapshotGuard || (targetGuard?["kind"] as? String == "selector" && fields != nil) else {
-                    throw ViloxError.invalid("keyboard target guard required")
-                }
-                // Keyboard events go to the already focused, retained editor.
-                // Revalidate its selector facts and identity, without requiring
-                // a pointer hit point behind the keyboard.
-                _ = try actionTarget(source, index: index, requestId: requestId, fields: snapshotGuard ? nil : fields, requiresHitPoint: false)
-            } else {
-                let point = try selectedPoint(params, source, requestId: requestId, targetGuard: targetGuard, activation: true)
-                var tap = try record("tap", point: point)
-                tap.activationPoint = point
-                tap.after = (kind: "keyboard_focus", read: hasFocus)
-                steps.append(tap)
-            }
+            let keyboard = try keyboardTarget(index)
+            let focused = keyboard.focused
+            var steps = keyboard.steps
             if replace {
                 if !originalEmpty {
+                    // Refocusing an existing editor can place its caret in
+                    // the middle. Delete from the document end; a completed
+                    // key sequence alone still cannot prove the value empty.
+                    var caret = try record("caretEnd")
+                    caret.before = focused
+                    steps.append(caret)
                     // One fixed deletion sequence from complete, untrimmed
                     // native value units. Secure masking is not plaintext:
                     // empty readback remains mandatory before replacement.
-                    let deletion = String(repeating: "\u{0008}\u{007F}", count: deletionUnits)
+                    let deletion = String(repeating: XCUIKeyboardKey.delete.rawValue, count: deletionUnits)
                     var clear = try record("clearText", text: deletion)
                     clear.before = {
                         try focused()
@@ -750,7 +763,10 @@ final class NativeExecutor {
                               current["secure"] as? Bool == secure else { throw NativeTargetValidation.Failure.changed }
                     }
                     clear.after = (kind: "empty_value", read: {
-                        try textState()["empty"] as? Bool == true
+                        // A completed deletion may still be propagating. Read
+                        // the latest complete value of this retained editor;
+                        // nonempty is pending, not a preflight stability error.
+                        try textState(latestValue: true)["empty"] as? Bool == true
                     })
                     steps.append(clear)
                 }
@@ -775,7 +791,14 @@ final class NativeExecutor {
             case "Backspace": text = XCUIKeyboardKey.delete.rawValue
             default: throw ViloxError.invalid("key unsupported")
             }
-            return [try record("text", text: text)]
+            var key = try record("text", text: text)
+            guard let selector = params["selector"] as? [String: String] else { return [key] }
+            guard let index = source.nodes.firstIndex(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }) else {
+                throw NativeActFailureError.code("TARGET_NOT_FOUND")
+            }
+            let keyboard = try keyboardTarget(index)
+            key.before = keyboard.focused
+            return keyboard.steps + [key]
         case "swipe", "gesture", "drag":
             guard let from = params["from"] as? [Double], let to = params["to"] as? [Double] else {
                 throw ViloxError.invalid("gesture malformed")
@@ -829,7 +852,8 @@ final class NativeExecutor {
         do { try checkCommand(task) }
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
-        guard let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
+        guard let deadline = task.deadline,
+              let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
               let target = params["app"] as? String, allowed.contains(target) else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
         }
@@ -895,14 +919,16 @@ final class NativeExecutor {
         } catch NativeTargetValidation.Failure.changed {
             terminal("rejected", "NATIVE_TARGET_CHANGED"); return
         } catch { terminal("rejected", "NATIVE_PREFLIGHT_REJECTED"); return }
-        perform(steps, task: task, check: { try self.checkCommand(task) }) { status, code, completed in
+        perform(steps, task: task, application: app, deadline: deadline,
+                check: { try self.checkCommand(task) }) { status, code, completed in
             terminal(status, code, partial: completed > 0)
         }
     }
 
-    // Legacy commands and Act share record submission, callback ownership,
+    // Direct commands and Act share record submission, callback ownership,
     // focus/readback steps and stop admission. Neither owns a second SDK lane.
-    private func perform(_ steps: [Step], task: ExecutionSession.Task, check: @escaping () throws -> Void,
+    private func perform(_ steps: [Step], task: ExecutionSession.Task, application: XCUIApplication,
+                         deadline: UInt64, check: @escaping () throws -> Void,
                          beforeDispatch: (() throws -> Void)? = nil,
                          measured: ((String, UInt64, UInt64, Bool?) -> Void)? = nil,
                          completion: @escaping (String, String?, Int) -> Void) {
@@ -947,6 +973,26 @@ final class NativeExecutor {
                         guard success else { finish("interrupted", "NATIVE_EVENT_COMPLETION_UNCONFIRMED"); return }
                         completed += 1
                         self.session.recordCompletedEffect(task)
+                        do {
+                            let started = DispatchTime.now().uptimeNanoseconds
+                            defer { measured?("input_presentation", started, DispatchTime.now().uptimeNanoseconds, nil) }
+                            do {
+                                try check()
+                                let now = DispatchTime.now().uptimeNanoseconds
+                                guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
+                                // All records use XCTest's post-event barrier:
+                                // a pointer ACK can precede scroll inertia just
+                                // as a text ACK can precede editor presentation.
+                                let remaining = Double(deadline - now) / 1_000_000_000
+                                let ready = try ViloxNativeEvents.waitForQuiescence(for: application, timeout: remaining)
+                                try check()
+                                guard ready.boolValue else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+                            } catch let error as NativeActFailureError {
+                                finish("failed", error.code); return
+                            } catch {
+                                finish("failed", "NATIVE_READBACK_FAILED"); return
+                            }
+                        }
                         var pending = false
                         func readback() {
                             guard !finished else { return }
@@ -1228,7 +1274,7 @@ extension NativeExecutor {
                     frame = try executor.capture(request.app, projection: "tree", observationFields: expensive).0
                 } else {
                     if request.verify?.kind == "valueEquals" { requested.insert("text") }
-                    if request.action.kind == "type" { requested.insert("focused") }
+                    if request.action.kind == "type" || request.action.kind == "key" && request.target?.selector != nil { requested.insert("focused") }
                     if request.action.kind == "scrollUntil" { requested.formUnion(Self.scrollContentFields) }
                     frame = try executor.capture(request.app, projection: "tree", fields: requested).0
                 }
@@ -1257,6 +1303,77 @@ extension NativeExecutor {
             let nodes = try NativeSelector(tree: frame.tree, current: check).resolve(object(selector))
             let ids = Set(nodes.compactMap { $0["nodeId"] as? String })
             return frame.nodes.indices.filter { ids.contains(frame.nodes[$0]["nodeId"] as? String ?? "") }
+        }
+        private func implicitScrollRegion(_ frame: Capture, until: Selector) throws -> Int {
+            // SDK classes are complete structural facts. Generic views retain
+            // unknown scrollability and require an explicit authored region.
+            let classes = [XCUIElement.ElementType.scrollView, .table, .collectionView].map { String($0.rawValue) }
+            let containers: Selector = .object(["kind": .string("or"),
+                "locators": .array(classes.map { .object(["class": .string($0)]) })])
+            let inventory = try matches(frame, containers)
+            let scroll = Set(inventory)
+            let indices = Dictionary(uniqueKeysWithValues: frame.nodes.indices.map { (frame.nodes[$0]["nodeId"] as! String, $0) })
+            var parents = Array(repeating: -1, count: frame.nodes.count)
+            func visit(_ nodes: [[String: Any]], parent: Int) throws {
+                for node in nodes {
+                    try check()
+                    let index = indices[node["nodeId"] as! String]!
+                    parents[index] = parent
+                    try visit(node["children"] as! [[String: Any]], parent: index)
+                }
+            }
+            try visit(frame.tree, parent: -1)
+            func nearestAncestor(_ index: Int) throws -> Int? {
+                var parent = parents[index]
+                while parent >= 0 {
+                    try check()
+                    if scroll.contains(parent) { return parent }
+                    parent = parents[parent]
+                }
+                return nil
+            }
+            func below(_ index: Int, _ ancestor: Int) throws -> Bool {
+                var parent = parents[index]
+                while parent >= 0 {
+                    try check()
+                    if parent == ancestor { return true }
+                    parent = parents[parent]
+                }
+                return false
+            }
+            func outermost(_ domain: [Int]) throws -> [Int] {
+                let selected = Set(domain)
+                return try domain.filter { index in
+                    var parent = parents[index]
+                    while parent >= 0 {
+                        try check()
+                        if selected.contains(parent) { return false }
+                        parent = parents[parent]
+                    }
+                    return true
+                }
+            }
+            let regions: [Int]
+            if case .object(let expression) = until, expression["kind"] == .string("descendant"), let scope = expression["ancestor"] {
+                // Explicit scope wins over a target materialized inside both
+                // an inner and an outer container.
+                let anchors = try matches(frame, scope)
+                guard anchors.count == 1 else { throw NativeActFailureError.code(anchors.isEmpty ? "TARGET_NOT_FOUND" : "AMBIGUOUS") }
+                let anchor = anchors[0]
+                if scroll.contains(anchor) { regions = [anchor] }
+                else {
+                    let children = try inventory.filter { try below($0, anchor) }
+                    if children.isEmpty { regions = try nearestAncestor(anchor).map { [$0] } ?? [] }
+                    else { regions = try outermost(children) }
+                }
+            } else {
+                let found = try matches(frame, until)
+                guard found.count <= 1 else { throw NativeActFailureError.code("AMBIGUOUS") }
+                if let target = found.first { regions = try nearestAncestor(target).map { [$0] } ?? [] }
+                else { regions = try outermost(inventory) }
+            }
+            guard regions.count == 1 else { throw NativeActFailureError.code(regions.isEmpty ? "TARGET_REQUIRED" : "AMBIGUOUS") }
+            return regions[0]
         }
         private func untilVisible(_ frame: Capture, _ selector: Selector) throws -> Bool {
             let previous = beginMeasurement("predicate")
@@ -1314,15 +1431,13 @@ extension NativeExecutor {
         private func reference(_ frame: Capture, _ index: Int) -> String {
             reference(frame, index, path: paths(frame)[frame.nodes[index]["nodeId"] as! String]!)
         }
-        private func scrollProgress(_ frame: Capture, _ actionTarget: NativeActTarget?) throws -> ScrollProgress? {
+        private func scrollProgress(_ frame: Capture, _ target: Target?) throws -> ScrollProgress? {
             scrollProjectionCapture = frame.sequence
             scrollProjectionRejection = "available"
             func unavailable(_ reason: String) -> ScrollProgress? { scrollProjectionRejection = reason; return nil }
-            guard let selector = actionTarget?.selector else { return unavailable("region_selector_unavailable") }
+            guard let selected = target?.index else { return unavailable("region_binding_unavailable") }
             guard let size = frame.viewport["physicalSize"] as? [Int] else { return unavailable("viewport_unavailable") }
             guard let keyboardVisible = frame.keyboardVisible else { return unavailable("keyboard_state_unavailable") }
-            let regions = try matches(frame, selector)
-            guard regions.count == 1, let selected = regions.first else { return unavailable("region_not_unique") }
             guard frame.targets[selected] != nil else { return unavailable("region_binding_unavailable") }
             let indices = Dictionary(uniqueKeysWithValues: frame.nodes.indices.map { (frame.nodes[$0]["nodeId"] as! String, $0) })
             let selectedID = frame.nodes[selected]["nodeId"] as! String
@@ -1551,8 +1666,12 @@ extension NativeExecutor {
                 }
                 throw NativeActFailureError.code(found.isEmpty ? "TARGET_NOT_FOUND" : "AMBIGUOUS")
             }
-            let index = found[0]
-            if requiresInput && request.action.kind == "type" {
+            return try resolve(&frame, index: found[0], fields: fields(selector), requiresInput: requiresInput)
+        }
+        // Both authored selectors and inferred scroll regions admit one
+        // occurrence in this exact frame through the same native guards.
+        private func resolve(_ frame: inout Capture, index: Int, fields selectionFields: [String], requiresInput: Bool) throws -> Target {
+            if requiresInput && ["type", "key"].contains(request.action.kind) {
                 let node = frame.nodes[index]
                 guard let focused = node["focused"] as? Bool,
                       !(node["unavailableFields"] as? [String] ?? []).contains("focused") else {
@@ -1564,13 +1683,13 @@ extension NativeExecutor {
                     guard frame.targets[index] != nil, let bounds = node["bounds"] as? [Int], bounds.count == 4 else {
                         throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
                     }
-                    // prepare(type) proves current native focus and consumed
+                    // Keyboard preparation proves native focus and consumed
                     // selector facts on this same AX binding before any input.
                     return Target(index: index, bounds: bounds, point: nil)
                 }
             }
             if requiresInput {
-                frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: try fields(selector))
+                frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: selectionFields)
             }
             let node = frame.nodes[index]
             result.target = NativeActTargetInfo(bounds: (node["bounds"] as? [Int] ?? [0, 0, 0, 0]).map(Int64.init), matchCount: 1, nodeRef: reference(frame, index))
@@ -1663,7 +1782,8 @@ extension NativeExecutor {
                 // App. Geometry admits each next record, not the callback of
                 // the record which already completed. Session/deadline checks
                 // still run after every native acknowledgement.
-                executor.perform(steps, task: task, check: { try self.check() },
+                executor.perform(steps, task: task, application: XCUIApplication(bundleIdentifier: request.app),
+                                 deadline: deadline, check: { try self.check() },
                                  beforeDispatch: { try self.executor.validateForeground(frame) },
                                  measured: self.recordMeasurement) { status, code, completed in
                     continuation.resume(returning: (status, code, completed))
@@ -1805,8 +1925,8 @@ extension NativeExecutor {
             catch { try check(); throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             try check()
             guard ready.boolValue else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-            // This wait admits one authored action. Native gesture callbacks
-            // and fresh local predicates admit its subsequent scroll batches.
+            // The admission barrier precedes the authored action; perform()
+            // also settles each completed record before its outcome is read.
             quiescencePending = false
         }
         private func admit(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (Capture, Target?, [Step]) {
@@ -1818,7 +1938,13 @@ extension NativeExecutor {
                 }
                 let observed = frame
                 do {
-                    target = try actionTarget.map { try resolve(&frame, $0, requiresInput: request.action.kind != "setChecked" && !quiescencePending) }
+                    if request.action.kind == "scrollUntil" && request.target == nil {
+                        guard let until = request.action.until else { throw NativeActFailureError.code("INVALID_REQUEST") }
+                        let region = try implicitScrollRegion(frame, until: until)
+                        target = try resolve(&frame, index: region, fields: ["class", "scrollable"], requiresInput: !quiescencePending)
+                    } else {
+                        target = try actionTarget.map { try resolve(&frame, $0, requiresInput: request.action.kind != "setChecked" && !quiescencePending) }
+                    }
                     if let target { result.target = info(frame, target) }
                     if request.action.kind == "setChecked" {
                         guard let index = target?.index, let checked = frame.nodes[index]["checked"] as? Bool,
@@ -1835,7 +1961,7 @@ extension NativeExecutor {
                         continue
                     }
                     prepared = try prepare(&frame, &target)
-                    if request.action.kind == "scrollUntil" { admittedScrollProgress = try scrollProgress(observed, actionTarget) }
+                    if request.action.kind == "scrollUntil" { admittedScrollProgress = try scrollProgress(observed, target) }
                     if let target { result.target = info(frame, target) }
                     return (frame, target, prepared)
                 } catch let error as NativeActFailureError {
@@ -1863,6 +1989,7 @@ extension NativeExecutor {
                 for selector in try selectors() { try NativeSelector.validate(selector) }
                 guard !["gone", "valueEquals"].contains(request.verify?.kind ?? "") || request.target?.selector != nil else { throw NativeActFailureError.code("INVALID_REQUEST") }
                 if !["key", "scrollUntil"].contains(request.action.kind) && request.target == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }
+                if request.action.kind == "key", request.target != nil, request.target?.selector == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }
                 if request.action.kind == "type" && request.action.mode == "keys" { throw NativeActFailureError.code("TEXT_ACTION_UNSUPPORTED") }
                 executor.current = request.app
                 if quiescencePending && !["scrollUntil", "setChecked"].contains(request.action.kind) {
@@ -1873,7 +2000,7 @@ extension NativeExecutor {
                 var frame = try await admissionSample(), target: Target?
                 let original = frame
                 phase("wait")
-                var actionTarget = request.target
+                let actionTarget = request.target
                 if request.action.kind == "scrollUntil" {
                     guard let until = request.action.until else { throw NativeActFailureError.code("INVALID_REQUEST") }
                     var satisfied = try untilVisible(frame, until)
@@ -1896,14 +2023,6 @@ extension NativeExecutor {
                         try captureAfter(original)
                         try check(); phase("done"); return result
                     }
-                    if actionTarget == nil {
-                        // The same IR establishes uniqueness over the complete
-                        // live tree. Missing scrollability cannot become false.
-                        let selector: Selector = .object(["scrollable": .bool(true)])
-                        let surfaces = try matches(frame, selector)
-                        guard surfaces.count == 1 else { throw NativeActFailureError.code(surfaces.isEmpty ? "TARGET_REQUIRED" : "AMBIGUOUS") }
-                        actionTarget = NativeActTarget(selector: selector)
-                    }
                 }
                 var prepared: [Step]
                 (frame, target, prepared) = try await admit(frame, actionTarget)
@@ -1922,8 +2041,8 @@ extension NativeExecutor {
                         if let max = request.action.maxSwipes, swipes >= max { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
                         // Admission retains facts from its actual fresh AX read,
                         // before target-only refinement. Each next iteration is
-                        // reached only after one confirmed completed swipe and
-                        // its post-input read; this does not claim renderer idle.
+                        // reached only after one confirmed completed swipe,
+                        // its SDK presentation barrier and post-input read.
                         let progress = admittedScrollProgress
                         let seenBefore = seenFacts.count
                         var newFactCount: Int?

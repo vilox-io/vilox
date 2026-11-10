@@ -10,7 +10,7 @@ import (
 	"strconv"
 )
 
-func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]contracts.Workspace, error) {
+func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal, includeRetired ...bool) ([]contracts.Workspace, error) {
 	rows, e := s.Store.List(ctx, "workspace", "")
 	if e != nil {
 		return nil, e
@@ -20,6 +20,9 @@ func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]co
 		var w contracts.Workspace
 		if e = contracts.DecodeJSON(raw, &w); e != nil {
 			return nil, e
+		}
+		if w.RetiredInto != "" && (len(includeRetired) == 0 || !includeRetired[0]) {
+			continue
 		}
 		if p.Has("view", w.WorkspaceID) {
 			if p.Kind == "mcp" || p.Kind == "program" {
@@ -35,6 +38,7 @@ func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]co
 }
 
 type studioSnapshotRequest struct {
+	IncludeRetired bool              `json:"includeRetired"`
 	Collections    []string          `json:"collections"`
 	KnownRevisions map[string]string `json:"knownRevisions"`
 	Limit          int               `json:"limit"`
@@ -63,7 +67,7 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 		}
 	}
 	value, seq, err := s.Store.Snapshot(ctx, func(ctx context.Context) (any, error) {
-		workspaces, err := s.allowedWorkspaces(ctx, p)
+		workspaces, err := s.allowedWorkspaces(ctx, p, request.IncludeRetired)
 		if err != nil {
 			return nil, err
 		}

@@ -34,7 +34,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // means the AX result cannot establish target ownership; NO proves another target.
 + (nullable NSNumber *)targetHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
-+ (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue error:(NSError **)error;
++ (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue latestValue:(BOOL)latestValue error:(NSError **)error;
 // Converts user-oriented capture points to the same snapshot display's native
 // event-synthesis space; it never changes input identity or dispatches a record.
 + (nullable NSArray<NSValue *> *)eventSynthesisPointsForApplication:(XCUIApplication *)app

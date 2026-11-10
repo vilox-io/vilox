@@ -33,8 +33,9 @@ flow = section('    @MainActor\n    private final class ActRun', '    func act(_
 hydrate = section('    private func actionTarget(', '    private func validateVisualPixels(').replace('private func actionTarget(', 'private func hydratedActionTarget(')
 projection = 'private enum NativeCaptureTree' + source.split('private enum NativeCaptureTree', 1)[1]
 type_preparation = '        case "type":' + source.split('\n        case "type":', 1)[1].split('\n        case "key":', 1)[0]
+keyboard_preparation = section('        // Text records use the keyboard destination', '        switch operation {')
 fixture = (here / 'native-act.swift').read_text()
-fixture = fixture.replace('// PRODUCTION_GUARDS', guards).replace('// PRODUCTION_CAPABILITIES', capabilities).replace('// PRODUCTION_TYPE_PREPARATION', type_preparation).replace('// PRODUCTION_PERFORM', submit).replace('// PRODUCTION_ACT', flow).replace('// PRODUCTION_HYDRATION', hydrate).replace('// PRODUCTION_PROJECTION', projection)
+fixture = fixture.replace('// PRODUCTION_GUARDS', guards).replace('// PRODUCTION_CAPABILITIES', capabilities).replace('// PRODUCTION_KEYBOARD_PREPARATION', keyboard_preparation).replace('// PRODUCTION_TYPE_PREPARATION', type_preparation).replace('// PRODUCTION_PERFORM', submit).replace('// PRODUCTION_ACT', flow).replace('// PRODUCTION_HYDRATION', hydrate).replace('// PRODUCTION_PROJECTION', projection)
 
 with tempfile.TemporaryDirectory(prefix='vilox-ios-native-act-') as directory:
     root = Path(directory)

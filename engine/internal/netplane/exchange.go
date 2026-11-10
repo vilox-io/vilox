@@ -94,6 +94,7 @@ type outgoingTrace struct {
 	returned, closed, wroteRequest, writeFailed bool
 	done                                        chan struct{}
 	upstream                                    upstreamTraceFacts
+	dialAddress, connectionAddress              string
 }
 
 func newOutgoingTrace(binding *runtimeBinding) *outgoingTrace {
@@ -108,12 +109,18 @@ func (trace *outgoingTrace) completeLocked() {
 }
 func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GetConn:      func(string) { trace.mu.Lock(); trace.upstream.GetConn++; trace.mu.Unlock() },
+		GetConn: func(string) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			trace.upstream.GetConn++
+			trace.dialAddress, trace.connectionAddress = "", ""
+		},
 		ConnectStart: func(string, string) { trace.mu.Lock(); trace.upstream.ConnectStarted++; trace.mu.Unlock() },
-		ConnectDone: func(_, _ string, err error) {
+		ConnectDone: func(_, address string, err error) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
 			trace.upstream.ConnectCompleted++
+			trace.dialAddress = address
 			if err != nil {
 				trace.upstream.Errors = append(trace.upstream.Errors, upstreamStageError{Stage: "connect", Error: upstreamErrors(err)})
 			}
@@ -132,6 +139,7 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
 			trace.upstream.GotConn++
+			trace.connectionAddress = info.Conn.RemoteAddr().String()
 			if info.Reused {
 				trace.upstream.ReusedConn++
 			}
@@ -163,6 +171,18 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 			trace.writeFailed = trace.writeFailed || info.Err != nil
 		},
 	})
+}
+
+// GotConn identifies the connection actually assigned to this request, even
+// when it reused a socket or raced another dial. Before assignment (for example
+// a TLS handshake failure), ConnectDone retains the request's observed dial.
+func (trace *outgoingTrace) destination() string {
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	if trace.connectionAddress != "" {
+		return trace.connectionAddress
+	}
+	return trace.dialAddress
 }
 
 // The RoundTripper contract requires Body.Close even on errors, possibly after

@@ -85,6 +85,12 @@ test("输入按键和 Locator 读取", {
   await expect(await input.inputValue(), "readback").toEqual("Vilox");
   await expect(await input.isEnabled(), "enabled").toEqual(true);
   await expect(await input.isFocused(), "focused").toEqual(true);
+  // Native text completion does not settle the system keyboard's presentation.
+  // Wait explicitly here; keyboardVisible() remains a one-shot native read.
+  await context.agent.waitFor(observation => {
+    const state = observation as { keyboardVisible?: boolean };
+    return state.keyboardVisible === true ? state : false;
+  }, { timeoutMs: 10000 });
   await expect(await context.ui.keyboardVisible(), "keyboard").toEqual(true);
   const observation = await context.ui.observe() as { appContext: string };
   await expect(observation.appContext, "foreground").toEqual("dev.vilox.demo");

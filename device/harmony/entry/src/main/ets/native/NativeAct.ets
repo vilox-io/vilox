@@ -74,8 +74,7 @@ function candidate(frame: ActFrame, node: UINode): NativeActCandidate {
   return { bounds: node.bounds, id: node.id, text: node.text, label: node.label, class: node.class,
     nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
 }
-function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true,
-  diagnostic?: (box: Array<number>) => void): Array<number> {
+function nodePath(frame: ActFrame, node: UINode): Array<UINode> {
   let path: Array<UINode> = [];
   const visit = (children: Array<UINode>, parents: Array<UINode>): boolean => {
     for (const child of children) {
@@ -86,8 +85,12 @@ function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true,
     return false;
   };
   visit(frame.tree, []);
+  return path;
+}
+function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true,
+  diagnostic?: (box: Array<number>) => void): Array<number> {
   let box = [0, 0, frame.width, frame.height];
-  for (const parent of path) {
+  for (const parent of nodePath(frame, node)) {
     if (requireEnabled && !parent.enabled) { throw new ActFailure('TARGET_NOT_ENABLED'); }
     box = [Math.max(box[0], parent.bounds[0]), Math.max(box[1], parent.bounds[1]),
       Math.min(box[2], parent.bounds[2]), Math.min(box[3], parent.bounds[3])];
@@ -211,14 +214,72 @@ export class NativeAct {
     result.target = info;
     return { node: node, bounds: node.bounds, info: info };
   }
+  private implicitScrollRegion(frame: ActFrame, until: Selector, matches: Array<UINode>, result: NativeActResult,
+    current: () => void, matched: (count: number) => void): ResolvedTarget {
+    const outermost = (containers: Array<UINode>): Array<UINode> => {
+      const selected = new Set<UINode>(containers); const roots: Array<UINode> = [];
+      const visit = (nodes: Array<UINode>, inside: boolean): void => {
+        for (const node of nodes) {
+          current(); const container = selected.has(node);
+          if (container && !inside) { roots.push(node); }
+          visit(node.children || [], inside || container);
+        }
+      };
+      visit(frame.tree, false); return roots;
+    };
+    const region = (nodes: Array<UINode>): ResolvedTarget => {
+      matched(nodes.length);
+      if (nodes.length === 0) {
+        result.target = { bounds: [0, 0, 0, 0], matchCount: 0 };
+        throw new ActFailure('TARGET_NOT_FOUND');
+      }
+      if (nodes.length > 1) {
+        result.target = { bounds: [0, 0, 0, 0], matchCount: nodes.length };
+        result.candidates = nodes.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
+        throw new ActFailure('AMBIGUOUS');
+      }
+      const node = nodes[0];
+      const info: NativeActTargetInfo = { bounds: node.bounds, matchCount: 1,
+        nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
+      result.target = info;
+      return { node: node, bounds: node.bounds, info: info };
+    };
+    let anchor = matches.length === 1 ? matches[0] : undefined;
+    const expression = until as SelectorDescendant;
+    if (expression.kind === 'descendant') {
+      // An explicit ancestor owns the scroll scope even after its target
+      // materializes. Never switch to a nested region on a later frame.
+      const scope: NativeActTarget = { selector: expression.ancestor };
+      anchor = this.resolve(frame, scope, result, current).node!;
+      if (anchor.scrollable === undefined || anchor.unavailableFields?.includes('scrollable')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+      if (anchor.scrollable) { return region([anchor]); }
+      const scrollable: SelectorIdentity = { scrollable: true };
+      const containers = resolveNativeSelector(anchor.children || [], scrollable, current);
+      if (containers.length > 0) { return region(outermost(containers)); }
+    }
+    if (anchor !== undefined) {
+      // Only real parent edges establish containment. An unrelated editor can
+      // also report scrollable=true; it cannot scroll this target into view.
+      const path = nodePath(frame, anchor);
+      for (let index = path.length - 2; index >= 0; index--) {
+        current(); const parent = path[index];
+        if (parent.scrollable === undefined || parent.unavailableFields?.includes('scrollable')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        if (parent.scrollable) { return region([parent]); }
+      }
+      throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+    }
+    // An unmaterialized, unscoped target starts at one proven outer region.
+    // Nested editors/containers cannot make that enclosing region ambiguous;
+    // independent scroll roots still require an explicit container or scope.
+    const scrollable: SelectorIdentity = { scrollable: true };
+    return region(outermost(resolveNativeSelector(frame.tree, scrollable, current)));
+  }
   private actionable(frame: ActFrame, target: ResolvedTarget, pointer: boolean = true): ActionableTarget {
     const node = target.node;
     if (node === undefined) { return { bounds: target.bounds, point: target.info.point!, info: target.info }; }
-    const identity = frame.identities[frame.nodes.indexOf(node)];
     if (!node.enabled) { throw new ActFailure('TARGET_NOT_ENABLED'); }
     if (pointer) {
       if (frame.layoutBasis !== LayoutBasis.Merged) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-      if (identity.accessibilityId.length > 10 || Number(identity.accessibilityId) > 2147483647) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
       if (node.visible === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
       if (!node.visible) { throw new ActFailure('TARGET_NOT_VISIBLE'); }
     }
@@ -402,9 +463,8 @@ export class NativeAct {
               summary.decision = 'continue';
               if (action.maxSwipes !== undefined && swipes >= action.maxSwipes) { throw new ActFailure('SCROLL_EXHAUSTED'); }
               if (resolvedScroll === undefined) {
-                const scrollSelector: SelectorIdentity = { scrollable: true };
-                const scrollTarget: NativeActTarget = { selector: scrollSelector };
-                resolvedScroll = this.resolve(frame, scrollTarget, result, current);
+                resolvedScroll = this.implicitScrollRegion(frame, action.until!, matches, result, current,
+                  (count: number): void => { summary.regionMatchCount = count; });
               }
             } finally {
               lastWorkStage = timing?.current(); timing?.start('frameDiagnostic');
