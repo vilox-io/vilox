@@ -167,7 +167,7 @@ func (n *Netplane) explicitProxyBindingLocked(l *listener, b *runtimeBinding) bo
 		e.info.State == "active" && e.info.RunID == s.Owner.RunID && e.info.DefinitionHash == s.Owner.DefinitionHash
 }
 
-func (n *Netplane) explicitProxySocketLocked(l *listener, b *runtimeBinding, c net.Conn) (*contracts.ExplicitProxyFlowSource, error) {
+func (n *Netplane) explicitProxySocketLocked(l *listener, b *runtimeBinding, listenAddress net.Addr, c net.Conn) (*contracts.ExplicitProxyFlowSource, error) {
 	if !n.explicitProxyBindingLocked(l, b) {
 		return nil, errors.New("EXPLICIT_PROXY_SCOPE_APPROVAL_REQUIRED")
 	}
@@ -181,7 +181,10 @@ func (n *Netplane) explicitProxySocketLocked(l *listener, b *runtimeBinding, c n
 		if _, err := n.DB.GetInWorkspace(context.Background(), "proxy_route", e.info.RouteID, l.workspaceID, &route); err != nil {
 			return nil, err
 		}
-		if route.State != "ready" || route.ProofRef == "" || route.EndpointID != e.info.EndpointID || route.AttemptID != e.info.AttemptID || route.RunID != e.info.RunID || route.HostAddress != c.LocalAddr().String() || route.HostAddress != e.info.HostAddress || route.ProxyAddress != e.info.ProxyAddress {
+		// A wildcard listener accepts connections on concrete local addresses.
+		// Prove the route's bind identity using the listener that accepted this
+		// socket; retain the concrete addresses above as connection evidence.
+		if route.State != "ready" || route.ProofRef == "" || route.EndpointID != e.info.EndpointID || route.AttemptID != e.info.AttemptID || route.RunID != e.info.RunID || route.HostAddress != listenAddress.String() || route.HostAddress != e.info.HostAddress || route.ProxyAddress != e.info.ProxyAddress {
 			return nil, errors.New("EXPLICIT_PROXY_ATTEMPT_ROUTE_CHANGED")
 		}
 		source.RouteID, source.EndpointID, source.AttemptID = e.info.RouteID, e.info.EndpointID, e.info.AttemptID

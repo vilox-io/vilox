@@ -169,6 +169,9 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 }
 
 func harmonyForwardPresent(raw []byte, target, local, remote string) (bool, error) {
+	if len(raw) >= 4<<20 {
+		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INCOMPLETE")
+	}
 	text := strings.TrimSpace(string(raw))
 	if text == "[Empty]" {
 		return false, nil
@@ -190,6 +193,30 @@ func harmonyForwardPresent(raw []byte, target, local, remote string) (bool, erro
 		}
 	}
 	return found, nil
+}
+
+func (a *harmonyWebViewAdapter) ConfirmForwardAbsent(ctx context.Context, metadata map[string]any) (string, error) {
+	target, _ := metadata["debugTarget"].(string)
+	local, _ := metadata["local"].(string)
+	remote, _ := metadata["remote"].(string)
+	if target == "" || local == "" || remote == "" {
+		return "", errors.New("HARMONY_WEBVIEW_FORWARD_BINDING_REQUIRED")
+	}
+	// These listeners belong to the host HDC server. The complete inventory
+	// can prove the original route absent after its device connection is lost;
+	// it grants no authority to remove a route or control a replacement App.
+	raw, err := providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"-t", target, "fport", "ls"}, Timeout: 3 * time.Second})
+	if err != nil {
+		return "", err
+	}
+	present, err := harmonyForwardPresent(raw, target, local, remote)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		return "", errors.New("HARMONY_WEBVIEW_FORWARD_CLOSURE_UNCONFIRMED")
+	}
+	return "owned-hdc-forward-absent:" + target + ":" + local + ":" + remote, nil
 }
 
 func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, options webview.Options, resources webview.Resources) (webview.Browser, error) {

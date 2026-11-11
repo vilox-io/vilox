@@ -15,7 +15,7 @@ func ValidateHello(hello contracts.NativeHello, device contracts.Device) error {
 		return errors.New("NATIVE_HELLO_INVALID")
 	}
 	if device.Platform == "ios" && device.Kind == "physical" && device.BootIdentity != "" && !strings.EqualFold(hello.BootIdentity, device.BootIdentity) {
-		return errors.New("NATIVE_BOOT_IDENTITY_CHANGED_OR_UNCONFIRMED")
+		return errors.New("NATIVE_RUNTIME_IDENTITY_CHANGED_OR_UNCONFIRMED")
 	}
 	return nil
 }

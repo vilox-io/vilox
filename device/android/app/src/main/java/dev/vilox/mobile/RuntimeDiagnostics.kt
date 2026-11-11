@@ -8,10 +8,10 @@ import java.io.FileOutputStream
 /** Public phases only; Connection settings, exception messages and user content never enter diagnostics. */
 object RuntimeDiagnostics {
     private var phase = "not_started"
-    @Synchronized fun record(context: Context, stage: String, preparationId: String, failure: Exception? = null) {
+    @Synchronized fun record(context: Context, stage: String, preparationId: String, failure: Exception? = null, listenPort: Int = 0) {
         phase = stage
         val value = JSONObject().put("phase", stage).put("preparationId", preparationId).put("pid", android.os.Process.myPid())
-            .put("errorClass", failure?.javaClass?.simpleName ?: "")
+            .put("errorClass", failure?.javaClass?.simpleName ?: "").put("listenPort", listenPort)
         try {
             val pending = File(context.filesDir, "native-diagnostic.pending")
             FileOutputStream(pending).use { it.write(value.toString().toByteArray()); it.fd.sync() }

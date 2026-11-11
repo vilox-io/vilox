@@ -12,6 +12,7 @@ check:
 engine:
 	mkdir -p dist
 	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox && go build -trimpath -o ../dist/vilox-ui-bridge ./cmd/vilox-ui-bridge
+	cd engine && if [ "$$(go env GOOS)" = darwin ]; then go build -trimpath -o ../dist/vilox-ios-webinspector ./cmd/vilox-ios-webinspector; fi
 worker:
 	cd worker && npm ci && npm run build
 desktop:

@@ -302,7 +302,14 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 			continue
 		}
 		local[fields[0]] = fields[3] == "localhost"
-		report.Devices = append(report.Devices, contracts.Device{Platform: "harmony", Kind: "unknown", Architectures: []string{}, DebugTarget: fields[0], PlatformIdentityRef: "harmony:" + fields[0], Epoch: "1",
+		// HDC reports USB only for its USB device carrier. A TCP endpoint alone
+		// cannot distinguish a phone from an emulator; emulator identity is
+		// established separately from the owned emulator process inventory.
+		kind := "unknown"
+		if carrier == "usb" {
+			kind = "physical"
+		}
+		report.Devices = append(report.Devices, contracts.Device{Platform: "harmony", Kind: kind, Architectures: []string{}, DebugTarget: fields[0], PlatformIdentityRef: "harmony:" + fields[0], Epoch: "1",
 			Readiness: map[string]contracts.Readiness{"debug": {Status: "unknown", Basis: "connected HDC carrier observed; native preparation and runtime kind remain separate"}, "program": {Status: "unknown", Basis: "not yet probed"}, "native": {Status: "unknown", Basis: "not yet probed"}, "proxy": {Status: "unknown", Basis: "independent traffic configuration"}},
 			Presence:  contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: fields[0], Kind: carrier, State: "available"}}}, Capabilities: map[string]contracts.Capability{}})
 	}

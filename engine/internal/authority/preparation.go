@@ -476,7 +476,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	}
 	for index := len(r.Resources) - 1; index >= 0; index-- {
 		resource := r.Resources[index]
-		if owner.hostOnly && resource.Kind != "native_transport" && resource.Kind != "native_launcher" && resource.Kind != "package_install_session" {
+		if owner.hostOnly && resource.Kind != "native_transport" && resource.Kind != "native_launcher" && resource.Kind != "package_install_session" && resource.Kind != "harmony_editor_service" {
 			continue
 		}
 		if resource.Status == "closed" {
@@ -518,7 +518,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 					return r, checkpointErr
 				}
 			}
-			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material"
+			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material" || resource.Kind == "harmony_editor_jobs"
 			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {
 				closer, ok := adapter.(providers.PreparationCaptureSourceCloser)
 				if !ok || a.Evidence == nil {

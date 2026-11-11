@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useStudio } from "../StudioContext";
 import { call, requestReference, requestResultUnconfirmed, StudioError } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
 import type {
@@ -25,7 +26,7 @@ import {
   names,
 } from "../components/ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { deviceState, canObserve, canInput, deviceCarriers } from "../device-state";
+import { deviceState, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -66,6 +67,7 @@ export function DeviceCard({
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
   workspaceView?: "control" | "inspector" | "recording";
 }) {
+  const { deviceOccupancies, workspaces } = useStudio();
   const [preview, setPreview] = useState<"h264" | "screenshots" | null>(null);
   // Permission comes only from the current authenticated Studio snapshot.
   const hold = manualHold && manualHold.workspaceId === workspace &&
@@ -529,7 +531,8 @@ export function DeviceCard({
         </div>
         <Badge state={state.badge}>{state.label}</Badge>
       </div>
-      <p className="device-state-detail" role="status">{state.detail}{d.holdId ? " · 已占用" : ""}</p>
+      <p className="device-state-detail" role="status">{state.detail}</p>
+      {d.holdId && <p role="status" aria-label="设备占用归属">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
       <p className="device-carriers">{deviceCarriers(d)}</p>
       <div
         ref={canvasFrame}

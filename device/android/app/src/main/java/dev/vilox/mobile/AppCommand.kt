@@ -74,7 +74,7 @@ internal data class AppCommandOutput(val bytes: ByteArray, val observedSize: Lon
 
 internal data class AppCommandResult(val exitCode: Int, val output: String, val marker: String,
     val stdout: AppCommandOutput, val stderr: AppCommandOutput?) {
-    val launched: Boolean get() = exitCode == 0 && output.lineSequence().any { it.trim() == "Status: ok" }
+    val launchAccepted: Boolean get() = exitCode == 0
 
     // Restricted logcat diagnostics only, not a sealed NativeInput receipt.
     // Emit one failure bundle; ordered bounded chunks preserve the original
@@ -119,7 +119,10 @@ internal class AppCommand(private val ui: UiAutomation, private val path: String
     }
     fun launchArguments(intent: Intent, extras: Map<String, String> = emptyMap()): List<String> {
         val component = requireNotNull(intent.component) { "explicit App component required" }
-        val args = mutableListOf("am", "start", "-W", "--user", userId.toString(),
+        // ActivityManager acceptance and target UI readiness are separate.
+        // -W adds Android's own first-draw timeout outside the case deadline;
+        // locator/readiness operations already wait for the actual target.
+        val args = mutableListOf("am", "start", "--user", userId.toString(),
             "-n", component.flattenToString(), "-f", intent.flags.toString())
         intent.action?.let { args.addAll(listOf("-a", it)) }
         intent.categories?.sorted()?.forEach { args.addAll(listOf("-c", it)) }

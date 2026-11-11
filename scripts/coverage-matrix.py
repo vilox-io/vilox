@@ -97,13 +97,13 @@ def render(data, source_hash):
     acceptance = data['currentAcceptance']
     current = acceptance['currentRuntimeAggregation']
     lines.extend(['', '### 本轮固定分母与实际结果', '',
-        f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['undetermined']} 未确定、{current['pending']} 未执行。",
+        f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['incomplete']} 未完成、{current['undetermined']} 未确定、{current['pending']} 未执行。",
         '', f"资格核对 {current['qualifiedCells']} 格，其中实际通过 {current['positivePassCells']} 格、预期失败行为核对 {current['negativeQualificationPassCells']} 格。预期失败保留原始失败结果，不计为实际通过。",
         '', f"本轮要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。预期失败不改判为通过；公共工作流另按下列实际证据核对，不由用例数量推定通过。", '',
-        '| 集合 | 适用格 | 通过 | 失败 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|'])
+        '| 集合 | 适用格 | 通过 | 失败 | 未完成 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|---:|'])
     for name, group in current['byGroup'].items():
         verdicts = group['actualVerdicts']
-        lines.append(f"| {name} | {group['cells']} | {verdicts.get('pass', 0)} | {verdicts.get('fail', 0)} | {verdicts.get('undetermined', 0)} | {verdicts.get('pending', 0)} |")
+        lines.append(f"| {name} | {group['cells']} | {verdicts.get('pass', 0)} | {verdicts.get('fail', 0)} | {verdicts.get('incomplete', 0)} | {verdicts.get('undetermined', 0)} | {verdicts.get('pending', 0)} |")
     interruption = acceptance['interruptionAcceptance']
     lines.extend(['', current['identityBoundary'], '', '来源：' + links([current['path'], current['remainingEvidenceReview']]) + '。', '',
         '实际阻挡流程验收：' + interruption['decision']['answer'] + '。' + interruption['diagnosticBoundary'], '',

@@ -1,8 +1,12 @@
 import Foundation
 import Network
-import Darwin
 
 final class NativeServer {
+  // This identifies the Runner process, not the device's kernel boot. Keep it
+  // across HTTP reconnects and execution-session replacement; a new process
+  // (including after device restart) must establish a new control lifetime.
+  private static let physicalProcessGeneration = "ios-native-process:" + UUID().uuidString.lowercased()
+
   private struct Request {
     let path: String
     let params: [String: Any]
@@ -317,27 +321,12 @@ final class NativeServer {
     try jsonObject(JSONEncoder().encode(value))
   }
 
-  private func deviceBootIdentity() -> String? {
-    #if targetEnvironment(simulator)
-    // A simulator sees the host kernel. Its lifetime is bound by the Go provider.
-    return nil
-    #else
-    var bytes = [UInt8](repeating: 0, count: MemoryLayout<uuid_string_t>.size)
-    var length = bytes.count
-    let status = bytes.withUnsafeMutableBytes {
-      sysctlbyname("kern.bootsessionuuid", $0.baseAddress, &length, nil, 0)
-    }
-    guard status == 0, length == bytes.count, bytes.last == 0,
-          let identity = String(bytes: bytes.dropLast(), encoding: .utf8),
-          UUID(uuidString: identity) != nil else { return nil }
-    return identity
-    #endif
-  }
-
   private func hello(_ current: Runtime) throws -> [String: Any] {
     var value: [String: Any] = ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
       "session": try object(current.session.status()), "capabilities": current.capabilities]
-    if let identity = deviceBootIdentity() { value["bootIdentity"] = identity }
+    #if !targetEnvironment(simulator)
+    value["bootIdentity"] = Self.physicalProcessGeneration
+    #endif
     return value
   }
 

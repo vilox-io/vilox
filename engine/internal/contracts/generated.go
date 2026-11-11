@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "84da56395ba0d258738d1a96470e3c0c82edae8cff069be1b8d9484773812bf3"
-const NativeSchemaHash = "a3fa20b06f199a447e49c8ff8f9721b3b0ac66d7e16e392d20b61bc9c2d31b3d"
+const SchemaHash = "1fb2a1d31b548da22dcf878c958ebcc0b40c104d5aade9996de59528e4e1f49e"
+const NativeSchemaHash = "454c76962d9102e0489e7495c5abe611f2cb00a29f5d96bc9b449a0b9cddd217"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1506,6 +1506,12 @@ type DeviceControl struct {
 	CheckedAt string `json:"checkedAt"`
 	Basis     string `json:"basis"`
 	SessionID string `json:"sessionId,omitempty,omitzero"`
+}
+type DeviceOccupancy struct {
+	DeviceID    string `json:"deviceId"`
+	HoldID      string `json:"holdId"`
+	WorkspaceID string `json:"workspaceId"`
+	OwnerKind   string `json:"ownerKind"`
 }
 type DeviceOperation struct {
 	OperationID string `json:"operationId"`
@@ -3988,15 +3994,16 @@ type StudioSessionsPage struct {
 	Rejected   []StudioRejectedDocument `json:"rejected,omitempty,omitzero"`
 }
 type StudioSnapshot struct {
-	SchemaHash   string               `json:"schemaHash"`
-	AsOf         string               `json:"asOf"`
-	Workspaces   []Workspace          `json:"workspaces"`
-	Devices      []Device             `json:"devices"`
-	Candidates   []DiscoveryCandidate `json:"candidates"`
-	ManualHolds  []Hold               `json:"manualHolds"`
-	Preparations []PreparationSummary `json:"preparations"`
-	Revisions    StudioRevisions      `json:"revisions"`
-	Pages        map[string]any       `json:"pages"`
+	SchemaHash        string               `json:"schemaHash"`
+	AsOf              string               `json:"asOf"`
+	Workspaces        []Workspace          `json:"workspaces"`
+	Devices           []Device             `json:"devices"`
+	DeviceOccupancies []DeviceOccupancy    `json:"deviceOccupancies"`
+	Candidates        []DiscoveryCandidate `json:"candidates"`
+	ManualHolds       []Hold               `json:"manualHolds"`
+	Preparations      []PreparationSummary `json:"preparations"`
+	Revisions         StudioRevisions      `json:"revisions"`
+	Pages             map[string]any       `json:"pages"`
 }
 type StudioStatus struct {
 	ProtocolVersion    string `json:"protocolVersion"`
@@ -4465,4 +4472,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "b62025a564be3619a6c6f4b35d76e49039cc7768e5292833da764cbd9f4f7292", "ios": "b081841cb5cffa32ae611572156791ac50cad218d93b830b58d168e6733577d5", "harmony": "9910f18e84ed34bb5c0028e6eac9a77191d66323530125e22fc9254dacf360d4"}
+var NativeSourceHashes = map[string]string{"android": "3cb367406b5d57f77862deee9f3c0b8ef41926b0c93574d33fd87b60857fca97", "ios": "3aedee95e7baefd8dfd3c4c6cf0dbd5fedb1fd82e8d6c4a31cd3f43b2d2b22e5", "harmony": "e9ff32fa7ca2d81c687dc29d08ce5d7dd0be5556b29d593316728c71be0121f8"}

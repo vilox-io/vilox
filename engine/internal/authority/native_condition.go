@@ -62,6 +62,9 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	if err != nil {
 		return result, nil, err
 	}
+	if err := scope.bindPrimaryApp(bounded); err != nil {
+		return result, nil, err
+	}
 	bounded = executiontrace.Bind(bounded, attempt, scope.device.DeviceID)
 	defer executiontrace.Stage(bounded, "native.condition.total")()
 	condition := request.Condition
@@ -133,12 +136,20 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 		started := time.Now()
 		state, readErr := scope.readFacts(bounded, policy.complete, policy.capture)
 		finishedAt := store.Now()
+		// Launch acceptance may precede the target App's foreground window.
+		// Only this exact rejection carries a validated current sample; joined
+		// errors and failed native reads remain unavailable. Foreign App facts
+		// never satisfy even negative visibility or keyboard expectations.
+		outsideApp := readErr == errNativeAppOutOfScope
+		if outsideApp {
+			readErr = nil
+		}
 		if readErr != nil {
 			if nativeConditionCaptureInvalidated(readErr) {
 				result.State = contracts.Observation{}
 				invalidatedAt = finishedAt
 			}
-			if request.TimeoutMs == 0 || ObservationFailureCode(readErr) != "OBSERVATION_CAPTURE_CHANGED" {
+			if request.TimeoutMs == 0 || !scope.resampleCapture(readErr) {
 				return publish(readErr, "read", started.UTC().Format(time.RFC3339Nano), finishedAt)
 			}
 		} else {
@@ -149,7 +160,10 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 				"treeStructure": state.TreeStructure, "treeComplete": state.TreeComplete, "keyboardVisible": state.KeyboardVisible,
 				"captureStartedAt": started.UTC().Format(time.RFC3339Nano), "capturedAt": capturedAt})
 			predicate := executiontrace.Stage(bounded, "selector.predicate")
-			result.Matched, result.ConditionErr = NativeCondition(state, request)
+			result.Matched, result.ConditionErr = false, nil
+			if !outsideApp {
+				result.Matched, result.ConditionErr = NativeCondition(state, request)
+			}
 			predicate()
 			// Preserve unavailable fields as source evidence. The check owner
 			// reports their predicate error; they never become false or retry.
@@ -171,6 +185,9 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 // changed capture. Retain that invalidation without changing the outer failure
 // code, which determines whether the caller may continue reading.
 func nativeConditionCaptureInvalidated(err error) bool {
+	if err == errNativeFrameIdentityChanged {
+		return true
+	}
 	if failure, ok := err.(*providers.NativeReadFailure); ok && providers.NativeReadFailureCode(failure) == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
 		return true
 	}

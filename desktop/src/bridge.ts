@@ -97,8 +97,9 @@ export async function subscribe(
   workspaceId: string,
   onChange: (event: Event) => void,
   onOffline: () => void,
+  after = snapshotCursors.get(workspaceId) ?? "0",
 ): Promise<() => void> {
-  const asOf = snapshotCursors.get(workspaceId) ?? "0";
+  const asOf = after;
   if (native()) return subscribeNative(workspaceId, asOf, onChange, onOffline);
   const events = new EventSource(
     "/__vilox/events?workspace=" +

@@ -1,5 +1,6 @@
 import { NativeReadAbandoned } from './NativeUiTest';
-import { UiTestBackend, NativePoint, NativeComponentHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage } from './UiTestBackend';
+import { EditorLayoutFailure } from './EditorLayout';
+import { UiTestBackend, NativePoint, NativeComponentHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
@@ -100,7 +101,7 @@ export class NativeExecutor implements ActPort {
       result[operation] = capability;
     }
     result['act'] = { operation: 'act', status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc',
-      basis: 'Local portable selectors and UiTest window/hash revalidation; focused editor reads use window-local inventory where supplied, while the public API26 Driver retains merged coverage. SDK completion is input evidence, not business consumption or a render-frame/transparent-overlay guarantee. Pointer guards run before each atomic SDK call; UiTest exposes no per-pointer callback or in-flight geometry/cancel boundary within longClick, doubleClick, swipe, drag or multi-pointer injection. Minimum longPress is 1500ms; doubleTap uses the SDK interval; swipe/drag/pinch durations map to integer 200..40000px/s and reject outside that range. Directional swipe requires a selector container. Regex accepts a linear RE2 subset; plaintext valueEquals and keys text mode are unavailable.',
+      basis: 'Local portable selectors and UiTest window/hash revalidation; editor identity reads use the official unfiltered window inventory under the owning deadline; pointer visibility comes only from merged screen captures. SDK completion is input evidence, not business consumption or a render-frame/transparent-overlay guarantee. Pointer guards run before each atomic SDK call; UiTest exposes no per-pointer callback or in-flight geometry/cancel boundary within longClick, doubleClick, swipe, drag or multi-pointer injection. Minimum longPress is 1500ms; doubleTap uses the SDK interval; swipe/drag/pinch durations map to integer 200..40000px/s and reject outside that range. Directional swipe requires a selector container. Regex accepts a linear RE2 subset; plaintext valueEquals and keys text mode are unavailable.',
       actSupport: {
         actions: ['tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'drag', 'scrollUntil', 'pinch', 'setChecked'],
         selectorFields: ['id', 'class', 'package', 'role', 'text', 'label', 'hint', 'enabled', 'visible', 'clickable', 'checked', 'focused', 'scrollable', 'selected', 'editable'],
@@ -169,7 +170,10 @@ export class NativeExecutor implements ActPort {
         globalWindowFound: globalWindowFound, globalFocusedApp: globalFocusedApp,
         elapsedMs: Math.max(0, actNow() - started), sessionState: this.session.status().state,
         completedEffects: task.completedEffects, inputInFlight: task.inFlight, sdkCode: nativeSDKCode(error),
-        failure: error instanceof ActFailure ? error.code : error instanceof NativeTargetChanged ? 'CAPTURE_CHANGED' : undefined }));
+        failure: error instanceof ActFailure ? error.code : error instanceof NativeTargetChanged ? 'CAPTURE_CHANGED' : undefined,
+        editorReadStage: error instanceof EditorLayoutFailure ? error.stage : undefined,
+        editorReadExitCode: error instanceof EditorLayoutFailure ? error.exitCode : undefined,
+        editorReadBytes: error instanceof EditorLayoutFailure ? error.bytes : undefined }));
     };
     try {
       await requireFocusedApp(true);
@@ -185,7 +189,7 @@ export class NativeExecutor implements ActPort {
       let screen: LayoutSnapshot | undefined;
       try {
         phase = 'layout'; readAPI = 'UiTestBackend.layout';
-        layout = await this.layout(app, sequence, size.x, size.y, purpose, undefined, timing); current();
+        layout = await this.layout(app, sequence, size.x, size.y, purpose, undefined, timing, 'layout', task.deadline); current();
         if (layout.basis === LayoutBasis.WindowLocal) {
           phase = 'screen_layout';
           screen = await this.layout(app, sequence + ':screen', size.x, size.y, LayoutReadPurpose.Screen, undefined, timing, 'screenLayout');
@@ -446,9 +450,9 @@ export class NativeExecutor implements ActPort {
   }
   discardRead(): void { this.pendingCandidate = undefined; this.pendingCapture = undefined; }
   private async layout(app: string, sequence: string, width: number, height: number, purpose: LayoutReadPurpose,
-    driver?: UiTestBackend, timing?: ActStageTimer, prefix: string = 'layout'): Promise<LayoutSnapshot> {
+    driver?: UiTestBackend, timing?: ActStageTimer, prefix: string = 'layout', deadline?: number): Promise<LayoutSnapshot> {
     timing?.start(prefix + 'Read');
-    const read = await (driver === undefined ? this.driver : driver).layout(purpose);
+    const read = await (driver === undefined ? this.driver : driver).layout(purpose, deadline);
     timing?.start(prefix + 'Parse');
     if (purpose === LayoutReadPurpose.Screen && read.basis !== LayoutBasis.Merged) { throw new Error('screen layout basis unavailable'); }
     return parseNativeLayoutRead(read, app, sequence, width, height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
@@ -521,47 +525,106 @@ export class NativeExecutor implements ActPort {
         elapsedMs: Math.max(0, actNow() - started), admitted: admitted }));
     }
   }
-  private async find(selector: Selector | undefined, command: NativeCommand): Promise<NativeComponentHandle> {
+  private async find(capturedSelector: Selector | undefined, command: NativeCommand): Promise<NativeComponentHandle> {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('capturedTarget');
     let outcome = 'failed'; let failedStage: string | undefined; let failure: string | undefined;
     let sdkCode: number | undefined; let lookupShape: ComponentLookupShape | undefined; let targetCount: number | undefined;
+    let selectorKind: ComponentSelectorKind | undefined; let failureBasis: string | undefined;
+    let selectorAccessibilityCount: number | undefined;
+    let bindingIdentity: LayoutIdentity | undefined; let bindingSelector: NativeComponentSelector | undefined;
+    let guardLayout: LayoutCapture | undefined; let guardPhase: string | undefined;
+    let guardSelectorCount: number | undefined; let guardIdentityCount: number | undefined; let guardFailure: string | undefined;
     try {
-      const captured = this.capturedTarget(selector, command);
+      const captured = this.capturedTarget(capturedSelector, command);
       const source = captured.frame; const expected = captured.node; const identity = captured.identity;
-      // Only Component binding consumes an int32 AX selector. Coordinate
-      // primitives retain the full window/hash/AX tuple without narrowing it.
-      if (identity.accessibilityId.length > 10 || Number(identity.accessibilityId) > 2147483647) {
-        if (this.actFrame !== undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-        throw new Error('UiTest selector cannot represent captured accessibility identity');
-      }
+      bindingIdentity = identity;
       timing.start('beforeLayout');
       const before = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen);
+      timing.start('selectorExpression');
+      // Choose once from the fresh guard snapshot, before any SDK lookup.
+      // An int32 AX value may alias a different window's node; its numeric
+      // representability alone cannot admit that global selector domain.
+      selectorAccessibilityCount = this.accessibilityCount(before, identity.accessibilityId);
+      let selector: NativeComponentSelector;
+      if (identity.accessibilityId.length <= 10 && Number(identity.accessibilityId) <= 2147483647 && selectorAccessibilityCount === 1) {
+        selector = { kind: ComponentSelectorKind.AccessibilityId, value: identity.accessibilityId };
+      } else {
+        if (expected.unavailableFields?.includes('id')) {
+          failureBasis = 'selector_fact_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+        }
+        if (typeof expected.id !== 'string' || expected.id.length === 0) {
+          failureBasis = 'selector_unrepresentable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+        }
+        selector = { kind: ComponentSelectorKind.ResourceId, value: expected.id };
+      }
+      selectorKind = selector.kind;
+      bindingSelector = selector;
       timing.start('beforeTargetGuard');
-      this.currentBindingTarget(before, identity, expected, command.targetGuard);
-      // This selector is the captured numeric accessibility ID. UiTest
-      // retains the returned widget's native hash and
-      // window identity through its eventual click/text-edit dispatch.
+      guardLayout = before; guardPhase = 'before';
+      this.currentBindingTarget(before, identity, expected, command.targetGuard, selector);
+      // The SDK query must have one candidate in its complete selector domain.
+      // Its returned handle retains native window/hash identity through click.
+      // A resource ID expresses a public string selector, never the uint64 AX
+      // value narrowed to int32 or an unguarded coordinate substitute.
       timing.start('selectorLookup');
-      const targets = await this.driver.findComponents(identity.accessibilityId, source.app, () => {
+      const targets = await this.driver.findComponents(selector, source.app, () => {
         if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { throw new Error('native sessionId changed during lookup'); }
       }, (value: ComponentLookupStage): void => { timing.start('selectorLookup.' + value); });
       targetCount = targets.length;
       timing.start('lookupTargetGuard');
-      if (this.actFrame !== undefined && targets.length > 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-      if (targets.length !== 1) { throw new NativeTargetChanged('native accessibility binding is absent or ambiguous'); }
+      if (targets.length > 1 && (this.actFrame !== undefined || selector.kind === ComponentSelectorKind.ResourceId)) {
+        failureBasis = 'selector_ambiguous'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+      }
+      if (targets.length !== 1) { throw new NativeTargetChanged('native component binding is absent or ambiguous'); }
       const target = targets[0];
       timing.start('boundIdentity');
-      if (String(await target.getId()) !== identity.accessibilityId) { throw new NativeTargetChanged('bound native target changed'); }
-      // The SDK handle is bound to this numeric ID and its native window/hash.
-      // The complete layout pair below verifies all captured target facts;
-      // per-field getters would refresh that inventory repeatedly.
+      const binding = await target.getBindingFacts();
+      if (typeof binding.value !== 'string') {
+        failureBasis = 'bound_selector_fact_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+      }
+      if (binding.value !== selector.value) { throw new NativeTargetChanged('bound native selector changed'); }
+      if (selector.kind === ComponentSelectorKind.ResourceId) {
+        timing.start('boundResourceFacts');
+        const facts = binding.resource;
+        if (facts === undefined || typeof facts.type !== 'string' || typeof facts.text !== 'string' || facts.bounds === undefined || facts.bounds === null) {
+          failureBasis = 'bound_resource_facts_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+        }
+        const bounds = [facts.bounds.left, facts.bounds.top, facts.bounds.right, facts.bounds.bottom];
+        if (!bounds.every((value: number): boolean => Number.isSafeInteger(value)) || bounds[2] < bounds[0] || bounds[3] < bounds[1]) {
+          failureBasis = 'bound_resource_bounds_invalid'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+        }
+        // Apply the same display clipping as the merged layout parser. These
+        // bounds prove correspondence; input still belongs to Component.click.
+        const clipped = [Math.max(0, Math.min(source.width, bounds[0])), Math.max(0, Math.min(source.height, bounds[1])),
+          Math.max(0, Math.min(source.width, bounds[2])), Math.max(0, Math.min(source.height, bounds[3]))];
+        if (facts.type !== expected.class || facts.text !== expected.text || JSON.stringify(clipped) !== JSON.stringify(expected.bounds)) {
+          throw new NativeTargetChanged('bound native resource facts changed');
+        }
+      }
+      // Both captures keep the complete original window/hash/AX tuple and all
+      // targetGuard facts. SDK handle getters cannot replace that identity.
       timing.start('afterLayout');
       const after = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen);
       timing.start('afterTargetGuard');
-      this.currentBindingTarget(after, identity, expected, command.targetGuard);
+      guardLayout = after; guardPhase = 'after';
+      this.currentBindingTarget(after, identity, expected, command.targetGuard, selector);
       outcome = 'completed'; return target;
     } catch (error) {
       failedStage = timing.current(); sdkCode = nativeSDKCode(error as Object);
+      if ((failedStage === 'beforeTargetGuard' || failedStage === 'afterTargetGuard') &&
+          guardLayout !== undefined && bindingIdentity !== undefined && bindingSelector !== undefined) {
+        // Diagnose only the snapshot already consumed by the failed guard.
+        // Counts and the native tuple distinguish selector-domain aliases from
+        // duplicate exact identities without exposing resource IDs or text.
+        const identity = bindingIdentity; const selector = bindingSelector;
+        guardSelectorCount = selector.kind === ComponentSelectorKind.AccessibilityId ? this.accessibilityCount(guardLayout, identity.accessibilityId) :
+          guardLayout.nodes.filter((node: UINode): boolean => node.id === selector.value).length;
+        guardIdentityCount = guardLayout.identities.filter((value: LayoutIdentity): boolean => sameLayoutIdentity(identity, value)).length;
+        guardFailure = error instanceof ActFailure ? error.code : error instanceof NativeTargetChanged ? 'CAPTURE_CHANGED' : 'TARGET_GUARD_FAILED';
+        failureBasis = guardSelectorCount > 1 ? 'selector_domain_ambiguous' : guardSelectorCount !== 1 ? 'selector_cardinality_changed' :
+          guardIdentityCount > 1 ? 'identity_ambiguous' : guardIdentityCount !== 1 ? 'identity_cardinality_changed' :
+          error instanceof NativeTargetChanged ? 'target_facts_changed' : 'target_guard_failed';
+      }
       failure = error instanceof NativeTargetChanged ? 'target_changed' : error instanceof ActFailure ? 'act_rejected' :
         error instanceof NativeAPIFailure ? 'sdk_exception' : error instanceof NativeComponentLookupFailure ? 'lookup_response_invalid' : 'failed';
       if (error instanceof NativeComponentLookupFailure) { lookupShape = error.shape; }
@@ -575,7 +638,11 @@ export class NativeExecutor implements ActPort {
         clock: 'device_uptime_ms', stageRelation: 'exclusive', parentRelation: 'included_in_input_execute',
         startMs: started, endMs: ended, elapsedMs: Math.max(0, ended - started), stageMs: timing.stageMs,
         stageSpans: timing.stageSpans, outcome: outcome, failedStage: failedStage, failure: failure,
-        sdkCode: sdkCode, lookupShape: lookupShape, targetCount: targetCount }));
+        sdkCode: sdkCode, lookupShape: lookupShape, targetCount: targetCount, selectorKind: selectorKind,
+        selectorAccessibilityCount: selectorAccessibilityCount, failureBasis: failureBasis,
+        guardPhase: guardSelectorCount === undefined ? undefined : guardPhase,
+        guardIdentity: guardSelectorCount === undefined ? undefined : bindingIdentity,
+        guardSelectorCount: guardSelectorCount, guardIdentityCount: guardIdentityCount, guardFailure: guardFailure }));
     }
   }
   private accessibilityCount(layout: LayoutCapture, id: string): number {
@@ -591,12 +658,14 @@ export class NativeExecutor implements ActPort {
     if (indices.length !== 1) { throw new NativeTargetChanged('captured native identity disappeared or became ambiguous'); }
     this.currentTargetFacts(layout.nodes[indices[0]], expected, plan);
   }
-  private currentBindingTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode, plan: NativeTargetGuard | undefined): void {
-    // Numeric Component lookup must be unique in its SDK scope. A coordinate
-    // guard instead consumes the exact captured tuple and never does that lookup.
-    const count = this.accessibilityCount(layout, identity.accessibilityId);
-    if (this.actFrame !== undefined && count > 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    if (count !== 1) { throw new NativeTargetChanged('native accessibility selector became absent or ambiguous'); }
+  private currentBindingTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode, plan: NativeTargetGuard | undefined, selector: NativeComponentSelector): void {
+    // The snapshot must associate this expressible selector with the original
+    // exact tuple. Resource lookup additionally proves uniqueness across all
+    // SDK windows; the scoped capture cannot conceal a global SDK collision.
+    const count = selector.kind === ComponentSelectorKind.AccessibilityId ? this.accessibilityCount(layout, identity.accessibilityId) :
+      layout.nodes.filter((node: UINode): boolean => node.id === selector.value).length;
+    if (count > 1 && (this.actFrame !== undefined || selector.kind === ComponentSelectorKind.ResourceId)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    if (count !== 1) { throw new NativeTargetChanged('native selector became absent or ambiguous'); }
     this.currentTarget(layout, identity, expected, plan);
   }
   private currentTargetFacts(actual: UINode, expected: UINode, plan: NativeTargetGuard | undefined): void {
@@ -664,7 +733,7 @@ export class NativeExecutor implements ActPort {
     const expected = selected[0];
     const identity = frame.identities[frame.nodes.indexOf(expected)];
     const purpose = readback ? LayoutReadPurpose.Editor : frame.layoutPurpose;
-    const layout = await this.layout(frame.app, frame.sequence, frame.width, frame.height, purpose);
+    const layout = await this.layout(frame.app, frame.sequence, frame.width, frame.height, purpose, undefined, undefined, 'layout', task.deadline);
     this.session.check(task);
     const nodes = layout.nodes.filter((_: UINode, index: number): boolean => sameLayoutIdentity(identity, layout.identities[index]));
     this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
@@ -787,7 +856,7 @@ export class NativeExecutor implements ActPort {
     const window = await this.textInputRead(this.driver.findWindow({ bundleName: frame.app, focused: true }), command.sessionId, guard);
     guard.expect(window !== null, TextInputCheck.Foreground);
   }
-  private async textInputState(command: NativeCommand, frame: NodeFrame, purpose: TextInputReadPurpose,
+  private async textInputState(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, purpose: TextInputReadPurpose,
     guard: TextInputGuard): Promise<TextInputState> {
     const params = command.params as Params;
     const index = frame.nodes.findIndex((node: UINode) => node.nodeId === params.selector?.nodeId);
@@ -802,7 +871,7 @@ export class NativeExecutor implements ActPort {
     // logical ID after an earlier step changed the UI.
     guard.reading(TextInputCheck.Layout, TextInputReadAPI.Layout);
     const readPurpose = purpose === TextInputReadPurpose.Focus ? frame.layoutPurpose : LayoutReadPurpose.Editor;
-    const layout = parseNativeLayoutRead(await this.textInputRead(this.driver.layout(readPurpose), command.sessionId, guard),
+    const layout = parseNativeLayoutRead(await this.textInputRead(this.driver.layout(readPurpose, task.deadline), command.sessionId, guard),
       frame.app, frame.sequence, frame.width, frame.height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
     const indices: Array<number> = [];
     for (let offset = 0; offset < layout.identities.length; offset++) {
@@ -895,7 +964,7 @@ export class NativeExecutor implements ActPort {
       const selector = (command.params as Params).selector;
       const captured = frame.nodes.find((node: UINode) => node.nodeId === selector?.nodeId);
       if (captured?.focused) {
-        const state = await this.textInputState(command, frame, TextInputReadPurpose.Focus, guard);
+        const state = await this.textInputState(command, task, frame, TextInputReadPurpose.Focus, guard);
         if (state.focused) { this.textInputPhase(progress, TextInputStep.Focus, TextInputPhase.Admitted, state); return undefined; }
       }
       // Ordinary selector admission already checks the captured tuple and
@@ -917,7 +986,7 @@ export class NativeExecutor implements ActPort {
     const guard = new TextInputGuard(step, progress.lastCompletedStep);
     let action: () => Promise<void>;
     try {
-      const state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard);
+      const state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, guard);
       if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
       action = prepare(state);
       this.textInputPhase(progress, step, TextInputPhase.Admitted, state);
@@ -928,7 +997,7 @@ export class NativeExecutor implements ActPort {
     progress: TextInputProgress): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(TextInputStep.SelectAll, progress.lastCompletedStep);
     let state: TextInputState;
-    try { state = await this.textInputState(command, frame, TextInputReadPurpose.Edit, guard); }
+    try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
     this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.Admitted, state);
     // This fresh bound-target read proves there is nothing to delete. An
@@ -943,11 +1012,11 @@ export class NativeExecutor implements ActPort {
     return this.textInputStep(command, task, frame, progress, TextInputStep.Delete, undefined,
       () => () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL));
   }
-  private async textInputReadback(command: NativeCommand, frame: NodeFrame,
+  private async textInputReadback(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
     progress: TextInputProgress, expected: string | undefined): Promise<OperationCompletion | undefined> {
     const guard = new TextInputGuard(TextInputStep.VerifyFinal, progress.lastCompletedStep);
     let state: TextInputState;
-    try { state = await this.textInputState(command, frame, TextInputReadPurpose.Readback, guard); }
+    try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Readback, guard); }
     catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Readback, error)); }
     this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Readback, state);
     try { if (expected !== undefined) { guard.expect(state.text === expected, TextInputCheck.ReadbackValue); } }
@@ -998,7 +1067,7 @@ export class NativeExecutor implements ActPort {
     // a system password mask. A completed input therefore proves native API
     // completion and the unchanged target, not plaintext equality. Actual
     // values and business effects belong to the author's explicit assertions.
-    failure = await this.textInputReadback(command, frame, progress, params.replace && text.length === 0 ? '' : undefined);
+    failure = await this.textInputReadback(command, task, frame, progress, params.replace && text.length === 0 ? '' : undefined);
     if (failure) { return failure; }
     this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Finished);
     return this.completion('completed', 'text_input_completed_target_verified');

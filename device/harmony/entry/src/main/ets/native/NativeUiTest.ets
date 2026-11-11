@@ -1,11 +1,13 @@
 import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope,
-  LayoutReadPurpose, LayoutBasis, NativeLayoutRead, ComponentLookupStage } from './UiTestBackend';
+  LayoutReadPurpose, LayoutBasis, NativeLayoutRead, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind,
+  NativeComponentBindingFacts, NativeComponentRect } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
 import deviceInfo from '@ohos.deviceInfo';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
+import { EditorLayoutReader } from './EditorLayout';
 
 interface BridgeReply {
   preparationId: string; pid: number;
@@ -25,23 +27,24 @@ export class NativeReadAbandoned extends Error {
 }
 
 // One preparation-owned UiTest process owns every platform handle. The App
-// process owns admission and the current execution task; it never opens a second AAMS
-// connection. No call is retried, including a lost response after native input.
+// process owns admission and the current execution task. Editor identity uses
+// the read-only unfiltered CLI inventory in that same lane. No input is retried.
 export class NativeUiTest implements UiTestBackend {
   private preparationId: string;
   private objects: UiTestObjects;
   private readCurrent?: () => void;
-  constructor(preparationId: string, objects?: UiTestObjects, readCurrent?: () => void) {
+  private editor: EditorLayoutReader;
+  constructor(preparationId: string, editor: EditorLayoutReader, objects?: UiTestObjects, readCurrent?: () => void) {
     if (!/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('UiTest preparationId invalid'); }
     this.preparationId = preparationId;
     this.objects = objects === undefined ? { driver: '', temporary: [], observer: '', changes: new ComponentChanges() } : objects;
-    this.readCurrent = readCurrent;
+    this.readCurrent = readCurrent; this.editor = editor;
   }
   // Observation gets a local facade, not a second native driver or AAMS
   // connection. Input and cleanup always use the preparation-owned instance.
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.App; }
   forObservation(current: () => void): NativeUiTest {
-    return new NativeUiTest(this.preparationId, this.objects, current);
+    return new NativeUiTest(this.preparationId, this.editor, this.objects, current);
   }
   private async request(route: string, caller: string, args?: Array<Object>): Promise<BridgeReply> {
     const finished = executionStage(this.preparationId, 'bridge.' + route);
@@ -88,6 +91,7 @@ export class NativeUiTest implements UiTestBackend {
     return this.objects.driver;
   }
   async cleanup(drain: boolean = false): Promise<void> {
+    this.editor.confirmSettled();
     // A missing/failed read reply may leave no returned handles while the
     // synchronous bridge is still executing. Observation requires its real
     // serialized cleaner response even for an empty handle list.
@@ -133,13 +137,13 @@ export class NativeUiTest implements UiTestBackend {
   async waitForChange(generation: string, maximumMs: number): Promise<void> {
     await this.componentEvents(generation, maximumMs);
   }
-  async layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead> {
-    const editor = purpose === LayoutReadPurpose.Editor;
-    const value = (await this.request(editor ? 'window-layout' : 'layout', '')).layout;
+  async layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead> {
+    if (purpose === LayoutReadPurpose.Editor) { return this.editor.read(deadline, this.readCurrent); }
+    const value = (await this.request('layout', '')).layout;
     if (typeof value !== 'object' || value === null) { throw new Error('UiTest hierarchy unavailable'); }
     const bytes = JSON.stringify(value);
     if (bytes.length > 8 * 1024 * 1024) { throw new Error('UiTest hierarchy budget exceeded'); }
-    return { text: bytes, basis: editor ? LayoutBasis.WindowLocal : LayoutBasis.Merged };
+    return { text: bytes, basis: LayoutBasis.Merged };
   }
   async screenshot(): Promise<ArrayBuffer> {
     const value = (await this.request('screenshot', await this.driverRef())).screenshot;
@@ -155,23 +159,27 @@ export class NativeUiTest implements UiTestBackend {
     if (ref === null) { return null; }
     return new NativeWindow(this, this.handle(ref, 'UiWindow'));
   }
-  async findComponents(accessibilityId: string, app: string, current: () => void,
+  async findComponents(binding: NativeComponentSelector, app: string, current: () => void,
     stage?: (value: ComponentLookupStage) => void): Promise<Array<NativeComponent>> {
-    // The capture can contain uint64 Web AX IDs, but this official selector
-    // consumes int32_t. Reject before any RPC; never truncate or substitute IDs.
     stage?.(ComponentLookupStage.Identity);
-    if (!/^(0|[1-9][0-9]{0,9})$/.test(accessibilityId) || Number(accessibilityId) > 2147483647) { throw new Error('UiTest selector cannot represent captured accessibility identity'); }
     stage?.(ComponentLookupStage.InitialCurrent); current();
     stage?.(ComponentLookupStage.SelectorCreate);
-    const selectorRef = await this.call<string>('On.accessibilityId', 'On#seed', [Number(accessibilityId)]);
+    const selectorRef = binding.kind === ComponentSelectorKind.AccessibilityId ?
+      await this.call<string>('On.accessibilityId', 'On#seed', [Number(binding.value)]) :
+      await this.call<string>('On.id', 'On#seed', [binding.value]);
     stage?.(ComponentLookupStage.SelectorHandle);
     const selector = this.handle(selectorRef, 'On');
     stage?.(ComponentLookupStage.SelectorCurrent); current();
-    stage?.(ComponentLookupStage.WindowScope);
-    const scopedRef = await this.call<string>('On.inWindow', selector, [app]);
-    stage?.(ComponentLookupStage.WindowScopeHandle);
-    const scoped = this.handle(scopedRef, 'On');
-    stage?.(ComponentLookupStage.WindowScopeCurrent); current();
+    let scoped = selector;
+    if (binding.kind === ComponentSelectorKind.AccessibilityId) {
+      stage?.(ComponentLookupStage.WindowScope);
+      const scopedRef = await this.call<string>('On.inWindow', selector, [app]);
+      stage?.(ComponentLookupStage.WindowScopeHandle);
+      scoped = this.handle(scopedRef, 'On');
+      stage?.(ComponentLookupStage.WindowScopeCurrent); current();
+    }
+    // Resource IDs must be unique across the entire SDK window domain. Do not
+    // hide collisions in a foreign window with an App/UID scope predicate.
     stage?.(ComponentLookupStage.Driver);
     const driver = await this.driverRef();
     stage?.(ComponentLookupStage.DriverCurrent); current();
@@ -186,7 +194,7 @@ export class NativeUiTest implements UiTestBackend {
     if (!Array.isArray(values)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
     if (values.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
     stage?.(ComponentLookupStage.Materialize);
-    return values.map((value: string) => new NativeComponent(this, this.handle(value, 'Component')));
+    return values.map((value: string) => new NativeComponent(this, this.handle(value, 'Component'), binding.kind));
   }
   async getDisplaySize(): Promise<Point> { return this.call<Point>('Driver.getDisplaySize', await this.driverRef(), []); }
   async getDisplayRotation(): Promise<number> { return this.call<number>('Driver.getDisplayRotation', await this.driverRef(), []); }
@@ -220,8 +228,20 @@ export class NativeWindow implements NativeWindowHandle {
 export class NativeComponent implements NativeComponentHandle {
   private bridge: NativeUiTest;
   private ref: string;
-  constructor(bridge: NativeUiTest, ref: string) { this.bridge = bridge; this.ref = ref; }
-  async getId(): Promise<number> { return this.bridge.call<number>('Component.getAccessibilityId', this.ref, []); }
+  private kind: ComponentSelectorKind;
+  constructor(bridge: NativeUiTest, ref: string, kind: ComponentSelectorKind) { this.bridge = bridge; this.ref = ref; this.kind = kind; }
+  async getBindingFacts(): Promise<NativeComponentBindingFacts> {
+    if (this.kind === ComponentSelectorKind.AccessibilityId) {
+      const value = await this.bridge.call<number>('Component.getAccessibilityId', this.ref, []);
+      if (!Number.isInteger(value) || value < 0 || value > 2147483647) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
+      return { value: String(value) };
+    }
+    const value = await this.bridge.call<string>('Component.getId', this.ref, []);
+    const type = await this.bridge.call<string>('Component.getType', this.ref, []);
+    const text = await this.getText();
+    const bounds = await this.bridge.call<NativeComponentRect>('Component.getBounds', this.ref, []);
+    return { value: value, resource: { type: type, text: text, bounds: bounds } };
+  }
   async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }

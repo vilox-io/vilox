@@ -101,8 +101,13 @@ function rootRendered(document, path) {
   return true;
 }
 function targetUncovered(document, path, root, element) {
-  const box = element.getBoundingClientRect();
-  return targetPointUncovered(document, path, root, element, box.x + box.width / 2, box.y + box.height / 2);
+  const box = element.getBoundingClientRect(), view = element.ownerDocument.defaultView;
+  // A partly visible target can have its full-box center outside the viewport.
+  // Hit-test the visible intersection; actual overlays still reject the input.
+  const left = Math.max(0, box.left), top = Math.max(0, box.top);
+  const right = Math.min(view.innerWidth, box.right), bottom = Math.min(view.innerHeight, box.bottom);
+  if (right <= left || bottom <= top) return false;
+  return targetPointUncovered(document, path, root, element, (left + right) / 2, (top + bottom) / 2);
 }
 function targetPointUncovered(document, path, root, element, x, y) {
   const hit = (root.elementFromPoint ? root : element.ownerDocument).elementFromPoint(x, y);

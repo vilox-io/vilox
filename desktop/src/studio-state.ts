@@ -7,6 +7,7 @@ import {
 import type {
   Workspace,
   Device,
+  DeviceOccupancy,
   DiscoveryCandidate,
   Hold,
   PreparationSummary,
@@ -31,6 +32,7 @@ export interface StudioState {
   workspaces: Workspace[];
   workspace: string;
   devices: Device[];
+  deviceOccupancies: DeviceOccupancy[];
   candidates: DiscoveryCandidate[];
   manualHolds: Hold[];
   preparations: PreparationSummary[];
@@ -70,6 +72,7 @@ export function createStudioStore(workspace: string, startupComplete: boolean) {
     startupComplete,
     workspaces: [],
     devices: [],
+    deviceOccupancies: [],
     candidates: [],
     manualHolds: [],
     preparations: [],

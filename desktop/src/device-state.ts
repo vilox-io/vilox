@@ -1,4 +1,4 @@
-import type { Device, Hold, PreparationSummary } from "./generated/protocol";
+import type { Device, DeviceOccupancy, Hold, PreparationSummary, Workspace } from "./generated/protocol";
 
 const nativeOperations = ["observe", "tap", "type", "key", "swipe", "gesture"];
 
@@ -9,6 +9,16 @@ export function deviceLabel(device?: Device, deviceId = device?.deviceId ?? "") 
   const platform = { android: "Android", ios: "iOS", harmony: "HarmonyOS" }[device.platform];
   const kind = device.kind === "simulator" ? "模拟器" : device.kind === "physical" ? "真机" : "环境待确认";
   return `${platform} · ${kind} · ${deviceId.slice(-8)}`;
+}
+
+// Only the current hold projection and authorized workspace list can name an
+// owner. Preparation provenance and loaded run history do not establish it.
+export function deviceOccupancyLabel(device: Device, occupancies: DeviceOccupancy[], workspaces: Workspace[], workspace: string) {
+  if (!device.holdId) return "未占用";
+  const occupancy = occupancies.find(item => item.deviceId === device.deviceId && item.holdId === device.holdId);
+  const owner = occupancy && workspaces.find(item => item.workspaceId === occupancy.workspaceId);
+  if (!owner) return "占用中";
+  return owner.workspaceId === workspace ? "当前项目占用" : `由 ${owner.name} 占用`;
 }
 
 export function canObserve(device: Device) {
@@ -43,6 +53,9 @@ export function deviceState(
   if (device.control?.status === "reconnecting") {
     return { status: "reconnecting", badge: "running", label: "重连中", detail: "正在恢复此设备的连接，已派发操作不会重发。" };
   }
+  if (device.control?.status === "disconnected" && device.presence?.status === "present") {
+    return { status: "disconnected", badge: "needs_setup", label: "控制未连接", detail: "设备已发现，执行器控制连接已断开，需要接回或恢复执行连接。" };
+  }
   if (device.control?.status === "disconnected" ||
     (device.presence?.status === "absent" && device.control?.status !== "connected")) {
     return { status: "offline", badge: "offline", label: "离线", detail: "设备或控制连接已断开，重连后会重新核对。" };
@@ -54,10 +67,22 @@ export function deviceState(
   if (device.control?.status !== "connected" || device.readiness.program?.status !== "ready") {
     return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "完成系统调试和设备准备后即可使用。" };
   }
+  if (device.holdId) {
+    if (manualHold?.holdId === device.holdId && manualHold.deviceId === device.deviceId &&
+        manualHold.ownerKind === "manual" && manualHold.state === "active") {
+      return { status: "busy", badge: "running", label: "手工控制中", detail: device.activeInputId
+        ? "当前项目的手工操作正在执行，等待原回执后继续控制。"
+        : "当前项目的手工控制会话正在使用此设备，可继续操作或结束控制。" };
+    }
+    return { status: "busy", badge: "running", label: "占用中", detail: "已有任务或控制会话占用此设备，结束原占用后才能开始新的控制或任务。" };
+  }
+  if (device.activeInputId) {
+    return { status: "busy", badge: "running", label: "执行中", detail: "原操作正在执行，等待其完成回执；暂不接受另一条输入。" };
+  }
   if (!nativeOperations.every((operation) => device.capabilities[operation]?.status === "available")) {
     return { status: "unverified", badge: "needs_setup", label: "部分操作可用", detail: "执行连接已建立；可用操作请查看能力清单，运行结果以各次回执与检查为准。" };
   }
-  return { status: "ready", badge: "ready", label: "可测试", detail: "执行连接可用；运行结果以各次回执与检查为准。" };
+  return { status: "ready", badge: "ready", label: "已接入", detail: "执行连接已建立，当前无任务或控制占用；执行时仍须核对当前项目的 App 范围与权限。" };
 }
 
 export function deviceCarriers(device: Device) {

@@ -30,7 +30,7 @@ internal data class BootstrapConfig(
             require(apps.isNotEmpty() && apps.distinct().size == apps.size && apps.all {
                 Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(it)
             }) { "explicit native App scope required" }
-            require(host == "127.0.0.1" && port in 1..65535)
+            require(host == "127.0.0.1" && port == 0)
             require(script == "/data/local/tmp/vilox-app-command-$preparation.sh") { "App script must belong to this preparation" }
             return BootstrapConfig(device, preparation, apps, host, port, script)
         }

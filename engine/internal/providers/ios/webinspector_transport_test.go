@@ -173,8 +173,8 @@ func TestInspectorMissingHardwareNeverReadsAnotherPairRecord(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	connection, err := openPairedInspector(ctx, "selected-phone")
-	if connection != nil || err == nil || err.Error() != "IOS_WEBINSPECTOR_PAIRED_DEVICE_UNAVAILABLE" {
+	connection, err := openPairedInspector(ctx, "selected-phone", "")
+	if connection != nil || err == nil || err.Error() != "IOS_WEBINSPECTOR_NATIVE_HELPER_NOT_CONFIGURED" {
 		t.Fatal(connection, err)
 	}
 	if err := <-done; err != io.EOF {

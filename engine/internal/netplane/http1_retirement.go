@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash"
 	"io"
 	"net/http"
@@ -16,28 +17,32 @@ import (
 // sequence to actual server handler admission. A zero socket-drain tail cannot
 // establish how much of net/http's private read-ahead was a complete request.
 type http1RequestPrefixFacts struct {
-	Producer            string `json:"producer"`
-	ClientBytes         int64  `json:"clientBytes"`
-	ClientSHA256        string `json:"clientSha256"`
-	ParserConsumedBytes int64  `json:"parserConsumedBytes"`
-	RequestBoundary     bool   `json:"requestBoundary"`
-	ParserAcknowledged  bool   `json:"parserAcknowledged"`
-	AdmittedRequests    int64  `json:"admittedRequests"`
-	ReturnedRequests    int64  `json:"returnedRequests"`
-	ParsedRequests      int64  `json:"parsedRequests"`
-	AcknowledgedSHA256  string `json:"acknowledgedSha256"`
-	ParsedSHA256        string `json:"parsedSha256"`
-	RetainedComplete    bool   `json:"retainedComplete"`
-	Error               string `json:"error"`
+	Producer             string `json:"producer"`
+	ClientBytes          int64  `json:"clientBytes"`
+	ClientSHA256         string `json:"clientSha256"`
+	ParserConsumedBytes  int64  `json:"parserConsumedBytes"`
+	RequestBoundary      bool   `json:"requestBoundary"`
+	ParserAcknowledged   bool   `json:"parserAcknowledged"`
+	AdmittedRequests     int64  `json:"admittedRequests"`
+	ReturnedRequests     int64  `json:"returnedRequests"`
+	AbortedRequests      int64  `json:"abortedRequests"`
+	UpgradedRequests     int64  `json:"upgradedRequests"`
+	UpgradeRequestSHA256 string `json:"upgradeRequestSha256"`
+	ParsedRequests       int64  `json:"parsedRequests"`
+	AcknowledgedSHA256   string `json:"acknowledgedSha256"`
+	ParsedSHA256         string `json:"parsedSha256"`
+	RetainedComplete     bool   `json:"retainedComplete"`
+	Error                string `json:"error"`
 }
 
 type http1Retirement struct {
-	prefix             captureBuffer
-	bytes              int64
-	digest             hash.Hash
-	acknowledgments    hash.Hash
-	admitted, returned int64
-	failure            string
+	prefix                                  captureBuffer
+	bytes                                   int64
+	digest                                  hash.Hash
+	acknowledgments                         hash.Hash
+	admitted, returned, aborted, upgraded   int64
+	failure                                 string
+	lastRequestSHA256, upgradeRequestSHA256 string
 }
 
 func newHTTP1Retirement(pool *captureMemory, workspace string) *http1Retirement {
@@ -55,7 +60,18 @@ func (h *http1Retirement) observe(raw []byte) {
 	}
 }
 
-func http1RequestAcknowledgment(r *http.Request, digest hash.Hash) error {
+func (h *http1Retirement) handoff(buffered []byte) error {
+	if h.failure != "" || len(buffered) > h.prefix.Len() || !bytes.Equal(h.prefix.Bytes()[h.prefix.Len()-len(buffered):], buffered) {
+		return errors.New("HTTP1_UPGRADE_BOUNDARY_UNCONFIRMED")
+	}
+	h.prefix.data = h.prefix.data[:h.prefix.Len()-len(buffered)]
+	h.bytes = int64(h.prefix.Len())
+	h.digest = sha256.New()
+	_, _ = h.digest.Write(h.prefix.Bytes())
+	return nil
+}
+
+func http1RequestAcknowledgment(r *http.Request, digest io.Writer) error {
 	headers := r.Header.Clone()
 	headers.Del("Host") // net/http.Server removes Host after readRequest.
 	metadata := struct {
@@ -75,8 +91,17 @@ func http1RequestAcknowledgment(r *http.Request, digest hash.Hash) error {
 
 func (h *http1Retirement) admittedRequest(r *http.Request) {
 	h.admitted++
-	if err := http1RequestAcknowledgment(r, h.acknowledgments); err != nil && h.failure == "" {
+	var writer io.Writer = h.acknowledgments
+	var upgradeHash hash.Hash
+	if isTunnelH2CUpgrade(r) {
+		upgradeHash = sha256.New()
+		writer = io.MultiWriter(writer, upgradeHash)
+	}
+	if err := http1RequestAcknowledgment(r, writer); err != nil && h.failure == "" {
 		h.failure = err.Error()
+	}
+	if upgradeHash != nil {
+		h.lastRequestSHA256 = hex.EncodeToString(upgradeHash.Sum(nil))
 	}
 }
 
@@ -87,6 +112,7 @@ func (h *http1Retirement) finish(hijacked bool) *http1RequestPrefixFacts {
 	facts := &http1RequestPrefixFacts{Producer: "go_http1_client_request_prefix_v1",
 		ClientBytes: h.bytes, ClientSHA256: hex.EncodeToString(h.digest.Sum(nil)),
 		AdmittedRequests: h.admitted, ReturnedRequests: h.returned,
+		AbortedRequests: h.aborted, UpgradedRequests: h.upgraded, UpgradeRequestSHA256: h.upgradeRequestSHA256,
 		AcknowledgedSHA256: hex.EncodeToString(h.acknowledgments.Sum(nil)),
 		RetainedComplete:   h.failure == "" && int64(h.prefix.Len()) == h.bytes, Error: h.failure}
 	parsed := sha256.New()
@@ -127,7 +153,7 @@ func (h *http1Retirement) finish(hijacked bool) *http1RequestPrefixFacts {
 	}
 	facts.RequestBoundary = facts.ParserConsumedBytes == facts.ClientBytes
 	facts.ParserAcknowledged = facts.RequestBoundary && facts.AdmittedRequests > 0 && facts.ParsedRequests == facts.AdmittedRequests &&
-		facts.AdmittedRequests == facts.ReturnedRequests && hex.EncodeToString(parsed.Sum(nil)) == facts.AcknowledgedSHA256
+		facts.AdmittedRequests == facts.ReturnedRequests+facts.AbortedRequests+facts.UpgradedRequests && hex.EncodeToString(parsed.Sum(nil)) == facts.AcknowledgedSHA256
 	if !facts.ParserAcknowledged && facts.ClientBytes > 0 {
 		facts.Error = "HTTP1_REQUEST_ACK_UNCONFIRMED"
 	}

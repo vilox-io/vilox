@@ -26,12 +26,24 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 	if err := p.restoreNativeForward(ctx, d, r); err != nil {
 		return d, err
 	}
+	if err := p.reattachEditorService(ctx, r); err != nil {
+		return d, err
+	}
 	return p.PlatformProvider.Reattach(ctx, d, r)
 }
 
 func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error {
+	if r.State != "completed" {
+		return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
+	}
+	return nativeForwardBinding(d, r)
+}
+
+// The preparation owns this carrier until its closure is proven. Cleanup can
+// restore a lost mapping to identify the old source without reopening inputs.
+func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) error {
 	failure := errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
-	if d.Platform != "harmony" || r.State != "completed" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
+	if d.Platform != "harmony" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
 		r.CandidateDevice.SessionID != d.SessionID || d.SessionID == "" ||
 		providers.BindingString(r, "platformIdentityRef") != d.PlatformIdentityRef {
 		return failure
@@ -46,7 +58,7 @@ func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error
 		if resource.Kind != "native_forward" {
 			continue
 		}
-		if resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID || resource.Status != "pending" {
+		if resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID || (resource.Status != "pending" && resource.Status != "unresolved") {
 			return failure
 		}
 		dispatched := false

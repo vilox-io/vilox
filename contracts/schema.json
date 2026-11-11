@@ -61,7 +61,7 @@
         },
         "bootIdentity": {
           "type": "string",
-          "description": "Observed lifetime identity of the selected device boot: kernel boot nonce for physical devices and a verified simulator runtime root-process lifetime for iOS Simulator. Unavailable until proven by the platform adapter."
+          "description": "Platform-observed runtime lifetime boundary: kernel boot nonce for Android, system boot count for Harmony, verified simulator runtime root-process lifetime for iOS Simulator, and namespaced native process generation for physical iOS. Physical iOS does not claim kernel boot continuity; replacing its native Runner invalidates this identity. Unavailable until proven by the platform adapter."
         },
         "epoch": {
           "type": "string"
@@ -14793,6 +14793,36 @@
       ],
       "additionalProperties": false
     },
+    "DeviceOccupancy": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "holdId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "ownerKind": {
+          "type": "string",
+          "enum": [
+            "run",
+            "manual",
+            "studio",
+            "management"
+          ]
+        }
+      },
+      "required": [
+        "deviceId",
+        "holdId",
+        "workspaceId",
+        "ownerKind"
+      ],
+      "additionalProperties": false
+    },
     "StudioSnapshot": {
       "type": "object",
       "properties": {
@@ -14812,6 +14842,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Device"
+          }
+        },
+        "deviceOccupancies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceOccupancy"
           }
         },
         "candidates": {
@@ -14860,6 +14896,7 @@
         "asOf",
         "workspaces",
         "devices",
+        "deviceOccupancies",
         "candidates",
         "manualHolds",
         "preparations",

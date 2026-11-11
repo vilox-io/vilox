@@ -201,7 +201,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 		var source *contracts.ExplicitProxyFlowSource
 		if isExplicitProxyCapture(b.l.session) {
 			var err error
-			source, err = b.n.explicitProxySocketLocked(b.l, current, c)
+			source, err = b.n.explicitProxySocketLocked(b.l, current, b.Listener.Addr(), c)
 			if err != nil {
 				b.n.mu.Unlock()
 				c.Close()

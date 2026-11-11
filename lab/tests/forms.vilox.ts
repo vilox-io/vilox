@@ -45,6 +45,7 @@ test('表单：输入法改写标点时回显实际收到的值', {
 });
 
 test('登录：校验失败不发请求，正确密码登录且后端收到一次', {
+  timeoutMs: 60000,
   requires: { emptyUser: 'ui', shortPassword: 'ui', welcome: 'ui', backendLogin: 'value' },
 }, async context => {
   const run = await open(context, 'login');

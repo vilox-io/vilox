@@ -253,7 +253,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                                 Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) }
                     }
                 }
-                "swipe", "drag" -> {
+                "swipe", "drag", "scrollUntil" -> {
                     val box = requireNotNull(target!!.bounds)
                     if (!box.nonempty) throw NativeActAbort("TARGET_NOT_VISIBLE")
                     val center = target.point!!
@@ -275,21 +275,50 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             from.first + (to.first - from.first) * i / 10 to from.second + (to.second - from.second) * i / 10)
                     }
                     val duration = action.durationMs ?: NativeIdentity.gestureDurationMs
-                    { sequence ->
+                    val locating = action.kind == "scrollUntil"
+                    val execute: (InputSequence) -> Boolean = { sequence ->
                         val down = SystemClock.uptimeMillis()
                         var success = sequence.send(NativeEvent("touch", "down", x = from.first, y = from.second, down = down))
                         if (success && action.kind == "drag") wait(ViewConfiguration.getLongPressTimeout().toLong())
                         val movementStart = if (action.kind == "drag") SystemClock.uptimeMillis() else down
-                        for (i in 1..10) {
-                            if (!success) break
-                            // Synchronous dispatch time is part of this gesture,
-                            // not an extra delay before every movement step.
-                            waitInputUntil(movementStart + duration * i / 10, checkpoint)
-                            success = sequence.send(NativeEvent("touch", "move", x = from.first + (to.first - from.first) * i / 10,
-                                y = from.second + (to.second - from.second) * i / 10, down = down))
+                        if (locating) {
+                            val sampleInterval = duration / 10
+                            // scrollUntil forbids authored durationMs and uses
+                            // the existing 300ms internal gesture budget. Stop
+                            // the pointer within that same contact. Reserve
+                            // AOSP's 100ms velocity history plus one existing
+                            // sample interval for stationary MOVE observations
+                            // before the final UP.
+                            val movementDuration = duration - 100L - sampleInterval
+                            var previousDispatchEnded = SystemClock.uptimeMillis()
+                            while (success) {
+                                waitInputUntil(minOf(movementStart + duration, previousDispatchEnded + sampleInterval), checkpoint)
+                                // Use actual elapsed time and skip overdue
+                                // points; synchronous dispatch must not cause
+                                // a burst of old, fast movement samples.
+                                val elapsed = SystemClock.uptimeMillis() - movementStart
+                                val fraction = minOf(1.0, elapsed.toDouble() / movementDuration)
+                                val remaining = 1 - fraction
+                                val progress = (1 - remaining * remaining * remaining).toFloat()
+                                success = sequence.send(NativeEvent("touch", "move",
+                                    x = from.first + (to.first - from.first) * progress,
+                                    y = from.second + (to.second - from.second) * progress, down = down))
+                                if (elapsed >= duration) break
+                                previousDispatchEnded = SystemClock.uptimeMillis()
+                            }
+                        } else {
+                            for (i in 1..10) {
+                                if (!success) break
+                                // Synchronous dispatch time is part of this gesture,
+                                // not an extra delay before every movement step.
+                                waitInputUntil(movementStart + duration * i / 10, checkpoint)
+                                success = sequence.send(NativeEvent("touch", "move", x = from.first + (to.first - from.first) * i / 10,
+                                    y = from.second + (to.second - from.second) * i / 10, down = down))
+                            }
                         }
                         success && sequence.send(NativeEvent("touch", "up", x = to.first, y = to.second, down = down))
                     }
+                    execute
                 }
                 "pinch" -> {
                     val box = requireNotNull(target!!.bounds)
@@ -566,18 +595,15 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             session.step(admitted) { stream=appCommand.start(sequence,operation,args);true }
         } catch (_:ExecutionSession.Stopped) { return session.finish(admitted,"rejected","EXECUTION_SESSION_STOPPING") }
         val result=appCommand.finish(requireNotNull(stream),sequence,operation)
-        // The original am start -W result confirms this explicit launch. A restored
-        // task may resume another package's child Activity; UI reads own readiness.
-        val failure = when {
-            result.exitCode != 0 -> "ActivityManager_completed_error"
-            operation == "launch" && !result.launched -> "ActivityManager_launch_status_unconfirmed"
-            else -> null
-        }
+        // The original command confirms ActivityManager accepted this intent.
+        // First draw, foreground ownership and business readiness are separate
+        // observations; a launch receipt does not assert any of them.
+        val failure = if (result.exitCode != 0) "ActivityManager_completed_error" else null
         if (failure != null) {
             if (operation == "launch") result.logLaunchFailure(command.getString("requestId"), session.id, sequence, failure)
             return session.finish(admitted, "failed", failure, true)
         }
-        return session.finish(admitted,"completed","ActivityManager_"+operation+"_completed")
+        return session.finish(admitted,"completed",if (operation == "launch") "ActivityManager_launch_accepted" else "ActivityManager_"+operation+"_completed")
     }
 
     private fun executeOwned(command: JSONObject, admitted: ExecutionSession.Task): NativeExecutionReply {
@@ -679,7 +705,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             }
                             if (!submitted) false else {
                                 val result=appCommand.finish(requireNotNull(stream),command.getString("sequence"),"resume")
-                                sequence.verify { result.launched } && sequence.verify { awaitForeground(admitted) { it == params.getString("app") } != null }
+                                sequence.verify { result.launchAccepted } && sequence.verify { awaitForeground(admitted) { it == params.getString("app") } != null }
                             }
                         }
                     }

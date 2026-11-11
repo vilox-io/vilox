@@ -418,6 +418,8 @@ type AgentRegistry struct {
 	agents     map[string]*Agent
 }
 
+var ErrNativeBindingUnavailable = errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
+
 func NewRegistry() *AgentRegistry {
 	return &AgentRegistry{InstanceID: randomID(), agents: map[string]*Agent{}, Processes: NewProcesses()}
 }
@@ -429,7 +431,7 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	a := r.agents[bindingKey(d)]
 	r.mu.RUnlock()
 	if a == nil {
-		return nil, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
+		return nil, ErrNativeBindingUnavailable
 	}
 	return a, nil
 }

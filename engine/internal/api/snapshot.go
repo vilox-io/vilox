@@ -79,7 +79,11 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 		if err != nil {
 			return nil, err
 		}
-		result := map[string]any{"schemaHash": contracts.SchemaHash, "workspaces": workspaces, "devices": devices, "candidates": candidates, "manualHolds": []contracts.Hold{}, "preparations": []contracts.PreparationSummary{}}
+		occupancies, err := s.snapshotDeviceOccupancies(ctx, devices, workspaces)
+		if err != nil {
+			return nil, err
+		}
+		result := map[string]any{"schemaHash": contracts.SchemaHash, "workspaces": workspaces, "devices": devices, "deviceOccupancies": occupancies, "candidates": candidates, "manualHolds": []contracts.Hold{}, "preparations": []contracts.PreparationSummary{}}
 		pages := map[string]any{}
 		revisions := map[string]string{}
 		result["pages"] = pages
@@ -153,6 +157,43 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 		raw.(map[string]any)["asOf"] = seq
 	}
 	return result, nil
+}
+
+// Occupancy is a view-only projection of each device's current hold. Read it
+// in the same snapshot as devices and the authorized workspace names; it is not
+// a manual-control grant and contains no principal or native-session identity.
+func (s *Server) snapshotDeviceOccupancies(ctx context.Context, devices []json.RawMessage, workspaces []contracts.Workspace) ([]contracts.DeviceOccupancy, error) {
+	visible := map[string]bool{}
+	for _, workspace := range workspaces {
+		visible[workspace.WorkspaceID] = true
+	}
+	out := []contracts.DeviceOccupancy{}
+	for _, raw := range devices {
+		var device contracts.Device
+		if err := contracts.DecodeJSON(raw, &device); err != nil {
+			return nil, err
+		}
+		if device.HoldID == "" {
+			continue
+		}
+		var hold contracts.Hold
+		if _, err := s.Store.Get(ctx, "hold", device.HoldID, &hold); errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if !visible[hold.WorkspaceID] {
+			continue
+		}
+		if hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
+			return nil, errors.New("DEVICE_OCCUPANCY_SNAPSHOT_IDENTITY_MISMATCH")
+		}
+		if hold.State == "released" {
+			continue
+		}
+		out = append(out, contracts.DeviceOccupancy{DeviceID: device.DeviceID, HoldID: hold.HoldID, WorkspaceID: hold.WorkspaceID, OwnerKind: hold.OwnerKind})
+	}
+	return out, nil
 }
 
 // Current device references bound the read independently of released history.

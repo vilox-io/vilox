@@ -57,6 +57,8 @@ def signature(path, *, verify=True):
 def verify_binaries(directory, selection=None):
     directory = Path(directory)
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
+    if (directory / 'vilox-ios-webinspector').exists():
+        paths.append(directory / 'vilox-ios-webinspector')
     if (directory / 'vilox-ui-bridge').exists():
         paths.append(directory / 'vilox-ui-bridge')
     receipts = [signature(path) for path in paths]
@@ -285,6 +287,8 @@ def _sign(path, identity):
 def sign_binaries(directory, identity):
     directory = Path(directory)
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
+    if (directory / 'vilox-ios-webinspector').exists():
+        paths.append(directory / 'vilox-ios-webinspector')
     if (directory / 'vilox-ui-bridge').exists():
         paths.append(directory / 'vilox-ui-bridge')
     if not all(path.is_file() and not path.is_symlink() for path in paths):

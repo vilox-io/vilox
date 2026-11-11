@@ -89,7 +89,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return w, e
 	}
 	providersFinished := startup.begin("providers.assemble")
-	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), ios.New(providers.InstalledTool("xcrun"), registry), harmony.New(providers.InstalledTool("hdc"), registry)}
+	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
+	iosProvider.WebInspectorHelper = c.iosWebInspectorHelper
+	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmony.New(providers.InstalledTool("hdc"), registry)}
 	providersFinished(nil)
 	a := authority.New(db, ev, ps)
 	executable, err := os.Executable()

@@ -842,6 +842,12 @@ final class NativeExecutor {
         catch { throw NativeActFailureError.code("NATIVE_SESSION_STOPPING") }
     }
 
+    private func remainingCommandTimeout(_ deadline: UInt64) throws -> TimeInterval {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
+        return Double(deadline - now) / 1_000_000_000
+    }
+
     func execute(_ command: [String: Any], task: ExecutionSession.Task,
                  completion: @escaping (NativeExecutionReply) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -852,7 +858,7 @@ final class NativeExecutor {
         do { try checkCommand(task) }
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
-        guard task.deadline != nil,
+        guard let deadline = task.deadline,
               let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
               let target = params["app"] as? String, allowed.contains(target) else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
@@ -869,7 +875,8 @@ final class NativeExecutor {
             } catch let error as NativeActFailureError { terminal("rejected", error.code); return }
             catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
             do {
-                let lifecycle = try ViloxNativeEvents.lifecycle(operation, application: app)
+                let lifecycle = try ViloxNativeEvents.lifecycle(operation, application: app,
+                    timeout: remainingCommandTimeout(deadline))
                 if lifecycle["dispatched"] as? Bool == true {
                     completedEffect = true; session.recordCompletedEffect(task)
                     if operation == "launch" { current = target }
@@ -910,7 +917,7 @@ final class NativeExecutor {
                    !duration.isFinite || duration < 0 || duration > 10000 || duration.rounded() != duration {
                     terminal("rejected", "NATIVE_BACKGROUND_DURATION_INVALID"); return
                 }
-                background(app, params: params, task: task, completion: completion)
+                background(app, params: params, task: task, deadline: deadline, completion: completion)
                 return
             }
             steps = try prepare(operation, params, source, requestId: requestId, targetGuard: command["targetGuard"] as? [String: Any])
@@ -1021,7 +1028,7 @@ final class NativeExecutor {
         next()
     }
 
-    private func background(_ app: XCUIApplication, params: [String: Any], task: ExecutionSession.Task,
+    private func background(_ app: XCUIApplication, params: [String: Any], task: ExecutionSession.Task, deadline: UInt64,
                             completion: @escaping (NativeExecutionReply) -> Void) {
         var finished = false
         func terminal(_ status: String, _ code: String? = nil, partial: Bool = false) {
@@ -1034,7 +1041,8 @@ final class NativeExecutor {
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         var completedEffect = false
         do {
-            let lifecycle = try ViloxNativeEvents.lifecycle("background", application: app)
+            let lifecycle = try ViloxNativeEvents.lifecycle("background", application: app,
+                timeout: remainingCommandTimeout(deadline))
             if lifecycle["dispatched"] as? Bool == true {
                 completedEffect = true; session.recordCompletedEffect(task)
             }
@@ -1042,7 +1050,7 @@ final class NativeExecutor {
             guard lifecycle["dispatched"] as? Bool == true else {
                 terminal("rejected", "NATIVE_BACKGROUND_NOT_DISPATCHED"); return
             }
-            let confirmed = ViloxNativeEvents.confirmBackground(for: app)
+            let confirmed = ViloxNativeEvents.confirmBackground(for: app, timeout: try remainingCommandTimeout(deadline))
             try checkCommand(task)
             guard confirmed else {
                 terminal("failed", "NATIVE_BACKGROUND_STATE_UNCONFIRMED", partial: true); return
@@ -1058,7 +1066,8 @@ final class NativeExecutor {
             catch let error as NativeActFailureError { terminal("failed", error.code, partial: true); return }
             catch { terminal("failed", "NATIVE_SESSION_STOPPING", partial: true); return }
             do {
-                let lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app)
+                let lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app,
+                    timeout: self.remainingCommandTimeout(deadline))
                 if lifecycle["dispatched"] as? Bool == true { self.session.recordCompletedEffect(task) }
                 try self.checkCommand(task)
                 guard lifecycle["dispatched"] as? Bool == true else {

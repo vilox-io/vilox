@@ -94,8 +94,8 @@ static NSError *ViloxEventError(NSString *reason) {
 }
 @interface ViloxNativeEvents : NSObject
 + (NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error;
-+ (NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
-+ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
++ (NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
++ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout;
 @end
 @implementation ViloxNativeEvents
 #include "NativeAppContext.inc"
@@ -139,36 +139,36 @@ int main(void) {
         for (NSNumber *state in @[@(XCUIApplicationStateRunningBackground), @(XCUIApplicationStateRunningBackgroundSuspended)]) {
             app.state = XCUIApplicationStateRunningForeground;
             app.nextState = state.unsignedIntegerValue;
-            NSDictionary *result = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
+            NSDictionary *result = [ViloxNativeEvents lifecycle:@"background" application:app timeout:2 error:nil];
             require([result[@"dispatched"] boolValue] && ![result[@"confirmed"] boolValue] && waits == desktopCalls - 1,
                     @"Desktop activation dispatch must return before its separate read-only confirmation");
-            require([ViloxNativeEvents confirmBackgroundForApplication:app],
+            require([ViloxNativeEvents confirmBackgroundForApplication:app timeout:2],
                     @"Desktop activation must await an actual background or suspended state update");
         }
         require(desktopCalls == 2 && waits == 2 && app.activations == 0,
                 @"state confirmation must not repeat Desktop activation or activate the app");
         app.state = XCUIApplicationStateRunningForeground; app.nextState = XCUIApplicationStateUnknown;
-        NSDictionary *timeout = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
-        require([timeout[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+        NSDictionary *timeout = [ViloxNativeEvents lifecycle:@"background" application:app timeout:2 error:nil];
+        require([timeout[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app timeout:2],
                 @"a completed Desktop activation without confirmed transition remains a known partial error");
         app.nextState = XCUIApplicationStateNotRunning;
-        NSDictionary *stopped = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
-        require([stopped[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+        NSDictionary *stopped = [ViloxNativeEvents lifecycle:@"background" application:app timeout:2 error:nil];
+        require([stopped[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app timeout:2],
                 @"a terminated app is not confirmed background");
         transitionThrows = YES;
-        NSDictionary *readFailure = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
-        require([readFailure[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+        NSDictionary *readFailure = [ViloxNativeEvents lifecycle:@"background" application:app timeout:2 error:nil];
+        require([readFailure[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app timeout:2],
                 @"read failures after completed Desktop activation must preserve its known completion");
         transitionThrows = NO; app.readThrows = NO; desktopThrows = YES;
         NSError *error = nil;
-        require([ViloxNativeEvents lifecycle:@"background" application:app error:&error] == nil && error != nil,
+        require([ViloxNativeEvents lifecycle:@"background" application:app timeout:2 error:&error] == nil && error != nil,
                 @"an exception during Desktop activation still has unknown effects");
         desktopThrows = NO; app.state = XCUIApplicationStateNotRunning;
-        NSDictionary *activation = [ViloxNativeEvents lifecycle:@"activate" application:app error:nil];
+        NSDictionary *activation = [ViloxNativeEvents lifecycle:@"activate" application:app timeout:2 error:nil];
         require(![activation[@"dispatched"] boolValue] && app.activations == 0,
                 @"the stopped original process cannot be relaunched as background recovery");
         app.state = XCUIApplicationStateRunningBackgroundSuspended;
-        NSDictionary *resume = [ViloxNativeEvents lifecycle:@"activate" application:app error:nil];
+        NSDictionary *resume = [ViloxNativeEvents lifecycle:@"activate" application:app timeout:2 error:nil];
         require([resume[@"dispatched"] boolValue] && [resume[@"confirmed"] boolValue] && app.activations == 1,
                 @"the original suspended process can be activated and confirmed");
         for (NSString *operation in @[@"launch", @"terminate", @"background", @"activate"]) {
@@ -182,7 +182,7 @@ int main(void) {
                     app.state = expected ? XCUIApplicationStateRunningBackground : XCUIApplicationStateRunningForeground;
                 else
                     app.state = [operation isEqualToString:@"launch"] ? XCUIApplicationStateNotRunning : XCUIApplicationStateRunningForeground;
-                NSDictionary *result = [ViloxNativeEvents lifecycle:operation application:app error:nil];
+                NSDictionary *result = [ViloxNativeEvents lifecycle:operation application:app timeout:2 error:nil];
                 requireWireResult(result, expected);
             }
         }
@@ -193,7 +193,7 @@ int main(void) {
             app.nextState = [operation isEqualToString:@"terminate"] ? XCUIApplicationStateNotRunning : XCUIApplicationStateRunningForeground;
             NSUInteger beforeWaits = stateWaits;
             NSUInteger beforeInputs = app.launches + app.terminations + app.activations;
-            requireWireResult([ViloxNativeEvents lifecycle:operation application:app error:nil], YES);
+            requireWireResult([ViloxNativeEvents lifecycle:operation application:app timeout:2 error:nil], YES);
             require(stateWaits == beforeWaits + 1 && app.launches + app.terminations + app.activations == beforeInputs + 1,
                     @"a delayed lifecycle state must be confirmed without redispatching its native operation");
         }
@@ -201,11 +201,11 @@ int main(void) {
         app.preserveStateAfterDispatch = YES;
         app.nextState = XCUIApplicationStateUnknown;
         stateTransitionThrows = YES;
-        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app error:nil], NO);
+        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app timeout:2 error:nil], NO);
         stateTransitionThrows = NO;
         app.preserveStateAfterDispatch = NO;
         NSUInteger beforeWaits = stateWaits;
-        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app error:nil], YES);
+        requireWireResult([ViloxNativeEvents lifecycle:@"terminate" application:app timeout:2 error:nil], YES);
         require(stateWaits == beforeWaits, @"an immediate terminal state must not add a confirmation wait");
         printf("Native lifecycle: %lu production-method checks passed; no XCTest/device execution\n", (unsigned long)checks);
     }

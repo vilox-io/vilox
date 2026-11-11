@@ -36,6 +36,7 @@ type http2Retirement struct {
 	completedRequests           int64
 	lastAdmittedStreamID        uint32
 	requestAccountingIncomplete bool
+	upgrade                     *http2UpgradeRequestFacts
 }
 
 type http2RetirementStream struct{ requestEnd, responseEnd bool }
@@ -44,6 +45,7 @@ type http2RetirementStream struct{ requestEnd, responseEnd bool }
 // the HTTP/2 reader boundary. It does not assert transport/response completion;
 // the IO owner must independently prove natural client EOF and no unknown tail.
 type http2RequestPrefixFacts struct {
+	http1Requests             int64                     // verified H1 portion of a dual Upgrade receipt
 	Producer                  string                    `json:"producer"`
 	ClientBytes               int64                     `json:"clientBytes"`
 	ClientSHA256              string                    `json:"clientSha256"`
@@ -60,6 +62,33 @@ type http2RequestPrefixFacts struct {
 	UnfinishedStreams         []http2RequestStreamFacts `json:"unfinishedStreams"`
 	ProtocolError             bool                      `json:"protocolError"`
 	ProtocolErrors            map[string]int            `json:"protocolErrors"`
+	UpgradeRequest            *http2UpgradeRequestFacts `json:"upgradeRequest,omitempty"`
+}
+
+// Stream 1 is delivered by ServeConn from the fully consumed H1 Upgrade
+// request. It has no incoming H2 HEADERS/END_STREAM frame and is deliberately
+// excluded from the wire-derived admitted/completed request counters.
+type http2UpgradeRequestFacts struct {
+	Source                string `json:"source"`
+	OriginalRequestSHA256 string `json:"originalRequestSha256"`
+	StreamID              uint32 `json:"streamId"`
+	BodyComplete          bool   `json:"bodyComplete"`
+	HandlerAdmitted       bool   `json:"handlerAdmitted"`
+	ResponseEndStream     bool   `json:"responseEndStream"`
+}
+
+func (h *http2Retirement) upgradeRequest(originalRequestSHA256 string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.upgrade = &http2UpgradeRequestFacts{Source: "http1_upgrade", OriginalRequestSHA256: originalRequestSHA256, StreamID: 1, BodyComplete: true}
+	h.streams[1] = http2RetirementStream{requestEnd: true}
+	h.lastAdmittedStreamID = 1
+}
+
+func (h *http2Retirement) upgradeHandlerAdmitted() {
+	h.mu.Lock()
+	h.upgrade.HandlerAdmitted = true
+	h.mu.Unlock()
 }
 
 type http2RequestStreamFacts struct {
@@ -246,6 +275,9 @@ func (h *http2Retirement) endStream(id uint32, incoming bool) {
 		stream.requestEnd = true
 	} else {
 		stream.responseEnd = true
+		if id == 1 && h.upgrade != nil {
+			h.upgrade.ResponseEndStream = true
+		}
 	}
 	if stream.requestEnd && stream.responseEnd {
 		delete(h.streams, id)
@@ -266,7 +298,7 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	unstarted := h.incoming.preface == len(http2.ClientPreface) && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0 && h.incoming.count == 0 && len(h.streams) == 0 && !h.pending && !h.readAck
 	// The server's flushed graceful GOAWAY closes admission. A peer GOAWAY
 	// is useful evidence but is not required by HTTP/2 for client closure.
-	complete := !h.failed && h.localAway && len(h.streams) == 0 && boundary && !h.pending && h.readAck
+	complete := !h.failed && (h.upgrade == nil || h.upgrade.HandlerAdmitted) && h.localAway && len(h.streams) == 0 && boundary && !h.pending && h.readAck
 	var err error
 	if h.failed {
 		err = errors.New("HTTP2_PROTOCOL_TERMINATION_FAILED")
@@ -296,6 +328,10 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 		UnfinishedStreams: []http2RequestStreamFacts{}, ProtocolError: h.failed || h.requestAccountingIncomplete,
 		ProtocolErrors: protocolErrors,
 	}
+	if h.upgrade != nil {
+		upgrade := *h.upgrade
+		requestPrefix.UpgradeRequest = &upgrade
+	}
 	for id, stream := range h.streams {
 		if !stream.requestEnd {
 			requestPrefix.UnfinishedRequestStreams++
@@ -309,7 +345,7 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	sort.Slice(requestPrefix.UnfinishedStreams, func(i, j int) bool {
 		return requestPrefix.UnfinishedStreams[i].StreamID < requestPrefix.UnfinishedStreams[j].StreamID
 	})
-	if h.admittedRequests-h.completedRequests != int64(requestPrefix.UnfinishedRequestStreams) {
+	if h.admittedRequests-h.completedRequests != int64(requestPrefix.UnfinishedRequestStreams) || h.upgrade != nil && !h.upgrade.HandlerAdmitted {
 		requestPrefix.StreamFactsComplete, requestPrefix.ProtocolError = false, true
 	}
 	return complete, map[string]any{"requestPrefix": requestPrefix, "peerGoAway": h.peerAway, "localGoAway": h.localAway, "goAwayLastStreamId": h.cutoff,

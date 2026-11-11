@@ -25,12 +25,13 @@ type Launch struct {
 	Payload string
 	// A source checkout explicitly supplies its binaries/tools. Distribution
 	// entry points instead require the immutable installed payload manifest.
-	Binary    string
-	Node      string
-	Worker    string
-	Scrcpy    string
-	WebAssets string
-	WebListen string
+	Binary                string
+	Node                  string
+	Worker                string
+	Scrcpy                string
+	IOSWebInspectorHelper string
+	WebAssets             string
+	WebListen             string
 }
 
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
@@ -184,6 +185,7 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		l.Node = filepath.Join(base, "node/bin/node")
 		l.Worker = filepath.Join(base, "worker/dist/runner.js")
 		l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
+		l.IOSWebInspectorHelper = filepath.Join(base, "bin/vilox-ios-webinspector")
 		if l.WebAssets == "" {
 			l.WebAssets = filepath.Join(base, "web")
 		}
@@ -214,7 +216,7 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 	}
 	defer listener.Close()
 	args := []string{"--state", l.State, "--runtime-root", l.Paths.Root, "--ready-socket", readySocket}
-	for _, pair := range [][2]string{{"--socket", l.Socket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
+	for _, pair := range [][2]string{{"--socket", l.Socket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector-helper", l.IOSWebInspectorHelper}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
 		if pair[1] != "" {
 			args = append(args, pair[0], pair[1])
 		}

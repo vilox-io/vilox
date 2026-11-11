@@ -4,6 +4,8 @@ import application from '@ohos.app.ability.application';
 import util from '@ohos.util';
 import deviceInfo from '@ohos.deviceInfo';
 import { UiTestBackend } from '../../../main/ets/native/UiTestBackend';
+import { EditorLayoutReader } from '../../../main/ets/native/EditorLayout';
+import { NativeIdentity } from '../../../main/ets/native/NativeIdentity';
 import { NativeUiTest } from '../../../main/ets/native/NativeUiTest';
 import { Bootstrap } from '../../../main/ets/native/Connection';
 
@@ -84,8 +86,9 @@ export default class ViloxTestRunner implements TestRunner {
       const config = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes)) as Bootstrap;
       if (config.preparationId !== preparation || config.listenHost !== '127.0.0.1' ||
           !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
-          !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
-          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps'].includes(key))) {
+          !Number.isInteger(config.editorPort) || config.editorPort < 1024 || config.editorPort > 65535 ||
+          config.editorSourceHash !== NativeIdentity.sourceHash || !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
+          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort','editorSourceHash'].includes(key))) {
         throw new Error('native bootstrap invalid');
       }
       report('schema');
@@ -93,14 +96,14 @@ export default class ViloxTestRunner implements TestRunner {
       // The chosen platform backend uses one official UiTest session.
       // This process owns admission, local stop and the current SDK task.
       const native = await import('../../../main/ets/native/NativeServer');
+      const editor = new EditorLayoutReader(config);
       let driver: UiTestBackend;
       if (deviceInfo.sdkApiVersion >= 26) {
-        // Loading the UiTest exporter can start a native daemon. The extension
-        // branch must never load this module and acquire a second controller.
         const direct = await import('../../../main/ets/native/DirectUiTest');
-        driver = new direct.DirectUiTest(context.cacheDir, config.preparationId);
+        driver = new direct.DirectUiTest(context.cacheDir, config.preparationId, editor);
       } else {
-        driver = new NativeUiTest(config.preparationId);
+        // Loading the public exporter here would acquire a second controller.
+        driver = new NativeUiTest(config.preparationId, editor);
       }
       const server = new native.NativeServer(config, context.filesDir,
         util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver,

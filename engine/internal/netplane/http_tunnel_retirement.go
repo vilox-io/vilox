@@ -51,6 +51,7 @@ type tunnelHTTPRetirement struct {
 	applicationTailSHA256           string
 	rawTailSHA256                   string
 	http1RequestPrefix              *http1RequestPrefixFacts
+	h2cUpgrade                      *httpH2CUpgradeFacts
 }
 
 // These are retirement observations, not a claim that HTTP parsed the bytes.
@@ -79,6 +80,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 		if err != nil {
 			facts[key] = err.Error()
 		}
+	}
+	if r.h2cUpgrade != nil {
+		facts["h2cUpgrade"] = r.h2cUpgrade
 	}
 	if r.http1RequestPrefix != nil {
 		facts["http1RequestPrefix"] = r.http1RequestPrefix
@@ -117,29 +121,33 @@ func (r tunnelHTTPRetirement) cleanEmpty() bool {
 // capture: unread application data and failed drains remain separate facts.
 type retiringTunnelHTTPConn struct {
 	net.Conn
-	ctx                   context.Context
-	physical              net.Conn
-	readMu                sync.Mutex
-	writeMu               sync.Mutex
-	mu                    sync.Mutex
-	closing               bool
-	localCloseStarted     bool
-	readDeadline          time.Time
-	httpHijacking         bool
-	httpHijackAbort       bool
-	httpHijackReadErr     error
-	httpConnectDone       chan struct{}
-	http1ResponseReturned bool
-	http1ReadAbort        bool
-	http1ReadAbortErr     error
-	result                tunnelHTTPRetirement
-	applicationTail       hash.Hash
-	http2                 *http2Retirement
-	http1                 *http1Retirement
-	once                  sync.Once
-	closeOnce             sync.Once
-	stopCancellation      func() bool
-	cancelled             chan struct{}
+	ctx               context.Context
+	physical          net.Conn
+	readMu            sync.Mutex
+	writeMu           sync.Mutex
+	mu                sync.Mutex
+	closing           bool
+	localCloseStarted bool
+	readDeadline      time.Time
+	httpHijacking     bool
+	httpHijackAbort   bool
+	httpHijackReadErr error
+	httpConnectDone   chan struct{}
+	http1HandlerEnded bool
+	http1ReadAbort    bool
+	http1ReadAbortErr error
+	result            tunnelHTTPRetirement
+	applicationTail   hash.Hash
+	http2             *http2Retirement
+	http1             *http1Retirement
+	http1Upgraded     bool
+	http2Replay       *captureBuffer
+	http2ReplayOffset int
+	http2ReplayDigest hash.Hash
+	once              sync.Once
+	closeOnce         sync.Once
+	stopCancellation  func() bool
+	cancelled         chan struct{}
 }
 
 func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunnelHTTPConn {
@@ -183,6 +191,19 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	}
 	if c.http2 != nil {
 		b = b[:c.http2.readLimit(len(b))]
+		if c.http2Replay != nil && c.http2ReplayOffset < c.http2Replay.Len() {
+			n := copy(b, c.http2Replay.Bytes()[c.http2ReplayOffset:])
+			c.http2ReplayOffset += n
+			c.http2.observe(b[:n], true)
+			c.mu.Lock()
+			c.result.h2cUpgrade.ReplayedBytes += int64(n)
+			_, _ = c.http2ReplayDigest.Write(b[:n])
+			c.result.h2cUpgrade.ReplayedSHA256 = hex.EncodeToString(c.http2ReplayDigest.Sum(nil))
+			c.mu.Unlock()
+			// These exact bytes already passed the application/source reader.
+			// Only their H2 parser delivery is new, not another socket read.
+			return n, nil
+		}
 	}
 	n, err := c.Conn.Read(b)
 	if c.http2 != nil && n != 0 {
@@ -222,7 +243,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
 		}
 	}
-	if c.http1 != nil {
+	if c.http1 != nil && !c.http1Upgraded {
 		c.http1.observe(b[:n])
 	}
 	c.result.protocolReadBytes += int64(n)
@@ -303,15 +324,15 @@ func (c *retiringTunnelHTTPConn) observeReadDeadline(deadline time.Time) {
 	if c.http1ReadAbort {
 		c.settleHTTP1ReadAbortLocked(deadline.IsZero() && !c.closing && c.ctx.Err() == nil)
 	}
-	// The HTTP/1 handler adapter owns this exact finishRequest interval.
-	// Header/idle/body deadlines and Hijack have different owners; a past
-	// deadline alone never identifies a normal response's background abort.
-	if c.http1ResponseReturned && !c.closing && !c.httpHijacking && c.ctx.Err() == nil &&
+	// The HTTP/1 adapter owns protocol cleanup after a returned or explicitly
+	// aborted handler. Header/idle/body deadlines and Hijack have different
+	// owners; a past deadline alone never identifies this background abort.
+	if c.http1HandlerEnded && !c.closing && !c.httpHijacking && c.ctx.Err() == nil &&
 		c.readDeadline.IsZero() && !deadline.IsZero() && deadline.Before(now) {
 		c.http1ReadAbort = true
 	}
 	if !deadline.IsZero() && !deadline.Before(now) {
-		c.http1ResponseReturned = false
+		c.http1HandlerEnded = false
 	}
 	c.readDeadline = deadline
 }
@@ -326,13 +347,13 @@ func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
 		}
 	}
 	c.http1ReadAbort, c.http1ReadAbortErr = false, nil
-	c.http1ResponseReturned = false
+	c.http1HandlerEnded = false
 }
 
 func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) {
 	c.mu.Lock()
 	c.settleHTTP1ReadAbortLocked(false)
-	c.http1ResponseReturned = false
+	c.http1HandlerEnded = false
 	if c.http1 != nil {
 		c.http1.admittedRequest(request)
 	}
@@ -345,7 +366,18 @@ func (c *retiringTunnelHTTPConn) http1HandlerReturned() {
 		c.http1.returned++
 	}
 	if !c.closing && !c.result.httpHijackCompleted {
-		c.http1ResponseReturned = true
+		c.http1HandlerEnded = true
+	}
+	c.mu.Unlock()
+}
+
+func (c *retiringTunnelHTTPConn) http1HandlerAborted() {
+	c.mu.Lock()
+	if c.http1 != nil {
+		c.http1.aborted++
+	}
+	if !c.closing && !c.result.httpHijackCompleted {
+		c.http1HandlerEnded = true
 	}
 	c.mu.Unlock()
 }
@@ -501,7 +533,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		defer func() {
 			c.mu.Lock()
 			if c.http1 != nil {
-				c.result.http1RequestPrefix = c.http1.finish(c.result.httpHijackCompleted)
+				c.result.http1RequestPrefix = c.http1.finish(c.result.httpHijackCompleted && !c.http1Upgraded)
 			}
 			c.mu.Unlock()
 		}()
@@ -540,11 +572,28 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			err = c.Conn.SetReadDeadline(time.Time{})
 		}
 		c.mu.Lock()
+		if c.http1Upgraded && c.http1 != nil {
+			c.result.http1RequestPrefix = c.http1.finish(false)
+			c.http1 = nil
+			if !c.result.http1RequestPrefix.ParserAcknowledged {
+				err = errors.Join(err, errors.New("HTTP1_UPGRADE_PREFIX_UNCONFIRMED"))
+			}
+		}
+		if c.http2Replay != nil {
+			remaining := c.http2Replay.Bytes()[c.http2ReplayOffset:]
+			if len(remaining) != 0 {
+				c.result.applicationTailBytes += int64(len(remaining))
+				_, _ = c.applicationTail.Write(remaining)
+				err = errors.Join(err, errors.New("HTTP2_UPGRADE_READAHEAD_UNCONSUMED"))
+			}
+			c.http2Replay.close()
+			c.http2Replay = nil
+		}
 		if c.http2 != nil {
 			terminal, facts, protocolErr := c.http2.terminal()
 			err = errors.Join(err, protocolErr)
 			c.result.protocolTerminalFacts = facts
-			if terminal {
+			if terminal && (!c.http1Upgraded || err == nil) {
 				c.result.protocolTerminalBasis = "http2_graceful_goaway"
 			}
 		}
