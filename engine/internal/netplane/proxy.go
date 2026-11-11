@@ -673,6 +673,19 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	if retirement.actualCloseErr != nil {
 		c.binding.recordCleanupFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
 	}
+	if retirement.sourceRetired() {
+		// Keep the original gap above. Only a window starting after this exact
+		// source's retirement can stop inheriting its failed protocol interval.
+		if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
+			"captureSourceId": tunnelID, "tunnelId": tunnelID,
+			"sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID,
+			"deviceId": l.deviceID, "generation": c.binding.Info.Revision,
+			"captureSourceRetired": true, "producersRetired": true,
+			"httpRetirement": retirement.facts(),
+		}); err != nil {
+			c.binding.stop()
+		}
+	}
 }
 
 type bufferedConn struct {

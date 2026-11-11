@@ -23,6 +23,7 @@ import (
 
 const transparentProtocolHeader = "Vilox-Tunnel-Protocol"
 const transparentConnectionHeader = "Vilox-Tunnel-Connection-Id"
+const transparentInitialPrefixHeader = "Vilox-Tunnel-Initial-Prefix-Length"
 
 type transparentRequestKey struct{}
 
@@ -539,6 +540,18 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 		http.Error(w, "TRANSPARENT_CONNECTION_ID_INVALID", http.StatusBadRequest)
 		return
 	}
+	initialPrefixLength := 0
+	if values, present := r.Header[http.CanonicalHeaderKey(transparentInitialPrefixHeader)]; present {
+		if len(values) != 1 {
+			http.Error(w, "TRANSPARENT_INITIAL_PREFIX_INVALID", http.StatusBadRequest)
+			return
+		}
+		initialPrefixLength, err = strconv.Atoi(values[0])
+		if err != nil || initialPrefixLength < 1 || initialPrefixLength > contracts.NetworkStreamChunkBytes || strconv.Itoa(initialPrefixLength) != values[0] || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			http.Error(w, "TRANSPARENT_INITIAL_PREFIX_INVALID", http.StatusBadRequest)
+			return
+		}
+	}
 	if !c.binding.enter() {
 		http.Error(w, "binding sealed", http.StatusServiceUnavailable)
 		return
@@ -582,13 +595,63 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 			return
 		}
 	}
+	source := net.Conn(&transparentSourceConn{Conn: &bufferedConn{Conn: raw, reader: rw.Reader}, owner: t})
+	prefixHandedOff := false
+	if initialPrefixLength != 0 {
+		prefix := t.protocolPrefix()
+		defer prefix.close()
+		if !prefix.reserve(initialPrefixLength) {
+			terminal = "transparent_initial_prefix_budget_exhausted"
+			_ = t.gap(terminal)
+			return
+		}
+		replay := &protocolReplayConn{Conn: source, prefix: prefix}
+		source = replay
+		defer func() {
+			if prefixHandedOff || prefix.Len() == 0 {
+				return
+			}
+			// A short read or failed ACK still owns the bytes already observed.
+			// Retain them without dialing or claiming the handshake succeeded.
+			t.mu.Lock()
+			t.opaqueLayer = transportLayerTCP
+			t.mu.Unlock()
+			_ = t.gap("transparent_initial_prefix_unconfirmed")
+			capture := newOpaqueCapture(t)
+			reader := capture.reader("device_to_upstream", replay)
+			captureUnrelayedPrefix(reader, replay)
+			wire := t.wire.Snapshot()
+			reader.facts.ReadEOF = wire.ReadEOF && t.ctx.Err() == nil
+			reader.facts.ReadError = wire.ReadError
+			capture.retire(reader.finish(0, nil), opaqueDirectionFacts{Direction: "upstream_to_device"}, terminal)
+		}()
+		if err = raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			terminal = "transparent_initial_prefix_deadline_failed"
+			return
+		}
+		// The authenticated source has already read these exact bytes and sends
+		// them before waiting for ACK. Other sources do not wait for a prefix.
+		prefix.data = prefix.data[:initialPrefixLength]
+		var count int
+		count, err = io.ReadFull(replay.Conn, prefix.data)
+		prefix.data = prefix.data[:count]
+		if err != nil {
+			terminal = "transparent_initial_prefix_read_failed"
+			return
+		}
+		if err = raw.SetReadDeadline(time.Time{}); err != nil {
+			terminal = "transparent_initial_prefix_deadline_failed"
+			return
+		}
+	}
+	terminal = "transparent_connect_handshake_delivery_failed"
 	if _, err = rw.WriteString("HTTP/1.1 200 Connection Established\r\n" + transparentProtocolHeader + ": " + protocol + "\r\n" + transparentConnectionHeader + ": " + t.nativeConnectionID + "\r\n\r\n"); err != nil {
 		return
 	}
 	if err = rw.Flush(); err != nil {
 		return
 	}
-	source := &transparentSourceConn{Conn: &bufferedConn{Conn: raw, reader: rw.Reader}, owner: t}
+	prefixHandedOff = true
 	if protocol == "opaque" {
 		terminal = t.relayOpaque(source, transportLayerTCP, nil)
 		return
@@ -620,6 +683,14 @@ func closeTransparentWrite(conn net.Conn) {
 	}
 }
 
+func captureUnrelayedPrefix(reader *opaqueCaptureReader, source net.Conn) {
+	if replay, ok := source.(*protocolReplayConn); ok && replay.offset < replay.prefix.Len() {
+		observed := replay.prefix.Bytes()[replay.offset:]
+		reader.facts.ReadBytes += int64(len(observed))
+		reader.captureBytes(observed)
+	}
+}
+
 func (t *transparentIngress) pumpOpaque(source net.Conn) (terminal string) {
 	if !t.c.enterRequest() {
 		return "transparent_tunnel_draining"
@@ -635,13 +706,7 @@ func (t *transparentIngress) pumpOpaque(source net.Conn) (terminal string) {
 		// Protocol inspection already observed this prefix. Retain those real
 		// bytes even if no upstream connection can accept them; no additional
 		// source read or successful relay is implied.
-		if replay, ok := source.(*protocolReplayConn); ok {
-			if replay.offset < replay.prefix.Len() {
-				observed := replay.prefix.Bytes()[replay.offset:]
-				outboundReader.facts.ReadBytes += int64(len(observed))
-				outboundReader.captureBytes(observed)
-			}
-		}
+		captureUnrelayedPrefix(outboundReader, source)
 		outbound = outboundReader.finish(0, nil)
 		return "transparent_upstream_unavailable"
 	}

@@ -963,10 +963,15 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		if err != nil {
 			return c, err
 		}
-		if record.Capture.State != "closed" || record.Capture.ProofRef == "" || !record.Capture.NativeResult.TunClosed || !record.Capture.NativeResult.ProducersRetired {
-			return c, errors.New("ANDROID_CAPTURE_STOP_UNCONFIRMED")
+		if _, err := n.androidCaptureProofLocked(ctx, s); err != nil {
+			return c, err
 		}
-		c.Facts.RestoreVerified = true
+		// The exact capture/closure proof can also be committed by verified
+		// executor retirement. It ends the resource without changing the old
+		// native Stop receipt or certifying its unfinished traffic.
+		c.Facts.RestoreVerified = record.Capture.NativeResult.TunClosed && record.Capture.NativeResult.ProducersRetired
+		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+		c.Facts.TrafficVerified = false
 		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, record.Capture.ProofRef)
 	case "ios":
 		if c.Facts.IosPlanID == "" {

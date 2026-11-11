@@ -4,13 +4,13 @@ export interface NativeWindowHandle {
   getBundleName(): Promise<string>;
   isFocused(): Promise<boolean>;
 }
-export enum ComponentSelectorKind { AccessibilityId = 'accessibility_id', ResourceId = 'resource_id' }
-export interface NativeComponentSelector { kind: ComponentSelectorKind; value: string; }
+export enum ComponentSelectorKind { AccessibilityId = 'accessibility_id', ResourceId = 'resource_id', Type = 'type' }
+export interface NativeComponentSelector { kind: ComponentSelectorKind; value: string; text?: string; }
 export interface NativeComponentRect { left: number; top: number; right: number; bottom: number; }
-export interface NativeResourceComponentFacts { type: string; text: string; bounds: NativeComponentRect; }
-// The value belongs to the selected SDK attribute. Resource-ID binding also
-// proves the returned handle's public type/text/bounds; it never substitutes a
-// resource string for the captured full window/hash/accessibility identity.
+export interface NativeResourceComponentFacts { id: string; type: string; text: string; bounds: NativeComponentRect; }
+// The value belongs to the selected SDK attribute. ID/type lookups also prove
+// the returned handle's public ID/type/text/bounds; those properties never
+// replace the captured full window/hash/accessibility identity.
 export interface NativeComponentBindingFacts { value: string; resource?: NativeResourceComponentFacts; }
 export interface NativeComponentHandle {
   getBindingFacts(): Promise<NativeComponentBindingFacts>;

@@ -6,7 +6,7 @@
   "files": {
     "desktop/src-tauri/src/generated_limits.rs": "305e1ef6de5df9faa5582a13ffbadac4bfc77a112446dfa4354fd57769df2bd7",
     "contracts/generated/operations.md": "27a0b7e40dcf3d36419c0c567abc6666d49dfa0b3d9d967f2d340aba334b2e99",
-    "engine/internal/contracts/generated.go": "413e1d8ca9fb036abebc8af94a5800563dca2f160ccc3e204831a93ad5987e40",
+    "engine/internal/contracts/generated.go": "e6233163e92b3c7c4fe0e9c5fc90fde263d4500f2f82179359d4d5b68018b860",
     "engine/internal/contracts/schema.json": "f4dd063528c0fe68f19a69bb07976d3348bdecc093c9c1b3665866f46ea8797e",
     "contracts/generated/protocol.ts": "99e47933e7b36eacad671493a26c850ba5fdf9aaf04087a754a551d95d7553c6",
     "contracts/generated/schema.json": "f4dd063528c0fe68f19a69bb07976d3348bdecc093c9c1b3665866f46ea8797e",
@@ -21,9 +21,9 @@
     "device/ios/Shared/schema.json": "454c76962d9102e0489e7495c5abe611f2cb00a29f5d96bc9b449a0b9cddd217",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "b285aa9d54b96a482da2514b09a24473ed972157a20b1013aa11235b748316fa",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "454c76962d9102e0489e7495c5abe611f2cb00a29f5d96bc9b449a0b9cddd217",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "92501af96b79610ade68623ae81ca5095a9b9bc157ccab599ba5377e16f6c3ea",
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "5a9166cbdb07190671a39d1deab5496e7dfef906869d063aaf5c0f9c46f32fb7",
     "device/ios/Shared/NativeIdentity.swift": "1e625609ea8846af07119f06b084ce3b9cd4ddaf995b67a764fdfb9b35ef5b25",
-    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "b5cb354d5a7faa640ab1b568105b41f0c7d30d9742b1abb2f943ba6c5b14fa1b",
-    "contracts/generated/native-source-manifest.json": "8554f0f7f024d14aa111435f550f7c06fd1d6160115897e4d94d9d967ea46ced"
+    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "885916e586e97ad45eff4657c72461d22a7b5b0ec5045fe6b7cbbbcd9f097889",
+    "contracts/generated/native-source-manifest.json": "8e25e34066b0a65680cddd38d41a30b68f7290e8b749a5b628b063c35f008a71"
   }
 }

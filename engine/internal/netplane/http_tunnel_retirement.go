@@ -20,6 +20,11 @@ import (
 
 type tunnelHTTPRetirement struct {
 	drainErr, actualCloseErr        error
+	sourceIOFenced                  bool
+	sourceCloseAttempted            bool
+	sourceCloseCompleted            bool
+	sourceCancellationRetired       bool
+	sourceHandlersRetired           bool
 	carrierRetirementErr            error
 	protocolTerminalBasis           string
 	protocolTerminalFacts           map[string]any
@@ -59,7 +64,10 @@ type tunnelHTTPRetirement struct {
 // exchange cannot hide an unconfirmed connection tail.
 func (r tunnelHTTPRetirement) facts() map[string]any {
 	facts := map[string]any{
-		"applicationReadBytes": r.applicationReadBytes, "applicationReadEOF": r.applicationReadEOF,
+		"sourceIOFenced": r.sourceIOFenced, "sourceCloseAttempted": r.sourceCloseAttempted,
+		"sourceCloseCompleted": r.sourceCloseCompleted, "sourceCancellationRetired": r.sourceCancellationRetired,
+		"sourceHandlersRetired": r.sourceHandlersRetired,
+		"applicationReadBytes":  r.applicationReadBytes, "applicationReadEOF": r.applicationReadEOF,
 		"protocolReadBytes": r.protocolReadBytes, "protocolReadEOF": r.protocolReadEOF,
 		"protocolReadEOFBeforeLocalClose":  r.protocolReadEOFBeforeLocalClose,
 		"protocolReadInterruptDeadlineSet": r.readInterruptDeadlineSet, "protocolReadDeadlineWasClear": r.readDeadlineWasClear,
@@ -106,6 +114,13 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 		facts["rawTailSHA256"] = r.rawTailSHA256
 	}
 	return facts
+}
+
+// Retirement ends this source's influence on future windows. It does not
+// repair its failed protocol, unread tail or any window that included them.
+func (r tunnelHTTPRetirement) sourceRetired() bool {
+	return r.sourceIOFenced && r.sourceCloseAttempted && r.sourceCloseCompleted &&
+		r.actualCloseErr == nil && r.sourceCancellationRetired && r.sourceHandlersRetired
 }
 
 // TLS handshake records have already been consumed before this owner is
@@ -497,10 +512,12 @@ func (c *retiringTunnelHTTPConn) closeSocket() {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.localCloseStarted = true
+		c.result.sourceCloseAttempted = true
 		c.mu.Unlock()
 		err := c.physical.Close()
 		c.mu.Lock()
 		c.result.actualCloseErr = err
+		c.result.sourceCloseCompleted = true
 		c.mu.Unlock()
 	})
 }
@@ -567,6 +584,12 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		// examined. Fence new writes and join an in-flight server writer.
 		c.writeMu.Lock()
 		defer c.writeMu.Unlock()
+		c.mu.Lock()
+		// closing rejects all later IO; these locks also join every operation
+		// that passed that fence before Close began. Late server goroutines
+		// can return only synthetic EOF/ErrClosed, never touch the source.
+		c.result.sourceIOFenced = true
+		c.mu.Unlock()
 		if err == nil {
 			stage = "restore_read_deadline"
 			err = c.Conn.SetReadDeadline(time.Time{})
@@ -680,6 +703,9 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		if !c.stopCancellation() {
 			<-c.cancelled
 		}
+		c.mu.Lock()
+		c.result.sourceCancellationRetired = true
+		c.mu.Unlock()
 	})
 	result := c.retirement()
 	return errors.Join(result.drainErr, result.actualCloseErr)

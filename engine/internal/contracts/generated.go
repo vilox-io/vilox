@@ -4476,4 +4476,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "eed06d64ca9ef704acde76d0fec1211b921abcedb5b1ea63974d7ad0fdd9f91a", "ios": "8ce717e34bb320102a10b3f3451dfac9a15138d2c519ecd62fd22d11f653acb3", "harmony": "f780c880bc2e502ec0a5c610aefc62539c3feacf016fe379b7ecb255e9394f63"}
+var NativeSourceHashes = map[string]string{"android": "e598f2a3342f1e7db61c3eb8c0035617d3b5ff1a81d6ff66b5dfaf681aad45ff", "ios": "8ce717e34bb320102a10b3f3451dfac9a15138d2c519ecd62fd22d11f653acb3", "harmony": "7dec0805b99516b7979050c0f7b5cadaede2048a5ee34e53d5a3653240f021cb"}

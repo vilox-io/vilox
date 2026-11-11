@@ -261,8 +261,11 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 	// An idle executor package is an ordinary installed app. Only a published
 	// preparation/binding requires the dedicated lifecycle. For installs the
 	// package identity above comes from the frozen artifact, not the caller.
+	// Android's Agent launcher only opens its local settings UI; it neither
+	// replaces the instrumentation executor nor closes its preparation.
+	agentForeground := source.Binding.Spec.Device.Platform == "android" && request.AppID == "dev.vilox.mobile" && request.Action == "launch"
 	if (request.AppID == "dev.vilox.mobile" || request.AppID == "dev.vilox.automation.xctrunner") &&
-		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") {
+		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") && !agentForeground {
 		_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")))
 		return settleErr
 	}
