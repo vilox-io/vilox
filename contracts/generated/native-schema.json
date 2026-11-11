@@ -1927,7 +1927,7 @@
         "bootIdentity": {
           "type": "string",
           "minLength": 1,
-          "description": "Native-observed OS boot nonce when available. Physical iOS supplies kern.bootsessionuuid; a simulator must not report its host kernel boot as its own lifetime. Absent means no native boot fact, never a generated session or process ID."
+          "description": "Native-observed runtime lifetime identity when available. Physical iOS reports an ios-native-process UUID created once per native Runner process; it changes on process replacement or device restart and is not a kernel boot UUID. Execution-session changes within that process do not change it. Other platforms report their documented boot identity. A simulator must not report its host kernel boot as its own lifetime. Absent means no native lifetime fact."
         }
       },
       "required": [

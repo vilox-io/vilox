@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/http2"
 )
 
@@ -30,14 +29,13 @@ func (t *transparentIngress) transparentHTTPHandler(useH2 bool) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		if t.protocol == "http" && !useH2 && (in.ProtoMajor != 1 || httpguts.HeaderValuesContainsToken(in.Header.Values("Upgrade"), "h2c")) {
-			_ = t.gap("transparent_h2c_unsupported")
-			out.Header().Set("Connection", "close")
-			out.Header().Set("X-Vilox-Error", "TRANSPARENT_H2C_UNSUPPORTED")
-			http.Error(out, "TRANSPARENT_H2C_UNSUPPORTED", http.StatusHTTPVersionNotSupported)
-			return
+		h2, _ := in.Context().Value(tunnelHTTP2Key{}).(bool)
+		if t.protocol == "http" && h2 {
+			if err := t.enableHTTP2Transport(); err != nil {
+				panic(http.ErrAbortHandler)
+			}
 		}
-		proxyForm := t.protocol == "http" && !useH2 && (in.Method == http.MethodConnect || in.URL.IsAbs())
+		proxyForm := t.protocol == "http" && !h2 && (in.Method == http.MethodConnect || in.URL.IsAbs())
 		if in.Method != http.MethodConnect && !in.URL.IsAbs() {
 			in.URL.Scheme = "http"
 			if t.protocol == "tls" {
@@ -82,6 +80,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 	}()
 	var admission sync.Mutex
 	var handlers sync.WaitGroup
+	var protocolHandlers sync.WaitGroup
 	sealed := false
 	ownedHandler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		admission.Lock()
@@ -92,13 +91,21 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		handlers.Add(1)
 		admission.Unlock()
 		defer handlers.Done()
-		if !useH2 {
+		if in.ProtoMajor == 1 {
 			retiring.http1HandlerStarted(in)
+			defer func() {
+				if cause := recover(); cause != nil {
+					if cause == http.ErrAbortHandler {
+						retiring.http1HandlerAborted()
+					}
+					panic(cause)
+				}
+			}()
 		}
 		handler.ServeHTTP(out, in.WithContext(context.WithValue(in.Context(), tunnelHTTPRetirementKey{}, retiring)))
-		if !useH2 {
+		if in.ProtoMajor == 1 {
 			// net/http calls finishRequest only after the handler returns.
-			// Panic and Hijack retain their existing independent retirement.
+			// Abort and Hijack retain their independent retirement facts.
 			retiring.http1HandlerReturned()
 		}
 	})
@@ -106,11 +113,15 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		admission.Lock()
 		sealed = true
 		admission.Unlock()
+		protocolHandlers.Wait()
 		handlers.Wait()
 	}()
-	if useH2 {
-		retiring.http2 = newHTTP2Retirement()
-		locked := &writeConn{Conn: conn}
+	serveH2 := func(h2conn net.Conn, upgrade *http.Request, settings []byte) {
+		if !retiring.startHTTP2(upgrade != nil) {
+			protocolErr = errors.New("HTTP_TUNNEL_ADMISSION_CLOSED")
+			return
+		}
+		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
 		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError}
 		if err := http2.ConfigureServer(base, h2); err != nil {
@@ -137,14 +148,45 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 			if draining {
 				c.goAway()
 			}
+			if stream1, _ := in.Context().Value(h2cStream1Key{}).(bool); stream1 {
+				retiring.http2.upgradeHandlerAdmitted()
+			}
+			in = in.WithContext(context.WithValue(in.Context(), tunnelHTTP2Key{}, true))
 			ownedHandler.ServeHTTP(out, in)
 		})
 		// Use the configured server. x/net's Go1.27 adapter copies BaseConfig
 		// into a separate server, which would detach our shutdown owner.
-		h2.ServeConn(locked, &http2.ServeConnOpts{Context: ctx, Handler: h2Handler})
+		h2.ServeConn(locked, &http2.ServeConnOpts{Context: ctx, Handler: h2Handler, UpgradeRequest: upgrade, Settings: settings})
+		// ServeConn may return while a cancelled handler is still unwinding.
+		// Join it before the Upgrade body owner releases its retained bytes.
+		admission.Lock()
+		sealed = true
+		admission.Unlock()
+		handlers.Wait()
+	}
+	if useH2 {
+		serveH2(conn, nil, nil)
 		return
 	}
-	server := &http.Server{Handler: ownedHandler, ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	http1Handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+		admission.Lock()
+		if sealed {
+			admission.Unlock()
+			return
+		}
+		protocolHandlers.Add(1)
+		admission.Unlock()
+		defer protocolHandlers.Done()
+		if isTunnelH2CUpgrade(in) && c.explicitProxy == nil && tunnelHTTPUnderlyingTLS(retiring.Conn) == nil {
+			retiring.http1HandlerStarted(in)
+			if err := n.serveH2CUpgrade(c, retiring, out, in, serveH2); err != nil {
+				retiring.httpUpgradeFailed(err)
+			}
+			return
+		}
+		ownedHandler.ServeHTTP(out, in)
+	})
+	server := &http.Server{Handler: http1Handler, ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	_ = server.Serve(&oneListener{conn: conn, done: make(chan struct{})})
 	return
 }
@@ -259,16 +301,9 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 		}
 		conn = &bufferedConn{Conn: source, reader: reader}
 		if useH2 {
-			// Prior knowledge must remain HTTP/2 to the original destination;
-			// enabling HTTP/1 here would silently downgrade the cleartext hop.
-			t.mu.Lock()
-			if t.closed {
-				t.mu.Unlock()
+			if err := t.enableHTTP2Transport(); err != nil {
 				return
 			}
-			t.transport.Protocols = new(http.Protocols)
-			t.transport.Protocols.SetUnencryptedHTTP2(true)
-			t.mu.Unlock()
 		}
 	}
 	terminal = ""

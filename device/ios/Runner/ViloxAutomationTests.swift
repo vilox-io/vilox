@@ -3,7 +3,7 @@ import XCTest
 final class ViloxAutomationTests: XCTestCase {
     @MainActor
     func testRunNativeServer() async throws {
-        continueAfterFailure = false
+        continueAfterFailure = true
         NSLog("Vilox native Runner sourceHash=%@ schemaHash=%@", NativeIdentity.sourceHash, NativeIdentity.schemaHash)
         let environment = ProcessInfo.processInfo.environment
         guard let encoded = environment["VILOX_CONNECTION_BASE64"],

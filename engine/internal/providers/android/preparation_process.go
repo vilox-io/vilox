@@ -62,7 +62,7 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	}
 	// The preparation ID, not a retired ADB handle or a bootstrap hash,
 	// identifies the configured tool runtime being closed.
-	bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
+	bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 0, providers.AllowedApps(r))
 	bootstrap.CommandScript, err = appCommandPath(r)
 	if err != nil {
 		return "", err

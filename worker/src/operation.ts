@@ -75,7 +75,20 @@ export function ownOperation<T>(action: () => Promise<T>): Promise<T> {
 }
 export function op<T = unknown>(...args: OperationArgs): Promise<T> {
   const [operation, params = {}] = args;
-  return ownOperation(() => sendOperation<T>(operation, params));
+  return ownOperation(() => {
+    let effectiveParams: object = params;
+    // Raw author operations share the frozen assertion budget with expect()
+    // and context.ui.wait(). A bound observation remains a one-sample check;
+    // explicit timeouts retain their exact contract and validation.
+    const omittedTimeout = !("timeoutMs" in params) || params.timeoutMs === undefined;
+    const boundObservation = "observationId" in params && params.observationId !== undefined;
+    if (omittedTimeout && (operation === "wait" || (operation === "check.ui" && !boundObservation))) {
+      const context = runtime().context;
+      if (!context) throw new Error("FROZEN_ASSERTION_BUDGET_REQUIRED");
+      effectiveParams = { ...params, timeoutMs: context.timeouts.assertionMs };
+    }
+    return sendOperation<T>(operation, effectiveParams);
+  });
 }
 export async function sendOperation<T>(
   operation: string,

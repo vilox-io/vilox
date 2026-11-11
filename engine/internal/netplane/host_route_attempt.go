@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"dev.vilox/engine/internal/authz"
@@ -159,7 +160,7 @@ func (n *Netplane) ConfirmAttemptSourceClient(ctx context.Context, w, id, inputI
 		return errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
 	}
 	var device contracts.Device
-	dr, err := n.DB.Get(ctx, "device", r.DeviceID, &device)
+	_, err = n.DB.Get(ctx, "device", r.DeviceID, &device)
 	if err != nil {
 		return err
 	}
@@ -168,7 +169,7 @@ func (n *Netplane) ConfirmAttemptSourceClient(ctx context.Context, w, id, inputI
 	if err != nil {
 		return err
 	}
-	if device.HoldID != r.ClientGeneration || device.ActiveInputID != "" || device.Fenced || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || input.SessionID != device.SessionID || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID {
+	if device.HoldID != r.ClientGeneration || device.ActiveInputID != "" || device.Fenced || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || input.SessionID != device.SessionID || input.Epoch != device.Epoch || input.Sequence != strconv.FormatInt(device.NativeSequence, 10) || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID {
 		return errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
 	}
 	ownerGuards, err := n.hostRouteSourceGuards(ctx, r, false)
@@ -176,7 +177,7 @@ func (n *Netplane) ConfirmAttemptSourceClient(ctx context.Context, w, id, inputI
 		return err
 	}
 	r.State, r.ClientInputID, r.ClientProofRef = "client_retired", inputID, "native-input:"+inputID
-	docs := append(append(n.HostRoutes.CaptureLeaseGuards(r.Selection, r.LeaseID), ownerGuards...), store.Doc{Kind: "input", ID: inputID, Workspace: w, Expected: &ir, ReadOnly: true}, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: w, Expected: &sr, ReadOnly: true}, store.Doc{Kind: "host_route_attempt", ID: id, Workspace: w, Value: r, Expected: &rev})
+	docs := append(append(n.HostRoutes.CaptureLeaseGuards(r.Selection, r.LeaseID), ownerGuards...), store.Doc{Kind: "input", ID: inputID, Workspace: w, Expected: &ir, ReadOnly: true}, hostRouteDeviceBarrier(device), store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: w, Expected: &sr, ReadOnly: true}, store.Doc{Kind: "host_route_attempt", ID: id, Workspace: w, Value: r, Expected: &rev})
 	return n.DB.Batch(ctx, docs, "network.host_route_client_retired", id, nil)
 }
 func (n *Netplane) RunSourceClients(ctx context.Context, w, run, device string) ([]lifecycle.SourceClient, error) {
@@ -819,7 +820,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 		return nil, err
 	}
 	var device contracts.Device
-	dr, err := n.DB.Get(ctx, "device", r.DeviceID, &device)
+	_, err = n.DB.Get(ctx, "device", r.DeviceID, &device)
 	if err != nil {
 		return nil, err
 	}
@@ -915,7 +916,24 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 			}},
 		}, nil
 	}
-	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, {Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, {Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}, {Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}}, nil
+	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, {Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, hostRouteDeviceBarrier(device), {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}, {Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}}, nil
+}
+
+// Source preparation needs the same execution generation and input barrier,
+// not the revision of independently refreshed inventory or control facts.
+// Check those execution facts in the confirmation/admission write transaction;
+// the sequence also detects an intervening input that has already settled.
+func hostRouteDeviceBarrier(expected contracts.Device) store.Doc {
+	return store.Doc{Kind: "device", ID: expected.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+		var current contracts.Device
+		if err := contracts.DecodeJSON(raw, &current); err != nil {
+			return err
+		}
+		if current.DeviceID != expected.DeviceID || current.Platform != expected.Platform || current.Kind != expected.Kind || current.PlatformIdentityRef != expected.PlatformIdentityRef || current.DebugTarget != expected.DebugTarget || current.BootIdentity != expected.BootIdentity || current.ConnectionGeneration != expected.ConnectionGeneration || current.PreparationID != expected.PreparationID || current.SessionID != expected.SessionID || current.HoldID != expected.HoldID || current.Epoch != expected.Epoch || current.NativeSequence != expected.NativeSequence || current.ActiveInputID != expected.ActiveInputID || current.Fenced {
+			return errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
+		}
+		return nil
+	}}
 }
 
 func (n *Netplane) interruptHostRouteAttempts(ctx context.Context) error {

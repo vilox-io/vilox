@@ -48,6 +48,7 @@ export function useStudioController(readOnlyReport = false) {
   const [workspaces, setWorkspaces] = binding("workspaces");
   const [workspace, setWorkspace] = binding("workspace");
   const [devices, setDevices] = binding("devices");
+  const [, setDeviceOccupancies] = binding("deviceOccupancies");
   const [candidates, setCandidates] = binding("candidates");
   const [manualHolds, setManualHolds] = binding("manualHolds");
   const [preparations, setPreparations] = binding("preparations");
@@ -68,6 +69,7 @@ export function useStudioController(readOnlyReport = false) {
   const connectionOnline = useRef(online);
   connectionOnline.current = online;
   const [snapshotAsOf, setSnapshotAsOf] = binding("snapshotAsOf");
+  const deviceEventCursor = useRef("0");
   const [busy, setBusy] = binding("busy");
   const [error, setError] = binding("error");
   const [reportCacheWarning, setReportCacheWarning] =
@@ -186,6 +188,7 @@ export function useStudioController(readOnlyReport = false) {
         store.set("workbenchNetworkSessions", {});
         setManualHolds([]);
         setDevices([]);
+        setDeviceOccupancies([]);
         setPreparations([]);
         setCandidates([]);
         setReport(null);
@@ -356,6 +359,7 @@ export function useStudioController(readOnlyReport = false) {
                 [
                   snapshot.workspaces,
                   snapshot.devices,
+                  snapshot.deviceOccupancies,
                   snapshot.candidates,
                   snapshot.manualHolds,
                   snapshot.preparations,
@@ -406,9 +410,11 @@ export function useStudioController(readOnlyReport = false) {
               setConnection("online");
               setWorkspaces(snapshot.workspaces);
               setDevices(snapshot.devices);
+              setDeviceOccupancies(snapshot.deviceOccupancies);
               setCandidates(snapshot.candidates);
               setManualHolds(snapshot.manualHolds);
               setPreparations(snapshot.preparations);
+              deviceEventCursor.current = snapshot.asOf;
               setHistoryError("");
               if (
                 job.collections.includes("drafts") &&
@@ -479,6 +485,7 @@ export function useStudioController(readOnlyReport = false) {
             }
             setConnection("failed");
             setDevices([]);
+            setDeviceOccupancies([]);
             setManualHolds([]);
             setPreparations([]);
             setCandidates([]);
@@ -548,6 +555,7 @@ export function useStudioController(readOnlyReport = false) {
       stop = undefined;
       setConnection("failed");
       setDevices([]);
+      setDeviceOccupancies([]);
       setManualHolds([]);
       setPreparations([]);
       setCandidates([]);
@@ -563,12 +571,19 @@ export function useStudioController(readOnlyReport = false) {
     void (async () => {
       const ready = await refresh();
       if (disposed || !ready) return;
+      // Device rows are global, but preparation/session notifications can be
+      // committed in a different workspace. Subscribe from this snapshot's
+      // global watermark; only the current workspace owns history refreshes.
       const dispose = await subscribe(
-        workspace,
+        "",
         (event) => {
           if (!current() || disconnected) return;
+          const local = event.workspaceId === workspace;
+          if (!local && !event.kind.startsWith("device.") &&
+              !event.kind.startsWith("hold.") &&
+              event.kind !== "discovery_candidate.updated") return;
           if (
-            event.kind.startsWith("goal.") &&
+            local && event.kind.startsWith("goal.") &&
             event.data &&
             typeof event.data === "object"
           ) {
@@ -582,10 +597,11 @@ export function useStudioController(readOnlyReport = false) {
           }
           // Every subscription starts after a bounded read establishes this owner.
           void refreshOwner.current?.coordinator.invalidate(
-            snapshotCollectionsForEvent(event?.kind),
+            local ? snapshotCollectionsForEvent(event.kind) : [],
           );
         },
         offline,
+        deviceEventCursor.current,
       );
       if (disposed || disconnected) dispose();
       else stop = dispose;

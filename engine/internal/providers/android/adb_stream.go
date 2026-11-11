@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,10 +16,13 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-const nativeServiceEndpoint = "http://127.0.0.1:37191"
-
 func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endpoint string) (*providers.Agent, error) {
-	if endpoint != nativeServiceEndpoint {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return nil, errors.New("ANDROID_NATIVE_SERVICE_ENDPOINT_INVALID")
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 || endpoint != "http://127.0.0.1:"+strconv.FormatUint(port, 10) {
 		return nil, errors.New("ANDROID_NATIVE_SERVICE_ENDPOINT_INVALID")
 	}
 	// The carrier is replaceable. Hardware identity is checked on attachment;
@@ -32,7 +36,7 @@ func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endp
 		return nil, err
 	}
 	return providers.NewAgentWithDialer(endpoint, func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return openADBStream(ctx, network, server, transport.id, "tcp:37191")
+		return openADBStream(ctx, network, server, transport.id, "tcp:"+u.Port())
 	})
 }
 

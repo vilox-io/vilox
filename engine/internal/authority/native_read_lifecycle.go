@@ -104,7 +104,7 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 	}
 	// A concurrent Stop may already have sealed this exact session, possibly
 	// followed by Resume. Never regress that proof to closing after handoff.
-	if resource.Status == "closed" && resource.ProofRef == "native-session-stopped:"+expected.SessionID {
+	if nativeSessionClosed(resource, expected.DeviceID, expected.SessionID) {
 		stoppedSession = true
 		owner.state.Unlock()
 		return nil

@@ -109,7 +109,7 @@ func TestNativeSessionTransportResolvesHardwareAndNeverReplaysAnInterruptedMutat
 	d.Readiness = map[string]contracts.Readiness{}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	agent, e := p.openNativeAgent(ctx, d, nativeServiceEndpoint)
+	agent, e := p.openNativeAgent(ctx, d, "http://127.0.0.1:37191")
 	if e != nil {
 		t.Fatal(e)
 	}

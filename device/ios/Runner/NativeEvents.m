@@ -2897,7 +2897,9 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
         return NO;
     }
 }
-+ (NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error {
++ (NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app
+                   timeout:(NSTimeInterval)timeout error:(NSError **)error {
+    uint64_t budgetStarted = mach_absolute_time();
     BOOL completed = NO;
     BOOL invoking = NO;
     NSString *trace = ([operation isEqualToString:@"launch"] || [operation isEqualToString:@"terminate"])
@@ -2949,12 +2951,15 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
         if (started) initialState.finished = mach_absolute_time();
         BOOL confirmed = finalState == expectedState;
         if (!confirmed) {
-            // XCTest can return before its application-state observation has
-            // advanced. Await that transition without dispatching again; the
-            // ordinary path retains its single immediate state read.
-            if (started) transitionWait.started = mach_absolute_time();
-            confirmed = [app waitForState:expectedState timeout:2];
-            if (started) transitionWait.finished = mach_absolute_time();
+            // The primitive spends the same original command budget as its
+            // state confirmation. Await only its remaining time, without
+            // dispatching again or adding a separate transition deadline.
+            NSTimeInterval remaining = timeout - ViloxCaptureMilliseconds(budgetStarted, mach_absolute_time()) / 1000.0;
+            if (remaining > 0) {
+                if (started) transitionWait.started = mach_absolute_time();
+                confirmed = [app waitForState:expectedState timeout:remaining];
+                if (started) transitionWait.finished = mach_absolute_time();
+            }
             if (started) finalStateRead.started = mach_absolute_time();
             finalState = app.state;
             if (started) finalStateRead.finished = mach_absolute_time();
@@ -2987,7 +2992,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
         }
     }
 }
-+ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app {
++ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout {
     @try {
         // Verify the target's actual transition after desktop activation;
         // dispatch completion alone does not prove the target stayed running.
@@ -2997,7 +3002,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             return state == XCUIApplicationStateRunningBackground || state == XCUIApplicationStateRunningBackgroundSuspended;
         }];
         XCTNSPredicateExpectation *expectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:background object:app];
-        XCTWaiterResult result = [XCTWaiter waitForExpectations:@[expectation] timeout:2];
+        XCTWaiterResult result = [XCTWaiter waitForExpectations:@[expectation] timeout:timeout];
         XCUIApplicationState finalState = app.state;
         NSLog(@"Vilox native diagnostic: background_confirmation waiter=%ld state=%ld", (long)result, (long)finalState);
         return result == XCTWaiterResultCompleted &&

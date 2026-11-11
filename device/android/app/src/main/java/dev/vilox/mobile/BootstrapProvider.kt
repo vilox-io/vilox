@@ -52,7 +52,7 @@ class BootstrapProvider : ContentProvider() {
         val ctx = requireNotNull(context)
         if (uri.path == "/diagnostics") {
             val diagnostic = RuntimeDiagnostics.read(ctx)
-            val fields = arrayOf("phase", "preparationId", "errorClass", "pid")
+            val fields = arrayOf("phase", "preparationId", "errorClass", "pid", "listenPort")
             return MatrixCursor(fields).apply { addRow(fields.map { diagnostic.optString(it) }.toTypedArray()) }
         }
         if (uri.path == "/configuration") {

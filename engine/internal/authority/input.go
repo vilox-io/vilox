@@ -297,6 +297,9 @@ func (n *inputDispatch) execute(ctx context.Context, settledState *store.InputSt
 		receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
 	} else if i.CertaintyMode == "native_rpc" {
 		reply, e = provider.Execute(nativeCtx, d, command)
+		if e != nil && op == "act" {
+			reply, e = n.recoverActDelivery(nativeCtx, e)
+		}
 	} else {
 		tool, ok := provider.(providers.ToolExecutor)
 		if !ok {
@@ -398,7 +401,7 @@ func (n *inputDispatch) settle(ctx context.Context, reply contracts.NativeExecut
 	if current.ActiveInputID == id {
 		current.ActiveInputID = ""
 	}
-	if i.CertaintyMode == "native_rpc" && reply.Status != "rejected" {
+	if e == nil && i.CertaintyMode == "native_rpc" && reply.Status != "rejected" {
 		confirmControl(&current, d, responseAt, "native execution RPC returned")
 	}
 	if i.CertaintyMode == "native_rpc" && reply.Code == "NATIVE_SESSION_CHANGED" {

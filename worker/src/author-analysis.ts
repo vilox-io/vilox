@@ -579,10 +579,23 @@ class CallbackProof {
     owner: DataValue,
     name: string | undefined,
     flow: Flow,
+    dynamicKey?: DataValue,
   ): ProofValue {
     owner = current(owner, flow);
     if (name !== undefined && owner.fields?.has(name))
       return owner.fields.get(name)!;
+    // A primitive key can read an allocated data-only record without calling
+    // author code. It can also miss or select an inherited native member, so
+    // the result stays opaque: no literal, primitive or callable provenance.
+    // Method/getter values and untracked owners cannot enter this boundary.
+    if (
+      name === undefined &&
+      dynamicKey &&
+      owner.shape === "record" &&
+      owner.region &&
+      owner.fields
+    )
+      return data();
     if (
       name === "length" &&
       (owner.shape === "array" || owner.shape === "string")
@@ -597,8 +610,8 @@ class CallbackProof {
         return owner.elements?.[Number(name)] ?? owner.element ?? data();
       if (owner.shape === "string") return abstractData("string");
     }
-    // Unknown keys may select a prototype callable. Known ordinary JSON fields
-    // are data or undefined; constructor/prototype methods never become data.
+    // Unproven keys and literal prototype access remain rejected. Known
+    // ordinary JSON fields are data or undefined, never callable provenance.
     if (
       name === undefined ||
       inheritedNames.has(name) ||
@@ -612,12 +625,13 @@ class CallbackProof {
     node: SyntaxNode,
     scope: Scope,
     flow: Flow,
-  ): string | undefined {
-    if (!node.computed) return staticProperty(node);
+  ): { name?: string; dynamicKey?: DataValue } {
+    if (!node.computed) return { name: staticProperty(node) };
     const key = this.expression(node.property, scope, flow);
-    return primitive(key) && key.literal !== unavailable
-      ? String(key.literal)
-      : undefined;
+    if (!primitive(key)) return {};
+    return key.literal !== unavailable
+      ? { name: String(key.literal) }
+      : { dynamicKey: key };
   }
   private narrow(
     node: SyntaxNode,
@@ -793,8 +807,10 @@ class CallbackProof {
     }
     if (node.type === "MemberExpression" && !node.optional) {
       const owner = this.expression(node.object, scope, flow),
-        name = this.property(node, scope, flow);
-      if (owner.kind === "data") return this.member(owner, name, flow);
+        property = this.property(node, scope, flow),
+        name = property.name;
+      if (owner.kind === "data")
+        return this.member(owner, name, flow, property.dynamicKey);
       if (
         owner.kind === "intrinsic" &&
         name &&
@@ -1087,7 +1103,7 @@ class CallbackProof {
       this.expression(callee, scope, flow);
     const method =
         callee.type === "MemberExpression"
-          ? this.property(callee, scope, flow)
+          ? this.property(callee, scope, flow).name
           : undefined,
       args = this.arguments(node.arguments, scope, flow);
     if (owner?.kind === "intrinsic" && method)

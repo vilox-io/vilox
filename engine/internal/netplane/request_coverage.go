@@ -379,11 +379,11 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 		if valid, known := httpRequests[connection]; known {
 			return valid, nil
 		}
-		// These current protocol receipts are mutually exclusive. An absent
-		// or invalid framing proof cannot be replaced by a Flow-count guess.
+		// Pure H1/H2 and explicit H1-to-H2 handoff receipts prove their
+		// respective byte domains; Flow counts cannot replace framing proof.
 		var admitted int64
 		if prefix := receipt.http2RequestPrefix(); prefix != nil {
-			admitted = prefix.AdmittedRequestStreams
+			admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
 		} else if prefix := receipt.http1RequestPrefix(); prefix != nil {
 			admitted = prefix.AdmittedRequests
 		} else {

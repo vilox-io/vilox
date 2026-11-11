@@ -52,9 +52,10 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (BOOL)submitRecord:(id)record
           completion:(void (^)(BOOL success, NSString *basis))completion
                error:(NSError **)error;
-+ (nullable NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app
+                            timeout:(NSTimeInterval)timeout error:(NSError **)error;
 // Read-only transition confirmation; call after the synchronous desktop activation returns.
-+ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
++ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout;
 @end
 
 NS_ASSUME_NONNULL_END

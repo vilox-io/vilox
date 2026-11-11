@@ -18,6 +18,7 @@ type config struct {
 	root                    string
 	socket                  string
 	scrcpy                  string
+	iosWebInspectorHelper   string
 	worker                  string
 	payloadManifest         string
 	webAddress              string
@@ -42,6 +43,7 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.root, "state", client.DefaultRoot(), "Vilox Engine state directory")
 	flags.StringVar(&c.socket, "socket", "", "restricted local control socket")
 	flags.StringVar(&c.scrcpy, "scrcpy", "", "pinned scrcpy preview artifact")
+	flags.StringVar(&c.iosWebInspectorHelper, "ios-webinspector-helper", "", "matching payload iOS WebInspector helper")
 	flags.StringVar(&c.worker, "worker", "", "matching worker bootstrap")
 	flags.StringVar(&c.payloadManifest, "payload-manifest", "", "exact packaged runtime manifest")
 	flags.StringVar(&c.iosProxyComponent, "ios-proxy-component", "", "absolute pinned macOS proxy configuration component")

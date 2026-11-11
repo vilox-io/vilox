@@ -25,6 +25,7 @@ type nativeScope struct {
 	hold                         contracts.Hold
 	device                       contracts.Device
 	inputs                       store.InputState
+	targetApp                    string
 	app, viewport, treeStructure string
 	sequence                     uint64
 	capture                      *contracts.Observation
@@ -292,6 +293,36 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 	return s.acceptFrameContent(ctx, policy.workspace, observation)
 }
 
+var errNativeAppOutOfScope = errors.New("APP_CONTEXT_OUT_OF_SCOPE")
+
+// A validated frame can invalidate the previous App/window binding without
+// changing the session, input generation or ownership of this read.
+var errNativeFrameIdentityChanged = &observationError{"OBSERVATION_CAPTURE_CHANGED", errors.New("ACTIONABILITY_FRAME_IDENTITY_CHANGED")}
+
+// Condition APIs have no App override. Like authored lifecycle/actions, their
+// target is the frozen primary App; AllowedApps grants access, not a predicate
+// target inferred from whichever window happens to be foreground.
+func (s *nativeScope) bindPrimaryApp(ctx context.Context) error {
+	policy, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold)
+	if err != nil {
+		return err
+	}
+	s.targetApp = policy.workspace.Apps[s.device.Platform]
+	if s.targetApp == "" {
+		return errors.New("WORKSPACE_APP_NOT_DECLARED")
+	}
+	return nil
+}
+
+func (s *nativeScope) resampleCapture(err error) bool {
+	if err == errNativeFrameIdentityChanged {
+		// A following independent sample must establish the new frame binding.
+		// Keep sequence/content validation across the discarded transition.
+		s.app, s.viewport, s.treeStructure = "", "", ""
+	}
+	return ObservationFailureCode(err) == "OBSERVATION_CAPTURE_CHANGED"
+}
+
 // Called only after ownership and input generation were checked under the
 // state lane. Keep the frame's identity/sequence contract common to both reads.
 func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.Workspace, observation contracts.Observation) error {
@@ -301,13 +332,34 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 	if !observation.AfterSettled || observation.InputStateHash != observedInputHash(s.hold.OwnerID, s.device.DeviceID, s.inputs) {
 		return errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
-	if observation.AppContext == "" || observation.AppContext != policy.Apps[s.device.Platform] && !containsString(policy.AllowedApps[s.device.Platform], observation.AppContext) {
+	sequence, err := strconv.ParseUint(observation.CaptureSeq, 10, 64)
+	if err != nil || sequence == 0 {
+		return errors.New("ACTIONABILITY_OBSERVATION_INVALID")
+	}
+	if sequence < s.sequence {
+		return errors.New("ACTIONABILITY_CAPTURE_REGRESSED")
+	}
+	// Scope rejection still returns a validated native sample to an eventual
+	// condition. Check capture identity before distinguishing that unmet scope
+	// from read failures; a reused sequence cannot describe different facts.
+	if sequence == s.sequence && s.capture != nil &&
+		(observation.AppContext != s.capture.AppContext || observation.TreeStructure != s.capture.TreeStructure ||
+			!reflect.DeepEqual(observation.Viewport, s.capture.Viewport) ||
+			!reflect.DeepEqual(observation.Tree, s.capture.Tree) ||
+			!reflect.DeepEqual(observation.TreeComplete, s.capture.TreeComplete) ||
+			!reflect.DeepEqual(observation.KeyboardVisible, s.capture.KeyboardVisible)) {
+		return errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
+	}
+	s.sequence = sequence
+	s.capture = &observation
+	if observation.AppContext == "" || observation.AppContext != policy.Apps[s.device.Platform] && !containsString(policy.AllowedApps[s.device.Platform], observation.AppContext) ||
+		s.targetApp != "" && observation.AppContext != s.targetApp {
 		if trace := executiontrace.TraceID(ctx); trace != "" {
 			slog.WarnContext(ctx, "native_app_scope_rejected", "traceId", trace, "attemptId", s.attempt,
 				"deviceId", s.device.DeviceID, "captureSeq", observation.CaptureSeq,
 				"observedApp", observation.AppContext, "expectedApp", policy.Apps[s.device.Platform])
 		}
-		return errors.New("APP_CONTEXT_OUT_OF_SCOPE")
+		return errNativeAppOutOfScope
 	}
 	view, err := json.Marshal(observation.Viewport)
 	if err != nil {
@@ -317,26 +369,8 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 		s.app, s.viewport, s.treeStructure = observation.AppContext, string(view), observation.TreeStructure
 	}
 	if observation.AppContext != s.app || string(view) != s.viewport || observation.TreeStructure != s.treeStructure {
-		return errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+		return errNativeFrameIdentityChanged
 	}
-	sequence, err := strconv.ParseUint(observation.CaptureSeq, 10, 64)
-	if err != nil || sequence == 0 {
-		return errors.New("ACTIONABILITY_OBSERVATION_INVALID")
-	}
-	if sequence < s.sequence {
-		return errors.New("ACTIONABILITY_CAPTURE_REGRESSED")
-	}
-	// A repeated capture ID denotes the same native facts, independently of
-	// which fields this action needs. Compare only on ID reuse: fresh captures
-	// may change unrelated content without adding a whole-tree hash per poll.
-	if sequence == s.sequence && s.capture != nil &&
-		(!reflect.DeepEqual(observation.Tree, s.capture.Tree) ||
-			!reflect.DeepEqual(observation.TreeComplete, s.capture.TreeComplete) ||
-			!reflect.DeepEqual(observation.KeyboardVisible, s.capture.KeyboardVisible)) {
-		return errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
-	}
-	s.sequence = sequence
-	s.capture = &observation
 	return nil
 }
 
@@ -400,8 +434,9 @@ func waitNativePoll(ctx context.Context, started time.Time) error {
 // then poll transient facts while unsatisfied. Collect requests stable pages.
 // Required fields select the source before I/O; a failed read never triggers
 // another source as a fallback.
-// A permanent read error never becomes a timeout. Only a proven changing
-// capture permits another read under the original deadline.
+// A plain wait also includes reaching the declared App scope. Native read
+// failures remain errors; only validated unmet facts or changed captures wait
+// under the original deadline.
 func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativeReadiness, predicate func(contracts.Observation) (string, bool, error)) (contracts.Observation, error) {
 	ctx = executiontrace.Bind(ctx, s.attempt, s.device.DeviceID)
 	defer executiontrace.Stage(ctx, "target.readiness")()
@@ -424,7 +459,15 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 			frame, err = s.readFacts(ctx, false, policy.candidateCapture())
 		}
 		if err != nil {
-			if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" {
+			if stable && err == errNativeFrameIdentityChanged {
+				return contracts.Observation{}, err
+			}
+			// A plain wait includes the declared App becoming foreground.
+			// This exact scope rejection has already validated the sample;
+			// it cannot satisfy a predicate or become the returned input frame.
+			// Stable collection pages retain their stricter App identity scope.
+			outsideApp := !stable && err == errNativeAppOutOfScope
+			if !outsideApp && !s.resampleCapture(err) {
 				return contracts.Observation{}, err
 			}
 			previousSignature = ""
@@ -531,6 +574,9 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	defer cancel()
 	scope, err := a.nativeScope(bounded, workspace, hold, attempt)
 	if err != nil {
+		return result, err
+	}
+	if err := scope.bindPrimaryApp(bounded); err != nil {
 		return result, err
 	}
 	condition := request.Condition

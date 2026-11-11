@@ -854,6 +854,15 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
 			return
 		}
+		ingress, _ := r.Context().Value(transparentRequestKey{}).(*transparentIngress)
+		proxyForm, _ := r.Context().Value(transparentProxyFormKey{}).(bool)
+		if ingress != nil && ingress.connectChannel == nil && c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
+			// An origin transport failure has no HTTP response to deliver. Let
+			// the protocol owner close H1 or reset only this H2 stream; persist
+			// the real failure without manufacturing status, headers or a body.
+			capture.flow.Error = "upstream_error"
+			panic(http.ErrAbortHandler)
+		}
 		capture.fail(w, 502, "upstream_error", "Vilox upstream unavailable")
 		return
 	}

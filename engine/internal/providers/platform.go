@@ -155,6 +155,8 @@ func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Devic
 }
 
 var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
+var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUIRED")
+var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
 
 func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
 	if p.Registry == nil {
@@ -177,6 +179,12 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 	}
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
 		return ErrNativeControlIdentityChanged
+	}
+	switch hello.Session.State {
+	case "restart_required":
+		return ErrNativeExecutorRestartRequired
+	case "stopping", "stopped":
+		return ErrNativeExecutionStopped
 	}
 	// Liveness is a matching response from this prepared connection. Reading
 	// and hashing the entire historical journal on every heartbeat would make
@@ -242,14 +250,24 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 		return d, e
 	}
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return d, errors.New("EXISTING_NATIVE_INSTANCE_NOT_VERIFIED")
+		return d, &ProtocolError{Code: "EXISTING_NATIVE_INSTANCE_NOT_VERIFIED"}
 	}
 	// A native HTTP server can outlive its shell-owned SDK observer. Qualify
 	// that channel before admitting idle reuse; active history remains
 	// attachable for status/stop without concurrent SDK work.
 	if hello.Session.State == "idle" {
 		if hello, e = p.qualifySDK(ctx, agent, d, hello); e != nil {
-			return d, e
+			// Qualification can itself discover a dead SDK channel. Retain the
+			// matching session for result queries and its explicit restart state;
+			// the failed probe alone never authorizes executor replacement.
+			var status contracts.NativeHello
+			if err := agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &status); err != nil {
+				return d, errors.Join(e, err)
+			}
+			if ValidateHello(status, d) != nil || status.Session.SessionID != d.SessionID || status.Session.State != "restart_required" {
+				return d, e
+			}
+			hello = status
 		}
 	}
 	if e = p.Registry.Replace(ctx, d, agent); e != nil {
@@ -259,6 +277,9 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	d.ConnectionGeneration = agent.ConnectionGeneration()
 	p.observeRuntimeBoot(ctx, &d, hello)
 	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
+	if hello.Session.State == "restart_required" || hello.Session.State == "stopped" || hello.Session.State == "stopping" {
+		d.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), SessionID: d.SessionID, Basis: "native session reports " + hello.Session.State}
+	}
 	return d, nil
 }
 
@@ -273,7 +294,7 @@ func (p *PlatformProvider) qualifySDK(ctx context.Context, agent *Agent, d contr
 		return before, err
 	}
 	if ValidateHello(qualified, d) != nil || qualified.Session.SessionID != before.Session.SessionID || qualified.Session.State != "idle" {
-		return before, errors.New("NATIVE_QUALIFICATION_SESSION_CHANGED")
+		return before, &ProtocolError{Code: "NATIVE_QUALIFICATION_SESSION_CHANGED"}
 	}
 	return qualified, nil
 }

@@ -150,7 +150,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 0, providers.AllowedApps(r))
 		bootstrap.CommandScript, e = appCommandPath(r)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -158,7 +158,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot, "endpoint": nativeServiceEndpoint}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
 	case "install_create", "install_write", "install_commit":
 		return p.preparationInstall(ctx, r, index, transport)
 	case "verify_installation":
@@ -198,7 +198,13 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
+		endpoint, e := p.waitNativeEndpoint(ctx, r, transport)
+		if e != nil {
+			proof := "native-listener-transport-not-opened:" + r.PreparationID
+			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, proof, false)},
+				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Proof: proof, Cause: e}
+		}
+		result, e := p.ConnectPrepared(ctx, r, index, endpoint)
 		if e != nil {
 			// Read only the exact signed App's safe diagnostic phases, never its private bootstrap.
 			raw, queryErr := transport.shell(ctx, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})

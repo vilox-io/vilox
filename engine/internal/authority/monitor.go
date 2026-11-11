@@ -3,24 +3,64 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"sync"
 	"time"
 )
 
-// The monitor observes the actual executor and restores its debug carrier.
-// It never installs, replays an input or advances an input fence.
+// The monitor restores the debug carrier and, only after a matching native
+// restart_required, an idle owned executor. Unknown inputs remain fenced.
 func (a *Authority) Monitor(ctx context.Context) {
+	type observer struct {
+		hold   string
+		cancel context.CancelFunc
+		done   chan struct{}
+	}
+	active := map[string]observer{}
+	defer func() {
+		for _, worker := range active {
+			worker.cancel()
+		}
+		for _, worker := range active {
+			<-worker.done
+		}
+	}()
 	for ctx.Err() == nil {
 		wake := a.Store.Wake()
-		active, err := a.Store.HasLiveDeviceHolds(ctx)
+		scope, err := a.Store.ControlledDevices(ctx)
 		if err != nil {
 			return
 		}
-		if active {
-			a.monitorHeld(ctx)
-			continue
+		owners := map[string]string{}
+		for _, device := range scope {
+			owners[device.DeviceID] = device.HoldID
+		}
+		// A different phone's owner changes must not cancel this phone's
+		// recovery. Each observer joins only when its own hold changes.
+		for device, worker := range active {
+			if owners[device] != worker.hold {
+				worker.cancel()
+			}
+		}
+		for device, worker := range active {
+			if owners[device] != worker.hold {
+				<-worker.done
+				delete(active, device)
+			}
+		}
+		for _, device := range scope {
+			if _, exists := active[device.DeviceID]; exists {
+				continue
+			}
+			owned, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			active[device.DeviceID] = observer{device.HoldID, cancel, done}
+			go func(device contracts.Device) {
+				defer close(done)
+				a.monitorActive(owned, []contracts.Device{device})
+			}(device)
 		}
 		select {
 		case <-ctx.Done():
@@ -30,50 +70,16 @@ func (a *Authority) Monitor(ctx context.Context) {
 	}
 }
 
-// One scope owns the active observers and joins them before going idle. Keeping
-// their lifetime local avoids a detached observer or a lost cancellation path.
-func (a *Authority) monitorHeld(ctx context.Context) {
-	scope, err := a.Store.ControlledDevices(ctx)
-	if err != nil || len(scope) == 0 {
-		return
-	}
-	owned, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); a.monitorActive(owned) }()
-	defer func() { cancel(); <-done }()
-	for ctx.Err() == nil {
-		wake := a.Store.Wake()
-		current, err := a.Store.ControlledDevices(ctx)
-		if err != nil || !sameMonitorScope(scope, current) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-wake:
-		}
-	}
-}
-
-func sameMonitorScope(a, b []contracts.Device) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].HoldID != b[i].HoldID || !sameControlConnection(a[i], b[i]) || a[i].Readiness["program"].Status != b[i].Readiness["program"].Status {
-			return false
-		}
-	}
-	return true
-}
-
-func (a *Authority) monitorActive(ctx context.Context) {
+func (a *Authority) monitorActive(ctx context.Context, scope []contracts.Device) {
 	var observers sync.WaitGroup
-	for _, inventory := range []bool{true, false} {
-		observers.Add(1)
-		go func(inventory bool) {
-			defer observers.Done()
-			a.monitorFacts(ctx, inventory)
-		}(inventory)
+	for _, device := range scope {
+		for _, inventory := range []bool{true, false} {
+			observers.Add(1)
+			go func(device string, inventory bool) {
+				defer observers.Done()
+				a.monitorFacts(ctx, device, inventory)
+			}(device.DeviceID, inventory)
+		}
 	}
 	observers.Wait()
 }
@@ -88,7 +94,7 @@ const monitorRefreshInterval = controlFactLifetime - controlProbeTimeout - monit
 // Active native replies already refresh control. Recheck only facts reaching
 // their refresh boundary, and only for the currently controlled devices. Store
 // notifications wake scope/deadline calculation; they do not force tool I/O.
-func (a *Authority) monitorFacts(ctx context.Context, inventory bool) {
+func (a *Authority) monitorFacts(ctx context.Context, deviceID string, inventory bool) {
 	retryAfter := map[string]time.Time{}
 	for ctx.Err() == nil {
 		wake := a.Store.Wake()
@@ -101,6 +107,9 @@ func (a *Authority) monitorFacts(ctx context.Context, inventory bool) {
 		live := map[string]bool{}
 		var next time.Time
 		for _, device := range devices {
+			if device.DeviceID != deviceID {
+				continue
+			}
 			live[device.DeviceID] = true
 			checked := device.Presence.CheckedAt
 			if !inventory {
@@ -125,7 +134,11 @@ func (a *Authority) monitorFacts(ctx context.Context, inventory bool) {
 			}
 		}
 		if len(due) != 0 {
-			cycle, cancel := context.WithTimeout(ctx, 7*time.Second)
+			budget := 7 * time.Second
+			if !inventory {
+				budget = a.lifecycleSettle
+			}
+			cycle, cancel := context.WithTimeout(ctx, budget)
 			if inventory {
 				if a.discovery.TryLock() {
 					_ = a.refreshInventory(cycle, due)
@@ -295,12 +308,19 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 				}
 				workspace = hold.WorkspaceID
 			}
-			_, reconnectErr := a.Reattach(ctx, workspace, observed)
+			attached, reconnectErr := a.Reattach(ctx, workspace, observed)
 			if reconnectErr == nil {
-				return result, nil
+				reconnectErr = a.restoreIdleExecutor(ctx, workspace, attached)
+				if reconnectErr == nil {
+					return result, nil
+				}
+				observed = attached
 			}
 			probeFailure = errors.Join(err, reconnectErr)
 			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
+			if errors.Is(reconnectErr, providers.ErrNativeExecutionStopped) || errors.Is(reconnectErr, ErrExecutorRestartRequired) {
+				next.Status, next.Basis = "needs_attention", "native execution is stopped; unresolved work is preserved"
+			}
 		}
 	}
 	lock := a.lane(observed.DeviceID)

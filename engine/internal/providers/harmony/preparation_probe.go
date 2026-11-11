@@ -297,36 +297,13 @@ func (p *Provider) observeLiveNativeSource(ctx context.Context, r contracts.Prep
 	if !validBootIdentity(boot) || d.BootIdentity != boot {
 		return errors.New("HARMONY_NATIVE_SOURCE_BOOT_UNCONFIRMED")
 	}
-	port := providers.BindingInt(r, "forwardPort")
-	endpoint := providers.BindingString(r, "endpoint")
-	if port < 1024 || port > 65535 || port == 8899 || providers.BindingString(r, "forwardTarget") != "tcp:37191" || endpoint != "http://127.0.0.1:"+strconv.Itoa(port) {
-		return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
-	}
-	owned := false
-	for _, resource := range r.Resources {
-		if resource.Kind != "native_forward" {
-			continue
-		}
-		if owned || resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status == "closed" {
-			return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
-		}
-		owned = true
-	}
-	if !owned {
-		return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
-	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", carrier.DebugTarget, "fport", "ls"}})
-	if err != nil {
+	if err := nativeForwardBinding(d, r); err != nil {
 		return err
 	}
-	present, err := nativeForwardPresent(raw, carrier.DebugTarget, "tcp:"+strconv.Itoa(port), "tcp:37191")
-	if err != nil {
+	if err := p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "forwardPort"), "tcp:37191"); err != nil {
 		return err
 	}
-	if !present {
-		return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
-	}
-	agent, err := providers.NewAgent(endpoint)
+	agent, err := providers.NewAgent(providers.BindingString(r, "endpoint"))
 	if err != nil {
 		return err
 	}

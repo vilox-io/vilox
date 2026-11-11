@@ -4,8 +4,16 @@ export interface NativeWindowHandle {
   getBundleName(): Promise<string>;
   isFocused(): Promise<boolean>;
 }
+export enum ComponentSelectorKind { AccessibilityId = 'accessibility_id', ResourceId = 'resource_id' }
+export interface NativeComponentSelector { kind: ComponentSelectorKind; value: string; }
+export interface NativeComponentRect { left: number; top: number; right: number; bottom: number; }
+export interface NativeResourceComponentFacts { type: string; text: string; bounds: NativeComponentRect; }
+// The value belongs to the selected SDK attribute. Resource-ID binding also
+// proves the returned handle's public type/text/bounds; it never substitutes a
+// resource string for the captured full window/hash/accessibility identity.
+export interface NativeComponentBindingFacts { value: string; resource?: NativeResourceComponentFacts; }
 export interface NativeComponentHandle {
-  getId(): Promise<number>;
+  getBindingFacts(): Promise<NativeComponentBindingFacts>;
   getText(): Promise<string>;
   isFocused(): Promise<boolean>;
   click(): Promise<void>;
@@ -31,10 +39,10 @@ export interface UiTestBackend {
   cleanup(drain?: boolean): Promise<void>;
   changeGeneration(): Promise<string | undefined>;
   waitForChange(generation: string, maximumMs: number): Promise<void>;
-  layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead>;
+  layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead>;
   screenshot(): Promise<ArrayBuffer>;
   findWindow(filter: NativeWindowFilter): Promise<NativeWindowHandle | null>;
-  findComponents(accessibilityId: string, app: string, current: () => void,
+  findComponents(selector: NativeComponentSelector, app: string, current: () => void,
     stage?: (value: ComponentLookupStage) => void): Promise<Array<NativeComponentHandle>>;
   getDisplaySize(): Promise<NativePoint>;
   getDisplayRotation(): Promise<number>;

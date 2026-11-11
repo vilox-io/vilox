@@ -34,6 +34,7 @@ func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
 		CloseContextError               string          `json:"closeContextError"`
 		CarrierRetirementError          string          `json:"carrierRetirementError"`
 		HTTP1RequestPrefix              json.RawMessage `json:"http1RequestPrefix"`
+		H2CUpgrade                      json.RawMessage `json:"h2cUpgrade"`
 		ProtocolTerminalFacts           struct {
 			RequestPrefix json.RawMessage `json:"requestPrefix"`
 		} `json:"protocolTerminalFacts"`
@@ -41,7 +42,7 @@ func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
 	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || !http.ApplicationReadEOF ||
 		http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
 		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || http.ActualCloseError != "" ||
-		http.CloseContextError != "" || http.CarrierRetirementError != "" || len(http.HTTP1RequestPrefix) != 0 ||
+		http.CloseContextError != "" || http.CarrierRetirementError != "" ||
 		// Only the framing owner's merged response-stream condition may differ
 		// from request completeness. A joined IO/deadline/parser error cannot.
 		http.DrainError != "HTTP2_STREAM_TERMINATION_UNCONFIRMED" {
@@ -58,21 +59,38 @@ func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
 	}
 	var prefix http2RequestPrefixFacts
 	if contracts.DecodeJSON(http.ProtocolTerminalFacts.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http2_client_request_prefix_v1" ||
-		prefix.ClientBytes <= 24 || prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
+		prefix.ClientBytes <= 24 ||
 		len(prefix.ClientSHA256) != 64 || strings.Trim(prefix.ClientSHA256, "0123456789abcdef") != "" ||
 		prefix.ClientPrefaceBytes != 24 || prefix.IncomingFrames <= 0 || !prefix.ClientFrameBoundary || !prefix.LastFrameAcknowledged ||
 		!prefix.StreamFactsComplete || prefix.ProtocolError || len(prefix.ProtocolErrors) != 0 ||
-		prefix.AdmittedRequestStreams <= 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
-		prefix.AdmittedRequestStreams != r.DecodedRequests || prefix.UnfinishedRequestStreams < 0 ||
+		prefix.AdmittedRequestStreams < 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
+		prefix.UnfinishedRequestStreams < 0 ||
 		prefix.AdmittedRequestStreams-prefix.CompletedRequestStreams != int64(prefix.UnfinishedRequestStreams) ||
 		prefix.UnfinishedResponseStreams < 0 || len(prefix.UnfinishedStreams) == 0 {
 		return nil
+	}
+	if len(http.HTTP1RequestPrefix) == 0 {
+		// Keep the pure-H2 domain strict: no synthetic Upgrade stream or H1
+		// bytes can be hidden in its original all-H2 receipt.
+		if len(http.H2CUpgrade) != 0 || prefix.UpgradeRequest != nil || prefix.AdmittedRequestStreams <= 0 ||
+			prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
+			prefix.AdmittedRequestStreams != r.DecodedRequests {
+			return nil
+		}
+	} else {
+		admitted, valid := h2cUpgradeRequestDomain(http.HTTP1RequestPrefix, http.H2CUpgrade, fields["upgradeRequest"], &prefix,
+			http.ProtocolReadBytes, http.ApplicationReadBytes, r.DecodedRequests)
+		if !valid {
+			return nil
+		}
+		prefix.http1Requests = admitted
 	}
 	seen := map[uint32]bool{}
 	unfinishedRequests, unfinishedResponses := 0, 0
 	for _, stream := range prefix.UnfinishedStreams {
 		if stream.StreamID == 0 || stream.StreamID%2 != 1 || stream.StreamID > prefix.LastAdmittedStreamID ||
-			seen[stream.StreamID] || stream.RequestEndStream && stream.ResponseEndStream {
+			seen[stream.StreamID] || stream.RequestEndStream && stream.ResponseEndStream ||
+			prefix.UpgradeRequest != nil && stream.StreamID == 1 && (!stream.RequestEndStream || prefix.UpgradeRequest.ResponseEndStream) {
 			return nil
 		}
 		seen[stream.StreamID] = true
@@ -83,10 +101,58 @@ func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
 			unfinishedResponses++
 		}
 	}
-	if unfinishedRequests != prefix.UnfinishedRequestStreams || unfinishedResponses != prefix.UnfinishedResponseStreams {
+	if unfinishedRequests != prefix.UnfinishedRequestStreams || unfinishedResponses != prefix.UnfinishedResponseStreams ||
+		prefix.UpgradeRequest != nil && seen[1] == prefix.UpgradeRequest.ResponseEndStream {
 		return nil
 	}
 	return &prefix
+}
+
+// A dual receipt proves two disjoint source byte ranges. H1 admitted the
+// Upgrade request; the H2 observer admits only subsequent wire HEADERS. Stream
+// 1's actual ServeConn handler entry bridges those domains without an invented
+// incoming HEADERS frame or parser acknowledgement.
+func h2cUpgradeRequestDomain(http1Raw, handoffRaw, stream1Raw json.RawMessage, prefix *http2RequestPrefixFacts, protocolBytes, applicationBytes, decoded int64) (int64, bool) {
+	for _, document := range []struct {
+		raw    json.RawMessage
+		fields []string
+	}{
+		{http1Raw, []string{"producer", "clientBytes", "clientSha256", "parserConsumedBytes", "requestBoundary", "parserAcknowledged", "admittedRequests", "returnedRequests", "abortedRequests", "upgradedRequests", "upgradeRequestSha256", "parsedRequests", "acknowledgedSha256", "parsedSha256", "retainedComplete", "error"}},
+		{handoffRaw, []string{"producer", "readAheadBytes", "readAheadSha256", "replayedBytes", "replayedSha256", "switchingProtocolsWritten"}},
+		{stream1Raw, []string{"source", "originalRequestSha256", "streamId", "bodyComplete", "handlerAdmitted", "responseEndStream"}},
+	} {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(document.raw, &fields) != nil {
+			return 0, false
+		}
+		for _, name := range document.fields {
+			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
+				return 0, false
+			}
+		}
+	}
+	var h1 http1RequestPrefixFacts
+	var handoff httpH2CUpgradeFacts
+	if contracts.DecodeJSON(http1Raw, &h1) != nil || contracts.DecodeJSON(handoffRaw, &handoff) != nil {
+		return 0, false
+	}
+	validHash := func(value string) bool { return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == "" }
+	upgrade := prefix.UpgradeRequest
+	if h1.Producer != "go_http1_client_request_prefix_v1" || !h1.RetainedComplete || h1.Error != "" ||
+		!h1.RequestBoundary || !h1.ParserAcknowledged || h1.ClientBytes <= 0 || h1.ClientBytes != h1.ParserConsumedBytes ||
+		h1.AdmittedRequests <= 0 || h1.ParsedRequests != h1.AdmittedRequests || h1.AbortedRequests != 0 ||
+		h1.UpgradedRequests != 1 || h1.ReturnedRequests+1 != h1.AdmittedRequests ||
+		!validHash(h1.ClientSHA256) || !validHash(h1.AcknowledgedSHA256) || h1.ParsedSHA256 != h1.AcknowledgedSHA256 ||
+		!validHash(h1.UpgradeRequestSHA256) || handoff.Producer != "go_http_h2c_upgrade_v1" || !handoff.SwitchingProtocolsWritten ||
+		handoff.ReadAheadBytes < 0 || handoff.ReadAheadBytes > prefix.ClientBytes || handoff.ReplayedBytes != handoff.ReadAheadBytes ||
+		!validHash(handoff.ReadAheadSHA256) || handoff.ReadAheadSHA256 != handoff.ReplayedSHA256 ||
+		upgrade == nil || upgrade.Source != "http1_upgrade" || upgrade.StreamID != 1 || !upgrade.BodyComplete || !upgrade.HandlerAdmitted ||
+		upgrade.OriginalRequestSHA256 != h1.UpgradeRequestSHA256 || prefix.LastAdmittedStreamID < 1 ||
+		h1.ClientBytes+prefix.ClientBytes != protocolBytes || protocolBytes != applicationBytes ||
+		h1.AdmittedRequests+prefix.AdmittedRequestStreams != decoded {
+		return 0, false
+	}
+	return h1.AdmittedRequests, true
 }
 
 // Handler admission is not durable Flow admission. Every admitted request must

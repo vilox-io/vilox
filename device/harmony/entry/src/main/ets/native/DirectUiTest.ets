@@ -1,12 +1,13 @@
-import { Driver, UiDriver, UiComponent, UiWindow, BY, PointerMatrix, UIEventObserver, UIElementInfo, ComponentEventType } from '@kit.TestKit';
+import { Driver, UiDriver, UiComponent, Component, UiWindow, BY, ON, PointerMatrix, UIEventObserver, UIElementInfo, ComponentEventType } from '@kit.TestKit';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { executionStage } from './ExecutionTiming';
 import { NativeReadAbandoned } from './NativeUiTest';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
+import { EditorLayoutReader } from './EditorLayout';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
-  NativePoint, NativePointers, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead } from './UiTestBackend';
+  NativePoint, NativePointers, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead, NativeComponentSelector, ComponentSelectorKind, NativeComponentBindingFacts, NativeResourceComponentFacts, NativeComponentRect } from './UiTestBackend';
 
 class DirectSession {
   readonly driver: Driver = Driver.create();
@@ -26,15 +27,16 @@ export class DirectUiTest implements UiTestBackend {
   private preparationId: string;
   private session: DirectSession;
   private current?: () => void;
-  constructor(cache: string, preparationId: string, session?: DirectSession, current?: () => void) {
+  private editor: EditorLayoutReader;
+  constructor(cache: string, preparationId: string, editor: EditorLayoutReader, session?: DirectSession, current?: () => void) {
     if (!cache || !/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('direct UiTest storage identity required'); }
     this.cache = cache; this.preparationId = preparationId;
     this.session = session === undefined ? new DirectSession() : session;
-    this.current = current;
+    this.current = current; this.editor = editor;
   }
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.AllWindows; }
   forObservation(current: () => void): DirectUiTest {
-    return new DirectUiTest(this.cache, this.preparationId, this.session, current);
+    return new DirectUiTest(this.cache, this.preparationId, this.editor, this.session, current);
   }
   async invoke<T>(api: string, action: () => Promise<T>): Promise<T> {
     if (this.current) { this.current(); }
@@ -54,6 +56,7 @@ export class DirectUiTest implements UiTestBackend {
     // A direct call is awaited to its actual settlement, including abandoned
     // observations. No HTTP cleaner or timeout can stand in for that drain.
     if (this.session.active !== 0) { throw new Error('official UiTest call still active'); }
+    this.editor.confirmSettled();
     for (const path of this.session.files.slice()) { this.removeFile(path); }
   }
   async changeGeneration(): Promise<string> {
@@ -111,9 +114,8 @@ export class DirectUiTest implements UiTestBackend {
       return bytes;
     } finally { this.removeFile(path); }
   }
-  async layout(purpose: LayoutReadPurpose): Promise<NativeLayoutRead> {
-    // The public API26 Driver has no window-local option. Editor reads retain
-    // its actual merged coverage; no second controller or fallback is used.
+  async layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead> {
+    if (purpose === LayoutReadPurpose.Editor) { return this.editor.read(deadline, this.current); }
     const bytes = await this.capture('.json', 8 * 1024 * 1024, (path: string) => this.session.driver.dumpLayout(path, 0));
     return { text: util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(new Uint8Array(bytes)), basis: LayoutBasis.Merged };
   }
@@ -124,14 +126,20 @@ export class DirectUiTest implements UiTestBackend {
     const window = await this.invoke('Driver.findWindow', () => this.session.driver.findWindow(filter));
     return window === null || window === undefined ? null : new DirectWindow(this, window);
   }
-  async findComponents(accessibilityId: string, app: string, current: () => void): Promise<Array<NativeComponentHandle>> {
-    if (!/^(0|[1-9][0-9]{0,9})$/.test(accessibilityId) || Number(accessibilityId) > 2147483647) {
-      throw new Error('UiTest selector cannot represent captured accessibility identity');
-    }
+  async findComponents(selector: NativeComponentSelector, app: string, current: () => void): Promise<Array<NativeComponentHandle>> {
     current();
-    // By has no window scope. Do not filter by key/type/App before this global
-    // AX-only lookup: doing so could conceal a collision in another window.
-    const targets = await this.invoke('UiDriver.findComponents', () => this.session.ax.findComponents(BY.id(Number(accessibilityId))));
+    // Both selectors search the complete SDK window domain. Resource strings
+    // are public SDK IDs, not truncated or reinterpreted accessibility IDs.
+    if (selector.kind === ComponentSelectorKind.ResourceId) {
+      const targets = await this.invoke('Driver.findComponents', () => this.session.driver.findComponents(ON.id(selector.value)));
+      current();
+      if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
+      if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
+      if (!Array.isArray(targets)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
+      if (targets.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
+      return targets.map((target: Component) => new DirectResourceComponent(this, target));
+    }
+    const targets = await this.invoke('UiDriver.findComponents', () => this.session.ax.findComponents(BY.id(Number(selector.value))));
     current();
     if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
     if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
@@ -170,11 +178,35 @@ class DirectComponent implements NativeComponentHandle {
   private owner: DirectUiTest;
   private component: UiComponent;
   constructor(owner: DirectUiTest, component: UiComponent) { this.owner = owner; this.component = component; }
-  async getId(): Promise<number> { return this.owner.invoke('UiComponent.getId', () => this.component.getId()); }
+  async getBindingFacts(): Promise<NativeComponentBindingFacts> {
+    const value = await this.owner.invoke('UiComponent.getId', () => this.component.getId());
+    if (!Number.isInteger(value) || value < 0 || value > 2147483647) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
+    return { value: String(value) };
+  }
   async getText(): Promise<string> { return this.owner.invoke('UiComponent.getText', () => this.component.getText()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('UiComponent.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
 }
+
+class DirectResourceComponent implements NativeComponentHandle {
+  private owner: DirectUiTest;
+  private component: Component;
+  constructor(owner: DirectUiTest, component: Component) { this.owner = owner; this.component = component; }
+  async getBindingFacts(): Promise<NativeComponentBindingFacts> {
+    const value = await this.owner.invoke('Component.getId', () => this.component.getId());
+    const type = await this.owner.invoke('Component.getType', () => this.component.getType());
+    const text = await this.getText();
+    const sdkBounds = await this.owner.invoke('Component.getBounds', () => this.component.getBounds());
+    const bounds: NativeComponentRect = { left: sdkBounds.left, top: sdkBounds.top, right: sdkBounds.right, bottom: sdkBounds.bottom };
+    const resource: NativeResourceComponentFacts = { type: type, text: text, bounds: bounds };
+    const facts: NativeComponentBindingFacts = { value: value, resource: resource };
+    return facts;
+  }
+  async getText(): Promise<string> { return this.owner.invoke('Component.getText', () => this.component.getText()); }
+  async isFocused(): Promise<boolean> { return this.owner.invoke('Component.isFocused', () => this.component.isFocused()); }
+  async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
+}
+
 class DirectPointers implements NativePointers {
   private owner: DirectUiTest;
   private driver: Driver;

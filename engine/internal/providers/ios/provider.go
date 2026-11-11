@@ -17,6 +17,7 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
+	WebInspectorHelper                          string
 	plistTool, signTool, processTool, xcodeTool string
 }
 

@@ -60,17 +60,19 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 			var retained contracts.NativeActQueryResult
 			if queryErr := agent.Call(confirmation, "act/query", query, &retained); queryErr == nil &&
 				contracts.Validate("NativeActQueryResult", retained) == nil && retained.ActionID == command.RequestID && retained.Status == "finished" {
-				if reply, replyErr := actExecutionReply(command.RequestID, command.SessionID, retained.Result); replyErr == nil {
+				if reply, replyErr := ActExecutionReply(command.RequestID, command.SessionID, retained.Result); replyErr == nil {
 					return reply, nil
 				}
 			}
 		}
 		return contracts.NativeExecutionReply{}, err
 	}
-	return actExecutionReply(command.RequestID, command.SessionID, result)
+	return ActExecutionReply(command.RequestID, command.SessionID, result)
 }
 
-func actExecutionReply(actionID, sessionID string, result contracts.NativeActResult) (contracts.NativeExecutionReply, error) {
+// ActExecutionReply validates and interprets the same native result whether it
+// arrives on the original request or is read from the retained action ledger.
+func ActExecutionReply(actionID, sessionID string, result contracts.NativeActResult) (contracts.NativeExecutionReply, error) {
 	if contracts.Validate("NativeActResult", result) != nil || result.ActionID != actionID || result.SessionID != sessionID {
 		return contracts.NativeExecutionReply{}, &ProtocolError{Code: "NATIVE_ACT_REPLY_INVALID"}
 	}
@@ -110,7 +112,7 @@ func (r *AgentRegistry) QueryAct(ctx context.Context, d contracts.Device, query 
 		return result, &ProtocolError{Code: "NATIVE_ACT_QUERY_IDENTITY_MISMATCH"}
 	}
 	if result.Status == "finished" {
-		if _, err := actExecutionReply(query.ActionID, query.SessionID, result.Result); err != nil {
+		if _, err := ActExecutionReply(query.ActionID, query.SessionID, result.Result); err != nil {
 			return result, err
 		}
 	}

@@ -16,14 +16,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Provider struct {
 	*providers.PlatformProvider
-	emulatorTool string
-	processTool  string
-	socketTool   string
+	emulatorTool   string
+	processTool    string
+	socketTool     string
+	editorMu       sync.Mutex
+	editorServices map[string]*editorCaptureService
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
@@ -202,6 +205,8 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	providers.AddStep(&r, "install_test_source", "harmony_test_install_source")
 	providers.AddStep(&r, "install_test", "harmony_test_installation")
 	providers.AddStep(&r, "configure")
+	providers.AddStep(&r, "editor_service", "harmony_editor_jobs", "harmony_editor_service")
+	providers.AddStep(&r, "editor_forward", "harmony_editor_forward")
 	if backend == "extension" {
 		providers.AddStep(&r, "uitest_material", "harmony_uitest_material")
 		providers.AddStep(&r, "uitest_forward", "harmony_uitest_forward")
@@ -257,6 +262,21 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.prepareInstallationStep(ctx, r, index, r.Steps[index].Kind == "install_test_source")
 	case "install", "install_test":
 		return p.executeInstallationStep(ctx, r, index, r.Steps[index].Kind == "install_test")
+	case "editor_service":
+		if err := p.startEditorService(r); err != nil {
+			return providers.PreparationResult{}, err
+		}
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-editor-service:"+r.PreparationID, true)}, nil
+	case "editor_forward":
+		route, err := p.editorRoute(r)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		proof, err := p.OpenHostRoute(ctx, route)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, proof, true)}, nil
 	case "uitest_material":
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
@@ -269,14 +289,16 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
 		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
-		if e := p.SaveBootstrap(r, bootstrap); e != nil {
+		editorBinding, e := p.configureEditor(ctx, r, bootstrap)
+		if e != nil {
 			return providers.PreparationResult{}, e
 		}
 		port, e := providers.FreePort()
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		binding := map[string]any{"forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}
+		binding := editorBinding
+		binding["forwardPort"], binding["forwardTarget"], binding["endpoint"] = port, "tcp:37191", "http://127.0.0.1:"+strconv.Itoa(port)
 		if providers.BindingString(r, "harmonyUiTestBackend") == "extension" {
 			capturePort, err := providers.FreePort()
 			if err != nil {
@@ -338,11 +360,14 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" {
+	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" && resource.Kind != "harmony_editor_jobs" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
 	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
 		return "", err
+	}
+	if resource.Kind == "harmony_editor_jobs" {
+		return p.closeEditorJobs(ctx, r, carrier)
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)
@@ -358,6 +383,19 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
 			return "", err
 		}
+	}
+	if resource.Kind == "harmony_editor_service" {
+		return p.closeEditorService(ctx, r)
+	}
+	if resource.Kind == "harmony_editor_jobs" {
+		return p.closeEditorJobs(ctx, r, r.BaseDevice)
+	}
+	if resource.Kind == "harmony_editor_forward" {
+		route, err := p.editorRoute(r)
+		if err != nil {
+			return "", err
+		}
+		return p.CloseHostRoute(ctx, route)
 	}
 	if strings.HasPrefix(resource.Kind, "harmony_uitest_") {
 		return p.closeUiTestBridgeResource(ctx, r, resource)

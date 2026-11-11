@@ -39,6 +39,7 @@ type transparentIngress struct {
 	serverName         string
 	upstreamAddress    string
 	transport          *http.Transport
+	http2Transport     bool
 	connectChannel     *transparentConnectChannel
 	ctx                context.Context
 	cancel             context.CancelFunc

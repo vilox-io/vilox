@@ -49,6 +49,11 @@ export function Settings({
       </nav>
       <section className="panel settings-content">
         <h2>{SETTINGS_TABS[tab]}</h2>
+        <p className="muted" role="note">
+          {tab === "engine"
+            ? "本机共享：这台 Mac 上所有项目共用同一个执行引擎。"
+            : <>当前项目：<strong>{project?.name || workspace}</strong>。本页设置按当前项目单独保存。</>}
+        </p>
         {tab === "engine" && <EngineSettings online={online} />}
         {tab === "project" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
         {tab === "project" && project && (

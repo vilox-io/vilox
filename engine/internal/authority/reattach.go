@@ -146,6 +146,9 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 	current.Readiness["boot"] = attached.Readiness["boot"]
 	current.BootIdentity, current.ConnectionGeneration = attached.BootIdentity, attached.ConnectionGeneration
 	current.Control = readyControl(current, "same executor reattached through its pinned native connection")
+	if attached.Control.Status == "needs_attention" {
+		current.Control = attached.Control
+	}
 	source.CandidateDevice = current
 	source.BindingProof["connectionGeneration"] = current.ConnectionGeneration
 	source.BindingProof["bootIdentity"] = current.BootIdentity

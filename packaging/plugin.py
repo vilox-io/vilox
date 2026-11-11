@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 import uuid
@@ -34,6 +35,8 @@ FRONTEND_IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS, 'src-tauri')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
+if sys.platform == 'darwin':
+    REQUIRED += ('bin/vilox-ios-webinspector',)
 IOS_CAPTURE_RELATIVE = 'native/ios-simulator-capture/Vilox Simulator Capture.app'
 IOS_CAPTURE_RECEIPT = 'native/ios-simulator-capture.json'
 IOS_CAPTURE_APPLICATION = Path('/Applications/Vilox Simulator Capture.app')
@@ -155,7 +158,7 @@ def inventory(runtime, host_source):
         components.append({'name': name, 'version': version, 'kind': kind,
                            'declaredLicense': declared, 'observedLicenseFiles': texts})
 
-    raw = subprocess.check_output(['go', 'list', '-deps', '-json', './cmd/vilox-engine', './cmd/vilox'], cwd=host_source, text=True)
+    raw = subprocess.check_output(['go', 'list', '-deps', '-json', './cmd/vilox-engine', './cmd/vilox', './cmd/vilox-ios-webinspector'], cwd=host_source, text=True)
     decoder, offset, modules = json.JSONDecoder(), 0, {}
     while offset < len(raw):
         while offset < len(raw) and raw[offset].isspace():
@@ -463,7 +466,7 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
     host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
-    for name in ['vilox-engine', 'vilox']:
+    for name in ['vilox-engine', 'vilox'] + (['vilox-ios-webinspector'] if sys.platform == 'darwin' else []):
         command = ['go', 'build', '-trimpath']
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
