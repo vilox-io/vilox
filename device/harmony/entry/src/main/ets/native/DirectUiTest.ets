@@ -128,16 +128,18 @@ export class DirectUiTest implements UiTestBackend {
   }
   async findComponents(selector: NativeComponentSelector, app: string, current: () => void): Promise<Array<NativeComponentHandle>> {
     current();
-    // Both selectors search the complete SDK window domain. Resource strings
-    // are public SDK IDs, not truncated or reinterpreted accessibility IDs.
-    if (selector.kind === ComponentSelectorKind.ResourceId) {
-      const targets = await this.invoke('Driver.findComponents', () => this.session.driver.findComponents(ON.id(selector.value)));
+    // All selectors search the complete SDK window domain. ID/type strings
+    // are public SDK properties, never reinterpreted accessibility IDs.
+    if (selector.kind !== ComponentSelectorKind.AccessibilityId) {
+      let expression = selector.kind === ComponentSelectorKind.ResourceId ? ON.id(selector.value) : ON.type(selector.value);
+      if (selector.kind === ComponentSelectorKind.Type && selector.text !== undefined) { expression = expression.text(selector.text); }
+      const targets = await this.invoke('Driver.findComponents', () => this.session.driver.findComponents(expression));
       current();
       if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
       if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
       if (!Array.isArray(targets)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
       if (targets.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
-      return targets.map((target: Component) => new DirectResourceComponent(this, target));
+      return targets.map((target: Component) => new DirectResourceComponent(this, target, selector.kind));
     }
     const targets = await this.invoke('UiDriver.findComponents', () => this.session.ax.findComponents(BY.id(Number(selector.value))));
     current();
@@ -191,15 +193,18 @@ class DirectComponent implements NativeComponentHandle {
 class DirectResourceComponent implements NativeComponentHandle {
   private owner: DirectUiTest;
   private component: Component;
-  constructor(owner: DirectUiTest, component: Component) { this.owner = owner; this.component = component; }
+  private kind: ComponentSelectorKind;
+  constructor(owner: DirectUiTest, component: Component, kind: ComponentSelectorKind) {
+    this.owner = owner; this.component = component; this.kind = kind;
+  }
   async getBindingFacts(): Promise<NativeComponentBindingFacts> {
     const value = await this.owner.invoke('Component.getId', () => this.component.getId());
     const type = await this.owner.invoke('Component.getType', () => this.component.getType());
     const text = await this.getText();
     const sdkBounds = await this.owner.invoke('Component.getBounds', () => this.component.getBounds());
     const bounds: NativeComponentRect = { left: sdkBounds.left, top: sdkBounds.top, right: sdkBounds.right, bottom: sdkBounds.bottom };
-    const resource: NativeResourceComponentFacts = { type: type, text: text, bounds: bounds };
-    const facts: NativeComponentBindingFacts = { value: value, resource: resource };
+    const resource: NativeResourceComponentFacts = { id: value, type: type, text: text, bounds: bounds };
+    const facts: NativeComponentBindingFacts = { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: resource };
     return facts;
   }
   async getText(): Promise<string> { return this.owner.invoke('Component.getText', () => this.component.getText()); }

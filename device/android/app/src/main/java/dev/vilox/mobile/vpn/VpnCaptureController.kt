@@ -27,6 +27,7 @@ class VpnCaptureController {
         val nativeLock = Any()
         val stopLock = ReentrantLock()
         var serviceCleanupError: String? = null
+        var consentPending = false
         var consentActivity: VpnConsentActivity? = null
         var consentDestroyed = CountDownLatch(0)
         var service: VpnCaptureService? = null
@@ -59,28 +60,38 @@ class VpnCaptureController {
         return session.receipt()
     }
 
-    /** Reserves the dispatched Activity before launch so a late attach remains owned. */
+    /** A pending request owns admission; only an admitted Activity owns destruction. */
     fun launchConsent(context: Context, captureId: String, generation: String) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "VPN_BLOCKING_CONSENT_REQUIRES_BACKGROUND_THREAD" }
         val session = selected(captureId, generation)
-        val destroyed = synchronized(session.changed) {
-            check(session.state in setOf("consent_required", "consent_denied") && !session.stopRequested.get() && session.consentDestroyed.count == 0L) { "VPN_CONSENT_NOT_PENDING" }
+        synchronized(session.changed) {
+            check(session.state in setOf("consent_required", "consent_denied") && !session.stopRequested.get() && !session.consentPending && session.consentDestroyed.count == 0L) { "VPN_CONSENT_NOT_PENDING" }
             session.state = "consent_required"
-            session.consentDestroyed = CountDownLatch(1)
-            session.consentDestroyed
+            session.consentPending = true
         }
         try {
             context.startActivity(Intent(context, VpnConsentActivity::class.java)
                 .putExtra("captureId", captureId).putExtra("generation", generation).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (error: Throwable) {
-            // A thrown dispatch does not prove Android cannot deliver the Activity later.
-            synchronized(session.changed) { session.state = "unresolved"; addError(session, error.toString()); session.stopRequested.set(true); session.finished.countDown() }
+            // Fence any late delivery before retiring this pending admission.
+            // An already admitted Activity still owns its actual onDestroy.
+            val consent = synchronized(session.changed) {
+                session.state = "unresolved"
+                addError(session, error.toString())
+                session.stopRequested.set(true)
+                session.consentPending = false
+                session.finished.countDown()
+                changed(session)
+                session.consentActivity
+            }
+            consent?.runOnUiThread { consent.cancelConsent() }
             throw error
         }
-        // Dispatch is not a user result. Keep this operation running until the
-        // actual Activity is destroyed; Status and Stop use independent threads.
-        destroyed.await()
+        // A configuration handoff can have no live Activity while the original
+        // request still awaits a result. Cancellation closes admission, whereas
+        // every already admitted instance must deliver its real onDestroy.
         synchronized(session.changed) {
+            while (session.consentPending || session.consentDestroyed.count != 0L) session.changed.wait()
             check(!session.stopRequested.get()) { "VPN_CONSENT_CANCELLED" }
             when (session.state) {
                 "prepared", "consent_denied" -> Unit
@@ -91,44 +102,50 @@ class VpnCaptureController {
     }
 
     internal fun attachConsent(activity: VpnConsentActivity, captureId: String, generation: String): Boolean {
-        val session = synchronized(this) { current?.takeIf { it.plan.captureId == captureId && it.plan.generation == generation } } ?: return false
-        synchronized(session.changed) {
-            if (session.consentActivity != null || session.consentDestroyed.count == 0L) return false
-            session.consentActivity = activity
-            // Even a cancelled late dispatch must receive its real onDestroy callback.
-            return session.state == "consent_required" && !session.stopRequested.get()
+        synchronized(this) {
+            val session = current?.takeIf { it.plan.captureId == captureId && it.plan.generation == generation } ?: return false
+            synchronized(session.changed) {
+                if (!session.consentPending || session.stopRequested.get() || session.state != "consent_required" || session.consentActivity != null) return false
+                session.consentActivity = activity
+                session.consentDestroyed = CountDownLatch(1)
+                return true
+            }
         }
     }
 
     internal fun consentResult(context: Context, captureId: String, generation: String, approved: Boolean) {
-        val session = selected(captureId, generation)
-        synchronized(session.changed) {
-            if (session.stopRequested.get()) return
-            check(session.state == "consent_required") { "VPN_CONSENT_NOT_PENDING" }
-            session.state = when {
-                !approved -> "consent_denied"
-                VpnService.prepare(context) == null -> "prepared"
-                else -> {
-                    addError(session, "VPN_CONSENT_NOT_GRANTED")
-                    // No TUN producer was started; Activity retirement remains
-                    // independently guarded by consentDestroyed.
-                    session.finished.countDown()
-                    "failed"
+        synchronized(this) {
+            val session = current?.takeIf { it.plan.captureId == captureId && it.plan.generation == generation } ?: return
+            synchronized(session.changed) {
+                // A stale or rejected Activity cannot publish for its successor.
+                if (context !== session.consentActivity || !session.consentPending || session.stopRequested.get()) return
+                check(session.state == "consent_required") { "VPN_CONSENT_NOT_PENDING" }
+                session.state = when {
+                    !approved -> "consent_denied"
+                    VpnService.prepare(context) == null -> "prepared"
+                    else -> {
+                        addError(session, "VPN_CONSENT_NOT_GRANTED")
+                        // No TUN producer was started; actual Activity destruction
+                        // remains independently guarded by consentDestroyed.
+                        session.finished.countDown()
+                        "failed"
+                    }
                 }
+                changed(session)
             }
-            changed(session)
         }
     }
 
     internal fun consentDestroyed(activity: VpnConsentActivity) {
-        val session = synchronized(this) { current } ?: return
-        synchronized(session.changed) {
-            if (session.consentActivity !== activity) return
-            session.consentActivity = null
-            if (activity.isChangingConfigurations && !session.stopRequested.get()) return
-            session.consentDestroyed.countDown()
-            if (session.stopRequested.get() && session.service == null && session.retired) session.state = "closed"
-            changed(session)
+        synchronized(this) {
+            val session = current ?: return
+            synchronized(session.changed) {
+                if (session.consentActivity !== activity) return
+                session.consentActivity = null
+                session.consentDestroyed.countDown()
+                if (!activity.isChangingConfigurations || session.stopRequested.get() || session.state != "consent_required") session.consentPending = false
+                changed(session)
+            }
         }
     }
 
@@ -291,7 +308,13 @@ class VpnCaptureController {
         val session = selected(captureId, generation)
         val began = SystemClock.elapsedRealtime()
         fun remaining(): Long = if (timeoutMs < 0) -1 else maxOf(0, timeoutMs - (SystemClock.elapsedRealtime() - began))
-        session.stopRequested.set(true)
+        synchronized(session.changed) {
+            session.stopRequested.set(true)
+            // This cancels future admission, not an actual producer's lifetime.
+            // Late/recreated Activities must fail attach before system consent.
+            session.consentPending = false
+            changed(session)
+        }
         val acquired = if (timeoutMs < 0) { session.stopLock.lockInterruptibly(); true }
             else session.stopLock.tryLock(remaining(), TimeUnit.MILLISECONDS)
         if (!acquired) return synchronized(session.changed) { session.receipt() }

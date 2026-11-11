@@ -415,6 +415,8 @@ private func numericDestination(_ host: String, _ port: String) -> String? {
 }
 
 private final class TCPRelay {
+    // The private CONNECT prefix uses contracts.NetworkStreamChunkBytes.
+    private static let initialPrefixLimit = 262_144
     let flow: NEAppProxyTCPFlow
     let configuration: CaptureConfiguration
     let destination: String
@@ -453,10 +455,11 @@ private final class TCPRelay {
                 if self.finished { return }
                 if let error { self.close(error); return }
                 guard let data, !data.isEmpty else { self.close(nil); return }
+                self.readBytes += data.count
                 self.firstData.append(data)
                 // Classification never waits for extra bytes on an unknown
                 // protocol. A fragmented plain HTTP method may remain opaque;
-                // all received bytes are replayed unchanged after CONNECT.
+                // all received bytes are forwarded unchanged through CONNECT.
                 let prefix = String(data: self.firstData.prefix(8), encoding: .ascii) ?? ""
                 let proto = self.firstData.first == 22 ? "tls" : ["GET ", "POST ", "PUT ", "HEAD ", "DELETE ", "OPTIONS ", "CONNECT ", "PATCH ", "TRACE ", "PRI * "].contains(where: { prefix.hasPrefix($0) }) ? "http" : "opaque"
                 self.connect(proto)
@@ -470,9 +473,14 @@ private final class TCPRelay {
         c.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                let request = "CONNECT \(self.destination) HTTP/1.1\r\nHost: \(self.destination)\r\nVilox-Capture-Token: \(self.configuration.ingressToken)\r\nVilox-Capture-Id: \(self.configuration.captureID)\r\nVilox-Capture-Generation: \(self.configuration.generation)\r\nVilox-Tunnel-Protocol: \(proto)\r\nVilox-Tunnel-Connection-Id: \(self.connectionID)\r\n\r\n"
-                c.send(content: Data(request.utf8), completion: .contentProcessed { error in
+                let prefixLength = min(self.firstData.count, Self.initialPrefixLimit)
+                let request = "CONNECT \(self.destination) HTTP/1.1\r\nHost: \(self.destination)\r\nVilox-Capture-Token: \(self.configuration.ingressToken)\r\nVilox-Capture-Id: \(self.configuration.captureID)\r\nVilox-Capture-Generation: \(self.configuration.generation)\r\nVilox-Tunnel-Protocol: \(proto)\r\nVilox-Tunnel-Connection-Id: \(self.connectionID)\r\nVilox-Tunnel-Initial-Prefix-Length: \(prefixLength)\r\n\r\n"
+                var initial = Data(request.utf8)
+                initial.append(self.firstData.prefix(prefixLength))
+                c.send(content: initial, completion: .contentProcessed { error in
+                    if self.finished { return }
                     if let error { self.close(error); return }
+                    self.firstData.removeFirst(prefixLength)
                     self.receiveHandshake(proto)
                 })
             case .failed(let error): self.close(error)
@@ -494,8 +502,9 @@ private final class TCPRelay {
                 guard head.hasPrefix("HTTP/1.1 200 "), head.lowercased().contains("vilox-tunnel-connection-id: \(self.connectionID)") else { self.close(NSError(domain: "INGRESS_REJECTED", code: 1)); return }
                 let tail = self.response[range.upperBound...]
                 self.event(["event": "ingress_connected", "protocol": proto])
-                self.send(self.firstData)
+                let remaining = self.firstData
                 self.firstData = Data(); self.response = Data()
+                if remaining.isEmpty { self.readNext() } else { self.send(remaining) }
                 if !tail.isEmpty {
                     self.write(Data(tail)) { self.receiveProxy() }
                 } else { self.receiveProxy() }
@@ -510,21 +519,26 @@ private final class TCPRelay {
         connection?.send(content: data, completion: .contentProcessed { error in
             if self.finished { return }
             if let error { self.close(error); return }
-            self.readBytes += data.count
-            self.flow.readData { next, error in
-                self.queue.async {
-                    if let error { self.close(error); return }
-                    guard let next, !next.isEmpty else {
-                        self.appEOF = true
-                        self.connection?.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
-                            if let error { self.close(error) } else if self.proxyEOF { self.close(nil) }
-                        })
-                        return
-                    }
-                    self.send(next)
-                }
-            }
+            self.readNext()
         })
+    }
+    func readNext() {
+        guard !finished else { return }
+        flow.readData { next, error in
+            self.queue.async {
+                if self.finished { return }
+                if let error { self.close(error); return }
+                guard let next, !next.isEmpty else {
+                    self.appEOF = true
+                    self.connection?.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+                        if let error { self.close(error) } else if self.proxyEOF { self.close(nil) }
+                    })
+                    return
+                }
+                self.readBytes += next.count
+                self.send(next)
+            }
+        }
     }
     func receiveProxy() {
         guard !finished else { return }

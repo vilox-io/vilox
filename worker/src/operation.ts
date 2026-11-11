@@ -183,10 +183,37 @@ export async function sendOperation<T>(
       (response) => {
         const chunks: Buffer[] = [];
         let n = 0;
-        const incomplete = () => fail(new Error("ENGINE_RESPONSE_INCOMPLETE"));
-        response.on("aborted", incomplete);
-        response.on("error", incomplete);
-        response.on("close", () => { if (!response.complete) incomplete(); });
+        let envelope: unknown;
+        const valueType = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+        // Author failures retain message/stack, not arbitrary error details.
+        // Record framing and shape only: bodies, headers and Engine error
+        // messages can contain delegated credentials or backend payloads.
+        const responseFailure = (code: string, reason: string) => {
+          const record = envelope && typeof envelope === "object" && !Array.isArray(envelope)
+            ? envelope as Record<string, unknown> : undefined;
+          const length = response.headers["content-length"];
+          const declaredLength = typeof length === "string" && /^\d+$/.test(length) ? Number(length) : NaN;
+          const details = {
+            reason, operation, httpStatus: response.statusCode ?? null,
+            complete: response.complete, readableEnded: response.readableEnded,
+            requestFinished: req.writableFinished, reusedSocket: req.reusedSocket,
+            bodyBytes: n, bodyChunks: chunks.length,
+            contentLengthPresent: length !== undefined,
+            contentLength: Number.isSafeInteger(declaredLength) ? declaredLength : null,
+            chunked: response.headers["transfer-encoding"]?.split(",").some(value => value.trim().toLowerCase() === "chunked") ?? false,
+            connectionClose: response.headers.connection?.split(",").some(value => value.trim().toLowerCase() === "close") ?? false,
+            envelopeType: valueType(envelope),
+            hasResult: record ? Object.hasOwn(record, "result") : false,
+            hasError: record ? Object.hasOwn(record, "error") : false,
+            resultType: valueType(record?.result), errorType: valueType(record?.error),
+          };
+          return new OpError(code, details, JSON.stringify(details));
+        };
+        response.on("aborted", () => fail(responseFailure("ENGINE_RESPONSE_INCOMPLETE", "response_aborted")));
+        response.on("error", () => fail(responseFailure("ENGINE_RESPONSE_INCOMPLETE", "response_error")));
+        response.on("close", () => {
+          if (!response.complete) fail(responseFailure("ENGINE_RESPONSE_INCOMPLETE", "response_closed_before_complete"));
+        });
         response.on("data", (b: Buffer) => {
           if (complete) return;
           n += b.length;
@@ -199,12 +226,24 @@ export async function sendOperation<T>(
         response.on("end", () => {
           if (complete) return;
           try {
-            const result = parseJSON(Buffer.concat(chunks).toString()) as { error?: { code: string; data: unknown; message?: string }; result?: unknown };
-            if (!response.complete || response.statusCode !== 200 || !result || typeof result !== "object" || Array.isArray(result) ||
-                (Object.hasOwn(result, "error") === Object.hasOwn(result, "result")))
-              throw new Error("ENGINE_RESPONSE_INVALID");
-            if (result.error) {
-              if (typeof result.error.code !== "string" || !result.error.code) throw new Error("ENGINE_RESPONSE_INVALID");
+            try { envelope = parseJSON(Buffer.concat(chunks).toString()); }
+            catch (error) {
+              if (error instanceof UnsafeJSONInteger) throw error;
+              throw responseFailure("ENGINE_RESPONSE_INVALID", "invalid_json");
+            }
+            const result = envelope as { error?: { code: string; data: unknown; message?: string }; result?: unknown };
+            if (!response.complete) throw responseFailure("ENGINE_RESPONSE_INVALID", "incomplete_at_end");
+            if (!result || typeof result !== "object" || Array.isArray(result))
+              throw responseFailure("ENGINE_RESPONSE_INVALID", "envelope_not_object");
+            if (Object.hasOwn(result, "error") === Object.hasOwn(result, "result"))
+              throw responseFailure("ENGINE_RESPONSE_INVALID", Object.hasOwn(result, "error") ? "result_and_error" : "result_and_error_missing");
+            if (Object.hasOwn(result, "error")) {
+              if (!result.error || typeof result.error !== "object" || Array.isArray(result.error) ||
+                  typeof result.error.code !== "string" || !result.error.code || typeof result.error.message !== "string")
+                throw responseFailure("ENGINE_RESPONSE_INVALID", "error_invalid");
+              // Admission errors (invalid author parameters, denied scope,
+              // lifecycle conflicts) use non-200 HTTP statuses with the same
+              // canonical error envelope. Preserve that actual Engine error.
               if (
                 ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED", "APP_SDK_UNCONFIRMED"].includes(result.error.code)
               )
@@ -213,6 +252,7 @@ export async function sendOperation<T>(
               complete = true;
               rej(new OpError(result.error.code, result.error.data, result.error.message));
             } else {
+              if (response.statusCode !== 200) throw responseFailure("ENGINE_RESPONSE_INVALID", "http_status");
               // Only known Engine native results contribute input receipts.
               // A backend payload cannot claim similarly named references.
               const value = result.result as Record<string, unknown> | undefined;

@@ -62,6 +62,8 @@ type SourceRetirementAuthorization struct {
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens
 // outside the Authority device lane, before its transport/source is destroyed.
 type PreparationSourceLifecycle interface {
+	BeforeExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope) error
+	AfterExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope, string) error
 	BeforePreparationClose(context.Context, contracts.PreparationRecord, contracts.Device, *SourceRetirementAuthorization) error
 	BeforePreparationSourceClose(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, SourceRetirementAuthorization) error
 	AfterPreparationSourceClose(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, *SourceRetirementAuthorization) error

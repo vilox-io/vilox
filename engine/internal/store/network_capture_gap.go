@@ -33,6 +33,35 @@ type NetworkCaptureGapEvent struct {
 	Body     json.RawMessage
 }
 
+// NetworkTunnelSourceAdmission identifies one host-admitted source, not the
+// time its application or native carrier first produced bytes.
+type NetworkTunnelSourceAdmission struct {
+	CaptureSourceID, TunnelID, NativeConnectionID string
+	SessionID, DeviceID, Generation               string
+}
+
+// NetworkTunnelSourceAdmittedAfter proves this exact source entered the host
+// after a closed window and before its gap was published. A late gap alone
+// never proves a late source; missing or incomplete admission remains unknown.
+func (s *Store) NetworkTunnelSourceAdmittedAfter(ctx context.Context, workspace, binding string, through, gapSequence int64, source NetworkTunnelSourceAdmission) (bool, error) {
+	if workspace == "" || binding == "" || through < 0 || gapSequence <= through ||
+		source.CaptureSourceID == "" || source.CaptureSourceID != source.TunnelID || source.NativeConnectionID == "" ||
+		source.SessionID == "" || source.DeviceID == "" || source.Generation == "" {
+		return false, nil
+	}
+	var admitted bool
+	err := s.reader(ctx).QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM events INDEXED BY network_flow_events
+ WHERE workspace=? AND kind='network.tunnel_opened' AND subject=? AND seq>? AND seq<?
+ AND json_extract(body,'$.bindingId')=? AND json_extract(body,'$.sessionId')=?
+ AND json_extract(body,'$.deviceId')=? AND json_extract(body,'$.generation')=?
+ AND json_extract(body,'$.captureSourceId')=? AND json_extract(body,'$.tunnelId')=?
+ AND json_extract(body,'$.nativeConnectionId')=? AND json_extract(body,'$.lifecycle')='open'
+)`, workspace, binding, through, gapSequence, binding, source.SessionID, source.DeviceID, source.Generation,
+		source.CaptureSourceID, source.TunnelID, source.NativeConnectionID).Scan(&admitted)
+	return admitted, err
+}
+
 // Page the same unresolved source intervals, retaining their original facts.
 // Consumers may reduce relevance to their protocol domain, never erase loss.
 func (s *Store) NetworkCaptureGapPage(ctx context.Context, workspace, binding string, after, through, cursor int64) ([]NetworkCaptureGapEvent, error) {

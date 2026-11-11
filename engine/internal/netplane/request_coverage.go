@@ -449,6 +449,21 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 				result.Gap = true
 				return result, nil
 			}
+			if event.Sequence > through && source.Generation == binding.Revision {
+				// Keep knowledgeThrough for delayed evidence from older sources.
+				// Only the canonical admission of this exact host source can prove
+				// that a late gap belongs wholly after the closed journal window.
+				admittedAfter, err := n.DB.NetworkTunnelSourceAdmittedAfter(ctx, workspace, bindingID, through, event.Sequence, store.NetworkTunnelSourceAdmission{
+					CaptureSourceID: source.CaptureSourceID, TunnelID: source.TunnelID, NativeConnectionID: source.NativeConnectionID,
+					SessionID: source.SessionID, DeviceID: source.DeviceID, Generation: source.Generation,
+				})
+				if err != nil {
+					return result, err
+				}
+				if admittedAfter {
+					continue
+				}
+			}
 			switch source.Reason {
 			case "http_tunnel_tls_handshake_failed", "transparent_http_capture_incomplete":
 				if source.Reason == "transparent_http_capture_incomplete" {

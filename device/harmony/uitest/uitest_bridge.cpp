@@ -129,8 +129,8 @@ bool ArgumentArray(const std::string &value) {
 }
 bool Allowed(const std::string &api, const std::string &caller) {
     if (api == "Driver.create" || api == "PointerMatrix.create" || api == "BackendObjectsCleaner") return caller.empty();
-    if (api == "On.accessibilityId" || api == "On.id") return caller == "On#seed";
-    if (api == "On.inWindow") return Reference(caller, "On");
+    if (api == "On.accessibilityId" || api == "On.id" || api == "On.type") return caller == "On#seed";
+    if (api == "On.inWindow" || api == "On.text") return Reference(caller, "On");
     if (api == "PointerMatrix.setPoint") return Reference(caller, "PointerMatrix");
     if (api == "UiWindow.getBundleName" || api == "UiWindow.isFocused") return Reference(caller, "UiWindow");
     if (api == "UIEventObserver.once") return Reference(caller, "UIEventObserver");

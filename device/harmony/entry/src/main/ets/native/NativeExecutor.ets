@@ -552,10 +552,26 @@ export class NativeExecutor implements ActPort {
         if (expected.unavailableFields?.includes('id')) {
           failureBasis = 'selector_fact_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
         }
-        if (typeof expected.id !== 'string' || expected.id.length === 0) {
+        if (typeof expected.id !== 'string') {
           failureBasis = 'selector_unrepresentable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
         }
-        selector = { kind: ComponentSelectorKind.ResourceId, value: expected.id };
+        if (expected.id.length > 0) {
+          selector = { kind: ComponentSelectorKind.ResourceId, value: expected.id };
+        } else {
+          // Wide AX IDs cannot enter the SDK's int32 selector. Use type plus
+          // exact nonempty public text, or type alone for known empty text.
+          // The expression never replaces the retained native identity:
+          // require one SDK handle across all windows, matching public handle
+          // facts and the original window/hash/AX tuple in both guard frames.
+          if (expected.unavailableFields?.includes('class') || typeof expected.class !== 'string' || expected.class.length === 0) {
+            failureBasis = 'selector_unrepresentable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+          }
+          if (expected.unavailableFields?.includes('text') || typeof expected.text !== 'string') {
+            failureBasis = 'selector_fact_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+          }
+          selector = { kind: ComponentSelectorKind.Type, value: expected.class };
+          if (expected.text.length > 0) { selector.text = expected.text; }
+        }
       }
       selectorKind = selector.kind;
       bindingSelector = selector;
@@ -564,7 +580,7 @@ export class NativeExecutor implements ActPort {
       this.currentBindingTarget(before, identity, expected, command.targetGuard, selector);
       // The SDK query must have one candidate in its complete selector domain.
       // Its returned handle retains native window/hash identity through click.
-      // A resource ID expresses a public string selector, never the uint64 AX
+      // An ID/type expression is a public string selector, never the uint64 AX
       // value narrowed to int32 or an unguarded coordinate substitute.
       timing.start('selectorLookup');
       const targets = await this.driver.findComponents(selector, source.app, () => {
@@ -572,7 +588,7 @@ export class NativeExecutor implements ActPort {
       }, (value: ComponentLookupStage): void => { timing.start('selectorLookup.' + value); });
       targetCount = targets.length;
       timing.start('lookupTargetGuard');
-      if (targets.length > 1 && (this.actFrame !== undefined || selector.kind === ComponentSelectorKind.ResourceId)) {
+      if (targets.length > 1 && (this.actFrame !== undefined || selector.kind !== ComponentSelectorKind.AccessibilityId)) {
         failureBasis = 'selector_ambiguous'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
       }
       if (targets.length !== 1) { throw new NativeTargetChanged('native component binding is absent or ambiguous'); }
@@ -583,10 +599,10 @@ export class NativeExecutor implements ActPort {
         failureBasis = 'bound_selector_fact_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
       }
       if (binding.value !== selector.value) { throw new NativeTargetChanged('bound native selector changed'); }
-      if (selector.kind === ComponentSelectorKind.ResourceId) {
+      if (selector.kind !== ComponentSelectorKind.AccessibilityId) {
         timing.start('boundResourceFacts');
         const facts = binding.resource;
-        if (facts === undefined || typeof facts.type !== 'string' || typeof facts.text !== 'string' || facts.bounds === undefined || facts.bounds === null) {
+        if (facts === undefined || typeof facts.id !== 'string' || typeof facts.type !== 'string' || typeof facts.text !== 'string' || facts.bounds === undefined || facts.bounds === null) {
           failureBasis = 'bound_resource_facts_unavailable'; throw new ActFailure('TARGET_FACT_UNAVAILABLE');
         }
         const bounds = [facts.bounds.left, facts.bounds.top, facts.bounds.right, facts.bounds.bottom];
@@ -597,7 +613,7 @@ export class NativeExecutor implements ActPort {
         // bounds prove correspondence; input still belongs to Component.click.
         const clipped = [Math.max(0, Math.min(source.width, bounds[0])), Math.max(0, Math.min(source.height, bounds[1])),
           Math.max(0, Math.min(source.width, bounds[2])), Math.max(0, Math.min(source.height, bounds[3]))];
-        if (facts.type !== expected.class || facts.text !== expected.text || JSON.stringify(clipped) !== JSON.stringify(expected.bounds)) {
+        if (facts.id !== expected.id || facts.type !== expected.class || facts.text !== expected.text || JSON.stringify(clipped) !== JSON.stringify(expected.bounds)) {
           throw new NativeTargetChanged('bound native resource facts changed');
         }
       }
@@ -617,8 +633,7 @@ export class NativeExecutor implements ActPort {
         // Counts and the native tuple distinguish selector-domain aliases from
         // duplicate exact identities without exposing resource IDs or text.
         const identity = bindingIdentity; const selector = bindingSelector;
-        guardSelectorCount = selector.kind === ComponentSelectorKind.AccessibilityId ? this.accessibilityCount(guardLayout, identity.accessibilityId) :
-          guardLayout.nodes.filter((node: UINode): boolean => node.id === selector.value).length;
+        guardSelectorCount = this.bindingSelectorCount(guardLayout, identity, selector);
         guardIdentityCount = guardLayout.identities.filter((value: LayoutIdentity): boolean => sameLayoutIdentity(identity, value)).length;
         guardFailure = error instanceof ActFailure ? error.code : error instanceof NativeTargetChanged ? 'CAPTURE_CHANGED' : 'TARGET_GUARD_FAILED';
         failureBasis = guardSelectorCount > 1 ? 'selector_domain_ambiguous' : guardSelectorCount !== 1 ? 'selector_cardinality_changed' :
@@ -639,7 +654,7 @@ export class NativeExecutor implements ActPort {
         startMs: started, endMs: ended, elapsedMs: Math.max(0, ended - started), stageMs: timing.stageMs,
         stageSpans: timing.stageSpans, outcome: outcome, failedStage: failedStage, failure: failure,
         sdkCode: sdkCode, lookupShape: lookupShape, targetCount: targetCount, selectorKind: selectorKind,
-        selectorAccessibilityCount: selectorAccessibilityCount, failureBasis: failureBasis,
+        selectorAccessibilityCount: selectorAccessibilityCount, selectorHasText: bindingSelector?.text !== undefined, failureBasis: failureBasis,
         guardPhase: guardSelectorCount === undefined ? undefined : guardPhase,
         guardIdentity: guardSelectorCount === undefined ? undefined : bindingIdentity,
         guardSelectorCount: guardSelectorCount, guardIdentityCount: guardIdentityCount, guardFailure: guardFailure }));
@@ -658,13 +673,18 @@ export class NativeExecutor implements ActPort {
     if (indices.length !== 1) { throw new NativeTargetChanged('captured native identity disappeared or became ambiguous'); }
     this.currentTargetFacts(layout.nodes[indices[0]], expected, plan);
   }
+  private bindingSelectorCount(layout: LayoutCapture, identity: LayoutIdentity, selector: NativeComponentSelector): number {
+    if (selector.kind === ComponentSelectorKind.AccessibilityId) { return this.accessibilityCount(layout, identity.accessibilityId); }
+    return layout.nodes.filter((node: UINode): boolean =>
+      (selector.kind === ComponentSelectorKind.ResourceId ? node.id : node.class) === selector.value &&
+      (selector.text === undefined || node.text === selector.text)).length;
+  }
   private currentBindingTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode, plan: NativeTargetGuard | undefined, selector: NativeComponentSelector): void {
     // The snapshot must associate this expressible selector with the original
-    // exact tuple. Resource lookup additionally proves uniqueness across all
+    // exact tuple. ID/type lookup additionally proves uniqueness across all
     // SDK windows; the scoped capture cannot conceal a global SDK collision.
-    const count = selector.kind === ComponentSelectorKind.AccessibilityId ? this.accessibilityCount(layout, identity.accessibilityId) :
-      layout.nodes.filter((node: UINode): boolean => node.id === selector.value).length;
-    if (count > 1 && (this.actFrame !== undefined || selector.kind === ComponentSelectorKind.ResourceId)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    const count = this.bindingSelectorCount(layout, identity, selector);
+    if (count > 1 && (this.actFrame !== undefined || selector.kind !== ComponentSelectorKind.AccessibilityId)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
     if (count !== 1) { throw new NativeTargetChanged('native selector became absent or ambiguous'); }
     this.currentTarget(layout, identity, expected, plan);
   }

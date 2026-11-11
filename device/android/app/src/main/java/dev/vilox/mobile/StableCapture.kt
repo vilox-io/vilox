@@ -1,10 +1,9 @@
 package dev.vilox.mobile
 
-import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/** Selection offsets are not capture facts; input preflight reads the live caret. */
+/** Events invalidate only the capture facts their SDK semantics can affect. */
 internal class CaptureGeneration {
     data class Event(val generation: Long, val type: Int, val windowId: Int, val contentChanges: Int, val timeMs: Long)
     class Invalidated(val before: Long, val event: Event) : StableCapture.Changed("events=$before->${event.generation}") {
@@ -39,21 +38,27 @@ internal class CaptureGeneration {
     }
     fun currentRead(): Read = synchronized(this) { checkNotNull(activeRead) }
 
-    // These notifications identify changes to properties on their source,
-    // rather than an unknown/structural subtree mutation. Actual captured
-    // values and child identities must still be revalidated by the consumer.
-    fun partial(event: Event): Boolean {
-        val properties = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
-            AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION or
-            (if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else 0)
-        return event.type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && event.contentChanges != 0 &&
-            event.contentChanges and properties.inv() == 0
+    // AOSP AccessibilityCache refreshes SELECTED at its source and clears the
+    // SCROLLED source subtree. Neither event proves that captured facts stayed
+    // equal: the consumer must independently remeasure that complete subtree,
+    // just as for content changes (including zero and SUBTREE).
+    fun scoped(event: Event): Boolean = when (event.type) {
+        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+        AccessibilityEvent.TYPE_VIEW_SCROLLED,
+        AccessibilityEvent.TYPE_VIEW_SELECTED -> true
+        else -> false
     }
     fun get(): Long = latest.generation
     fun latestEvent(): Event = latest
     fun record(eventType: Int, windowId: Int, contentChanges: Int, timeMs: Long,
                source: () -> AccessibilityNodeInfo? = { null }): Boolean {
-        if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
+        // Selection offsets are not published capture facts; input preflight
+        // reads the live caret. Notifications/announcements convey information,
+        // not a node mutation (notification sources are never available). Real
+        // window/content changes still have their own events and measurements.
+        if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) return false
         synchronized(this) {
             // Publish one immutable record. A generation must never be paired
             // with another event's window/type while a read is being discarded.
@@ -65,7 +70,7 @@ internal class CaptureGeneration {
                 else {
                     var node: AccessibilityNodeInfo? = null
                     var failure: Exception? = null
-                    if (partial(latest)) try { node = source() } catch (error: Exception) { failure = error }
+                    if (scoped(latest)) try { node = source() } catch (error: Exception) { failure = error }
                     read.events.add(Change(latest, node, failure))
                 }
             }

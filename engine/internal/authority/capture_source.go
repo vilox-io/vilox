@@ -52,7 +52,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 
 // The formal source stop is admitted once. Its acknowledgement is checkpointed
 // before the separate exit read so a failed read can resume without a new stop.
-func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, closer providers.PreparationCaptureSourceCloser, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, contracts.ResourceClosure, string, error) {
+func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, closer providers.PreparationCaptureSourceCloser, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, contracts.ResourceClosure, string, func(), error) {
 	ref, _ := resource.Metadata[sourceAcknowledgementKey].(string)
 	var receipt providers.SourceTerminationReceipt
 	if ref == "" {
@@ -61,11 +61,11 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 			return a.PreparationSources.BeforePreparationSourceClose(ctx, r, resource, authorization)
 		})
 		if err != nil {
-			return r, resource, "", err
+			return r, resource, "", nil, err
 		}
 		body, err := json.Marshal(receipt)
 		if err != nil {
-			return r, resource, "", err
+			return r, resource, "", nil, err
 		}
 		persist, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		item, unpin, err := a.Evidence.PutPinned(persist, r.WorkspaceID, "capture-source-stop", body)
@@ -104,29 +104,31 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 		}
 		done()
 		if err != nil {
-			return r, resource, "", err
+			return r, resource, "", nil, err
 		}
 	} else {
 		raw, _, release, err := a.Evidence.ReadOwned(ctx, ref, r.WorkspaceID)
 		if err != nil {
-			return r, resource, "", err
+			return r, resource, "", nil, err
 		}
 		err = contracts.DecodeJSON(raw, &receipt)
 		release()
 		if err != nil {
-			return r, resource, "", errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+			return r, resource, "", nil, errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 		}
 	}
 	result, err := closer.ObservePreparationCaptureSource(ctx, r, resource, carrier, receipt)
 	if err != nil {
-		return r, resource, "", err
+		return r, resource, "", nil, err
 	}
 	body, err := json.Marshal(result)
 	if err != nil {
-		return r, resource, "", err
+		return r, resource, "", nil, err
 	}
 	persist, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer done()
-	item, err := a.Evidence.Put(persist, r.WorkspaceID, "capture-source-termination", body)
-	return r, resource, item.EvidenceID, err
+	// Transfer the publication pin to the caller until resource.ProofRef has
+	// committed. The active capture then owns retention of this exact receipt.
+	item, release, err := a.Evidence.PutPinned(persist, r.WorkspaceID, "capture-source-termination", body)
+	return r, resource, item.EvidenceID, release, err
 }

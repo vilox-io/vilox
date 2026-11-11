@@ -11,7 +11,7 @@ class VpnConsentActivity : Activity() {
         super.onCreate(savedInstanceState)
         val captureId = requireNotNull(intent.getStringExtra("captureId"))
         val generation = requireNotNull(intent.getStringExtra("generation"))
-        if (!VpnCaptureRuntime.controller.attachConsent(this, captureId, generation)) { finish(); return }
+        if (!VpnCaptureRuntime.controller.attachConsent(this, captureId, generation)) { cancelConsent(); return }
         if (savedInstanceState != null) return
         val consent = VpnService.prepare(this)
         if (consent == null) {

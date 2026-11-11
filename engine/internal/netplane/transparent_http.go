@@ -115,6 +115,9 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		admission.Unlock()
 		protocolHandlers.Wait()
 		handlers.Wait()
+		retiring.mu.Lock()
+		retiring.result.sourceHandlersRetired = true
+		retiring.mu.Unlock()
 	}()
 	serveH2 := func(h2conn net.Conn, upgrade *http.Request, settings []byte) {
 		if !retiring.startHTTP2(upgrade != nil) {

@@ -496,6 +496,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			}
 		}
 		proof := "not_dispatched"
+		var releaseProof func()
 		var closeErr error
 		if dispatched {
 			if resource.Kind == "private_material" {
@@ -528,7 +529,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				if carrier != nil {
 					selected = *carrier
 				}
-				r, resource, proof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
+				r, resource, proof, releaseProof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
 			} else if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
 				if !ok {
@@ -559,6 +560,9 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 		lock.Unlock()
 		cancelPersist()
+		if releaseProof != nil {
+			releaseProof()
+		}
 		if err != nil {
 			return r, err
 		}

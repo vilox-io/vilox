@@ -324,7 +324,7 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 				_, err = a.Store.GetInWorkspace(bound, "preparation", r.Public.PreparationID, workspace, &preparation)
 			}
 			if err == nil {
-				err = a.PreparationSources.BeforePreparationClose(bound, preparation, current, nil)
+				err = a.PreparationSources.BeforeExecutorRetirement(bound, preparation, current, r.Scope)
 			}
 			if err != nil {
 				return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_CAPTURE_UNCONFIRMED", false)
@@ -363,6 +363,17 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 		}
 	}
 	if r.Public.State == "retired" {
+		if a.PreparationSources != nil {
+			lock.Lock()
+			current, _, preparation, _, _, ownerErr := a.replacementOwner(bound, r)
+			lock.Unlock()
+			if ownerErr != nil {
+				return r.Public, ownerErr
+			}
+			if err = a.PreparationSources.AfterExecutorRetirement(bound, preparation, current, r.Scope, r.Public.ProofRef); err != nil {
+				return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_RESOURCES_UNCONFIRMED", false)
+			}
+		}
 		owned := replacementContext(bound, id)
 		if _, err = a.closePreparation(owned, workspace, r.Public.PreparationID, preparationClosure{retainBinding: true}, map[string]bool{}, nil); err != nil {
 			return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_RESOURCES_UNCONFIRMED", false)

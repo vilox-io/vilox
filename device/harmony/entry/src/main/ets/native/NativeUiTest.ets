@@ -166,10 +166,18 @@ export class NativeUiTest implements UiTestBackend {
     stage?.(ComponentLookupStage.SelectorCreate);
     const selectorRef = binding.kind === ComponentSelectorKind.AccessibilityId ?
       await this.call<string>('On.accessibilityId', 'On#seed', [Number(binding.value)]) :
-      await this.call<string>('On.id', 'On#seed', [binding.value]);
+      await this.call<string>(binding.kind === ComponentSelectorKind.ResourceId ? 'On.id' : 'On.type', 'On#seed', [binding.value]);
     stage?.(ComponentLookupStage.SelectorHandle);
-    const selector = this.handle(selectorRef, 'On');
+    let selector = this.handle(selectorRef, 'On');
     stage?.(ComponentLookupStage.SelectorCurrent); current();
+    if (binding.kind === ComponentSelectorKind.Type && binding.text !== undefined) {
+      // On.text defaults to exact equality and adds to the existing On.type.
+      stage?.(ComponentLookupStage.SelectorCreate);
+      const textRef = await this.call<string>('On.text', selector, [binding.text]);
+      stage?.(ComponentLookupStage.SelectorHandle);
+      selector = this.handle(textRef, 'On');
+      stage?.(ComponentLookupStage.SelectorCurrent); current();
+    }
     let scoped = selector;
     if (binding.kind === ComponentSelectorKind.AccessibilityId) {
       stage?.(ComponentLookupStage.WindowScope);
@@ -178,8 +186,8 @@ export class NativeUiTest implements UiTestBackend {
       scoped = this.handle(scopedRef, 'On');
       stage?.(ComponentLookupStage.WindowScopeCurrent); current();
     }
-    // Resource IDs must be unique across the entire SDK window domain. Do not
-    // hide collisions in a foreign window with an App/UID scope predicate.
+    // ID/type selectors must be unique across the entire SDK window domain.
+    // Do not hide foreign collisions with an App/UID scope predicate.
     stage?.(ComponentLookupStage.Driver);
     const driver = await this.driverRef();
     stage?.(ComponentLookupStage.DriverCurrent); current();
@@ -240,7 +248,7 @@ export class NativeComponent implements NativeComponentHandle {
     const type = await this.bridge.call<string>('Component.getType', this.ref, []);
     const text = await this.getText();
     const bounds = await this.bridge.call<NativeComponentRect>('Component.getBounds', this.ref, []);
-    return { value: value, resource: { type: type, text: text, bounds: bounds } };
+    return { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: { id: value, type: type, text: text, bounds: bounds } };
   }
   async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }

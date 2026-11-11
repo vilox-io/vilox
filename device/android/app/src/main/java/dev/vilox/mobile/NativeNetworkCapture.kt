@@ -433,8 +433,12 @@ internal class CaptureRecord(val owner: JSONObject, val plan: VpnCapturePlan, pr
 private fun atomicCaptureJSON(file: File, value: JSONObject) {
     val atomic = AtomicFile(file)
     val output = atomic.startWrite()
-    try { output.write(value.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(output) }
+    try {
+        output.write(value.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(output)
+    }
     catch (error: Exception) { atomic.failWrite(output); throw error }
+    val fd = Os.open(requireNotNull(file.parentFile).path, OsConstants.O_RDONLY, 0)
+    try { Os.fsync(fd) } finally { Os.close(fd) }
 }
 
 internal class CaptureStore(private val directory: File) {

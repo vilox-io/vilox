@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "eed06d64ca9ef704acde76d0fec1211b921abcedb5b1ea63974d7ad0fdd9f91a",
+    "sourceHash": "e598f2a3342f1e7db61c3eb8c0035617d3b5ff1a81d6ff66b5dfaf681aad45ff",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -52,7 +52,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
-        "sha256": "cdf23aa18aabddfa2686be780339d7d2bc41e6f77fe48b28af3e9702dfa7ff8b"
+        "sha256": "f29513b2f05dbfc186f340441238a54b85419846968fd01157e31e538fc1f072"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
@@ -64,7 +64,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeNetworkCapture.kt",
-        "sha256": "e042f92e4f8569311024f43725b86da2662fd2e0bdd3d586ecca5cee25a13499"
+        "sha256": "10b2431314016d4797ed315b7cd879d1d6b13269b0841631c8a685da8db293cf"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativePreflight.kt",
@@ -104,7 +104,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/StableCapture.kt",
-        "sha256": "d189f99bcf7c1de16a46ae16a7f6b075a39c18dcb4383d2d969987eff35c00a3"
+        "sha256": "ff9766791dd330b7741a4fd6fed02d0dc53bd6e7270fe02984de2986acad2464"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/TextEdit.kt",
@@ -136,7 +136,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCaptureController.kt",
-        "sha256": "8a95e1ff8f4228e0de473eb83a3587053625a74650cae1a695fbe7556b910161"
+        "sha256": "ffbb443cf978b32871d1245b66adc00f3b5630c014f3c2e203f63730bc32bac9"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCapturePlan.kt",
@@ -148,7 +148,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnConsentActivity.kt",
-        "sha256": "3e4274a62f6cb8021d5b78321fa1ebe41eb55e3ec18c4bfd0329651d095bcbfb"
+        "sha256": "d08793f9dd47376b1affae19a36dd8e4cc04fc36d59b605ddca4c175482302da"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnNetworkSnapshot.kt",
@@ -326,7 +326,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "f780c880bc2e502ec0a5c610aefc62539c3feacf016fe379b7ecb255e9394f63",
+    "sourceHash": "7dec0805b99516b7979050c0f7b5cadaede2048a5ee34e53d5a3653240f021cb",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -390,7 +390,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/DirectUiTest.ets",
-        "sha256": "8558683d99f5d378af34da1dd066eceafdf23dbfd55adc1ee7126b47824d6a05"
+        "sha256": "a07ca7a58e67bcf769eda756cabc7c64f901912759020bdc295dc6edc39fb681"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/EditorLayout.ets",
@@ -414,7 +414,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "3e828e7edc6910cea42de381a8150cca1c169245041ba14e6421120aa243b274"
+        "sha256": "c4045bd85c53b6e1df8f107c0f8bc60268fbbca8dd8f70f3340723e1221e1ca4"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
@@ -442,7 +442,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",
-        "sha256": "089f1ca53b5b1105b5e672bb863718786027480fe75553a19421b4588741ad68"
+        "sha256": "c47b4318a58164917ee94248dd46d9c3ecf1c8f4a30c55d53921aa7d071442b1"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/RuntimeBoot.ets",
@@ -458,7 +458,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/UiTestBackend.ets",
-        "sha256": "5f30bfc84ef16ef6262fd9dd2b02f8b1db4faea0b39c49e28d47e561c728089c"
+        "sha256": "5c7395bdd6be1e681dc8b5d2c25b2ea1f1177c02ea57b2d54dd3834462336cfa"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/VisualGuard.ets",
@@ -554,7 +554,7 @@
       },
       {
         "path": "device/harmony/uitest/uitest_bridge.cpp",
-        "sha256": "2f9fe650ab483db3437f27e1b0132e38b2d82d3813274ae806c826caa9200929"
+        "sha256": "a7c7dfd91d31800e29021433c3e44c9388a4383553665f748284da84b678f28f"
       },
       {
         "path": "scripts/build-harmony.py",

@@ -38,6 +38,235 @@ type sourceCaptureObservationKey struct{}
 
 var errSourceAlreadyAdmitted = errors.New("NETWORK_CAPTURE_SOURCE_ALREADY_ADMITTED")
 
+// Package retirement is a separate resource fact, never a native Stop receipt.
+type executorCaptureRetirement struct {
+	Scope         providers.ExecutorReplacementScope `json:"scope"`
+	CaptureID     string                             `json:"captureId"`
+	GracefulError string                             `json:"gracefulError,omitempty"`
+	ProofRef      string                             `json:"proofRef,omitempty"`
+}
+
+type captureExecutorReplacement struct {
+	Public contracts.ExecutorReplacement      `json:"public"`
+	Scope  providers.ExecutorReplacementScope `json:"scope"`
+}
+
+func validateExecutorCapture(r androidCaptureRecord, prep contracts.PreparationRecord, device contracts.Device, scope providers.ExecutorReplacementScope) error {
+	if scope.Device.DeviceID != device.DeviceID || scope.PreparationID != prep.PreparationID || scope.PackageID != "dev.vilox.mobile" || scope.Hardware != device.PlatformIdentityRef || scope.ReplacementID == "" ||
+		device.Platform != "android" || !device.Fenced || device.HoldID != "" || device.ActiveInputID != "" ||
+		prep.PreparationID != r.Capture.Owner.PreparationID || prep.WorkspaceID != r.Capture.WorkspaceID || prep.DeviceID != device.DeviceID || device.PreparationID != prep.PreparationID ||
+		device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.Kind != r.Device.Kind || device.SessionID == "" || device.SessionID != r.Device.SessionID || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity ||
+		r.Ownership.Kind != "manual" {
+		return errors.New("ANDROID_CAPTURE_EXECUTOR_OWNER_CHANGED")
+	}
+	return nil
+}
+
+// Explicit replacement fences the original manual session before trying its
+// ordinary Stop. A native failure remains recorded, but cannot veto retirement
+// of the precisely owned executor; ownership/storage failures still veto it.
+func (n *Netplane) BeforeExecutorRetirement(ctx context.Context, prep contracts.PreparationRecord, device contracts.Device, scope providers.ExecutorReplacementScope) error {
+	if n.AndroidCapture == nil {
+		return nil
+	}
+	n.mu.Lock()
+	var owner androidCaptureOwner
+	_, err := n.DB.Get(ctx, "android_capture_owner", device.DeviceID, &owner)
+	if errors.Is(err, store.ErrNotFound) || err == nil && owner.CaptureID == "" {
+		n.mu.Unlock()
+		return nil
+	}
+	if err != nil {
+		n.mu.Unlock()
+		return err
+	}
+	r, _, err := n.AndroidCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
+	if err == nil {
+		err = validateExecutorCapture(r, prep, device, scope)
+	}
+	var replacement captureExecutorReplacement
+	var rr int64
+	if err == nil {
+		rr, err = n.DB.GetInWorkspace(ctx, "executor_replacement", scope.ReplacementID, prep.WorkspaceID, &replacement)
+		if err == nil && (replacement.Public.State != "closing" || replacement.Public.Stage != "host" || replacement.Public.PrincipalID != r.Capture.PrincipalID || captureHash(replacement.Scope) != captureHash(scope)) {
+			err = errors.New("ANDROID_CAPTURE_EXECUTOR_OWNER_CHANGED")
+		}
+	}
+	var guards []store.Doc
+	if err == nil {
+		guards, err = n.AndroidCapture.operationGuardsLocked(ctx, r, true)
+	}
+	var session Session
+	var sr int64
+	if err == nil {
+		sr, err = n.DB.GetInWorkspace(ctx, "network_session", r.Capture.SessionID, prep.WorkspaceID, &session)
+	}
+	var fact executorCaptureRetirement
+	var fr int64
+	create := false
+	if err == nil {
+		fr, err = n.DB.GetInWorkspace(ctx, "capture_executor_retirement", scope.ReplacementID, prep.WorkspaceID, &fact)
+		if errors.Is(err, store.ErrNotFound) {
+			fact = executorCaptureRetirement{Scope: scope, CaptureID: r.Capture.CaptureID}
+			create = true
+			err = nil
+		} else if err == nil && (captureHash(fact.Scope) != captureHash(scope) || fact.CaptureID != r.Capture.CaptureID) {
+			err = errors.New("ANDROID_CAPTURE_EXECUTOR_OWNER_CHANGED")
+		}
+	}
+	if err == nil {
+		session.State = "unresolved"
+		// operationGuardsLocked includes a read-only session guard; use the
+		// same revision for the no-borrow fence rather than writing it twice.
+		for i := range guards {
+			if guards[i].Kind == "network_session" && guards[i].ID == session.SessionID {
+				guards[i] = store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: prep.WorkspaceID, Value: session, Expected: &sr}
+			}
+		}
+		factDoc := store.Doc{Kind: "capture_executor_retirement", ID: scope.ReplacementID, Workspace: prep.WorkspaceID, Value: fact, Expected: &fr}
+		if create {
+			factDoc.Expected, factDoc.CreateOnly = nil, true
+		}
+		guards = append(guards, factDoc, store.Doc{Kind: "executor_replacement", ID: scope.ReplacementID, Workspace: prep.WorkspaceID, Expected: &rr, ReadOnly: true})
+		err = n.DB.Batch(ctx, guards, "network.capture_executor_retirement_admitted", r.Capture.BindingID, map[string]any{"replacementId": scope.ReplacementID, "captureId": r.Capture.CaptureID})
+		if err == nil && n.listeners[session.SessionID] != nil {
+			n.listeners[session.SessionID].session = session
+		}
+	}
+	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	gracefulErr := n.BeforePreparationClose(ctx, prep, device, nil)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// Only the capture owner's explicit unsettled-Stop result permits package
+	// retirement to replace graceful closure. Carrier, ownership, journal and
+	// durability failures are not evidence of that condition.
+	if gracefulErr != nil && gracefulErr.Error() != "ANDROID_CAPTURE_STOP_UNCONFIRMED" {
+		return gracefulErr
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	r, _, err = n.AndroidCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
+	if err == nil {
+		err = validateExecutorCapture(r, prep, device, scope)
+	}
+	if err == nil && r.Capture.State == "closed" {
+		guards, err = n.androidCaptureProofLocked(ctx, session)
+	} else if err == nil {
+		guards, err = n.AndroidCapture.operationGuardsLocked(ctx, r, true)
+	}
+	if err != nil {
+		return err
+	}
+	fr, err = n.DB.GetInWorkspace(ctx, "capture_executor_retirement", scope.ReplacementID, prep.WorkspaceID, &fact)
+	if err != nil {
+		return err
+	}
+	if gracefulErr != nil {
+		fact.GracefulError = gracefulErr.Error()
+	}
+	guards = append(guards, store.Doc{Kind: "capture_executor_retirement", ID: scope.ReplacementID, Workspace: prep.WorkspaceID, Value: fact, Expected: &fr})
+	return n.DB.Batch(ctx, guards, "network.capture_executor_graceful_observed", r.Capture.BindingID, map[string]any{"replacementId": scope.ReplacementID, "gracefulClosed": gracefulErr == nil})
+}
+
+func (n *Netplane) AfterExecutorRetirement(ctx context.Context, prep contracts.PreparationRecord, device contracts.Device, scope providers.ExecutorReplacementScope, proof string) error {
+	if n.AndroidCapture == nil {
+		return nil
+	}
+	n.mu.Lock()
+	// This is the Authority's already accepted platform transaction, not a
+	// caller-supplied assertion or a replacement native protocol response.
+	var replacement captureExecutorReplacement
+	rr, err := n.DB.GetInWorkspace(ctx, "executor_replacement", scope.ReplacementID, prep.WorkspaceID, &replacement)
+	if err == nil && (replacement.Public.State != "retired" || replacement.Public.Stage != "resources" || replacement.Public.ProofRef != proof || proof == "" || captureHash(replacement.Scope) != captureHash(scope)) {
+		err = errors.New("EXECUTOR_RETIREMENT_UNCONFIRMED")
+	}
+	var fact executorCaptureRetirement
+	var fr int64
+	if err == nil {
+		fr, err = n.DB.GetInWorkspace(ctx, "capture_executor_retirement", scope.ReplacementID, prep.WorkspaceID, &fact)
+	}
+	if errors.Is(err, store.ErrNotFound) && rr != 0 {
+		var owner androidCaptureOwner
+		_, err = n.DB.Get(ctx, "android_capture_owner", device.DeviceID, &owner)
+		if errors.Is(err, store.ErrNotFound) || err == nil && owner.CaptureID == "" {
+			n.mu.Unlock()
+			return nil
+		}
+		if err == nil {
+			err = errors.New("ANDROID_CAPTURE_EXECUTOR_OWNER_CHANGED")
+		}
+	}
+	if err != nil {
+		n.mu.Unlock()
+		return err
+	}
+	r, cr, err := n.AndroidCapture.record(ctx, prep.WorkspaceID, fact.CaptureID)
+	if err == nil {
+		err = validateExecutorCapture(r, prep, device, scope)
+	}
+	if err == nil && (captureHash(fact.Scope) != captureHash(scope) || fact.ProofRef != "" && fact.ProofRef != proof) {
+		err = errors.New("ANDROID_CAPTURE_EXECUTOR_OWNER_CHANGED")
+	}
+	if err == nil && fact.ProofRef == "" {
+		var session Session
+		var sr int64
+		sr, err = n.DB.GetInWorkspace(ctx, "network_session", r.Capture.SessionID, prep.WorkspaceID, &session)
+		if err == nil && (session.Owner.Kind != "manual" || session.Owner.RunID != "" || sessionPrincipal(session) != r.Capture.PrincipalID || session.Capture.Facts.NativeCaptureID != fact.CaptureID || session.DeviceID != device.DeviceID) {
+			err = errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
+		}
+		docs := []store.Doc{{Kind: "executor_replacement", ID: scope.ReplacementID, Workspace: prep.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "network_session", ID: session.SessionID, Workspace: prep.WorkspaceID, Expected: &sr, ReadOnly: true}}
+		data := captureEvent(r)
+		if err == nil && r.Capture.State != "closed" {
+			var guards []store.Doc
+			guards, err = n.AndroidCapture.operationGuardsLocked(ctx, r, true)
+			if err == nil {
+				for _, g := range guards {
+					if g.Kind != "android_capture_owner" && g.Kind != "closure" && g.Kind != "network_session" {
+						docs = append(docs, g)
+					}
+				}
+				var resource contracts.ResourceClosure
+				var revision int64
+				revision, err = n.DB.GetInWorkspace(ctx, "closure", r.Capture.ResourceID, prep.WorkspaceID, &resource)
+				if err == nil {
+					resource.Status, resource.ProofRef, resource.Reason = "closed", proof, "executor package retired; native Stop and incomplete traffic remain unchanged"
+					docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: prep.WorkspaceID, Expected: &revision, Value: resource})
+				}
+				for _, g := range guards {
+					if g.Kind == "android_capture_owner" {
+						g.ReadOnly, g.Value = false, androidCaptureOwner{DeviceID: device.DeviceID}
+						docs = append(docs, g)
+					}
+				}
+				// Resource closure does not manufacture final native events,
+				// EOF, producer drain, or a successful original operation.
+				r.Capture.State, r.Capture.ProofRef, r.Capture.UpdatedAt = "closed", proof, store.Now()
+				docs = append(docs, store.Doc{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: prep.WorkspaceID, Value: r, Expected: &cr})
+				data = captureGap(r, "android_executor_retired_with_unconfirmed_capture")
+				data["captureSourceRetired"], data["proofRef"], data["replacementId"] = true, proof, scope.ReplacementID
+			}
+		}
+		if err == nil {
+			fact.ProofRef = proof
+			docs = append(docs, store.Doc{Kind: "capture_executor_retirement", ID: scope.ReplacementID, Workspace: prep.WorkspaceID, Value: fact, Expected: &fr})
+			event := "network.capture_executor_retired"
+			if data["captureSourceRetired"] == true {
+				event = "network.capture_gap"
+			}
+			err = n.DB.Batch(ctx, docs, event, r.Capture.BindingID, data)
+		}
+	}
+	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return n.CloseSession(ctx, prep.WorkspaceID, r.Capture.SessionID)
+}
+
 func sourceRetirementComplete(r harmonyCaptureRecord) bool {
 	proof := r.Result.AdmissionProof
 	return r.SourceRetirement != nil && r.SourceRetirement.Proof != nil &&
@@ -79,6 +308,26 @@ func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.Pr
 		r, _, err := n.AndroidCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
 		if err != nil || r.Capture.State == "closed" {
 			return err
+		}
+		if prep.PreparationID != r.Capture.Owner.PreparationID || prep.DeviceID != device.DeviceID || device.DeviceID != r.Device.DeviceID || device.PreparationID != prep.PreparationID || r.Device.Platform != "android" || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.Kind != r.Device.Kind || device.SessionID == "" || device.SessionID != r.Device.SessionID || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity {
+			return errors.New("ANDROID_CAPTURE_CLEANUP_OWNER_CHANGED")
+		}
+		reattacher, ok := n.AndroidCapture.config.Adapter.(interface {
+			Reattach(context.Context, contracts.Device, contracts.PreparationRecord) (contracts.Device, error)
+		})
+		if !ok {
+			return errors.New("ANDROID_CAPTURE_CLEANUP_CARRIER_UNAVAILABLE")
+		}
+		// The caller already owns preparation closure and has fenced inputs.
+		// Restore only this same executor's carrier before reading/stopping its
+		// capture: public Reattach requires completed, while this record may
+		// already be closing. Never publish this temporary binding as ready.
+		attached, err := reattacher.Reattach(ctx, device, prep)
+		if err != nil {
+			return err
+		}
+		if attached.DeviceID != device.DeviceID || attached.Platform != device.Platform || attached.Kind != device.Kind || attached.PreparationID != prep.PreparationID || attached.PlatformIdentityRef != device.PlatformIdentityRef || attached.SessionID != device.SessionID || attached.BootIdentity != device.BootIdentity {
+			return errors.New("ANDROID_CAPTURE_CLEANUP_OWNER_CHANGED")
 		}
 		return n.AndroidCapture.closeCapture(ctx, r)
 	}
