@@ -26,7 +26,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         for name in ('build-harmony.py', 'verify-local.py', 'source-manifest.py'):
             self.write('scripts/' + name, (ROOT / 'scripts' / name).read_bytes())
         self.write('desktop/src-tauri/tauri.unit.conf.json', b'{}')
-        self.write('fixtures/cases/demo.vilox.ts', b'author case source')
+        self.write('lab/tests/account.vilox.ts', b'author case source')
         self.write('contracts/generated/native-source-manifest.json',
                    json.dumps({'harmony': {'sourceHash': 'a' * 64}}).encode())
         self.write('contracts/generated/manifest.json', json.dumps({'schemaHash': 'b' * 64}).encode())
@@ -61,7 +61,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                 if generation_exit == 0:
                     self.write(BRIDGES[1], b'generated x86_64 bridge')
                 if generation_drift:
-                    self.write('fixtures/cases/demo.vilox.ts', b'concurrently changed author source')
+                    self.write('lab/tests/account.vilox.ts', b'concurrently changed author source')
                 return SimpleNamespace(returncode=generation_exit)
             if args[:2] == ['npm', 'test']:
                 before = next(self.root.glob('.checks/verification/run-*/source-before.json'))
@@ -99,7 +99,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         haps = [args for args in calls if 'scripts/build-harmony.py' in args and '--bridge-only' not in args]
         self.assertEqual(len(haps), 3)
         for args in haps:
-            self.assertEqual('--check-bridge' in args, 'fixtures/harmony' not in args)
+            self.assertEqual('--check-bridge' in args, 'lab/app/harmony' not in args)
         self.assertIn(['python3', '-m', 'unittest', 'discover', '-s', 'packaging/test',
                        '-p', 'test_*.py'], calls)
 
@@ -133,7 +133,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         guard = report['results'][-1]
         self.assertEqual(guard['name'], 'harmony-bridge-inputs')
         self.assertEqual(guard['exitCode'], 1)
-        self.assertEqual(guard['unexpectedChangedPaths'], ['fixtures/cases/demo.vilox.ts'])
+        self.assertEqual(guard['unexpectedChangedPaths'], ['lab/tests/account.vilox.ts'])
         self.assertNotEqual(guard['sourceBeforeSha256'], guard['sourceAfterSha256'])
         self.assertTrue((output / 'source-preparation-before.json').is_file())
 
@@ -275,10 +275,10 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                 code = self.execute('build-harmony.py', [], self.build_command([], stale_bridge=abi))
                 self.assertEqual(code, 'Built Harmony HAP contains a stale UiTest bridge: ' + abi)
 
-    def test_bridge_modes_cannot_target_the_demo_project(self):
-        for args in (['--project', 'fixtures/harmony', '--bridge-only'],
-                     ['--project', 'fixtures/harmony', '--check-bridge'],
-                     ['--project', 'fixtures/harmony', '--bridge-only', '--check-bridge']):
+    def test_bridge_modes_cannot_target_the_lab_project(self):
+        for args in (['--project', 'lab/app/harmony', '--bridge-only'],
+                     ['--project', 'lab/app/harmony', '--check-bridge'],
+                     ['--project', 'lab/app/harmony', '--bridge-only', '--check-bridge']):
             calls = []
             self.assertEqual(self.execute('build-harmony.py', args, self.build_command(calls)), 2)
             self.assertEqual(calls, [])

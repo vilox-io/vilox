@@ -3367,6 +3367,11 @@
         "observationId": {
           "type": "string",
           "minLength": 1
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact target App within the frozen workspace scope; omitted targets the primary App."
         }
       },
       "required": [
@@ -3772,6 +3777,11 @@
           "minimum": 1,
           "default": 10000,
           "description": "Total operation budget in milliseconds; defaults to 10000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact target App within the frozen workspace scope; omitted targets the primary App."
         }
       },
       "required": [
@@ -8525,6 +8535,11 @@
           "minimum": 1,
           "default": 10000,
           "description": "Total operation budget in milliseconds; defaults to 10000. The caller may override it; an earlier caller cancellation or deadline takes precedence."
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact target App within the frozen workspace scope; omitted targets the primary App."
         }
       },
       "required": [],
@@ -14285,6 +14300,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9223372036854
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact target App within the frozen workspace scope; omitted targets the primary App."
         }
       },
       "required": [

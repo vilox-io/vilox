@@ -86,6 +86,7 @@ fun ScrollPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
 @Composable
 fun LoginScreen() {
     var disabledTaps by remember { mutableIntStateOf(0) }
+    var consent by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
@@ -103,30 +104,40 @@ fun LoginScreen() {
         OutlinedTextField(nickname, { nickname = it }, Modifier.fillMaxWidth().id("lab-login-nickname"), label = { Text("Nickname") }, singleLine = true)
         Text("Nickname: $nickname", Modifier.id("lab-login-nickname-echo"))
         Text("Length: ${nickname.length}", Modifier.id("lab-login-nickname-length"))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Remember selection")
+            Switch(consent, { consent = it }, Modifier.id("lab-form-consent"))
+        }
         OutlinedTextField(punct, { punct = it }, Modifier.fillMaxWidth().id("lab-login-punct"), label = { Text("Punctuation") }, singleLine = true)
         Text("Punct: $punct", Modifier.id("lab-login-punct-echo"))
         OutlinedTextField(bio, { bio = it.take(2000) }, Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 200.dp).id("lab-login-bio"), label = { Text("Bio") })
         Text("Bio: ${bio.length}/2000", Modifier.id("lab-login-bio-count"))
         Button(onClick = {
             error = null; welcome = null
+            val priorToken = LabAccount.token
+            LabAccount.clear()
             when {
                 username.isEmpty() -> error = "请输入用户名"
                 password.length < 6 -> error = "密码至少 6 位"
                 else -> scope.launch {
                     error = try {
                         val body = JSONObject().put("username", username).put("password", password).toString()
-                        val (code, text) = Net.post("/api/login", body)
+                        val (code, text) = Net.post("/api/login", body, priorToken)
                         when (code) {
-                            200 -> { welcome = JSONObject(text).getString("username"); null }
+                            200 -> { LabAccount.accept(JSONObject(text)); welcome = LabAccount.username; null }
                             401 -> "用户名或密码错误"
-                            else -> "网络错误"
+                            else -> "HTTP $code"
                         }
-                    } catch (e: Exception) { "网络错误" }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { "网络错误" }
                 }
             }
         }, Modifier.id("lab-login-submit")) { Text("登录") }
         error?.let { Text(it, Modifier.id("lab-login-error"), color = MaterialTheme.colorScheme.error) }
         welcome?.let { Text("Welcome, $it", Modifier.id("lab-login-result")) }
+        if (LabAccount.token.isNotEmpty()) {
+            Button(onClick = { LabState.push("account") }, Modifier.id("lab-account-open")) { Text("My account") }
+        }
         Button(onClick = { disabledTaps++ }, enabled = false, modifier = Modifier.id("lab-ui-disabled")) { Text("Disabled action") }
         Text("Disabled taps: $disabledTaps", Modifier.id("lab-ui-disabled-count"))
     }
@@ -160,12 +171,28 @@ fun ListScreen() {
                         }
                     }
                 }
+                item("independent") {
+                    Button(onClick = { LabState.push("panes") }, Modifier.id("lab-list-panes-open")) { Text("Independent lists") }
+                }
                 items(loaded, key = { it }) { n ->
                     TextButton(onClick = { selected = "$n" }, Modifier.fillMaxWidth().height(48.dp).id("lab-row-$n")) { Text("Row $n") }
                 }
                 item("footer") {
                     if (loaded < 1000) LaunchedEffect(loaded) { delay(300); loaded = (loaded + 100).coerceAtMost(1000) }
                     Text(if (loaded >= 1000) "End of list" else "Loaded $loaded/1000", Modifier.fillMaxWidth().padding(16.dp).id("lab-list-footer"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun IndependentListsScreen() {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (side in listOf("left", "right")) {
+            LazyColumn(Modifier.weight(1f).fillMaxHeight().id("lab-pane-$side")) {
+                items(21) { index ->
+                    Text("Repeated row $index", Modifier.fillMaxWidth().height(56.dp).padding(8.dp))
                 }
             }
         }
@@ -207,6 +234,7 @@ fun AnimScreen() {
             }
         }
         Button({ LabState.rotation.open() }, Modifier.id("lab-rotation-open")) { Text("Rotation fixture") }
+        Button({ LabState.push("readiness") }, Modifier.id("lab-anim-readiness-open")) { Text("Target readiness") }
     }
     if (LabState.rotation.presented) RotationFixtureScreen(LabState.rotation)
     }

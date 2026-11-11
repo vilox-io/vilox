@@ -58,14 +58,17 @@ object Net {
         return LabConfig.server + path
     }
 
-    suspend fun get(path: String, http2: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
+    suspend fun get(path: String, http2: Boolean = false, token: String = ""): Pair<Int, String> = withContext(Dispatchers.IO) {
         val client = if (http2 && LabConfig.server.startsWith("http://")) h2 else base
-        client.newCall(Request.Builder().url(url(path)).build()).execute().use { it.code to (it.body?.string() ?: "") }
+        val request = Request.Builder().url(url(path))
+        if (token.isNotEmpty()) request.header("Authorization", "Bearer $token")
+        client.newCall(request.build()).execute().use { it.code to (it.body?.string() ?: "") }
     }
 
-    suspend fun post(path: String, json: String): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(url(path)).post(json.toRequestBody(JSON)).build()
-        base.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+    suspend fun post(path: String, json: String, token: String = ""): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url(path)).post(json.toRequestBody(JSON))
+        if (token.isNotEmpty()) request.header("Authorization", "Bearer $token")
+        base.newCall(request.build()).execute().use { it.code to (it.body?.string() ?: "") }
     }
 
     enum class BodyFixture(val path: String, val label: String) {

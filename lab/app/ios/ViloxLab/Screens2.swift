@@ -43,6 +43,7 @@ struct AnimScreen: View {
                     .transition(.move(edge: .trailing))
                 }
                 Button("Rotation fixture") { state.rotation.open() }.accessibilityIdentifier("lab-rotation-open")
+                Button("Target readiness") { state.push("readiness") }.accessibilityIdentifier("lab-anim-readiness-open")
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,15 +217,34 @@ struct KeyboardScreen: View {
 struct HybridScreen: View {
     @EnvironmentObject var state: LabState
     @State private var open = false
+    @State private var note = ""
+    @State private var taps = 0
+    @State private var selected = false
+    @FocusState private var noteFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button("Open web page") { open = true }.accessibilityIdentifier("lab-hybrid-open-web")
+            if !open {
+                TextField("Native note", text: $note).textFieldStyle(.roundedBorder)
+                    .focused($noteFocused).onSubmit { noteFocused = false }.accessibilityIdentifier("lab-hybrid-note")
+                HStack {
+                    Button("Native taps: \(taps)") { taps += 1 }.accessibilityIdentifier("lab-hybrid-counter")
+                    Toggle("Selected", isOn: $selected).accessibilityIdentifier("lab-hybrid-toggle")
+                }
+            }
+            if open {
+                Button("Close web page") { open = false }.accessibilityIdentifier("lab-hybrid-close-web")
+            } else {
+                Button("Open web page") { noteFocused = false; open = true }.accessibilityIdentifier("lab-hybrid-open-web")
+            }
             Text("From web: \(state.hybridFromWeb ?? "none")").accessibilityIdentifier("lab-hybrid-native-result")
             if open {
                 LabWebView { url in
                     open = false
-                    state.open(url)
+                    if url.host == "screen", url.path == "/hybrid" {
+                        state.hybridFromWeb = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                            .queryItems?.first(where: { $0.name == "from" })?.value
+                    } else { state.open(url) }
                 }
                 .accessibilityIdentifier("lab-webview")
             }

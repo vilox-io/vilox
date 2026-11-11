@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 const requireWorker = createRequire(new URL('../../../worker/package.json', import.meta.url));
 const ts = requireWorker('typescript');
 
-export const labAuthorEntries = ['forms.vilox.ts', 'ui.vilox.ts', 'flows.vilox.ts', 'components.vilox.ts'];
+export const labAuthorEntries = ['forms.vilox.ts', 'ui.vilox.ts', 'readiness.vilox.ts', 'network.vilox.ts', 'hybrid.vilox.ts', 'lifecycle.vilox.ts', 'shop.vilox.ts', 'account.vilox.ts', 'network-variants.vilox.ts', 'components.vilox.ts'];
 
 function name(node) {
   return node && (ts.isIdentifier(node) || ts.isStringLiteral(node)) ? node.text : undefined;
@@ -68,7 +68,8 @@ export function inspectLabObligations(sources) {
             const id = literal(uiState ? receiver.arguments[0]
               : matcher === 'toEqual' && node.arguments[1] ? node.arguments[1] : receiver.arguments[1]);
             const sourceKind = uiState ? (matcher === 'toEqual' ? 'ui' : undefined) : matcher === 'toEqual' ? 'value'
-              : ['toHaveText', 'toBeVisible', 'toBeChecked'].includes(matcher) ? 'ui' : undefined;
+              : ['toHaveText', 'toHaveValue', 'toBeVisible', 'toBeChecked', 'toBeDisabled'].includes(matcher) ? 'ui'
+              : ['toHaveBeenCalled', 'toHaveBeenCalledWith'].includes(matcher) ? 'network' : undefined;
             const line = syntax.getLineAndCharacterOfPosition(node.getStart(syntax)).line + 1;
             if (id === undefined) issue('LAB_LITERAL_CHECK_LABEL_REQUIRED', undefined, line);
             else if (sourceKind === undefined) issue('LAB_UNAUDITED_MATCHER', id, line);

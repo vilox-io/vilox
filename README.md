@@ -13,7 +13,7 @@
 | desktop | Tauri 与本机 Web 共用的界面 |
 | extensions | 可独立安装的业务能力 |
 | lab | 受控测试 App、后端与实际执行用例 |
-| fixtures | 固定历史 Demo 与通用测试输入 |
+| fixtures | 通用协议测试输入 |
 | packaging | 运行时、安装包和交付工具 |
 | docs/research | 有日期/来源/限制的历史研究，不是实施指令 |
 

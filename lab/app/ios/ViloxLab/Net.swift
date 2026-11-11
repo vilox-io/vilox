@@ -46,15 +46,18 @@ enum Net {
         return url
     }
 
-    static func get(_ path: String) async throws -> (Int, Data) {
-        let (data, res) = try await session.get().data(from: url(path))
+    static func get(_ path: String, token: String = "") async throws -> (Int, Data) {
+        var req = URLRequest(url: try url(path))
+        if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        let (data, res) = try await session.get().data(for: req)
         return ((res as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 
-    static func post(_ path: String, json: [String: Any]) async throws -> (Int, Data) {
+    static func post(_ path: String, json: [String: Any], token: String = "") async throws -> (Int, Data) {
         var req = URLRequest(url: try url(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: json)
         let (data, res) = try await session.get().data(for: req)
         return ((res as? HTTPURLResponse)?.statusCode ?? 0, data)

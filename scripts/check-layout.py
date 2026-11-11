@@ -31,17 +31,17 @@ def load(name):
 
 if load('worker/package.json')['name'] != '@vilox/test' or load('worker/package.json').get('private') is not True:
     errors.append('author package identity differs')
-if load('fixtures/cases/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
-    errors.append('fixture author runtime is not the sole SDK')
+if load('lab/tests/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
+    errors.append('Lab author runtime is not the sole SDK')
 tauri = load('desktop/src-tauri/tauri.conf.json')
 if tauri['identifier'] != 'dev.vilox.studio' or tauri['productName'] != 'Vilox Studio':
     errors.append('desktop product identity differs')
 for name, identity in [('device/harmony/AppScope/app.json5', 'dev.vilox.mobile'),
-                       ('fixtures/harmony/AppScope/app.json5', 'dev.vilox.demo')]:
+                       ('lab/app/harmony/AppScope/app.json5', 'dev.vilox.lab')]:
     if load(name)['app']['bundleName'] != identity:
         errors.append(f'Harmony identity differs: {name}')
 for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile'),
-                       ('device/android/demo/build.gradle.kts', 'dev.vilox.demo')]:
+                       ('lab/app/android/app/build.gradle.kts', 'dev.vilox.lab')]:
     if not re.search(r'applicationId\s*=\s*"' + re.escape(identity) + '"', (ROOT / name).read_text()):
         errors.append(f'Android identity differs: {name}')
 
@@ -50,16 +50,16 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
 release = load('.codex-plugin/plugin.json')['version']
 for name in ['worker/package.json', 'desktop/package.json', 'desktop/src-tauri/tauri.conf.json',
              'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5',
-             'fixtures/extensions/demo-testing/vilox-plugin.json',
-             'fixtures/harmony/oh-package.json5', 'fixtures/harmony/entry/oh-package.json5']:
+             'lab/extensions/testing/vilox-plugin.json',
+             'lab/app/harmony/oh-package.json5', 'lab/app/harmony/entry/oh-package.json5']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
 for name in ['worker/package-lock.json', 'desktop/package-lock.json']:
     lock = load(name)
     if lock['version'] != release or lock['packages']['']['version'] != release:
         errors.append(f'product lock version differs: {name}')
-if load('fixtures/cases/package-lock.json')['packages']['../../worker']['version'] != release:
-    errors.append('fixture local author runtime lock version differs')
+if load('lab/tests/package-lock.json')['packages']['../../worker']['version'] != release:
+    errors.append('Lab local author runtime lock version differs')
 for name, expression in [('worker/src/index.ts', r'export const VERSION = "([^"]+)"'),
                          ('engine/cmd/vilox/main.go', r'var buildVersion = "([^"]+)"')]:
     match = re.search(expression, (ROOT / name).read_text())
@@ -70,7 +70,7 @@ rust_lock = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.lock').read_text())
 if rust['package']['version'] != release or [item['version'] for item in rust_lock['package'] if item['name'] == 'vilox-desktop'] != [release]:
     errors.append('Studio Rust version/lock differs')
 build_numbers = []
-for name in ['device/android/app/build.gradle.kts', 'device/android/demo/build.gradle.kts']:
+for name in ['device/android/app/build.gradle.kts', 'lab/app/android/app/build.gradle.kts']:
     text = (ROOT / name).read_text()
     version = re.search(r'versionName\s*=\s*"([^"]+)"', text)
     number = re.search(r'versionCode\s*=\s*(\d+)', text)
@@ -78,16 +78,11 @@ for name in ['device/android/app/build.gradle.kts', 'device/android/demo/build.g
         errors.append(f'Android release metadata differs: {name}')
     else:
         build_numbers.append(int(number[1]))
-for name in ['device/harmony/AppScope/app.json5', 'fixtures/harmony/AppScope/app.json5']:
+for name in ['device/harmony/AppScope/app.json5', 'lab/app/harmony/AppScope/app.json5']:
     app = load(name)['app']
     if app['versionName'] != release:
         errors.append(f'Harmony product version differs: {name}')
     build_numbers.append(app['versionCode'])
-with (ROOT / 'device/ios/Demo/Info.plist').open('rb') as stream:
-    demo = plistlib.load(stream)
-if demo['CFBundleShortVersionString'] != release:
-    errors.append('iOS Demo product version differs')
-build_numbers.append(int(demo['CFBundleVersion']))
 project = (ROOT / 'device/ios/Vilox.xcodeproj/project.pbxproj').read_text()
 if set(re.findall(r'"MARKETING_VERSION" = "([^"]+)"', project)) != {release}:
     errors.append('generated iOS target versions differ')
@@ -98,12 +93,14 @@ if not build_numbers or len(set(build_numbers)) != 1 or build_numbers[0] < 1:
 # These are responsibility boundaries, not a second Go package resolver. The
 # compiler still checks imports/cycles; this check prevents valid imports from
 # quietly reintroducing a second owner or pulling device execution into parsing.
+# digest/executiontrace carry no execution policy; runtimecontrol uses only the
+# simulator companion identity constants from proxyroute/iossimcapture.
 allowed_imports = {
     'selector': {'contracts'},
-    'store': {'contracts'},
-    'workersup': {'contracts', 'selector', 'store', 'processgroup'},
+    'store': {'contracts', 'digest'},
+    'workersup': {'contracts', 'selector', 'store', 'processgroup', 'executiontrace'},
     'processgroup': set(),
-    'runtimecontrol': {'client', 'contracts', 'errs', 'localipc', 'payload'},
+    'runtimecontrol': {'client', 'contracts', 'errs', 'localipc', 'payload', 'proxyroute'},
 }
 forbidden_imports = {
     'authority': {'orchestrator', 'workersup', 'model', 'netplane'},

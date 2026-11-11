@@ -40,6 +40,28 @@ test('长列表：下拉刷新重置并计数', {
   await expect(id(context, 'lab-list-refresh-count'), 'refreshed').toHaveText('Refreshes: 1');
 });
 
+test('滚动：并排纵向容器使用相同文本，定向与反向滚动互不干扰', {
+  timeoutMs: 180000,
+  requires: { leftEnd: 'ui', rightStart: 'ui', rightEnd: 'ui', leftStillEnd: 'ui', leftStart: 'ui', rightStillEnd: 'ui' },
+}, async context => {
+  await open(context, 'list');
+  await id(context, 'lab-list-panes-open').scrollIntoViewIfNeeded({ container: id(context, 'lab-list') });
+  await id(context, 'lab-list-panes-open').click();
+  const left = id(context, 'lab-pane-left'), right = id(context, 'lab-pane-right');
+  const leftEnd = left.locator({ text: 'Repeated row 20' });
+  await leftEnd.scrollIntoViewIfNeeded({ container: left });
+  await expect(leftEnd, 'leftEnd').toBeVisible();
+  await expect(right.locator({ text: 'Repeated row 0' }), 'rightStart').toBeVisible();
+  const rightEnd = right.locator({ text: 'Repeated row 20' });
+  await rightEnd.scrollIntoViewIfNeeded({ container: right });
+  await expect(rightEnd, 'rightEnd').toBeVisible();
+  await expect(leftEnd, 'leftStillEnd').toBeVisible();
+  const leftStart = left.locator({ text: 'Repeated row 0' });
+  await leftStart.scrollIntoViewIfNeeded({ container: left, direction: 'down' });
+  await expect(leftStart, 'leftStart').toBeVisible();
+  await expect(rightEnd, 'rightStillEnd').toBeVisible();
+});
+
 test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
   requires: { tapped: 'ui', confirmed: 'ui' },
 }, async context => {

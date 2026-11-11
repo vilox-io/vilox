@@ -103,14 +103,12 @@ for line in sys.stdin:
         with zipfile.ZipFile(runtime / 'native/vilox-device.apk', 'w') as archive:
             archive.writestr('classes.dex', (native_hash + native_schema_hash).encode())
             archive.writestr('assets/schema.json', native_schema)
-        (runtime / 'native/vilox-demo.apk').write_bytes(b'controlled fixture APK, never installed')
         manifest = {'version': version, 'protocolVersion': json.loads((ROOT / 'contracts/generated/manifest.json').read_text())['protocolVersion'], 'buildId': uuid.uuid4().hex, 'development': True,
                     'sourceTreeSha256': source_hash, 'sourceAfterSha256': source_hash,
                     'sourceStable': True, 'missing': [], 'nodeVersion': 'controlled-fixture',
                     'androidBuildProof': {'sourceHash': native_hash, 'schemaHash': native_schema_hash,
                       'sourceTreeSha256': source_hash,
-                      'apkSha256': prepare.plugin_bundle.digest(runtime / 'native/vilox-device.apk'),
-                      'demoSha256': prepare.plugin_bundle.digest(runtime / 'native/vilox-demo.apk')},
+                      'apkSha256': prepare.plugin_bundle.digest(runtime / 'native/vilox-device.apk')},
                     'files': build.file_inventory(runtime)}
         metadata = plugin / '.codex-plugin'
         metadata.mkdir()

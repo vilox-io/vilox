@@ -40,9 +40,7 @@ const studioHistoryOwnershipSQL = `WITH targets(kind,id) AS (
 // alive. Every local authority reference still blocks, and the detailed locator
 // retains the full graph above, including these external facts.
 const studioHistoryResourcesSQL = studioHistoryOwnershipSQL + `, refs(value,external_fact) AS MATERIALIZED (
- SELECT DISTINCT ref.value,CASE WHEN r.kind='closure'
- AND json_extract(r.body,'$.kind') IN ('fixture','backend_effect','backend_result')
- AND json_type(r.body,'$.critical')='false' THEN 1 ELSE 0 END
+ SELECT DISTINCT ref.value,CASE WHEN ` + historicalExternalOutcomePredicate + ` THEN 1 ELSE 0 END
  FROM resources r,json_tree(r.body) ref WHERE ref.type='text'
 )
 SELECT DISTINCT o.kind,o.target FROM owners o JOIN refs r ON r.value=o.id

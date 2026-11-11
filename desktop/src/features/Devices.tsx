@@ -797,11 +797,11 @@ export function DeviceCard({
           <DevicePreparation device={d} preparation={preparation} workspace={workspace} online={online} perform={perform} />
           <ol>
             {(d.kind === "simulator"
-              ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行连接，使用 Vilox Demo 验证操作"]
+              ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行连接，使用 Vilox Lab 验证操作"]
               : d.platform === "ios"
               ? [
                   "开启开发者模式并信任这台电脑",
-                  "选择自己的 Apple Team，构建并安装 Runner",
+                  "选择自己的 Apple Team，构建并安装 Vilox Agent",
                   "验证设备程序和原生操作",
                   "需要无线使用时启用 Xcode 网络连接",
                 ]
@@ -809,12 +809,12 @@ export function DeviceCard({
                 ? [
                     "完成 hdc 调试授权",
                     "使用自己的证书与 profile 签名 HAP",
-                    "安装测试程序并验证 UiTest",
+                    "安装 Vilox Agent 并验证 UiTest",
                     "需要无线使用时连接 hdc 网络调试",
                   ]
                 : [
                     "完成 USB 调试授权",
-                    "安装 Vilox Mobile，并启动设备程序",
+                    "安装 Vilox Agent，并启动设备程序",
                     "验证原生能力后配对无线调试",
                     "需要无线使用时验证拔线运行",
                   ]

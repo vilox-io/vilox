@@ -1,5 +1,6 @@
 import { expect, test } from '@vilox/test';
 import { backendState, id, open } from './lab';
+import { formAccount } from './accounts';
 
 // Login & Forms traps: CJK/emoji/combining text, 2000-char limit, password, IME punctuation.
 
@@ -41,14 +42,16 @@ test('表单：输入法改写标点时回显实际收到的值', {
   await input.fill('你好, 世界.');
   // The echo is whatever the field holds after the IME, so assert against the readback.
   const actual = await input.inputValue();
-  await expect(id(context, 'lab-login-punct-echo'), 'punct').toHaveText('Punct: ' + actual);
+  const echo = id(context, 'lab-login-punct-echo');
+  await echo.scrollIntoViewIfNeeded({ container: id(context, 'lab-login-scroll') });
+  await expect(echo, 'punct').toHaveText('Punct: ' + actual);
 });
 
 test('登录：校验失败不发请求，正确密码登录且后端收到一次', {
   timeoutMs: 60000,
   requires: { emptyUser: 'ui', shortPassword: 'ui', welcome: 'ui', backendLogin: 'value' },
 }, async context => {
-  const run = await open(context, 'login');
+  const { run } = await context.use(formAccount);
   const container = id(context, 'lab-login-scroll');
   const submit = id(context, 'lab-login-submit');
   await submit.scrollIntoViewIfNeeded({ container });
@@ -84,4 +87,55 @@ test('登录：密码错误显示服务端错误', {
   await id(context, 'lab-login-submit').click();
   await id(context, 'lab-login-error').scrollIntoViewIfNeeded({ container });
   await expect(id(context, 'lab-login-error'), 'wrong').toHaveText('用户名或密码错误');
+});
+
+test('表单：占位文本同值、完整长值、追加和清空互不混淆', {
+  timeoutMs: 90000,
+  requires: { placeholder: 'value', echo: 'ui', long: 'value', appended: 'value', cleared: 'value' },
+}, async context => {
+  await open(context, 'login');
+  const input = id(context, 'lab-login-nickname');
+  await input.fill('Nickname');
+  await expect(await input.inputValue(), 'placeholder').toEqual('Nickname');
+  await expect(id(context, 'lab-login-nickname-echo'), 'echo').toHaveText('Nickname: Nickname');
+  const value = '0123456789'.repeat(64) + '-lab-long-tail-7c91';
+  await input.fill(value);
+  await expect(await input.inputValue(), 'long').toEqual(value);
+  await input.type('-append-58d2');
+  await expect(await input.inputValue(), 'appended').toEqual(value + '-append-58d2');
+  await input.clear();
+  await expect(await input.inputValue(), 'cleared').toEqual('');
+});
+
+test('表单：真实焦点、启用状态、原生几何与元素截图', {
+  requires: { echo: 'ui', value: 'value', enabled: 'value', focused: 'value', bounds: 'value', image: 'value' },
+}, async context => {
+  await open(context, 'login');
+  const input = id(context, 'lab-login-nickname');
+  await input.click();
+  await input.fill('ViloxX');
+  await context.ui.key('Backspace');
+  await expect(id(context, 'lab-login-nickname-echo'), 'echo').toHaveText('Nickname: Vilox');
+  await expect(await input.inputValue(), 'value').toEqual('Vilox');
+  await expect(await input.isEnabled(), 'enabled').toEqual(true);
+  await expect(await input.isFocused(), 'focused').toEqual(true);
+  const bounds = await input.boundingBox();
+  await expect(!!bounds && bounds.width > 0 && bounds.height > 0, 'bounds').toEqual(true);
+  const image = await input.screenshot();
+  await expect(image.byteLength > 24, 'image').toEqual(true);
+  await context.testInfo.attach('focused-input', { contentType: 'image/png', body: image });
+});
+
+test('表单：原生勾选与取消重复调用保持同一状态', {
+  requires: { count: 'value', initial: 'ui', checked: 'ui', unchecked: 'ui' },
+}, async context => {
+  await open(context, 'login');
+  const toggle = id(context, 'lab-form-consent');
+  await toggle.scrollIntoViewIfNeeded({ container: id(context, 'lab-login-scroll') });
+  await expect(await toggle.count(), 'count').toEqual(1);
+  await expect(toggle, 'initial').not.toBeChecked();
+  await toggle.check(); await toggle.check();
+  await expect(toggle, 'checked').toBeChecked();
+  await toggle.uncheck(); await toggle.uncheck();
+  await expect(toggle, 'unchecked').not.toBeChecked();
 });

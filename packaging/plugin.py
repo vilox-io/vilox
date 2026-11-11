@@ -34,7 +34,7 @@ IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS)
 FRONTEND_IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS, 'src-tauri')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
-            'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
+            'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector',)
 IOS_CAPTURE_RELATIVE = 'native/ios-simulator-capture/Vilox Simulator Capture.app'
@@ -516,13 +516,12 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
         shutil.copy2(worker / name, runtime / 'worker' / name)
     for platform in ['ios', 'harmony']:
         shutil.copytree(ROOT / 'device' / platform, runtime / 'templates' / platform, ignore=IGNORED)
-    shutil.copytree(ROOT / 'fixtures/harmony', runtime / 'templates/harmony-demo', ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
     build_ios_proxy_component(host, runtime)
     ios_capture = build_ios_simulator_capture_component(host, runtime, sign_identity, ios_capture_host_profile, ios_capture_provider_profile, ios_capture_component)
-    # Build both APKs from the same frozen source copy as this runtime. A package
-    # name and output hash cannot prove that a pre-existing Demo APK is current.
+    # Build the executor from this runtime's frozen source copy. Lab is a
+    # separately built test target, not a dependency of the generic runtime.
     # Keep the production source graph: Android's JNI builder resolves its
     # owned Go module at ../../engine, inside this same frozen build copy.
     android = work / 'device/android'
@@ -532,11 +531,10 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
         raise SystemExit('Pinned Gradle 8.13 is required to build current Android sources')
     android_environment = dict(environment)
     android_environment.setdefault('ANDROID_HOME', str(Path.home() / 'Android/sdk'))
-    android_command = [gradle, '-p', android, ':app:assembleDebug', ':demo:assembleDebug', '--no-daemon']
+    android_command = [gradle, '-p', android, ':app:assembleDebug', '--no-daemon']
     with (output / 'android-build.log').open('wb') as log:
         run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
     shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
-    shutil.copy2(android / 'demo/build/outputs/apk/debug/demo-debug.apk', native / 'vilox-demo.apk')
     expected_android = json.loads((ROOT / 'contracts/generated/native-source-manifest.json').read_text())['android']['sourceHash']
     expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
     android_proof = verify_android(native / 'vilox-device.apk', expected_android, expected_schema)
@@ -546,14 +544,13 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
                          key=lambda path: tuple(int(part) for part in path.parent.name.split('.')))
     if not build_tools:
         raise SystemExit('Android aapt required to verify actual APK package identities')
-    for name, package in [('vilox-device.apk', 'dev.vilox.mobile'), ('vilox-demo.apk', 'dev.vilox.demo')]:
+    for name, package in [('vilox-device.apk', 'dev.vilox.mobile')]:
         badging = subprocess.check_output([str(build_tools[-1]), 'dump', 'badging', str(native / name)], text=True)
         if not badging.startswith("package: name='" + package + "'"):
             raise SystemExit('Actual APK package identity differs: ' + name)
-    android_proof['demoSha256'] = digest(native / 'vilox-demo.apk')
     android_proof['sourceTreeSha256'] = source_hash
     android_proof['buildLogSha256'] = digest(output / 'android-build.log')
-    android_proof['basis'] = 'Isolated current-source Gradle build of Mobile and Demo; Mobile compiled source/schema identity also verified'
+    android_proof['basis'] = 'Isolated current-source Gradle build of Mobile; compiled source/schema identity verified'
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
     if digest(preview) != provenance['artifactSha256']:
@@ -630,9 +627,9 @@ def verify_runtime(runtime, manifest):
     verify_ios_simulator_capture_component(runtime)
     proof = manifest.get('androidBuildProof', {})
     if proof.get('sourceTreeSha256') != manifest.get('sourceTreeSha256'):
-        raise SystemExit('Android Mobile/Demo build proof does not match runtime source')
+        raise SystemExit('Android Mobile build proof does not match runtime source')
     verify_android(runtime / 'native/vilox-device.apk', proof.get('sourceHash', ''), proof.get('schemaHash', ''))
-    if proof.get('apkSha256') != digest(runtime / 'native/vilox-device.apk') or proof.get('demoSha256') != digest(runtime / 'native/vilox-demo.apk'):
+    if proof.get('apkSha256') != digest(runtime / 'native/vilox-device.apk'):
         raise SystemExit('Android build proof differs')
 
 

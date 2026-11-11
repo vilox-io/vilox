@@ -885,7 +885,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 			return contracts.CheckResult{}, errors.New("UI_KEYBOARD_EXPECTATION_REQUIRED")
 		}
 	}
-	request := contracts.NativeWaitRequest{Condition: matcher, Expected: p["expected"]}
+	request := contracts.NativeWaitRequest{App: getString(p, "app"), Condition: matcher, Expected: p["expected"]}
 	if matcher != "keyboardVisible" {
 		request.Selector = object(p, "selector")
 	}

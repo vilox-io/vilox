@@ -48,6 +48,9 @@ func do(t *testing.T, method, url, run string, body any) (int, map[string]any) {
 // Backend state proves the app's requests arrived, filtered per run.
 func TestStateRecordsRequestsPerRun(t *testing.T) {
 	base := start(t)
+	if code, _ := do(t, "POST", base+"/qa/accounts", "", map[string]string{"run": "a", "username": "小明🙂", "password": "vilox123", "displayName": "小明", "tier": "basic"}); code != 201 {
+		t.Fatalf("create account = %d", code)
+	}
 	if code, _ := do(t, "POST", base+"/api/login", "a", map[string]string{"username": "小明🙂", "password": "vilox123"}); code != 200 {
 		t.Fatalf("login = %d", code)
 	}

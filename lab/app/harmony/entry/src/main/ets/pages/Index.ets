@@ -8,6 +8,8 @@ import {
   ShopScreen, DetailScreen, CartScreen, OrdersScreen,
 } from './Screens2';
 import { RenderScreen, ComponentsScreen, MediaScreen, StartupScreen } from './Screens3';
+import { AccountScreen, LabAccount } from './AccountScreens';
+import { ReadinessScreen } from './ReadinessScreen';
 
 // Vilox Lab for HarmonyOS. Element ids follow lab/spec.yaml via .id(...).
 // This file: home, chrome, render delay, login, list, overlays, network.
@@ -35,6 +37,11 @@ function titleOf(route: string): string {
   if (route.startsWith('detail/')) { return 'Product'; }
   if (route === 'cart') { return 'Cart'; }
   if (route === 'orders') { return 'Orders'; }
+  if (route === 'account') { return 'My account'; }
+  if (route === 'profile') { return 'Profile'; }
+  if (route === 'search') { return 'Search'; }
+  if (route === 'panes') { return 'Independent lists'; }
+  if (route === 'readiness') { return 'Target readiness'; }
   return route;
 }
 
@@ -125,6 +132,7 @@ struct Index {
             autoStartStartup: this.autoStartStartup,
             onBack: () => { this.pop(); },
             onPush: (route: string) => { this.push(route); },
+            onReplace: (route: string) => { this.stack = [route]; this.entry++; },
           })
         }, (n: number) => n.toString())
       }
@@ -138,6 +146,7 @@ struct ScreenHost {
   autoStartStartup: boolean = false;
   onBack: () => void = () => {};
   onPush: (route: string) => void = (_: string) => {};
+  onReplace: (route: string) => void = (_: string) => {};
   @State ready: boolean = false;
   private timer: number = -1;
 
@@ -159,15 +168,21 @@ struct ScreenHost {
         if (!this.ready) {
           LoadingProgress().width(48).height(48).id('lab-screen-loading')
         } else if (this.route === 'login') {
-          LoginScreen()
+          LoginScreen({ onPush: this.onPush })
+        } else if (this.route === 'account' || this.route === 'profile' || this.route === 'search') {
+          AccountScreen({ route: this.route, onPush: this.onPush, onLogout: () => { this.onReplace('login'); } })
         } else if (this.route === 'list') {
-          ListScreen()
+          ListScreen({ onPush: this.onPush })
+        } else if (this.route === 'panes') {
+          IndependentListsScreen()
         } else if (this.route === 'overlay') {
           OverlayScreen()
         } else if (this.route === 'network') {
           NetworkScreen()
         } else if (this.route === 'anim') {
-          AnimScreen()
+          AnimScreen({ onPush: this.onPush })
+        } else if (this.route === 'readiness') {
+          ReadinessScreen()
         } else if (this.route === 'dup') {
           DupScreen()
         } else if (this.route === 'gesture') {
@@ -217,7 +232,9 @@ function truncateUnits(s: string, limit: number): string {
 
 @Component
 struct LoginScreen {
+  onPush: (route: string) => void = () => {};
   @State disabledTaps: number = 0;
+  @State consent: boolean = false;
   @State username: string = '';
   @State password: string = '';
   @State nickname: string = '';
@@ -244,14 +261,16 @@ struct LoginScreen {
   async submit(): Promise<void> {
     this.error = '';
     this.welcome = '';
+    const prior = LabAccount.token;
+    LabAccount.clear();
     if (this.username.length === 0) { this.error = '请输入用户名'; return; }
     if (this.password.length < 6) { this.error = '密码至少 6 位'; return; }
     try {
       const payload: Record<string, string> = { 'username': this.username, 'password': this.password };
-      const res: NetResult = await labPost('/api/login', JSON.stringify(payload));
-      if (res.code === 200) { this.welcome = this.username; }
+      const res: NetResult = await labPost('/api/login', JSON.stringify(payload), prior);
+      if (res.code === 200) { LabAccount.accept(res.body); this.welcome = LabAccount.username; }
       else if (res.code === 401) { this.error = '用户名或密码错误'; }
-      else { this.error = '网络错误'; }
+      else { this.error = 'HTTP ' + res.code; }
     } catch (e) {
       this.error = '网络错误';
     }
@@ -269,6 +288,11 @@ struct LoginScreen {
         Text('Nickname: ' + this.nickname).id('lab-login-nickname-echo')
         // ArkTS string length is UTF-16 code units, matching the spec.
         Text('Length: ' + this.nickname.length).id('lab-login-nickname-length')
+        Row({ space: 8 }) {
+          Text('Remember selection')
+          Toggle({ type: ToggleType.Switch, isOn: this.consent }).id('lab-form-consent')
+            .onChange((value: boolean) => { this.consent = value; })
+        }
         TextInput({ placeholder: 'Punctuation', text: this.punct }).id('lab-login-punct')
           .onChange((v: string) => { this.punct = v; })
         Text('Punct: ' + this.punct).id('lab-login-punct-echo')
@@ -278,6 +302,9 @@ struct LoginScreen {
         Button('登录').id('lab-login-submit').onClick(() => { this.submit(); })
         if (this.error.length > 0) { Text(this.error).fontColor(Color.Red).id('lab-login-error') }
         if (this.welcome.length > 0) { Text('Welcome, ' + this.welcome).id('lab-login-result') }
+        if (this.welcome.length > 0) {
+          Button('My account').id('lab-account-open').onClick(() => { this.onPush('account'); })
+        }
         Button('Disabled action').id('lab-ui-disabled').enabled(false).onClick(() => { this.disabledTaps++; })
         Text('Disabled taps: ' + this.disabledTaps).id('lab-ui-disabled-count')
       }.padding(16).alignItems(HorizontalAlign.Start)
@@ -310,6 +337,7 @@ class RowSource implements IDataSource {
 
 @Component
 struct ListScreen {
+  onPush: (route: string) => void = () => {};
   @State loaded: number = 100;
   @State refreshes: number = 0;
   @State refreshing: boolean = false;
@@ -345,6 +373,9 @@ struct ListScreen {
               }, (n: number) => n.toString())
             }.listDirection(Axis.Horizontal).height(96).id('lab-carousel')
           }
+          ListItem() {
+            Button('Independent lists').id('lab-list-panes-open').onClick(() => { this.onPush('panes'); })
+          }
           LazyForEach(this.rows, (n: number) => {
             ListItem() {
               Button('Row ' + n, { type: ButtonType.Normal }).width('100%').height(48)
@@ -371,6 +402,23 @@ struct ListScreen {
         }, 300);
       })
     }.height('100%')
+  }
+}
+
+@Component
+struct IndependentListsScreen {
+  build() {
+    Row({ space: 8 }) {
+      ForEach(['left', 'right'], (side: string) => {
+        Scroll() {
+          Column() {
+            ForEach(range(21), (index: number) => {
+              Text('Repeated row ' + index).width('100%').height(56)
+            }, (index: number) => index.toString())
+          }.width('100%')
+        }.layoutWeight(1).height('100%').id('lab-pane-' + side)
+      }, (side: string) => side)
+    }.width('100%').height('100%')
   }
 }
 

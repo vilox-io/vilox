@@ -70,6 +70,11 @@ fun titleOf(route: String): String = SCREENS[route] ?: when {
     route.startsWith("detail/") -> "Product"
     route == "cart" -> "Cart"
     route == "orders" -> "Orders"
+    route == "account" -> "My account"
+    route == "profile" -> "Profile"
+    route == "search" -> "Search"
+    route == "panes" -> "Independent lists"
+    route == "readiness" -> "Target readiness"
     else -> route
 }
 
@@ -208,8 +213,11 @@ fun ScreenHost(entry: Entry) {
 fun ScreenContent(route: String, startupOnEntry: Boolean = false) {
     when {
         route == "login" -> LoginScreen()
+        route in setOf("account", "profile", "search") -> AccountScreen(route)
         route == "list" -> ListScreen()
+        route == "panes" -> IndependentListsScreen()
         route == "anim" -> AnimScreen()
+        route == "readiness" -> ReadinessScreen()
         route == "overlay" -> OverlayScreen()
         route == "dup" -> DupScreen()
         route == "gesture" -> GestureScreen()

@@ -95,11 +95,19 @@ def render(data, source_hash):
     ]
     lines.extend('- ' + line for line in delivery['scope'])
     acceptance = data['currentAcceptance']
-    current = acceptance['currentRuntimeAggregation']
-    lines.extend(['', '### 本轮固定分母与实际结果', '',
+    lab = acceptance['labConsolidation']
+    lines.extend(['', '### 当前 Lab 迁移验收', '', lab['boundary'], '',
+                  '| 设备 | 主用例通过 | 适用格 |', '|---|---:|---:|'])
+    for group in lab['byDevice'].values():
+        lines.append(f"| {group['platform']} {group['runtimeKind']} | {group['pass']} | {group['cells']} |")
+    lines.extend(['', lab['negativeBoundary'], '', lab['deliveryBoundary'], '',
+                  '当前迁移证据：' + links(lab['evidence']) + '。', '',
+                  '### 迁移前六设备回归（历史，含已移除 Demo）', ''])
+    current = acceptance['previousRuntimeAggregation']
+    lines.extend([
         f"固定 {current['registeredCases']} 个注册用例，展开 {current['total']} 个适用格。底层实际结果：{current['pass']} 通过、{current['fail']} 失败、{current['incomplete']} 未完成、{current['undetermined']} 未确定、{current['pending']} 未执行。",
         '', f"资格核对 {current['qualifiedCells']} 格，其中实际通过 {current['positivePassCells']} 格、预期失败行为核对 {current['negativeQualificationPassCells']} 格。预期失败保留原始失败结果，不计为实际通过。",
-        '', f"本轮要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。预期失败不改判为通过；公共工作流另按下列实际证据核对，不由用例数量推定通过。", '',
+        '', f"迁移前要求核对 {current['requiredCells']} 格，取得行为证据 {current['requiredQualifiedCells']} 格，尚未满足 {current['mandatoryNotPassed']} 格。这是旧集合的结果，不是当前 Lab 的分母。预期失败不改判为通过。", '',
         '| 集合 | 适用格 | 通过 | 失败 | 未完成 | 未确定 | 未执行 |', '|---|---:|---:|---:|---:|---:|---:|'])
     for name, group in current['byGroup'].items():
         verdicts = group['actualVerdicts']

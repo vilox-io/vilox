@@ -141,13 +141,15 @@ screens:
       - { id: lab-login-submit, kind: button, text: "登录" }
       - { id: lab-login-error, kind: text, behaviour: "Present only when validation or login fails." }
       - { id: lab-login-result, kind: text, text: "Welcome, {value}", behaviour: Present only after a successful login. }
+      - { id: lab-form-consent, kind: switch, text: "Remember selection", behaviour: "Real native checked state; starts off and preserves idempotent check/uncheck semantics." }
+      - { id: lab-account-open, kind: button, text: "My account", behaviour: "Present only with the current authenticated session; opens the account subpage." }
       - { id: lab-ui-disabled, kind: button, text: "Disabled action", behaviour: "Always disabled by the native platform control. Its ordinary click handler increments lab-ui-disabled-count if invoked; no overlay or tap-swallow handler simulates disabled state." }
       - { id: lab-ui-disabled-count, kind: text, text: "Disabled taps: {n}", behaviour: "Initially 0 on each form entry. Records only invocations of the disabled button's ordinary click handler." }
     behaviour:
       - "Empty username: lab-login-error = 请输入用户名 (no request is sent)."
       - "Password shorter than 6: lab-login-error = 密码至少 6 位 (no request is sent)."
       - "Otherwise POST /api/login {username, password}. 200 -> lab-login-result. 401 -> lab-login-error = 用户名或密码错误. Transport error -> 网络错误."
-      - "The server accepts any username with password vilox123."
+      - "The account must first be explicitly created for labRun through POST /qa/accounts; login uses its actual password. A new credential attempt clears the old client session. The prior token, when sent, is invalidated by the server even if the new credentials fail."
     traps:
       - CJK, emoji (including ZWJ sequences like 👩‍💻) and combining characters (é) in nickname
       - 2000-character bio, the 2001st character must be dropped
@@ -163,6 +165,7 @@ screens:
       - { id: "lab-card-{n}", kind: text, text: "Card {n}" }
       - { id: "lab-row-{n}", kind: button, text: "Row {n}", behaviour: "n in 0..999. Tapping sets lab-list-selected." }
       - { id: lab-list-selected, kind: text, text: "Selected: {n}", behaviour: "Outside the scrolling list. Initially \"Selected: none\"." }
+      - { id: lab-list-panes-open, kind: button, text: "Independent lists", behaviour: Opens the list family's independent-container subpage. }
       - { id: lab-list-footer, kind: text, text: "Loaded {n}/1000", behaviour: "Last item of lab-list. Shows End of list when all 1000 are loaded." }
     behaviour:
       - Starts with rows 0..99. When the footer becomes visible the next 100 rows load after 300 ms, until 1000.
@@ -173,6 +176,13 @@ screens:
       - Pull-to-refresh vs. scroll-up ambiguity
       - Infinite load
 
+  panes:
+    title: Independent lists
+    parent: list
+    elements:
+      - { id: lab-pane-left, kind: vertical-scroll, behaviour: "21 real rows, each 56 logical units high, text Repeated row 0..20. Independent from the right container." }
+      - { id: lab-pane-right, kind: vertical-scroll, behaviour: "Same row texts and dimensions as left; only container scope distinguishes them." }
+
   anim:
     title: Animations
     elements:
@@ -182,6 +192,7 @@ screens:
       - { id: lab-anim-push, kind: button, text: "Open detail", behaviour: Shows the detail panel with a 600 ms slide transition. }
       - { id: lab-anim-detail-confirm, kind: button, text: "Confirm", behaviour: Inside the detail panel. }
       - { id: lab-anim-detail-result, kind: text, text: "Confirmed: {n}" }
+      - { id: lab-anim-readiness-open, kind: button, text: "Target readiness", behaviour: Opens the animation family's input-readiness episodes. }
       - { id: lab-rotation-open, kind: button, text: "Rotation fixture", behaviour: "Opens a process-owned fixture over the Animations page; existing animation controls remain mounted." }
       - { id: lab-rotation-zone, kind: container, behaviour: "300 logical units wide and 160 high. Two real 140 by 144 buttons occupy x=0 and x=160; target is left in portrait and right in landscape. Native observed bounds, not these design dimensions, are the acceptance geometry." }
       - { id: lab-rotation-target, kind: button, text: "Target", behaviour: "Increments only the target counter and stops automatic alternation." }
@@ -200,6 +211,20 @@ screens:
       - Tapping while the button is still moving hits the wrong coordinates
       - A forever-running animation means the screen never becomes "idle"
       - Coordinates lag during the transition
+
+  readiness:
+    title: Target readiness
+    parent: anim
+    elements:
+      - { id: "lab-ready-mode-{mode}", kind: button, behaviour: "Select unrelated, moving, delayed or overlay; resets the episode to idle." }
+      - { id: lab-ready-arm, kind: button, text: "Start episode", behaviour: Resets all three actual callback counters and starts the selected episode. }
+      - { id: lab-ready-target, kind: button, text: "Target", behaviour: "Unrelated stays interactive beside an endless spinner; moving translates by 140 logical units over 1800ms; delayed uses native disabled state for 1800ms; overlay is covered by a touch-consuming layer for 1800ms." }
+      - { id: lab-ready-phase, kind: text, text: "Phase: idle | Phase: arming | Phase: running | Phase: ready", behaviour: "Moving readiness comes from the native animation completion or final layout movement step. Unrelated remains running. Delayed/overlay become ready when their owned timer completes." }
+      - { id: lab-ready-spinner, kind: progress, behaviour: Continuous unrelated animation during the unrelated episode. }
+      - { id: lab-ready-blocker, kind: overlay, behaviour: Present only during the overlay episode; receives and counts actual touches. }
+      - { id: lab-ready-hits, kind: text, text: "Target hits: {n}" }
+      - { id: lab-ready-early, kind: text, text: "Early hits: {n}", behaviour: Target callback before ready in moving/delayed/overlay modes. }
+      - { id: lab-ready-blocker-hits, kind: text, text: "Blocker hits: {n}" }
 
   overlay:
     title: Overlays
@@ -279,8 +304,12 @@ screens:
     title: Hybrid
     elements:
       - { id: lab-hybrid-open-web, kind: button, text: "Open web page", behaviour: "Shows lab-webview loading the bundled hybrid.html?from=native&server={labServer}." }
+      - { id: lab-hybrid-close-web, kind: button, text: "Close web page", behaviour: Closes the web surface without replacing the native context. }
+      - { id: lab-hybrid-note, kind: input, label: "Native note", behaviour: Native context state retained while the web surface is open and on return. }
+      - { id: lab-hybrid-counter, kind: button, text: "Native taps: {n}" }
+      - { id: lab-hybrid-toggle, kind: switch, behaviour: Native checked state retained through web and background transitions. }
       - { id: lab-hybrid-native-result, kind: text, text: "From web: none | From web: {value}" }
-      - { id: lab-webview, kind: webview, behaviour: Remote debugging enabled. Navigating to viloxlab:// closes the web view and is handled as a deep link. }
+      - { id: lab-webview, kind: webview, behaviour: "Remote debugging enabled. Its own viloxlab://screen/hybrid?from= return closes only the web surface and updates the current native context. Other App deep links use the App router." }
     web:
       title: Vilox Lab Hybrid
       dom:
@@ -288,6 +317,11 @@ screens:
         - { selector: "#lab-web-name", kind: input }
         - { selector: "#lab-web-submit", kind: button, text: "Submit" }
         - { selector: "#lab-web-result", text: "Hello, {value}" }
+        - { selector: "#lab-web-disabled", kind: button, behaviour: Real HTML disabled button with an ordinary click handler. }
+        - { selector: "#lab-web-aria-disabled", kind: button, behaviour: "aria-disabled=true; its ordinary click handler is not guarded, so an erroneous dispatch is observable." }
+        - { selector: "#lab-web-disabled-count", text: "Disabled taps: {n}" }
+        - { selector: "#lab-web-generation", text: "Document: initial | Document: next" }
+        - { selector: "#lab-web-navigate", kind: button, behaviour: Reloads a new document at generation=next; old bindings must be rejected and the new form starts empty. }
         - { selector: "#lab-web-frame", kind: iframe, behaviour: "src = {server}/web/frame (cross-origin to the page)." }
         - { selector: "#lab-frame-button", frame: "#lab-web-frame", kind: button, text: "Frame button" }
         - { selector: "#lab-frame-result", frame: "#lab-web-frame", text: "Frame clicks: {n}" }
@@ -296,6 +330,36 @@ screens:
       - Native and web contexts in one flow
       - Cross-origin iframe
       - Web-to-native jump through a custom scheme
+
+  account:
+    title: My account
+    parent: login
+    elements:
+      - { id: lab-account-name, kind: text, text: "Hello, {displayName}" }
+      - { id: lab-account-tier, kind: text, text: "Tier: basic | Tier: premium" }
+      - { id: lab-account-profile, kind: button, text: "Profile", behaviour: Opens the profile subpage. }
+      - { id: lab-account-search, kind: button, text: "Search", behaviour: Opens the search subpage. }
+      - { id: lab-account-logout, kind: button, text: "Log out", behaviour: "POST /api/logout; clears the session and business navigation stack only after success, then returns to login." }
+      - { id: lab-account-loading, kind: progress, behaviour: A business request is in progress. }
+      - { id: lab-account-error, kind: text, text: "HTTP {status} | Network error", behaviour: Old response data is cleared before each new request. }
+      - { id: lab-account-unauthenticated, kind: text, text: "Authentication required" }
+      - { id: lab-account-login, kind: button, text: "Log in" }
+    behaviour:
+      - "Entering requests GET /api/account with the current Bearer token and the same X-Lab-Run. Navigation to another page does not silently prefetch profile or search."
+  profile:
+    title: Profile
+    parent: account
+    elements:
+      - { id: lab-profile-badge, kind: text, text: "{badge}", behaviour: From GET /api/profile; account-name and account-tier identify the same response. }
+  search:
+    title: Search
+    parent: account
+    elements:
+      - { id: lab-search-query, kind: input, label: "Search" }
+      - { id: lab-search-submit, kind: button, text: "Search", behaviour: "GET /api/search?q={encoded query}; no automatic retry." }
+      - { id: lab-search-count, kind: text, text: "Results: {n}", behaviour: "Only present after a successful response, including Results: 0." }
+      - { id: lab-search-results, kind: vertical-scroll }
+      - { id: "lab-search-item-{n}", kind: text, text: "{full result}", behaviour: "Zero-based result rows. Long text is preserved in the actual native value; stale rows are removed on every request." }
 
   network:
     title: Network
@@ -374,11 +438,15 @@ server:
   module: lab/server
   listen: ":8787 (flag -addr). One port serves HTTP/1.1 and HTTP/2 cleartext with prior knowledge."
   data:
+    accounts: "Initially empty. Each test explicitly creates and deletes its own synthetic accounts, scoped by labRun. Tokens are random per successful login and belong to that run and username."
     items: "Item {n} for n in 0..999. GET /api/items?page=&size= returns {items:[{id,title}], page, size, total: 1000}."
     products: "20 products. id p01..p20, name Product {i}, priceCents = 990 + 100*(i-1)."
     orders: "Order ids O-0001, O-0002 ... reset by POST /qa/reset."
   endpoints:
-    - "POST /api/login {username,password} -> 200 {token,username} | 400 | 401"
+    - "POST /api/login {username,password} -> 200 {token,username,displayName,tier} | 400 | 401"
+    - "GET /api/account -> {username,displayName,tier}; GET /api/profile -> {displayName,tier,badge}; both require Bearer token and matching X-Lab-Run."
+    - "GET /api/search?q= -> {query,items}; nonempty query returns two full literal query strings suffixed by · 1 and · 2, empty query returns no items. Requires the same session."
+    - "POST /api/logout -> invalidates the current token."
     - "GET  /api/items?page=&size="
     - "GET  /api/products, GET /api/products/{id}"
     - "POST /api/orders {items:[{productId,qty}]} -> 201 {id,totalCents,items}; GET /api/orders"
@@ -394,6 +462,9 @@ server:
     query: "Any /api request accepts ?labDelay=ms, ?labStatus=code, ?labDrop=1."
     rules: "POST /qa/faults {path, delayMs, status, drop, times} adds a rule matched by exact path; times 0 = unlimited. DELETE /qa/faults clears."
   state:
+    - "POST /qa/accounts {run,username,password,displayName,tier} -> creates one account; duplicate run+username is 409. Tier is basic or premium."
+    - "GET /qa/accounts/{username}?run= -> {exists,account?}; account contains username,displayName,tier,counts:{login,home,profile,search}. Mock does not mutate these independent counters."
+    - "DELETE /qa/accounts/{username}?run= -> deletes only that run's account and its tokens. Cleanup is confirmed through the same GET; no global reset between devices."
     - "GET  /qa/state -> {counts:{'METHOD path': n}, requests:[last 200 {method,path,query,proto,client,run,status}], logins, orders, wsMessages, sseStreams, grpcCalls, faults}"
     - "GET  /qa/state?run={labRun} filters requests and counts by X-Lab-Run"
     - "POST /qa/reset -> clears all state, orders and faults"

@@ -51,9 +51,24 @@ python3 lab/prepare.py \
   --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
   --lan-origin IOS_PHYSICAL_ID=https://192.168.1.10:8787 \
   --output /absolute/path/new-route-receipt.json \
-  --entry-point forms.vilox.ts --entry-point ui.vilox.ts \
-  --entry-point flows.vilox.ts --entry-point components.vilox.ts
+  --entry-point forms.vilox.ts --entry-point ui.vilox.ts --entry-point readiness.vilox.ts \
+  --entry-point network.vilox.ts --entry-point hybrid.vilox.ts \
+  --entry-point lifecycle.vilox.ts --entry-point shop.vilox.ts \
+  --entry-point components.vilox.ts
 ```
+
+`account.vilox.ts`, `network-variants.vilox.ts` and the saved `generated/` cases
+also require a capture session. The route owner consumer must collect with the
+prepared route configuration, then use public `network.open`, `network.prepare`
+and human `network.authorize` for that exact definition before `run.start`.
+Pass the explicit device-to-session map in `networkSessions` and close every
+borrowed session before retiring the service routes. Android/Harmony capture the
+exact prepared `host-route`; iOS uses an `explicit-proxy` route passed to Lab's
+cooperative HTTP client. A physical iOS proxy advertises the current Mac interface
+and filters the observed phone source IP. These are fixture HTTP checks, not proof
+of an independent App's TLS capture. Opening an unused proxy on Android/Harmony
+does not capture their reverse service traffic. The preparation helper deliberately
+does not grant capture authority or change system network settings.
 
 The preparation uses real `case.collect` and `run.start` RPCs with exactly the
 selected devices and their explicit platform/runtime coverage. It does not publish
