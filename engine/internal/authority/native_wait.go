@@ -299,17 +299,23 @@ var errNativeAppOutOfScope = errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 // changing the session, input generation or ownership of this read.
 var errNativeFrameIdentityChanged = &observationError{"OBSERVATION_CAPTURE_CHANGED", errors.New("ACTIONABILITY_FRAME_IDENTITY_CHANGED")}
 
-// Condition APIs have no App override. Like authored lifecycle/actions, their
-// target is the frozen primary App; AllowedApps grants access, not a predicate
-// target inferred from whichever window happens to be foreground.
-func (s *nativeScope) bindPrimaryApp(ctx context.Context) error {
+// Conditions name their target like actions do. AllowedApps grants access;
+// it never makes an unrelated foreground window the implicit predicate target.
+func (s *nativeScope) bindConditionApp(ctx context.Context, app string) error {
 	policy, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold)
 	if err != nil {
 		return err
 	}
-	s.targetApp = policy.workspace.Apps[s.device.Platform]
+	primary := policy.workspace.Apps[s.device.Platform]
+	s.targetApp = app
+	if s.targetApp == "" {
+		s.targetApp = primary
+	}
 	if s.targetApp == "" {
 		return errors.New("WORKSPACE_APP_NOT_DECLARED")
+	}
+	if s.targetApp != primary && !containsString(policy.workspace.AllowedApps[s.device.Platform], s.targetApp) {
+		return errNativeAppOutOfScope
 	}
 	return nil
 }
@@ -505,6 +511,9 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 // NativeCondition evaluates one actual capture. Only complete selector
 // resolution can prove absence; unavailable native facts remain unknown.
 func NativeCondition(observation contracts.Observation, request contracts.NativeWaitRequest) (bool, error) {
+	if request.App != "" && observation.AppContext != request.App {
+		return false, nil
+	}
 	if request.Condition == "keyboardVisible" {
 		expected, ok := request.Expected.(bool)
 		if !ok {
@@ -576,7 +585,7 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if err != nil {
 		return result, err
 	}
-	if err := scope.bindPrimaryApp(bounded); err != nil {
+	if err := scope.bindConditionApp(bounded, request.App); err != nil {
 		return result, err
 	}
 	condition := request.Condition

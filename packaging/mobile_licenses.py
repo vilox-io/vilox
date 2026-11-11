@@ -18,7 +18,7 @@ def collect(root,output,cache):
     if not gradle.is_file():return [],[{'name':'Android runtime graph','reason':'Pinned Gradle tool unavailable'}]
     log=root/'.checks/android-runtime-inventory.log'
     with log.open('wb') as out:
-        result=subprocess.run([str(gradle),'-p',str(root/'device/android'),'-I',str(root/'packaging/android-inventory.gradle'),':app:viloxRuntimeInventory',':demo:viloxRuntimeInventory','--no-daemon'],stdout=out,stderr=subprocess.STDOUT)
+        result=subprocess.run([str(gradle),'-p',str(root/'device/android'),'-I',str(root/'packaging/android-inventory.gradle'),':app:viloxRuntimeInventory','--no-daemon'],stdout=out,stderr=subprocess.STDOUT)
     if result.returncode:return [],[{'name':'Android runtime graph','reason':'Resolved Gradle inventory task failed','log':str(log)}]
     maven=Path.home()/'.gradle/caches/modules-2/files-2.1'
     def pom_chain(group,name,version,seen=None):
@@ -49,7 +49,7 @@ def collect(root,output,cache):
                 elif name=='classes.jar':found+=notices(archive.read(member),prefix+'classes.jar!/')
         return found
     observed={}
-    for module in ['app','demo']:
+    for module in ['app']:
         for row in json.loads((root/f'.checks/android-runtime-{module}.json').read_text()):
             path=Path(row['file']);raw=path.read_bytes();identity=sha(raw)
             key=(row['group'],row['name'],row['version'],identity)
@@ -113,7 +113,7 @@ def collect(root,output,cache):
         return resolved
     # A file dependency must resolve to its declared, locked in-tree source;
     # native bindings must also point to the actual configured CMake target.
-    for relative in ['device/harmony','fixtures/harmony']:
+    for relative in ['device/harmony']:
         project=root/relative;declarations=[];resolved=[];seen=set()
         for file in [project/'oh-package.json5',project/'entry/oh-package.json5']:
             data=json.loads(file.read_text());declarations.append(document(file.relative_to(root).as_posix(),file.read_bytes(),'provenance'))

@@ -48,6 +48,13 @@ func (s *Store) WorkerSourcesForRecovery(ctx context.Context) ([]WorkerRecoveryS
 const recoveryClosurePredicate = `kind='closure' AND coalesce(json_extract(body,'$.status'),'')!='closed' AND
  NOT (coalesce(json_extract(body,'$.status'),'')='superseded' AND coalesce(json_extract(body,'$.proofRef'),'')!='')`
 
+// These receipts preserve external business outcomes, not local execution
+// authority. Excluding them from display/workspace retirement never settles or
+// deletes the receipt; active owners and critical resources still block.
+const historicalExternalOutcomePredicate = `r.kind='closure'
+ AND json_extract(r.body,'$.kind') IN ('fixture','backend_effect','backend_result')
+ AND json_type(r.body,'$.critical')='false'`
+
 // Damaged unrelated principals remain outside credential lookups, just as in
 // the exact token index. An attempt principal is selected regardless of role.
 const recoveryPrincipalPredicate = `kind='principal' AND CASE WHEN json_valid(body) THEN

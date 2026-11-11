@@ -19,8 +19,8 @@ class SourceManifestTests(unittest.TestCase):
         selected_root = patch.object(source_manifest, 'ROOT', self.root)
         selected_root.start()
         self.addCleanup(selected_root.stop)
-        self.write('fixtures/cases/demo.vilox.ts', b'test source')
-        self.write('fixtures/cases/mocks/search.json', b'{"results":[]}')
+        self.write('lab/tests/account.vilox.ts', b'test source')
+        self.write('lab/tests/mocks/search.json', b'{"results":[]}')
 
     def write(self, name, content):
         path = self.root / name
@@ -32,10 +32,10 @@ class SourceManifestTests(unittest.TestCase):
         baseline = source_manifest.manifest()
         runtime_files = [
             '.vilox/state.json',
-            'fixtures/cases/.vilox/candidates/current/demo-simulator.ipa',
-            'fixtures/cases/.vilox/candidates/current/demo.apk',
-            'fixtures/cases/.vilox/candidates/current/demo.hap',
-            'fixtures/cases/.vilox/runs/report.json',
+            'lab/tests/.vilox/candidates/current/lab-simulator.ipa',
+            'lab/tests/.vilox/candidates/current/lab.apk',
+            'lab/tests/.vilox/candidates/current/lab.hap',
+            'lab/tests/.vilox/runs/report.json',
             'fixtures/projects/search/.vilox/state.json',
         ]
         for name in runtime_files:
@@ -82,10 +82,10 @@ class SourceManifestTests(unittest.TestCase):
 
     def test_real_case_mock_and_config_source_remain_content_bound(self):
         for name, content in [
-            ('fixtures/cases/demo.vilox.ts', b'changed test source'),
-            ('fixtures/cases/mocks/search.json', b'{"results":[1]}'),
-            ('fixtures/cases/mocks/search.yaml', b'rules: []\n'),
-            ('fixtures/cases/vilox.config.ts', b'export default {};\n'),
+            ('lab/tests/account.vilox.ts', b'changed test source'),
+            ('lab/tests/mocks/search.json', b'{"results":[1]}'),
+            ('lab/tests/mocks/search.yaml', b'rules: []\n'),
+            ('lab/tests/vilox.config.ts', b'export default {};\n'),
         ]:
             with self.subTest(path=name):
                 baseline = source_manifest.manifest()
@@ -108,7 +108,7 @@ class SourceManifestTests(unittest.TestCase):
 
     def test_lab_and_extension_sources_are_bound_without_native_build_caches(self):
         for name in [
-            'lab/prepare.py', 'lab/tests/flows.vilox.ts',
+            'lab/prepare.py', 'lab/tests/network.vilox.ts',
             'lab/app/ios/Networking/Package.resolved', 'lab/app/web/lab-clip.mp4',
             'extensions/bilibili/manifest.json',
         ]:
@@ -129,9 +129,9 @@ class SourceManifestTests(unittest.TestCase):
 
     def test_only_exact_runtime_directory_is_excluded(self):
         for name in [
-            'fixtures/cases/.vilox.ts',
-            'fixtures/cases/.vilox-source/helper.ts',
-            'fixtures/cases/mocks/vilox.json',
+            'lab/tests/.vilox.ts',
+            'lab/tests/.vilox-source/helper.ts',
+            'lab/tests/mocks/vilox.json',
         ]:
             with self.subTest(path=name):
                 baseline = source_manifest.manifest()

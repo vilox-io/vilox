@@ -18,6 +18,7 @@ function range(n: number): number[] {
 
 @Component
 export struct AnimScreen {
+  onPush: (route: string) => void = () => {};
   @StorageLink('labRotationPresented') rotationPresented: boolean = false;
   @State offsetX: number = 300;
   @State enterOpacity: number = 0;
@@ -63,6 +64,7 @@ export struct AnimScreen {
           .transition(TransitionEffect.translate({ x: 400 }).animation({ duration: 600 }))
         }
         Button('Rotation fixture').id('lab-rotation-open').onClick(() => { labRotation.open(); })
+        Button('Target readiness').id('lab-anim-readiness-open').onClick(() => { this.onPush('readiness'); })
       }.padding(16).alignItems(HorizontalAlign.Start).width('100%')
     }.height('100%')
     if (this.rotationPresented) { RotationFixture() }
@@ -229,6 +231,9 @@ export struct KeyboardScreen {
 @Component
 export struct HybridScreen {
   @State open: boolean = false;
+  @State note: string = '';
+  @State taps: number = 0;
+  @State selected: boolean = false;
   @StorageProp('labHybridFrom') fromWeb: string = '';
   private controller: webview.WebviewController = new webview.WebviewController();
 
@@ -236,7 +241,23 @@ export struct HybridScreen {
 
   build() {
     Column({ space: 8 }) {
-      Button('Open web page').id('lab-hybrid-open-web').onClick(() => { this.open = true; })
+      if (!this.open) {
+        TextInput({ placeholder: 'Native note', text: this.note }).id('lab-hybrid-note')
+          .onChange((value: string) => { this.note = value; })
+          .onSubmit(() => { this.getUIContext().getFocusController().clearFocus(); })
+        Row({ space: 8 }) {
+          Button('Native taps: ' + this.taps).id('lab-hybrid-counter').onClick(() => { this.taps++; })
+          Toggle({ type: ToggleType.Switch, isOn: this.selected }).id('lab-hybrid-toggle')
+            .onChange((value: boolean) => { this.selected = value; })
+        }
+      }
+      if (this.open) {
+        Button('Close web page').id('lab-hybrid-close-web').onClick(() => { this.open = false; })
+      } else {
+        Button('Open web page').id('lab-hybrid-open-web').onClick(() => {
+          this.getUIContext().getFocusController().clearFocus(); this.open = true;
+        })
+      }
       Text('From web: ' + (this.fromWeb.length > 0 ? this.fromWeb : 'none')).id('lab-hybrid-native-result')
       if (this.open) {
         Web({
@@ -252,7 +273,10 @@ export struct HybridScreen {
             const url = event.data.getRequestUrl();
             if (!url.startsWith('viloxlab://')) { return false; }
             this.open = false;
-            openDeepLink(url);
+            if (url.startsWith('viloxlab://screen/hybrid?')) {
+              const from = /[?&]from=([^&]*)/.exec(url);
+              AppStorage.setOrCreate<string>('labHybridFrom', from === null ? '' : decodeURIComponent(from[1]));
+            } else { openDeepLink(url); }
             return true;
           })
       }

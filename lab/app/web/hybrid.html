@@ -19,6 +19,12 @@ canvas, img, video { display: block; width: 192px; height: 120px; margin: 8px 0;
 <input id="lab-web-name" placeholder="Name" aria-label="Name">
 <button id="lab-web-submit">Submit</button>
 <p id="lab-web-result"></p>
+<button id="lab-web-disabled" disabled>Disabled action</button>
+<button id="lab-web-aria-disabled" aria-disabled="true">ARIA disabled action</button>
+<p id="lab-web-disabled-count">Disabled taps: 0</p>
+<p id="lab-web-generation"></p>
+<button id="lab-web-change-url">Change URL in current document</button>
+<button id="lab-web-navigate">Navigate to new document</button>
 <iframe id="lab-web-frame" title="Lab frame"></iframe>
 <section aria-label="Rendering and components">
 <h2>Canvas and Web Components</h2>
@@ -41,6 +47,17 @@ canvas, img, video { display: block; width: 192px; height: 120px; margin: 8px 0;
 <a id="lab-web-to-native" href="viloxlab://screen/hybrid?from=web">Back to native</a>
 <script>
 const q = new URLSearchParams(location.search);
+document.getElementById('lab-web-generation').textContent = 'Document: ' + (q.get('generation') || 'initial');
+document.getElementById('lab-web-change-url').onclick = () => { location.hash = 'changed'; };
+let disabledTaps = 0;
+for (const id of ['lab-web-disabled', 'lab-web-aria-disabled']) document.getElementById(id).onclick = () => {
+  document.getElementById('lab-web-disabled-count').textContent = 'Disabled taps: ' + (++disabledTaps);
+};
+document.getElementById('lab-web-navigate').onclick = () => {
+  const next = new URL(location.href);
+  next.searchParams.set('generation', 'next');
+  location.assign(next.href);
+};
 document.getElementById('lab-web-origin').textContent = 'Opened from: ' + (q.get('from') || 'unknown');
 const server = q.get('server');
 if (server) document.getElementById('lab-web-frame').src = server.replace(/\/$/, '') + '/web/frame';

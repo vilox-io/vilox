@@ -16,6 +16,10 @@ def outputs():
     release = json.loads((ROOT / '.codex-plugin/plugin.json').read_text())['version']
     build = json.loads((ROOT / 'device/harmony/AppScope/app.json5').read_text())['app']['versionCode']
     result = {}
+    path = ROOT / 'lab/extensions/testing/vilox-plugin.json'
+    extension = json.loads(path.read_text())
+    extension['version'] = release
+    result[path] = (json.dumps(extension, ensure_ascii=False, indent=2) + '\n').encode()
     for name in ['lab/app/harmony/oh-package.json5', 'lab/app/harmony/entry/oh-package.json5']:
         path = ROOT / name
         result[path] = re.sub(r'("version"\s*:\s*")[^"]+(")',

@@ -39,6 +39,11 @@ func titleOf(_ route: String) -> String {
     if route.hasPrefix("detail/") { return "Product" }
     if route == "cart" { return "Cart" }
     if route == "orders" { return "Orders" }
+    if route == "account" { return "My account" }
+    if route == "profile" { return "Profile" }
+    if route == "search" { return "Search" }
+    if route == "panes" { return "Independent lists" }
+    if route == "readiness" { return "Target readiness" }
     return route
 }
 
@@ -48,6 +53,7 @@ final class LabState: ObservableObject {
     @Published var deepLink: String?
     @Published var hybridFromWeb: String?
     @Published var resumes = 0
+    @Published var account: AccountIdentity?
     var startupPending = LabConfig.startup
     let rotation = LabRotationState()
     let coldStarts: Int
@@ -153,8 +159,11 @@ struct ScreenHost: View {
     @ViewBuilder var content: some View {
         switch route {
         case "login": LoginScreen()
+        case "account", "profile", "search": AccountScreen(route: route)
         case "list": ListScreen()
+        case "panes": IndependentListsScreen()
         case "anim": AnimScreen()
+        case "readiness": ReadinessScreen()
         case "overlay": OverlayScreen()
         case "dup": DupScreen()
         case "gesture": GestureScreen()

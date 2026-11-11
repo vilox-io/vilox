@@ -48,11 +48,12 @@ const workspaceRetirementResourcesSQL = `WITH resources(kind,id,workspace,body) 
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_endpoint_unretired WHERE ` + unretiredEndpoint + `
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_open_flow WHERE ` + recoveryOpenFlowPredicate + `
 )
-SELECT EXISTS(SELECT 1 FROM resources r WHERE r.workspace=?1 OR EXISTS (
+SELECT EXISTS(SELECT 1 FROM resources r WHERE NOT (` + historicalExternalOutcomePredicate + `)
+ AND (r.workspace=?1 OR EXISTS (
  SELECT 1 FROM json_tree(r.body) ref WHERE ref.type='text' AND (ref.value=?1 OR EXISTS (
  SELECT 1 FROM docs owner WHERE owner.kind IN ('run','attempt','hold','network_session','input','preparation','app_operation','app_source','app_recovery_action','executor_replacement')
  AND owner.id=ref.value AND owner.workspace=?1
- ))))`
+ )))))`
 
 // The caller holds the workspace admission gate against current RPC activity.
 // Durable request receipts remain historical facts; only canonical live/recovery

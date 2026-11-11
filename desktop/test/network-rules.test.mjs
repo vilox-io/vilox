@@ -9,7 +9,6 @@ import { flowMockRule } from "../src/network-flow-mock.ts";
 
 const require = createRequire(new URL("../../worker/package.json", import.meta.url));
 const Ajv2020 = require("ajv/dist/2020").default;
-const YAML = require("yaml");
 const schema = JSON.parse(readFileSync(new URL("../../contracts/generated/schema.json", import.meta.url), "utf8"));
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 ajv.addSchema(schema);
@@ -95,14 +94,6 @@ test("raw-exchange Mock draft uses canonical review while application accepts an
   assert.equal(validateApply({ ...targets, revision: "review-frozen" }), true, JSON.stringify(validateApply.errors));
   assert.equal(validateApply({ ...targets, rules: [rule] }), false);
   assert.equal(validateApply({ ...targets, revision: "review-frozen", rules: [rule] }), false);
-});
-
-test("project home/search Mock assets use the same array-header NetworkRule contract", () => {
-  for (const name of ["demo"]) {
-    const asset = YAML.parse(readFileSync(new URL(`../../fixtures/cases/mocks/${name}.mockset.yaml`, import.meta.url), "utf8"));
-    for (const rules of Object.values(asset.scopes)) for (const rule of rules)
-      assert.equal(validateRule(rule), true, `${name}: ${JSON.stringify(validateRule.errors)}`);
-  }
 });
 
 test("canonical gRPC terminal fields require explicit status and shape and share RPC review schema", () => {

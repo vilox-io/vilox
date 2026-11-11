@@ -30,9 +30,24 @@ import kotlin.random.Random
 @Composable
 fun HybridScreen() {
     var open by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var taps by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf(false) }
     val fromWeb = LabState.hybridFromWeb
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { open = true }, Modifier.id("lab-hybrid-open-web")) { Text("Open web page") }
+        if (!open) {
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().id("lab-hybrid-note"),
+                label = { Text("Native note") }, singleLine = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button({ taps++ }, Modifier.id("lab-hybrid-counter")) { Text("Native taps: $taps") }
+                Switch(selected, { selected = it }, Modifier.id("lab-hybrid-toggle"))
+            }
+        }
+        if (open) {
+            Button(onClick = { open = false }, Modifier.id("lab-hybrid-close-web")) { Text("Close web page") }
+        } else {
+            Button(onClick = { open = true }, Modifier.id("lab-hybrid-open-web")) { Text("Open web page") }
+        }
         Text(if (fromWeb == null) "From web: none" else "From web: $fromWeb", Modifier.id("lab-hybrid-native-result"))
         if (open) {
             val url = "file:///android_asset/hybrid.html?from=native&server=" + Uri.encode(LabConfig.server)
@@ -50,7 +65,9 @@ fun HybridScreen() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 if (request.url.scheme != "viloxlab") return false
                                 open = false
-                                handleDeepLink(request.url)
+                                if (request.url.host == "screen" && request.url.path == "/hybrid") {
+                                    LabState.hybridFromWeb = request.url.getQueryParameter("from")
+                                } else handleDeepLink(request.url)
                                 return true
                             }
                         }

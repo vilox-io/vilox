@@ -86,18 +86,19 @@ function selectedPreparation(context: TestContext) {
 export const deviceBackendURL = (context: TestContext, path: string) =>
   new URL(path, selectedPreparation(context).endpoint).href;
 
+export const backendOrigin = (context: TestContext) => selectedPreparation(context).host;
+
 /** Both addresses come from the frozen definition, never ambient environment. */
 export async function launchArguments(context: TestContext, run: string, renderDelay = 'off', options: { network?: boolean } = {}) {
   const { preparation, host, endpoint } = selectedPreparation(context);
   const server = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: host });
   if (server.instance !== preparation.serverInstance) throw new Error('LAB_PREPARATION_SERVER_REPLACED');
-  const fixture = fixtureArgument(context, preparation);
+  const fixture = options.network ? undefined : fixtureArgument(context, preparation);
   let httpProxy: string | undefined;
   if (options.network && runtime().platform === 'ios') {
-    if (fixture !== undefined || new URL(endpoint).protocol !== 'http:')
+    if (new URL(endpoint).protocol !== 'http:')
       throw new Error('LAB_HTTP_PROXY_REQUIRES_HTTP_ORIGIN');
     const proxy = await context.net.proxy();
-    if (proxy.proxyAuthRequired) throw new Error('LAB_HTTP_PROXY_AUTH_INJECTION_UNAVAILABLE');
     httpProxy = 'http://' + proxy.proxyAddress;
   }
   return { labServer: endpoint, labServerInstance: preparation.serverInstance,

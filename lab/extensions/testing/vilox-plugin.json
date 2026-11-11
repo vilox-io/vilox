@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "vilox-lab-tests",
+  "name": "Vilox Lab",
+  "version": "1.1.1",
+  "kind": "testing",
+  "description": "在唯一自有靶场 Lab 验证通用测试扩展生命周期与模板；不依赖业务插件或公司平台。",
+  "templates": [
+    {
+      "id": "native-counter",
+      "title": "Lab 原生计数",
+      "description": "从 Lab 首页进入 Hybrid，点击原生计数按钮并核对实际结果。",
+      "source": "counter.vilox.ts",
+      "sourceKind": "typescript"
+    }
+  ]
+}

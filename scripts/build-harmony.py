@@ -3,7 +3,7 @@
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,zipfile
 ROOT=Path(__file__).resolve().parent.parent
-parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','fixtures/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
+parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
 parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')

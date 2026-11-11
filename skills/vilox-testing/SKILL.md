@@ -87,8 +87,9 @@ are separate facts. USB/network aliases share one physical input owner. There is
 no separate Mobile pairing, ticket, approval or status-heartbeat requirement.
 
 `device.prepare` records a complete preparation plan before effects. Android and
-Harmony use Vilox Mobile (`dev.vilox.mobile`); iOS uses the XCTest runner identified
-by the prepared artifact. The target App comes from the explicitly selected
+Harmony use Vilox Agent (`dev.vilox.mobile`); iOS uses Vilox Agent in the XCTest
+runner package identified by the prepared artifact. These are the platform forms
+of the same device executor, not separate Mobile and Agent products. The target App comes from the explicitly selected
 workspace; the executor package is separate from that target. Vilox Lab
 (`dev.vilox.lab`) validates the execution stack only when it is the selected App.
 iOS and Harmony require matching development signatures for the actual artifacts.

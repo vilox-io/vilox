@@ -5,7 +5,9 @@ import UserNotifications
 // ---- login ---------------------------------------------------------------
 
 struct LoginScreen: View {
+    @EnvironmentObject var state: LabState
     @State private var disabledTaps = 0
+    @State private var consent = false
     @State private var username = ""
     @State private var password = ""
     @State private var nickname = ""
@@ -27,6 +29,7 @@ struct LoginScreen: View {
                 Text("Nickname: \(nickname)").accessibilityIdentifier("lab-login-nickname-echo")
                 // Spec: UTF-16 code unit count, identical to Kotlin String.length.
                 Text(verbatim: "Length: \(nickname.utf16.count)").accessibilityIdentifier("lab-login-nickname-length")
+                Toggle("Remember selection", isOn: $consent).accessibilityIdentifier("lab-form-consent")
                 TextField("Punctuation", text: $punct).textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("lab-login-punct")
                 Text("Punct: \(punct)").accessibilityIdentifier("lab-login-punct-echo")
@@ -44,6 +47,9 @@ struct LoginScreen: View {
                     .accessibilityIdentifier("lab-login-submit")
                 if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("lab-login-error") }
                 if let welcome { Text("Welcome, \(welcome)").accessibilityIdentifier("lab-login-result") }
+                if state.account != nil {
+                    Button("My account") { state.push("account") }.accessibilityIdentifier("lab-account-open")
+                }
                 Button("Disabled action") { disabledTaps += 1 }
                     .disabled(true)
                     .accessibilityIdentifier("lab-ui-disabled")
@@ -56,14 +62,19 @@ struct LoginScreen: View {
 
     @MainActor func submit() async {
         error = nil; welcome = nil
+        let prior = state.account?.token ?? ""
+        state.account = nil
         if username.isEmpty { error = "请输入用户名"; return }
         if password.count < 6 { error = "密码至少 6 位"; return }
         do {
-            let (code, data) = try await Net.post("/api/login", json: ["username": username, "password": password])
+            let (code, data) = try await Net.post("/api/login", json: ["username": username, "password": password], token: prior)
             switch code {
-            case 200: welcome = Net.object(data)["username"] as? String ?? username
+            case 200:
+                let identity = try JSONDecoder().decode(AccountIdentity.self, from: data)
+                guard !identity.token.isEmpty, !identity.username.isEmpty else { throw URLError(.cannotParseResponse) }
+                state.account = identity; welcome = identity.username
             case 401: error = "用户名或密码错误"
-            default: error = "网络错误"
+            default: error = "HTTP \(code)"
             }
         } catch { self.error = "网络错误" }
     }
@@ -83,6 +94,7 @@ func truncateUTF16(_ s: String, _ limit: Int) -> String {
 // ---- list ----------------------------------------------------------------
 
 struct ListScreen: View {
+    @EnvironmentObject var state: LabState
     @State private var loaded = 100
     @State private var refreshes = 0
     @State private var selected = "none"
@@ -108,6 +120,7 @@ struct ListScreen: View {
                 }
                 .frame(height: 96)
                 .accessibilityIdentifier("lab-carousel")
+                Button("Independent lists") { state.push("panes") }.accessibilityIdentifier("lab-list-panes-open")
                 ForEach(0..<loaded, id: \.self) { n in
                     Button("Row \(n)") { selected = "\(n)" }
                         .frame(height: 48)
@@ -127,6 +140,24 @@ struct ListScreen: View {
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 loaded = 100
                 refreshes += 1
+            }
+        }
+    }
+}
+
+struct IndependentListsScreen: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(["left", "right"], id: \.self) { side in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ForEach(0..<21, id: \.self) { index in
+                            Text("Repeated row \(index)").frame(maxWidth: .infinity, minHeight: 56)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("lab-pane-\(side)")
             }
         }
     }

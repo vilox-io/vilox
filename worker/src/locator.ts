@@ -11,7 +11,7 @@ export function locatorId(selector: Selector): string {
 }
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
 export interface NativeReadOptions { timeoutMs?: number }
-export interface NativeWaitOptions { state?: "visible" | "hidden"; timeoutMs?: number }
+export interface NativeWaitOptions { state?: "visible" | "hidden"; timeoutMs?: number; app?: string }
 export interface TextLocatorOptions { exact?: boolean }
 export interface RoleLocatorOptions { name?: string | RegExp; exact?: boolean }
 export interface LocatorFilter { hasText?: string | RegExp; hasNotText?: string | RegExp; has?: Locator; hasNot?: Locator }
@@ -128,7 +128,7 @@ export class Locator {
   async waitFor(options: NativeWaitOptions = {}): Promise<unknown> {
     const state = options.state ?? "visible";
     if (state !== "visible" && state !== "hidden") throw new SelectorError("NATIVE_WAIT_STATE_INVALID");
-    return op("wait", { selector: this.selector, condition: "visible", expected: state === "visible", timeoutMs: options.timeoutMs ?? this.context.timeouts.assertionMs });
+    return op("wait", { selector: this.selector, app: options.app, condition: "visible", expected: state === "visible", timeoutMs: options.timeoutMs ?? this.context.timeouts.assertionMs });
   }
   async scroll(direction: "up" | "down" | "left" | "right", options: NativeActionOptions & { durationMs?: number } = {}): Promise<unknown> {
     return this.native("native.action", { ...options, operationId: randomUUID(), action: "scroll", selector: this.selector, direction,

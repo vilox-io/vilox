@@ -48,12 +48,14 @@ function headers(json: boolean): Record<string, string> {
 }
 
 export async function labRequest(method: http.RequestMethod, path: string, body?: string,
-  h2?: boolean): Promise<NetResult> {
+  h2?: boolean, token?: string): Promise<NetResult> {
   const client = http.createHttp();
   try {
+    const requestHeaders = headers(body !== undefined);
+    if (token !== undefined && token.length > 0) { requestHeaders['Authorization'] = 'Bearer ' + token; }
     const options: http.HttpRequestOptions = {
       method: method,
-      header: headers(body !== undefined),
+      header: requestHeaders,
       extraData: body,
       readTimeout: 30000,
       connectTimeout: 10000,
@@ -67,12 +69,12 @@ export async function labRequest(method: http.RequestMethod, path: string, body?
   }
 }
 
-export function labGet(path: string, h2?: boolean): Promise<NetResult> {
-  return labRequest(http.RequestMethod.GET, path, undefined, h2);
+export function labGet(path: string, h2?: boolean, token?: string): Promise<NetResult> {
+  return labRequest(http.RequestMethod.GET, path, undefined, h2, token);
 }
 
-export function labPost(path: string, json: string): Promise<NetResult> {
-  return labRequest(http.RequestMethod.POST, path, json);
+export function labPost(path: string, json: string, token?: string): Promise<NetResult> {
+  return labRequest(http.RequestMethod.POST, path, json, undefined, token);
 }
 
 // Connects to /api/ws, sends `text`, resolves with the first reply.

@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "1fb2a1d31b548da22dcf878c958ebcc0b40c104d5aade9996de59528e4e1f49e"
+const SchemaHash = "f4dd063528c0fe68f19a69bb07976d3348bdecc093c9c1b3665866f46ea8797e"
 const NativeSchemaHash = "454c76962d9102e0489e7495c5abe611f2cb00a29f5d96bc9b449a0b9cddd217"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -443,6 +443,7 @@ type AttemptCheckUIParams struct {
 	Expected      any      `json:"expected,omitempty,omitzero"`
 	TimeoutMs     int64    `json:"timeoutMs,omitempty,omitzero"`
 	ObservationID string   `json:"observationId,omitempty,omitzero"`
+	App           string   `json:"app,omitempty,omitzero"`
 }
 type AttemptCheckValue struct {
 	AttemptID string                  `json:"attemptId"`
@@ -803,6 +804,7 @@ type AttemptWaitParams struct {
 	Condition string   `json:"condition,omitempty,omitzero"`
 	Expected  any      `json:"expected,omitempty,omitzero"`
 	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
+	App       string   `json:"app,omitempty,omitzero"`
 }
 type AttemptWebBind struct {
 	AttemptID string               `json:"attemptId"`
@@ -932,6 +934,7 @@ type AuthorPlanCheckUIParams struct {
 	Matcher      any      `json:"matcher"`
 	Expected     any      `json:"expected,omitempty,omitzero"`
 	TimeoutMs    int64    `json:"timeoutMs,omitempty,omitzero"`
+	App          string   `json:"app,omitempty,omitzero"`
 }
 type AuthorPlanCheckUIStep struct {
 	Operation string                  `json:"operation"`
@@ -2667,6 +2670,7 @@ type NativeWaitRequest struct {
 	Condition string   `json:"condition,omitempty,omitzero"`
 	Expected  any      `json:"expected,omitempty,omitzero"`
 	TimeoutMs int64    `json:"timeoutMs,omitempty,omitzero"`
+	App       string   `json:"app,omitempty,omitzero"`
 }
 type NativeWaitResult struct {
 	Status          string       `json:"status"`
@@ -4472,4 +4476,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "3cb367406b5d57f77862deee9f3c0b8ef41926b0c93574d33fd87b60857fca97", "ios": "3aedee95e7baefd8dfd3c4c6cf0dbd5fedb1fd82e8d6c4a31cd3f43b2d2b22e5", "harmony": "e9ff32fa7ca2d81c687dc29d08ce5d7dd0be5556b29d593316728c71be0121f8"}
+var NativeSourceHashes = map[string]string{"android": "eed06d64ca9ef704acde76d0fec1211b921abcedb5b1ea63974d7ad0fdd9f91a", "ios": "8ce717e34bb320102a10b3f3451dfac9a15138d2c519ecd62fd22d11f653acb3", "harmony": "f780c880bc2e502ec0a5c610aefc62539c3feacf016fe379b7ecb255e9394f63"}

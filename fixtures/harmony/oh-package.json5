@@ -1,1 +1,0 @@
-{"modelVersion":"6.0.0","name":"vilox-device","version":"1.1.1","description":"Native test runner and separate state channel","dependencies":{},"devDependencies":{"@ohos/hypium":"1.0.18"}}

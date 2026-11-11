@@ -62,7 +62,7 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 	if err != nil {
 		return result, nil, err
 	}
-	if err := scope.bindPrimaryApp(bounded); err != nil {
+	if err := scope.bindConditionApp(bounded, request.App); err != nil {
 		return result, nil, err
 	}
 	bounded = executiontrace.Bind(bounded, attempt, scope.device.DeviceID)

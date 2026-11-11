@@ -70,6 +70,8 @@ type Lab struct {
 	wsMessages int
 	sseStreams int
 	grpcCalls  int
+	accounts   map[string]map[string]*Account
+	sessions   map[string]accountSession
 }
 
 func NewLab() *Lab {
@@ -88,6 +90,7 @@ func NewLab() *Lab {
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("POST /api/login", l.login)
+	l.registerAccounts(m)
 	m.HandleFunc("GET /api/items", l.items)
 	m.HandleFunc("GET /api/products", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]any{"products": l.products})
@@ -135,6 +138,8 @@ func (l *Lab) reset() {
 	l.flaky = map[string]int{}
 	l.nextOrder = map[string]int{}
 	l.logins, l.wsMessages, l.sseStreams, l.grpcCalls = 0, 0, 0, 0
+	l.accounts = map[string]map[string]*Account{}
+	l.sessions = map[string]accountSession{}
 }
 
 // ServeHTTP records every non-/qa request, applies fault injection to /api
@@ -260,14 +265,25 @@ func (l *Lab) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "username required"})
 		return
 	}
-	if body.Password != "vilox123" {
+	run := r.Header.Get("X-Lab-Run")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// A new credential attempt replaces this client's prior authenticated session,
+	// including when the new password is rejected.
+	if prior, ok := l.sessions[bearer(r)]; ok && prior.Run == run {
+		delete(l.sessions, bearer(r))
+	}
+	account := l.accounts[run][body.Username]
+	if account == nil || account.Password != body.Password {
 		writeJSON(w, 401, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	l.mu.Lock()
 	l.logins++
-	l.mu.Unlock()
-	writeJSON(w, 200, map[string]string{"token": "lab-token-" + strconv.Itoa(len(body.Username)), "username": body.Username})
+	account.Counts["login"]++
+	token := rand.Text()
+	l.sessions[token] = accountSession{Run: run, Username: body.Username}
+	writeJSON(w, 200, map[string]string{"token": token, "username": body.Username,
+		"displayName": account.DisplayName, "tier": account.Tier})
 }
 
 func (l *Lab) items(w http.ResponseWriter, r *http.Request) {

@@ -79,4 +79,5 @@ jobs:
         with:
           gradle-version: '8.13'
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-      - run: gradle -p device/android :app:testDebugUnitTest :app:assembleDebug :demo:assembleDebug --no-daemon
+      - run: gradle -p device/android :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - run: gradle -p lab/app/android :app:assembleDebug --no-daemon
