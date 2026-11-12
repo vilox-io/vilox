@@ -102,18 +102,18 @@ Android 11+ 官方无线调试支持配对码与二维码，配对和连接是�
 
 ## 当前 Vilox 源码已具备与仍有差距的部分
 
-这部分只表示 2026-11-11 的源码／材料核对，不能替代安装和设备请求验收。
+本表分别列出源码、安装和实际设备证据；局部通过不能替代尚未完成的六端整套验收。
 
 | 项目 | 当前可核对事实 | 采用状态和剩余边界 |
 | --- | --- | --- |
 | 三端连接 | Android `device_stream.go` 打开选定 ADB transport 的流；iOS 真机验证已配对 UDID 后开 USBMux，模拟器走 shared-host；Harmony 使用有归属的官方 forward | 已有平台分层源码。此处检查的是 device-stream carrier，不能代替所有控制／网络路径审计或六端重连验收。 |
-| 无线入口 | `device.wireless.discover/pair/connect` 按必选 platform 接到 Android ADB、iOS CoreDevice、Harmony HDC，使用共用 Wireless* 状态；首次平台接入无需 Agent。已准备执行连接的载体切换独立为 `device.connection.switchWireless`，原混入其中的配对步骤及旧公共别名删除 | 三端源码、CLI/MCP/Studio 接线和生产构建完成并经父审；尚未换装本次三端入口或完成实际无线／首次配对验收。iOS 仅已配对且实际 wireless 才成功，Harmony 不自动调用可能重启设备的 tmode；材料二维码与系统配对仍是不同用途。 |
+| 无线入口 | `device.wireless.discover/pair/connect` 按必选 platform 接到 Android ADB、iOS CoreDevice、Harmony HDC，使用共用 Wireless* 状态；首次平台接入无需 Agent。已准备执行连接的载体切换独立为 `device.connection.switchWireless`，原混入其中的配对步骤及旧公共别名删除 | 三端源码、CLI/MCP/Studio 接线和生产构建完成并经父审；当前同源运行包已换装，正式发现读回区分了 Android 无服务、iPhone 已配对 USB、鸿蒙 USB 与本地模拟器。实际无线／首次配对仍未验收。iOS 仅已配对且实际 wireless 才成功，Harmony 不自动调用可能重启设备的 tmode；材料二维码与系统配对仍是不同用途。 |
 | Android VPN 代理声明 | `VpnCaptureService.kt:40–55` 在选定 App allowlist 的同一双栈 VPN 上按 API 29 声明现有代理端点 | 源码已存在；声明复用现有端点，不要求改写 App 的 URL／域名／header。普通代理流与 TUN 流的覆盖和来源不能伪造，实际抓包由原定义验收。 |
 | iOS CA 安装材料 | `iospreparation/materials.go:39–53` 的外层 Profile 和内层 root 身份都由确切 CA 决定，guide 另带 plan/App/session 信息 | 本轮已修正并冻结；同 CA 两 plan 材料字节相同、换 CA 身份变化的独立材料解析已完成。父审／交付状态由主线程记录，不算设备安装或 App TLS 通过。 |
 | 信任／网络配置 | 材料返回的 `Installed`、`TrustVerified`、`ProfileSigned` 不因生成 QR／Profile 自动变 true；plan 明确 pinning／自定义栈限制 | 已有事实分层；材料不能自动改 Mac 全局网络或取消 Apple／Android 系统授权。 |
 | 同一 CA 复用 | Engine host CA 身份与捕获 session 分开，结束单个捕获不要求卸掉仍被其他会话使用的相同 CA | 材料层已收敛。已有设备上是否确实安装该证书、是否开启信任、特定 App 是否接受仍需对应证据。 |
-| 真实材料页与二维码 | 新 `netplane/capture_materials.go` 复用原会话 listener，继承 source-IP／原批准范围；确切 CA、Profile、说明和 QR 都是公共静态材料，首次 HTTP 下载避免 CA 信任循环 | 源码完成并经父审；抽取生产静态构造／匹配／写出函数后的真实 TCP、CoreImage 编码和 Vision 解码读回已完成，不代表 Netplane DB 准入、已安装 Engine 或设备浏览器／TLS 已通过。无设备可达路由时保留下载与原因，不提供假 QR。 |
-| Harmony 首次系统授权交接 | 原 consent request 通过已准备执行器的官方 AbilityDelegator 打开 Agent 面板；实际前台确认领取原持久化请求，Stop 与一次 SDK 派发共用准入锁 | 同源 HAP 已构建、父审；原 pending 会话已正式关闭而未重放。新流程的设备系统弹窗和 Extension admission 仍待实际验收，不把缺失 UI 链路等同于已证明原系统 Promise 挂起的原因。 |
+| 真实材料页与二维码 | 新 `netplane/capture_materials.go` 复用原会话 listener，继承 source-IP／原批准范围；确切 CA、Profile、说明和 QR 都是公共静态材料，首次 HTTP 下载避免 CA 信任循环 | 源码完成并经父审；已安装 Engine 的原会话材料API与实际HTTP GET/HEAD通过。vivo用实际二维码安装同一CA后抓到真实HTTPS响应；该证据不推广为所有App的TLS信任或UID归属。无设备可达路由时保留下载与原因，不提供假 QR。 |
+| Harmony 首次系统授权交接 | 原 consent request 通过已准备执行器的官方 AbilityDelegator 打开 Agent 面板；实际前台确认领取原持久化请求，Stop 与一次 SDK 派发共用准入锁 | 同源 HAP 已构建、父审并实际安装；原请求自动前台交接后 systemConsent observed、捕获 active，实际 HTTPS 已返回200。新生命周期包一次正常关闭3.51秒，原 Stop completed、TUN与生产者退休、水位19/19；原未知 Stop 的历史保留，并以独立正式 source retirement 关闭旧会话。 |
 | 更顺手的配对体验 | Droidline Agent QR 与 HTTPToolkit 配置 QR 均有值得借鉴的入口 | 调研建议；本轮未新增 Vilox 跨六端扫码配对合同，也没有为此增加新服务、凭据或恢复旁路。 |
 | 作者层可靠性 | Shopify 的逐步断言和 tester-army 的缓存分工提供设计参照 | 本轮仅研究，没有把新缓存／视觉优先策略写成产品能力，也未改变用例预期、超时或 verdict。 |
 
