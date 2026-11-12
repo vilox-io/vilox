@@ -43,6 +43,15 @@ func (a *Authority) appSource(ctx context.Context, op contracts.AppOperation) (a
 	if op.AppID != "" && s.Request.AppID != op.AppID {
 		return source, errors.New("APP_ORIGINAL_SOURCE_APP_MISMATCH")
 	}
+	if source.Native != nil {
+		expected := "terminate"
+		if op.Action == "launch" {
+			expected = "activate"
+		}
+		if (op.Action != "launch" && op.Action != "terminate") || source.Native.Operation != expected || source.Native.InputID != "app_native_"+op.SourceID || source.Artifact != "" || s.Device.SessionID == "" {
+			return source, errors.New("APP_NATIVE_SOURCE_BINDING_MISMATCH")
+		}
+	}
 	return source, nil
 }
 
@@ -188,6 +197,22 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	if d.HoldID != stored.HoldID || h.OwnerID != stored.OperationID || h.OwnerKind != "management" || (h.State != "active" && h.State != "needs_attention") || !sameRecoveryGeneration(source.Binding.Spec.Device, d) || closure.OwnerID != stored.OperationID || closure.DeviceID != stored.DeviceID || closure.Kind != "app_operation" {
 		return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
 	}
+	if source.Native != nil {
+		if d.ActiveInputID != "" {
+			return stored, errors.New("APP_NATIVE_INPUT_STILL_ACTIVE")
+		}
+		var original contracts.NativeInput
+		if _, err := a.Store.GetInWorkspace(persist, "input", source.Native.InputID, stored.WorkspaceID, &original); err != nil {
+			return stored, err
+		}
+		proof, err := a.nativeAppInputProof(persist, original, retirement)
+		if err != nil {
+			return stored, err
+		}
+		if proof != result.Proof {
+			return stored, errors.New("APP_NATIVE_RECEIPT_CHANGED")
+		}
+	}
 	receiptID := "app_receipt_" + source.Binding.Spec.SourceID
 	if retirement {
 		receiptID = "app_retirement_" + source.Binding.Spec.SourceID
@@ -240,6 +265,21 @@ func (a *Authority) PlanAppRecovery(ctx context.Context, workspace, id string) (
 		plan.Reason = "APP_EXECUTION_SOURCE_UNAVAILABLE"
 	} else if source, err := a.appSource(ctx, op); err != nil {
 		plan.Reason = appErrorCode(err)
+	} else if source.Native != nil {
+		var input contracts.NativeInput
+		_, inputErr := a.Store.GetInWorkspace(ctx, "input", source.Native.InputID, workspace, &input)
+		switch {
+		case errors.Is(inputErr, store.ErrNotFound):
+			plan.Status = "reconcilable"
+		case inputErr != nil:
+			plan.Reason = appErrorCode(inputErr)
+		case input.Settlement == "running":
+			plan.Reason = "APP_NATIVE_INPUT_UNCONFIRMED"
+		case input.Settlement == "interrupted" && !a.releaseResolved(ctx, input):
+			plan.Reason = "APP_NATIVE_SESSION_RETIREMENT_REQUIRED"
+		default:
+			plan.Status = "reconcilable"
+		}
 	} else if snapshot, err := a.AppSources.Inspect(ctx, source.Binding); err != nil {
 		plan.Reason = appErrorCode(err)
 	} else {
@@ -325,6 +365,9 @@ func (a *Authority) ReconcileApp(ctx context.Context, workspace, id string) (con
 	source, err := a.appSource(ctx, op)
 	if err != nil {
 		return op, err
+	}
+	if source.Native != nil {
+		return a.reconcileNativeApp(ctx, op, source)
 	}
 	snapshot, err := a.AppSources.Inspect(ctx, source.Binding)
 	if err != nil {
@@ -666,6 +709,14 @@ func (a *Authority) recoverAppOperations(ctx context.Context) error {
 			}
 			if err != nil {
 				return err
+			}
+			continue
+		}
+		if source.Native != nil {
+			if _, reconcileErr := a.reconcileNativeApp(ctx, op, source); reconcileErr != nil {
+				if _, err = a.settleAppOperation(op, "", reconcileErr); err != nil {
+					return err
+				}
 			}
 			continue
 		}

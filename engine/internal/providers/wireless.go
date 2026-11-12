@@ -7,15 +7,10 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"time"
 )
 
-type WirelessRequest struct{ Address, PairAddress, PairCode string }
-type pairCodeKey struct{}
+type WirelessRequest struct{ Address string }
 
-func WithPairCode(ctx context.Context, code string) context.Context {
-	return context.WithValue(ctx, pairCodeKey{}, code)
-}
 func addressValid(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	number, e := strconv.Atoi(port)
@@ -27,13 +22,6 @@ func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.Prepara
 	}
 	if !addressValid(Parameter(r, "address")) {
 		return r, errors.New("EXPLICIT_DEVICE_NETWORK_ADDRESS_REQUIRED")
-	}
-	if Parameter(r, "pairAddress") != "" {
-		code, _ := ctx.Value(pairCodeKey{}).(string)
-		if p.Name != "android" || !addressValid(Parameter(r, "pairAddress")) || len(code) < 6 || len(code) > 12 {
-			return r, errors.New("ANDROID_WIRELESS_PAIRING_FIELDS_REQUIRED")
-		}
-		AddStep(&r, "wireless_pair")
 	}
 	if r.BaseDevice.SessionID == "" {
 		return r, errors.New("PREPARED_NATIVE_INSTANCE_REQUIRED")
@@ -67,14 +55,6 @@ func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.Prepara
 func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.PreparationRecord, index int) (PreparationResult, error) {
 	address := Parameter(r, "address")
 	switch r.Steps[index].Kind {
-	case "wireless_pair":
-		code, _ := ctx.Value(pairCodeKey{}).(string)
-		if code == "" {
-			return PreparationResult{}, errors.New("EPHEMERAL_PAIR_CODE_UNAVAILABLE")
-		}
-		if out, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"pair", Parameter(r, "pairAddress")}, Stdin: []byte(code + "\n"), Timeout: 20 * time.Second}); err != nil || !strings.Contains(strings.ToLower(string(out)), "successfully paired") {
-			return PreparationResult{}, errors.New("ANDROID_WIRELESS_PAIRING_UNCONFIRMED")
-		}
 	case "wireless_port":
 		port, err := FreePort()
 		if err != nil {

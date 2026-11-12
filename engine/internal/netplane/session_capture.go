@@ -80,7 +80,7 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		}
 	}
 	if params.CaptureScope.Kind == "host-route" {
-		if len(params.ServiceIDs) != 0 || params.DeliveryURL != "" {
+		if len(params.ServiceIDs) != 0 {
 			err = errors.New("HOST_ROUTE_CAPTURE_EXACT_ROUTE_REQUIRED")
 			return
 		}
@@ -139,7 +139,7 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	}
 	resources := []string{"device-capture:" + s.DeviceID}
 	if params.CaptureScope.Kind == "explicit-proxy" {
-		if len(params.ServiceIDs) != 0 || params.DeliveryURL != "" {
+		if len(params.ServiceIDs) != 0 {
 			return scope, device, errors.New("EXPLICIT_PROXY_EXACT_ENDPOINT_REQUIRED")
 		}
 		resources = []string{"proxy-route:" + s.RouteID}
@@ -348,7 +348,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			app = scope.Requested.AppIDs[0]
 		}
 		var record iospreparation.Record
-		record, err = n.IOSPreparation.Plan(ctx, workspace, s.SessionID, IOSPreparationPlanOptions{AppID: app, ServiceIDs: scope.ServiceIDs, DeliveryURL: params.DeliveryURL})
+		record, err = n.IOSPreparation.Plan(ctx, workspace, s.SessionID, IOSPreparationPlanOptions{AppID: app, ServiceIDs: scope.ServiceIDs})
 		if err == nil {
 			c.Facts.IosPlanID = record.Plan.ID
 			c.Facts.ResourceIDs = []string{preparationResourceID(record.Plan.ID)}
@@ -624,6 +624,14 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	if err != nil {
 		return contracts.NetworkCaptureMaterials{}, err
 	}
+	material, err := n.captureMaterials(ctx, s)
+	if err != nil {
+		return material, err
+	}
+	return n.publishCaptureMaterials(ctx, s, material)
+}
+
+func (n *Netplane) captureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
 	if isExplicitProxyCapture(s) {
 		return n.explicitProxyMaterials(ctx, s)
 	}
@@ -636,26 +644,66 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	if isIOSSimulatorCapture(s) {
 		return n.iosSimulatorMaterials(ctx, s)
 	}
-	if s.Capture.Facts.Platform == "android" {
-		return n.androidCaptureMaterials(ctx, s)
+	if s.Capture.Facts.Platform == "android" || s.Capture.Facts.Platform == "harmony" {
+		return n.nativeAppCaptureMaterials(ctx, s)
 	}
 	if n.IOSPreparation == nil || s.Capture.Facts.IosPlanID == "" {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
 	}
-	material, err := n.IOSPreparation.Materials(ctx, workspace, s.Capture.Facts.IosPlanID)
-	return contracts.NetworkCaptureMaterials{Platform: "ios", CaDer: base64.StdEncoding.EncodeToString(material.CADER), Profile: base64.StdEncoding.EncodeToString(material.Profile), GuideHtml: material.GuideHTML, QrPng: base64.StdEncoding.EncodeToString(material.QRPNG), QrURL: material.QRURL, Sha256: material.SHA256, ProfileSigned: material.ProfileSigned, Installed: material.Installed, TrustVerified: material.TrustVerified}, err
+	material, err := n.IOSPreparation.Materials(ctx, s.WorkspaceID, s.Capture.Facts.IosPlanID)
+	return contracts.NetworkCaptureMaterials{Platform: "ios", CaDer: base64.StdEncoding.EncodeToString(material.CADER), Profile: base64.StdEncoding.EncodeToString(material.Profile), GuideHtml: material.GuideHTML, Sha256: material.SHA256, ProfileSigned: material.ProfileSigned, Installed: material.Installed, TrustVerified: material.TrustVerified}, err
 }
 
-func (n *Netplane) androidCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
-	if n.AndroidCapture == nil || s.Capture.Scope.Requested.Kind != "apps" || s.Capture.Facts.NativeCaptureID == "" {
+func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
+	if s.Capture.Scope.Requested.Kind != "apps" || s.Capture.ScopeHash == "" || s.Capture.Facts.NativeCaptureID == "" {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
 	}
-	r, _, err := n.AndroidCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
-	if err != nil {
-		return contracts.NetworkCaptureMaterials{}, err
+	platform := s.Capture.Facts.Platform
+	var plan providers.NetworkCapturePlan
+	var route contracts.ProxyRoute
+	var device contracts.Device
+	var principalID, bindingID, label, installation string
+	switch platform {
+	case "android":
+		if n.AndroidCapture == nil {
+			return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
+		}
+		r, _, err := n.AndroidCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return contracts.NetworkCaptureMaterials{}, err
+		}
+		if r.Ownership.Kind != "manual" {
+			return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_STORED_OWNER_MISMATCH")
+		}
+		plan, route, device, principalID, bindingID = r.Plan, r.Route, r.Device, r.Capture.PrincipalID, r.Capture.BindingID
+		label = "Android"
+		installation = "Import ca.cer as a CA certificate using the device's Android certificate-installation settings. The target App's network security configuration or custom TLS stack may exclude user-installed CAs."
+	case "harmony":
+		if n.HarmonyCapture == nil {
+			return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
+		}
+		r, _, err := n.HarmonyCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return contracts.NetworkCaptureMaterials{}, err
+		}
+		if r.RunID != "" || r.AttemptID != "" || r.EndpointID != "" {
+			return contracts.NetworkCaptureMaterials{}, errors.New("HARMONY_CAPTURE_STORED_OWNER_MISMATCH")
+		}
+		plan, route, device, principalID, bindingID = r.Plan, r.Route, r.Device, r.PrincipalID, r.BindingID
+		label = "HarmonyOS"
+		installation = "Use the device's HarmonyOS certificate management to import ca.cer as a CA certificate where supported by that system version and device policy. This is a DER certificate, not an Apple configuration profile. The target App's TLS stack may exclude user-installed CAs."
+	default:
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
 	}
-	if r.Ownership.Kind != "manual" || r.Capture.PrincipalID != sessionPrincipal(s) || r.Capture.SessionID != s.SessionID || r.Capture.Owner.DeviceID != s.DeviceID {
-		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_STORED_OWNER_MISMATCH")
+	if s.Owner.Kind != "manual" || principalID != sessionPrincipal(s) ||
+		plan.Platform != platform || plan.Owner.CaptureID != s.Capture.Facts.NativeCaptureID || plan.Owner.NetworkSessionID != s.SessionID || plan.Owner.DeviceID != s.DeviceID || plan.Owner.RouteID != s.RouteID ||
+		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || device.BootIdentity != s.Capture.Scope.BootIdentity || device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration ||
+		route.WorkspaceID != s.WorkspaceID || route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.RouteID != s.RouteID || route.Platform != platform || route.HostAddress != s.Address || route.ProxyAddress != plan.ProxyAddress || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
+		!slices.Equal(plan.AppIDs, s.Capture.Scope.Requested.AppIDs) {
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
+	}
+	if plan.PlanHash == "" {
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_PLAN_UNCONFIRMED")
 	}
 	ca, err := ReadHostCA(n.DB)
 	if err != nil {
@@ -663,19 +711,39 @@ func (n *Netplane) androidCaptureMaterials(ctx context.Context, s Session) (cont
 	}
 	n.mu.Lock()
 	l := n.listeners[s.SessionID]
-	if !listenerLive(l) || !sameSession(l.session, s) {
+	if !listenerLive(l) || !sameSession(l.session, s) || l.current == nil || l.current.Info.BindingID != s.BindingID || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != s.SessionID {
 		n.mu.Unlock()
-		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_SESSION_CHANGED")
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
+	}
+	// Rule edits replace the current binding without replacing the manual VPN.
+	// Its original capture binding must still name this same session owner.
+	var originalBinding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, s.WorkspaceID, &originalBinding); err != nil {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	if originalBinding.BindingID != bindingID || originalBinding.SessionID != s.SessionID || originalBinding.DeviceID != s.DeviceID || originalBinding.OwnerScope != "manual" || originalBinding.OwnerID != s.SessionID {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
+	}
+	var currentRoute contracts.ProxyRoute
+	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", route.RouteID, s.WorkspaceID, &currentRoute); err != nil {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	if captureHash(currentRoute) != captureHash(route) {
+		n.mu.Unlock()
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_ROUTE_CHANGED")
 	}
 	if !bytes.Equal(ca.Cert.Raw, l.CA.Cert.Raw) {
 		n.mu.Unlock()
-		return contracts.NetworkCaptureMaterials{}, errors.New("ANDROID_CAPTURE_LISTENER_CA_CHANGED")
+		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_LISTENER_CA_CHANGED")
 	}
 	der := slices.Clone(l.CA.Cert.Raw)
 	n.mu.Unlock()
 	caHash := digest.Hash(der)
-	guide := fmt.Sprintf("<!doctype html><meta charset=utf-8><title>Android app-VPN capture CA</title><p>Session %s · capture %s</p><p>CA SHA-256: %s</p><p>This is the public host CA used by this session's TLS listener, reused across workspaces and capture windows. If its hash is unchanged and trust was already established, reuse that trust; changing workspace or capture window does not require reinstalling the CA. This materials request does not install a certificate or inspect device trust. Installed and trustVerified remain false because neither fact was verified by this read.</p><p>The target App's actual TLS stack must accept this CA. Android system or user trust configuration alone does not prove that acceptance, and these materials do not bypass certificate pinning. VPN activation and an App allowlist do not prove App traffic or UID ownership. Keep the original App URL, Host, headers, DNS and destination port.</p>", html.EscapeString(s.SessionID), html.EscapeString(r.Capture.CaptureID), caHash)
-	return contracts.NetworkCaptureMaterials{Platform: "android", CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": caHash, "guide.html": digest.Hash([]byte(guide))}, ProfileSigned: false, Installed: false, TrustVerified: false}, nil
+	guide := fmt.Sprintf("<!doctype html><meta charset=utf-8><title>%s app-VPN capture CA</title><p>Session %s · capture %s</p><p>CA SHA-256: %s</p><p>This is the public host CA used by this session's TLS listener, reused across workspaces and capture windows. If its hash is unchanged and trust was already established, reuse that trust; changing workspace or capture window does not require reinstalling the CA. This materials request does not install a certificate or inspect device trust. Installed and trustVerified remain false because neither fact was verified by this read.</p><p>%s</p><p>The target App's actual TLS stack must accept this CA. System or user trust configuration alone does not prove that acceptance, and these materials do not bypass certificate pinning. VPN activation and an App allowlist do not prove App traffic or UID ownership. Keep the original App URL, Host, headers, DNS and destination port.</p>", label, html.EscapeString(s.SessionID), html.EscapeString(plan.Owner.CaptureID), caHash, installation)
+	return contracts.NetworkCaptureMaterials{Platform: platform, CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": caHash, "guide.html": digest.Hash([]byte(guide))}, ProfileSigned: false, Installed: false, TrustVerified: false}, nil
 }
 
 func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (contracts.NetworkCaptureEnvironment, error) {

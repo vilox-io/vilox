@@ -2902,7 +2902,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
     uint64_t budgetStarted = mach_absolute_time();
     BOOL completed = NO;
     BOOL invoking = NO;
-    NSString *trace = ([operation isEqualToString:@"launch"] || [operation isEqualToString:@"terminate"])
+    NSString *trace = ([operation isEqualToString:@"launch"] || [operation isEqualToString:@"activateApp"] || [operation isEqualToString:@"terminate"])
         ? NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] : nil;
     uint64_t started = trace.length ? mach_absolute_time() : 0;
     ViloxLifecycleSpan primitive = {0}, initialState = {0}, transitionWait = {0}, finalStateRead = {0};
@@ -2915,6 +2915,15 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
             [app launch];
+            if (started) primitive.finished = mach_absolute_time();
+            expectedState = XCUIApplicationStateRunningForeground;
+        } else if ([operation isEqualToString:@"activateApp"]) {
+            invoking = YES;
+            if (started) primitive.started = mach_absolute_time();
+            // Management activation preserves an existing process. XCTest
+            // starts a stopped App itself; this is not the background-resume
+            // primitive, which requires that the original App stayed alive.
+            [app activate];
             if (started) primitive.finished = mach_absolute_time();
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {

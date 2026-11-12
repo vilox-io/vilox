@@ -73,6 +73,9 @@ type Agent struct {
 	InputClient *http.Client
 	DeviceID    string
 	generation  string
+	// Frozen preparation fact, assigned before registry publication. Session
+	// replacement within that preparation does not change its Android user.
+	AndroidUserID string
 }
 
 // Generation belongs to a verified, admitted logical control binding. HTTP

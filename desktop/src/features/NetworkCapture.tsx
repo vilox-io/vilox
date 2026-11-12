@@ -158,9 +158,9 @@ function CaptureMaterials({ value, hostRoute }: { value: NetworkCaptureMaterials
   return <section aria-label="网络会话准备材料">
     {hostRoute && <p>设备 HTTPS 接入材料：此处 CA 供设备接入使用，与服务器证书验证相互独立。可下载材料不代表设备已信任或目标 App 已接受 HTTPS。</p>}
     <p>安装：{value.installed ? "已证明" : "未证明"} · 信任：{value.trustVerified ? "已证明" : "未证明"}{value.profile ? ` · 描述文件${value.profileSigned ? "已签名" : "未签名，请审阅"}` : ""}。材料、二维码和下载都不证明 App TLS。</p>
-    {links.map(link => <p key={link.name}><a href={link.url} download={link.name}>{link.name}</a> · SHA-256 <code>{value.sha256[link.name]}</code></p>)}
+    {links.map(link => <p key={link.name}><a href={link.url} download={link.name}>{link.name}</a>{link.name === "guide.html" && <> · <a href={link.url} target="_blank" rel="noreferrer">查看配置说明与二维码能力</a></>} · SHA-256 <code>{value.sha256[link.name]}</code></p>)}
     {value.qrPng && <img alt="此网络会话的接入材料二维码" width="180" height="180" src={"data:image/png;base64," + value.qrPng} />}
-    {value.qrUrl && <p><a href={value.qrUrl} target="_blank" rel="noreferrer">打开设备接入材料</a></p>}
+    {value.qrUrl && <p><a href={value.qrUrl} target="_blank" rel="noreferrer">打开 Engine 发布的设备接入材料</a>。二维码复用本次设备路由；无需保持 Studio 打开，关闭网络会话后失效。首次公共 CA 下载使用 HTTP，请对照此处指纹；下载不等于安装或信任。</p>}
   </section>;
 }
 

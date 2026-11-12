@@ -17,7 +17,7 @@ export class CaptureActor {
   private validator: SchemaValidator;
   private record: CaptureRecord;
   private finishing?: Promise<void>;
-  private destroying?: Promise<void>;
+  private destructionObserved: boolean = false;
   private cleanup?: Promise<void>;
   private bridgeAdmitted: boolean = false;
   private startFence?: Promise<void>;
@@ -34,7 +34,9 @@ export class CaptureActor {
     this.journal.claimActor(this.record);
   }
   private async update(action: () => void): Promise<void> {
+    if (this.destroyRequested) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
     await this.journal.transact(() => {
+      if (this.destroyRequested) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
       const latest = this.journal.read();
       if (!sameOwner(latest.request.owner, this.record.request.owner) || latest.planHash !== this.record.planHash ||
           latest.actorInstance !== this.record.actorInstance) { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
@@ -272,7 +274,6 @@ export class CaptureActor {
     await this.update(() => {
       const operation = this.mutation(request, 'stop');
       if (!operation) { return; }
-      if (this.record.state === 'unresolved') { this.cleanup = undefined; this.finishing = undefined; }
       this.record.state = 'stopping'; this.record.appScopeApplied = false; this.journal.event(this.record, 'stopping');
       try { this.journal.stopFence(this.record); }
       catch (error) {
@@ -312,28 +313,87 @@ export class CaptureActor {
   }
   private async finishResources(): Promise<void> {
     try {
-      try {
-        await this.resources();
-        await this.update(() => {
-          if (this.record.actorRetired) { return; }
-          this.record.appScopeApplied = false; this.record.state = 'retiring'; this.journal.event(this.record, 'vpn_destroyed');
-        });
-      } finally {
-        await this.stopOwnedExtension();
-      }
-    } catch (error) {
-      if (this.record.actorRetired && this.record.producersRetired && this.record.tunClosed) { return; }
+      await this.resources();
       await this.update(() => {
-        if (this.record.actorRetired && this.record.producersRetired && this.record.tunClosed) { return; }
-        this.record.state = 'unresolved'; this.record.error = captureCode(error as Error, 'HARMONY_CAPTURE_RETIREMENT_UNCONFIRMED'); this.record.producersRetired = false;
-        this.journal.event(this.record, 'retirement_unconfirmed');
+        // Withdraw routing under the original owner lock before closing the
+        // server. The Runner can now observe the original journal directly.
+        if (this.server) { this.server.fence(); }
+        this.record.controlPort = 0; this.record.appScopeApplied = false;
+        this.journal.event(this.record, 'control_admission_fenced');
+      });
+      if (this.server) { await this.server.close(); }
+      if (this.bridgeAdmitted) { bridge.release(this.record.bridgeId); this.bridgeAdmitted = false; }
+      await this.update(() => {
+        const stop = this.record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
+        // Facts are durable before any SDK call can terminate this runtime.
+        // An abnormal source exit without its original Stop/fence stays unknown.
+        if (stop && this.record.tunClosed && this.record.originalFdClosed) {
+          this.record.actorResources = { owner: this.record.request.owner, planHash: this.record.planHash,
+            actorInstance: this.record.actorInstance, stopRequestId: stop.operation.requestId,
+            fenceSha256: this.journal.fenceSha256(this.record), bridgeId: this.record.bridgeId,
+            bridgeDisposition: this.record.bridgeId === '' ? 'never_started' : 'joined',
+            originalFdClosed: true, tunClosed: true, carrierClosed: true, startSettled: true, controlClosed: true };
+        }
+        this.journal.event(this.record, 'actor_resources_retired');
+      });
+      if (!this.record.vpnDestroyed) {
+        if (!this.vpn) { throw new Error('HARMONY_CAPTURE_VPN_CONNECTION_UNCONFIRMED'); }
+        let destroying: Promise<void> | undefined;
+        await this.update(() => { destroying = this.vpn!.destroy(); });
+        await destroying!;
+        // destroy() can trigger onDestroy and unload us before this Promise's
+        // continuation. Only the synchronous callback writes the final proof.
+        if (this.destroyRequested) { return; }
+        await this.update(() => { this.record.vpnDestroyed = true; this.journal.event(this.record, 'vpn_destroyed'); });
+      }
+      if (!this.destroyRequested) { await this.stopOwnedExtension(); }
+    } catch (error) {
+      if (this.destroyRequested) { return; }
+      await this.update(() => {
+        this.record.state = 'unresolved'; this.record.error = captureCode(error as Error, 'HARMONY_CAPTURE_RETIREMENT_UNCONFIRMED');
+        this.record.producersRetired = false; this.journal.event(this.record, 'retirement_unconfirmed');
       });
     }
   }
-  async destroyed(): Promise<void> {
-    this.destroyRequested = true;
-    if (!this.destroying) { this.destroying = this.closeResources(); }
-    return this.destroying;
+  destroyed(): void {
+    if (this.destructionObserved) { return; }
+    this.destructionObserved = true; this.destroyRequested = true;
+    this.journal.transactSync(() => {
+      const latest = this.journal.read();
+      if (!sameOwner(latest.request.owner, this.record.request.owner) || latest.planHash !== this.record.planHash ||
+          latest.actorInstance !== this.record.actorInstance) { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
+      const proof = latest.actorResources;
+      const stop = latest.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
+      const admission = latest.admission;
+      const complete = proof !== undefined && sameOwner(proof.owner, latest.request.owner) && proof.planHash === latest.planHash &&
+        proof.actorInstance === latest.actorInstance && stop !== undefined && stop.operation.state === 'running' &&
+        latest.state === 'stopping' && proof.stopRequestId === stop.operation.requestId &&
+        this.journal.fenced(latest.request.owner.captureId, latest.request.owner.generation, latest.planHash) &&
+        proof.fenceSha256 === this.journal.fenceSha256(latest) && proof.bridgeId === latest.bridgeId &&
+        (proof.bridgeDisposition === 'joined' || proof.bridgeDisposition === 'never_started' && latest.bridgeId === '') &&
+        proof.originalFdClosed && proof.tunClosed && proof.carrierClosed && proof.startSettled && proof.controlClosed &&
+        latest.originalFdClosed && latest.tunClosed && latest.controlPort === 0 &&
+        admission !== undefined && admission.state === 'admitted' && admission.actorInstance === latest.actorInstance &&
+        admission.generation === latest.request.owner.generation && admission.planHash === latest.planHash;
+      latest.controlPort = 0; latest.appScopeApplied = false;
+      if (complete) {
+        // This is the actual OS destruction callback, not an SDK intent or a
+        // Promise that the platform is required to await after callback return.
+        latest.vpnDestroyed = true; latest.actorRetired = true; latest.producersRetired = true;
+        latest.permission = 'unknown'; latest.state = 'closed'; admission!.state = 'admitted_producers_drained';
+        for (const entry of latest.operations) {
+          if (entry.operation.state === 'running') {
+            entry.operation.state = entry.operation.kind === 'stop' ? 'completed' : 'failed';
+            if (entry.operation.state === 'failed') { entry.error = latest.error || 'HARMONY_CAPTURE_EXTENSION_DESTROYED'; }
+          }
+        }
+      } else {
+        latest.state = 'unresolved'; latest.producersRetired = false;
+        latest.error = 'HARMONY_CAPTURE_EXTENSION_RESOURCES_UNRETIRED';
+      }
+      this.journal.event(latest, complete ? 'extension_destroyed' : 'extension_destroy_unconfirmed');
+      this.record = latest;
+    });
   }
   private async resources(): Promise<void> {
     if (!this.cleanup) { this.cleanup = this.closePacketResources(); }
@@ -346,44 +406,11 @@ export class CaptureActor {
     if (this.bridgeAdmitted) {
       const snapshot = await bridge.stop(this.record.bridgeId, -1); this.observe(snapshot);
       if (!snapshot.producersRetired || !snapshot.carrierClosed || !snapshot.tunClosed) { throw new Error('HARMONY_CAPTURE_BRIDGE_CLOSURE_UNCONFIRMED'); }
+    } else if (this.record.bridgeId !== '') {
+      // A bridge ID assigned before failed admission is not a joined producer.
+      throw new Error('HARMONY_CAPTURE_BRIDGE_ADMISSION_UNCONFIRMED');
     }
-    if (!this.record.vpnDestroyed) {
-      if (!this.vpn) { throw new Error('HARMONY_CAPTURE_VPN_CONNECTION_UNCONFIRMED'); }
-      let destroying: Promise<void> | undefined;
-      await this.update(() => { destroying = this.vpn!.destroy(); });
-      await destroying!; this.record.vpnDestroyed = true;
-    }
-    if (!this.bridgeAdmitted) { this.record.tunClosed = this.record.originalFdClosed; }
-  }
-  private async closeResources(): Promise<void> {
-    try {
-      await this.update(() => {
-        this.record.state = 'stopping'; this.record.appScopeApplied = false; this.record.producersRetired = false;
-        this.journal.event(this.record, 'extension_destroy_observed');
-      });
-      try { await this.resources(); } finally { if (this.server) { await this.server.close(); } }
-      if (this.bridgeAdmitted) { bridge.release(this.record.bridgeId); this.bridgeAdmitted = false; }
-      await this.update(() => {
-        this.record.controlPort = 0; this.record.actorRetired = true; this.record.permission = 'unknown';
-        this.record.appScopeApplied = false; this.record.producersRetired = this.record.tunClosed && this.record.vpnDestroyed;
-        const originalStop = this.record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-        this.record.state = this.record.producersRetired ? (originalStop ? 'closed' : 'retiring') : 'unresolved';
-        if (this.record.producersRetired && this.record.admission && this.record.admission.state === 'admitted') {
-          this.record.admission.state = 'admitted_producers_drained';
-        }
-        for (const entry of this.record.operations) {
-          if (entry.operation.state === 'running') {
-            entry.operation.state = entry.operation.kind === 'stop' && this.record.producersRetired ? 'completed' : 'failed';
-            if (entry.operation.state === 'failed') { entry.error = this.record.error || 'HARMONY_CAPTURE_EXTENSION_DESTROYED'; }
-          }
-        }
-        this.journal.event(this.record, 'extension_destroyed');
-      });
-    } catch (error) {
-      await this.update(() => {
-        this.record.state = 'unresolved'; this.record.producersRetired = false; this.record.error = captureCode(error as Error, 'HARMONY_CAPTURE_EXTENSION_CLOSE_UNCONFIRMED');
-        this.journal.event(this.record, 'extension_destroy_unconfirmed');
-      });
-    }
+    if (!this.record.originalFdClosed) { throw new Error('HARMONY_CAPTURE_ORIGINAL_FD_UNCLOSED'); }
+    if (!this.bridgeAdmitted) { this.record.tunClosed = true; }
   }
 }

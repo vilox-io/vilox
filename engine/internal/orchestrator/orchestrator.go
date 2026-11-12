@@ -469,6 +469,13 @@ func (o *Orchestrator) Status(ctx context.Context, workspace, id string) (contra
 }
 
 func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contracts.Run, error) {
+	current, err := o.Status(ctx, workspace, id)
+	if err != nil {
+		return current, err
+	}
+	if current.SealedAt != "" {
+		return current, o.closeSealedRunResources(ctx, current)
+	}
 	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: "cancel"})
 	if err != nil || r.SealedAt != "" {
 		return r, err

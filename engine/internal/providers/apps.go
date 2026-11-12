@@ -22,6 +22,13 @@ type AppManager interface {
 	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
 }
 
+// PreparedAppLifecycle declares a platform's native management lifecycle.
+// It must preserve launch/activation semantics and prove the existing local
+// Registry binding. It cannot dispatch a mutation or create a replacement.
+type PreparedAppLifecycle interface {
+	PreparedAppLifecycle(contracts.Device, string) (string, error)
+}
+
 // AppInspector reads the selected installed App's authoritative platform
 // metadata. Component declarations are not a launch or execution permission.
 type AppInspector interface {

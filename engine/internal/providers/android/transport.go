@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +24,34 @@ type lifecycleTransport struct {
 
 func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device) (*lifecycleTransport, error) {
 	return p.pinTransport(ctx, d, "")
+}
+
+// Tool inputs belong to the prepared executor's user, even if the foreground
+// Android user changes. A current-user read cannot supply a missing binding.
+func (p *Provider) preparedAndroidUser(ctx context.Context, d contracts.Device) (string, error) {
+	if d.Platform != "android" || d.DeviceID == "" || d.PreparationID == "" || d.SessionID == "" || d.ConnectionGeneration == "" {
+		return "", errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
+	}
+	agent, err := p.Registry.Get(d)
+	if err != nil {
+		return "", err
+	}
+	if agent.ConnectionGeneration() != d.ConnectionGeneration {
+		return "", providers.ErrNativeControlIdentityChanged
+	}
+	user := agent.AndroidUserID
+	number, err := strconv.ParseUint(user, 10, 32)
+	if err != nil || strconv.FormatUint(number, 10) != user {
+		return "", errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
+	}
+	var status contracts.NativeExecutionStatus
+	if err := agent.Call(ctx, "session/status", contracts.NativeSessionRequest{SessionID: d.SessionID}, &status); err != nil {
+		return "", err
+	}
+	if status.SessionID != d.SessionID {
+		return "", providers.ErrNativeControlIdentityChanged
+	}
+	return user, nil
 }
 
 // A boot guard is used only by explicit installer/route transactions. Ordinary

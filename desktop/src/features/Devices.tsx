@@ -857,7 +857,8 @@ export function DeviceCard({
           </form>
 
           <details>
-            <summary>切换到无线调试通道</summary>
+            <summary>切换已准备的执行连接到无线载体</summary>
+            <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已有 Agent 执行连接。首次接入成功不代表当前执行连接已切换。</p>
             {d.platform === "ios" ? (
               <p className="muted">
                 在 Xcode 中启用此设备的网络连接，再拔线验证 Runner
@@ -870,15 +871,9 @@ export function DeviceCard({
                   const form = new FormData(event.currentTarget);
                   void perform(
                     () =>
-                      call("device.connectWireless", workspace, {
+                      call("device.connection.switchWireless", workspace, {
                         deviceId: d.deviceId,
                         address: String(form.get("address") ?? ""),
-                        ...(d.platform === "android" && form.get("pairAddress")
-                          ? {
-                              pairAddress: String(form.get("pairAddress") ?? ""),
-                              pairCode: String(form.get("pairCode") ?? ""),
-                            }
-                          : {}),
                       }),
                     "已核对网络调试与原生身份；拔线验证仍须另行完成。",
                   );
@@ -892,27 +887,8 @@ export function DeviceCard({
                     placeholder="手机 IP:调试端口"
                   />
                 </label>
-                {d.platform === "android" && (
-                  <>
-                    <label>
-                      Android 无线配对地址（需要配对时）
-                      <input
-                        name="pairAddress"
-                        placeholder="手机 IP:配对端口"
-                      />
-                    </label>
-                    <label>
-                      临时配对码
-                      <input
-                        name="pairCode"
-                        type="password"
-                        autoComplete="off"
-                      />
-                    </label>
-                  </>
-                )}
                 <button disabled={!online || !!d.holdId || d.fenced}>
-                  连接并核对身份
+                  切换并核对原执行身份
                 </button>
               </form>
             )}

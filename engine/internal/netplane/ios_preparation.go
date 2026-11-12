@@ -27,15 +27,15 @@ type IOSPreparationConfig struct {
 }
 
 type IOSPreparationPlanOptions struct {
-	AppID       string
-	ServiceIDs  []string
-	DeliveryURL string
+	AppID      string
+	ServiceIDs []string
 }
 
 type IOSPreparationService struct {
 	n       *Netplane
 	manager *iospreparation.Manager
 	config  IOSPreparationConfig
+	qr      func(context.Context, string) ([]byte, error)
 }
 
 type iosPreparationDocument struct {
@@ -80,7 +80,7 @@ func (n *Netplane) installIOSPreparation(c IOSPreparationConfig, p iospreparatio
 	if rel, e := filepath.Rel(n.DB.Root, c.SharedLeaseDirectory); e != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return errors.New("IOS_HOST_PROXY_LEASE_MUST_BE_SHARED_ACROSS_ENGINE_ROOTS")
 	}
-	s := &IOSPreparationService{n: n, config: c}
+	s := &IOSPreparationService{n: n, config: c, qr: p.QRCode}
 	m, e := iospreparation.New(c.SharedLeaseDirectory, p, iospreparation.Hooks{ValidateLive: s.validateLive, ValidateCleanup: s.validateCleanup, Claim: s.claim, Publish: s.publish, BeforeRestore: s.authorizeWriter})
 	if e != nil {
 		return e
@@ -165,7 +165,7 @@ func (s *IOSPreparationService) Plan(ctx context.Context, workspace, sessionID s
 	if e != nil {
 		return iospreparation.Record{}, e
 	}
-	r, e := s.manager.Plan(ctx, iospreparation.Request{Binding: b, ServiceIDs: o.ServiceIDs, CADER: der, DeliveryURL: o.DeliveryURL})
+	r, e := s.manager.Plan(ctx, iospreparation.Request{Binding: b, ServiceIDs: o.ServiceIDs, CADER: der})
 	if e != nil {
 		return r, e
 	}

@@ -238,13 +238,12 @@ func TestRealPhysicalProfileMaterials(t *testing.T) {
 	req.Binding.RuntimeKind = "physical"
 	req.Binding.ProxyAddress = "192.0.2.10:54321"
 	req.ServiceIDs = nil
-	req.DeliveryURL = "https://prepare.example.invalid/approved/physical-plan"
 	r := plan(t, m, req)
 	materials, e := m.Materials(ctx, r.Plan.ID)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(materials.QRPNG) == 0 || materials.Installed || materials.TrustVerified {
+	if materials.Installed || materials.TrustVerified {
 		t.Fatal(materials)
 	}
 	if dir := os.Getenv("IOS_PREPARATION_EVIDENCE"); dir != "" {
@@ -252,7 +251,7 @@ func TestRealPhysicalProfileMaterials(t *testing.T) {
 		if e = os.WriteFile(filepath.Join(dir, "physical-plan.json"), b, 0600); e != nil {
 			t.Fatal(e)
 		}
-		for name, b := range map[string][]byte{"capture.mobileconfig": materials.Profile, "guide.html": []byte(materials.GuideHTML), "ca.cer": materials.CADER, "physical-qr.png": materials.QRPNG} {
+		for name, b := range map[string][]byte{"capture.mobileconfig": materials.Profile, "guide.html": []byte(materials.GuideHTML), "ca.cer": materials.CADER} {
 			if e = os.WriteFile(filepath.Join(dir, name), b, 0600); e != nil {
 				t.Fatal(e)
 			}

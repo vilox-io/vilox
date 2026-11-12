@@ -265,7 +265,23 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 	policy := scope.workspace
 	app, _ := params["app"].(string)
-	if !inputUsesCapturedApp(op) {
+	if h.OwnerKind == "management" {
+		management, revision, managementErr := a.managementAppInputPolicy(ctx, workspace, id, op, app, h, preview)
+		if managementErr != nil {
+			return contracts.NativeInput{}, managementErr
+		}
+		scope.management = management
+		scope.guards = append(scope.guards, store.Doc{Kind: "app_operation", ID: management.OperationID, Workspace: workspace, Expected: &revision, ReadOnly: true})
+	}
+	if op == "activate" && scope.management == nil {
+		return contracts.NativeInput{}, errors.New("APP_NATIVE_MANAGEMENT_SCOPE_REQUIRED")
+	}
+
+	if scope.management != nil {
+		if e = authorizeManagementApp(policy, preview.Platform, app); e != nil {
+			return contracts.NativeInput{}, e
+		}
+	} else if !inputUsesCapturedApp(op) {
 		if app, e = authorizeInputAppScope(policy, preview.Platform, op, app, ""); e != nil {
 			return contracts.NativeInput{}, e
 		}

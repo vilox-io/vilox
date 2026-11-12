@@ -51,7 +51,10 @@ func (s *HarmonyCaptureService) drain(ctx context.Context, r harmonyCaptureRecor
 		}
 		high, _ := captureSequence(page.EventHighWatermark)
 		previous, _ := captureSequence(r.EventHigh)
-		if high < previous || r.Result.ProducersRetired && page.EventHighWatermark != r.Result.EventHighWatermark {
+		// Prepared/awaiting-consent captures have no packet producers yet, but
+		// their lifecycle journal remains live. Only a closed source fixes its
+		// final watermark; a foreground consent may append before this read.
+		if high < previous || r.Result.State == "closed" && r.Result.ProducersRetired && page.EventHighWatermark != r.Result.EventHighWatermark {
 			return r, errors.New("HARMONY_CAPTURE_FINAL_EVENT_HIGH_CHANGED")
 		}
 		persist, cancel := capturePersistence(ctx)
@@ -167,6 +170,18 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 				return errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
 			}
 			r, err = s.mutate(ctx, r, "stop", store.ID("capture_stop"))
+			if err != nil {
+				return err
+			}
+		}
+		if !sourceRetired && r.SourceRetirement == nil && r.StopRequestID != "" && r.Pending &&
+			r.LastKind == "stop" && r.LastRequestID == r.StopRequestID && r.ErrorCode == "" && r.Result.Error == "" &&
+			r.Result.Operation.RequestID == r.StopRequestID && r.Result.Operation.Kind == "stop" && r.Result.Operation.State == "running" &&
+			(r.Result.State == "stopping" || r.Result.State == "retiring") {
+			// The original Stop was dispatched once. Observe its journal-driven
+			// settlement on the Runner using this same remaining caller deadline;
+			// no actor handler, new request ID or repeated mutation participates.
+			r, err = s.captureStatus(ctx, r, true)
 			if err != nil {
 				return err
 			}

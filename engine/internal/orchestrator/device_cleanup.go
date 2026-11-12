@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
+	"errors"
 	"sort"
 	"time"
 )
@@ -64,8 +65,23 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	}
 	if released.State != "released" {
 		networkErr := error(nil)
+		bootRetired := false
+		current, currentErr := o.Authority.Device(ctx, device)
+		if currentErr != nil {
+			networkErr = currentErr
+		} else if r.SealedAt != "" && current.Platform == "android" && current.Fenced && current.Control.Status != "ready" {
+			// Explicit completion of an old run may observe the loss of its
+			// kernel generation. It must not prepare a new executor to retire it.
+			networkErr = o.Authority.StopOwned(ctx, r.WorkspaceID, released)
+		}
+		if networkErr == nil {
+			current, networkErr = o.Authority.Device(ctx, device)
+		}
+		if networkErr == nil {
+			_, bootRetired, networkErr = o.Authority.RetiredKernelBoot(ctx, r.WorkspaceID, r.RunID, current)
+		}
 		sessionID := r.NetworkSessions[device]
-		if sessionID != "" {
+		if networkErr == nil && sessionID != "" {
 			var selected contracts.NetworkSession
 			if _, readErr := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &selected); readErr != nil {
 				networkErr = readErr
@@ -80,8 +96,12 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			current, err := o.Authority.Device(ctx, device)
 			if err != nil {
 				networkErr = err
-			} else if current.Fenced && current.HoldID == hold.HoldID {
-				_, networkErr = o.resetOwnedRunDevice(ctx, r, released)
+			} else if current.Fenced && current.HoldID == hold.HoldID && !bootRetired {
+				if r.SealedAt != "" {
+					networkErr = errors.New("RUN_DEVICE_SOURCE_RETIREMENT_UNCONFIRMED")
+				} else {
+					_, networkErr = o.resetOwnedRunDevice(ctx, r, released)
+				}
 			}
 		}
 		if networkErr == nil {
@@ -95,8 +115,10 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			current, readErr := o.Authority.Device(ctx, device)
 			if readErr != nil || current.HoldID != hold.HoldID {
 				clear = false
-			} else if current.Fenced {
-				if _, err = o.resetOwnedRunDevice(ctx, r, released); err != nil {
+			} else if current.Fenced && !bootRetired {
+				if r.SealedAt != "" {
+					clear = false
+				} else if _, err = o.resetOwnedRunDevice(ctx, r, released); err != nil {
 					clear = false
 				}
 			}
@@ -154,4 +176,32 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore_receipt", Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "manual restoration receipt could not be persisted"}
 	}
 	return nil
+}
+
+// The sealed report is immutable. A later explicit cancel may finish only
+// this run's live resources, without executing cases or resealing old results.
+func (o *Orchestrator) closeSealedRunResources(ctx context.Context, run contracts.Run) error {
+	rows, err := o.Store.List(ctx, "hold", run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, raw := range rows {
+		var hold contracts.Hold
+		if err := contracts.DecodeJSON(raw, &hold); err != nil {
+			return err
+		}
+		if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.WorkspaceID != run.WorkspaceID {
+			continue
+		}
+		if failure := o.closeRunDevice(ctx, run, hold.DeviceID, hold); failure != nil {
+			failures = errors.Join(failures, errors.New(failure.Reason))
+			continue
+		}
+		closed, err := o.Authority.Hold(ctx, hold.HoldID, run.WorkspaceID)
+		if err != nil || closed.State != "released" {
+			failures = errors.Join(failures, errors.New("RUN_DEVICE_RESOURCES_UNRESOLVED"), err)
+		}
+	}
+	return failures
 }

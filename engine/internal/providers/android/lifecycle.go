@@ -35,6 +35,9 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 	if c.Operation != "install" && c.Operation != "reset" {
 		return reject("ANDROID_TOOL_OPERATION_UNSUPPORTED")
 	}
+	if c.SessionID == "" || c.SessionID != d.SessionID {
+		return reject("NATIVE_CONTROL_IDENTITY_CHANGED")
+	}
 	app, _ := c.Params["app"].(string)
 	if !packageID.MatchString(app) {
 		return reject("ANDROID_APP_IDENTITY_INVALID")
@@ -52,18 +55,22 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 			return reject("ANDROID_RESET_INVALID")
 		}
 	}
+	user, err := p.preparedAndroidUser(ctx, d)
+	if err != nil {
+		return reject(err.Error())
+	}
 	transport, err := p.pinLifecycleTransport(ctx, d)
 	if err != nil {
 		return reject("ANDROID_HARDWARE_UNCONFIRMED")
 	}
 	if c.Operation == "reset" {
-		proof, err := resetOnTransport(ctx, transport, reset)
+		proof, err := resetOnTransport(ctx, transport, user, reset)
 		if err != nil {
 			return receipt, err
 		}
 		receipt.TerminalBasis = proof
 	} else {
-		output, err := transport.run(ctx, []string{"install", "-r", artifact}, 2*time.Minute)
+		output, err := transport.run(ctx, []string{"install", "--user", user, "-r", artifact}, 2*time.Minute)
 		if err != nil || !installSucceeded(output) {
 			return receipt, errors.New("ANDROID_INSTALL_UNCONFIRMED")
 		}
@@ -107,16 +114,20 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, request provid
 	if err := validateReset(ctx, request); err != nil {
 		return "", err
 	}
+	user, err := p.preparedAndroidUser(ctx, d)
+	if err != nil {
+		return "", err
+	}
 	transport, err := p.pinLifecycleTransport(ctx, d)
 	if err != nil {
 		return "", err
 	}
-	return resetOnTransport(ctx, transport, request)
+	return resetOnTransport(ctx, transport, user, request)
 }
-func resetOnTransport(ctx context.Context, transport *lifecycleTransport, request providers.ResetRequest) (string, error) {
+func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user string, request providers.ResetRequest) (string, error) {
 	switch request.Mode {
 	case "app-data":
-		output, err := transport.shell(ctx, []string{"pm", "clear", request.App})
+		output, err := transport.shell(ctx, []string{"pm", "clear", "--user", user, request.App})
 		if err != nil || strings.TrimSpace(string(output)) != "Success" {
 			return "", errors.New("ANDROID_RESET_TOOL_UNCONFIRMED")
 		}
@@ -125,14 +136,14 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, reques
 		}
 		return "pm-clear:" + request.App + ":" + sha(output), nil
 	case "reinstall":
-		output, err := transport.shell(ctx, []string{"pm", "uninstall", request.App})
+		output, err := transport.shell(ctx, []string{"pm", "uninstall", "--user", user, request.App})
 		if err != nil || strings.TrimSpace(string(output)) != "Success" {
 			return "", errors.New("ANDROID_UNINSTALL_UNCONFIRMED")
 		}
 		if err = transport.verify(ctx); err != nil {
 			return "", err
 		}
-		out, err := transport.run(ctx, []string{"install", request.Artifact}, 2*time.Minute)
+		out, err := transport.run(ctx, []string{"install", "--user", user, request.Artifact}, 2*time.Minute)
 		if err != nil || !installSucceeded(out) {
 			return "", errors.New("ANDROID_REINSTALL_UNCONFIRMED")
 		}

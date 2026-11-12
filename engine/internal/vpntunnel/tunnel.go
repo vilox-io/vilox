@@ -21,7 +21,9 @@ type Config struct {
 	// Host/SNI. Its returned stream must preserve that destination and support
 	// CloseWrite() error, retaining TCP half-close through any carrier wrapper.
 	OpenTCP func(context.Context, TCPDestination) (net.Conn, error)
-	// Every socket, including DNS and the carrier, must use the protected dialer.
+	// DialContext opens a socket only; application payload IO belongs to Tunnel
+	// after it returns. Device sockets, including DNS/carrier, use the protected
+	// dialer; host-side carrier sockets are already outside the device VPN.
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	// VirtualDNSAddresses are the DNS service endpoints advertised by the
 	// native VPN owner. Only these addresses use the explicitly selected DNS
@@ -472,24 +474,38 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 			actual = t.config.DNSAddress
 		}
 		remote, err := t.config.DialContext(t.ctx, "udp", actual)
-		if err == nil {
-			observedRemote := &udpObservedConn{Conn: remote}
-			kind := "udp_opened"
-			if port == 53 {
-				kind = "udp_dns_opened"
+		if err != nil {
+			socket := "not_created"
+			if remote != nil {
+				socket = "created"
+				t.closeTransport(remote)
 			}
-			err = t.publish(Event{Kind: kind, Destination: destination, ActualDestination: actual, PacketSource: PacketIOProducer})
-			if err == nil {
-				recordFailure := func(cause error, facts *UDPRelayFacts) error {
-					return t.publish(Event{Kind: "udp_failed", Destination: destination, Error: cause.Error(), UDPRelay: facts})
-				}
-				err = t.pumpDatagrams(device, observedRemote, sourceID, recordFailure)
-			}
+			facts := UDPSetupFacts{Producer: UDPSetupProducer, SourceID: sourceID, Phase: UDPSetupDialFailed, PacketSource: PacketIOProducer, RemoteSocket: socket, ApplicationIO: "not_started"}
+			err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, ActualDestination: actual, Error: err.Error(), UDPSetup: &facts}))
+			t.finish(device, err)
+			return
+		}
+		observedRemote := &udpObservedConn{Conn: remote}
+		kind := "udp_opened"
+		if port == 53 {
+			kind = "udp_dns_opened"
+		}
+		if err = t.publish(Event{Kind: kind, Destination: destination, ActualDestination: actual, PacketSource: PacketIOProducer}); err != nil {
+			// No datagram copy has started. Close the actual remote even when
+			// publication retired the tunnel, then preserve that distinct failure.
 			t.closeTransport(observedRemote)
+			facts := UDPSetupFacts{Producer: UDPSetupProducer, SourceID: sourceID, Phase: UDPSetupPublicationFailed, PacketSource: PacketIOProducer, RemoteSocket: "created", ApplicationIO: "not_started"}
+			err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, ActualDestination: actual, Error: err.Error(), UDPSetup: &facts}))
+			t.finish(device, err)
+			return
 		}
-		if err != nil && t.ctx.Err() == nil {
-			err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, Error: err.Error()}))
+		recordFailure := func(cause error, facts *UDPRelayFacts) error {
+			return t.publish(Event{Kind: "udp_failed", Destination: destination, Error: cause.Error(), UDPRelay: facts})
 		}
+		// Each failing copy publishes its exact progress. A second unscoped
+		// error here would discard that proof and create an unrelated source gap.
+		err = t.pumpDatagrams(device, observedRemote, sourceID, recordFailure)
+		t.closeTransport(observedRemote)
 		t.finish(device, err)
 	}()
 }

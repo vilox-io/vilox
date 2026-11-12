@@ -451,7 +451,6 @@ func TestPhysicalMaterialsAndManualPendingNeverPretendTLS(t *testing.T) {
 	req.Binding.ProxyAddress = "192.0.2.10:54321"
 	req.Binding.DeviceID = "phone"
 	req.ServiceIDs = nil
-	req.DeliveryURL = "https://prepare.example.invalid/material?plan=exact"
 	r := plan(t, m, req)
 	materials, e := m.Materials(ctx, r.Plan.ID)
 	if e != nil {

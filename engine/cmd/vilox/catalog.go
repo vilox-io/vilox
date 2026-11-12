@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"golang.org/x/term"
 )
 
 var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
@@ -63,6 +65,9 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 		key := ""
 		var definition map[string]any
 		for candidate, raw := range props {
+			if method == "device.wireless.pair" && candidate == "pairCode" {
+				continue
+			}
 			property := resolveCLIParameter(raw.(map[string]any), schema)
 			if flag == "--"+parameterFlag(candidate, property) {
 				key, definition = candidate, property
@@ -87,6 +92,22 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 			}
 			params[key] = value
 		}
+	}
+	if method == "device.wireless.pair" && params["platform"] == "android" {
+		if _, supplied := params["pairCode"]; supplied {
+			return method, nil, errors.New("pairing code must be read from the interactive terminal, not command arguments")
+		}
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return method, nil, errors.New("Android pairing requires an interactive terminal for the six-digit code; no pairing was dispatched")
+		}
+		fmt.Fprint(os.Stderr, "Android pairing code (hidden): ")
+		code, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return method, nil, errors.New("could not read Android pairing code; no pairing was dispatched")
+		}
+		params["pairCode"] = string(code)
+		clear(code)
 	}
 	if err := contracts.Validate("method:"+method, params); err != nil {
 		return method, nil, errors.New("invalid parameters; use vilox help " + contracts.Methods[method].CLI)
@@ -159,6 +180,9 @@ func catalogHelp(output io.Writer, args []string) int {
 		}
 		keys := []string{}
 		for key := range props {
+			if method == "device.wireless.pair" && key == "pairCode" {
+				continue
+			}
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
@@ -177,7 +201,11 @@ func catalogHelp(output io.Writer, args []string) int {
 				fmt.Fprintf(output, "    %s\n", description)
 			}
 		}
-		fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
+		if method == "device.wireless.pair" {
+			fmt.Fprintln(output, "  For Android, pairing code is read without echo from interactive stdin, never command arguments. --params accepts platform/target only. iOS pairing uses the discovered CoreDevice target without a code.")
+		} else {
+			fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
+		}
 		if method == "network.recording.export" {
 			fmt.Fprintln(output, "  --output <new file> (required): preserve the exact complete replay archive; existing files are never overwritten.")
 		}

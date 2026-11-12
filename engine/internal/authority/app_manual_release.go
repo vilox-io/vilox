@@ -25,6 +25,18 @@ func (a *Authority) ReleaseUnknownApp(ctx context.Context, workspace, principal,
 	if err != nil {
 		return op, err
 	}
+	source, sourceErr := a.appSource(ctx, op)
+	if sourceErr != nil {
+		return op, sourceErr
+	}
+	if source.Native != nil {
+		if principal == "" || op.State != "unknown" || op.Resolution != "unresolved" {
+			return op, errors.New("APP_MANUAL_RELEASE_REQUIRES_UNKNOWN_OPERATION")
+		}
+		// A closed host process says nothing about a native SDK task. Read the
+		// original input and require its actual native-session retirement.
+		return a.ReconcileApp(ctx, workspace, id)
+	}
 	lock := a.lane(op.DeviceID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -39,7 +51,7 @@ func (a *Authority) ReleaseUnknownApp(ctx context.Context, workspace, principal,
 	if principal == "" || op.State != "unknown" || op.Resolution != "unresolved" || a.AppSources == nil {
 		return op, errors.New("APP_MANUAL_RELEASE_REQUIRES_UNKNOWN_OPERATION")
 	}
-	source, err := a.appSource(ctx, op)
+	source, err = a.appSource(ctx, op)
 	if err != nil {
 		return op, err
 	}

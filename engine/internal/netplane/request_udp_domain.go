@@ -9,18 +9,34 @@ import (
 	"github.com/miekg/dns"
 )
 
+// Retention admits independently verifiable source facts, not protocol-domain
+// exclusion. Every consumer applies its own relevance and loss checks later.
+func nativePreapplicationRetainable(event vpntunnel.Event) bool {
+	if event.UDPSetup != nil {
+		return event.RetainableUDPSetup()
+	}
+	return event.EmptyBeforeApplication() || nativePacketRetainable(event) || event.RetainableClientStream() ||
+		event.RetainableUDPRelay() || event.RetainableDNSExchange() || event.RetainableDNSRead()
+}
+
 func nativePacketRetainable(event vpntunnel.Event) bool {
 	f := event.Packet
 	d := event.Destination
 	return event.Kind == "tun_packet" && d.Source == "" && d.OriginalDestination == "" && d.Protocol == "" &&
 		d.NativeConnectionID == "" && d.Host == "" && d.ServerName == "" && len(d.ALPN) == 0 &&
 		event.ActualDestination == "" && event.PacketSource == "" && event.Error == "" &&
-		event.Relay == nil && event.TCPInspection == nil && event.DNSExchange == nil && event.DNSRead == nil && f != nil && f.Producer == vpntunnel.PacketIOProducer &&
+		event.Relay == nil && event.TCPInspection == nil && event.DNSExchange == nil && event.DNSRead == nil && event.UDPSetup == nil && f != nil && f.Producer == vpntunnel.PacketIOProducer &&
 		(f.Direction == "device_to_upstream" || f.Direction == "upstream_to_device") &&
 		len(f.Payload) > 0 && len(f.Payload) <= 65575 && f.Size == int64(len(f.Payload)) && f.Transferred >= 0 && f.Transferred <= f.Size
 }
 
 func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
+	if event.UDPSetup != nil {
+		// This is only the typed pre-payload dial notification. Failed event
+		// publication still carries a source gap, and each original TUN packet
+		// keeps its own finite protocol/loss decision.
+		return event.RetainableUDPSetup() && event.UDPSetup.Phase == vpntunnel.UDPSetupDialFailed
+	}
 	if nativeDNSExchangeOutsideRequestDomain(event) || nativeDNSReadControlOutsideRequestDomain(event) {
 		return true
 	}

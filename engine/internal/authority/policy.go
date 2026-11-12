@@ -11,11 +11,12 @@ import (
 
 // Input grants and workspace configuration share one revision before admission.
 type inputScope struct {
-	workspace contracts.Workspace
-	revision  int64
-	guards    []store.Doc
-	run       *contracts.Run
-	attempt   *contracts.Attempt
+	management *contracts.AppOperation
+	workspace  contracts.Workspace
+	revision   int64
+	guards     []store.Doc
+	run        *contracts.Run
+	attempt    *contracts.Attempt
 }
 
 func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (contracts.Workspace, int64, error) {

@@ -719,12 +719,12 @@ func (n *Netplane) verifyNativePreapplicationGap(ctx context.Context, workspace 
 	for _, raw := range original.NativeEvents {
 		var event vpntunnel.Event
 		if _, duplicate := events[raw.Sequence]; duplicate || raw.Sequence == "" || raw.Sha256 != digest.Hash([]byte(raw.EventJson)) ||
-			contracts.DecodeJSON([]byte(raw.EventJson), &event) != nil || !(event.EmptyBeforeApplication() || nativePacketRetainable(event) || event.RetainableClientStream() || event.RetainableUDPRelay() || event.RetainableDNSExchange() || event.RetainableDNSRead()) {
+			contracts.DecodeJSON([]byte(raw.EventJson), &event) != nil || !nativePreapplicationRetainable(event) {
 			return false, nil, errors.New("NETWORK_NATIVE_PREAPPLICATION_REFERENCE_INVALID")
 		}
 		events[raw.Sequence] = raw
 	}
-	if len(events) == 0 && (source.Transport == nil || !(source.Transport.EmptyBeforeApplication() || nativePacketRetainable(*source.Transport) || source.Transport.RetainableClientStream() || source.Transport.RetainableUDPRelay() || source.Transport.RetainableDNSExchange() || source.Transport.RetainableDNSRead())) {
+	if len(events) == 0 && (source.Transport == nil || !nativePreapplicationRetainable(*source.Transport)) {
 		return false, nil, errors.New("NETWORK_NATIVE_PREAPPLICATION_REFERENCE_INVALID")
 	}
 	return true, events, nil

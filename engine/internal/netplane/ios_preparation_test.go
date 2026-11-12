@@ -634,7 +634,7 @@ func TestIOSPreparationPhysicalManualPendingDoesNotClaimAppTrust(t *testing.T) {
 	}
 	n, session, preferences := iosPreparationNetAt(t, nil, "physical", host, "", nil)
 	ctx := context.Background()
-	r, e := n.IOSPreparation.Plan(ctx, "w", session.SessionID, IOSPreparationPlanOptions{AppID: "example.ordinary.app", DeliveryURL: "https://preparation.fixture.invalid/exact-materials"})
+	r, e := n.IOSPreparation.Plan(ctx, "w", session.SessionID, IOSPreparationPlanOptions{AppID: "example.ordinary.app"})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -182,33 +182,42 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 				return errors.New("NETWORK_WORKER_GATE_UNCONFIRMED")
 			}
 			proof = "managed-worker-retired:" + worker.ProofRef + ":" + gate.ProofRef
+			boot, bootDocs, bootRetired, bootErr := n.endpointBootRetirement(ctx, e)
+			if bootErr != nil {
+				return bootErr
+			}
+			if bootRetired {
+				proof += ":" + boot.ProofRef
+				docs = append(docs, bootDocs...)
+			} else {
 
-			var input contracts.NativeInput
-			ir, err := n.DB.GetInWorkspace(ctx, "input", inputID, workspace, &input)
-			if err != nil || input.OwnerID != run || input.DeviceID != device || input.Operation != "terminate" || input.HoldID != e.ClientGeneration || !contracts.CompletedInput(input) {
-				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				var input contracts.NativeInput
+				ir, err := n.DB.GetInWorkspace(ctx, "input", inputID, workspace, &input)
+				if err != nil || input.OwnerID != run || input.DeviceID != device || input.Operation != "terminate" || input.HoldID != e.ClientGeneration || !contracts.CompletedInput(input) {
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				payload, ok := input.Payload.(map[string]any)
+				if !ok || payload["app"] != e.AppID {
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				state, err := n.DB.InputState(ctx, run, device)
+				if err != nil || state.Pending || state.AfterInput != input.InputID {
+					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
+				}
+				var current contracts.Device
+				dr, err := n.DB.Get(ctx, "device", device, &current)
+				if err != nil || current.HoldID != input.HoldID || current.ActiveInputID != "" {
+					return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
+				}
+				var hold contracts.Hold
+				hr, err := n.DB.GetInWorkspace(ctx, "hold", input.HoldID, workspace, &hold)
+				if err != nil || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
+					return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
+				}
+				docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
+				docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Expected: &ir, ReadOnly: true})
 			}
-			payload, ok := input.Payload.(map[string]any)
-			if !ok || payload["app"] != e.AppID {
-				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-			}
-			state, err := n.DB.InputState(ctx, run, device)
-			if err != nil || state.Pending || state.AfterInput != input.InputID {
-				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-			}
-			var current contracts.Device
-			dr, err := n.DB.Get(ctx, "device", device, &current)
-			if err != nil || current.HoldID != input.HoldID || current.ActiveInputID != "" {
-				return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
-			}
-			var hold contracts.Hold
-			hr, err := n.DB.GetInWorkspace(ctx, "hold", input.HoldID, workspace, &hold)
-			if err != nil || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
-				return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
-			}
-			docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 			docs = append(docs, store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "closure", ID: gate.ResourceID, Workspace: workspace, Expected: &gr, ReadOnly: true})
-			docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Expected: &ir, ReadOnly: true})
 		}
 		var stored contracts.NetworkAttemptEndpoint
 		er, err := n.DB.GetInWorkspace(ctx, "network_endpoint", e.EndpointID, workspace, &stored)

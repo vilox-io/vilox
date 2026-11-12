@@ -314,7 +314,7 @@ func run() throws {
     if op == "transaction" {try transactionRun();return}
     if op == "qr" {
         let value = try input()
-        guard let text = value["url"] as? String, let url = URL(string:text), url.scheme == "https", url.host != nil,
+        guard let text = value["url"] as? String, let url = URL(string:text), (url.scheme == "http" || url.scheme == "https"), url.host != nil,
               let filter = CIFilter(name:"CIQRCodeGenerator") else { try fail("invalid QR URL") }
         filter.setValue(Data(text.utf8),forKey:"inputMessage");filter.setValue("M",forKey:"inputCorrectionLevel")
         guard let image = filter.outputImage?.transformed(by:CGAffineTransform(scaleX:8,y:8)) else { try fail("QR unavailable") }

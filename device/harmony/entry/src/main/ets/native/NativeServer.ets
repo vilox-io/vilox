@@ -3,6 +3,7 @@ import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
+import { CaptureConsentPresenter } from '../networkcapture/CaptureClient';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -48,12 +49,12 @@ export class NativeServer {
   private files: string;
   private output: (message: string) => void;
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
-    output: (message: string) => void) {
+    output: (message: string) => void, presentConsent: CaptureConsentPresenter) {
     this.config = config;
     this.files = files;
     this.output = output;
     this.validator = new SchemaValidator(schema);
-    this.runtime = new NativeRuntime(config, driver, files, output);
+    this.runtime = new NativeRuntime(config, driver, files, output, presentConsent);
     LocalRuntime.record(this.files, 'prepared');
   }
   private failureDiagnostic(message: string): void {
