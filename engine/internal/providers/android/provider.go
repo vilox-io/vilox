@@ -25,11 +25,11 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
-		transport, err := p.pinLifecycleTransport(ctx, r.BaseDevice)
+		_, err := p.pinLifecycleTransport(ctx, r.BaseDevice)
 		if err != nil {
 			return r, &providers.PrepareError{Code: "ANDROID_WIRELESS_SOURCE_UNCONFIRMED", BeforeEffect: true, Cause: err}
 		}
-		user, err := p.currentUser(ctx, transport)
+		user, err := p.preparedAndroidUser(ctx, r.BaseDevice)
 		if err != nil {
 			return r, err
 		}
@@ -173,14 +173,15 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if err != nil {
 			return providers.PreparationResult{}, err
 		}
-		if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "content", "write", "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); err != nil {
+		user := providers.BindingString(r, "androidUserId")
+		if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "content", "write", "--user", user, "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); err != nil {
 			return providers.PreparationResult{}, err
 		}
 		// ContentProvider publishes the atomic configuration after the write FD
 		// closes. Read only until the actual fields become visible; never resend.
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			if err = p.verifyConfiguration(ctx, transport, config); err == nil {
+			if err = p.verifyConfiguration(ctx, transport, user, config); err == nil {
 				return providers.PreparationResult{Binding: map[string]any{"configurationPreparationId": r.PreparationID}}, nil
 			}
 			if time.Now().After(deadline) {
@@ -207,7 +208,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		result, e := p.ConnectPrepared(ctx, r, index, endpoint)
 		if e != nil {
 			// Read only the exact signed App's safe diagnostic phases, never its private bootstrap.
-			raw, queryErr := transport.shell(ctx, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
+			raw, queryErr := transport.shell(ctx, []string{"content", "query", "--user", providers.BindingString(r, "androidUserId"), "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
 			if queryErr == nil && strings.Contains(string(raw), "preparationId="+r.PreparationID) {
 				result.Binding = map[string]any{"nativeDiagnostic": string(raw)}
 			}
@@ -267,8 +268,6 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
 	step := r.Steps[index].Kind
 	switch step {
-	case "wireless_pair":
-		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
 	case "wireless_connect":
 		result, err := p.PlatformProvider.ExecutePreparation(ctx, r, index)
 		if err != nil {

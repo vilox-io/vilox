@@ -43,6 +43,7 @@ func (a *Authority) closeAppSource(ctx context.Context, b appsource.Binding, ret
 }
 
 type appSourceRecord struct {
+	Native        *appNativeSource  `json:"native,omitempty"`
 	Binding       appsource.Binding `json:"binding"`
 	Artifact      string            `json:"artifact,omitempty"`
 	ArtifactState string            `json:"artifactState,omitempty"`
@@ -158,6 +159,11 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 		lock.Unlock()
 		return zero, errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}
+	native, err := a.selectNativeAppSource(ctx, workspace, d, request)
+	if err != nil {
+		lock.Unlock()
+		return zero, err
+	}
 	lifetime := a.lifecycleSettle
 	if request.Action == "install" {
 		lifetime = appInstallTimeout
@@ -165,7 +171,10 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 	op := contracts.AppOperation{OperationID: id, DeviceID: device, WorkspaceID: workspace, PrincipalID: principal, Action: request.Action, AppID: request.AppID, RequestHash: requestHash, State: "preparing", HoldID: store.ID("hold"), SourceID: store.ID("app_source"), EngineInstance: a.studioInstance, CreatedAt: store.Now(), UpdatedAt: store.Now(), Deadline: time.Now().Add(lifetime).UTC().Format(time.RFC3339Nano)}
 	h := contracts.Hold{HoldID: op.HoldID, DeviceID: device, WorkspaceID: workspace, OwnerID: id, OwnerKind: "management", Epoch: d.Epoch, State: "active", RenewedAt: store.Now()}
 	spec := appsource.Spec{SourceID: op.SourceID, OperationID: id, WorkspaceID: workspace, PrincipalID: principal, HoldID: op.HoldID, RequestHash: requestHash, Deadline: op.Deadline, Device: d, Request: request}
-	source := appSourceRecord{Binding: appsource.Binding{Spec: spec}}
+	source := appSourceRecord{Binding: appsource.Binding{Spec: spec}, Native: native}
+	if native != nil {
+		native.InputID = "app_native_" + op.SourceID
+	}
 	if request.Action == "install" {
 		source.Artifact, err = a.appArtifactPath(op.SourceID, d.Platform)
 		if err != nil {
@@ -268,6 +277,9 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") && !agentForeground {
 		_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")))
 		return settleErr
+	}
+	if source.Native != nil {
+		return a.executeNativeAppOperation(ctx, op, source)
 	}
 	source.Binding.Spec.Request = request
 	var sourceRevision int64
@@ -401,6 +413,17 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 		source, sourceErr := a.appSource(ctx, stored)
 		if sourceErr != nil {
 			return stored, sourceErr
+		}
+		var rejected *providers.AppRejected
+		if source.Native != nil && errors.As(effectErr, &rejected) {
+			var input contracts.NativeInput
+			_, inputErr := a.Store.GetInWorkspace(ctx, "input", source.Native.InputID, stored.WorkspaceID, &input)
+			if inputErr == nil {
+				return stored, errors.New("APP_NATIVE_INPUT_ALREADY_ADMITTED")
+			}
+			if !errors.Is(inputErr, store.ErrNotFound) {
+				return stored, inputErr
+			}
 		}
 		if !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
 			return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")

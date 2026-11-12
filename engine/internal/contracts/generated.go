@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "f4dd063528c0fe68f19a69bb07976d3348bdecc093c9c1b3665866f46ea8797e"
-const NativeSchemaHash = "454c76962d9102e0489e7495c5abe611f2cb00a29f5d96bc9b449a0b9cddd217"
+const SchemaHash = "7d4c8992342fac5e98a6d81bfa744143362e1980dc2e121d8f18ec592cdc2c88"
+const NativeSchemaHash = "496895a113568df75b81856d81bc2d5c587ceac39bf263e55711f0e53d9425bf"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2003,7 +2003,6 @@ type IOSProxyPlan struct {
 	Original    IOSProxySnapshot `json:"original"`
 	Changes     []IOSProxyChange `json:"changes"`
 	CaDer       string           `json:"caDer"`
-	DeliveryURL string           `json:"deliveryUrl,omitempty,omitzero"`
 	Limitations []string         `json:"limitations"`
 	BindingHash string           `json:"bindingHash"`
 }
@@ -2833,7 +2832,6 @@ type NetworkCapturePrepareParams struct {
 	ExpectedGeneration string                  `json:"expectedGeneration"`
 	CaptureScope       NetworkCaptureScope     `json:"captureScope"`
 	ServiceIDs         []string                `json:"serviceIds"`
-	DeliveryURL        string                  `json:"deliveryUrl,omitempty,omitzero"`
 	Authority          NetworkCaptureAuthority `json:"authority"`
 }
 type NetworkCaptureProxyEndpoint struct {
@@ -4263,6 +4261,34 @@ type WebTarget struct {
 	URL      string `json:"url"`
 	Title    string `json:"title"`
 }
+type WirelessCandidate struct {
+	Name            string `json:"name"`
+	Kind            string `json:"kind"`
+	Target          string `json:"target"`
+	Transport       string `json:"transport"`
+	PairingState    string `json:"pairingState,omitempty,omitzero"`
+	ConnectionState string `json:"connectionState,omitempty,omitzero"`
+}
+type WirelessConnectResult struct {
+	Platform  string `json:"platform"`
+	Stage     string `json:"stage"`
+	Target    string `json:"target"`
+	Device    Device `json:"device"`
+	Transport string `json:"transport"`
+	CheckedAt string `json:"checkedAt"`
+}
+type WirelessDiscovery struct {
+	Platform   string              `json:"platform"`
+	Candidates []WirelessCandidate `json:"candidates"`
+	CheckedAt  string              `json:"checkedAt"`
+}
+type WirelessPairResult struct {
+	Platform        string `json:"platform"`
+	Stage           string `json:"stage"`
+	Target          string `json:"target"`
+	PairingIdentity string `json:"pairingIdentity,omitempty,omitzero"`
+	CheckedAt       string `json:"checkedAt"`
+}
 type Workspace struct {
 	WorkspaceID        string              `json:"workspaceId"`
 	Name               string              `json:"name"`
@@ -4293,7 +4319,7 @@ type WorkspaceFilePage struct {
 	Next    string               `json:"next,omitempty,omitzero"`
 }
 
-var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "act": false, "longPress": true, "doubleTap": true, "web.click": false, "web.fill": false, "web.scroll": false}
+var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "act": false, "longPress": true, "doubleTap": true, "activate": false, "web.click": false, "web.fill": false, "web.scroll": false}
 
 type MethodInfo struct {
 	Scope       string
@@ -4359,7 +4385,6 @@ var Methods = map[string]MethodInfo{
 	"run.cancelDevice":                   {"run", true, false, "required", "test cancel-device", "vilox_test_run", "run", "run.cancelDevice through the authoritative Vilox Engine.", "rpc", false},
 	"media.open":                         {"control.manual", true, false, "required", "", "", "", "media.open through the authoritative Vilox Engine.", "rpc", false},
 	"media.close":                        {"control.manual", true, false, "required", "", "", "", "media.close through the authoritative Vilox Engine.", "rpc", false},
-	"device.connectWireless":             {"control.manual", true, true, "required", "devices connect", "", "", "device.connectWireless through the authoritative Vilox Engine.", "rpc", false},
 	"report.open":                        {"view", true, false, "required", "", "vilox_trace", "view", "report.open through the authoritative Vilox Engine.", "rpc", false},
 	"report.renew":                       {"view", true, false, "required", "", "vilox_trace", "view", "report.renew through the authoritative Vilox Engine.", "rpc", false},
 	"report.close":                       {"view", true, false, "required", "", "vilox_trace", "view", "report.close through the authoritative Vilox Engine.", "rpc", false},
@@ -4474,6 +4499,10 @@ var Methods = map[string]MethodInfo{
 	"studio.history.blockers":            {"view", false, false, "required", "history blockers", "", "", "Inspect one exact stored history identity through the current active resource ledger and live owner registry. Return bounded concrete blockers and exact matched ownership references; never interpret obsolete history fields, release resources or repair data. Registry facts are sampled separately from the SQLite asOf. A changed ledger invalidates pagination.", "rpc", false},
 	"studio.resources.page":              {"view", false, false, "required", "resources list", "", "", "Read a bounded workspace page of current canonical resource closures, including original unresolved and closed facts, without requiring or decoding a Run/history document. No resource settlement or release. Each page has its own SQLite asOf; workspace-bound stable creation-key pagination continues through unrelated writes, while newly inserted rows require an explicit first-page refresh. Storage body digest and revision identify unchanged resource bytes.", "rpc", false},
 	"workspace.retire":                   {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
+	"device.wireless.discover":           {"view", false, false, "optional", "devices wireless discover", "vilox_devices", "view", "Read first-connection facts using official Android ADB mDNS, Apple CoreDevice discovery, or Harmony HDC target inventory. Pairing advertisements, paired USB devices and current network connections are distinct facts; no executor preparation or connection is inferred.", "rpc", false},
+	"device.wireless.pair":               {"control.manual", true, false, "required", "devices wireless pair", "vilox_devices", "device", "Establish platform debug trust once: Android 11+ uses the displayed network pairing endpoint and six-digit code; Apple uses an exact discovered CoreDevice identifier and official manage pair, then reads back paired state. Harmony authorizes HDC on the device and has no synthetic pairing operation. No USB/Agent prerequisite is added to Android. CLI reads Android code without echo from stdin; it is never journaled or passed in child argv. Pairing never proves wireless or native-control readiness.", "rpc", false},
+	"device.wireless.connect":            {"control.manual", true, false, "required", "devices wireless connect", "vilox_devices", "device", "Confirm first network debug access and publish hardware/carrier facts through existing inventory. Android uses one adb connect to an explicit remote IP:port; Harmony uses one hdc tconn to an already enabled remote TCP endpoint without changing debug mode or disconnecting USB. Apple manages its network connection: only an exact discovered, paired, currently wireless CoreDevice succeeds; wired/disconnected devices return guidance errors. Never installs, attaches or switches a native executor/session, and never replays an uncertain input.", "rpc", false},
+	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e598f2a3342f1e7db61c3eb8c0035617d3b5ff1a81d6ff66b5dfaf681aad45ff", "ios": "8ce717e34bb320102a10b3f3451dfac9a15138d2c519ecd62fd22d11f653acb3", "harmony": "7dec0805b99516b7979050c0f7b5cadaede2048a5ee34e53d5a3653240f021cb"}
+var NativeSourceHashes = map[string]string{"android": "0902160e73d38f8633d8c5a00840226a36864fab1e73c63ba6555b2fbcb6e82e", "ios": "6bf9ce5dc2c49415b68ac000ef0c88009380abe726deb606fc2f7f4128152ff3", "harmony": "d2be3b53c68460ba59f9a043b1a84fa8736463fabe5b7f5899c6dde1eb7ea026"}

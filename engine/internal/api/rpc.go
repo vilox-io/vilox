@@ -129,7 +129,19 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		defer finishWorkspace()
 	}
 	if info.Mutates {
-		payload, _ := json.Marshal(request.Params)
+		fingerprint := request.Params
+		if request.Method == "device.wireless.pair" {
+			// The six-digit proof is ephemeral, including its enumerable hash.
+			// Reusing this request ID with another code returns the original
+			// addressed intent's result; it never dispatches pairing again.
+			fingerprint = make(map[string]any, len(request.Params)-1)
+			for key, value := range request.Params {
+				if key != "pairCode" {
+					fingerprint[key] = value
+				}
+			}
+		}
+		payload, _ := json.Marshal(fingerprint)
 		digest := digest.Hash(payload)
 		cached, fresh, err := s.Store.BeginWorkspaceRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest, workspaceActivity(request, true))
 		if err != nil {

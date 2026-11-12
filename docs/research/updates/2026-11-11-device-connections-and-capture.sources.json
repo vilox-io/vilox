@@ -1,0 +1,2193 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-11-11T20:29:24.993966+00:00",
+  "document": "docs/research/updates/2026-11-11-device-connections-and-capture.md",
+  "status": "parent reviewed selected upstream sources; implementation and acceptance boundaries recorded separately",
+  "scope": {
+    "registryRepositoryReferences": 144,
+    "registryCanonicalPublicProjects": 142,
+    "registryInternalOrBusinessReferences": 5,
+    "registrySource": "counts in unchanged UPSTREAM-TRACKING.json",
+    "initialSelectedFilesRetrieved": 18,
+    "upstreamFilesActuallySelectedRead": 34,
+    "upstreamRepositoriesSelectedRead": 10,
+    "additionalPrimaryEngineeringArticleRead": 1,
+    "all142Reaudited": false,
+    "upstreamExecuted": false,
+    "deviceOrLiveRuntimeTouched": false,
+    "productsOrProtocolsChangedByThisDocumentationTask": false
+  },
+  "registry": {
+    "path": "docs/research/UPSTREAM-TRACKING.json",
+    "sha256": "65228a67792e219caa5857d5e6206e88f5df4a2c75e67dd63b908cfa849828fd",
+    "updatedAt": "2026-10-29T12:35:33.582116+00:00",
+    "counts": {
+      "repositoryReferences": 144,
+      "canonicalPublicProjects": 142,
+      "userExactRepositoryReferences": 49,
+      "internalOrBusinessReferences": 5
+    },
+    "modified": false
+  },
+  "articleMappings": [
+    {
+      "url": "https://mp.weixin.qq.com/s/EngNjFzSpNh6RaQL1mSZ6g",
+      "mappedObject": "KnifeLemon/Droidline",
+      "bodyReadProvenance": "Parent root reported actual browser/CUA read of all four articles; this worker did not independently read the WeChat article bodies.",
+      "ordinaryFetch": {
+        "metadataPath": ".checks/proxy-research-20261111/article-1.json",
+        "metadataSha256": "e4445177d432adfc967b9bc6085e11e6bb9e0b9cf644802f1beef7c7afb2eb81",
+        "htmlPath": ".checks/proxy-research-20261111/article-1.html",
+        "htmlSha256": "da6e2a4d87e9cf3f0da127ef0172d1aab356e88de4284c7d17c642c56db1cee2",
+        "challengePage": true,
+        "countsAsArticleBodyRead": false
+      },
+      "limits": "No captcha redirect tokens retained in this record. Article claims are not upstream implementation proof or Vilox acceptance."
+    },
+    {
+      "url": "https://mp.weixin.qq.com/s/17GYyUnPEy5_hjGW3BA6FA",
+      "mappedObject": "Shopify engineering/mobile-e2e-testing",
+      "bodyReadProvenance": "Parent root reported actual browser/CUA read of all four articles; this worker did not independently read the WeChat article bodies.",
+      "ordinaryFetch": {
+        "metadataPath": ".checks/proxy-research-20261111/article-2.json",
+        "metadataSha256": "f32adaabbf77d601064a9af6df3b88e62ae43ec429abc2b1c99816054dced239",
+        "htmlPath": ".checks/proxy-research-20261111/article-2.html",
+        "htmlSha256": "99e71e5064be2ec41256acc254a1594e1a18c4cd06edca005531b96583e6eea4",
+        "challengePage": true,
+        "countsAsArticleBodyRead": false
+      },
+      "limits": "No captcha redirect tokens retained in this record. Article claims are not upstream implementation proof or Vilox acceptance."
+    },
+    {
+      "url": "https://mp.weixin.qq.com/s/MIj5Jwf8YGO8UzVCZFVyFw",
+      "mappedObject": "TestSprite/testsprite-cli",
+      "bodyReadProvenance": "Parent root reported actual browser/CUA read of all four articles; this worker did not independently read the WeChat article bodies.",
+      "ordinaryFetch": {
+        "metadataPath": ".checks/proxy-research-20261111/article-3.json",
+        "metadataSha256": "aca39a351ea4c37c5d84d164335b2b4d2db0d92e33525e15990d47f42e75e81c",
+        "htmlPath": ".checks/proxy-research-20261111/article-3.html",
+        "htmlSha256": "39d217872f9a419a3eb7ffa79f0d9a632ea714d6ae706cec5ba7e815ae847c7f",
+        "challengePage": true,
+        "countsAsArticleBodyRead": false
+      },
+      "limits": "No captcha redirect tokens retained in this record. Article claims are not upstream implementation proof or Vilox acceptance."
+    },
+    {
+      "url": "https://mp.weixin.qq.com/s/paLQXX0KjjuXJTF8-_giow",
+      "mappedObject": "tester-army/e2e",
+      "bodyReadProvenance": "Parent root reported actual browser/CUA read of all four articles; this worker did not independently read the WeChat article bodies.",
+      "ordinaryFetch": {
+        "metadataPath": ".checks/proxy-research-20261111/article-4.json",
+        "metadataSha256": "0202db55008722fb3ee14df8472b5ed7694067e55401df86e11948605bf1328b",
+        "htmlPath": ".checks/proxy-research-20261111/article-4.html",
+        "htmlSha256": "0ed5d15fa9c2b12b6f0cb6ab98db09e0d7df96694a8849ec87b92291fc8f76f6",
+        "challengePage": true,
+        "countsAsArticleBodyRead": false
+      },
+      "limits": "No captcha redirect tokens retained in this record. Article claims are not upstream implementation proof or Vilox acceptance."
+    }
+  ],
+  "primaryEngineeringArticle": {
+    "url": "https://shopify.engineering/mobile-e2e-testing",
+    "title": "How we raised mobile end-to-end test stability to 98%",
+    "publishedAt": "2026-08-12",
+    "retrieval": "web open tool; rendered article body inspected",
+    "readSectionRange": "The problem with our old setup through The migration, in numbers; tool lines 77-130",
+    "rawFileRetained": false,
+    "sha256": null,
+    "hashLimit": "No raw origin HTML retained; not inventing a content hash for the renderer output.",
+    "classification": "Engineering case report; not an independent open-source native driver.",
+    "metricBoundary": "98 percent is Shopify self-reported individual test successes / total runs, not reproduced for Vilox."
+  },
+  "currentUpstreamSources": [
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "LICENSE",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/LICENSE",
+      "retrieval": "github-contents-api",
+      "sha256": "4b98b18a5e6a9411df05d81d4bc87f87e043a6325674c75e66e75fc038a601a6",
+      "bytes": 1067,
+      "id": "upstream-01",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/LICENSE",
+      "lineCount": 21,
+      "readRanges": [
+        [
+          1,
+          21
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/LICENSE#L1-L21"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "agent/app/src/main/java/dev/droidline/agent/link/QrUri.kt",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/link/QrUri.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "a83250d570a372481d86e17b349863fc5008c7e74d2cf987551fb6c9d387a6d1",
+      "bytes": 2892,
+      "id": "upstream-02",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/agent/app/src/main/java/dev/droidline/agent/link/QrUri.kt",
+      "lineCount": 68,
+      "readRanges": [
+        [
+          1,
+          68
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/link/QrUri.kt#L1-L68"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "agent/app/src/main/java/dev/droidline/agent/link/Session.kt",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/link/Session.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "5222785fa1d63c0d571330aac99bd9a4678d76bea387e43d01dcb897272b9ff2",
+      "bytes": 3112,
+      "id": "upstream-03",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/agent/app/src/main/java/dev/droidline/agent/link/Session.kt",
+      "lineCount": 95,
+      "readRanges": [
+        [
+          1,
+          95
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/link/Session.kt#L1-L95"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "agent/app/src/main/java/dev/droidline/agent/ui/PairScreen.kt",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/ui/PairScreen.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "09fbafee32c8fb46989955b2440063cee2bc906aca5b4774e9534ead445e5456",
+      "bytes": 10929,
+      "id": "upstream-04",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/agent/app/src/main/java/dev/droidline/agent/ui/PairScreen.kt",
+      "lineCount": 236,
+      "readRanges": [
+        [
+          1,
+          236
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/ui/PairScreen.kt#L1-L236"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "agent/app/src/main/java/dev/droidline/agent/vpn/ProxyController.kt",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/vpn/ProxyController.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "7f52c3c2519b16838c9d42369b190056449379018e4c55463b968272399dc19f",
+      "bytes": 6171,
+      "id": "upstream-05",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/agent/app/src/main/java/dev/droidline/agent/vpn/ProxyController.kt",
+      "lineCount": 143,
+      "readRanges": [
+        [
+          1,
+          143
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/agent/app/src/main/java/dev/droidline/agent/vpn/ProxyController.kt#L1-L143"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "KnifeLemon/Droidline",
+      "commit": "aad11470c2e2bef46600876073320f925945c469",
+      "path": "server/internal/server/server.go",
+      "url": "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/server/internal/server/server.go",
+      "retrieval": "github-contents-api",
+      "sha256": "3f3dde2cf5d882932814a33efbd362a0ffcf2f3ed0b62fb00d55e812a537f3b7",
+      "bytes": 10834,
+      "id": "upstream-06",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/KnifeLemon__Droidline/selected/server/internal/server/server.go",
+      "lineCount": 392,
+      "readRanges": [
+        [
+          1,
+          112
+        ],
+        [
+          235,
+          326
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/server/internal/server/server.go#L1-L112",
+        "https://github.com/KnifeLemon/Droidline/blob/aad11470c2e2bef46600876073320f925945c469/server/internal/server/server.go#L235-L326"
+      ],
+      "licenseBoundary": {
+        "license": "MIT",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "TestSprite/testsprite-cli",
+      "commit": "1d95e701d7f3ff2b23724019d220f001e56eec72",
+      "path": "LICENSE",
+      "url": "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/LICENSE",
+      "retrieval": "github-contents-api",
+      "sha256": "e2bc77db08feef07abac89995c81d64c05db56e105928f6621196d6eb49119c0",
+      "bytes": 11346,
+      "id": "upstream-07",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/TestSprite__testsprite-cli/selected/LICENSE",
+      "lineCount": 201,
+      "readRanges": [
+        [
+          1,
+          18
+        ],
+        [
+          89,
+          128
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/LICENSE#L1-L18",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/LICENSE#L89-L128"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "TestSprite/testsprite-cli",
+      "commit": "1d95e701d7f3ff2b23724019d220f001e56eec72",
+      "path": "src/commands/test.ts",
+      "url": "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "3b5e9b263950cedf70dd5fbb0f6f645913c35b037adf1cf5d2fff45701df365d",
+      "bytes": 813470,
+      "id": "upstream-08",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/TestSprite__testsprite-cli/selected/src/commands/test.ts",
+      "lineCount": 19427,
+      "readRanges": [
+        [
+          3040,
+          3110
+        ],
+        [
+          8320,
+          8355
+        ],
+        [
+          8458,
+          8495
+        ],
+        [
+          8510,
+          8555
+        ],
+        [
+          8570,
+          8620
+        ],
+        [
+          8788,
+          8825
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L3040-L3110",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L8320-L8355",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L8458-L8495",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L8510-L8555",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L8570-L8620",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/commands/test.ts#L8788-L8825"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "TestSprite/testsprite-cli",
+      "commit": "1d95e701d7f3ff2b23724019d220f001e56eec72",
+      "path": "src/lib/tunnel-session.ts",
+      "url": "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/lib/tunnel-session.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "b3dc536cb062d63414bfcef5472f1895d928dd22acf4d6da86773c9b919e9381",
+      "bytes": 19122,
+      "id": "upstream-09",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/TestSprite__testsprite-cli/selected/src/lib/tunnel-session.ts",
+      "lineCount": 449,
+      "readRanges": [
+        [
+          1,
+          44
+        ],
+        [
+          280,
+          370
+        ],
+        [
+          390,
+          449
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/lib/tunnel-session.ts#L1-L44",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/lib/tunnel-session.ts#L280-L370",
+        "https://github.com/TestSprite/testsprite-cli/blob/1d95e701d7f3ff2b23724019d220f001e56eec72/src/lib/tunnel-session.ts#L390-L449"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/mobile/src/lease/session.ts",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/lease/session.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "df0eda79a8d8a58c5cd822ca81662eb5f955038f3aaddd3cc2ea1b89abadd2ae",
+      "bytes": 391,
+      "id": "upstream-10",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/tester-army__e2e/selected/packages/mobile/src/lease/session.ts",
+      "lineCount": 9,
+      "readRanges": [
+        [
+          1,
+          9
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/lease/session.ts#L1-L9"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/mobile/src/actions.ts",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/actions.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "8050e40a0e0646918148a933a7089da7a043937c76b06c97251710721b70b2b7",
+      "bytes": 3729,
+      "id": "upstream-11",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/tester-army__e2e/selected/packages/mobile/src/actions.ts",
+      "lineCount": 94,
+      "readRanges": [
+        [
+          1,
+          94
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/actions.ts#L1-L94"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/mobile/src/locate.ts",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/locate.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "1fa8b7a97516d0853393b513013fcc66de0c11b11601d2a89d3ab440c458a5b3",
+      "bytes": 8279,
+      "id": "upstream-12",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/tester-army__e2e/selected/packages/mobile/src/locate.ts",
+      "lineCount": 168,
+      "readRanges": [
+        [
+          1,
+          168
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/src/locate.ts#L1-L168"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/e2e/src/agent/step-cache.ts",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/src/agent/step-cache.ts",
+      "retrieval": "github-contents-api",
+      "sha256": "d44adffc606489c9b420ea33c95e336cb3eebc74c8e3a00715b31d65da3f98d3",
+      "bytes": 40114,
+      "id": "upstream-13",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/tester-army__e2e/selected/packages/e2e/src/agent/step-cache.ts",
+      "lineCount": 802,
+      "readRanges": [
+        [
+          1,
+          18
+        ],
+        [
+          224,
+          274
+        ],
+        [
+          320,
+          400
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/src/agent/step-cache.ts#L1-L18",
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/src/agent/step-cache.ts#L224-L274",
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/src/agent/step-cache.ts#L320-L400"
+      ],
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "LICENSE",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/LICENSE",
+      "retrieval": "github-contents-api",
+      "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+      "bytes": 34523,
+      "id": "upstream-14",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/httptoolkit__httptoolkit-android/selected/LICENSE",
+      "lineCount": 661,
+      "readRanges": [
+        [
+          1,
+          18
+        ],
+        [
+          540,
+          565
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/LICENSE#L1-L18",
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/LICENSE#L540-L565"
+      ],
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "app/src/main/java/tech/httptoolkit/android/ProxySetup.kt",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxySetup.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "8305466da385632be7ebff626624939c787ba5e5e6159288867c536f5a03a0e2",
+      "bytes": 7346,
+      "id": "upstream-15",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/httptoolkit__httptoolkit-android/selected/app/src/main/java/tech/httptoolkit/android/ProxySetup.kt",
+      "lineCount": 198,
+      "readRanges": [
+        [
+          1,
+          198
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxySetup.kt#L1-L198"
+      ],
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "app/src/main/java/tech/httptoolkit/android/ProxyDetails.kt",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyDetails.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "0cb06b1db1d57dffabe9948cb06d7411b1101cac6ce9820a4c153881ed24fe89",
+      "bytes": 2885,
+      "id": "upstream-16",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/httptoolkit__httptoolkit-android/selected/app/src/main/java/tech/httptoolkit/android/ProxyDetails.kt",
+      "lineCount": 93,
+      "readRanges": [
+        [
+          1,
+          93
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyDetails.kt#L1-L93"
+      ],
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "app/src/main/java/tech/httptoolkit/android/CertDownloads.kt",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/CertDownloads.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "d6a3e9f54d183caafcf6ab41569583b658cae54c651fd5d8f4a819ffa73b081b",
+      "bytes": 5047,
+      "id": "upstream-17",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/httptoolkit__httptoolkit-android/selected/app/src/main/java/tech/httptoolkit/android/CertDownloads.kt",
+      "lineCount": 124,
+      "readRanges": [
+        [
+          1,
+          124
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/CertDownloads.kt#L1-L124"
+      ],
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "app/src/main/java/tech/httptoolkit/android/qrscan/QRScanActivity.kt",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/qrscan/QRScanActivity.kt",
+      "retrieval": "github-contents-api",
+      "sha256": "4bc9b7ed05ade63c414be4ce2a7a5a3693417cfdc57e95ce7f32b8830c588b8c",
+      "bytes": 928,
+      "id": "upstream-18",
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/upstream/httptoolkit__httptoolkit-android/selected/app/src/main/java/tech/httptoolkit/android/qrscan/QRScanActivity.kt",
+      "lineCount": 31,
+      "readRanges": [
+        [
+          1,
+          31
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/qrscan/QRScanActivity.kt#L1-L31"
+      ],
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Reviewed source at this commit only; does not imply the service or dependencies are all open source."
+      }
+    },
+    {
+      "id": "upstream-19",
+      "repository": "httptoolkit/httptoolkit-android",
+      "commit": "53d7e356b1872d9ad20716113fc01b9388bdf4c3",
+      "path": "app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt",
+      "url": "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt",
+      "retrieval": "github-contents-api; exact decoded source bytes retained locally; no upstream execution",
+      "sha256": "a2e9940db762ba2f2e56e6b77d4ad7a01591e4f6193ce038afe30aef6e76bb0e",
+      "bytes": 14431,
+      "lineCount": 358,
+      "readRanges": [
+        [
+          1,
+          130
+        ],
+        [
+          171,
+          358
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt#L1-L130",
+        "https://github.com/httptoolkit/httptoolkit-android/blob/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt#L171-L358"
+      ],
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/draft/upstream-sources/httptoolkit__httptoolkit-android/53d7e356b1872d9ad20716113fc01b9388bdf4c3/app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt",
+      "rawFileRetained": true,
+      "licenseBoundary": {
+        "license": "AGPL-3.0 (LICENSE text; package headers and dependencies not fully audited)",
+        "implementationCopied": false,
+        "scope": "Exact files only; no blanket license claim about dependencies or cloud services."
+      },
+      "materializedAt": "2026-11-11T19:20:30.836724+00:00",
+      "materializationURL": "https://api.github.com/repos/httptoolkit/httptoolkit-android/contents/app/src/main/java/tech/httptoolkit/android/ProxyVpnService.kt?ref=53d7e356b1872d9ad20716113fc01b9388bdf4c3"
+    },
+    {
+      "id": "upstream-20",
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "LICENSE",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/LICENSE",
+      "retrieval": "github-contents-api; exact decoded source bytes retained locally; no upstream execution",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358,
+      "lineCount": 202,
+      "readRanges": [
+        [
+          1,
+          10
+        ],
+        [
+          79,
+          116
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/LICENSE#L1-L10",
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/LICENSE#L79-L116"
+      ],
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/draft/upstream-sources/tester-army__e2e/00e19d6aa8926e6304c17fded8334978390bd466/LICENSE",
+      "rawFileRetained": true,
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Exact files only; no blanket license claim about dependencies or cloud services."
+      },
+      "materializedAt": "2026-11-11T19:20:30.836724+00:00",
+      "materializationURL": "https://api.github.com/repos/tester-army/e2e/contents/LICENSE?ref=00e19d6aa8926e6304c17fded8334978390bd466"
+    },
+    {
+      "id": "upstream-21",
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/mobile/LICENSE",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/LICENSE",
+      "retrieval": "github-contents-api; exact decoded source bytes retained locally; no upstream execution",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358,
+      "lineCount": 202,
+      "readRanges": [
+        [
+          1,
+          10
+        ],
+        [
+          79,
+          116
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/LICENSE#L1-L10",
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/LICENSE#L79-L116"
+      ],
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/draft/upstream-sources/tester-army__e2e/00e19d6aa8926e6304c17fded8334978390bd466/packages/mobile/LICENSE",
+      "rawFileRetained": true,
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Exact files only; no blanket license claim about dependencies or cloud services."
+      },
+      "materializedAt": "2026-11-11T19:20:30.836724+00:00",
+      "materializationURL": "https://api.github.com/repos/tester-army/e2e/contents/packages/mobile/LICENSE?ref=00e19d6aa8926e6304c17fded8334978390bd466"
+    },
+    {
+      "id": "upstream-22",
+      "repository": "tester-army/e2e",
+      "commit": "00e19d6aa8926e6304c17fded8334978390bd466",
+      "path": "packages/e2e/LICENSE",
+      "url": "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/LICENSE",
+      "retrieval": "github-contents-api; exact decoded source bytes retained locally; no upstream execution",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358,
+      "lineCount": 202,
+      "readRanges": [
+        [
+          1,
+          10
+        ],
+        [
+          79,
+          116
+        ]
+      ],
+      "permalinks": [
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/LICENSE#L1-L10",
+        "https://github.com/tester-army/e2e/blob/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/LICENSE#L79-L116"
+      ],
+      "sourceKind": "pinned-upstream-source-read",
+      "localPath": ".checks/proxy-research-20261111/draft/upstream-sources/tester-army__e2e/00e19d6aa8926e6304c17fded8334978390bd466/packages/e2e/LICENSE",
+      "rawFileRetained": true,
+      "licenseBoundary": {
+        "license": "Apache-2.0",
+        "implementationCopied": false,
+        "scope": "Exact files only; no blanket license claim about dependencies or cloud services."
+      },
+      "materializedAt": "2026-11-11T19:20:30.836724+00:00",
+      "materializationURL": "https://api.github.com/repos/tester-army/e2e/contents/packages/e2e/LICENSE?ref=00e19d6aa8926e6304c17fded8334978390bd466"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "ad3b42336d89717313af45176c48538bea6ec363",
+      "path": "src/mobilecli.ts",
+      "url": "https://github.com/mobile-next/mobile-mcp/blob/ad3b42336d89717313af45176c48538bea6ec363/src/mobilecli.ts",
+      "blobUrl": "https://github.com/mobile-next/mobile-mcp/blob/ad3b42336d89717313af45176c48538bea6ec363/src/mobilecli.ts",
+      "retrievalApi": "https://api.github.com/repos/mobile-next/mobile-mcp/git/blobs/a178b617b7667160cd9d15657ef615c4dff162f4",
+      "gitBlobSha": "a178b617b7667160cd9d15657ef615c4dff162f4",
+      "localPath": ".checks/proxy-research-20261111/current-mobile-next/sources/mobile-next/mobile-mcp/src/mobilecli.ts",
+      "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+      "lineCount": 272,
+      "bytes": 7566,
+      "fetchedAtUTC": "2026-11-11T19:30:25.267494+00:00",
+      "readRanges": [
+        [
+          1,
+          272
+        ]
+      ],
+      "reviewStatus": "selected-source-read-no-runtime",
+      "gitBlobIdentityVerified": true,
+      "sourceKind": "pinned-upstream-source-read",
+      "id": "upstream-23",
+      "permalinks": [
+        "https://github.com/mobile-next/mobile-mcp/blob/ad3b42336d89717313af45176c48538bea6ec363/src/mobilecli.ts#L1-L272"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "c7045feeaab5e729cd9833c9c2306bd487b7c090",
+      "path": "devices/common.go",
+      "url": "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go",
+      "blobUrl": "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go",
+      "retrievalApi": "https://api.github.com/repos/mobile-next/mobilecli/git/blobs/bb3c242e02852b40456a89d60c247174246a96bc",
+      "gitBlobSha": "bb3c242e02852b40456a89d60c247174246a96bc",
+      "localPath": ".checks/proxy-research-20261111/current-mobile-next/sources/mobile-next/mobilecli/devices/common.go",
+      "sha256": "b46e05db2091390a4eeda59cbf3ff70f941cc6c06ef3bca2dd9aae849abcc06f",
+      "lineCount": 490,
+      "bytes": 15352,
+      "fetchedAtUTC": "2026-11-11T19:30:25.339466+00:00",
+      "readRanges": [
+        [
+          88,
+          150
+        ],
+        [
+          158,
+          215
+        ],
+        [
+          270,
+          376
+        ],
+        [
+          419,
+          490
+        ]
+      ],
+      "reviewStatus": "selected-source-read-no-runtime",
+      "gitBlobIdentityVerified": true,
+      "sourceKind": "pinned-upstream-source-read",
+      "id": "upstream-24",
+      "permalinks": [
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go#L88-L150",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go#L158-L215",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go#L270-L376",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/common.go#L419-L490"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "c7045feeaab5e729cd9833c9c2306bd487b7c090",
+      "path": "devices/ios.go",
+      "url": "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go",
+      "blobUrl": "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go",
+      "retrievalApi": "https://api.github.com/repos/mobile-next/mobilecli/git/blobs/e1034deee1f6e331f8dce146fb41e8d69541da08",
+      "gitBlobSha": "e1034deee1f6e331f8dce146fb41e8d69541da08",
+      "localPath": ".checks/proxy-research-20261111/current-mobile-next/sources/mobile-next/mobilecli/devices/ios.go",
+      "sha256": "71fc45309fb9e3e1c8a77a999fc2ad9e1a3ebcfc7ceee4d685a1120340141080",
+      "lineCount": 1867,
+      "bytes": 56467,
+      "fetchedAtUTC": "2026-11-11T19:30:25.392654+00:00",
+      "readRanges": [
+        [
+          1,
+          195
+        ],
+        [
+          235,
+          259
+        ],
+        [
+          424,
+          539
+        ],
+        [
+          557,
+          630
+        ],
+        [
+          691,
+          711
+        ],
+        [
+          895,
+          914
+        ]
+      ],
+      "reviewStatus": "selected-source-read-no-runtime",
+      "gitBlobIdentityVerified": true,
+      "sourceKind": "pinned-upstream-source-read",
+      "id": "upstream-25",
+      "permalinks": [
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L1-L195",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L235-L259",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L424-L539",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L557-L630",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L691-L711",
+        "https://github.com/mobile-next/mobilecli/blob/c7045feeaab5e729cd9833c9c2306bd487b7c090/devices/ios.go#L895-L914"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "commit": "8bb4bd238633baeb31f781a0826808fcaec1453d",
+      "path": "DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "url": "https://github.com/mobile-next/devicekit-ios/blob/8bb4bd238633baeb31f781a0826808fcaec1453d/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "blobUrl": "https://github.com/mobile-next/devicekit-ios/blob/8bb4bd238633baeb31f781a0826808fcaec1453d/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "retrievalApi": "https://api.github.com/repos/mobile-next/devicekit-ios/git/blobs/16dc2837f90981eb8c5e6b5210d7c72419c07bc6",
+      "gitBlobSha": "16dc2837f90981eb8c5e6b5210d7c72419c07bc6",
+      "localPath": ".checks/proxy-research-20261111/current-mobile-next/sources/mobile-next/devicekit-ios/DeviceKitTests/JSONRPC/Handlers/IOText.swift",
+      "sha256": "c1ffdfa99443b677855f429ce2faee21f55b4ef467f3e9891b62c74a54d2929c",
+      "lineCount": 94,
+      "bytes": 3487,
+      "fetchedAtUTC": "2026-11-11T19:30:25.245117+00:00",
+      "readRanges": [
+        [
+          1,
+          94
+        ]
+      ],
+      "reviewStatus": "selected-source-read-no-runtime",
+      "gitBlobIdentityVerified": true,
+      "sourceKind": "pinned-upstream-source-read",
+      "id": "upstream-26",
+      "permalinks": [
+        "https://github.com/mobile-next/devicekit-ios/blob/8bb4bd238633baeb31f781a0826808fcaec1453d/DeviceKitTests/JSONRPC/Handlers/IOText.swift#L1-L94"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "commit": "e34004270a9d7b68824b94a3a5ba6698cefea69d",
+      "path": "mobilerun/cli/device_commands.py",
+      "remoteUrl": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/cli/device_commands.py",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/cli/device_commands.py",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun/source/mobilerun/cli/device_commands.py",
+      "sha256": "0c1e0262b70cb1d9a6daf30fb142402823554c0edb5d031380065124bbd55274",
+      "gitBlobSha1": "2a0eef9718decfe4f5efbb8cf9191b21137df3dc",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          218
+        ],
+        [
+          250,
+          326
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          218
+        ],
+        [
+          250,
+          326
+        ]
+      ],
+      "lineCount": 452,
+      "bytes": 14311,
+      "id": "upstream-27",
+      "url": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/cli/device_commands.py",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/cli/device_commands.py#L1-L218",
+        "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/cli/device_commands.py#L250-L326"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "commit": "e34004270a9d7b68824b94a3a5ba6698cefea69d",
+      "path": "mobilerun/tools/driver/__init__.py",
+      "remoteUrl": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/tools/driver/__init__.py",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/tools/driver/__init__.py",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun/source/mobilerun/tools/driver/__init__.py",
+      "sha256": "43fe85511718b940fce24779235df5eb1d118b7f8c33309e95fd7841d630dc7f",
+      "gitBlobSha1": "cd310c44f97acede756cbb497355d71522376ffe",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          26
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          26
+        ]
+      ],
+      "lineCount": 26,
+      "bytes": 984,
+      "id": "upstream-28",
+      "url": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/tools/driver/__init__.py",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/tools/driver/__init__.py#L1-L26"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "commit": "e34004270a9d7b68824b94a3a5ba6698cefea69d",
+      "path": "mobilerun/agent/utils/portal_setup.py",
+      "remoteUrl": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/agent/utils/portal_setup.py",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/agent/utils/portal_setup.py",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun/source/mobilerun/agent/utils/portal_setup.py",
+      "sha256": "2671deb4d56429e87509cd735f1f93585d6d833f4ffe62c84926bde9c9225e75",
+      "gitBlobSha1": "608e6d69f6d8e4bb17fcbaf3b697329a0270eca1",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          22
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          22
+        ]
+      ],
+      "lineCount": 22,
+      "bytes": 637,
+      "id": "upstream-29",
+      "url": "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/agent/utils/portal_setup.py",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun/blob/e34004270a9d7b68824b94a3a5ba6698cefea69d/mobilerun/agent/utils/portal_setup.py#L1-L22"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "49d92110ed9faeaad4c8f65b681c4a3012b1de25",
+      "path": "app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+      "remoteUrl": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun-portal/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun-portal/source/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+      "sha256": "86d7c6e5cfa30bf51f0c73c1781e5103f48e05f8174ccfc7e6abc60d3c74e068",
+      "gitBlobSha1": "4f2e2e8318b849b016f563c70cc2d6f36a41cbbd",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          40,
+          80
+        ],
+        [
+          130,
+          174
+        ],
+        [
+          339,
+          370
+        ],
+        [
+          404,
+          515
+        ],
+        [
+          536,
+          590
+        ],
+        [
+          640,
+          680
+        ],
+        [
+          740,
+          770
+        ],
+        [
+          945,
+          965
+        ],
+        [
+          970,
+          1093
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          40,
+          80
+        ],
+        [
+          130,
+          174
+        ],
+        [
+          339,
+          370
+        ],
+        [
+          404,
+          515
+        ],
+        [
+          536,
+          590
+        ],
+        [
+          640,
+          680
+        ],
+        [
+          740,
+          770
+        ],
+        [
+          945,
+          965
+        ],
+        [
+          970,
+          1093
+        ]
+      ],
+      "lineCount": 1147,
+      "bytes": 47379,
+      "id": "upstream-30",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L40-L80",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L130-L174",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L339-L370",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L404-L515",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L536-L590",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L640-L680",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L740-L770",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L945-L965",
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L970-L1093"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "49d92110ed9faeaad4c8f65b681c4a3012b1de25",
+      "path": "app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt",
+      "remoteUrl": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun-portal/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun-portal/source/app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt",
+      "sha256": "004907c291abdf928b52ae1b2975396ab923d095b0788065eadf841f393bf621",
+      "gitBlobSha1": "15033b1f3d9369b70c9ae838329549b4370b6f53",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          32
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          32
+        ]
+      ],
+      "lineCount": 32,
+      "bytes": 910,
+      "id": "upstream-31",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/ReverseWebSocketGenerationGate.kt#L1-L32"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "commit": "49d92110ed9faeaad4c8f65b681c4a3012b1de25",
+      "path": "app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt",
+      "remoteUrl": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt",
+      "rawUrl": "https://raw.githubusercontent.com/droidrun/mobilerun-portal/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/droidrun__mobilerun-portal/source/app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt",
+      "sha256": "5fb7436b66f62c98af0f8bd98282f234d8a89e0b5780abde47704c3a4efccae0",
+      "gitBlobSha1": "f4a24259fcb0f17781e193fe13e35102b74c4e5c",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          49
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          49
+        ]
+      ],
+      "lineCount": 49,
+      "bytes": 2168,
+      "id": "upstream-32",
+      "url": "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt",
+      "permalinks": [
+        "https://github.com/droidrun/mobilerun-portal/blob/49d92110ed9faeaad4c8f65b681c4a3012b1de25/app/src/main/java/com/mobilerun/portal/service/WebSocketDispatchPolicy.kt#L1-L49"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLApp/Models/RunnerClient.swift",
+      "remoteUrl": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLApp/Models/RunnerClient.swift",
+      "rawUrl": "https://raw.githubusercontent.com/OpenMinis/iCTRL/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLApp/Models/RunnerClient.swift",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/OpenMinis__iCTRL/source/iCTRLApp/Models/RunnerClient.swift",
+      "sha256": "42a5b333152d98282e07551910750a4919af94ba066cb9ef115778e2ba3476c8",
+      "gitBlobSha1": "a039d4dfac54b1b8b9ee688901d0996cd8e332d3",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          179
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          179
+        ]
+      ],
+      "lineCount": 179,
+      "bytes": 8524,
+      "id": "upstream-33",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLApp/Models/RunnerClient.swift",
+      "permalinks": [
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLApp/Models/RunnerClient.swift#L1-L179"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+      "path": "iCTRLKit/JSONRPCServer.swift",
+      "remoteUrl": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift",
+      "rawUrl": "https://raw.githubusercontent.com/OpenMinis/iCTRL/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift",
+      "localPath": ".checks/proxy-research-20261111/current-mobilerun-ictrl/OpenMinis__iCTRL/source/iCTRLKit/JSONRPCServer.swift",
+      "sha256": "d5eb0313d29562ea47dfb2a6e820267a25f4f031f16dffc27a4dad4822d3e218",
+      "gitBlobSha1": "b2084742bdfe27850435d1bcafa59abe076f927f",
+      "remoteTreeBlobMatches": true,
+      "actualReadRanges": [
+        [
+          1,
+          85
+        ],
+        [
+          112,
+          126
+        ],
+        [
+          212,
+          277
+        ],
+        [
+          796,
+          856
+        ],
+        [
+          1009,
+          1100
+        ]
+      ],
+      "reviewStatus": "selected ranges; no whole-repository audit",
+      "sourceKind": "pinned-upstream-source-read",
+      "readRanges": [
+        [
+          1,
+          85
+        ],
+        [
+          112,
+          126
+        ],
+        [
+          212,
+          277
+        ],
+        [
+          796,
+          856
+        ],
+        [
+          1009,
+          1100
+        ]
+      ],
+      "lineCount": 1261,
+      "bytes": 61490,
+      "id": "upstream-34",
+      "url": "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift",
+      "permalinks": [
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift#L1-L85",
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift#L112-L126",
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift#L212-L277",
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift#L796-L856",
+        "https://github.com/OpenMinis/iCTRL/blob/c1e4268859ba858d1579f7b846a56cb40641b7f6/iCTRLKit/JSONRPCServer.swift#L1009-L1100"
+      ],
+      "parentReview": "source hash, git blob identity and selected contract paths independently inspected; no upstream runtime"
+    }
+  ],
+  "historicalReportsRead": [
+    {
+      "path": "docs/research/README.md",
+      "sha256": "87e6068c5539550274bf1537ff4edb306e476c79340f0dbe6b18ce8ea522c1b3",
+      "lineCount": 54,
+      "readRanges": [
+        [
+          1,
+          54
+        ]
+      ],
+      "sourceKind": "historical-local-report-reread",
+      "upstreamCurrentness": "No new upstream fetch implied by reading this report."
+    },
+    {
+      "path": "docs/research/updates/2026-10-23-device-connections-and-operation-results.md",
+      "sha256": "253affe32c41a58b11632ded76cae210d231e158ca29f0024a357ff74a56271e",
+      "lineCount": 209,
+      "readRanges": [
+        [
+          1,
+          75
+        ]
+      ],
+      "sourceKind": "historical-local-report-reread",
+      "upstreamCurrentness": "No new upstream fetch implied by reading this report."
+    },
+    {
+      "path": "docs/research/updates/2026-10-28-execution-source-breadth.md",
+      "sha256": "70e6256c6ea1342b2bbc4a40b5336bebb46e142c6c3c3de5f5bc4386fcd29398",
+      "lineCount": 62,
+      "readRanges": [
+        [
+          1,
+          11
+        ],
+        [
+          31,
+          62
+        ]
+      ],
+      "sourceKind": "historical-local-report-reread",
+      "upstreamCurrentness": "No new upstream fetch implied by reading this report."
+    },
+    {
+      "path": "docs/research/CURRENT-SOURCE-REASSESSMENT-20261021.md",
+      "sha256": "2b89f3f9a4e6cf7f4f5aef305f297940f4f79873f07035aa2e36ac376421f550",
+      "lineCount": 215,
+      "readRanges": [
+        [
+          26,
+          36
+        ],
+        [
+          91,
+          98
+        ]
+      ],
+      "sourceKind": "historical-local-report-reread",
+      "upstreamCurrentness": "No new upstream fetch implied by reading this report."
+    },
+    {
+      "path": "docs/research/updates/2026-10-29-harmony-physical-input-costs.md",
+      "sha256": "e0fbd74ce10ff0eba6c14094a1e9f32223b989ac72229dcfcbb012b2c7e8c0da",
+      "lineCount": 37,
+      "readRanges": [
+        [
+          1,
+          37
+        ]
+      ],
+      "sourceKind": "historical-local-report-reread",
+      "upstreamCurrentness": "No new upstream fetch implied by reading this report."
+    }
+  ],
+  "historicalProjectsReselected": [
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "mobile-next/mobile-mcp",
+        "checkedAt": "2026-10-29T10:40:37.182273+00:00",
+        "head": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "6c945971b6b16832f7fa2a69ae23d33e8b9beb71",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-25-device-execution-performance.sources.json",
+        "updates/2026-10-25-device-waiting-review.sources.json",
+        "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+        "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-29-native-input-and-read-costs.sources.json"
+      ],
+      "recordedSourceFileCount": 17,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "mobile-next/mobilecli",
+        "checkedAt": "2026-10-29T05:11:28.333844+00:00",
+        "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+        "defaultRef": "refs/heads/main",
+        "exitCode": 0,
+        "error": null,
+        "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+        "changed": false,
+        "method": "git ls-remote HEAD; pinned source retrieval and explicit selected ranges",
+        "record": "updates/2026-10-28-execution-source-breadth.sources.json",
+        "runtimeExecuted": false,
+        "scope": "selected-source-call-chains"
+      },
+      "historicalSourceRecords": [
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json"
+      ],
+      "recordedSourceFileCount": 15,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "mobile-next/devicekit-ios",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "mobile-next/devicekit-ios",
+        "checkedAt": "2026-10-29T10:43:35.570372+00:00",
+        "head": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "9f0dd67710bf3a1847d990eb23adbbbdcbb46258",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-29-native-input-and-read-costs.sources.json"
+      ],
+      "recordedSourceFileCount": 5,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "droidrun/mobilerun",
+        "checkedAt": "2026-10-29T10:40:37.777049+00:00",
+        "head": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "11dcdebdec9ea99f172dd7e80af7ba1eadbeb6c8",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json"
+      ],
+      "recordedSourceFileCount": 30,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "droidrun/mobilerun-portal",
+        "checkedAt": "2026-10-29T10:40:38.131778+00:00",
+        "head": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "4962c54cb1c5a2b5b2f68e228bb91ffb33d2b113",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-25-device-execution-performance.sources.json",
+        "updates/2026-10-25-device-waiting-review.sources.json",
+        "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-29-native-input-and-read-costs.sources.json"
+      ],
+      "recordedSourceFileCount": 30,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "OpenMinis/iCTRL",
+        "checkedAt": "2026-10-29T10:40:37.307470+00:00",
+        "head": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "c1e4268859ba858d1579f7b846a56cb40641b7f6",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-24-decision-driven-testing.sources.json",
+        "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+        "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-28-ios-actionability-followup.sources.json",
+        "updates/2026-10-29-native-input-and-read-costs.sources.json"
+      ],
+      "recordedSourceFileCount": 33,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "mobile-dev-inc/Maestro",
+        "checkedAt": "2026-10-29T10:40:37.409929+00:00",
+        "head": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+        "defaultRef": "refs/heads/main",
+        "previousHead": "3fc4ef3fc408bc70ea9baf0bac0ff3e4b565710c",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-24-decision-driven-testing.sources.json",
+        "updates/2026-10-25-device-execution-performance.sources.json",
+        "updates/2026-10-25-device-waiting-review.sources.json",
+        "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+        "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-28-ios-actionability-followup.sources.json"
+      ],
+      "recordedSourceFileCount": 51,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "appium/appium-adb",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "appium/appium-adb",
+        "checkedAt": "2026-10-24T06:26:59.029007+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/master",
+        "head": "ba7ad47f5e1187073d520fcec1ace112d5e6f826",
+        "previousHead": null,
+        "changed": null
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json"
+      ],
+      "recordedSourceFileCount": 1,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "appium/appium-uiautomator2-driver",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "appium/appium-uiautomator2-driver",
+        "checkedAt": "2026-10-24T06:27:01.395045+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/master",
+        "head": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+        "previousHead": null,
+        "changed": null
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json"
+      ],
+      "recordedSourceFileCount": 2,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "appium/appium-xcuitest-driver",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "appium/appium-xcuitest-driver",
+        "checkedAt": "2026-10-24T06:27:02.166258+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/master",
+        "head": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+        "previousHead": "71ab559399ef0a88a337cfe781af9e1a8ba4205b",
+        "changed": true
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json"
+      ],
+      "recordedSourceFileCount": 2,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "danielpaulus/go-ios",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "danielpaulus/go-ios",
+        "checkedAt": "2026-10-26T10:54:38.198901+00:00",
+        "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+        "exitCode": 0,
+        "error": null,
+        "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+        "changed": false
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-26-native-failure-root-causes.md"
+      ],
+      "recordedSourceFileCount": 4,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "doronz88/pymobiledevice3",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "doronz88/pymobiledevice3",
+        "checkedAt": "2026-10-24T06:27:08.837767+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/master",
+        "head": "4b4e3c04b418d57f205924aae5e314979cc9ccb5",
+        "previousHead": "aa202727ca73834214d49824190771aca3b12a18",
+        "changed": true
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json"
+      ],
+      "recordedSourceFileCount": 1,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "openharmony/developtools_hdc",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "openharmony/developtools_hdc",
+        "checkedAt": "2026-10-24T06:27:28.193793+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/master",
+        "head": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+        "previousHead": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+        "changed": false
+      },
+      "historicalSourceRecords": [
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json"
+      ],
+      "recordedSourceFileCount": 17,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "openharmony/testfwk_arkxtest",
+        "checkedAt": "2026-10-29T10:40:38.235539+00:00",
+        "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+        "defaultRef": "refs/heads/master",
+        "previousHead": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+        "changed": false,
+        "exitCode": 0,
+        "error": null,
+        "method": "git ls-remote --symref HEAD; selected raw source files pinned to commit",
+        "record": "updates/2026-10-29-native-input-and-read-costs.sources.json",
+        "scope": "HEAD check only unless a reviewed function range is separately listed"
+      },
+      "historicalSourceRecords": [
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+        "updates/2026-10-25-device-execution-performance.sources.json",
+        "updates/2026-10-25-device-waiting-review.sources.json",
+        "updates/2026-10-25-execution-pipeline-comparison.sources.json",
+        "updates/2026-10-27-execution-reliability-and-webview.sources.json",
+        "updates/2026-10-27-harmony-lifecycle-focus.sources.json",
+        "updates/2026-10-28-execution-source-breadth.sources.json",
+        "updates/2026-10-29-harmony-physical-input-costs.sources.json",
+        "updates/2026-10-29-native-input-and-read-costs.sources.json"
+      ],
+      "recordedSourceFileCount": 33,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "mitmproxy/mitmproxy",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "mitmproxy/mitmproxy",
+        "checkedAt": "2026-10-24T06:27:22.711694+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/main",
+        "head": "7cb38827580fa8a87af28c43441ab11132747e4a",
+        "previousHead": "f6c166c1e69638f55090bd59da27714c47edba1b",
+        "changed": true
+      },
+      "historicalSourceRecords": [],
+      "recordedSourceFileCount": 0,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "httptoolkit/mockttp",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "httptoolkit/mockttp",
+        "checkedAt": "2026-10-24T06:27:16.364201+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/main",
+        "head": "10be5854b2164bda550eadb6dd0a89ef83167a3e",
+        "previousHead": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+        "changed": true
+      },
+      "historicalSourceRecords": [
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+      ],
+      "recordedSourceFileCount": 3,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "lqqyt2423/go-mitmproxy",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "lqqyt2423/go-mitmproxy",
+        "checkedAt": "2026-10-24T06:27:19.906528+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/main",
+        "head": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+        "previousHead": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+        "changed": false
+      },
+      "historicalSourceRecords": [
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+      ],
+      "recordedSourceFileCount": 4,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    },
+    {
+      "repository": "sinyu1012/proxypin-mcp-workbench",
+      "sourceKind": "historical-registry-and-report-reference",
+      "newUpstreamReadThisTask": false,
+      "lastRecordedRemoteCheck": {
+        "repository": "sinyu1012/proxypin-mcp-workbench",
+        "checkedAt": "2026-10-24T06:27:31.488802+00:00",
+        "exitCode": 0,
+        "error": null,
+        "defaultRef": "refs/heads/main",
+        "head": "690db55bbf862bbebff66b9017273e515e6ef241",
+        "previousHead": "690db55bbf862bbebff66b9017273e515e6ef241",
+        "changed": false
+      },
+      "historicalSourceRecords": [
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+      ],
+      "recordedSourceFileCount": 5,
+      "licensingReverifiedThisTask": false,
+      "limits": "Historical metadata copied from the registry; no claim that its lastRecordedRemoteCheck is current on 2026-11-11."
+    }
+  ],
+  "currentViloxSources": [
+    {
+      "path": "engine/internal/proxyroute/iospreparation/materials.go",
+      "sha256": "027dbaff8903d0ef722d21056b1fab2ca6a0fa0a7c2ff24f6018dab6ac2d8cb7",
+      "lineCount": 65,
+      "readRanges": [
+        [
+          1,
+          65
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Stable CA-only outer/inner profile identities; plan-specific guide; Installed/TrustVerified/ProfileSigned remain false. Frozen worker repair, parent review and delivery separate.",
+      "acceptance": "Parent inspected current source; isolated material/HTTP checks do not establish installed Engine, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/proxyroute/iospreparation/plan.go",
+      "sha256": "170915663de9545e013f073ce8beef8aa578c7cce39b014da04acea082c5515f",
+      "lineCount": 284,
+      "readRanges": [
+        [
+          1,
+          284
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Exact CA DER validation and separate limits for physical/manual versus shared-Mac simulator configuration.",
+      "acceptance": "Parent inspected current source; isolated material/HTTP checks do not establish installed Engine, device, business or performance acceptance."
+    },
+    {
+      "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCaptureService.kt",
+      "sha256": "fbb7f559c6910a8f66b6b7b4649ccc5c7531c6399e5c19436e9acfb8169eb2af",
+      "lineCount": 148,
+      "readRanges": [
+        [
+          1,
+          89
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Same selected-App VPN declares existing HTTP proxy on API29+; no runtime acceptance performed by this task.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/providers/android/device_stream.go",
+      "sha256": "fcc766f508aff5e8635c31eebfa44a5f2b5a4c1baf12c1d4df518abbf4d9ed37",
+      "lineCount": 72,
+      "readRanges": [
+        [
+          1,
+          72
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Pinned ADB service stream carrier.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/providers/device_stream_apple.go",
+      "sha256": "424f8bcdd567c114851252eabc4e9b0f2f051e71983cf04a9d8a0e8576edda6a",
+      "lineCount": 186,
+      "readRanges": [
+        [
+          1,
+          186
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Existing pairing is read, physical USBMux versus simulator shared-host.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/providers/harmony/device_stream.go",
+      "sha256": "e6566456b440b010683e4d64712e9390ff28ca003a360c15fe94ba6ed435177c",
+      "lineCount": 226,
+      "readRanges": [
+        [
+          1,
+          28
+        ],
+        [
+          29,
+          81
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Forward carrier tuple ownership and plan; remainder not newly reviewed.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/providers/wireless.go",
+      "sha256": "8bbe045832bdc0848b7ba26417b8e242847f8a535d45d6f0ae2873483d6f5b59",
+      "lineCount": 154,
+      "readRanges": [
+        [
+          1,
+          125
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Explicit Android/Harmony platform wireless path, not a universal Agent QR contract.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/api/device.go",
+      "sha256": "8cee551312dabb7f0500d110395bf4bf9fdbecf01178f831da35a466a07c304c",
+      "lineCount": 218,
+      "readRanges": [
+        [
+          1,
+          65
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Official wireless/preparation API dispatch.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/providers/android/native_endpoint.go",
+      "sha256": "46c1dcd2307f5ce9d2af60b3a65741d60d6eb0cb63f0c3fe3f0fe9937917a541",
+      "lineCount": 54,
+      "readRanges": [
+        [
+          1,
+          54
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Current preparation-scoped diagnostic endpoint discovery, not fixed platform pairing identity.",
+      "acceptance": "Source inspection only; does not establish installation, runtime, device, business or performance acceptance."
+    },
+    {
+      "path": "engine/internal/netplane/capture_materials.go",
+      "sha256": "cd6d58c909c8ca70fbb043c57867edc1230a9ab65dfd0463e72bd1b007160293",
+      "lineCount": 193,
+      "readRanges": [
+        [
+          1,
+          193
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Actual session-owned static CA materials endpoint and QR, source admission retained; no fabricated device-browser route.",
+      "acceptance": "Parent source inspection and build only; installed/runtime/device acceptance pending."
+    },
+    {
+      "path": "device/harmony/entry/src/main/ets/networkcapture/CaptureClient.ets",
+      "sha256": "325d82420163064847088e04e6d32d4fd6c24363e23d7f51bfcd3764dde80250",
+      "lineCount": 399,
+      "readRanges": [
+        [
+          1,
+          399
+        ]
+      ],
+      "sourceKind": "current-Vilox-source-read",
+      "conclusion": "Original consent first UI handoff, durable one-dispatch claim and Stop admission; no replay of old pending consent.",
+      "acceptance": "Parent source inspection and build only; installed/runtime/device acceptance pending."
+    }
+  ],
+  "materialVerification": {
+    "evidenceRoot": ".checks/proxy-research-20261111/stable-ca-materials/",
+    "files": [
+      "freeze.json",
+      "contract-review.md",
+      "generated/generation-receipt.json",
+      "plist-independent-parsing.json"
+    ],
+    "level": "Isolated actual material generation and independent plist/certificate parsing, plus scoped Go build. No unit test, installation or device TLS acceptance.",
+    "assertions": [
+      "Same exact CA across two different plans yields identical CA profile bytes and outer/inner identity.",
+      "Different CA changes both profile and root payload identities.",
+      "Profile has only public root CA payload; no private key, Wi-Fi or proxy payload.",
+      "Guide remains plan-specific and does not report installed or target-App trust success."
+    ]
+  },
+  "decisions": [
+    {
+      "id": "separate-three-connection-relations",
+      "decision": "adopt concept",
+      "evidence": [
+        "upstream-02",
+        "upstream-04",
+        "upstream-15",
+        "engine/internal/providers/wireless.go"
+      ],
+      "implementationStatus": "Existing platform wireless and CA material domains inspected; no universal Agent QR introduced."
+    },
+    {
+      "id": "one-capability-owner-distinct-carriers",
+      "decision": "retain",
+      "evidence": [
+        "historicalReportsRead",
+        "currentViloxSources"
+      ],
+      "implementationStatus": "Platform-specific carriers exist; six-device runtime acceptance is outside this task."
+    },
+    {
+      "id": "standard-proxy-declaration-with-TUN",
+      "decision": "adopt within existing VPN lifecycle and selected-App scope",
+      "evidence": [
+        "upstream-19",
+        "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCaptureService.kt"
+      ],
+      "implementationStatus": "Present in current source; this research does not certify actual source attribution or coverage."
+    },
+    {
+      "id": "stable-CA-material-identity",
+      "decision": "implemented at material owning layer",
+      "evidence": [
+        "engine/internal/proxyroute/iospreparation/materials.go",
+        "materialVerification"
+      ],
+      "implementationStatus": "Worker source frozen; independent material checks completed; parent review/deployment separate."
+    },
+    {
+      "id": "reliable-authoring-and-trace-cache",
+      "decision": "study only; do not copy assumptions",
+      "evidence": [
+        "primaryEngineeringArticle",
+        "upstream-11",
+        "upstream-12",
+        "upstream-13"
+      ],
+      "implementationStatus": "No new author API, cache, visual-first rule, retry or verdict behavior introduced."
+    },
+    {
+      "id": "no-second-network-owner-or-cloud-requirement",
+      "decision": "do not adopt",
+      "evidence": [
+        "upstream-08",
+        "upstream-09",
+        "docs/research/CURRENT-SOURCE-REASSESSMENT-20261021.md"
+      ],
+      "implementationStatus": "No new service or cloud execution dependency introduced."
+    }
+  ],
+  "limits": [
+    "Retrieved files are not a complete repository audit.",
+    "Historical source and registry remote checks are not newly verified latest HEADs.",
+    "A CA installation material QR is not an ADB/Xcode/HDC pairing QR or Agent-control pairing.",
+    "Stable CA, exported CA, installed trust and ordinary target-App TLS acceptance are separate facts.",
+    "No performance ranking, complete six-mode wireless claim, or new acceptance gate is introduced.",
+    "Droidline native input and complete VPN dataplane, tester replay execution and TestSprite cloud engine were not fully reviewed.",
+    "Current platform carrier inspection does not cover every control/network call path.",
+    "No implementation copied from upstream by this documentation task."
+  ],
+  "localSourceVerification": {
+    "verifiedAt": "2026-11-11T19:20:30.836724+00:00",
+    "all22FilesPresent": true,
+    "allSha256Match": true,
+    "allByteLengthsMatch": true,
+    "allActualLineCountsMatch": true,
+    "allReadRangesWithinActualFiles": true,
+    "receipt": ".checks/proxy-research-20261111/draft/source-files-verification.json",
+    "correction": "The original 18 selected files already had local paths. The four additional API reads were previously in-memory-only with rawFileRetained=false; their exact pinned raw files are now retained under draft/upstream-sources. This does not expand claimed read ranges or imply upstream execution.",
+    "additional12FilesPresentAndHashesVerified": true,
+    "parentAdditionalReviewRoots": [
+      ".checks/proxy-research-20261111/current-mobile-next/",
+      ".checks/proxy-research-20261111/current-mobilerun-ictrl/"
+    ]
+  },
+  "platformPrimaryReferences": [
+    {
+      "url": "https://developer.android.com/studio/run/device.html",
+      "facts": "Android 11+ official wireless pairing using pairing code or QR; platform pairing separate from Agent."
+    },
+    {
+      "url": "https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/dev/adb_wifi.md",
+      "facts": "TLS pairing and connect are different mDNS services; not legacy adb tcpip."
+    },
+    {
+      "url": "https://help.apple.com/xcode/mac/current/en.lproj/dev3e2f4ee6d.html",
+      "facts": "Xcode paired device network connection uses Bonjour or explicit IP."
+    },
+    {
+      "url": "https://github.com/openharmony/developtools_hdc",
+      "facts": "Official HDC carrier; installed HDC and OS capabilities must be checked separately."
+    }
+  ],
+  "implementationVerification": {
+    "materials": ".checks/proxy-research-20261111/material-route/freeze.json",
+    "actualHttpReads": ".checks/proxy-research-20261111/material-route/http-receipt.json",
+    "harmonyParentReview": ".checks/bilibili-six-device-closeout/harmony-consent-ui-handoff/parent-review.json",
+    "harmonyPackageParentReview": ".checks/bilibili-six-device-closeout/harmony-consent-ui-handoff/final-package/parent-package-review.json",
+    "deviceAcceptance": false
+  },
+  "iosCapturePrimarySources": {
+    "fetchedAt": "2026-11-12T06:24:18.692114+00:00",
+    "sources": [
+      {
+        "name": "packet-tunnel",
+        "url": "https://developer.apple.com/tutorials/data/documentation/networkextension/nepackettunnelprovider.json",
+        "status": 200,
+        "bytes": 45591,
+        "sha256": "ff5075a4beed38664972ebc03fec5d15c4f004b48d51cf9bf646fa9d5d367ebf",
+        "path": ".checks/proxy-research-20261111/ios-capture-alternatives/packet-tunnel.json"
+      },
+      {
+        "name": "app-proxy",
+        "url": "https://developer.apple.com/tutorials/data/documentation/networkextension/neappproxyprovider.json",
+        "status": 200,
+        "bytes": 43503,
+        "sha256": "ab809ea4cbdbf1589e52ac4a9f70a504fd602d223c78bd78918c4f2e37e75b49",
+        "path": ".checks/proxy-research-20261111/ios-capture-alternatives/app-proxy.json"
+      },
+      {
+        "name": "deployment",
+        "url": "https://developer.apple.com/tutorials/data/documentation/technotes/tn3134-network-extension-provider-deployment.json",
+        "status": 200,
+        "bytes": 37172,
+        "sha256": "60526feb764ebfffffac0ffccb44c69538a4698df0141f2527bf10886c4f37a0",
+        "path": ".checks/proxy-research-20261111/ios-capture-alternatives/deployment.json"
+      },
+      {
+        "name": "packet-usecases",
+        "url": "https://developer.apple.com/tutorials/data/documentation/technotes/tn3120-expected-use-cases-for-network-extension-packet-tunnel-providers.json",
+        "status": 200,
+        "bytes": 23343,
+        "sha256": "b2323c3b38ac8ad77a140dd2b044a361dc4f79c1c47d7ac94b4e9abf23f9f2e8",
+        "path": ".checks/proxy-research-20261111/ios-capture-alternatives/packet-usecases.json"
+      },
+      {
+        "name": "vpn-overview",
+        "url": "https://support.apple.com/guide/deployment/vpn-overview-depae3d361d0/web",
+        "status": 200,
+        "bytes": 828792,
+        "sha256": "44377e29f20f3fa5b4c355556b26d503f9c8b53ddde0d8576e27d6ccccfe3539",
+        "path": ".checks/proxy-research-20261111/ios-capture-alternatives/vpn-overview.html"
+      }
+    ],
+    "level": "Official primary source content retrieved and read; not implemented PacketTunnel/MDM/device acceptance.",
+    "decisions": [
+      "iOS capture is not limited to manual Wi-Fi proxy",
+      "Per-app PacketTunnel/AppProxy requires managed device and MDM-installed target apps",
+      "No implicit device-wide capture to simulate per-App parity",
+      "Real remote Engine gateway required for any future supported PacketTunnel design",
+      "CA trust and App TLS remain separately evidenced"
+    ]
+  }
+}

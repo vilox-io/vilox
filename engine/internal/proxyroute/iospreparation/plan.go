@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
@@ -62,19 +61,13 @@ func newPlan(req Request, snap Snapshot) (Plan, error) {
 	if err != nil || !bytes.Equal(cert.Raw, req.CADER) || !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign == 0 || cert.CheckSignatureFrom(cert) != nil || time.Now().Before(cert.NotBefore) || !time.Now().Before(cert.NotAfter) || hashBytes(req.CADER) != b.CASHA256 {
 		return Plan{}, fmt.Errorf("%w: CA", ErrInvalid)
 	}
-	p := Plan{ID: randomID(), CreatedAt: now(), Binding: b, BindingHash: BindingHash(b), Original: snap, CADER: append([]byte(nil), req.CADER...), DeliveryURL: req.DeliveryURL, Changes: []Change{}, Limitations: []string{
+	p := Plan{ID: randomID(), CreatedAt: now(), Binding: b, BindingHash: BindingHash(b), Original: snap, CADER: append([]byte(nil), req.CADER...), Changes: []Change{}, Limitations: []string{
 		"Proxy configuration is not target-App TLS acceptance; certificate pinning and custom network stacks may bypass or reject it.",
 		"A shared proxy listener does not attribute unrelated traffic to the selected App.",
 		"CA installation and trust are not performed by this module.",
 	}}
-	if p.DeliveryURL != "" {
-		u, e := url.Parse(p.DeliveryURL)
-		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-			return Plan{}, ErrInvalid
-		}
-	}
 	if b.RuntimeKind == "physical" {
-		if len(req.ServiceIDs) != 0 || p.DeliveryURL == "" {
+		if len(req.ServiceIDs) != 0 {
 			return Plan{}, ErrInvalid
 		}
 		p.Scope = "physical-manual"

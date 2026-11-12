@@ -1,5 +1,5 @@
 {
-  "planSha256": "0c51b64784336c937d5a3712333c487629562b22ce4a22edc1fa78c29c0978e1",
+  "planSha256": "89c2dbe652b980c7b4b0caa97e5eb1e27a0c1c3723413cfc48648985375e3fe8",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -2791,19 +2791,20 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-11T12:44:17.076530+00:00",
+    "updatedAt": "2026-11-11T19:58:19.621615+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "77347ec937c4e568b032443d2e2e4b65cc0beda6",
-    "main": "77347ec937c4e568b032443d2e2e4b65cc0beda6",
-    "mode": "Lab迁移、六设备适用回归与十卡本地交付复核完成",
-    "overall": "Lab已成为唯一维护的自有靶场，Demo源码、服务、case、插件样例及六设备App已移除，原工作区通过正式入口归并。当前主用例三模拟器各57/57、三真机各55/55，共336格、1284项检查通过；十张待复核卡已按原条款完成本地父审。",
-    "next": "本轮无剩余待跑或人工确认项。当前main工作树尚未提交；提交、推送或合并需单独的Git交付指令。",
+    "head": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
+    "main": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
+    "mode": "B站业务与六端连接／抓包／无线改进进行中",
+    "overall": "此前 Lab 迁移和十卡本地验收已在其原证据范围闭合；当前新增业务与连接Goal尚未完成，不能把历史336格外推给新安卓真机或新运行包。",
+    "next": "先完成 Android 主题导航定向复验与无线首次接入实现；继续原 iOS 配置回执和鸿蒙 VPN 确认。新安卓等待其首次协议选择，vivo已由用户取走，不操作。",
     "scope": [
-      "当前Lab主用例57条，保存AI两条保留模拟器适用范围；三模拟器各57格、三真机各55格，合计336格实际通过。",
-      "期限/遮挡另计42格：30原始pass、6fail、6incomplete；12个负例行为经父审合格，保持原判。扩展样例三模拟器3/3，独立Settings一条完整业务原11检查通过。",
-      "最新同源Engine/CLI/Studio build 1086c4c15f3b4f9ba43ac3ba79545284已安装并实际使用；定向66格及独立App复验完成，不宣称同一最终构建全量336格重跑。",
-      "原480格含已删除Demo，只保留历史；原协议/故障/性能收据不重标为本次新运行，也不外推原70条B站业务全部通过。"
+      "保留此前 Lab 336格、十卡父审及原始失败／未知记录，全部按原构建和设备身份追溯。",
+      "当前Android模拟器27条业务实际0通过、6失败、21未确定；170项检查通过、18失败、853未执行，不换算成业务通过。",
+      "新Android真机ANA_AN00在user10接入Agent；原vivo通过记录不能替代新机业务验收。",
+      "Engine／CLI候选38299fc3已安装；Studio仍是之前客户端产物，不宣称三者属于同一新构建。",
+      "无Mac全局代理改动，无App请求改写，无未知输入重放；既有 scoped capture 按原操作对账。"
     ],
     "historicalMatrix": [
       {
@@ -2843,26 +2844,27 @@
     ],
     "stages": [
       {
-        "name": "Lab与独立App",
-        "tasks": "336格主用例、42格期限/遮挡、3格扩展、独立Settings原11断言完成；逐格证据及原始失败保留",
-        "exit": "已完成父审，未通过的诊断不混入业务通过数"
+        "name": "此前Lab范围",
+        "tasks": "Lab迁移336格及十卡原收据保留",
+        "exit": "有界验收已闭合，不覆盖当前新目标"
       },
       {
-        "name": "十卡与本地交付",
-        "tasks": "同源运行包/Studio换装、公共CLI/MCP、真实Studio和离线ZIP、十卡原条款复核",
-        "exit": "十卡本地复核完成；无当前阻塞"
+        "name": "业务和设备",
+        "tasks": "六端Agent连接已建立；当前Android业务6fail/21undetermined；新机已替换vivo",
+        "exit": "原定义业务与资源闭合尚待完成"
       },
       {
-        "name": "资源与文档",
-        "tasks": "临时抓包/路由结束、6台ready且无hold/input/fence；9条旧失败非关键fixture收据仍保留原未知",
-        "exit": "原结果未改写；生成和链接检查完成后交付"
+        "name": "连接与抓包设计实施",
+        "tasks": "34份源码研究、稳定CA材料身份、Android用户归属、首次无线接入",
+        "exit": "实现与实际验收分开登记，当前Goal进行中"
       }
     ],
     "handoff": [
-      "先读本清单当前Lab迁移验收和ten-card-final-parent-review.json。",
-      "原失败和未知不得重写或自动重放；当前设备可用性与历史操作结果分开。",
-      "已安装build 1086c4c1；336格来自明确运行与修正补验并集，最新候选另有66格定向复验。",
-      "不新增兼容reader、旧App别名或Lab特判；后续只维护Lab。"
+      "先读当前业务与连接状态及 sealed report，历史Lab结论只按其原范围使用。",
+      "Android主题author修复需从My定向复验，再继续后继独立用例；视觉原断言保留。",
+      "新增无线首次接入与冻结Android用户工具路径均需父审、构建及实际证据，不能按DTO或文档标完成。",
+      "vivo已撤出；新安卓首启协议及macOS原抓包配置确认尚待答复。",
+      "所有设备/共享运行时由父线程操作，子线程仅源码与调研。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
     "snapshotNote": "源码冻结3727353e…对应实际安装物；当前父审来自真实CLI/MCP/Studio和六设备。mutable进度文档在收据后更新，不修改原构建收据。",
@@ -2905,16 +2907,22 @@
       "originalDeadlineMet": false,
       "completionEvidenceAt": "2026-11-11T06:40:37.526714+00:00",
       "boundary": "Original six-hour deadline elapsed; user subsequently explicitly resumed completion. This receipt records later completion rather than backdating acceptance."
+    },
+    "currentEngineCliCandidate": {
+      "buildId": "38299fc3a3a541338bc1e3216d17afc1",
+      "sourceHash": "8ab4fe4d8337a96f98816f0575e3d17f44d24bc8ac49656c9ee896ff925f4e1d",
+      "receipt": ".checks/bilibili-six-device-closeout/android-user-context-runtime/build-receipt.json",
+      "boundary": "Engine/CLI installed; current lifecycle/wireless source edits not yet included; Studio unchanged"
     }
   },
   "currentAcceptance": {
-    "state": "lab_consolidation_local_goal_closed",
-    "updatedAt": "2026-11-11T12:44:17.076530+00:00",
+    "state": "business_and_connectivity_goal_in_progress",
+    "updatedAt": "2026-11-12T09:49:40.705840+00:00",
     "currentWholeProductAccepted": false,
-    "currentGoalScopeClosed": true,
-    "currentNonphysicalDeliveryAccepted": true,
-    "currentSimulatorBehaviorConfirmed": true,
-    "physicalDevicesAcceptedThisGoal": true,
+    "currentGoalScopeClosed": false,
+    "currentNonphysicalDeliveryAccepted": false,
+    "currentSimulatorBehaviorConfirmed": false,
+    "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
     "previousAcceptedScope": {
       "state": "agreed_nonphysical_local_delivery_accepted",
@@ -3041,15 +3049,14 @@
     "acceptanceScope": "当前Lab六设备主矩阵336格、期限/遮挡42格、三模拟器扩展3格、独立Settings业务1格及十卡本地交付复核。",
     "wholeProductClaimBoundary": "本轮Lab迁移及十卡本地交付范围已闭合。原70条B站业务、未测宿主、任意私有拦截、整体性能提速与生产发布均不由本轮外推。336主格是明确修正补验并集；最新包有66项受影响流程复验。",
     "latestInstalledCandidate": {
-      "stage": "installed_and_actual_runtime_verified",
-      "buildId": "1086c4c15f3b4f9ba43ac3ba79545284",
-      "sourceTreeSha256": "3727353edde266203ca6cfe614b90cb3f6783f5280d5f540a76d27f5b9301180",
-      "runtimeId": "runtime_610ff912d34bcfa0850421efbdfe1cea",
-      "installationId": "install_43ce87c7947d99d2eee36c8cc653bffc",
-      "buildReceipt": ".checks/lab-closeout/condition-app-delivery/build-receipt.json",
-      "studioReceipt": ".checks/lab-closeout/condition-app-studio-final/build-receipt.json",
-      "review": ".checks/lab-closeout/final-resources-public-parent-review.json",
-      "boundary": "同源Engine/CLI/Studio已实际换装并打开；Studio、CLI和新MCP读到同一runtime。最终包完成66格就绪/期限/遮挡定向复验和独立Settings原11检查；336主格保留首轮及修正补验各自定义/构建来源。"
+      "stage": "installed_targeted_runtime_acceptance",
+      "buildId": "a9981bdb73574925a6d6e76cba258b0d",
+      "sourceTreeSha256": "f031cd631bf67744bf5db65a1a3f13f9b74a7c50679eaf9d84172fe1d57424e1",
+      "runtimeId": "runtime_43b82c461d19ceee9eba26010e730136",
+      "installationId": "install_e1092b2282905df5c8d9591fd257620a",
+      "buildReceipt": ".checks/bilibili-six-device-closeout/functional-parity-closure-runtime/build-receipt.json",
+      "studioReceipt": ".checks/bilibili-six-device-closeout/functional-parity-closure-studio/build-receipt.json",
+      "boundary": "当前运行包的定向验收包括 iOS 真机/模拟器 App 管理激活后直接读取完整树且不重启既有进程、Android 原封存 Run 重启后的正式资源关闭。鸿蒙正常捕获/关闭由同 native source d2be 的上一同源运行包实际验证；不把历史 Lab 或业务结果算作当前全量重跑。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": false,
     "workflowAcceptance": {
@@ -3919,6 +3926,272 @@
         "M8-03"
       ],
       "rawFailuresUnchanged": true
+    },
+    "previousLabGoal": {
+      "state": "lab_consolidation_local_goal_closed",
+      "completedAt": "2026-11-11T12:44:17.076530+00:00",
+      "scope": "此前 Lab 336 格与十卡的有界本地验收，不包括本次新安卓真机、B站完整业务、无线及抓包架构新Goal。",
+      "sourceHead": "77347ec937c4e568b032443d2e2e4b65cc0beda6"
+    },
+    "businessAndConnectivity": {
+      "baselineCommit": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
+      "deviceOwner": "parent",
+      "excludedDevice": null,
+      "androidPhysical": {
+        "deviceId": "device_3a44c47d72f42ea4547f8200bf8ff768",
+        "model": "V2183A",
+        "agentConnected": true,
+        "runtimeCandidate": "9d6f28ec75fb4397802ec603ffcc8324",
+        "currentReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-official-cli-prepare.json",
+        "realSearchSubmitted": true,
+        "businessAccepted": false,
+        "tlsAccepted": false,
+        "tlsReason": "140 actual HTTPS flows after user CA install and clean App restart; 138 HTTP200,1 HTTP301,1 HTTP404; source attribution and exact business checks remain separate.",
+        "materialsApiAndActualEngineHttpVerified": true,
+        "materialsReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-materials-engine-http-review.json",
+        "caInstalledReportedByUser": true,
+        "httpsObservedAfterRestart": 140,
+        "httpsEvidence": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-after-ca-https-flows-readonly.json"
+      },
+      "androidSimulatorLatestRun": {
+        "runId": "run_9cb861762711bceb2cf9d625720d75ab",
+        "definitionHash": "86b7c4069b7827277129e14fc4f8d7f5872127fe98c130373a738577078e4523",
+        "pass": 0,
+        "fail": 6,
+        "undetermined": 21,
+        "checks": {
+          "pass": 170,
+          "fail": 18,
+          "notRun": 853
+        },
+        "nativeInputsSettled": 84,
+        "evidenceIssues": [],
+        "networkSessionClosed": true,
+        "report": ".checks/bilibili-six-device-closeout/current-business-observations/android-sim-business-sealed-report.json",
+        "rootCause": "First six retain visual failures. Seventh navigated to My for App theme; obsolete locator failed before originalNight assignment, cleanup left later cases outside search. Author fix awaits actual targeted acceptance."
+      },
+      "iosSimulatorPending": "Previously approved original capture session formally closed after Engine recovery; new targeted capture not yet prepared; original OS confirmation does not prove App TLS.",
+      "harmonyPhysicalPending": "Auto system-consent/start and real HTTPS200 after old proxy disabled are evidenced; original Stop remains stopping after TUN/packet workers exited. VPN resource retirement still unconfirmed; exact original Stop retained, no replay.",
+      "research": "34 selected files at fixed commits across 10 repositories; no upstream runtime/performance comparison; see docs/research/updates/2026-11-11-device-connections-and-capture.md",
+      "androidSimulatorAuthorContractRun": {
+        "runId": "run_d83aae69ebd4dd10d73ab3b6699dde48",
+        "definitionHash": "ddc86bb61add1d024fe3261280ae80b62cdcf9f0a2cc49cdca2fd3f79e4903a7",
+        "verdicts": {
+          "undetermined": 23,
+          "incomplete": 1
+        },
+        "remainingCells": "3 cancelled before attempts; inspect matrix for exact cell state",
+        "accepted": false,
+        "cause": "Author added10 queries to an interface limited to8. Parent cancelled run and exact owned network session closed normally. No new business result established.",
+        "receipt": ".checks/bilibili-six-device-closeout/android-theme-navigation/invalid-parameters-final-report.json",
+        "repairPending": true
+      },
+      "androidSimulatorRepairRun": {
+        "runId": "run_31fdaadb1f3d433e81e7e423431933aa",
+        "definitionHash": "09d2324468fb143e684181213febb97e3a8b81cb7f47ab716b99a01989a28591",
+        "state": "sealed",
+        "accepted": false,
+        "sourceSha256": "c72bb105c9ada5fdc2bac98688cb69cced0467a39b2a396a87e0801b551fe8d3",
+        "registrationOptionsAndAssertionsUnchanged": true,
+        "resolveBatches": [
+          8,
+          2
+        ],
+        "parentReview": ".checks/bilibili-six-device-closeout/android-resolve-batch-repair/parent-manifest-review.json",
+        "verdicts": {
+          "fail": 7,
+          "undetermined": 14,
+          "pass": 5
+        },
+        "matrixStates": {
+          "finished": 26,
+          "not_started": 1
+        },
+        "parentFinalReview": ".checks/bilibili-six-device-closeout/android-resolve-batch-repair/parent-final-review.json"
+      },
+      "nativeReadSessionTransition": {
+        "source": ".checks/bilibili-six-device-closeout/android-resolve-batch-repair/native-session-transition-events-readonly.json",
+        "oldSession": "18f69b6986c1491f876424cac86a9c51",
+        "freshSession": "11cf3beab10b4adea0232af9cf31da5f",
+        "drained": true,
+        "resumed": true,
+        "inputReplayed": false,
+        "eventSeqs": [
+          4418751,
+          4418752
+        ]
+      },
+      "harmonyConsentUIHandoff": {
+        "sourceReview": ".checks/bilibili-six-device-closeout/harmony-consent-ui-handoff/parent-review.json",
+        "packageReview": ".checks/bilibili-six-device-closeout/harmony-consent-ui-handoff/final-package/parent-package-review.json",
+        "nativeSourceHash": "a825c638f2e5666f3254f6eea06d30dfeb9175cec30a78b61d4b346e79b7030e",
+        "originalSessionClosed": true,
+        "runtimeAccepted": false
+      },
+      "row69OracleReview": {
+        "report": ".checks/bilibili-six-device-closeout/row69-visual-contract-review/review.md",
+        "parentViewedOriginalAndCurrent": true,
+        "finding": "Visual gap alone cannot establish extra placeholder row; original normal controls and native layout allow bottom-anchored whitespace. Prior raw failures preserved, not accepted as confirmed App defects. Proposed author correction pending frozen-run completion; no unsupported pass."
+      },
+      "materialPageImplementation": {
+        "source": ".checks/proxy-research-20261111/material-route/freeze.json",
+        "isolatedActualHttp": ".checks/proxy-research-20261111/material-route/http-receipt.json",
+        "boundary": "Production static constructor/matcher/writer extracted and exercised over actual TCP; not installed Engine DB admission or phone browser/TLS acceptance.",
+        "installed": false
+      },
+      "physicalTargetsCurrent": "User returned vivo; use vivo/iPhone/Harmony, not replacement Huawei for current three-target priority",
+      "iphonePhysical": {
+        "deviceId": "device_437fdd25860412bcf48d4833f5923f4b",
+        "agentConnected": true,
+        "preparationId": "prepare_0b526b8b0f145bc42d766cd0aabbd984",
+        "officialCarrierTransport": "wired",
+        "wirelessAccepted": false,
+        "receipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-official-cli-prepare.json",
+        "pending": "CoreDevice launch did not establish a fresh XCTest snapshot; explicit formal Native launch settled and actual Bilibili tree now complete. Cause at OS launch/XCTest session boundary still to distinguish; no fallback read or repeated unknown input.",
+        "freshNativeObservation": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-after-native-launch-observation.json"
+      },
+      "harmonyPhysicalReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/harmony-capture-r2-original-consent-readback.json",
+      "nativeAppCaMaterialCompletion": {
+        "source": ".checks/proxy-research-20261111/native-app-ca-materials/freeze.json",
+        "parentReview": ".checks/proxy-research-20261111/native-app-ca-materials/parent-review.json",
+        "state": "source_built_parent_reviewed_package_build_running",
+        "runtimeAccepted": false,
+        "scope": "Android and Harmony native App-VPN share exact CA export; fixes Harmony materials unavailable; original captures not replayed."
+      },
+      "wirelessImplementationBoundary": {
+        "android": "Installed first mDNS/pair/connect API; actual discover returns empty services, pairing not accepted",
+        "ios": "Uses paired Apple CoreDevice carrier; actual current transport wired, no custom ADB-style pair and no wireless runtime acceptance",
+        "harmony": "Existing official HDC address-based wireless carrier requires prepared executor; current physical carrier USB, wireless runtime acceptance pending"
+      },
+      "threePlatformWirelessImplementation": {
+        "state": "installed_and_readonly_discovery_ui_verified_harmony_host_label_source_correction_pending",
+        "schemaHash": "aac63721eb84cc528a02693de4df5d2ecd3be8246d7a282708500ab2b5416cfa",
+        "backendReview": ".checks/proxy-research-20261111/three-platform-wireless/parent-review.json",
+        "uiReview": ".checks/bilibili-six-device-closeout/wireless-ui-three-platform-20261111/source-receipt.json",
+        "platforms": [
+          "android",
+          "ios",
+          "harmony"
+        ],
+        "oldPublicAliasRetained": false,
+        "actualWirelessAccepted": false,
+        "actualDiscoveryResults": {
+          "android": "no advertised services",
+          "ios": "paired USB device, not connected wirelessly; actual UI rejected wireless success",
+          "harmony": "USB and emulator candidates read; daemon hostname wrongly labeled local, corrected source pending replacement"
+        }
+      },
+      "agentFeatureParity": {
+        "scope": "Preparation, system authorization, capture/Mock, actual coverage, status and normal stop/restore; not visual parity",
+        "pureUiChangesReverted": true,
+        "iosDeviceVpnImplemented": false,
+        "iosPerAppManagedPrerequisiteSatisfied": false,
+        "iosSourceReview": ".checks/proxy-research-20261111/ios-capture-alternatives/fetch-receipt.json",
+        "harmonyRedundantAgentConfirmation": "actual same original request automatically reached systemConsent observed and capture active; no extra Agent tap",
+        "accepted": false,
+        "functionalDesign": "docs/PRODUCT-PLAN.md 三端Agent功能责任表",
+        "requiredFlows": [
+          "device connection/preparation",
+          "App control/inspection/recording/test",
+          "capture/Mock with actual coverage",
+          "actual state and uncertain effect reporting",
+          "owned stop and resource restoration"
+        ],
+        "androidNotification": "platform foreground-service requirement in system preparation, not a separate product feature",
+        "harmonyActualReceipt": ".checks/bilibili-six-device-closeout/harmony-consent-auto-handoff/actual-network-readback-after-authorize.json",
+        "vivoCurrentRun": "run_4fc420c54613d5073c081595fa198def",
+        "vivoBusinessPending": "新的搜索 capsule 导航已实证，p0/p1 的原输入、Mock、query 检查通过但像素 unverified；p2 固定录制窗口 complete=false。已定位窗口前10条 UDP connect 网络不可达错误缺少 setup 阶段事实，通用生产者修复进行中，原失败保留。",
+        "harmonyCaptureCloseAccepted": true
+      },
+      "iosPreparedLifecycleRepair": {
+        "sourceReview": ".checks/bilibili-six-device-closeout/ios-prepared-lifecycle-repair/parent-review.json",
+        "artifacts": ".checks/bilibili-six-device-closeout/ios-prepared-lifecycle-repair/final-package/parent-artifact-review.json",
+        "nativeOperation": "activate",
+        "reason": "CoreDevice management receipt did not align prepared XCTest observation; one native source preserves running App process and updates observed target",
+        "runtimeAccepted": true,
+        "evidence": ".checks/bilibili-six-device-closeout/ios-prepared-lifecycle-repair/actual-acceptance/runtime-acceptance-summary.json",
+        "targets": [
+          "ios:physical",
+          "ios:simulator"
+        ],
+        "behavior": "两次管理入口激活均 settled_ok，后续直接完整观察，无额外 native launch；真机 PID 2427、模拟器 PID 33740 分别保持不变。"
+      },
+      "completedAndroidRunCleanupRepair": {
+        "sourceReview": ".checks/proxy-research-20261111/android-completed-run-boot-closure/parent-review.json",
+        "oldRun": "run_31fdaadb1f3d433e81e7e423431933aa",
+        "proof": "Same verified hardware official ADB carrier, actual stable new kernel boot, old run/hold/session ownership; no manual release or old input/result/report rewrite",
+        "runtimeAccepted": true,
+        "repairParentReview": ".checks/proxy-research-20261111/android-completed-run-boot-closure/repair/parent-review.json",
+        "actualCancel": ".checks/proxy-research-20261111/android-completed-run-boot-closure/repair/actual-cancel-after-deploy.json",
+        "reportImmutability": ".checks/proxy-research-20261111/android-completed-run-boot-closure/repair/report-immutability.json",
+        "oldNetworkClosed": ".checks/proxy-research-20261111/android-completed-run-boot-closure/repair/old-network-close.json",
+        "boundary": "原 Run 的正式 cancel 和旧抓包会话关闭已成功，296条原输入及完整封存报告字节保持不变；不把历史未知输入改为成功。"
+      },
+      "nativeFinalWatermarkRepair": {
+        "files": [
+          "engine/internal/netplane/android_capture_journal.go",
+          "engine/internal/netplane/harmony_capture_journal.go"
+        ],
+        "reason": "No packet producers during prepared/consent does not mean lifecycle journal closed. Only closed+retired fixes final watermark; monotonic journal/owner checks retained.",
+        "runtimeAccepted": false
+      },
+      "harmonyStopOutstanding": {
+        "requestId": "capture_stop_46b5a900e6cd19f50aa2a18998b86972",
+        "record": ".checks/bilibili-six-device-closeout/harmony-consent-auto-handoff/original-stop-record-readonly.json",
+        "sourceReview": ".checks/bilibili-six-device-closeout/harmony-consent-auto-handoff/original-stop-owner-review/review.md",
+        "packetWorkersJoined": true,
+        "tunClosed": true,
+        "vpnResourceRetirementProven": false,
+        "status": "original_unknown_preserved_source_formally_retired",
+        "sourceRetirementClosed": ".checks/bilibili-six-device-closeout/harmony-consent-auto-handoff/formal-source-retirement-continuation.json"
+      },
+      "harmonyNormalStopAcceptance": {
+        "runtimeAccepted": true,
+        "nativeSourceHash": "d2be3b53c68460ba59f9a043b1a84fa8736463fabe5b7f5899c6dde1eb7ea026",
+        "target": "harmony:physical",
+        "httpsFlows": 66,
+        "https200": 66,
+        "normalCloseSeconds": 3.51,
+        "closeReceipt": ".checks/bilibili-six-device-closeout/harmony-destroy-lifetime-repair/actual-acceptance/phone-normal-close.json",
+        "nativeRecord": ".checks/bilibili-six-device-closeout/harmony-destroy-lifetime-repair/actual-acceptance/phone-final-native-record-readonly.json",
+        "boundary": "一次 normal Close 返回 closed；原 Stop completed，TUNclosed/producersRetired true，事件水位19/19；不替代原失败或六端 Mock/业务验收。"
+      },
+      "vivoRequestWindowDiagnosis": {
+        "report": ".checks/proxy-research-20261111/android-current-request-window/diagnosis.json",
+        "sourceRepair": "in_progress",
+        "originalRunReclassified": false
+      },
+      "androidSimulatorUdpSetupRepair": {
+        "sourceRepair": ".checks/proxy-research-20261111/android-current-request-window/repair/freeze.json",
+        "runtimeBuild": ".checks/bilibili-six-device-closeout/udp-setup-runtime/build-receipt.json",
+        "sourceHash": "0902160e73d38f8633d8c5a00840226a36864fab1e73c63ba6555b2fbcb6e82e",
+        "targetRun": "run_135f632d2b4be4e822ef704a16f51ef7",
+        "p2Window": ".checks/bilibili-six-device-closeout/udp-setup-runtime/p2-window-r2-body.json",
+        "p2WindowComplete": true,
+        "p2FlowRule": "business_96-style0-quality-r2-title-long",
+        "p2FlowStatus": 200,
+        "p2AuthorStatus": "undetermined_after_window; later visual/model operation returned INVALID_METHOD_PARAMETERS",
+        "historicalRunReclassified": false,
+        "boundary": "UDP setup facts now distinguish pre-application dial failures from relay failures; true network errors remain evidence and are not treated as HTTP success."
+      },
+      "sixTargetPreparation": {
+        "android-sim": ".checks/bilibili-six-device-closeout/udp-setup-runtime/android-sim-prepare.json",
+        "harmony-phone": ".checks/bilibili-six-device-closeout/udp-setup-runtime/harmony-phone-prepare.json",
+        "harmony-sim": ".checks/bilibili-six-device-closeout/udp-setup-runtime/harmony-sim-prepare.json",
+        "ios-phone": ".checks/bilibili-six-device-closeout/udp-setup-runtime/ios-phone-prepare.json",
+        "ios-sim": ".checks/bilibili-six-device-closeout/udp-setup-runtime/ios-sim-prepare.json",
+        "vivo": ".checks/bilibili-six-device-closeout/udp-setup-runtime/vivo-preparations-after-retry.json",
+        "vivoBlocker": "ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED after two attempts; formal preparation resource close completed; no further unknown install replay."
+      }
+    },
+    "currentEngineCliCandidate": {
+      "buildId": "25450e305eff45349f230e02074e229b",
+      "sourceTreeSha256": "c34c0c7285893f4209285c3f6868f93c049c5ac0cf9ca148876c483bbde0f048",
+      "runtimeId": "runtime_fcfb445e7d7d762671a71f588a5e30ae",
+      "state": "ready",
+      "installedReceipt": ".checks/bilibili-six-device-closeout/three-platform-wireless-runtime/engine-start.json",
+      "boundary": "Engine/CLI/Studio same built source; actual platform discovery, not wireless pairing/control qualification"
     }
-  }
+  },
+  "updatedAt": "2026-11-12T10:26:58.565752+00:00"
 }

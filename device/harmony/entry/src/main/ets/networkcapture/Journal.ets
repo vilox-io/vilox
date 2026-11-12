@@ -5,10 +5,17 @@ import { NativeNetworkCapturePrepareRequest, NativeNetworkCaptureOwner, NativeNe
   NativeNetworkCaptureEvent, NativeNetworkCaptureResult, NativeNetworkCaptureApp, CaptureSystemConsent,
   CaptureSourceTerminationProof } from '../protocol/Generated';
 
+export interface CaptureConsentDispatch { phase: 'awaiting_ui' | 'sdk_dispatched'; uiToken: string; }
 export interface CaptureOperation {
   operation: NativeNetworkCaptureOperation;
   fingerprint: string;
   error: string;
+  consentDispatch?: CaptureConsentDispatch;
+}
+export interface CaptureActorResources {
+  owner: NativeNetworkCaptureOwner; planHash: string; actorInstance: string; stopRequestId: string; fenceSha256: string;
+  bridgeId: string; bridgeDisposition: 'joined' | 'never_started'; originalFdClosed: boolean;
+  tunClosed: boolean; carrierClosed: boolean; startSettled: boolean; controlClosed: boolean;
 }
 export interface CaptureRecord {
   version: number;
@@ -18,6 +25,7 @@ export interface CaptureRecord {
   actorInstance: string;
   admission?: CaptureAdmission;
   sourceRetirement?: CaptureSourceRetirement;
+  actorResources?: CaptureActorResources;
   systemConsent?: CaptureSystemConsent;
   controlPort: number;
   state: string;
@@ -109,6 +117,15 @@ export class CaptureJournal {
     try { await file.lock(true); locked = true; this.locked = true; action(); }
     finally { this.locked = false; try { if (locked) { file.unlock(); } } finally { fs.closeSync(file); } }
   }
+  // A void Extension onDestroy cannot outlive an asynchronous lock. A busy
+  // owner or failed fsync remains unknown; never spin or schedule a retry.
+  transactSync(action: () => void): void {
+    if (this.locked) { throw new Error('HARMONY_CAPTURE_JOURNAL_LOCK_BUSY'); }
+    const file = fs.openSync(this.directory + '/vilox-network-capture.lock', fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
+    let locked: boolean = false;
+    try { file.tryLock(true); locked = true; this.locked = true; action(); }
+    finally { this.locked = false; try { if (locked) { file.unlock(); } } finally { fs.closeSync(file); } }
+  }
   private exclusive(action: () => void): void {
     if (!this.locked) { throw new Error('HARMONY_CAPTURE_JOURNAL_LOCK_REQUIRED'); }
     action();
@@ -136,8 +153,11 @@ export class CaptureJournal {
     }
     return archived;
   }
-  waitForConsent(owner: NativeNetworkCaptureOwner, requestId: string, lifetime: CaptureStatusLifetime): Promise<CaptureRecord> {
-    return new Promise<CaptureRecord>((resolve, reject) => {
+  waitForOperation(owner: NativeNetworkCaptureOwner, requestId: string, lifetime: CaptureStatusLifetime): Promise<CaptureRecord | undefined> {
+    const original = this.observed(owner);
+    const operation = original?.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
+    return new Promise<CaptureRecord | undefined>((resolve, reject) => {
+      let last = original;
       let settled: boolean = false;
       let watcher: fs.Watcher | undefined;
       let releaseRead: () => void = (): void => {};
@@ -145,21 +165,32 @@ export class CaptureJournal {
         if (settled) { return; }
         settled = true;
         try { if (watcher) { watcher.stop(); } }
-        catch (error) { failure = new Error('HARMONY_CAPTURE_CONSENT_OBSERVER_CLOSE_UNCONFIRMED'); }
+        catch (error) { failure = new Error('HARMONY_CAPTURE_OPERATION_OBSERVER_CLOSE_UNCONFIRMED'); }
         releaseRead();
-        if (failure) { reject(failure); } else { resolve(record!); }
+        if (failure) { reject(failure); } else { resolve(record); }
       };
       const inspect = (): void => {
         if (settled) { return; }
         try {
           lifetime.current();
           const record = this.observed(owner);
-          if (!record) { throw new Error('NETWORK_CAPTURE_OWNER_UNKNOWN'); }
-          if (!sameOwner(record.request.owner, owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+          if (!record) { finish(last); return; }
+          if (!sameOwner(record.request.owner, owner)) { finish(last); return; }
+          last = record;
           const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
-          // Only this original running consent is observable as a wait. A Stop
-          // fence, unknown ID or already settled operation returns its facts.
-          if (entry && entry.operation.kind === 'consent' && entry.operation.state === 'running' && record.state === 'consent_required') { return; }
+          // Wait only for this exact original operation while its normal owner
+          // is still progressing. Failures/retirement/unknown IDs are facts,
+          // not instructions to keep a read pending or to replay an effect.
+          if (original && operation && entry && record.planHash === original.planHash &&
+              (operation.operation.kind !== 'stop' || record.actorInstance === original.actorInstance) &&
+              entry.fingerprint === operation.fingerprint &&
+              entry.operation.kind === operation.operation.kind && entry.operation.state === 'running' &&
+              entry.error === '' && record.error === '' && !record.sourceRetirement) {
+            if (entry.operation.kind === 'consent' && record.state === 'consent_required' &&
+                !record.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'stop') &&
+                !this.fenced(owner.captureId, owner.generation, record.planHash)) { return; }
+            if (entry.operation.kind === 'stop' && (record.state === 'stopping' || record.state === 'retiring')) { return; }
+          }
           finish(record);
         } catch (error) { finish(undefined, error as Error); }
       };
@@ -301,6 +332,9 @@ export class CaptureJournal {
       if (record.request.owner.captureId !== captureId || record.request.owner.generation !== generation || record.planHash !== planHash) { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
       if (record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'stop')) { this.retainFence(record); return; }
       if (record.state !== 'consent_required' || record.actorRetired || record.controlPort > 0 || record.actorInstance !== '') { return; }
+      // A newly registered UI handoff has not called the VPN SDK yet.
+      if (record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'consent' &&
+          entry.consentDispatch?.phase === 'awaiting_ui')) { return; }
       action(); admitted = true;
     });
     return admitted;

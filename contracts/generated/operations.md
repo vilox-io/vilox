@@ -48,7 +48,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
 | `device.candidates` | — | `vilox_devices` | view | optional | `view` |
 | `device.closePreparationResources` | `vilox agent stop` | — | — | required | `policy.admin` |
-| `device.connectWireless` | `vilox devices connect` | — | — | required | `control.manual` |
+| `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
 | `device.executorReplacement.execute` | `vilox agent replace` | — | — | required | `policy.admin` |
 | `device.executorReplacement.get` | `vilox agent replacement-status` | — | — | required | `policy.admin` |
@@ -64,6 +64,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.get` | `vilox devices route get` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.list` | `vilox devices route list` | `vilox_devices` | device | required | `device.manage` |
+| `device.wireless.connect` | `vilox devices wireless connect` | `vilox_devices` | device | required | `control.manual` |
+| `device.wireless.discover` | `vilox devices wireless discover` | `vilox_devices` | view | optional | `view` |
+| `device.wireless.pair` | `vilox devices wireless pair` | `vilox_devices` | device | required | `control.manual` |
 | `engine.shutdownStatus` | — | — | — | optional | `view` |
 | `engine.status` | — | — | — | optional | `view` |
 | `engine.stop` | — | — | — | optional | `engine.manage` |

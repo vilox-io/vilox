@@ -6,20 +6,21 @@
 
 ## 当前结论
 
-Lab已成为唯一维护的自有靶场，Demo源码、服务、case、插件样例及六设备App已移除，原工作区通过正式入口归并。当前主用例三模拟器各57/57、三真机各55/55，共336格、1284项检查通过；十张待复核卡已按原条款完成本地父审。
+此前 Lab 迁移和十卡本地验收已在其原证据范围闭合；当前新增业务与连接Goal尚未完成，不能把历史336格外推给新安卓真机或新运行包。
 
-Lab迁移、六设备适用回归与十卡本地交付复核完成
+B站业务与六端连接／抓包／无线改进进行中
 
-源码接续基线：分支 main，快照 77347ec937c4e568b032443d2e2e4b65cc0beda6；main 77347ec937c4e568b032443d2e2e4b65cc0beda6。更新时间 2026-11-11T12:44:17.076530+00:00。源码冻结3727353e…对应实际安装物；当前父审来自真实CLI/MCP/Studio和六设备。mutable进度文档在收据后更新，不修改原构建收据。
+源码接续基线：分支 main，快照 b4d398fd09d9ac5dcadf3046740c74cbc6237895；main b4d398fd09d9ac5dcadf3046740c74cbc6237895。更新时间 2026-11-11T19:58:19.621615+00:00。源码冻结3727353e…对应实际安装物；当前父审来自真实CLI/MCP/Studio和六设备。mutable进度文档在收据后更新，不修改原构建收据。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- 当前Lab主用例57条，保存AI两条保留模拟器适用范围；三模拟器各57格、三真机各55格，合计336格实际通过。
-- 期限/遮挡另计42格：30原始pass、6fail、6incomplete；12个负例行为经父审合格，保持原判。扩展样例三模拟器3/3，独立Settings一条完整业务原11检查通过。
-- 最新同源Engine/CLI/Studio build 1086c4c15f3b4f9ba43ac3ba79545284已安装并实际使用；定向66格及独立App复验完成，不宣称同一最终构建全量336格重跑。
-- 原480格含已删除Demo，只保留历史；原协议/故障/性能收据不重标为本次新运行，也不外推原70条B站业务全部通过。
+- 保留此前 Lab 336格、十卡父审及原始失败／未知记录，全部按原构建和设备身份追溯。
+- 当前Android模拟器27条业务实际0通过、6失败、21未确定；170项检查通过、18失败、853未执行，不换算成业务通过。
+- 新Android真机ANA_AN00在user10接入Agent；原vivo通过记录不能替代新机业务验收。
+- Engine／CLI候选38299fc3已安装；Studio仍是之前客户端产物，不宣称三者属于同一新构建。
+- 无Mac全局代理改动，无App请求改写，无未知输入重放；既有 scoped capture 按原操作对账。
 
 ### 当前 Lab 迁移验收
 
@@ -72,9 +73,9 @@ Lab主用例57条；三模拟器各57/57、三真机各55/55，共336格、1284�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-同源Engine/CLI/Studio已实际换装并打开；Studio、CLI和新MCP读到同一runtime。最终包完成66格就绪/期限/遮挡定向复验和独立Settings原11检查；336主格保留首轮及修正补验各自定义/构建来源。
+当前运行包的定向验收包括 iOS 真机/模拟器 App 管理激活后直接读取完整树且不重启既有进程、Android 原封存 Run 重启后的正式资源关闭。鸿蒙正常捕获/关闭由同 native source d2be 的上一同源运行包实际验证；不把历史 Lab 或业务结果算作当前全量重跑。
 
-当前安装包来源：[.checks/lab-closeout/condition-app-delivery/build-receipt.json](../.checks/lab-closeout/condition-app-delivery/build-receipt.json)<br>[.checks/lab-closeout/condition-app-studio-final/build-receipt.json](../.checks/lab-closeout/condition-app-studio-final/build-receipt.json)。
+当前安装包来源：[.checks/bilibili-six-device-closeout/functional-parity-closure-runtime/build-receipt.json](../.checks/bilibili-six-device-closeout/functional-parity-closure-runtime/build-receipt.json)<br>[.checks/bilibili-six-device-closeout/functional-parity-closure-studio/build-receipt.json](../.checks/bilibili-six-device-closeout/functional-parity-closure-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -99,22 +100,23 @@ Lab主用例57条；三模拟器各57/57、三真机各55/55，共336格、1284�
 
 ## 执行顺序
 
-本轮无剩余待跑或人工确认项。当前main工作树尚未提交；提交、推送或合并需单独的Git交付指令。
+先完成 Android 主题导航定向复验与无线首次接入实现；继续原 iOS 配置回执和鸿蒙 VPN 确认。新安卓等待其首次协议选择，vivo已由用户取走，不操作。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
-| Lab与独立App | 336格主用例、42格期限/遮挡、3格扩展、独立Settings原11断言完成；逐格证据及原始失败保留 | 已完成父审，未通过的诊断不混入业务通过数 |
-| 十卡与本地交付 | 同源运行包/Studio换装、公共CLI/MCP、真实Studio和离线ZIP、十卡原条款复核 | 十卡本地复核完成；无当前阻塞 |
-| 资源与文档 | 临时抓包/路由结束、6台ready且无hold/input/fence；9条旧失败非关键fixture收据仍保留原未知 | 原结果未改写；生成和链接检查完成后交付 |
+| 此前Lab范围 | Lab迁移336格及十卡原收据保留 | 有界验收已闭合，不覆盖当前新目标 |
+| 业务和设备 | 六端Agent连接已建立；当前Android业务6fail/21undetermined；新机已替换vivo | 原定义业务与资源闭合尚待完成 |
+| 连接与抓包设计实施 | 34份源码研究、稳定CA材料身份、Android用户归属、首次无线接入 | 实现与实际验收分开登记，当前Goal进行中 |
 
 批次不是互相等待全部完成的瀑布。优先使用已有实现，数据准备和独立界面工作可并行；同一条设备调用链与公共 schema 由明确 owner 集成。
 
 ## 后续实现模型的接手约定
 
-1. 先读本清单当前Lab迁移验收和ten-card-final-parent-review.json。
-2. 原失败和未知不得重写或自动重放；当前设备可用性与历史操作结果分开。
-3. 已安装build 1086c4c1；336格来自明确运行与修正补验并集，最新候选另有66格定向复验。
-4. 不新增兼容reader、旧App别名或Lab特判；后续只维护Lab。
+1. 先读当前业务与连接状态及 sealed report，历史Lab结论只按其原范围使用。
+2. Android主题author修复需从My定向复验，再继续后继独立用例；视觉原断言保留。
+3. 新增无线首次接入与冻结Android用户工具路径均需父审、构建及实际证据，不能按DTO或文档标完成。
+4. vivo已撤出；新安卓首启协议及macOS原抓包配置确认尚待答复。
+5. 所有设备/共享运行时由父线程操作，子线程仅源码与调研。
 
 只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。
 
@@ -1534,6 +1536,6 @@ python3 scripts/coverage-matrix.py --check --check-links
 git diff --check
 ~~~
 
-静态任务定义 SHA-256：e3ba15f817144330f269052578e1ae24a3f7d560a9417611aa528960840e5ad1。
+静态任务定义 SHA-256：4201845a231ddf12990655ee6fbe413a9f9d6bc8a78ee77d93b4458d3bc69100。
 
 本次文档检查不执行产品单测、构建或设备动作。后续实际验收结果逐项写入本表，不再增加另一份交接/最终方案。

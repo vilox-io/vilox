@@ -81,6 +81,20 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 	if err != nil {
 		return err
 	}
+	boot, bootRetired, err := o.Authority.RetiredKernelBoot(ctx, r.WorkspaceID, r.RunID, current)
+	if err != nil {
+		return err
+	}
+	if bootRetired {
+		if current.HoldID != hold.HoldID || current.ActiveInputID != "" || len(web) != 0 || len(ownedSources) != 0 {
+			return errors.New("APP_RETIREMENT_OWNER_UNCONFIRMED")
+		}
+		if err = o.Net.ReclaimRunEndpoints(ctx, r.WorkspaceID, r.RunID, device, ""); err != nil {
+			return err
+		}
+		resource := contracts.ResourceClosure{ResourceID: lifecycle.AppRetirementResourceID(hold.HoldID), Kind: "managed_app_execution", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: boot.ProofRef, Reason: "original App generation ended with its kernel boot; no terminate was sent to the new boot"}
+		return o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource)
+	}
 	if current.HoldID != hold.HoldID || current.Fenced || current.ActiveInputID != "" {
 		return errors.New("APP_RETIREMENT_SESSION_NOT_READY")
 	}

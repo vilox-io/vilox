@@ -57,7 +57,11 @@ export class ActorServer {
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
   private connections: Array<socket.TCPSocketConnection> = [];
   private closing: Map<socket.TCPSocketConnection, Promise<void>> = new Map();
+  private handlers: Map<socket.TCPSocketConnection, Promise<void>> = new Map();
+  private accepting: boolean = true;
   private serverClosed: boolean = false;
+  private closureFailed: boolean = false;
+  private retirement?: Promise<void>;
   private token: string;
   private handle: (method: string, request: Object) => Promise<Object>;
   constructor(token: string, handle: (method: string, request: Object) => Promise<Object>) { this.token = token; this.handle = handle; }
@@ -67,54 +71,84 @@ export class ActorServer {
       const reader = new FrameReader();
       let admitted: boolean = false;
       connection.on('message', (message: socket.SocketMessageInfo) => {
-        if (admitted) { return; }
+        if (admitted || !this.accepting) { return; }
         try {
           const value = reader.take(message.message) as ActorCall | undefined;
           if (!value) { return; }
           admitted = true;
           if (value.token !== this.token || !value.method || value.request === undefined) { throw new Error('HARMONY_CAPTURE_ACTOR_OWNER_MISMATCH'); }
-          this.handle(value.method, value.request).then(async (result: Object) => {
-            const reply: ActorReply = { ok: true, result: result };
-            await connection.send({ data: frame(reply) }); await this.closeConnection(connection);
-          }).catch(async (error: Error) => {
-            const reply: ActorReply = { ok: false, error: error.message };
-            try { await connection.send({ data: frame(reply) }); }
-            finally { await this.closeConnection(connection); }
-          }).catch((error: Error) => { console.error('VILOX_CAPTURE_CONTROL_CLOSE_UNCONFIRMED'); });
-        } catch (error) { admitted = true; this.closeConnection(connection).catch((failure: Error) => { console.error('VILOX_CAPTURE_CONTROL_CLOSE_UNCONFIRMED'); }); }
+          const task = this.reply(connection, value).then(() => {
+            this.handlers.delete(connection);
+          }, (error: Error) => {
+            // reply() has settled through its socket-close finally. Losing a
+            // reply is not a live producer; actual close failures are retained
+            // independently by closeConnection and still block retirement.
+            this.handlers.delete(connection);
+            console.error('VILOX_CAPTURE_CONTROL_RESPONSE_UNCONFIRMED');
+          });
+          this.handlers.set(connection, task);
+        } catch (error) { admitted = true; this.closeUnadmitted(connection); }
       });
-      connection.on('error', (error: BusinessError) => { this.closeConnection(connection).catch((failure: Error) => { console.error('VILOX_CAPTURE_CONTROL_CLOSE_UNCONFIRMED'); }); });
+      connection.on('error', (error: BusinessError) => { this.closeUnadmitted(connection); });
       connection.on('close', () => {
         const index = this.connections.indexOf(connection);
         if (index >= 0) { this.connections.splice(index, 1); }
-        this.closing.delete(connection);
+        // A close event does not settle the SDK close Promise or a handler.
       });
+      if (!this.accepting) { this.closeUnadmitted(connection); }
     });
     await this.server.listen({ address: '127.0.0.1', port: 0, family: 1 });
     const address = await this.server.getLocalAddress();
     if (address.port === undefined || address.port <= 0) { throw new Error('HARMONY_CAPTURE_ACTOR_PORT_UNAVAILABLE'); }
     return address.port;
   }
+  fence(): void { this.accepting = false; }
+  private async reply(connection: socket.TCPSocketConnection, call: ActorCall): Promise<void> {
+    try {
+      let reply: ActorReply;
+      try { reply = { ok: true, result: await this.handle(call.method, call.request) }; }
+      catch (error) { reply = { ok: false, error: (error as Error).message }; }
+      await connection.send({ data: frame(reply) });
+    } finally { await this.closeConnection(connection); }
+  }
+  private closeUnadmitted(connection: socket.TCPSocketConnection): void {
+    this.closeConnection(connection).catch((error: Error) => {
+      this.closureFailed = true; console.error('VILOX_CAPTURE_CONTROL_CLOSE_UNCONFIRMED');
+    });
+  }
   private async closeConnection(connection: socket.TCPSocketConnection): Promise<void> {
-    if (this.connections.indexOf(connection) < 0) { return; }
     let pending = this.closing.get(connection);
     if (!pending) {
-      pending = connection.close().then(() => {
-        const index = this.connections.indexOf(connection);
-        if (index >= 0) { this.connections.splice(index, 1); }
-        this.closing.delete(connection);
-      });
-      this.closing.set(connection, pending);
+      if (this.connections.indexOf(connection) < 0) { return; }
+      pending = connection.close(); this.closing.set(connection, pending);
     }
-    await pending;
+    try {
+      await pending;
+      const index = this.connections.indexOf(connection);
+      if (index >= 0) { this.connections.splice(index, 1); }
+    } catch (error) { this.closureFailed = true; throw error as Error; }
+    finally { this.closing.delete(connection); }
   }
   async close(): Promise<void> {
-    let failed: boolean = false;
-    try { if (!this.serverClosed) { await this.server.close(); this.serverClosed = true; } }
-    catch (error) { failed = true; }
+    this.fence();
+    if (!this.retirement) { this.retirement = this.closeOwned(); }
+    return this.retirement;
+  }
+  private async closeOwned(): Promise<void> {
+    // Stop returns a running receipt; it never awaits this independent task.
+    // Keep every admitted handler through its reply and socket-close result.
     for (const connection of this.connections.slice()) {
-      try { await this.closeConnection(connection); } catch (error) { failed = true; }
+      if (!this.handlers.has(connection)) { this.closeUnadmitted(connection); }
     }
-    if (failed) { throw new Error('HARMONY_CAPTURE_CONTROL_CLOSURE_UNCONFIRMED'); }
+    await Promise.all(Array.from(this.handlers.values()));
+    // Some SDKs close child sockets with the listener. Finish original replies
+    // before invoking that close, while the synchronous fence rejects admission.
+    try { await this.server.close(); this.serverClosed = true; }
+    catch (error) { this.closureFailed = true; }
+    for (const connection of this.connections.slice()) { await this.closeConnection(connection); }
+    await Promise.all(Array.from(this.closing.values()));
+    if (this.closureFailed || !this.serverClosed || this.connections.length > 0 || this.handlers.size > 0 || this.closing.size > 0) {
+      throw new Error('HARMONY_CAPTURE_CONTROL_CLOSURE_UNCONFIRMED');
+    }
   }
 }

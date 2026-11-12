@@ -140,6 +140,17 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 	}
 	result, err := p.StopSession(ctx, d)
 	if err != nil {
+		var transport *providers.TransportError
+		var protocol *providers.ProtocolError
+		if (errors.As(err, &transport) || errors.Is(err, providers.ErrNativeBindingUnavailable)) && !errors.As(err, &protocol) {
+			retired, retirementErr := a.retireChangedKernelBoot(ctx, workspace, d)
+			if retirementErr != nil {
+				return d, errors.Join(err, retirementErr)
+			}
+			if retired {
+				return a.Device(ctx, d.DeviceID)
+			}
+		}
 		// Only the read/control carrier is reattached. No SDK input is resent.
 		attached, reconnectErr := a.Reattach(ctx, workspace, d)
 		if reconnectErr != nil {

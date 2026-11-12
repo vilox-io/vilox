@@ -13,6 +13,9 @@ import (
 )
 
 func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	if strings.HasPrefix(r.Method, "device.wireless.") {
+		return s.wirelessDebugOperation(ctx, r)
+	}
 	if strings.HasPrefix(r.Method, "device.executorReplacement.") {
 		return s.executorReplacementOperation(ctx, p, r)
 	}
@@ -48,8 +51,8 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 	case "device.readiness", "device.diagnostics":
 		d, e := s.Authority.Device(ctx, str(x, "deviceId"))
 		return d, e
-	case "device.connectWireless":
-		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"), providers.WirelessRequest{Address: str(x, "address"), PairAddress: str(x, "pairAddress"), PairCode: str(x, "pairCode")})
+	case "device.connection.switchWireless":
+		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"), providers.WirelessRequest{Address: str(x, "address")})
 	case "device.reattach":
 		d, err := s.Authority.Device(ctx, str(x, "deviceId"))
 		if err != nil {

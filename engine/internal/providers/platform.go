@@ -270,6 +270,9 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 			hello = status
 		}
 	}
+	if p.Name == "android" {
+		agent.AndroidUserID = BindingString(preparation, "androidUserId")
+	}
 	if e = p.Registry.Replace(ctx, d, agent); e != nil {
 		return d, e
 	}

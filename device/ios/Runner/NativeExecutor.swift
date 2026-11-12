@@ -155,7 +155,7 @@ final class NativeExecutor {
             endPoints: [NSValue(cgPoint: CGPoint(x: 6, y: 10)), NSValue(cgPoint: CGPoint(x: 14, y: 10))], duration: 0.1, orientation: 1)) != nil
         let exposed = ["observe": true, "tap": touch, "longPress": canPrepare("longPress"), "doubleTap": canPrepare("doubleTap"), "type": touch && text && selection, "key": text,
                        "swipe": swipe, "gesture": swipe, "drag": canPrepare("drag"), "pinch": pinch,
-                       "background": true, "launch": true, "terminate": true, "act": touch]
+                       "background": true, "launch": true, "activate": true, "terminate": true, "act": touch]
         var result: [String: Any] = [:]
         for (operation, available) in exposed {
             var capability: [String: Any] = ["operation": operation,
@@ -163,6 +163,7 @@ final class NativeExecutor {
                 "certaintyMode": "native_rpc", "basis": available
                     ? "XCTest primitives available; calls complete through native SDK returns and callbacks"
                     : "Required XCTest input primitive unavailable"]
+            if operation == "activate" { capability["basis"] = "AppManagement activation through XCTest preserves a running App and starts a stopped App; native SDK return and foreground state confirmation" }
             if operation == "key" && available { capability["supportedKeys"] = ["Enter", "Backspace"] }
             if operation == "act" && available {
                 capability["basis"] = "Local portable selectors (no regex or capture-local nodeId), retained native AX target guard, independent daemon hit test for selector activation and native record completion; type replace/append (no keys mode), Enter/Backspace with optional editable selector target; directional swipe/scrollUntil require a selector. AX ancestry alone cannot prove activation ownership; unrepresented overlays remain outside AX facts."
@@ -867,7 +868,7 @@ final class NativeExecutor {
             terminal("rejected", "NATIVE_VISUAL_GUARD_INVALID"); return
         }
         let app = XCUIApplication(bundleIdentifier: target)
-        if operation == "launch" || operation == "terminate" {
+        if operation == "launch" || operation == "activate" || operation == "terminate" {
             var completedEffect = false
             do {
                 if let arguments = params["arguments"] as? [String: String] { app.launchEnvironment = arguments }
@@ -875,11 +876,12 @@ final class NativeExecutor {
             } catch let error as NativeActFailureError { terminal("rejected", error.code); return }
             catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
             do {
-                let lifecycle = try ViloxNativeEvents.lifecycle(operation, application: app,
+                let lifecycleOperation = operation == "activate" ? "activateApp" : operation
+                let lifecycle = try ViloxNativeEvents.lifecycle(lifecycleOperation, application: app,
                     timeout: remainingCommandTimeout(deadline))
                 if lifecycle["dispatched"] as? Bool == true {
                     completedEffect = true; session.recordCompletedEffect(task)
-                    if operation == "launch" { current = target }
+                    if operation == "launch" || operation == "activate" { current = target }
                 }
                 try checkCommand(task)
                 guard lifecycle["dispatched"] as? Bool == true else {

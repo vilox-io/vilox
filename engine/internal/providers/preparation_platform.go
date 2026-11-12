@@ -254,6 +254,9 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	if err := ctx.Err(); err != nil {
 		return PreparationResult{Binding: binding}, err
 	}
+	if p.Name == "android" {
+		agent.AndroidUserID = BindingString(r, "androidUserId")
+	}
 	if err = p.Registry.Bind(next, agent); err != nil {
 		return PreparationResult{Binding: binding}, err
 	}

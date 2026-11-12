@@ -8,7 +8,7 @@ import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
 import { actNow } from './NativeAct';
-import { CaptureClient } from '../networkcapture/CaptureClient';
+import { CaptureClient, CaptureConsentPresenter } from '../networkcapture/CaptureClient';
 import { captureCode, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
 import { runtimeBootIdentity } from './RuntimeBoot';
 import { NativeNetworkCapturePrepareRequest, NativeNetworkCaptureMutationRequest, NativeNetworkCaptureStopRequest,
@@ -38,11 +38,11 @@ export class NativeRuntime {
   // make an accepted action eligible for a second injection.
   private actions: Map<string, ActRecord> = new Map();
   constructor(config: Bootstrap, driver: UiTestBackend, files: string,
-    output: (message: string) => void) {
+    output: (message: string) => void, presentConsent: CaptureConsentPresenter) {
     this.config = config; this.driver = driver;
     this.output = output;
     this.network = new CaptureClient({ deviceId: config.deviceId, preparationId: config.preparationId,
-      allowedApps: config.allowedApps }, files);
+      allowedApps: config.allowedApps }, files, presentConsent);
     this.session = new ExecutionSession(util.generateRandomUUID(true));
     this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
   }

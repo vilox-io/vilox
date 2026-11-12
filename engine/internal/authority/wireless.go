@@ -21,6 +21,6 @@ func (a *Authority) ConnectWireless(ctx context.Context, workspace, device strin
 	}
 	// The existing binding is a prerequisite; a switch records its own independent resource owner.
 	// It does not install or rotate native credentials.
-	record, err := a.runPreparation(providers.WithPairCode(ctx, request.PairCode), device, providers.Preparation{WorkspaceID: workspace}, "wireless", map[string]any{"address": request.Address, "pairAddress": request.PairAddress, "binding": source.BindingProof}, false, &d)
+	record, err := a.runPreparation(ctx, device, providers.Preparation{WorkspaceID: workspace}, "wireless", map[string]any{"address": request.Address, "binding": source.BindingProof}, false, &d)
 	return record.CandidateDevice, err
 }

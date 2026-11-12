@@ -6,6 +6,7 @@ import { Badge, Empty, date } from "../components/ui";
 import { DeviceCard } from "./Devices";
 import { AppManagement } from "./AppManagement";
 import { DeviceRecovery } from "./DeviceRecovery";
+import { WirelessConnection } from "./WirelessConnection";
 
 const platformNames = { android: "Android", ios: "iOS", harmony: "HarmonyOS" };
 const deviceKinds = { simulator: "模拟器", physical: "真机", unknown: "环境待确认" };
@@ -70,6 +71,7 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
       </article>)}</div>;
   }
   return <>
+    <WirelessConnection key={workspace} />
     {selectedId && !selected && <p role="alert" className="warning-text">当前设备清单没有请求的设备 {selectedId}；未打开其他设备或控制会话。</p>}
     {!selected && <>
       <div className="actions"><p className="page-description">选择设备进入控制、检查器和录制。实时预览不授予控制权。</p>

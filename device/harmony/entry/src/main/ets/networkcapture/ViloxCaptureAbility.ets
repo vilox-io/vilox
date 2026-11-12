@@ -59,11 +59,12 @@ export default class ViloxCaptureAbility extends VpnExtensionAbility {
   onDestroy(): void {
     this.diagnostic('onDestroy');
     this.closing = true;
-    if (this.actor) { this.actor.cancelOpening(); }
-    this.close().catch((error: Error) => { console.error('VILOX_CAPTURE_EXTENSION_CLOSE_UNCONFIRMED'); });
-  }
-  private async close(): Promise<void> {
-    try { if (this.opening) { await this.opening; } }
-    finally { if (this.actor) { await this.actor.destroyed(); } }
+    // The system may unload this runtime immediately after this void callback.
+    // Never defer its final receipt behind opening, a file-lock Promise or SDK.
+    if (this.actor) {
+      this.actor.cancelOpening();
+      try { this.actor.destroyed(); }
+      catch (error) { this.diagnostic('destroy_journal_unconfirmed', error as Error); }
+    }
   }
 }

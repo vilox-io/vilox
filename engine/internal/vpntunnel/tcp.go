@@ -71,6 +71,7 @@ type Event struct {
 	Packet            *PacketFacts        `json:"packet,omitempty"`
 	PacketSource      string              `json:"packetSource,omitempty"`
 	UDPRelay          *UDPRelayFacts      `json:"udpRelay,omitempty"`
+	UDPSetup          *UDPSetupFacts      `json:"udpSetup,omitempty"`
 	DNSExchange       *DNSExchangeFacts   `json:"dnsExchange,omitempty"`
 	DNSRead           *DNSReadFacts       `json:"dnsRead,omitempty"`
 }

@@ -3,6 +3,7 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"path/filepath"
@@ -142,6 +143,32 @@ func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error)
 		return "", errors.New("ANDROID_BOOT_IDENTITY_UNCONFIRMED")
 	}
 	return boot, nil
+}
+
+// Cleanup observes one current official carrier, with the same hardware and
+// kernel boot pinned around the read. It grants no mutation on that new boot.
+func (p *Provider) ObserveKernelBoot(ctx context.Context, d contracts.Device) (lifecycle.KernelBootObservation, error) {
+	var observation lifecycle.KernelBootObservation
+	transport, err := p.pinLifecycleTransport(ctx, d)
+	if err != nil {
+		return observation, err
+	}
+	before, err := transportBoot(ctx, transport)
+	if err != nil {
+		return observation, err
+	}
+	transport.boot = before
+	if err = transport.verify(ctx); err != nil {
+		return observation, err
+	}
+	after, err := transportBoot(ctx, transport)
+	if err != nil || after != before {
+		return observation, errors.Join(errors.New("ANDROID_BOOT_OBSERVATION_CHANGED"), err)
+	}
+	if err = transport.verify(ctx); err != nil {
+		return observation, err
+	}
+	return lifecycle.KernelBootObservation{PlatformIdentityRef: transport.identity, RuntimeKind: d.Kind, DebugTarget: transport.target, CarrierID: transport.id, Before: before, After: after}, nil
 }
 
 func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.PreparationRecord) error {

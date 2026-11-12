@@ -12,6 +12,8 @@ import { actorCall } from './ActorTransport';
 
 export const VPN_BUNDLE: string = 'dev.vilox.mobile';
 export const VPN_ABILITY: string = 'ViloxCaptureAbility';
+export interface CaptureConsentUIHandoff { request: NativeNetworkCaptureMutationRequest; uiToken: string; }
+export type CaptureConsentPresenter = (handoff: CaptureConsentUIHandoff) => Promise<void>;
 export interface CaptureAuthority { deviceId: string; preparationId: string; allowedApps: Array<string>; }
 function publicApiFailure(method: string, error: Object | null | undefined): number | undefined {
   const code = typeof error === 'object' && error !== null ? (error as BusinessError).code : undefined;
@@ -38,7 +40,10 @@ export class CaptureClient {
   private journal: CaptureJournal;
   private preparing: boolean = false;
   private config: CaptureAuthority;
-  constructor(config: CaptureAuthority, directory: string) { this.config = config; this.journal = new CaptureJournal(directory); }
+  private presentConsent?: CaptureConsentPresenter;
+  constructor(config: CaptureAuthority, directory: string, presentConsent?: CaptureConsentPresenter) {
+    this.presentConsent = presentConsent; this.config = config; this.journal = new CaptureJournal(directory);
+  }
   private consentDiagnostic(request: NativeNetworkCaptureMutationRequest, phase: string, sdkCode?: number): void {
     // Correlate the original public dispatch without logging the carrier or
     // actor tokens. A resolved SDK call is not an observed Extension admission.
@@ -205,20 +210,15 @@ export class CaptureClient {
   }
   async consent(request: NativeNetworkCaptureMutationRequest): Promise<NativeNetworkCaptureResult> {
     let record = this.selected(request.owner);
-    this.consentDiagnostic(request, 'received');
     let relay: boolean = false;
-    let dispatched: Promise<void> | undefined;
+    let presentation: Promise<void> | undefined;
     await this.journal.transact(() => {
       record = this.selected(request.owner);
-      this.consentDiagnostic(request, 'transaction_entered');
       if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
       relay = record.controlPort > 0 && !record.actorRetired;
       if (relay) { return; }
       const prior = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
-      if (prior) {
-        admit(record, request.requestId, 'consent', request);
-        this.consentDiagnostic(request, 'existing_operation'); return;
-      }
+      if (prior) { admit(record, request.requestId, 'consent', request); return; }
       if (record.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'consent' && item.operation.state === 'running')) {
         throw new Error('HARMONY_CAPTURE_CONSENT_PENDING');
       }
@@ -226,9 +226,61 @@ export class CaptureClient {
       const admission = record.admission;
       if (!admission || admission.version !== 1 || admission.generation !== request.owner.generation || admission.planHash !== record.planHash ||
           admission.state !== 'never_admitted' || admission.actorInstance !== '') { throw new Error('HARMONY_CAPTURE_ADMISSION_UNCONFIRMED'); }
-      admit(record, request.requestId, 'consent', request);
-      record.actorRetired = false; record.producersRetired = false; record.state = 'consent_required';
-      if (record.systemConsent) { record.systemConsent = { state: 'pending', requestId: request.requestId }; }
+      if (!this.presentConsent) { throw new Error('HARMONY_CAPTURE_CONSENT_UI_UNAVAILABLE'); }
+      const entry = admit(record, request.requestId, 'consent', request)!;
+      entry.consentDispatch = { phase: 'awaiting_ui', uiToken: util.generateRandomUUID(true) };
+      record.state = 'consent_required';
+      this.journal.event(record, 'consent_awaiting_ui');
+      // This launch is owned by the admitted request and Stop lock. Its Promise
+      // is not foreground proof and never grants permission or invokes VPN.
+      try { presentation = this.presentConsent({ request: request, uiToken: entry.consentDispatch.uiToken }); }
+      catch (error) { presentation = Promise.reject(error); }
+    });
+    if (relay) { return await this.remote('consent', request, record) as NativeNetworkCaptureResult; }
+    if (presentation) {
+      presentation.catch(async (error: Error) => {
+        const sdkCode = publicApiFailure('consentUI.startAbility', error);
+        await this.journal.transact(() => {
+          const latest = this.selected(request.owner);
+          const entry = latest.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
+          if (!entry || entry.operation.state !== 'running' || entry.consentDispatch?.phase !== 'awaiting_ui' ||
+              latest.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'stop') ||
+              this.journal.fenced(request.owner.captureId, request.owner.generation, request.planHash)) { return; }
+          entry.operation.state = 'failed'; entry.error = 'HARMONY_CAPTURE_CONSENT_UI_UNCONFIRMED';
+          latest.state = 'unresolved'; latest.error = entry.error;
+          this.journal.event(latest, 'consent_ui_unconfirmed', sdkCode);
+        });
+      }).catch(() => { console.error('VILOX_CAPTURE_CONSENT_UI_JOURNAL_UNCONFIRMED'); });
+    }
+    return result(this.selected(request.owner), request.requestId);
+  }
+  consentUIReady(record: CaptureRecord, handoff: CaptureConsentUIHandoff): boolean {
+    const request = handoff.request;
+    this.owner(request.owner);
+    const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
+    return sameOwner(record.request.owner, request.owner) && request.planHash === record.planHash &&
+      request.protocolVersion === '2.0.0' && record.state === 'consent_required' && record.controlPort === 0 && record.actorInstance === '' &&
+      !record.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'stop') &&
+      !this.journal.fenced(request.owner.captureId, request.owner.generation, request.planHash) &&
+      entry !== undefined && entry.operation.kind === 'consent' && entry.operation.state === 'running' &&
+      entry.fingerprint === hash(canonical(request)) && entry.consentDispatch?.phase === 'awaiting_ui' &&
+      entry.consentDispatch.uiToken === handoff.uiToken && handoff.uiToken.length > 0;
+  }
+  async consentFromUI(handoff: CaptureConsentUIHandoff, visible: () => boolean): Promise<NativeNetworkCaptureResult> {
+    const request = handoff.request;
+    let dispatched: Promise<void> | undefined;
+    await this.journal.transact(() => {
+      const record = this.selected(request.owner);
+      if (!visible() || !this.consentUIReady(record, handoff)) { throw new Error('HARMONY_CAPTURE_CONSENT_UI_NOT_ADMITTED'); }
+      const admission = record.admission;
+      if (!admission || admission.version !== 1 || admission.generation !== request.owner.generation || admission.planHash !== record.planHash ||
+          admission.state !== 'never_admitted' || admission.actorInstance !== '') { throw new Error('HARMONY_CAPTURE_ADMISSION_UNCONFIRMED'); }
+      const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId)!;
+      // Persist the one dispatch claim before calling the SDK. Missing private
+      // state, including an older pending operation, never grants a claim.
+      entry.consentDispatch!.phase = 'sdk_dispatched';
+      record.actorRetired = false; record.producersRetired = false;
+      record.systemConsent = { state: 'pending', requestId: request.requestId };
       this.journal.event(record, 'consent_dispatched');
       // Admit the public dispatch under the same lock as the Stop fence.
       // Its asynchronous result never holds the lock or the caller's read.
@@ -241,12 +293,7 @@ export class CaptureClient {
         this.consentDiagnostic(request, 'sdk_threw'); dispatched = Promise.reject(error);
       }
     });
-    this.consentDiagnostic(request, 'transaction_returned');
-    if (relay) {
-      this.consentDiagnostic(request, 'actor_relay');
-      return await this.remote('consent', request, record) as NativeNetworkCaptureResult;
-    }
-    if (!dispatched) { return result(record, request.requestId); }
+    if (!dispatched) { throw new Error('HARMONY_CAPTURE_CONSENT_DISPATCH_UNCONFIRMED'); }
     dispatched.then(() => {
       this.consentDiagnostic(request, 'sdk_resolved');
     }, async (error: Error) => {
@@ -257,7 +304,9 @@ export class CaptureClient {
         // A real onCreate observed before the dispatch reply is stronger than
         // that reply's transport failure. The live actor owns subsequent writes.
         if (latest.controlPort > 0 || latest.actorInstance !== '' || latest.actorRetired) { return; }
-        const entry = latest.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId)!;
+        const entry = latest.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
+        if (!entry || entry.consentDispatch?.phase !== 'sdk_dispatched' ||
+            entry.consentDispatch.uiToken !== handoff.uiToken || entry.operation.state !== 'running') { return; }
         entry.operation.state = 'failed'; entry.error = 'HARMONY_CAPTURE_CONSENT_DISPATCH_UNCONFIRMED';
         latest.state = 'unresolved'; latest.error = entry.error;
         if (latest.systemConsent) { latest.systemConsent.state = 'unknown'; }
@@ -267,11 +316,7 @@ export class CaptureClient {
       this.consentDiagnostic(request, 'rejection_journal_unconfirmed');
       console.error('VILOX_CAPTURE_CONSENT_JOURNAL_UNCONFIRMED');
     });
-    // Admission is a durable running operation. Only the actual Extension
-    // callback or dispatch failure settles it; the caller need not hold an
-    // HTTP/UI request open while a person decides in the system dialog.
-    const snapshot = result(this.selected(request.owner), request.requestId);
-    this.consentDiagnostic(request, 'returned'); return snapshot;
+    return result(this.selected(request.owner), request.requestId);
   }
   async mutation(kind: string, request: NativeNetworkCaptureMutationRequest | NativeNetworkCaptureStopRequest): Promise<NativeNetworkCaptureResult> {
     let record = this.selected(request.owner);
@@ -319,8 +364,12 @@ export class CaptureClient {
     this.observationOwner(request.owner);
     if (request.waitForSettlement && (!request.requestId || !lifetime)) { throw new Error('NETWORK_CAPTURE_STATUS_LIFETIME_REQUIRED'); }
     if (!this.journal.observed(request.owner)) { return this.unknown(request.owner); }
-    const record = request.waitForSettlement ? await this.journal.waitForConsent(request.owner, request.requestId!, lifetime!) : this.observed(request.owner);
+    const record = request.waitForSettlement ? await this.journal.waitForOperation(request.owner, request.requestId!, lifetime!) : this.observed(request.owner);
     if (lifetime) { lifetime.current(); }
+    if (!record) { return this.unknown(request.owner); }
+    // Settlement is observed by the Runner's file watcher, never by a handler
+    // that the retiring actor must join before its destruction callback.
+    if (request.waitForSettlement) { return result(record, request.requestId); }
     if (record.controlPort > 0 && !record.actorRetired) {
       try { return await this.remote('status', request, record) as NativeNetworkCaptureResult; }
       catch (error) {

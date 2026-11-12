@@ -222,3 +222,25 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 	}
 	return "physical-app-process-closed:" + appID + ":" + before.coreID, nil
 }
+
+// PreparedAppLifecycle selects XCTest activation for management launch without
+// restarting an already running App. Unprepared management keeps CoreDevice.
+func (p *Provider) PreparedAppLifecycle(d contracts.Device, action string) (string, error) {
+	agent, err := p.Registry.Get(d)
+	if err != nil {
+		return "", err
+	}
+	if agent.ConnectionGeneration() != d.ConnectionGeneration {
+		return "", providers.ErrNativeControlIdentityChanged
+	}
+	switch action {
+	case "launch":
+		return "activate", nil
+	case "terminate":
+		return "terminate", nil
+	default:
+		return "", errors.New("APP_NATIVE_LIFECYCLE_UNSUPPORTED")
+	}
+}
+
+var _ providers.PreparedAppLifecycle = (*Provider)(nil)

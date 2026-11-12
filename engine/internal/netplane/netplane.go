@@ -113,6 +113,7 @@ type listener struct {
 	captureRestoring bool
 	iosLifetimeID    string
 	endpoints        map[string]*attemptEndpoint
+	materials        *captureMaterialPage
 }
 type Netplane struct {
 	DB                 *store.Store

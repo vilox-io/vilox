@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 )
 
@@ -12,6 +13,45 @@ import (
 // and at the original stack-to-device write boundary. Socket queues cannot
 // hide packets from this producer's committed finite journal prefix.
 const PacketIOProducer = "vpn_tun_packet_io_v1"
+
+const UDPSetupProducer = "go_vpn_udp_setup_v1"
+const UDPSetupDialFailed = "socket_dial_failed"
+const UDPSetupPublicationFailed = "opened_event_publication_failed"
+
+// Setup facts describe a boundary before either datagram copy is admitted.
+// Original TUN packets have their own journal; no queue emptiness, payload
+// delivery or successful network connection is inferred from these facts.
+type UDPSetupFacts struct {
+	Producer      string `json:"producer"`
+	SourceID      string `json:"sourceId"`
+	Phase         string `json:"phase"`
+	PacketSource  string `json:"packetSource"`
+	RemoteSocket  string `json:"remoteSocket"`
+	ApplicationIO string `json:"applicationIO"`
+}
+
+func (e Event) RetainableUDPSetup() bool {
+	f := e.UDPSetup
+	destination, destinationErr := netip.ParseAddrPort(e.Destination.OriginalDestination)
+	source, sourceErr := netip.ParseAddrPort(e.Destination.Source)
+	actual, actualErr := netip.ParseAddrPort(e.ActualDestination)
+	if e.Kind != "udp_failed" || e.Error == "" || e.Destination.Protocol != "udp" || e.Destination.NativeConnectionID != "" ||
+		e.Destination.Host != "" || e.Destination.ServerName != "" || len(e.Destination.ALPN) != 0 ||
+		destinationErr != nil || sourceErr != nil || actualErr != nil || destination.Port() == 0 || source.Port() == 0 || actual.Port() == 0 ||
+		destination.Addr().Zone() != "" || source.Addr().Zone() != "" || actual.Addr().Zone() != "" ||
+		e.Packet != nil || e.PacketSource != "" || e.Relay != nil || e.TCPInspection != nil || e.ClientStream != nil || e.UDPRelay != nil || e.DNSExchange != nil || e.DNSRead != nil ||
+		f == nil || f.Producer != UDPSetupProducer || !validNativeConnectionID(f.SourceID) || f.PacketSource != PacketIOProducer || f.ApplicationIO != "not_started" {
+		return false
+	}
+	switch f.Phase {
+	case UDPSetupDialFailed:
+		return f.RemoteSocket == "not_created" || f.RemoteSocket == "created"
+	case UDPSetupPublicationFailed:
+		return f.RemoteSocket == "created"
+	default:
+		return false
+	}
+}
 
 type PacketFacts struct {
 	Producer    string `json:"producer"`
@@ -132,7 +172,7 @@ func (c *udpObservedConn) closedSnapshot() UDPCloseFacts {
 // Retainability checks the private producer contract, never protocol relevance.
 func (e Event) RetainableUDPRelay() bool {
 	f := e.UDPRelay
-	if e.Kind != "udp_failed" || e.Error == "" || e.Destination.Protocol != "udp" ||
+	if e.Kind != "udp_failed" || e.Error == "" || e.Destination.Protocol != "udp" || e.UDPSetup != nil ||
 		e.Destination.NativeConnectionID != "" || f == nil || f.Producer != UDPRelayProducer ||
 		!validNativeConnectionID(f.SourceID) || f.PacketSource != PacketIOProducer ||
 		f.DeviceQueue != "original_packets_prejournaled_not_proven_empty" || f.RemoteQueue != "unobserved" ||

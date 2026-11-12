@@ -24,6 +24,18 @@ func (n *Netplane) closeRecoveredRunEndpoints(ctx context.Context, workspace, se
 		if endpoint.SessionID != session || attempt != "" && endpoint.AttemptID != attempt || endpoint.State == "closed" {
 			continue
 		}
+		if endpoint.WorkspaceID != workspace || endpoint.RunID != run || endpoint.DeviceID != device || endpoint.EndpointID == "" || endpoint.AttemptID == "" || endpoint.BindingID == "" {
+			return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
+		}
+		if n.AndroidCapture == nil {
+			return errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
+		}
+		// A retired host cannot read its old sockets. The native capture owner
+		// must still close first, through the same original-ID close operation.
+		if err := n.AndroidCapture.CloseAttempt(ctx, workspace, run, endpoint.AttemptID, endpoint.BindingID); err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
 		failures = errors.Join(failures, n.closeRecoveredAndroidEndpoint(ctx, endpoint))
 	}
 	return failures

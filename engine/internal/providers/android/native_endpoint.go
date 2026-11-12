@@ -26,7 +26,7 @@ func (p *Provider) waitNativeEndpoint(ctx context.Context, r contracts.Preparati
 			return "", ctx.Err()
 		default:
 		}
-		raw, err := transport.shell(ctx, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
+		raw, err := transport.shell(ctx, []string{"content", "query", "--user", providers.BindingString(r, "androidUserId"), "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
 		if err != nil {
 			return "", err
 		}

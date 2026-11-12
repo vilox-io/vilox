@@ -4209,6 +4209,22 @@
         }
       ],
       "description": "One atomic device-owned doubleTap input; never replay after an uncertain effect."
+    },
+    "activate": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false,
+      "description": "Open or bring an existing App to the foreground without terminating its running instance. Admitted only by the exact prepared App-management source; ordinary test launch retains its separate restart semantics."
     }
   },
   "x-platform-input-defaults": {

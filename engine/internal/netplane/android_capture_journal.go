@@ -282,8 +282,9 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 	if high < before {
 		return page, &androidCaptureNativeReadError{cause: errors.New("ANDROID_CAPTURE_EVENT_HIGH_REGRESSED")}
 	}
-	// Once producers retired, a later event is a conflicting native proof.
-	if r.Capture.NativeResult.ProducersRetired && page.EventHighWatermark != r.Capture.NativeResult.EventHighWatermark {
+	// No packet producers during preparation does not seal the lifecycle
+	// journal. The final watermark belongs only to a closed capture source.
+	if r.Capture.NativeResult.State == "closed" && r.Capture.NativeResult.ProducersRetired && page.EventHighWatermark != r.Capture.NativeResult.EventHighWatermark {
 		return page, &androidCaptureNativeReadError{cause: errors.New("ANDROID_CAPTURE_FINAL_EVENT_HIGH_CHANGED")}
 	}
 	docs := make([]store.Doc, 0, len(page.Events))
@@ -314,7 +315,7 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 			}
 			gaps = append(gaps, fact)
 			var native vpntunnel.Event
-			if json.Unmarshal([]byte(event.EventJson), &native) == nil && (native.EmptyBeforeApplication() || nativePacketRetainable(native) || native.RetainableClientStream() || native.RetainableUDPRelay() || native.RetainableDNSExchange() || native.RetainableDNSRead()) {
+			if json.Unmarshal([]byte(event.EventJson), &native) == nil && nativePreapplicationRetainable(native) {
 				nativeProofs = append(nativeProofs, event)
 			}
 		}

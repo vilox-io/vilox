@@ -67,7 +67,7 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	if err != nil {
 		return "", err
 	}
-	if err = p.verifyConfiguration(ctx, transport, bootstrap); err != nil {
+	if err = p.verifyConfiguration(ctx, transport, providers.BindingString(r, "androidUserId"), bootstrap); err != nil {
 		return "", err
 	}
 	if err = transport.verify(ctx); err != nil {
@@ -81,24 +81,16 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	if err != nil || strings.TrimSpace(string(out)) != "" {
 		return "", errors.New("ANDROID_OWNED_MOBILE_STOP_UNCONFIRMED")
 	}
-	out, err = transport.shell(ctx, []string{"ps", "-A", "-o", "PID,NAME"})
+	processes, err := nativeProcessInventory(ctx, transport)
 	if err != nil {
-		return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_UNAVAILABLE")
+		return "", err
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || strings.Join(strings.Fields(lines[0]), " ") != "PID NAME" {
-		return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_INVALID")
-	}
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_INVALID")
-		}
-		if _, err := strconv.ParseUint(fields[0], 10, 32); err != nil {
-			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_INVALID")
-		}
-		name := strings.Join(fields[1:], " ")
-		if name == "dev.vilox.mobile" || strings.HasPrefix(name, "dev.vilox.mobile:") {
+	// currentUser above validates the frozen user; the shared inventory parser
+	// validates each numeric UID. Other Android users retain their own Agent.
+	userID, _ := strconv.ParseUint(user, 10, 32)
+	for _, process := range processes {
+		uid, _ := strconv.ParseUint(process.uid, 10, 32)
+		if uid/100000 == userID && (process.name == "dev.vilox.mobile" || strings.HasPrefix(process.name, "dev.vilox.mobile:")) {
 			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_STILL_PRESENT")
 		}
 	}

@@ -508,6 +508,9 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing connection ownership", 500)
 		return
 	}
+	if n.serveCaptureMaterials(l, w, r) {
+		return
+	}
 	if !n.explicitProxyRequestAllowed(l, c) {
 		http.Error(w, "explicit proxy scope is not admitted", http.StatusForbidden)
 		return

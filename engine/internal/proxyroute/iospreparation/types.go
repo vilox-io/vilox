@@ -79,15 +79,13 @@ type Plan struct {
 	Original    Snapshot `json:"original"`
 	Changes     []Change `json:"changes"`
 	CADER       []byte   `json:"caDer"`
-	DeliveryURL string   `json:"deliveryUrl,omitempty"`
 	Limitations []string `json:"limitations"`
 }
 
 type Request struct {
-	Binding     Binding
-	ServiceIDs  []string // explicit UUIDs, never display names or the first service
-	CADER       []byte
-	DeliveryURL string // explicit caller-owned HTTPS preparation page; no server is started
+	Binding    Binding
+	ServiceIDs []string // explicit UUIDs, never display names or the first service
+	CADER      []byte
 }
 
 type Authorization struct {

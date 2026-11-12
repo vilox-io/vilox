@@ -11608,10 +11608,6 @@
           "type": "string",
           "minLength": 1
         },
-        "deliveryUrl": {
-          "type": "string",
-          "minLength": 1
-        },
         "limitations": {
           "type": "array",
           "items": {
@@ -18156,7 +18152,8 @@
         },
         "profile": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Optional CA installation profile. iOS physical manual preparation provides it; simulator CA installation uses the DER certificate directly."
         },
         "guideHtml": {
           "type": "string",
@@ -18204,25 +18201,6 @@
         "trustVerified",
         "platform"
       ],
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "platform": {
-                "const": "ios"
-              }
-            },
-            "required": [
-              "platform"
-            ]
-          },
-          "then": {
-            "required": [
-              "profile"
-            ]
-          }
-        }
-      ],
       "additionalProperties": false
     },
     "NetworkCapturePrepareParams": {
@@ -18246,10 +18224,6 @@
             "minLength": 1
           },
           "uniqueItems": true
-        },
-        "deliveryUrl": {
-          "type": "string",
-          "minLength": 1
         },
         "authority": {
           "$ref": "#/$defs/NetworkCaptureAuthority"
@@ -26760,6 +26734,174 @@
       ],
       "additionalProperties": false
     },
+    "WirelessCandidate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 256
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "pairing_service",
+            "connect_service",
+            "legacy_service",
+            "device"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "transport": {
+          "type": "string",
+          "enum": [
+            "usb",
+            "network",
+            "local",
+            "unknown"
+          ]
+        },
+        "pairingState": {
+          "type": "string",
+          "enum": [
+            "paired",
+            "unpaired",
+            "unknown"
+          ]
+        },
+        "connectionState": {
+          "type": "string",
+          "enum": [
+            "connected",
+            "disconnected",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "target",
+        "transport"
+      ],
+      "additionalProperties": false
+    },
+    "WirelessConnectResult": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "const": "debug_connected"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "device": {
+          "$ref": "#/$defs/Device"
+        },
+        "transport": {
+          "type": "string",
+          "const": "network"
+        },
+        "checkedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "platform",
+        "stage",
+        "target",
+        "device",
+        "transport",
+        "checkedAt"
+      ],
+      "additionalProperties": false
+    },
+    "WirelessDiscovery": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/WirelessCandidate"
+          }
+        },
+        "checkedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "platform",
+        "candidates",
+        "checkedAt"
+      ],
+      "additionalProperties": false
+    },
+    "WirelessPairResult": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "const": "paired"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "pairingIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "checkedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "platform",
+        "stage",
+        "target",
+        "checkedAt"
+      ],
+      "additionalProperties": false
+    },
     "Workspace": {
       "type": "object",
       "properties": {
@@ -28835,41 +28977,6 @@
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/ClosedResult"
-      }
-    },
-    "device.connectWireless": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          },
-          "address": {
-            "type": "string"
-          },
-          "pairAddress": {
-            "type": "string"
-          },
-          "pairCode": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId",
-          "address"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "devices connect",
-      "mcp": "",
-      "description": "device.connectWireless through the authoritative Vilox Engine.",
-      "mcpPolicy": "",
-      "result": {
-        "$ref": "#/$defs/Device"
       }
     },
     "report.open": {
@@ -32496,6 +32603,168 @@
       "result": {
         "$ref": "#/$defs/Workspace"
       }
+    },
+    "device.wireless.discover": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios",
+              "harmony"
+            ]
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "devices wireless discover",
+      "mcp": "vilox_devices",
+      "mcpPolicy": "view",
+      "description": "Read first-connection facts using official Android ADB mDNS, Apple CoreDevice discovery, or Harmony HDC target inventory. Pairing advertisements, paired USB devices and current network connections are distinct facts; no executor preparation or connection is inferred.",
+      "result": {
+        "$ref": "#/$defs/WirelessDiscovery"
+      }
+    },
+    "device.wireless.pair": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "pairCode": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "minLength": 6,
+            "maxLength": 6
+          }
+        },
+        "required": [
+          "platform",
+          "target"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "platform": {
+                  "const": "android"
+                }
+              },
+              "required": [
+                "platform"
+              ]
+            },
+            "then": {
+              "required": [
+                "pairCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "pairCode"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "workspace": "required",
+      "cli": "devices wireless pair",
+      "mcp": "vilox_devices",
+      "mcpPolicy": "device",
+      "description": "Establish platform debug trust once: Android 11+ uses the displayed network pairing endpoint and six-digit code; Apple uses an exact discovered CoreDevice identifier and official manage pair, then reads back paired state. Harmony authorizes HDC on the device and has no synthetic pairing operation. No USB/Agent prerequisite is added to Android. CLI reads Android code without echo from stdin; it is never journaled or passed in child argv. Pairing never proves wireless or native-control readiness.",
+      "result": {
+        "$ref": "#/$defs/WirelessPairResult"
+      }
+    },
+    "device.wireless.connect": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios",
+              "harmony"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "platform",
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "devices wireless connect",
+      "mcp": "vilox_devices",
+      "mcpPolicy": "device",
+      "description": "Confirm first network debug access and publish hardware/carrier facts through existing inventory. Android uses one adb connect to an explicit remote IP:port; Harmony uses one hdc tconn to an already enabled remote TCP endpoint without changing debug mode or disconnecting USB. Apple manages its network connection: only an exact discovered, paired, currently wireless CoreDevice succeeds; wired/disconnected devices return guidance errors. Never installs, attaches or switches a native executor/session, and never replays an uncertain input.",
+      "result": {
+        "$ref": "#/$defs/WirelessConnectResult"
+      }
+    },
+    "device.connection.switchWireless": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "address"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "devices connection switch-wireless",
+      "mcp": "",
+      "description": "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/Device"
+      }
     }
   },
   "x-state-transitions": {
@@ -33284,6 +33553,22 @@
         }
       ],
       "description": "One atomic device-owned doubleTap input; never replay after an uncertain effect."
+    },
+    "activate": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "additionalProperties": false,
+      "x-requires-observation": false,
+      "description": "Open or bring an existing App to the foreground without terminating its running instance. Admitted only by the exact prepared App-management source; ordinary test launch retains its separate restart semantics."
     },
     "web.click": {
       "type": "object",
