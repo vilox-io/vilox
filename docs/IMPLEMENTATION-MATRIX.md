@@ -73,9 +73,9 @@ Lab主用例57条；三模拟器各57/57、三真机各55/55，共336格、1284�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前运行包的定向验收包括 iOS 真机/模拟器 App 管理激活后直接读取完整树且不重启既有进程、Android 原封存 Run 重启后的正式资源关闭。鸿蒙正常捕获/关闭由同 native source d2be 的上一同源运行包实际验证；不把历史 Lab 或业务结果算作当前全量重跑。
+current diagnostics runtime installed; six-target preparation and original Lab/Mock regression in progress, not complete product acceptance
 
-当前安装包来源：[.checks/bilibili-six-device-closeout/functional-parity-closure-runtime/build-receipt.json](../.checks/bilibili-six-device-closeout/functional-parity-closure-runtime/build-receipt.json)<br>[.checks/bilibili-six-device-closeout/functional-parity-closure-studio/build-receipt.json](../.checks/bilibili-six-device-closeout/functional-parity-closure-studio/build-receipt.json)。
+当前安装包来源：[.checks/bilibili-six-device-closeout/provider-diagnostics-runtime/build-receipt.json](../.checks/bilibili-six-device-closeout/provider-diagnostics-runtime/build-receipt.json)<br>[.checks/bilibili-six-device-closeout/provider-diagnostics-studio/build-receipt.json](../.checks/bilibili-six-device-closeout/provider-diagnostics-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
