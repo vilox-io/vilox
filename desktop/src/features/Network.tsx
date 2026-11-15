@@ -1,7 +1,7 @@
 import { parseNetworkRules } from "../network-rules";
 import { mockStateSelections, reusableRuleRevision, type MockStateChoice } from "../network-state";
 import { FrozenMockStates, MockSequenceEditor, MockStatePanel } from "./NetworkState";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, StudioError } from "../bridge";
 import { deviceLabel } from "../device-state";
 import { appendNetworkRuleDraft, flowJSONPatchRule, flowProtoPatchRule } from "../network-rules";
@@ -111,14 +111,17 @@ export function NetworkReviewReceipt({ review, expired = false }: { review: Netw
       {sample.ruleId && ` · 规则 ${sample.ruleId}`}{sample.action && ` · 动作 ${sample.action}`}</li>)}</ul> : <p>未选择样本，没有请求匹配回放结果。</p>}
   </div>;
 }
-export function NetworkApplyTargets({ workspace, sessions, devices, sourceId, selected, online, toggle, clear }: {
+export function NetworkApplyTargets({ workspace, sessions, devices, sourceId, selected, online, toggle, remove, clear }: {
   workspace: string; sessions: Session[]; devices: Device[]; sourceId: string; selected: readonly NetworkTarget[]; online: boolean;
-  toggle: (session: Session) => void; clear: () => void;
+  toggle: (session: Session) => void; remove: (sessionId: string) => void; clear: () => void;
 }) {
+  const targets = sessions.filter((session) => session.workspaceId === workspace &&
+    (session.state !== "ended" || selected.some((target) => target.sessionId === session.sessionId)));
+  const missing = selected.filter((target) => !sessions.some((session) => session.workspaceId === workspace && session.sessionId === target.sessionId));
   return <fieldset disabled={!online}>
     <legend>应用同一 Mock 修订的目标</legend>
     <p className="muted">仅修改明确勾选的会话。可同时选择来源设备与其他设备；不勾选的会话保持原规则。</p>
-    {sessions.filter((session) => session.workspaceId === workspace).map((session) => {
+    {targets.map((session) => {
       const target = selected.find((item) => item.sessionId === session.sessionId);
       const reason = networkTargetReason(session, workspace);
       const changed = target && networkTargetChanged(target, sessions, workspace);
@@ -128,11 +131,19 @@ export function NetworkApplyTargets({ workspace, sessions, devices, sourceId, se
           {session.sessionId === sourceId ? "（当前编辑来源）" : ""}
           <small>{session.sessionId} · generation {session.generation} · Mock revision {session.mockRevision ?? session.rulesHash ?? "未绑定 MockSet"}</small>
           {target && <small>已选 generation {target.generation} · revision {target.mockRevision ?? target.rulesHash ?? "未绑定 MockSet"}</small>}
-          <small>{reason || "操作者持有 · 可应用"}</small>
+          <small>{reason ? `${reason} · ${names[session.state] ?? session.state}` : "操作者持有 · 可应用"}</small>
           {changed && <strong className="warning-text">所选事实已变化，请取消后重新选择。</strong>}
         </span>
       </label>;
     })}
+    {missing.map((target) => <div className="notice notice-block" role="status" key={target.sessionId}>
+      <strong>已选目标当前不可用</strong>
+      <p>{target.deviceId ? deviceLabel(devices.find((device) => device.deviceId === target.deviceId), target.deviceId) : "独立网络会话"} · {target.sessionId}</p>
+      <p>已选 generation {target.generation} · revision {target.mockRevision ?? target.rulesHash ?? "未绑定 MockSet"} · 选择时{names[target.state] ?? target.state}</p>
+      <p className="warning-text">当前列表未提供此会话，原选择仍保留；取消此选择后才能重新选择并应用。</p>
+      <button type="button" onClick={() => remove(target.sessionId)}>取消此目标选择</button>
+    </div>)}
+    {!targets.length && !missing.length && <p className="muted">没有当前可应用或待处理的会话。已结束且未勾选的会话不列为 Mock 目标。</p>}
     <button type="button" disabled={!selected.length} onClick={clear}>清除所选目标</button>
   </fieldset>;
 }
@@ -163,6 +174,13 @@ export function FlowMockDraftAction({ flow, rulesOmitted, online, loading, creat
     {rulesOmitted && <p className="muted" role="status">{rulesUnavailable}</p>}
     <button className="primary" disabled={!online || rulesOmitted || loading || flow.lifecycle !== "closed" || !!flow.incomplete || !!flow.truncated} onClick={create}>{loading ? "正在读取并校验原始交换…" : "从实际响应生成 Mock 草稿"}</button>
   </div>;
+}
+function NetworkSessionCreator({ initiallyOpen, children }: { initiallyOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(initiallyOpen);
+  return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>＋ 新建会话</summary>
+    {children}
+  </details>;
 }
 export function NetworkPage({
   workspace,
@@ -552,40 +570,43 @@ export function NetworkPage({
       if (mounted.current) setCapturing(false);
     }
   }
+  const workspaceSessions = sessions.filter((item) => item.workspaceId === workspace);
+  const currentSessions = workspaceSessions.filter((item) => item.state !== "ended");
+  const endedSessions = workspaceSessions.filter((item) => item.state === "ended");
+  const workspaceSnapshots = snapshots.filter((item) => item.workspaceId === workspace);
+  const sessionRow = (s: Session) => (
+    <button
+      className={
+        "session-row " +
+        (!snapshotId && session?.sessionId === s.sessionId ? "selected" : "")
+      }
+      key={s.sessionId}
+      onClick={() => {
+        setSession(s);
+        setSnapshotId("");
+        setRuleDraft(s.rulesOmitted ? "" : json(s.rules)); setDraftNotice("");
+        setDetail(null);
+      }}
+    >
+      <strong>
+        {s.deviceId ? deviceLabel(devices.find((d) => d.deviceId === s.deviceId), s.deviceId) : "独立网络会话"}
+      </strong>
+      <small>
+        {s.address} · {names[s.state] ?? s.state} · 修订 {s.generation}
+      </small>
+      <span>
+        {s.state === "ended" ? "会话已关闭" : s.state === "paused" ? "监听已暂停" : s.owner.kind === "run"
+          ? "运行持有 · 正在执行或收尾"
+          : "操作者持有 · 保持开启"}
+      </span>
+      {s.rulesOmitted && <small>规则正文未提供</small>}
+    </button>
+  );
   return (
     <div className="network-layout">
       <aside className="panel">
         <h2>手工网络会话</h2>
-        {sessions.filter((s) => s.workspaceId === workspace).map((s) => (
-          <button
-            className={
-              "session-row " +
-              (!snapshotId && session?.sessionId === s.sessionId ? "selected" : "")
-            }
-            key={s.sessionId}
-            onClick={() => {
-              setSession(s);
-              setSnapshotId("");
-              setRuleDraft(s.rulesOmitted ? "" : json(s.rules)); setDraftNotice("");
-              setDetail(null);
-            }}
-          >
-            <strong>
-              {s.deviceId ? deviceLabel(devices.find((d) => d.deviceId === s.deviceId), s.deviceId) : "独立网络会话"}
-            </strong>
-            <small>
-              {s.address} · {names[s.state] ?? s.state} · 修订 {s.generation}
-            </small>
-            <span>
-              {s.state === "ended" ? "会话已关闭" : s.state === "paused" ? "监听已暂停" : s.owner.kind === "run"
-                ? "运行持有 · 正在执行或收尾"
-                : "操作者持有 · 保持开启"}
-            </span>
-            {s.rulesOmitted && <small>规则正文未提供</small>}
-          </button>
-        ))}
-        <details open={!sessions.length}>
-          <summary>＋ 新建会话</summary>
+        <NetworkSessionCreator key={workspace} initiallyOpen={!currentSessions.length}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -674,24 +695,7 @@ export function NetworkPage({
             </fieldset>}
             <button disabled={!online}>建立网络会话</button>
           </form>
-        </details>
-        {currentSession && <div className="details-card">
-          <h3>客户端代理连接</h3>
-          {routeError && <p role="status" className="warning-text">{routeError}</p>}
-          {route ? <>
-            <p>{route.kind === "reverse" ? "反向映射" : "直连"} · {route.state}</p>
-            <code>{route.proxyAddress}</code>
-            {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
-            <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
-          </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
-          {!snapshotId && currentSession.workspaceId === workspace && <NetworkCaptureControls
-            key={JSON.stringify([workspace, currentSession.sessionId])} workspace={workspace} session={currentSession}
-            devices={devices} online={online} perform={perform} closable
-            appIds={currentSession.capture?.scope.requested.appIds ?? (currentSession.deviceId && deviceApps[currentSession.deviceId] ? [deviceApps[currentSession.deviceId]] : [])}
-            authority={currentSession.capture?.scope.authority ?? { kind: "manual", principalId: currentSession.owner.principalId }}
-            manualPrincipalId={currentSession.owner.kind === "manual" ? currentSession.owner.principalId : undefined}
-            onChange={setSession} />}
-        </div>}
+        </NetworkSessionCreator>
         <button
           disabled={!online}
           onClick={() =>
@@ -710,24 +714,54 @@ export function NetworkPage({
           <p className="muted">同一台 Mac 的工作区与抓包窗口共用此测试 CA。读取证书不会安装或信任它，目标 App 是否接受 HTTPS 仍需实际验证。</p>
           <textarea readOnly aria-label="本机测试 CA 公共证书" value={ca} />
         </>}
-        <div className="panel-heading">
-          <h3>历史快照</h3>
-          <button className="subtle" disabled={!online} onClick={() => setHistoryRevision((value) => value + 1)}>刷新历史</button>
-        </div>
-        {historyError && <p className="warning-text" role="status">{historyError}</p>}
-        {snapshots.filter((item) => item.workspaceId === workspace).map((item) => (
-          <button
-            className={"session-row " + (snapshotId === item.snapshotId ? "selected" : "")}
-            key={item.snapshotId}
-            onClick={() => { setSelectedSnapshot(item); setSnapshotId(item.snapshotId); setDetail(null); }}
-          >
-            <strong>{item.deviceId ? deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId) : "独立网络会话"}</strong>
-            <small>{date(item.createdAt)} · 修订 {item.generation}</small>
-            <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state as keyof typeof snapshotState]}</span>
-          </button>
-        ))}
-        {historyCursor && <button disabled={!online || pageBusy} onClick={() => void perform(moreHistory)}>加载更多快照</button>}
-        {!snapshots.length && !historyError && <p className="muted">还没有保存的快照。</p>}
+        <h3>当前与待处理会话 · {currentSessions.length}</h3>
+        {currentSessions.map(sessionRow)}
+        {!currentSessions.length && <p className="muted">没有当前活动或待处理的会话。可在上方选择设备建立网络会话。</p>}
+        <details key={workspace + ":ended"}>
+          <summary>已结束会话 · {endedSessions.length}{!snapshotId && session?.state === "ended" && session.workspaceId === workspace ? " · 当前正在查看" : ""}</summary>
+          <p className="muted">已关闭的会话记录；查看记录不会重新开启监听。更多会话沿用页面的“加载更多网络会话”入口。</p>
+          {endedSessions.map(sessionRow)}
+          {!endedSessions.length && <p className="muted">已加载的列表中没有已结束会话。</p>}
+        </details>
+        {currentSession && <div className="details-card">
+          <h3>客户端代理连接</h3>
+          {routeError && <p role="status" className="warning-text">{routeError}</p>}
+          {route ? <>
+            <p>{route.kind === "reverse" ? "反向映射" : "直连"} · {route.state}</p>
+            <code>{route.proxyAddress}</code>
+            {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
+            <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
+          </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
+          {!snapshotId && currentSession.workspaceId === workspace && <NetworkCaptureControls
+            key={JSON.stringify([workspace, currentSession.sessionId])} workspace={workspace} session={currentSession}
+            devices={devices} online={online} perform={perform} closable
+            appIds={currentSession.capture?.scope.requested.appIds ?? (currentSession.deviceId && deviceApps[currentSession.deviceId] ? [deviceApps[currentSession.deviceId]] : [])}
+            authority={currentSession.capture?.scope.authority ?? { kind: "manual", principalId: currentSession.owner.principalId }}
+            manualPrincipalId={currentSession.owner.kind === "manual" ? currentSession.owner.principalId : undefined}
+            onChange={setSession} />}
+        </div>}
+        <details key={workspace + ":snapshots"}>
+          <summary>历史快照 · {workspaceSnapshots.length}{snapshotId ? " · 当前正在查看" : ""}</summary>
+          <p className="muted">保存的单个时点记录，与已结束会话分开查看。</p>
+          <div className="panel-heading">
+            <h3>历史快照</h3>
+            <button className="subtle" disabled={!online} onClick={() => setHistoryRevision((value) => value + 1)}>刷新历史</button>
+          </div>
+          {historyError && <p className="warning-text" role="status">{historyError}</p>}
+          {workspaceSnapshots.map((item) => (
+            <button
+              className={"session-row " + (snapshotId === item.snapshotId ? "selected" : "")}
+              key={item.snapshotId}
+              onClick={() => { setSelectedSnapshot(item); setSnapshotId(item.snapshotId); setDetail(null); }}
+            >
+              <strong>{item.deviceId ? deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId) : "独立网络会话"}</strong>
+              <small>{date(item.createdAt)} · 修订 {item.generation}</small>
+              <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state as keyof typeof snapshotState]}</span>
+            </button>
+          ))}
+          {historyCursor && <button disabled={!online || pageBusy} onClick={() => void perform(moreHistory)}>加载更多快照</button>}
+          {!workspaceSnapshots.length && !historyError && <p className="muted">还没有保存的快照。</p>}
+        </details>
       </aside>
       <section className="panel">
         <div className="panel-heading">
@@ -871,6 +905,7 @@ export function NetworkPage({
               selected={selectedTargets} online={online && !rulesOmitted && !applying}
               toggle={(candidate) => { setSelectionNotice(""); setTargetSelection({ key: selectionKey, targets: selectedTargets.some((target) => target.sessionId === candidate.sessionId)
                 ? selectedTargets.filter((target) => target.sessionId !== candidate.sessionId) : [...selectedTargets, selectNetworkTarget(candidate, workspace)] }); }}
+              remove={(sessionId) => { setSelectionNotice(""); setTargetSelection({ key: selectionKey, targets: selectedTargets.filter((target) => target.sessionId !== sessionId) }); }}
               clear={() => { setSelectionNotice(""); setTargetSelection({ key: selectionKey, targets: [] }); }} />
             {selectionNotice && <p className="warning-text" role="status">{selectionNotice}</p>}
             {staleTargets && <p className="warning-text" role="status">所选会话的修订、绑定或可用状态已变化；请清除旧目标并重新选择。</p>}

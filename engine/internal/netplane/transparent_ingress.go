@@ -35,6 +35,7 @@ type transparentIngress struct {
 	l                   *listener
 	c                   *boundConn
 	id                  string
+	parentTunnelID      string
 	nativeConnectionID  string
 	protocol            string
 	original            netip.AddrPort
@@ -341,6 +342,9 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 	if t.nativeConnectionID != "" {
 		data["nativeConnectionId"] = t.nativeConnectionID
 	}
+	if t.parentTunnelID != "" {
+		data["parentTunnelId"], data["protocolLayer"] = t.parentTunnelID, connectProtocolLayer
+	}
 	if err != nil {
 		data["error"] = err.Error()
 	}
@@ -443,6 +447,9 @@ func (t *transparentIngress) event(kind, lifecycle, code string) error {
 	if t.nativeConnectionID != "" {
 		data["nativeConnectionId"] = t.nativeConnectionID
 	}
+	if t.parentTunnelID != "" {
+		data["parentTunnelId"], data["protocolLayer"] = t.parentTunnelID, connectProtocolLayer
+	}
 	if kind == "network.tls_completed" {
 		data["level"] = "L3"
 		data["host"] = t.serverName
@@ -523,6 +530,9 @@ func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFa
 	t.addEndpointFacts(data)
 	if t.nativeConnectionID != "" {
 		data["nativeConnectionId"] = t.nativeConnectionID
+	}
+	if t.parentTunnelID != "" {
+		data["parentTunnelId"], data["protocolLayer"] = t.parentTunnelID, connectProtocolLayer
 	}
 	t.mu.Lock()
 	httpRetirement := t.httpRetirement

@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "e92360e76751b1308553d4757c05c08dd254a1a4d16820f3e632f4f425e64c1c",
+    "sourceHash": "3bf07deb537528caed301b7564ef8a08b464951d0e90420855b843f40caf9daa",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -309,7 +309,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "f3c2d4be814aca8ce905f1f0ae653d3efb4f383be8155a56f545294fbd3842b2"
+        "sha256": "ca196e6ea8737a31384feba0c9231a809b8f9ffd48b48c09af0e77de38ec53d9"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",

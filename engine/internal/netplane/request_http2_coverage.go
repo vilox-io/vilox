@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 )
 
 // The framing owner's request-side receipt never changes the original
@@ -30,6 +31,10 @@ func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2Re
 		r.Protocol == "tls" && (!r.TLSHandshakeComplete || !r.TLSRecordBoundaries) {
 		return nil
 	}
+	return r.requestScope().http2RequestPrefix(requestBounded)
+}
+
+func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2RequestPrefixFacts {
 	var http struct {
 		ApplicationReadBytes            int64           `json:"applicationReadBytes"`
 		ApplicationReadEOF              bool            `json:"applicationReadEOF"`
@@ -51,7 +56,7 @@ func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2Re
 			RequestPrefix json.RawMessage `json:"requestPrefix"`
 		} `json:"protocolTerminalFacts"`
 	}
-	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || !http.ApplicationReadEOF ||
+	if contracts.DecodeJSON(scope.HTTPRetirement, &http) != nil || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || !http.ApplicationReadEOF ||
 		http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
 		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || http.ActualCloseError != "" ||
 		http.CloseContextError != "" || http.CarrierRetirementError != "" ||
@@ -86,12 +91,12 @@ func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2Re
 		// bytes can be hidden in its original all-H2 receipt.
 		if len(http.H2CUpgrade) != 0 || prefix.UpgradeRequest != nil || prefix.AdmittedRequestStreams <= 0 ||
 			prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
-			prefix.AdmittedRequestStreams != r.DecodedRequests {
+			prefix.AdmittedRequestStreams != scope.DecodedRequests {
 			return nil
 		}
 	} else {
 		admitted, valid := h2cUpgradeRequestDomain(http.HTTP1RequestPrefix, http.H2CUpgrade, fields["upgradeRequest"], &prefix,
-			http.ProtocolReadBytes, http.ApplicationReadBytes, r.DecodedRequests)
+			http.ProtocolReadBytes, http.ApplicationReadBytes, scope.DecodedRequests)
 		if !valid {
 			return nil
 		}
@@ -171,6 +176,13 @@ func h2cUpgradeRequestDomain(http1Raw, handoffRaw, stream1Raw json.RawMessage, p
 // have a published original Flow. The original matcher may reject known facts;
 // every remaining candidate requires its retained complete body and hash.
 func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, admitted int64, plan *rulePlan, requireNonmatch bool) (bool, []string, error) {
+	return n.verifyPublishedProtocolRequestDomain(ctx, workspace, binding, receipt.NetworkTransportIdentity, receipt.requestScope(), admitted, plan, requireNonmatch)
+}
+
+// The durable source row identifies the outer TCP ingress. TransportFacts names
+// the actual HTTP protocol tunnel inside it; neither identity substitutes for
+// the other during rules edits or request publication verification.
+func (n *Netplane) verifyPublishedProtocolRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, physical store.NetworkTransportIdentity, scope requestProtocolScope, admitted int64, plan *rulePlan, requireNonmatch bool) (bool, []string, error) {
 	if plan == nil {
 		var err error
 		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
@@ -179,7 +191,7 @@ func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace s
 		}
 		defer plan.close()
 	}
-	bindings, err := n.receiptRuleBindings(ctx, workspace, binding, receipt.TunnelID, receipt.NativeConnectionID)
+	bindings, err := n.receiptRuleBindings(ctx, workspace, binding, physical.TunnelID, physical.NativeConnectionID)
 	if err != nil {
 		return false, nil, err
 	}
@@ -202,13 +214,13 @@ func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace s
 					return false, nil, err
 				}
 				facts := flow.TransportFacts
-				if facts == nil || facts.TunnelID != receipt.TunnelID || facts.NativeConnectionID != receipt.NativeConnectionID {
+				if facts == nil || facts.TunnelID != scope.TunnelID || facts.NativeConnectionID != physical.NativeConnectionID {
 					continue
 				}
-				if flow.SessionID != binding.SessionID || flow.BindingID != binding.BindingID || flow.DeviceID != binding.DeviceID || flow.Generation != binding.Revision || !sameStreamEndpoint(facts.OriginalDestination, facts.ApplicationEndpoint, receipt.OriginalDestination, receipt.ApplicationEndpoint) {
+				if flow.SessionID != binding.SessionID || flow.BindingID != binding.BindingID || flow.DeviceID != binding.DeviceID || flow.Generation != binding.Revision || !sameStreamEndpoint(facts.OriginalDestination, facts.ApplicationEndpoint, scope.OriginalDestination, scope.ApplicationEndpoint) {
 					return false, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_http2_coverage.verifyPublishedRequestDomain.1")
 				}
-				linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, receipt.TunnelID, receipt.NativeConnectionID)
+				linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, physical.TunnelID, physical.NativeConnectionID)
 				if err != nil || !linked {
 					return false, nil, err
 				}

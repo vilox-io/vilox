@@ -513,6 +513,8 @@ type nativeSourceRetirement struct {
 }
 
 type requestSourceGap struct {
+	ParentTunnelID                  string                    `json:"parentTunnelId"`
+	ProtocolLayer                   string                    `json:"protocolLayer"`
 	CaptureSourceRetired            bool                      `json:"captureSourceRetired,omitempty"`
 	ProofRef                        string                    `json:"proofRef,omitempty"`
 	NativeSourceRetirement          *nativeSourceRetirement   `json:"nativeSourceRetirement,omitempty"`
@@ -575,7 +577,8 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 	if binding.BindingID != bindingID {
 		return result, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 	}
-	proofs := map[string]*store.NetworkTransportEvidenceRecord{}
+	type proofSource struct{ connection, tunnel string }
+	proofs := map[proofSource]bool{}
 	refs := map[string]bool{}
 	hostReceipts := map[string]*tcpHostReceipt{}
 	hostRecords := map[string]*store.NetworkTransportEvidenceRecord{}
@@ -633,6 +636,37 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		return true, nil
 	}
+	// CONNECT's physical source and its protocol child seal together. Resolve
+	// them as one typed envelope; an absent current contract stays unknown.
+	connectRequestPrefix := func(receipt *tcpHostReceipt, source requestSourceGap) (handled, valid bool, err error) {
+		var envelope map[string]json.RawMessage
+		if json.Unmarshal(receipt.HTTPRetirement, &envelope) != nil {
+			return false, false, nil
+		}
+		_, embedded := envelope["httpConnectRetirement"]
+		if !embedded && source.ParentTunnelID == "" && source.ProtocolLayer == "" {
+			return false, false, nil
+		}
+		terminal, hostSource, err := hostCaptureTerminal(receipt)
+		if err != nil {
+			return true, false, err
+		}
+		if !hostSource || terminal == nil {
+			return true, false, nil
+		}
+		var owner contracts.Binding
+		if _, err = n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &owner); err != nil {
+			return true, false, err
+		}
+		valid, requestRefs, err := n.verifyConnectProtocolRequestDomain(ctx, workspace, owner, receipt, source, receipt.connectProtocol(), plan)
+		if err != nil || !valid {
+			return true, false, err
+		}
+		for _, ref := range append(append(requestRefs, hostCaptureTCPTerminalEvidenceRefs(terminal)...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
+			refs[ref] = true
+		}
+		return true, true, nil
+	}
 	httpRequests := map[string]bool{}
 	httpRequestPrefix := func(connection string, source *requestSourceGap, native *vpntunnel.Event) (bool, error) {
 		if !nativeCaptureConnectionIDValid(connection) {
@@ -686,40 +720,80 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		return valid, nil
 	}
-	proof := func(connection string) (*store.NetworkTransportEvidenceRecord, error) {
+	var nativePrefixes map[string][]string
+	proof := func(connection, tunnel string) (bool, error) {
 		if !nativeCaptureConnectionIDValid(connection) {
-			return nil, nil
+			return false, nil
 		}
-		if r, ok := proofs[connection]; ok {
-			return r, nil
+		key := proofSource{connection, tunnel}
+		if excluded, ok := proofs[key]; ok {
+			return excluded, nil
 		}
-		owner, err := n.transportSourceBinding(ctx, workspace, binding, connection, "")
+		owner, err := n.transportSourceBinding(ctx, workspace, binding, connection, tunnel)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		r, err := n.DB.NetworkTransportInitialChunk(ctx, workspace, owner.BindingID, connection, knowledgeThrough)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if r != nil {
 			if !r.MatchesBinding(workspace, owner) {
-				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.2")
+				return false, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.2")
 			}
 			valid, err := n.verifyRequestDomainExclusion(ctx, workspace, *r)
 			if err != nil {
-				return nil, err
+				return false, err
 			}
-			if !valid {
-				r = nil
+			if valid {
+				if tunnel != "" && r.TunnelID != tunnel {
+					return false, nil
+				}
+				for _, ref := range r.EvidenceRefs {
+					refs[ref] = true
+				}
+				proofs[key] = true
+				return true, nil
 			}
 		}
-		proofs[connection] = r
-		if r != nil {
-			for _, ref := range r.EvidenceRefs {
-				refs[ref] = true
+		if tunnel != "" {
+			// Native bytes identify the App stream, not its host tunnel. Keep
+			// the same exact host admission relation required by host chunks.
+			rows, err := n.DB.NetworkBindingSources(ctx, workspace, bindingID)
+			if err != nil {
+				return false, err
+			}
+			matched := false
+			for _, row := range rows {
+				if row.NativeConnectionID != connection || row.TunnelID != tunnel {
+					continue
+				}
+				if row.SessionID != binding.SessionID || row.DeviceID != binding.DeviceID || row.RulesGeneration != binding.Revision ||
+					row.OwnerScope != binding.OwnerScope || row.OwnerID != binding.OwnerID || row.AttemptID != binding.AttemptID ||
+					row.SourceBindingID != owner.BindingID || row.SourceRulesGeneration != owner.Revision {
+					return false, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.6")
+				}
+				matched = true
+			}
+			if !matched {
+				return false, nil
 			}
 		}
-		return r, nil
+		// A host gap can precede its native prefix evidence in journal order.
+		// Resolve the same bounded source facts before deciding
+		// that an unread host stream leaves its request domain unknown.
+		if nativePrefixes == nil {
+			nativePrefixes, err = n.nativeRequestDomainPrefixExclusions(ctx, workspace, binding, after, knowledgeThrough, association)
+			if err != nil {
+				return false, err
+			}
+		}
+		for _, ref := range nativePrefixes[connection] {
+			refs[ref] = true
+		}
+		excluded := len(nativePrefixes[connection]) != 0
+		proofs[key] = excluded
+		return excluded, nil
 	}
 	var cursor int64
 	for {
@@ -801,7 +875,22 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				if err != nil {
 					return result, err
 				}
-				if receipt == nil || source.Generation != binding.Revision || source.CaptureSourceID != receipt.TunnelID || source.TunnelID != receipt.TunnelID || source.Protocol != receipt.Protocol {
+				if receipt == nil || source.Generation != binding.Revision {
+					result.Gap = true
+					return result, nil
+				}
+				handled, valid, err := connectRequestPrefix(receipt, source)
+				if err != nil {
+					return result, err
+				}
+				if handled {
+					if !valid {
+						result.Gap = true
+						return result, nil
+					}
+					continue
+				}
+				if source.CaptureSourceID != receipt.TunnelID || source.TunnelID != receipt.TunnelID || source.Protocol != receipt.Protocol {
 					result.Gap = true
 					return result, nil
 				}
@@ -857,6 +946,23 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 			case "http_tunnel_tls_handshake_failed", "transparent_http_capture_incomplete":
 				if source.Reason == "transparent_http_capture_incomplete" {
+					receipt, err := hostReceipt(source.NativeConnectionID)
+					if err != nil {
+						return result, err
+					}
+					if receipt != nil {
+						handled, valid, err := connectRequestPrefix(receipt, source)
+						if err != nil {
+							return result, err
+						}
+						if handled {
+							if !valid {
+								result.Gap = true
+								return result, nil
+							}
+							continue
+						}
+					}
 					valid, err := httpRequestPrefix(source.NativeConnectionID, &source, nil)
 					if err != nil {
 						return result, err
@@ -880,11 +986,11 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 				refs[source.TLSPreapplicationEvidenceRef] = true
 			case "transparent_opaque_undecoded":
-				r, err := proof(source.NativeConnectionID)
+				excluded, err := proof(source.NativeConnectionID, source.TunnelID)
 				if err != nil {
 					return result, err
 				}
-				if r == nil || source.Generation != binding.Revision || source.CaptureSourceID != r.TunnelID || source.TunnelID != r.TunnelID {
+				if !excluded || source.Generation != binding.Revision || source.TunnelID == "" || source.CaptureSourceID != source.TunnelID {
 					result.Gap = true
 					return result, nil
 				}
@@ -1021,11 +1127,11 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 							return result, nil
 						}
 					}
-					r, err := proof(fact.NativeConnectionID)
+					excluded, err := proof(fact.NativeConnectionID, "")
 					if err != nil {
 						return result, err
 					}
-					if r == nil {
+					if !excluded {
 						result.Gap = true
 						return result, nil
 					}
@@ -1044,6 +1150,78 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 	}
 	sort.Strings(result.EvidenceRefs)
 	return result, nil
+}
+
+// Native inspection owns the original TCP offset-zero bytes even when an
+// upstream dial fails before the host reads them. Reuse the request grammar's
+// exclusion proof; neither a prefix nor a local-close EOF proves transport
+// completeness. All candidates share the caller's birth binding and snapshot.
+func (n *Netplane) nativeRequestDomainPrefixExclusions(ctx context.Context, workspace string, binding contracts.Binding, after, knowledgeThrough int64, association []store.NetworkBindingSource) (map[string][]string, error) {
+	result := map[string][]string{}
+	if n.AndroidCapture == nil {
+		return result, nil
+	}
+	var cursor int64
+	for {
+		page, err := n.DB.NetworkCaptureGapPage(ctx, workspace, binding.BindingID, after, knowledgeThrough, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range page {
+			cursor = event.Sequence
+			var source requestSourceGap
+			if err := contracts.DecodeJSON(event.Body, &source); err != nil {
+				return nil, err
+			}
+			if association != nil && !sourceGapAssociated(source, association) ||
+				source.Reason != "android_native_transport_undecoded" && source.Reason != "android_native_tcp_retirement_unconfirmed" ||
+				source.SessionID != binding.SessionID || source.BindingID != binding.BindingID || source.DeviceID != binding.DeviceID ||
+				source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || len(source.NativeEventGaps) == 0 {
+				continue
+			}
+			capture, _, err := n.AndroidCapture.record(ctx, workspace, source.CaptureID)
+			if err != nil {
+				return nil, err
+			}
+			c, o := capture.Capture, capture.Ownership
+			if c.BindingID != binding.BindingID || c.SessionID != binding.SessionID || c.Owner.DeviceID != binding.DeviceID || c.Owner.Generation != source.Generation ||
+				binding.OwnerScope == "run" && (o.Kind != "attempt" || o.RunID != binding.OwnerID || o.AttemptID != binding.AttemptID) ||
+				binding.OwnerScope == "manual" && o.Kind != "manual" {
+				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.nativeRequestDomainPrefixExclusions.1")
+			}
+			valid, originals, err := n.verifyNativePreapplicationGap(ctx, workspace, binding, source)
+			if err != nil {
+				return nil, err
+			}
+			if !valid {
+				continue
+			}
+			for _, fact := range source.NativeEventGaps {
+				if fact.Kind != "tcp_observed" && fact.Kind != "tcp_retired" && fact.Kind != "tcp_failed" {
+					continue
+				}
+				original, ok := originals[fact.Sequence]
+				if !ok {
+					continue
+				}
+				var raw contracts.NativeNetworkCaptureEvent
+				if _, err := n.DB.GetInWorkspace(ctx, "android_capture_event", source.CaptureID+":"+fact.Sequence, workspace, &raw); err != nil {
+					return nil, err
+				}
+				var native vpntunnel.Event
+				if raw != original || raw.Sequence != fact.Sequence || raw.Sha256 != fact.Sha256 || digest.Hash([]byte(raw.EventJson)) != fact.Sha256 ||
+					contracts.DecodeJSON([]byte(raw.EventJson), &native) != nil || native.Kind != fact.Kind || native.Destination.NativeConnectionID != fact.NativeConnectionID || captureNativeGap(raw.EventJson) != fact.Reason {
+					return nil, errors.New("NETWORK_TRANSPORT_REFERENCE_INVALID")
+				}
+				if native.RetainableClientStream() && requestDomainExclusionForLayerPrefix(native.ClientStream.Prefix, transportLayerTCP) != nil {
+					result[fact.NativeConnectionID] = append(result[fact.NativeConnectionID], source.NativePreapplicationEvidenceRef)
+				}
+			}
+		}
+		if len(page) < 100 {
+			return result, nil
+		}
+	}
 }
 
 func (n *Netplane) verifyHostCaptureCancelledRequestDomain(ctx context.Context, workspace string, receipt *tcpHostReceipt, plan *rulePlan) (bool, []string, error) {
