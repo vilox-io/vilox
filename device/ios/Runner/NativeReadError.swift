@@ -24,18 +24,24 @@ enum NativeReadDiagnostic {
 
     static func record(_ error: Error, method: NativeReadMethod, stage: Stage) {
         let failure = error as NSError
-        let domain: String
-        switch failure.domain {
-        case "dev.vilox.mobile.native": domain = "native"
-        case NSCocoaErrorDomain: domain = "cocoa"
-        case NSPOSIXErrorDomain: domain = "posix"
-        case NSOSStatusErrorDomain: domain = "osstatus"
-        case NSURLErrorDomain: domain = "url"
-        default: domain = error is NativeObservationFailure ? "observation" : "other"
+        func domainLabel(_ error: Error) -> String {
+            switch (error as NSError).domain {
+            case "dev.vilox.mobile.native": return "native"
+            case NSCocoaErrorDomain: return "cocoa"
+            case NSPOSIXErrorDomain: return "posix"
+            case NSOSStatusErrorDomain: return "osstatus"
+            case NSURLErrorDomain: return "url"
+            default: return error is NativeObservationFailure ? "observation" : "other"
+            }
         }
         let trace = Thread.current.threadDictionary["ViloxExecutionTrace"] as? String ?? ""
-        NSLog("Vilox native diagnostic: event=read_failure requestId=%@ method=%@ stage=%@ domain=%@ code=%ld",
-              trace, method.rawValue, stage.rawValue, domain, failure.code)
+        if let underlying = failure.userInfo[NSUnderlyingErrorKey] as? NSError {
+            NSLog("Vilox native diagnostic: event=read_failure requestId=%@ method=%@ stage=%@ domain=%@ code=%ld underlyingDomain=%@ underlyingCode=%ld",
+                  trace, method.rawValue, stage.rawValue, domainLabel(error), failure.code, domainLabel(underlying), underlying.code)
+        } else {
+            NSLog("Vilox native diagnostic: event=read_failure requestId=%@ method=%@ stage=%@ domain=%@ code=%ld",
+                  trace, method.rawValue, stage.rawValue, domainLabel(error), failure.code)
+        }
     }
 }
 
