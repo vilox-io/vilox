@@ -2,12 +2,13 @@ import { op, OpError, runtime, type TestContext } from "./index.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./author-operation.js";
-import type { VisualTargetResult, NativeInput, GoalSpec, GoalResult, ObservationProjection, TextReading, AttemptAgentReadTextParams,AIActionResolution,AttemptAgentResolveParams } from "./generated/protocol.js";
+import type { VisualTargetResult, NativeInput, GoalSpec, GoalResult, ObservationProjection, TextReading, AttemptAgentReadTextParams,AIActionResolution,AttemptAgentResolveParams,AttemptAgentCheckParams } from "./generated/protocol.js";
 import type { Selector } from "./selector.js";
 
 export type { VisualTargetResult } from "./generated/protocol.js";
 export interface VisualLocateOptions { readonly precision?: "direct" | "refine" }
 export interface AgentQueryOptions { readonly projection?: ObservationProjection; readonly observationId?: string }
+export type AgentCheckOptions = Pick<AttemptAgentCheckParams, "observations">;
 export interface AgentWaitOptions {
   readonly timeoutMs?: number;
   readonly intervalMs?: number;
@@ -133,9 +134,9 @@ export class Agent {
     });
   }
 
-  async check(expectation: string, obligationId: string): Promise<unknown> {
+  async check(expectation: string, obligationId: string, options: AgentCheckOptions = {}): Promise<unknown> {
     if (!expectation.trim() || !obligationId.trim()) throw new Error("AGENT_CHECK_REQUIRES_EXPECTATION_AND_OBLIGATION");
-    return op("agent.check", { obligationId, expectation });
+    return op("agent.check", { obligationId, expectation, ...(options.observations === undefined ? {} : { observations: options.observations }) });
   }
 
   async query<T = unknown>(instruction: string, schema: Record<string, unknown>, options: AgentQueryOptions = {}): Promise<T> {

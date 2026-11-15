@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f"
+const SchemaHash = "1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37"
 const NativeSchemaHash = "2cf8ec1c6dd219aa36dd7ffef0bd78b43262deb5d52d9dc06dcee2c854155501"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -79,6 +79,13 @@ type APIResponse struct {
 	Result any      `json:"result,omitempty,omitzero"`
 	Error  APIError `json:"error,omitempty,omitzero"`
 	AsOf   string   `json:"asOf,omitempty,omitzero"`
+}
+type AgentCheckObservationReference struct {
+	ObservationID string `json:"observationId"`
+}
+type AgentCheckObservations struct {
+	Current   AgentCheckObservationReference `json:"current"`
+	Reference AgentCheckObservationReference `json:"reference"`
 }
 type AgentFrame struct {
 	Observation       Observation `json:"observation"`
@@ -283,8 +290,9 @@ type AttemptAgentCheck struct {
 	Params    AttemptAgentCheckParams `json:"params"`
 }
 type AttemptAgentCheckParams struct {
-	ObligationID string `json:"obligationId"`
-	Expectation  string `json:"expectation"`
+	ObligationID string                 `json:"obligationId"`
+	Expectation  string                 `json:"expectation"`
+	Observations AgentCheckObservations `json:"observations,omitempty,omitzero"`
 }
 type AttemptAgentLocate struct {
 	AttemptID string                   `json:"attemptId"`
@@ -1598,7 +1606,18 @@ type EvidencePayload struct {
 	Base64 string       `json:"base64"`
 }
 type ExecutedAgentAssertion struct {
-	Expectation string `json:"expectation"`
+	Expectation   string                                `json:"expectation"`
+	Observations  AgentCheckObservations                `json:"observations,omitempty,omitzero"`
+	EvidenceRoles ExecutedAgentObservationEvidenceRoles `json:"evidenceRoles,omitempty,omitzero"`
+}
+type ExecutedAgentObservationEvidence struct {
+	ObservationID string `json:"observationId"`
+	ScreenshotRef string `json:"screenshotRef"`
+	TreeRef       string `json:"treeRef,omitempty,omitzero"`
+}
+type ExecutedAgentObservationEvidenceRoles struct {
+	Current   ExecutedAgentObservationEvidence `json:"current"`
+	Reference ExecutedAgentObservationEvidence `json:"reference"`
 }
 type ExecutedBackendAssertion struct {
 	Path     string `json:"path"`

@@ -4581,6 +4581,73 @@
       ],
       "additionalProperties": false
     },
+    "AgentCheckObservationReference": {
+      "type": "object",
+      "properties": {
+        "observationId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "observationId"
+      ],
+      "additionalProperties": false
+    },
+    "AgentCheckObservations": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/AgentCheckObservationReference"
+        },
+        "reference": {
+          "$ref": "#/$defs/AgentCheckObservationReference"
+        }
+      },
+      "required": [
+        "current",
+        "reference"
+      ],
+      "additionalProperties": false
+    },
+    "ExecutedAgentObservationEvidence": {
+      "type": "object",
+      "properties": {
+        "observationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "screenshotRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "treeRef": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "observationId",
+        "screenshotRef"
+      ],
+      "additionalProperties": false
+    },
+    "ExecutedAgentObservationEvidenceRoles": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/ExecutedAgentObservationEvidence"
+        },
+        "reference": {
+          "$ref": "#/$defs/ExecutedAgentObservationEvidence"
+        }
+      },
+      "required": [
+        "current",
+        "reference"
+      ],
+      "additionalProperties": false
+    },
     "AttemptAgentCheckParams": {
       "type": "object",
       "properties": {
@@ -4592,6 +4659,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4000
+        },
+        "observations": {
+          "$ref": "#/$defs/AgentCheckObservations"
         }
       },
       "required": [
@@ -7885,12 +7955,39 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4000
+        },
+        "observations": {
+          "$ref": "#/$defs/AgentCheckObservations"
+        },
+        "evidenceRoles": {
+          "$ref": "#/$defs/ExecutedAgentObservationEvidenceRoles"
         }
       },
       "required": [
         "expectation"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "observations"
+            ]
+          },
+          "then": {
+            "required": [
+              "evidenceRoles"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "evidenceRoles"
+              ]
+            }
+          }
+        }
+      ]
     },
     "ExecutedCheckAssertion": {
       "type": "object",
