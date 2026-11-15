@@ -3077,23 +3077,23 @@
     "acceptanceScope": "当前iPhone Agent VPN真实IP隧道源码及unsigned构建资格进行中；现有已安装runtime_f4437d/source683a54e5不包含新路径。Apple账号登录不可用，用户明确暂缓该签名补齐与iPhone VPN真机验收。原六端及B站整体验收仍未完成。",
     "wholeProductClaimBoundary": "37卡的历史review=verified_local与旧运行证据不能外推当前连接/代理改造Goal；本轮六端网络、Mock、无线、B站业务与交付仍未整体闭合。保留实际未通过项、未知原操作和原sealed结果，不回填成功，不新增旧数据迁移/兼容。",
     "latestInstalledCandidate": {
-      "buildId": "672e44f3d09a47ddb13f378d4ffdf2e7",
-      "sourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
-      "runtimeId": "runtime_3094dedfe3f5ff16b0e519f19be9fa26",
+      "buildId": "2a6ce53ac87c43d6876473b07a9219ea",
+      "sourceTreeSha256": "8438668766f33b6e0ff2645f8ff7383671bbb613859b11ced541c7710c5818b7",
+      "runtimeId": "runtime_418c66fb575279e7caf0262ccc90d69f",
       "installed": true,
       "wholeGoalAccepted": false,
-      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/candidate-parent-review.json",
-      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/after-codex-restart-install.stdout.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-resumption/engine-status.stdout.json",
-      "boundary": "R5 installed and Engine started. R6 worktree changes are not installed; iPhone PacketTunnel physical signing remains deferred by user. Studio UI and whole-six-target/business acceptance are separate.",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-runtime-r5/build-receipt.json",
+      "actualFullSixTargetAccepted": false,
+      "schemaHash": "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/r8-install.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/r8-engine-start.json",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/r8-simulator-parent-review.json",
+      "boundary": "R8 已安装并启动。三台模拟器（Android/iOS/Harmony）在 R8 上封存通过：Android Lab41 41/41 与 network8 8/8、iOS Lab41 41/41 与 network8 8/8、Harmony network8 8/8（VM connection 范围）、Hybrid6 与生成 UI7，输入全部 settled_ok、证据问题 0、路由与抓包资源已关闭；iOS 与 Harmony network8 并发通过，验证抓包注册表并发修复。R8 修复尚未提交；真机（vivo、Harmony 手机、iPhone）、iPhone PacketTunnel 签名与验收、Bilibili 原 70 项、Bili 工作区旧 active source 清理仍未完成，不能宣称整体或六端完成。",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-runtime-r8/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-studio-r5/build-receipt.json",
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-studio-r8/build-receipt.json",
         "studioStartedByInstaller": false,
         "extensionActivatedByInstaller": false
-      },
-      "schemaHash": "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f",
-      "actualFullSixTargetAccepted": false
+      }
     },
     "runtimeFactsReadFromSavedReceiptsOnly": false,
     "workflowAcceptance": {

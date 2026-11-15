@@ -1449,14 +1449,23 @@ static id ViloxNativeParentKey(id client, NSDictionary **visibility, NSError **e
     return parentKey;
 }
 
-static id ViloxNativeParent(id client, id element, id parentKey, NSError **error) {
+// A completed read with no parent value is distinct from a failed read:
+// parentAbsent (optional) reports only the former. Read failures always
+// leave it NO and remain unavailable.
+static id ViloxNativeParent(id client, id element, id parentKey, BOOL *parentAbsent, NSError **error) {
     NSError *nativeError = nil;
+    if (parentAbsent) *parentAbsent = NO;
     NSDictionary *values = [client attributesForElement:element attributes:@[parentKey] error:&nativeError];
     if (nativeError || ![values isKindOfClass:NSDictionary.class]) {
+        NSLog(@"Vilox native diagnostic: event=native_parent_read_failed error_present=%d domain=%@ code=%ld non_dictionary=%d",
+            nativeError != nil, nativeError.domain ?: @"none", (long)nativeError.code, nativeError == nil);
         ViloxCaptureReject(error, @"XCTest orphan hit parent read unavailable"); return nil;
     }
     id parent = values[parentKey];
-    if (!parent) ViloxCaptureReject(error, @"XCTest orphan hit parent unavailable");
+    if (!parent) {
+        if (parentAbsent) *parentAbsent = YES;
+        ViloxCaptureReject(error, @"XCTest orphan hit parent unavailable");
+    }
     return parent;
 }
 
@@ -1553,7 +1562,7 @@ static BOOL ViloxControlOwnsRelatedHit(id<XCUIElementSnapshot> target, id<XCUIEl
             ViloxStandardButtonOwnsPresentationHit(target, [[descendants reverseObjectEnumerator] allObjects]);
             return NO;
         }
-        current = ViloxNativeParent(client, current, parentKey, error);
+        current = ViloxNativeParent(client, current, parentKey, NULL, error);
         if (!current) return NO;
     }
     return ViloxCaptureReject(error, @"XCTest orphan hit parent hierarchy exceeds budget");
@@ -1605,8 +1614,17 @@ static NSNumber *ViloxScrollHitOwnsRegion(id target, id hit, id source, id clien
             parentKey = ViloxNativeParentKey(client, &visibility, error);
             if (!parentKey) return nil;
         }
-        current = ViloxNativeParent(client, current, parentKey, error);
-        if (!current) return nil;
+        BOOL parentAbsent = NO;
+        current = ViloxNativeParent(client, current, parentKey, &parentAbsent, error);
+        if (!current) {
+            // A hit absent from the fresh App tree (count == 0) whose parent
+            // read succeeded with no parent has left the AX hierarchy. A
+            // failed read, or any still-present element, stays unavailable.
+            if (count == 0 && parentAbsent) {
+                if (error) *error = ViloxNativeError(@"XCTest scroll hit element left the fresh hierarchy", ViloxNativeErrorCodeCaptureChanged);
+            }
+            return nil;
+        }
     }
     return unavailable(@"XCTest scroll hit parent hierarchy exceeds budget");
 }
