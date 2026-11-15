@@ -57,6 +57,15 @@ func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, 
 			attemptOwner = &record
 		}
 	}
+	configurationGuards, configuration, err := a.iosProxyScope(ctx, workspace, holder)
+	if err != nil {
+		return inputScope{}, err
+	}
+	guards = append(guards, configurationGuards...)
+	if configuration {
+		current = iosProxyPolicy(current)
+		return inputScope{workspace: current, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, nil
+	}
 	narrowed, err := a.restrictInputPolicy(ctx, workspace, attempt, holder, current, false)
 	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
 }
@@ -92,6 +101,23 @@ func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope,
 			}
 		}
 		all = append(all, guard)
+	}
+	// Recheck phase ownership at both native barriers, including a business
+	// input whose policy was read before a Settings phase acquired its lane.
+	var holder contracts.Hold
+	var current contracts.Device
+	if _, err := a.Store.Get(ctx, "device", device, &current); err != nil {
+		return err
+	}
+	if current.HoldID != "" {
+		if _, err := a.Store.Get(ctx, "hold", current.HoldID, &holder); err != nil {
+			return err
+		}
+		configurationGuards, _, err := a.iosProxyScope(ctx, scope.workspace.WorkspaceID, holder)
+		if err != nil {
+			return errors.Join(store.ErrConflict, err)
+		}
+		all = append(all, configurationGuards...)
 	}
 	all = append(all, docs...)
 	recording, err := a.recordingInputGuard(ctx, scope.workspace.WorkspaceID, device, scope.guards)

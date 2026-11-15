@@ -30,7 +30,7 @@ func hardwareIdentityFromOutput(out []byte) (string, error) {
 
 // HDC connect keys and TCP endpoints identify a carrier, not hardware. The
 // canonical identity is shared by its USB and explicitly connected Wi-Fi aliases.
-func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
+func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
 	type inventoryResult struct {
 		instances map[string]emulatorRuntime
 		failures  []providers.DiscoveryFailure
@@ -136,4 +136,45 @@ func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device)
 		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil
+}
+
+// Inventory aliases are carriers, never source identities. Keep a qualified
+// pinned carrier; otherwise require exactly one current alias of this hardware.
+// In particular, HDC's Unknown/Unauthorized rows are not connected candidates.
+func (p *Provider) ResolvePreparationCarrier(ctx context.Context, d contracts.Device) (contracts.Device, error) {
+	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
+	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
+		return d, errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
+	}
+	report, err := p.Discover(ctx, d)
+	if err != nil {
+		return d, err
+	}
+	var candidates []contracts.Device
+	for _, found := range report.Devices {
+		if found.DebugTarget == d.DebugTarget && found.PlatformIdentityRef != d.PlatformIdentityRef {
+			return d, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
+		}
+		if found.Platform == d.Platform && found.PlatformIdentityRef == d.PlatformIdentityRef {
+			candidates = append(candidates, found)
+		}
+	}
+	for _, found := range candidates {
+		if found.DebugTarget == d.DebugTarget {
+			return d, p.verifyDeviceIdentity(ctx, d)
+		}
+	}
+	for _, failure := range report.Failures {
+		if failure.DebugTarget == d.DebugTarget && failure.Code != "HARMONY_TARGET_NOT_CONNECTED" && failure.Code != "HARMONY_TARGET_UNAUTHORIZED" {
+			return d, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED")
+		}
+	}
+	if len(candidates) != 1 {
+		return d, errors.New("HARMONY_CURRENT_CARRIER_UNCONFIRMED")
+	}
+	selected := d
+	selected.DebugTarget = candidates[0].DebugTarget
+	// A second canonical read fences the selection. No discovered display,
+	// session or boot value is copied over the original Device identity.
+	return selected, p.verifyDeviceIdentity(ctx, selected)
 }

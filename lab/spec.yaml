@@ -418,6 +418,7 @@ screens:
       - { id: lab-cart-badge, kind: text, text: "Cart: {n}", behaviour: Total quantity in the cart. }
       - { id: lab-cart-open, kind: button, text: "购物车" }
       - { id: lab-orders-open, kind: button, text: "我的订单" }
+      - { id: lab-shop-ready, kind: text, text: "Products ready", behaviour: "Present only after this Shop entry's initial GET /api/products succeeds and its products are committed to UI state. Absent while loading, after failure, and after leaving; retained products alone do not establish readiness." }
       - { id: lab-shop-list, kind: vertical-scroll, behaviour: "Products from GET /api/products." }
       - { id: "lab-product-{productId}", kind: button, text: "{name} · {price}" }
       - { id: lab-detail-title, kind: text, text: "{name}" }

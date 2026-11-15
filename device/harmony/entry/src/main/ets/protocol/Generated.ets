@@ -31,6 +31,117 @@ export interface CaptureSystemConsent {
   requestId?: string;
   state: string;
 }
+export interface IOSConnectionAuthorization {
+  scopeHash: string;
+  evidenceRef: string;
+  policyHash: string;
+}
+export interface IOSForegroundHandoffFacts {
+  requestId: string;
+  restoreBundleId?: string;
+  activationDispatched?: boolean;
+  activationConfirmed?: boolean;
+  restoreDispatched?: boolean;
+  restoreConfirmed?: boolean;
+  returnState: string;
+  observedAt: string;
+}
+export interface IOSPacketTunnelCaptureScope {
+  kind: string;
+}
+export interface IOSPacketTunnelCarrierTLS {
+  version: string;
+  serverSPKISHA256: string;
+  protocol: string;
+}
+export interface IOSPacketTunnelConfigurationLeaseFacts {
+  leaseId: string;
+  networkSessionId: string;
+  configurationId: string;
+  baselineHash: string;
+  state: string;
+  configurationHash?: string;
+  observedAt?: string;
+}
+export interface IOSPacketTunnelDNSPolicy {
+  source: string;
+  primaryServiceId: string;
+  networkIdentity: string;
+  resolverAddress: string;
+  hash: string;
+}
+export interface IOSPacketTunnelDeliveryIdentity {
+  agentBundleId: string;
+  providerBundleId: string;
+  agentExecutableSHA256: string;
+  providerExecutableSHA256: string;
+  agentSignerSHA256: string;
+  providerSignerSHA256: string;
+}
+export interface IOSPacketTunnelIPv4 {
+  address: string;
+  subnetMask: string;
+}
+export interface IOSPacketTunnelIPv6 {
+  address: string;
+  prefixLength: number;
+}
+export interface IOSPacketTunnelPlan {
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  configurationBaselineHash: string;
+  captureScope: IOSPacketTunnelCaptureScope;
+  routingMethod: string;
+  engineIdentity: string;
+  carrierAddress: string;
+  carrierTLS: IOSPacketTunnelCarrierTLS;
+  carrierTokenSHA256: string;
+  ipv4: IOSPacketTunnelIPv4;
+  ipv6: IOSPacketTunnelIPv6;
+  dnsServers: Array<string>;
+  dnsPolicy: IOSPacketTunnelDNSPolicy;
+  mtu: number;
+  includeAllNetworks: boolean;
+  excludeLocalNetworks: boolean;
+  excludeDeviceCommunication: boolean;
+  excludeAPNs: boolean;
+  excludeCellularServices: boolean;
+  mandatoryPlatformExceptions: Array<string>;
+  authorizationPolicyHash: string;
+  captureCASHA256: string;
+  configurationLeaseId: string;
+}
+export interface IOSPacketTunnelRoutingFacts {
+  supported: boolean;
+  minimumOSVersion: string;
+  sourceIdentity?: IOSPacketTunnelSourceIdentity;
+  configurationBaselineHash?: string;
+  systemVPNStatus: string;
+  osStatusObservedAt?: string;
+  unavailableReason?: string;
+  configurationPresence?: string;
+  configurationObservedAt?: string;
+}
+export interface IOSPacketTunnelSourceFacts {
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  providerRunId?: string;
+  systemVPNStatus: string;
+  osStatusObservedAt?: string;
+  journalObservedAt: string;
+  packetPumpState: string;
+  carrierState: string;
+  stopReason?: string;
+  configurationRestored: boolean;
+  configurationRestoredHash?: string;
+  configurationPresence: string;
+  configurationObservedAt?: string;
+  configurationLease: IOSPacketTunnelConfigurationLeaseFacts;
+}
+export interface IOSPacketTunnelSourceIdentity {
+  delivery: IOSPacketTunnelDeliveryIdentity;
+  configurationId: string;
+  appGroupId: string;
+  ownerEpoch: string;
+}
 export interface NativeActAction {
   kind: string;
   text?: string;
@@ -198,10 +309,47 @@ export interface NativeHello {
   session: NativeExecutionStatus;
   capabilities: Record<string, Capability>;
   bootIdentity?: string;
+  networkInterfaces?: NativeNetworkInterfaces;
 }
 export interface NativeHelloRequest {
   deviceId: string;
   verifySDK?: boolean;
+}
+export interface NativeIOSConfigurationRestoreOperation {
+  requestId: string;
+  kind: string;
+  state: string;
+}
+export interface NativeIOSConfigurationRestoreRequest {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  requestId: string;
+  queryOnly: boolean;
+  networkSessionId: string;
+  leaseId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  baselineHash: string;
+}
+export interface NativeIOSConfigurationRestoreResult {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  requestId: string;
+  networkSessionId: string;
+  leaseId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  baselineHash: string;
+  operation: NativeIOSConfigurationRestoreOperation;
+  configurationLease?: IOSPacketTunnelConfigurationLeaseFacts;
+  systemVPNStatus: string;
+  osStatusObservedAt?: string;
+  configurationPresence: string;
+  configurationObservedAt?: string;
+  configurationRestored: boolean;
+  configurationRestoredHash?: string;
+  iosForegroundHandoff?: IOSForegroundHandoffFacts;
+  error?: string;
 }
 export interface NativeNetworkCaptureApp {
   appId: string;
@@ -230,6 +378,7 @@ export interface NativeNetworkCaptureMutationRequest {
   owner: NativeNetworkCaptureOwner;
   requestId: string;
   planHash: string;
+  iosConnectionAuthorization?: IOSConnectionAuthorization;
 }
 export interface NativeNetworkCaptureOperation {
   requestId: string;
@@ -248,14 +397,15 @@ export interface NativeNetworkCapturePrepareRequest {
   protocolVersion: string;
   owner: NativeNetworkCaptureOwner;
   requestId: string;
-  appIds: Array<string>;
-  proxyAddress: string;
-  dnsAddress: string;
+  appIds?: Array<string>;
+  proxyAddress?: string;
+  dnsAddress?: string;
   underlyingNetworkHandle?: string;
   platform: string;
   networkId?: number;
   carrierAddress?: string;
   carrierToken?: string;
+  iosPacketTunnelPlan?: IOSPacketTunnelPlan;
 }
 export interface NativeNetworkCaptureResult {
   protocolVersion: string;
@@ -283,20 +433,33 @@ export interface NativeNetworkCaptureResult {
   permission: string;
   admissionProof?: CaptureAdmissionProof;
   systemConsent?: CaptureSystemConsent;
+  iosPacketTunnel?: IOSPacketTunnelSourceFacts;
+  iosForegroundHandoff?: IOSForegroundHandoffFacts;
 }
 export interface NativeNetworkCaptureRoutingRequest {
   protocolVersion: string;
   deviceId: string;
   preparationId: string;
+  platform?: string;
+  iosPacketTunnelDeliveryIdentity?: IOSPacketTunnelDeliveryIdentity;
+  observationKind?: string;
+  owner?: NativeNetworkCaptureOwner;
+  requestId?: string;
+  queryOnly?: boolean;
 }
 export interface NativeNetworkCaptureRoutingResult {
   deviceId: string;
   preparationId: string;
   underlyingNetworkHandle?: string;
-  dnsAddress: string;
+  dnsAddress?: string;
   platform: string;
   networkId?: number;
   permission: string;
+  iosPacketTunnel?: IOSPacketTunnelRoutingFacts;
+  observationKind?: string;
+  owner?: NativeNetworkCaptureOwner;
+  requestId?: string;
+  iosForegroundHandoff?: IOSForegroundHandoffFacts;
 }
 export interface NativeNetworkCaptureSourceFenceRequest {
   protocolVersion: string;
@@ -338,6 +501,16 @@ export interface NativeNetworkCaptureStopRequest {
   requestId: string;
   planHash: string;
   timeoutMs: number;
+}
+export interface NativeNetworkInterface {
+  name: string;
+  address: string;
+  prefixLength: number;
+}
+export interface NativeNetworkInterfaces {
+  status: string;
+  interfaces: Array<NativeNetworkInterface>;
+  errorCode?: string;
 }
 export interface NativeObservationRequest {
   fields?: Array<string>;

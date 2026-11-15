@@ -1,6 +1,9 @@
 package harmony
 
-import "context"
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+)
 
 // A partial source has no prepared worker. Its durable claim directory is the
 // same one dispatch must acquire; a verified retirement claim closes dispatch
@@ -25,7 +28,7 @@ func partialInstallationSnapshot(b installSourceBinding, claim string, retired [
 // A launcher can fail after prepare but before publishing a worker identity.
 // Close the original dispatch gate, then prove the worker never appeared. No
 // installation result or synthetic ready/PID record is needed for that state.
-func (p *Provider) inspectRetiredBeforeReady(ctx context.Context, s installSourceSnapshot, records map[string][]byte) (installSourceSnapshot, error) {
+func (p *Provider) inspectRetiredBeforeReadyOn(ctx context.Context, s installSourceSnapshot, records map[string][]byte, carrier contracts.Device) (installSourceSnapshot, error) {
 	b := s.Binding
 	if b.Stage != "prepared" || s.Decision != "retire" || s.DecisionHash == "" || len(s.Phases) != 0 || records["ready"] != nil || records["done"] != nil {
 		return s, sourceRecordMismatch("retirement_before_ready")
@@ -50,7 +53,7 @@ for name in ready worker-owner worker done phase0.intent phase1.intent; do
 done
 [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")" = ` + word(b.RootIdentity) + ` ]
 printf 'gate-closed-before-ready\n%s\n%s\n' ` + word(b.RootIdentity) + ` ` + word(claim)
-	raw, err := p.installationShell(ctx, b.Plan.Device, body)
+	raw, err := p.installationShell(ctx, carrier, body)
 	if err != nil {
 		return s, err
 	}

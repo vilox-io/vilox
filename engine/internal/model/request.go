@@ -52,6 +52,9 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 		return nil, err
 	}
 	req.GetBody = nil
+	for name, value := range c.Headers {
+		req.Header.Set(name, value)
+	}
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}

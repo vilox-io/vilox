@@ -197,18 +197,17 @@ requires separate manual restoration followed by read-only reconciliation.
 
 `Materials` creates exact public `ca.cer`, an **unsigned** root-CA-only
 `capture.mobileconfig`, an HTML setup/removal guide, SHA-256s and a PNG QR code
-whose payload is the exact supplied HTTPS delivery URL. The caller owns and
+whose payload is the exact supplied delivery URL. The caller owns and
 authorizes that temporary material route; this module starts no server and
 invented/demo URLs are not device delivery proof. No Wi-Fi password, CA private
 key, hidden Wi-Fi payload or automatic installation is included.
 
-For physical iOS, `Apply` returns `manual_pending`. The guide requires recording
-the original Wi-Fi proxy settings, configuring the explicit endpoint, reviewing
-and installing the profile, and enabling full certificate trust. Verify cannot
-read these device settings and returns manual action required. Close remains
-`restore_pending`; user confirmation does not pretend to be configuration
-readback. A future separately trusted device readback/acceptance integration is
-needed to prove closure. The simulator likewise requires separately authorized
+Physical iOS uses `physical-wifi-settings`: the device settings driver reads the
+original Wi-Fi HTTP proxy, applies the automatically resolved endpoint, verifies
+the saved values, and restores the original configuration on close. This is a
+separate configuration plan from the shared Mac proxy manager. Certificate
+installation and full trust still require their own system approval and actual
+target-App TLS evidence. The simulator likewise requires separately authorized
 CA installation; this package never calls `simctl keychain`.
 
 Actual ordinary-target-App TLS traffic through the current listener, durable

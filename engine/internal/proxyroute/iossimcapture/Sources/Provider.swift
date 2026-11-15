@@ -3,129 +3,183 @@ import Network
 import NetworkExtension
 import Security
 import Darwin
+import CryptoKit
 
-// Transparent NE rules still admit host TCP. Non-target decisions therefore
-// perform only metadata/path lookup and never wait for relay, Security or IO.
-final class SimulatorCaptureProvider: NETransparentProxyProvider {
+private let tcpTerminalContract = "mac_app_proxy_tcp_terminal_v1"
+
+private func captureSHA256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func captureErrorFacts(_ error: Error) -> (domain: String, code: Int64) {
+    let value = error as NSError
+    return (value.domain, Int64(value.code))
+}
+
+private func captureFlowAbortError() -> NSError {
+    NSError(domain: NEAppProxyErrorDomain, code: NEAppProxyFlowError.Code.aborted.rawValue)
+}
+
+// One fixed TCP diversion, with independent immutable source entries. Only the
+// exact selected entry retains a flow; every other flow stays on its OS path.
+final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPFlowHandling {
     private let queue = DispatchQueue(label: "dev.vilox.simulator-capture")
     private let identityQueue = DispatchQueue(label: "dev.vilox.simulator-capture.identity")
     private let admissionLock = NSLock()
-    private final class Admission {
+    private final class Entry {
         let configuration: CaptureConfiguration
-        let executables: [String: CaptureExecutable]
-        let signingIDs: Set<String>
+        let executables: [String: [CaptureExecutable]]
+        let journal: EventJournal
         var accepting = false // admissionLock only
-        init(_ configuration: CaptureConfiguration) {
+        var retiring = false // admissionLock only
+        var reservations = 0 // admitted queue jobs, admissionLock only
+        var pending: [UUID: PendingFlow] = [:] // queue only below
+        var relays: [UUID: TCPRelay] = [:]
+        var sequence: UInt64 = 0
+        var journalError = ""
+        var state = "active"
+        var drained = false
+        var terminalPage: [String: Any]?
+        var drain: (CaptureRegistryRequest, (Data?) -> Void)?
+        init(_ configuration: CaptureConfiguration) throws {
             self.configuration = configuration
-            executables = Dictionary(uniqueKeysWithValues: configuration.executableScope!.map { ($0.path, $0) })
-            signingIDs = Set(configuration.executableScope!.map { $0.signingID })
+            executables = Dictionary(grouping: configuration.executableScope!, by: { $0.path })
+            journal = try EventJournal()
         }
     }
     private struct PendingFlow {
-        let flow: NEAppProxyTCPFlow
+        let flow: NEAppProxyFlow
         let source: [String: Any]
+        var cancelled = false
     }
-    private var admission: Admission? // admissionLock only
-    private var configuration: CaptureConfiguration? // queue only below
-    private var pending: [UUID: PendingFlow] = [:]
-    private var relays: [UUID: TCPRelay] = [:]
-    private var journal: EventJournal?
-    private var journalError = ""
-    private var drained = false
-    private var drainRequest: [String: Any]?
-    private var sequence: UInt64 = 0
+    private var published: [String: Entry] = [:] // admissionLock only
+    private var ingressEndpoints: Set<String> = [] // admissionLock only
+    private var stopping = false // admissionLock only
+    private var entries: [String: Entry] = [:] // queue only below
+    private var removed: [String: Entry] = [:]
+    private var registryConfiguration: CaptureRegistryConfiguration?
+    private var providerEpoch = ""
+    private var revision: UInt64 = 0
+    private var registryJournal: CaptureRegistryJournal?
+    private var closing = false
+    private var settingsPending = false
+    private var networkSettingsApplied = false
     private var stopCompletion: (() -> Void)?
-    private var drainCompletion: ((Data?) -> Void)?
-    private var draining = false
 
-    override func startProxy(options: [String: Any]? = nil, completionHandler: @escaping (Error?) -> Void) {
-        do {
-            guard let p = protocolConfiguration as? NETunnelProviderProtocol,
-                  let data = p.providerConfiguration?["captureConfiguration"] as? Data else { throw failure("CAPTURE_CONFIGURATION_REQUIRED") }
-            let configuration = try JSONDecoder().decode(CaptureConfiguration.self, from: data)
-            try configuration.validatePreparedScope()
-            let journal = try EventJournal()
-            let admission = Admission(configuration)
-            admissionLock.lock()
-            self.admission = admission
-            queue.async {
-                self.configuration = configuration
-                self.draining = false
-                self.journal = journal
-                self.journalError = ""
-                self.drained = false
-                self.sequence = 0
-            }
-            admissionLock.unlock()
-            let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-            settings.includedNetworkRules = [
-                NENetworkRule(remoteNetworkEndpoint: nil, remotePrefix: 0, localNetworkEndpoint: nil, localPrefix: 0, protocol: .TCP, direction: .outbound),
-                NENetworkRule(destinationNetworkEndpoint: .hostPort(host: "127.0.0.1", port: .any), prefix: 32, protocol: .TCP),
-                NENetworkRule(destinationNetworkEndpoint: .hostPort(host: "::1", port: .any), prefix: 128, protocol: .TCP)
-            ]
-            setTunnelNetworkSettings(settings) { error in
-                self.admissionLock.lock()
-                if self.admission === admission {
-                    if error == nil { admission.accepting = true } else { self.admission = nil }
-                }
-                self.admissionLock.unlock()
-                completionHandler(error)
-            }
-        } catch { completionHandler(error) }
+    private var registry: CaptureRegistryIdentity {
+        CaptureRegistryIdentity(registryID: registryConfiguration?.registryID ?? "", registryEpoch: registryConfiguration?.registryEpoch ?? "",
+            providerEpoch: providerEpoch, registryRevision: revision)
     }
-
+    override func startProxy(options: [String: Any]? = nil, completionHandler: @escaping (Error?) -> Void) {
+        admissionLock.lock()
+        stopping = false
+        // Publish start before stop can enqueue. A late settings callback cannot
+        // reopen admission; new provider epochs never replay persisted entries.
+        queue.async {
+            do {
+                guard let proto = self.protocolConfiguration as? NETunnelProviderProtocol,
+                      let data = proto.providerConfiguration?["captureRegistry"] as? Data else { throw self.failure("REGISTRY_CONFIGURATION_REQUIRED") }
+                let configuration = try JSONDecoder().decode(CaptureRegistryConfiguration.self, from: data)
+                guard configuration.valid, configuration.hostBoot == (try captureHostBoot()) else { throw self.failure("REGISTRY_CONFIGURATION_CHANGED") }
+                self.registryConfiguration = configuration
+                self.providerEpoch = UUID().uuidString
+                let journal = try CaptureRegistryJournal(self.registry, create: true)
+                try journal.start(self.registry)
+                self.registryJournal = journal
+                self.admissionLock.lock()
+                let stopped = self.stopping
+                self.admissionLock.unlock()
+                guard !stopped else { throw self.failure("PROVIDER_STOPPED_DURING_SETTINGS") }
+                self.settingsPending = true
+                let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+                settings.includedNetworkRules = [
+                    NENetworkRule(remoteNetworkEndpoint: nil, remotePrefix: 0, localNetworkEndpoint: nil, localPrefix: 0, protocol: .TCP, direction: .outbound),
+                    NENetworkRule(remoteNetworkEndpoint: .hostPort(host: "127.0.0.0", port: .any), remotePrefix: 8, localNetworkEndpoint: nil, localPrefix: 0, protocol: .TCP, direction: .outbound),
+                    NENetworkRule(remoteNetworkEndpoint: .hostPort(host: "::1", port: .any), remotePrefix: 128, localNetworkEndpoint: nil, localPrefix: 0, protocol: .TCP, direction: .outbound)
+                ]
+                // Exact ingress bypass is in the synchronous source callback.
+                // Entry changes never reapply settings or disturb other relays.
+                settings.excludedNetworkRules = []
+                self.setTunnelNetworkSettings(settings) { error in
+                    self.queue.async {
+                        self.settingsPending = false
+                        self.admissionLock.lock()
+                        let stopped = self.stopping
+                        self.admissionLock.unlock()
+                        self.networkSettingsApplied = error == nil && !stopped
+                        completionHandler(error ?? (stopped ? self.failure("PROVIDER_STOPPED_DURING_SETTINGS") : nil))
+                        self.completeGlobalStop()
+                    }
+                }
+            } catch { completionHandler(error); self.completeGlobalStop() }
+        }
+        admissionLock.unlock()
+    }
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         guard let tcp = flow as? NEAppProxyTCPFlow else { return false }
+        return admit(flow, endpoint: tcp.remoteFlowEndpoint)
+    }
+    func handleNewUDPFlow(_ flow: NEAppProxyUDPFlow, initialRemoteFlowEndpoint remoteEndpoint: Network.NWEndpoint) -> Bool { false }
+
+    private func admit(_ flow: NEAppProxyFlow, endpoint: Network.NWEndpoint) -> Bool {
+        guard let endpointText = applicationEndpoint(endpoint) else { return false }
         admissionLock.lock()
-        let scope = admission.flatMap { $0.accepting ? $0 : nil }
+        guard !stopping, !ingressEndpoints.contains(endpointText) else { admissionLock.unlock(); return false }
+        let candidates = Array(published.values).filter { $0.accepting }
         admissionLock.unlock()
-        guard let scope, scope.signingIDs.contains(flow.metaData.sourceAppSigningIdentifier),
-              let token = flow.metaData.sourceAppAuditToken,
-              let identity = kernelSourceIdentity(token),
-              let executable = scope.executables[identity.path],
-              executable.signingID == flow.metaData.sourceAppSigningIdentifier else { return false }
-        let configuration = scope.configuration
-        let remote = tcp.remoteFlowEndpoint
-        guard case let .hostPort(host, port) = remote,
-              let destination = numericDestination(String(describing: host), String(port.rawValue)) else {
-            admissionLock.lock()
-            if admission === scope, scope.accepting {
-                queue.async { self.record(["event": "source_not_captured", "reason": "numeric_original_destination_unavailable", "auditToken": token.base64EncodedString(), "simulatorID": executable.simulatorID]) }
-            }
-            admissionLock.unlock()
-            return false
+        guard !candidates.isEmpty, let token = flow.metaData.sourceAppAuditToken,
+              let identity = kernelSourceIdentity(token), identity.pid != getpid() else { return false }
+        let signingID = flow.metaData.sourceAppSigningIdentifier
+        let matches = candidates.compactMap { entry -> (Entry, CaptureExecutable)? in
+            guard let executable = entry.executables[identity.path]?.first(where: { candidate in
+                candidate.signingID == signingID && (candidate.vmProcess.map {
+                    $0.pid == identity.pid && captureVMProcessMatches($0) && kernelSourceIdentity(token)?.path == identity.path
+                } ?? true)
+            }) else { return nil }
+            return (entry, executable)
         }
+        guard matches.count == 1, let (entry, executable) = matches.first else { return false }
         let id = UUID()
-        let source: [String: Any] = ["sessionID": configuration.sessionID, "captureID": configuration.captureID, "generation": configuration.generation, "simulatorID": executable.simulatorID,
-            "signingID": executable.signingID, "auditToken": token.base64EncodedString(),
-            "pid": identity.pid, "executablePath": identity.path, "originalDestination": destination,
-            "connectionID": id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()]
-        // Admission and retirement enqueue under the same tiny lock. Every true
-        // return is registered before any later drain/stop fence; no queue.sync.
+        var source: [String: Any] = ["sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID,
+            "generation": entry.configuration.generation, "signingID": signingID, "auditToken": token.base64EncodedString(),
+            "pid": identity.pid, "executablePath": identity.path, "applicationEndpoint": endpointText,
+            "connectionID": id.uuidString.replacingOccurrences(of: "-", with: "").lowercased(), "captured": true, "transport": "tcp", "targetKind": executable.kind]
+        if let vm = executable.vmProcess { source["vmProcess"] = vm.facts; source["pidVersion"] = identity.pidVersion }
+        else { source["simulatorID"] = executable.simulatorID! }
+        let frozen = source
         admissionLock.lock()
-        guard admission === scope, scope.accepting else { admissionLock.unlock(); return false }
+        guard !stopping, published[entry.configuration.captureID] === entry, entry.accepting,
+              !ingressEndpoints.contains(endpointText) else { admissionLock.unlock(); return false }
+        entry.reservations += 1
         queue.async {
-            self.pending[id] = PendingFlow(flow: tcp, source: source)
+            self.admissionLock.lock()
+            entry.reservations -= 1
+            let retired = entry.retiring || self.stopping
+            self.admissionLock.unlock()
+            if retired {
+                let error = self.failure("PROVIDER_DRAINED_BEFORE_IDENTITY_CONFIRMED")
+                flow.closeReadWithError(error); flow.closeWriteWithError(error)
+                self.record(entry, frozen.merging(["event": "source_not_captured", "captured": false, "reason": error.domain], uniquingKeysWith: { _, new in new }))
+                self.completeDrain(entry)
+                return
+            }
+            entry.pending[id] = PendingFlow(flow: flow, source: frozen)
             self.identityQueue.async {
                 let result = Result { try validateSourceIdentity(token, executable: executable) }
                 self.queue.async {
-                    // Drain may already have closed this pending flow. A late
-                    // identity result must never open or relay it again.
-                    guard let pending = self.pending.removeValue(forKey: id) else { return }
+                    guard let pending = entry.pending.removeValue(forKey: id) else { return }
+                    if pending.cancelled { self.completeDrain(entry); return }
                     switch result {
                     case .failure(let error):
                         pending.flow.closeReadWithError(error); pending.flow.closeWriteWithError(error)
-                        self.record(source.merging(["event": "source_not_captured", "reason": (error as NSError).domain, "errorCode": (error as NSError).code], uniquingKeysWith: { _, new in new }))
-                        self.completeStopIfRetired()
+                        self.record(entry, frozen.merging(["event": "source_not_captured", "captured": false, "reason": (error as NSError).domain], uniquingKeysWith: { _, new in new }))
+                        self.completeDrain(entry)
                     case .success:
-                        let relay = TCPRelay(flow: pending.flow, configuration: configuration, destination: destination,
-                            connectionID: source["connectionID"] as! String, queue: self.queue,
-                            event: { event in self.record(source.merging(event, uniquingKeysWith: { _, new in new })) },
-                            closed: {
-                                self.relays.removeValue(forKey: id)
-                                self.completeStopIfRetired()
-                            })
-                        self.relays[id] = relay
+                        let relay = TCPRelay(flow: pending.flow as! NEAppProxyTCPFlow, configuration: entry.configuration,
+                            destination: endpointText, connectionID: frozen["connectionID"] as! String, queue: self.queue,
+                            event: { self.record(entry, frozen.merging($0, uniquingKeysWith: { _, new in new })) },
+                            closed: { entry.relays.removeValue(forKey: id); self.completeDrain(entry) })
+                        entry.relays[id] = relay
                         relay.start()
                     }
                 }
@@ -134,124 +188,253 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider {
         admissionLock.unlock()
         return true
     }
-
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         admissionLock.lock()
-        admission = nil
+        stopping = true
+        for entry in published.values { entry.accepting = false; entry.retiring = true }
         queue.async {
-            self.draining = true
+            for entry in self.entries.values {
+                if !entry.drained { self.record(entry, ["event": "provider_stop_requested", "reason": reason.rawValue]) }
+                entry.state = "draining"
+                self.closeEntry(entry, reason: "PROVIDER_STOPPED")
+            }
             self.stopCompletion = completionHandler
-            if !self.drained { self.record(["event": "provider_stop_requested", "remainingFlows": self.relays.count + self.pending.count, "reason": reason.rawValue]) }
-            self.closePending("PROVIDER_STOPPED")
-            for relay in Array(self.relays.values) { relay.close(self.failure("PROVIDER_STOPPED")) }
-            self.completeStopIfRetired()
+            self.completeGlobalStop()
         }
         admissionLock.unlock()
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
-        guard let request = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
-              let action = request["action"] as? String, action == "status" || action == "drain" || action == "identity" else { completionHandler?(nil); return }
-        if action == "identity" {
-            queue.async {
-                var value: [String: Any] = ["buildIdentity": buildIdentity]
-                if let configuration = self.configuration {
-                    value["sessionID"] = configuration.sessionID
-                    value["captureID"] = configuration.captureID
-                    value["generation"] = configuration.generation
-                }
-                completionHandler?(try? JSONSerialization.data(withJSONObject: value))
-            }
-            return
-        }
-        guard request["expectedBuildIdentity"] as? String == buildIdentity else { completionHandler?(nil); return }
-        admissionLock.lock()
-        guard let scope = admission,
-              request["sessionID"] as? String == scope.configuration.sessionID,
-              request["captureID"] as? String == scope.configuration.captureID,
-              request["generation"] as? String == scope.configuration.generation else { admissionLock.unlock(); completionHandler?(nil); return }
-        if action == "drain" { scope.accepting = false }
-        queue.async {
-            if action == "drain" && !self.drained {
-                guard self.drainCompletion == nil else { completionHandler?(nil); return }
-                self.draining = true
-                self.drainRequest = request
-                self.drainCompletion = completionHandler
-                self.closePending("PROVIDER_DRAINED_BEFORE_IDENTITY_CONFIRMED")
-                for relay in Array(self.relays.values) { relay.close(nil) }
-                self.completeStopIfRetired()
+        let completion = completionHandler ?? { _ in }
+        guard let request = try? JSONDecoder().decode(CaptureRegistryRequest.self, from: messageData) else { completion(nil); return }
+        queue.async { self.handle(request, completion) }
+    }
+    private func handle(_ request: CaptureRegistryRequest, _ completion: @escaping (Data?) -> Void) {
+        var admitted = false
+        do {
+            try request.validate()
+            guard registry.sameRegistry(request.registry), networkSettingsApplied else { throw failure("REGISTRY_OWNER_CHANGED") }
+            if request.action == "operation-status" {
+                guard let journal = registryJournal else { throw failure("REGISTRY_JOURNAL_REQUIRED") }
+                let receipt = try journal.read(request.operationID)
+                guard let original = receipt["owner"] as? [String: Any], original["captureID"] as? String == request.captureID,
+                      original["sessionID"] as? String == request.sessionID, original["generation"] as? String == request.generation,
+                      original["configurationHash"] as? String == request.configurationHash else { throw failure("REGISTRY_OPERATION_OWNER_CHANGED") }
+                if let result = receipt["result"] as? [String: Any] { reply(result, completion) }
+                else { reply(base().merging(["operationID": request.operationID, "operationState": "running"], uniquingKeysWith: { _, new in new }), completion) }
                 return
             }
-            completionHandler?(self.readPage(request))
-        }
-        admissionLock.unlock()
-    }
-
-    private func closePending(_ reason: String) {
-        let error = failure(reason)
-        for pending in pending.values {
-            pending.flow.closeReadWithError(error); pending.flow.closeWriteWithError(error)
-            record(pending.source.merging(["event": "source_not_captured", "reason": reason], uniquingKeysWith: { _, new in new }))
-        }
-        pending.removeAll()
-    }
-
-    private func readPage(_ request: [String: Any]) -> Data? {
-        guard let configuration, let journal,
-              let after = (request["after"] as? NSNumber)?.uint64Value,
-              let requestedHigh = (request["highWatermark"] as? NSNumber)?.uint64Value else { return nil }
-        let high = requestedHigh == 0 ? sequence : requestedHigh
-        var page: [[String: Any]] = []
-        var error = journalError
-        do {
-            guard high <= sequence else { throw failure("SOURCE_JOURNAL_HIGH_WATERMARK_INVALID") }
-            if let expected = request["journalID"] as? String, !expected.isEmpty, expected != journal.id { throw failure("SOURCE_JOURNAL_OWNER_CHANGED") }
-            try journal.acknowledge(after)
-            page = try journal.page(after: after, high: high)
-        } catch let readError {
-            error = (readError as NSError).domain
-        }
-        let through = (page.last?["sequence"] as? NSNumber)?.uint64Value ?? after
-        return try? JSONSerialization.data(withJSONObject: [
-            "buildIdentity": buildIdentity,
-            "sessionID": configuration.sessionID, "captureID": configuration.captureID, "generation": configuration.generation,
-            "journalID": journal.id, "activeFlows": relays.count + pending.count, "sequence": sequence,
-            "after": after, "highWatermark": high, "through": through, "committedAfter": journal.committed,
-            "more": through < high, "draining": draining, "drained": drained, "eventsLost": !error.isEmpty,
-            "journalError": error, "events": page, "scope": "simulator-app-audit-token", "udpCaptured": false])
-    }
-
-    private func completeStopIfRetired() {
-        guard relays.isEmpty, pending.isEmpty else { return }
-        if let completion = drainCompletion, let request = drainRequest {
-            drainCompletion = nil; drainRequest = nil
-            record(["event": "provider_drained", "remainingFlows": 0])
-            drained = true
-            completion(readPage(request))
-        }
-        guard let completion = stopCompletion else { return }
-        stopCompletion = nil
-        if !drained { record(["event": "provider_stopped", "remainingFlows": 0]) }
-        if drained, journalError.isEmpty, let journal, !journal.failed, journal.committed == sequence {
-            do {
-                try journal.closeAndRemove()
-                NSLog("Vilox source_journal_cleanup outcome=removed journalID=%@ captureID=%@ generation=%@ committed=%llu", journal.id, configuration?.captureID ?? "", configuration?.generation ?? "", journal.committed)
-            } catch {
-                // Stop completion proves producer retirement, not file cleanup.
-                // Preserve the original filesystem error in the source log.
-                NSLog("Vilox source_journal_cleanup outcome=failed journalID=%@ captureID=%@ generation=%@ committed=%llu error=%@", journal.id, configuration?.captureID ?? "", configuration?.generation ?? "", journal.committed, error as NSError)
+            if request.action == "status" {
+                if request.captureID.isEmpty { reply(base(), completion); return }
+                let entry = try exactEntry(request, allowRemoved: true)
+                reply(try status(entry, request), completion)
+                return
             }
+            admissionLock.lock()
+            let stopped = stopping
+            admissionLock.unlock()
+            guard !closing, !stopped, let journal = registryJournal else { throw failure("REGISTRY_CLOSING") }
+            guard request.bootstrap && revision == 0 && entries.isEmpty || request.registry.providerEpoch == providerEpoch else { throw failure("REGISTRY_PROVIDER_EPOCH_CHANGED") }
+            if request.action == "add" || request.action == "remove" || request.action == "shutdown" {
+                guard request.registry.registryRevision == revision else { throw failure("REGISTRY_REVISION_CONFLICT") }
+            }
+            if request.action == "add" {
+                let configuration = request.configuration!
+                try configuration.validatePreparedScope()
+                guard let providerPath = Bundle.main.executableURL?.resolvingSymlinksInPath().path,
+                      configuration.executableScope!.allSatisfy({ $0.path != providerPath }) else { throw failure("REGISTRY_CONTROL_PROCESS_CANNOT_BE_CAPTURE_TARGET") }
+                guard configuration.targets.allSatisfy({ $0.vmProcess.map { $0.hostBoot == registryConfiguration?.hostBoot && captureVMProcessMatches($0) } ?? true }) else { throw failure("VM_PROCESS_IDENTITY_CHANGED") }
+                if let old = entries[configuration.captureID] {
+                    guard old.configuration.sessionID == configuration.sessionID, old.configuration.generation != configuration.generation,
+                          old.state == "detached", old.drained, old.journalError.isEmpty, old.journal.committed == old.sequence else { throw failure("REGISTRY_ENTRY_DETACH_REQUIRED") }
+                }
+                for other in entries.values where other.configuration.captureID != configuration.captureID {
+                    guard !overlaps(configuration, other.configuration) else { throw failure("REGISTRY_SOURCE_SCOPE_OVERLAP") }
+                }
+                let entry = try Entry(configuration)
+                try journal.admit(request)
+                admitted = true
+                if let old = entries[configuration.captureID] {
+                    old.terminalPage = try page(old, CaptureRegistryRequest(action: "status", operationID: "", registry: registry, configuration: nil,
+                        sessionID: old.configuration.sessionID, captureID: old.configuration.captureID, generation: old.configuration.generation,
+                        configurationHash: old.configuration.identity, after: old.sequence, highWatermark: old.sequence, journalID: old.journal.id, bootstrap: false))
+                    removed[old.configuration.captureID + ":" + old.configuration.generation] = old
+                }
+                entries[configuration.captureID] = entry
+                admissionLock.lock()
+                guard !stopping else { admissionLock.unlock(); throw failure("REGISTRY_PROVIDER_STOPPED_DURING_ADD") }
+                entry.accepting = true
+                published[configuration.captureID] = entry
+                rebuildIngress()
+                admissionLock.unlock()
+                revision += 1
+                record(entry, ["event": "source_started"])
+                finish(request, try status(entry, request), completion)
+            } else if request.action == "shutdown" {
+                guard entries.isEmpty else { throw failure("REGISTRY_ENTRIES_STILL_OWNED") }
+                try journal.admit(request)
+                admitted = true
+                closing = true
+                revision += 1
+                finish(request, base().merging(["shutdownReady": true], uniquingKeysWith: { _, new in new }), completion)
+            } else {
+                let entry = try exactEntry(request)
+                if request.action == "remove" {
+                    guard entry.state == "detached", entry.drained, entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0,
+                          request.journalID == entry.journal.id, request.after == entry.sequence, request.highWatermark == entry.sequence else { throw failure("REGISTRY_ENTRY_DRAIN_UNCOMMITTED") }
+                    let _ = try page(entry, request)
+                    guard entry.journalError.isEmpty && entry.journal.committed == entry.sequence else { throw failure("REGISTRY_ENTRY_DRAIN_UNCOMMITTED") }
+                    try journal.admit(request)
+                    admitted = true
+                    entry.state = "removed"
+                    entries.removeValue(forKey: request.captureID)
+                    removed[request.captureID + ":" + request.generation] = entry
+                    admissionLock.lock()
+                    published.removeValue(forKey: request.captureID)
+                    rebuildIngress()
+                    admissionLock.unlock()
+                    revision += 1
+                    entry.terminalPage = try page(entry, request)
+                    finish(request, try status(entry, request), completion)
+                } else {
+                    guard request.action == "drain" || request.action == "stop", entry.drain == nil else { throw failure("REGISTRY_ENTRY_OPERATION_PENDING") }
+                    try journal.admit(request)
+                    admitted = true
+                    if entry.drained { finish(request, try status(entry, request), completion); return }
+                    admissionLock.lock()
+                    entry.accepting = false; entry.retiring = true
+                    admissionLock.unlock()
+                    entry.state = "draining"
+                    entry.drain = (request, completion)
+                    record(entry, ["event": "source_drain_requested"])
+                    closeEntry(entry, reason: "PROVIDER_DRAINED_BEFORE_IDENTITY_CONFIRMED")
+                }
+            }
+        } catch {
+            var result = base().merging(["operationID": request.operationID, "operationAction": request.action,
+                "operationState": admitted ? "unknown" : "failed", "errorCode": (error as NSError).domain], uniquingKeysWith: { _, new in new })
+            if !admitted, !request.readOnly, registry.sameRegistry(request.registry), let journal = registryJournal {
+                do { try journal.admit(request); try journal.finish(request, result) }
+                catch {
+                    // An existing operation is never overwritten or replayed.
+                    result["operationState"] = "unknown"
+                    result["errorCode"] = "REGISTRY_REJECTION_RECEIPT_UNCONFIRMED"
+                }
+            }
+            reply(result, completion)
         }
+    }
+    private func exactEntry(_ request: CaptureRegistryRequest, allowRemoved: Bool = false) throws -> Entry {
+        guard request.registry.providerEpoch == providerEpoch,
+              let entry = (entries[request.captureID].flatMap { $0.configuration.generation == request.generation ? $0 : nil }) ?? (allowRemoved ? removed[request.captureID + ":" + request.generation] : nil),
+              entry.configuration.sessionID == request.sessionID, entry.configuration.generation == request.generation,
+              entry.configuration.identity == request.configurationHash else { throw failure("REGISTRY_ENTRY_OWNER_CHANGED") }
+        return entry
+    }
+    private func overlaps(_ a: CaptureConfiguration, _ b: CaptureConfiguration) -> Bool {
+        a.executableScope!.contains { x in b.executableScope!.contains { y in
+            guard x.path == y.path && x.signingID == y.signingID else { return false }
+            guard let xv = x.vmProcess, let yv = y.vmProcess else { return true }
+            return xv.pid == yv.pid && xv.hostBoot == yv.hostBoot && xv.startSeconds == yv.startSeconds && xv.startMicros == yv.startMicros
+        } }
+    }
+    // Called under admissionLock. All leased entries, including detached ones,
+    // keep their exact ingress destination outside capture until removal.
+    private func rebuildIngress() {
+        ingressEndpoints = Set(published.values.map { entry in
+            let c = entry.configuration
+            return c.proxyHost == "::1" ? "[::1]:\(c.proxyPort)" : "127.0.0.1:\(c.proxyPort)"
+        })
+    }
+    private func base() -> [String: Any] {
+        ["buildIdentity": buildIdentity, "registry": (try? JSONSerialization.jsonObject(with: captureEncode(registry))) ?? [:],
+         "installedConfiguration": true, "routingMethod": "transparent", "sourceScopeVerified": true,
+         "networkSettingsApplied": networkSettingsApplied, "entryCount": entries.count]
+    }
+    private func status(_ entry: Entry, _ request: CaptureRegistryRequest) throws -> [String: Any] {
+        let provider = try page(entry, request)
+        var result = base().merging(["entryPresent": entry.state != "removed", "entryState": entry.state,
+            "configurationHash": entry.configuration.identity, "configuration": entry.configuration.publicFacts, "provider": provider], uniquingKeysWith: { _, new in new })
+        if entry.state == "removed" { result["removed"] = true; result["entryTerminal"] = provider }
+        return result
+    }
+    private func page(_ entry: Entry, _ request: CaptureRegistryRequest) throws -> [String: Any] {
+        if let terminal = entry.terminalPage {
+            guard request.after == entry.sequence, request.highWatermark == 0 || request.highWatermark == entry.sequence,
+                  request.journalID == entry.journal.id else { throw failure("SOURCE_TERMINAL_CURSOR_REQUIRED") }
+            return terminal
+        }
+        guard request.journalID.isEmpty || request.journalID == entry.journal.id else { throw failure("SOURCE_JOURNAL_OWNER_CHANGED") }
+        let high = request.highWatermark == 0 ? entry.sequence : request.highWatermark
+        guard high <= entry.sequence else { throw failure("SOURCE_JOURNAL_HIGH_WATERMARK_INVALID") }
+        var events: [[String: Any]] = []
+        do { try entry.journal.acknowledge(request.after); events = try entry.journal.page(after: request.after, high: high) }
+        catch { entry.journalError = (error as NSError).domain }
+        let through = (events.last?["sequence"] as? NSNumber)?.uint64Value ?? request.after
+        return ["buildIdentity": buildIdentity, "registry": (try? JSONSerialization.jsonObject(with: captureEncode(registry))) ?? [:],
+            "sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID, "generation": entry.configuration.generation,
+            "configurationHash": entry.configuration.identity, "entryState": entry.state,
+            "journalID": entry.journal.id, "activeFlows": entry.relays.count + entry.pending.count + reservations(entry), "sequence": entry.sequence,
+            "after": request.after, "highWatermark": high, "through": through, "committedAfter": entry.journal.committed,
+            "more": through < high, "draining": entry.state == "draining", "drained": entry.drained,
+            "callbacksJoined": entry.pending.isEmpty && entry.relays.isEmpty && reservations(entry) == 0,
+            "eventsLost": !entry.journalError.isEmpty, "journalError": entry.journalError, "events": events,
+            "routingMethod": "transparent", "networkSettingsApplied": networkSettingsApplied, "udpCaptured": false]
+    }
+    private func finish(_ request: CaptureRegistryRequest, _ result: [String: Any], _ completion: @escaping (Data?) -> Void) {
+        let value = result.merging(["operationID": request.operationID, "operationAction": request.action, "operationState": "completed"], uniquingKeysWith: { _, new in new })
+        do {
+            try registryJournal!.finish(request, value)
+            if let entry = removed[request.captureID + ":" + request.generation], entry.journal.committed == entry.sequence {
+                do { try entry.journal.closeAndRemove() } catch { NSLog("Vilox committed source journal cleanup failed %@", error as NSError) }
+            }
+            reply(value, completion)
+        }
+        catch { reply(base().merging(["operationID": request.operationID, "operationState": "unknown", "errorCode": "REGISTRY_TERMINAL_RECEIPT_UNCONFIRMED"], uniquingKeysWith: { _, new in new }), completion) }
+    }
+    private func reply(_ value: [String: Any], _ completion: (Data?) -> Void) { completion(try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])) }
+    private func closeEntry(_ entry: Entry, reason: String) {
+        for id in Array(entry.pending.keys) {
+            guard var pending = entry.pending[id], !pending.cancelled else { continue }
+            pending.cancelled = true; entry.pending[id] = pending
+            let error = captureFlowAbortError()
+            pending.flow.closeReadWithError(error); pending.flow.closeWriteWithError(error)
+            record(entry, pending.source.merging(["event": "source_not_captured", "captured": false, "reason": reason], uniquingKeysWith: { _, new in new }))
+        }
+        for relay in Array(entry.relays.values) { relay.abortForDrain(reason) }
+        completeDrain(entry)
+    }
+    private func completeDrain(_ entry: Entry) {
+        guard entry.state == "draining", entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0 else { completeGlobalStop(); return }
+        if !entry.drained { record(entry, ["event": "source_drained", "callbacksJoined": true]); entry.drained = true }
+        entry.state = "detached"
+        if let (request, completion) = entry.drain {
+            entry.drain = nil
+            do { finish(request, try status(entry, request), completion) }
+            catch { reply(base().merging(["operationState": "unknown", "errorCode": "SOURCE_DRAIN_RECEIPT_UNCONFIRMED"], uniquingKeysWith: { _, new in new }), completion) }
+        }
+        completeGlobalStop()
+    }
+    private func reservations(_ entry: Entry) -> Int {
+        admissionLock.lock()
+        defer { admissionLock.unlock() }
+        return entry.reservations
+    }
+    private func completeGlobalStop() {
+        guard let completion = stopCompletion, !settingsPending, entries.values.allSatisfy({ $0.pending.isEmpty && $0.relays.isEmpty && reservations($0) == 0 }) else { return }
+        stopCompletion = nil
+        networkSettingsApplied = false
         completion()
     }
-
-    private func record(_ data: [String: Any]) {
-        sequence += 1
-        guard journalError.isEmpty, let journal, let configuration else { return }
-        let identity: [String: Any] = ["sequence": sequence, "time": Date().timeIntervalSince1970,
-            "sessionID": configuration.sessionID, "captureID": configuration.captureID, "generation": configuration.generation, "journalID": journal.id]
-        do { try journal.append(data.merging(identity, uniquingKeysWith: { _, new in new }), sequence: sequence) }
-        catch { journalError = (error as NSError).domain }
+    private func record(_ entry: Entry, _ data: [String: Any]) {
+        entry.sequence += 1
+        guard entry.journalError.isEmpty else { return }
+        let identity: [String: Any] = ["sequence": entry.sequence, "time": Date().timeIntervalSince1970,
+            "sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID, "generation": entry.configuration.generation, "journalID": entry.journal.id,
+            "registryID": registry.registryID, "registryEpoch": registry.registryEpoch, "providerEpoch": registry.providerEpoch,
+            "configurationHash": entry.configuration.identity, "buildIdentity": buildIdentity, "tcpTerminalContract": tcpTerminalContract]
+        do { try entry.journal.append(data.merging(identity, uniquingKeysWith: { _, new in new }), sequence: entry.sequence) }
+        catch { entry.journalError = (error as NSError).domain }
     }
     private func failure(_ code: String) -> NSError { NSError(domain: code, code: 1) }
 }
@@ -370,14 +553,14 @@ private final class EventJournal {
 // bare PID that may have been recycled. This performs no disk/Security lookup.
 // libproc requires PROC_PIDPATHINFO_MAXSIZE (4 * MAXPATHLEN); Swift cannot
 // import that compound C macro.
-private func kernelSourceIdentity(_ data: Data) -> (pid: pid_t, path: String)? {
+private func kernelSourceIdentity(_ data: Data) -> (pid: pid_t, pidVersion: UInt32, path: String)? {
     guard data.count == MemoryLayout<audit_token_t>.size else { return nil }
     var token = audit_token_t()
     _ = withUnsafeMutableBytes(of: &token) { data.copyBytes(to: $0) }
     var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     let count = proc_pidpath_audittoken(&token, &path, UInt32(path.count))
     guard count > 0, count < path.count else { return nil }
-    return (pid_t(token.val.5), String(cString: path))
+    return (pid_t(token.val.5), token.val.7, String(cString: path))
 }
 
 // Only preselected target flows reach Security, after handleNewFlow has returned.
@@ -385,6 +568,9 @@ private func kernelSourceIdentity(_ data: Data) -> (pid: pid_t, path: String)? {
 // Security resolves the static code from token-bound dynamic code; compare its
 // prepared hash and recheck dynamic validity before opening the flow.
 private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable) throws {
+    if let vm = executable.vmProcess {
+        guard kernelSourceIdentity(data)?.pid == vm.pid, captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+    }
     var code: SecCode?
     let copied = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: data] as CFDictionary, [], &code)
     guard copied == errSecSuccess, let code else { throw NSError(domain: "SOURCE_AUDIT_CODE_UNAVAILABLE", code: Int(copied)) }
@@ -404,17 +590,43 @@ private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable)
     }
     let revalidated = SecCodeCheckValidity(code, [], nil)
     guard revalidated == errSecSuccess else { throw NSError(domain: "SOURCE_CODE_REVALIDATION_FAILED", code: Int(revalidated)) }
+    if let vm = executable.vmProcess {
+        guard captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+    }
 }
 
-private func numericDestination(_ host: String, _ port: String) -> String? {
-    guard let p = UInt16(port), p > 0 else { return nil }
-    var address4 = in_addr(), address6 = in6_addr()
-    if inet_pton(AF_INET, host, &address4) == 1 { return "\(host):\(p)" }
-    if inet_pton(AF_INET6, host, &address6) == 1 { return "[\(host)]:\(p)" }
-    return nil
+private func applicationEndpoint(_ endpoint: Network.NWEndpoint) -> String? {
+    guard case let .hostPort(host, port) = endpoint, port.rawValue > 0 else { return nil }
+    let value = String(describing: host)
+    guard !value.isEmpty, value.rangeOfCharacter(from: CharacterSet(charactersIn: "\r\n\t /\\")) == nil else { return nil }
+    return value.contains(":") ? "[\(value)]:\(port.rawValue)" : "\(value):\(port.rawValue)"
 }
 
 private final class TCPRelay {
+    // Native read/write notifications need not return after closeRead/closeWrite.
+    // Their continuation owns only a weak relay capability, used on its queue.
+    // Cancellation revokes that capability before the relay can be retired.
+    private final class FlowContinuation {
+        enum Kind { case read, write }
+        let id = UUID()
+        let kind: Kind
+        private let queue: DispatchQueue
+        private weak var owner: TCPRelay?
+        private var pending = true // queue only
+        init(_ owner: TCPRelay, _ kind: Kind) {
+            self.owner = owner; self.queue = owner.queue; self.kind = kind
+        }
+        func resume(_ work: @escaping (TCPRelay) -> Void) {
+            queue.async {
+                guard self.pending, let owner = self.owner else { return }
+                self.pending = false; self.owner = nil
+                owner.flowContinuations.removeValue(forKey: self.id)
+                defer { owner.joined() }
+                work(owner)
+            }
+        }
+        func cancel() { pending = false; owner = nil }
+    }
     // The private CONNECT prefix uses contracts.NetworkStreamChunkBytes.
     private static let initialPrefixLimit = 262_144
     let flow: NEAppProxyTCPFlow
@@ -434,58 +646,136 @@ private final class TCPRelay {
     var firstData = Data()
     var closeError: Error?
     var retired = false
+    var requestStreamTerminal = "unfinished"
+    var clientReadErrorDomain = ""
+    var clientReadErrorCode: Int64 = 0
+    var clientTerminalSend = "not_started"
+    var clientTerminalSendErrorDomain = ""
+    var clientTerminalSendErrorCode: Int64 = 0
+    var initialPrefixBytes = 0
+    var initialPrefixSHA256 = ""
+    var clientSendCompletedBytes = 0
+    var clientSendHasher = SHA256()
+    private var drainReason: String?
+    private var callbacks = 0
+    private var flowContinuations: [UUID: FlowContinuation] = [:]
+    private var cancelledReadContinuations = 0
+    private var cancelledWriteContinuations = 0
+    private var connectionCancelled = false
+    private var carrierStarted = false
 
     init(flow: NEAppProxyTCPFlow, configuration: CaptureConfiguration, destination: String, connectionID: String,
          queue: DispatchQueue, event: @escaping ([String: Any]) -> Void, closed: @escaping () -> Void) {
         self.flow = flow; self.configuration = configuration; self.destination = destination
         self.connectionID = connectionID; self.queue = queue; self.event = event; self.closed = closed
     }
+    private func begin() { callbacks += 1 }
+    private func joined() { callbacks -= 1; precondition(callbacks >= 0); retire() }
+    private func beginFlow(_ kind: FlowContinuation.Kind) -> FlowContinuation {
+        let continuation = FlowContinuation(self, kind)
+        flowContinuations[continuation.id] = continuation
+        begin()
+        return continuation
+    }
+    private func closeFlow(_ error: Error?) {
+        flow.closeReadWithError(error); flow.closeWriteWithError(error)
+        // Only read/write work that has not entered the serial queue is revoked.
+        // Entered work still owns its count until joined(); open and NW callbacks
+        // are never revoked and must actually complete before retire().
+        for continuation in flowContinuations.values {
+            continuation.cancel()
+            switch continuation.kind {
+            case .read: cancelledReadContinuations += 1
+            case .write: cancelledWriteContinuations += 1
+            }
+        }
+        callbacks -= flowContinuations.count
+        flowContinuations.removeAll()
+        precondition(callbacks >= 0)
+    }
+    private func markReadError(_ error: Error) {
+        if requestStreamTerminal == "unfinished" { requestStreamTerminal = "read_error" }
+        let facts = captureErrorFacts(error)
+        clientReadErrorDomain = facts.domain
+        clientReadErrorCode = facts.code
+    }
+    private func markRequestTerminal(_ terminal: String) {
+        if requestStreamTerminal == "unfinished" { requestStreamTerminal = terminal }
+    }
+    private func completePayloadSend(_ data: Data) {
+        clientSendCompletedBytes += data.count
+        clientSendHasher.update(data: data)
+    }
+    private func terminalSendFailed(_ error: Error) {
+        clientTerminalSend = "failed"
+        let facts = captureErrorFacts(error)
+        clientTerminalSendErrorDomain = facts.domain
+        clientTerminalSendErrorCode = facts.code
+    }
     func start() {
         event(["event": "flow_selected"])
+        begin()
         flow.open(withLocalFlowEndpoint: nil) { error in
             self.queue.async {
+                defer { self.joined() }
+                guard !self.finished else {
+                    // A late successful open can establish the flow after the
+                    // owner's earlier close; close it before joining this work.
+                    self.closeFlow(captureFlowAbortError())
+                    return
+                }
                 if let error { self.close(error); return }
                 self.readFirst()
             }
         }
     }
     func readFirst() {
+        let continuation = beginFlow(.read)
         flow.readData { data, error in
-            self.queue.async {
-                if self.finished { return }
-                if let error { self.close(error); return }
-                guard let data, !data.isEmpty else { self.close(nil); return }
-                self.readBytes += data.count
-                self.firstData.append(data)
+            continuation.resume { relay in
+                if relay.finished { return }
+                if let error { relay.markReadError(error); relay.close(error); return }
+                guard let data, !data.isEmpty else { relay.markRequestTerminal("eof"); relay.close(nil); return }
+                relay.readBytes += data.count
+                relay.firstData.append(data)
                 // Classification never waits for extra bytes on an unknown
                 // protocol. A fragmented plain HTTP method may remain opaque;
                 // all received bytes are forwarded unchanged through CONNECT.
-                let prefix = String(data: self.firstData.prefix(8), encoding: .ascii) ?? ""
-                let proto = self.firstData.first == 22 ? "tls" : ["GET ", "POST ", "PUT ", "HEAD ", "DELETE ", "OPTIONS ", "CONNECT ", "PATCH ", "TRACE ", "PRI * "].contains(where: { prefix.hasPrefix($0) }) ? "http" : "opaque"
-                self.connect(proto)
+                let prefix = String(data: relay.firstData.prefix(8), encoding: .ascii) ?? ""
+                let proto = relay.firstData.first == 22 ? "tls" : ["GET ", "POST ", "PUT ", "HEAD ", "DELETE ", "OPTIONS ", "CONNECT ", "PATCH ", "TRACE ", "PRI * "].contains(where: { prefix.hasPrefix($0) }) ? "http" : "opaque"
+                relay.connect(proto)
             }
         }
     }
     func connect(_ proto: String) {
         guard !finished else { return }
-        let c = NWConnection(host: NWEndpoint.Host(configuration.proxyHost), port: NWEndpoint.Port(rawValue: configuration.proxyPort)!, using: .tcp)
+        let c = NWConnection(host: Network.NWEndpoint.Host(configuration.proxyHost), port: Network.NWEndpoint.Port(rawValue: configuration.proxyPort)!, using: .tcp)
         connection = c
         c.stateUpdateHandler = { state in
             switch state {
             case .ready:
+                guard !self.finished, !self.carrierStarted else { return }
+                self.carrierStarted = true
                 let prefixLength = min(self.firstData.count, Self.initialPrefixLimit)
-                let request = "CONNECT \(self.destination) HTTP/1.1\r\nHost: \(self.destination)\r\nVilox-Capture-Token: \(self.configuration.ingressToken)\r\nVilox-Capture-Id: \(self.configuration.captureID)\r\nVilox-Capture-Generation: \(self.configuration.generation)\r\nVilox-Tunnel-Protocol: \(proto)\r\nVilox-Tunnel-Connection-Id: \(self.connectionID)\r\nVilox-Tunnel-Initial-Prefix-Length: \(prefixLength)\r\n\r\n"
+                self.initialPrefixBytes = prefixLength
+                self.initialPrefixSHA256 = captureSHA256(Data(self.firstData.prefix(prefixLength)))
+                let request = "CONNECT \(self.destination) HTTP/1.1\r\nHost: \(self.destination)\r\nVilox-Capture-Token: \(self.configuration.ingressToken)\r\nVilox-Capture-Id: \(self.configuration.captureID)\r\nVilox-Capture-Generation: \(self.configuration.generation)\r\nVilox-App-Proxy-Protocol: \(proto)\r\nVilox-Tunnel-Connection-Id: \(self.connectionID)\r\nVilox-Tunnel-Initial-Prefix-Length: \(prefixLength)\r\n\r\n"
                 var initial = Data(request.utf8)
                 initial.append(self.firstData.prefix(prefixLength))
+                self.begin()
                 c.send(content: initial, completion: .contentProcessed { error in
+                    defer { self.joined() }
                     if self.finished { return }
                     if let error { self.close(error); return }
+                    self.completePayloadSend(Data(self.firstData.prefix(prefixLength)))
                     self.firstData.removeFirst(prefixLength)
                     self.receiveHandshake(proto)
                 })
             case .failed(let error): self.close(error)
             case .cancelled:
-                if !self.finished { self.closeError = NSError(domain: "INGRESS_CANCELLED", code: 1); self.finished = true }
+                self.connectionCancelled = true
+                self.markRequestTerminal("local_cancel")
+                if !self.finished { self.close(NSError(domain: "INGRESS_CANCELLED", code: 1)) }
                 self.retire()
             default: break
             }
@@ -493,7 +783,9 @@ private final class TCPRelay {
         c.start(queue: queue)
     }
     func receiveHandshake(_ proto: String) {
+        begin()
         connection?.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, complete, error in
+            defer { self.joined() }
             if self.finished { return }
             if let error { self.close(error); return }
             if let data { self.response.append(data) }
@@ -501,12 +793,13 @@ private final class TCPRelay {
                 let head = String(data: self.response[..<range.lowerBound], encoding: .utf8) ?? ""
                 guard head.hasPrefix("HTTP/1.1 200 "), head.lowercased().contains("vilox-tunnel-connection-id: \(self.connectionID)") else { self.close(NSError(domain: "INGRESS_REJECTED", code: 1)); return }
                 let tail = self.response[range.upperBound...]
-                self.event(["event": "ingress_connected", "protocol": proto])
+                self.event(["event": "ingress_connected", "protocol": proto, "initialPrefixBytes": self.initialPrefixBytes,
+                    "initialPrefixSha256": self.initialPrefixSHA256])
                 let remaining = self.firstData
                 self.firstData = Data(); self.response = Data()
                 if remaining.isEmpty { self.readNext() } else { self.send(remaining) }
                 if !tail.isEmpty {
-                    self.write(Data(tail)) { self.receiveProxy() }
+                    self.write(Data(tail)) { $0.receiveProxy() }
                 } else { self.receiveProxy() }
                 return
             }
@@ -516,50 +809,66 @@ private final class TCPRelay {
     }
     func send(_ data: Data) {
         guard !finished else { return }
+        begin()
         connection?.send(content: data, completion: .contentProcessed { error in
+            defer { self.joined() }
             if self.finished { return }
             if let error { self.close(error); return }
+            self.completePayloadSend(data)
             self.readNext()
         })
     }
     func readNext() {
         guard !finished else { return }
+        let continuation = beginFlow(.read)
         flow.readData { next, error in
-            self.queue.async {
-                if self.finished { return }
-                if let error { self.close(error); return }
+            continuation.resume { relay in
+                if relay.finished { return }
+                if let error { relay.markReadError(error); relay.close(error); return }
                 guard let next, !next.isEmpty else {
-                    self.appEOF = true
-                    self.connection?.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
-                        if let error { self.close(error) } else if self.proxyEOF { self.close(nil) }
+                    relay.markRequestTerminal("eof")
+                    relay.appEOF = true
+                    relay.begin()
+                    relay.connection?.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+                        defer { relay.joined() }
+                        if let error {
+                            relay.terminalSendFailed(error)
+                            relay.close(error)
+                        } else {
+                            relay.clientTerminalSend = "completed"
+                            if relay.proxyEOF { relay.close(nil) }
+                        }
                     })
                     return
                 }
-                self.readBytes += next.count
-                self.send(next)
+                relay.readBytes += next.count
+                relay.send(next)
             }
         }
     }
     func receiveProxy() {
         guard !finished else { return }
+        begin()
         connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+            defer { self.joined() }
             if self.finished { return }
             if let error { self.close(error); return }
-            let next = {
+            let next: (TCPRelay) -> Void = { relay in
                 if complete {
-                    self.proxyEOF = true; self.flow.closeWriteWithError(nil)
-                    if self.appEOF { self.close(nil) }
-                } else { self.receiveProxy() }
+                    relay.proxyEOF = true; relay.flow.closeWriteWithError(nil)
+                    if relay.appEOF { relay.close(nil) }
+                } else { relay.receiveProxy() }
             }
-            if let data, !data.isEmpty { self.write(data, next) } else { next() }
+            if let data, !data.isEmpty { self.write(data, next) } else { next(self) }
         }
     }
-    func write(_ data: Data, _ next: @escaping () -> Void) {
+    func write(_ data: Data, _ next: @escaping (TCPRelay) -> Void) {
+        let continuation = beginFlow(.write)
         flow.write(data) { error in
-            self.queue.async {
-                if self.finished { return }
-                if let error { self.close(error); return }
-                self.writtenBytes += data.count; next()
+            continuation.resume { relay in
+                if relay.finished { return }
+                if let error { relay.close(error); return }
+                relay.writtenBytes += data.count; next(relay)
             }
         }
     }
@@ -567,14 +876,35 @@ private final class TCPRelay {
         guard !finished else { return }
         finished = true
         closeError = error
-        flow.closeReadWithError(error); flow.closeWriteWithError(error)
+        closeFlow(error)
+        if let connection { connection.cancel() } else { retire() }
+    }
+    func abortForDrain(_ reason: String) {
+        guard !retired, drainReason == nil else { return }
+        drainReason = reason
+        markRequestTerminal("local_cancel")
+        // An earlier close can still own open/NW callbacks. They retain their
+        // real completion counts; pending flow I/O continuations are revoked.
+        finished = true
+        let error = captureFlowAbortError()
+        closeFlow(error)
         if let connection { connection.cancel() } else { retire() }
     }
     func retire() {
-        guard !retired else { return }
+        guard finished, callbacks == 0, (connection == nil || connectionCancelled), !retired else { return }
         retired = true
         connection?.stateUpdateHandler = nil; connection = nil
-        event(["event": "flow_closed", "error": closeError?.localizedDescription ?? "", "clientReadBytes": readBytes, "clientWrittenBytes": writtenBytes])
+        // Joined means entered work returned and pending flow I/O work cannot
+        // enter anymore, not that every passive SDK notification was delivered.
+        var facts: [String: Any] = ["event": "flow_closed", "error": closeError?.localizedDescription ?? "", "clientReadBytes": readBytes, "clientWrittenBytes": writtenBytes, "callbacksJoined": true,
+            "cancelledReadContinuations": cancelledReadContinuations, "cancelledWriteContinuations": cancelledWriteContinuations,
+            "requestStreamTerminal": requestStreamTerminal, "clientTerminalSend": clientTerminalSend,
+            "clientSendCompletedBytes": clientSendCompletedBytes,
+            "clientSendCompletedSha256": clientSendHasher.finalize().map { String(format: "%02x", $0) }.joined(),
+            "clientReadErrorDomain": clientReadErrorDomain, "clientReadErrorCode": clientReadErrorCode,
+            "clientTerminalSendErrorDomain": clientTerminalSendErrorDomain, "clientTerminalSendErrorCode": clientTerminalSendErrorCode]
+        if let drainReason { facts["drainReason"] = drainReason }
+        event(facts)
         closed()
     }
 }

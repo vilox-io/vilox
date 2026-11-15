@@ -416,22 +416,33 @@ export struct ShopScreen {
   onPush: (route: string) => void = (_: string) => {};
   @State products: Product[] = [];
   @State error: string = '';
+  @State ready: boolean = false;
+  private entry: number = 0;
 
   async aboutToAppear(): Promise<void> {
+    const entry = ++this.entry;
+    this.ready = false;
+    this.error = '';
     try {
       const res: NetResult = await labGet('/api/products');
+      if (entry !== this.entry) { return; }
       if (res.code !== 200) { this.error = 'Failed: ' + res.code; return; }
       const body = JSON.parse(res.body) as Record<string, Product[]>;
       shop.products = body['products'] ?? [];
       this.products = shop.products;
+      this.ready = true;
     } catch (e) {
+      if (entry !== this.entry) { return; }
       this.error = 'Failed: network error';
     }
   }
 
+  aboutToDisappear(): void { this.entry++; this.ready = false; }
+
   build() {
     Column() {
       CartBar({ onPush: this.onPush })
+      if (this.ready) { Text('Products ready').id('lab-shop-ready') }
       if (this.error.length > 0) { Text(this.error).fontColor(Color.Red).padding(16) }
       List() {
         ForEach(this.products, (p: Product) => {

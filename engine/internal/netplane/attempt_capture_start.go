@@ -77,7 +77,7 @@ func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, bi
 	if err == nil {
 		// Never rediscover routing while the original VPN may be active.
 		// Its frozen plan is also the only permitted lost-reply locator.
-		_, err = s.StartAttempt(ctx, workspace, binding.OwnerID, binding.AttemptID, binding.BindingID, AndroidAttemptCaptureRouting{DeviceID: r.Device.DeviceID, PreparationID: r.Device.PreparationID, DNSAddress: r.Plan.DNSAddress, UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle})
+		_, err = s.StartAttempt(ctx, workspace, binding.OwnerID, binding.AttemptID, binding.BindingID, AndroidAttemptCaptureRouting{DeviceID: r.Device.DeviceID, PreparationID: r.Plan.Owner.PreparationID, DNSAddress: r.Plan.DNSAddress, UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle})
 		return err
 	}
 	if !errors.Is(err, store.ErrNotFound) {
@@ -94,17 +94,44 @@ func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, bi
 	if device.DeviceID != binding.DeviceID || device.Platform != "android" || device.PreparationID == "" {
 		return errors.New("ANDROID_CAPTURE_PREPARED_DEVICE_REQUIRED")
 	}
-	routing, err := adapter.NetworkCaptureRouting(ctx, device, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: device.PreparationID})
+	source, _, err := n.captureNativeSource(ctx, workspace, device)
 	if err != nil {
 		return err
 	}
-	_, err = s.StartAttempt(ctx, workspace, binding.OwnerID, binding.AttemptID, binding.BindingID, AndroidAttemptCaptureRouting{DeviceID: device.DeviceID, PreparationID: device.PreparationID, DNSAddress: routing.DnsAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle})
+	routing, err := adapter.NetworkCaptureRouting(ctx, device, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: source.PreparationID})
+	if err != nil {
+		return err
+	}
+	_, err = s.StartAttempt(ctx, workspace, binding.OwnerID, binding.AttemptID, binding.BindingID, AndroidAttemptCaptureRouting{DeviceID: device.DeviceID, PreparationID: source.PreparationID, DNSAddress: routing.DnsAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle})
 	return err
 }
 
 // Absence of this indexed admission proves there was no native Prepare. An
 // existing index can be retired only by the shared native state machine.
 func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) (bool, error) {
+	var ios struct {
+		CaptureID string `json:"captureId"`
+		BindingID string `json:"bindingId"`
+		RunID     string `json:"runId"`
+	}
+	_, iosErr := n.DB.GetInWorkspace(ctx, "ios_packet_attempt_capture", endpoint.AttemptID, workspace, &ios)
+	if iosErr == nil {
+		if n.IOSPacketCapture == nil {
+			return true, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
+		}
+		r, err := n.IOSPacketCapture.attemptRecord(ctx, workspace, endpoint.BindingID, endpoint.AttemptID)
+		if err != nil {
+			return true, err
+		}
+		if ios.BindingID != endpoint.BindingID || ios.RunID != endpoint.RunID || r.EndpointID != endpoint.EndpointID ||
+			r.Plan.Owner.NetworkSessionID != endpoint.SessionID || r.Device.DeviceID != endpoint.DeviceID {
+			return true, errors.New("IOS_PACKET_CAPTURE_ATTEMPT_OWNER_CHANGED")
+		}
+		return true, n.IOSPacketCapture.Close(ctx, workspace, r.Plan.Owner.CaptureID)
+	}
+	if !errors.Is(iosErr, store.ErrNotFound) {
+		return true, iosErr
+	}
 	var harmony struct {
 		CaptureID string `json:"captureId"`
 		BindingID string `json:"bindingId"`
@@ -192,24 +219,42 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 	}
 	l := n.listeners[sessionID]
 	endpoints := []contracts.NetworkAttemptEndpoint{}
-	if l != nil {
-		for _, e := range l.endpoints {
-			var index androidAttemptCapture
-			_, err := n.DB.GetInWorkspace(ctx, "android_attempt_capture", e.info.AttemptID, workspace, &index)
-			if errors.Is(err, store.ErrNotFound) {
+	rows, err := n.DB.List(ctx, "network_endpoint", workspace)
+	if err != nil {
+		n.mu.Unlock()
+		return err
+	}
+	for _, raw := range rows {
+		var endpoint contracts.NetworkAttemptEndpoint
+		if err = contracts.DecodeJSON(raw, &endpoint); err != nil {
+			n.mu.Unlock()
+			return err
+		}
+		if endpoint.SessionID != sessionID || endpoint.State == "closed" {
+			continue
+		}
+		for _, kind := range []string{"android_attempt_capture", "harmony_attempt_capture", "ios_packet_attempt_capture"} {
+			var index struct {
+				BindingID string `json:"bindingId"`
+				RunID     string `json:"runId"`
+			}
+			_, indexErr := n.DB.GetInWorkspace(ctx, kind, endpoint.AttemptID, workspace, &index)
+			if errors.Is(indexErr, store.ErrNotFound) {
 				continue
 			}
-			if err != nil {
+			if indexErr != nil || index.BindingID != endpoint.BindingID || index.RunID != endpoint.RunID ||
+				endpoint.DeviceID != session.DeviceID {
 				n.mu.Unlock()
-				return err
+				return errors.Join(indexErr, errors.New("NETWORK_ENDPOINT_CAPTURE_OWNER_CHANGED"))
 			}
-			endpoints = append(endpoints, e.info)
+			endpoints = append(endpoints, endpoint)
+			break
 		}
 	}
 	if len(endpoints) != 0 && session.State != "unresolved" {
 		session.State = "unresolved"
 		err = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: sessionID, Workspace: workspace, Value: session, Expected: &revision}}, "network.capture_session_closing", sessionID, nil)
-		if err == nil {
+		if err == nil && l != nil {
 			l.session = session
 		}
 	}
@@ -219,7 +264,17 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 	}
 	var failures error
 	for _, e := range endpoints {
-		failures = errors.Join(failures, n.CloseAttempt(ctx, workspace, sessionID, e.DeviceID, e.RunID, e.AttemptID))
+		if closeErr := n.CloseAttempt(ctx, workspace, sessionID, e.DeviceID, e.RunID, e.AttemptID); closeErr != nil {
+			failures = errors.Join(failures, closeErr)
+			continue
+		}
+		var closed contracts.NetworkAttemptEndpoint
+		_, readErr := n.DB.GetInWorkspace(ctx, "network_endpoint", e.EndpointID, workspace, &closed)
+		if readErr != nil || closed.SessionID != e.SessionID || closed.BindingID != e.BindingID ||
+			closed.RunID != e.RunID || closed.AttemptID != e.AttemptID || closed.DeviceID != e.DeviceID ||
+			closed.State != "closed" || closed.ClosedAt == "" {
+			failures = errors.Join(failures, readErr, errors.New("NETWORK_ENDPOINT_CAPTURE_CLOSE_UNCONFIRMED"))
+		}
 	}
 	return failures
 }

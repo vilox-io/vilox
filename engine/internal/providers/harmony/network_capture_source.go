@@ -9,7 +9,7 @@ import (
 // This is an explicitly scoped mutation admission, not a relaxed status path.
 // The current prepared controller is independent from the old capture owner.
 func (p *Provider) captureSourceController(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, controller string, method string, q, result any, admit func() error) error {
-	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || controller == "" || d.PreparationID != controller || d.ConnectionGeneration == "" || d.BootIdentity == "" || admit == nil {
+	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || controller == "" || d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" || admit == nil {
 		return captureProtocol("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	boot, err := p.bootFromNative(ctx, d, true)
@@ -22,6 +22,9 @@ func (p *Provider) captureSourceController(ctx context.Context, d contracts.Devi
 	agent, err := p.Registry.Get(d)
 	if err != nil {
 		return err
+	}
+	if agent.ConfigurationPreparationID != controller {
+		return captureProtocol("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if agent.ConnectionGeneration() != d.ConnectionGeneration {
 		return captureProtocol("HARMONY_CAPTURE_OBSERVATION_BINDING_CHANGED")

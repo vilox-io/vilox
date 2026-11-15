@@ -25,6 +25,8 @@ type emulatorRuntime struct {
 	Port         string `json:"hw.hdc.port"`
 	Architecture string `json:"hw.cpu.arch"`
 	InstancePath string `json:"instancePath"`
+	hostPID      int
+	hostStart    string
 }
 
 var emulatorUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -102,7 +104,17 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	if err != nil {
 		return nil, nil, err
 	}
-	return parseEmulatorInventory(merged)
+	result, failures, err := parseEmulatorInventory(merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	for target, observed := range live {
+		if instance, ok := result[target]; ok && instance.UUID == observed.UUID {
+			instance.hostPID, instance.hostStart = observed.hostPID, observed.hostStart
+			result[target] = instance
+		}
+	}
+	return result, failures, nil
 }
 
 // The official inventory names the instance directory. The CLI's instancePath
@@ -251,10 +263,74 @@ func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) 
 				return nil, errors.New("HARMONY_SIMULATOR_PORT_AMBIGUOUS")
 			}
 			instance.Port = port
+			instance.hostPID, instance.hostStart = pid, before
 			result[target] = instance
 		}
 	}
 	return result, nil
+}
+
+// HostCaptureSource reuses official instance/argv/listener discovery, then binds
+// its selected PID to the public kernel birth time. The second observation
+// brackets native boot verification; neither a stale HDC endpoint nor a reused
+// executable path establishes a simulator process lifetime.
+func (p *Provider) HostCaptureSource(ctx context.Context, d contracts.Device) (providers.HostCaptureSource, error) {
+	if d.Platform != "harmony" || d.Kind != "simulator" || d.DeviceID == "" || d.ConnectionGeneration == "" || !validBootIdentity(d.BootIdentity) {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_HOST_CAPTURE_SIMULATOR_REQUIRED")
+	}
+	if err := ctx.Err(); err != nil {
+		return providers.HostCaptureSource{}, err
+	}
+	hostBoot, err := providers.ReadHostRuntimeBoot()
+	if err != nil || !emulatorUUID.MatchString(strings.ToLower(hostBoot)) {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_BOOT_UNCONFIRMED")
+	}
+	instances, _, err := p.simulatorInventory(ctx)
+	if err != nil {
+		return providers.HostCaptureSource{}, err
+	}
+	instance, ok := instances[d.DebugTarget]
+	if _, validPath := emulatorInstanceRoot(instance.Name, instance.InstancePath); !ok || !validPath || instance.hostPID <= 1 || instance.hostStart == "" {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_UNCONFIRMED")
+	}
+	before, exists, err := providers.ReadRuntimeProcess(instance.hostPID)
+	if err != nil || !exists || before.UID != os.Getuid() || before.Seconds == 0 || before.Microseconds >= 1_000_000 || before.Executable != p.emulatorTool {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_UNCONFIRMED")
+	}
+	_, local, err := p.hdcInventory(ctx)
+	if err != nil || !local[d.DebugTarget] {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_LOCAL_CARRIER_UNCONFIRMED")
+	}
+	boot, err := p.bootFromNative(ctx, d, true)
+	if err != nil {
+		return providers.HostCaptureSource{}, err
+	}
+	if boot != d.BootIdentity {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_BOOT_CHANGED")
+	}
+	current, _, err := p.simulatorInventory(ctx)
+	if err != nil {
+		return providers.HostCaptureSource{}, err
+	}
+	if observed, ok := current[d.DebugTarget]; !ok || observed != instance {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_CHANGED")
+	}
+	after, exists, err := providers.ReadRuntimeProcess(instance.hostPID)
+	if err != nil || !exists || before != after {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_CHANGED")
+	}
+	currentHostBoot, err := providers.ReadHostRuntimeBoot()
+	if err != nil || currentHostBoot != hostBoot {
+		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_BOOT_CHANGED")
+	}
+	if err := ctx.Err(); err != nil {
+		return providers.HostCaptureSource{}, err
+	}
+	return providers.HostCaptureSource{DeviceID: d.DeviceID, PlatformIdentityRef: d.PlatformIdentityRef,
+		BootIdentity: boot, ConnectionGeneration: d.ConnectionGeneration, InstanceUUID: instance.UUID,
+		InstancePath: instance.InstancePath, DebugTarget: d.DebugTarget, HostBoot: hostBoot,
+		PID: before.PID, UID: before.UID, ProcessStartSeconds: before.Seconds,
+		ProcessStartMicroseconds: before.Microseconds, ExecutablePath: before.Executable}, nil
 }
 
 func (p *Provider) hdcInventory(ctx context.Context) (providers.Discovery, map[string]bool, error) {
@@ -298,7 +374,11 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
 		}
 		if fields[2] != "Connected" {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: fields[0], Code: "HARMONY_TARGET_NOT_CONNECTED"})
+			code := "HARMONY_TARGET_NOT_CONNECTED"
+			if fields[2] == "Unauthorized" {
+				code = "HARMONY_TARGET_UNAUTHORIZED"
+			}
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: fields[0], Code: code})
 			continue
 		}
 		local[fields[0]] = fields[3] == "localhost"

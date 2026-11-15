@@ -428,6 +428,12 @@ func (m *Manager) ReleaseCaptureLease(ctx context.Context, selected Selection, i
 		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()
+	if live.stopping && manualAttachment == "" {
+		live.mu.Unlock()
+		// The original host retains its stopped relay pointer. Returning its
+		// lease still requires the same durable route and relay retirement.
+		return m.releaseRetiredCaptureLease(ctx, selected, id)
+	}
 	defer live.mu.Unlock()
 	var receipt captureLeaseReceipt
 	rev, err := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, selected.Route.WorkspaceID, &receipt)

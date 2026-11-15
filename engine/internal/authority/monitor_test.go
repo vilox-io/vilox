@@ -31,7 +31,7 @@ type observedProvider struct {
 	finished         chan struct{}
 }
 
-func (p *observedProvider) Discover(ctx context.Context) (providers.Discovery, error) {
+func (p *observedProvider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
 	p.mu.Lock()
 	p.discoveryCalls++
 	failed, entered, release := p.discoveryErr, p.discoveryEntered, p.discoveryRelease
@@ -54,7 +54,7 @@ func (p *observedProvider) Discover(ctx context.Context) (providers.Discovery, e
 	if failed {
 		return providers.Discovery{}, errors.New("platform enumeration unavailable")
 	}
-	all, err := p.Multi.Discover(ctx)
+	all, err := p.Multi.Discover(ctx, selected...)
 	result := []contracts.Device{}
 	for _, d := range all.Devices {
 		if !missing[d.DeviceID] {
@@ -98,7 +98,7 @@ type unusedInventory struct {
 	calls atomic.Int32
 }
 
-func (p *unusedInventory) Discover(context.Context) (providers.Discovery, error) {
+func (p *unusedInventory) Discover(context.Context, ...contracts.Device) (providers.Discovery, error) {
 	p.calls.Add(1)
 	return providers.Discovery{}, errors.New("unrelated platform tool unavailable")
 }

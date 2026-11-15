@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -110,7 +114,7 @@ func runnerKeyLine(line []byte) bool {
 		if !bytes.HasPrefix(payload, []byte("event=")) {
 			return true
 		}
-		for _, event := range []string{"activation_owner_facts", "activation_hit_test", "activation_peer_facts", "quiescence_begin", "quiescence_end", "quiescence_exception", "editable_capture_reject", "text_state_rejected", "lifecycle_state", "read_failure"} {
+		for _, event := range []string{"activation_owner_facts", "activation_hit_test", "activation_peer_facts", "scroll_hit_guard", "scroll_hit_test", "quiescence_begin", "quiescence_end", "quiescence_exception", "editable_capture_reject", "text_state_rejected", "lifecycle_state", "read_failure"} {
 			if bytes.HasPrefix(payload, []byte("event="+event+" ")) {
 				return true
 			}
@@ -312,12 +316,217 @@ type runnerProducerClosure struct {
 	ProofRef   string `json:"proofRef"`
 }
 type runnerDiagnostic struct {
-	Version         string                  `json:"version"`
-	Owner           runnerDiagnosticOwner   `json:"owner"`
-	Terminal        *runnerTerminal         `json:"terminal,omitempty"`
-	Gap             string                  `json:"gap,omitempty"`
-	Summary         runnerSummary           `json:"xcresultSummary"`
-	ProducerClosure []runnerProducerClosure `json:"producerClosure"`
+	Version          string                   `json:"version"`
+	Owner            runnerDiagnosticOwner    `json:"owner"`
+	Terminal         *runnerTerminal          `json:"terminal,omitempty"`
+	Gap              string                   `json:"gap,omitempty"`
+	Summary          runnerSummary            `json:"xcresultSummary"`
+	ScopedDescriptor runnerSummary            `json:"scopedDescriptor"`
+	Sessions         runnerSessionDiagnostics `json:"sessionDiagnostics"`
+	ProducerClosure  []runnerProducerClosure  `json:"producerClosure"`
+}
+
+type runnerSessionDiagnostic struct {
+	Path         string `json:"path"`
+	SourceBytes  int64  `json:"sourceBytes"`
+	SourceSHA256 string `json:"sourceSha256,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Excerpt      []byte `json:"excerpt,omitempty"`
+	OmittedLines int    `json:"omittedLines"`
+	Truncated    bool   `json:"truncated"`
+}
+type runnerSessionDiagnostics struct {
+	State        string                    `json:"state"`
+	Reason       string                    `json:"reason,omitempty"`
+	CleanupError string                    `json:"cleanupError,omitempty"`
+	Files        []runnerSessionDiagnostic `json:"files,omitempty"`
+}
+
+// Keep Apple startup structure, not the bootstrap, environment values or App
+// arguments. This is an explicitly incomplete projection of the scoped input.
+func runnerDescriptor(object map[string]any) map[string]any {
+	result := map[string]any{}
+	for key, value := range object {
+		switch key {
+		case "ViloxAutomation", "__xctestrun_metadata__", "TestConfigurations", "TestTargets":
+			switch child := value.(type) {
+			case map[string]any:
+				result[key] = runnerDescriptor(child)
+			case []any:
+				items := []any{}
+				for _, item := range child {
+					if target, ok := item.(map[string]any); ok {
+						items = append(items, runnerDescriptor(target))
+					}
+				}
+				result[key] = items
+			}
+		case "EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables":
+			if env, ok := value.(map[string]any); ok {
+				names := make([]string, 0, len(env))
+				for name := range env {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				result[key] = map[string]any{"names": names, "valuesOmitted": true}
+			}
+		case "FormatVersion", "BlueprintName", "IsUITestBundle", "IsXCTRunnerHostedTestBundle", "UseUITargetAppProvidedByTests", "TestInteropMode", "TestHostBundleIdentifier", "TestHostPath", "TestBundlePath", "UITargetAppPath", "UITargetAppBundleIdentifier", "DependentProductPaths", "TestTimeoutsEnabled", "DefaultTestExecutionTimeAllowance", "MaximumTestExecutionTimeAllowance":
+			result[key] = value
+		}
+	}
+	return result
+}
+
+func (p *Provider) runnerStartupDiagnostics(ctx context.Context, r contracts.PreparationRecord) (descriptor runnerSummary, sessions runnerSessionDiagnostics) {
+	descriptor = runnerSummary{State: "unavailable", Reason: "IOS_RUNNER_SCOPED_DESCRIPTOR_MISSING"}
+	sessions = runnerSessionDiagnostics{State: "unavailable", Reason: "IOS_XCRESULT_SESSION_MISSING"}
+	var scoped map[string]any
+	if err := readRunnerReceipt(filepath.Join(providers.PreparationDir(p.Registry, r), "run.json"), &scoped); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			descriptor.Reason = "IOS_RUNNER_SCOPED_DESCRIPTOR_UNREADABLE"
+		}
+		// Without the exact scoped environment, a Session excerpt cannot be
+		// checked for the bootstrap value. Do not substitute another input.
+		sessions.Reason = "IOS_RUNNER_SESSION_REDACTION_SOURCE_MISSING"
+		return descriptor, sessions
+	}
+	body, err := json.Marshal(runnerDescriptor(scoped))
+	if err != nil || len(body) > runnerSummaryLimit {
+		descriptor.Reason = "IOS_RUNNER_SCOPED_DESCRIPTOR_INVALID"
+		return descriptor, sessions
+	}
+	digest := sha256.Sum256(body)
+	descriptor = runnerSummary{State: "available", Body: body, SHA256: hex.EncodeToString(digest[:]), OutputComplete: false}
+	// configureTestRun injects precisely this bootstrap field. Redact its
+	// complete encoded/JSON forms, never ordinary Apple values such as "1" or
+	// "YES": replacing those would corrupt the original NSError/peer reason.
+	var private []string
+	var bootstrapValues func(any)
+	bootstrapValues = func(value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			for key, child := range v {
+				if key == "VILOX_CONNECTION_BASE64" {
+					if encoded, ok := child.(string); ok && encoded != "" {
+						private = append(private, encoded)
+						if decoded, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(decoded) > 0 {
+							private = append(private, string(decoded))
+						}
+					}
+				} else {
+					bootstrapValues(child)
+				}
+			}
+		case []any:
+			for _, child := range v {
+				bootstrapValues(child)
+			}
+		}
+	}
+	bootstrapValues(scoped)
+	if len(private) == 0 {
+		sessions.Reason = "IOS_RUNNER_SESSION_REDACTION_SOURCE_MISSING"
+		return descriptor, sessions
+	}
+	resultPath := filepath.Join(providers.PreparationDir(p.Registry, r), "result.xcresult")
+	if _, err = os.Stat(resultPath); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			sessions.Reason = "IOS_XCRESULT_SESSION_SOURCE_UNREADABLE"
+		}
+		return descriptor, sessions
+	}
+	temporary, err := os.MkdirTemp(providers.PreparationDir(p.Registry, r), ".session-export-")
+	if err != nil {
+		sessions.Reason = "IOS_RUNNER_SESSION_EXPORT_DIRECTORY_FAILED"
+		return descriptor, sessions
+	}
+	// Apple's exporter has no per-file/byte selection. Its transient output
+	// remains inside this 0700 preparation and is removed on every return;
+	// only the bounded selected excerpts below enter Evidence. The caller's
+	// existing cleanup deadline and Run's command/output limits still apply.
+	defer func() {
+		if os.RemoveAll(temporary) != nil {
+			sessions.CleanupError = "IOS_RUNNER_SESSION_EXPORT_CLEANUP_FAILED"
+		}
+	}()
+	exported := filepath.Join(temporary, "diagnostics")
+	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"xcresulttool", "export", "diagnostics", "--path", resultPath, "--output-path", exported}, OutputLimit: runnerSummaryLimit}); err != nil {
+		sessions.Reason = "IOS_RUNNER_SESSION_EXPORT_FAILED"
+		return descriptor, sessions
+	}
+	err = filepath.WalkDir(exported, func(path string, entry fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "Session-ViloxAutomation-") || !strings.HasSuffix(entry.Name(), ".log") {
+			return nil
+		}
+		if len(sessions.Files) == 4 {
+			return errors.New("IOS_RUNNER_SESSION_FILE_LIMIT")
+		}
+		relative, _ := filepath.Rel(exported, path)
+		item := runnerSessionDiagnostic{Path: relative}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			item.Reason = "IOS_RUNNER_SESSION_NOT_REGULAR"
+		} else {
+			item.SourceBytes = info.Size()
+			if info.Size() > runnerReceiptLimit {
+				item.Reason = "IOS_RUNNER_SESSION_TOO_LARGE"
+			} else {
+				var raw []byte
+				file, openErr := os.Open(path)
+				if openErr == nil {
+					raw, err = io.ReadAll(io.LimitReader(file, runnerReceiptLimit+1))
+					err = errors.Join(err, file.Close())
+				} else {
+					err = openErr
+				}
+				if err != nil || len(raw) > runnerReceiptLimit || int64(len(raw)) != info.Size() {
+					item.Reason = "IOS_RUNNER_SESSION_READ_FAILED"
+				} else {
+					digest := sha256.Sum256(raw)
+					item.SourceSHA256 = hex.EncodeToString(digest[:])
+					for _, line := range bytes.SplitAfter(raw, []byte{'\n'}) {
+						lower := strings.ToLower(string(line))
+						if len(line) == 0 {
+							continue
+						}
+						// Preserve this Session's startup handshake and errors;
+						// configuration dumps are excluded from the excerpt.
+						if strings.Contains(lower, "environment") || strings.Contains(lower, "vilox_connection") || strings.Contains(lower, "arguments") {
+							item.OmittedLines++
+							continue
+						}
+						for _, value := range private {
+							line = bytes.ReplaceAll(line, []byte(value), []byte("<redacted>"))
+						}
+						item.Truncated = item.Truncated || len(item.Excerpt)+len(line) > runnerTailBytes
+						item.Excerpt = appendRunnerTail(item.Excerpt, line, runnerTailBytes)
+					}
+					if len(item.Excerpt) == 0 {
+						item.Reason = "IOS_RUNNER_SESSION_NO_MATCHING_DIAGNOSTICS"
+					}
+				}
+			}
+		}
+		sessions.Files = append(sessions.Files, item)
+		return nil
+	})
+	if err != nil {
+		sessions.State, sessions.Reason = "partial", "IOS_RUNNER_SESSION_SCAN_INCOMPLETE"
+	} else if len(sessions.Files) > 0 {
+		sessions.State, sessions.Reason = "available", ""
+		for _, item := range sessions.Files {
+			if item.Reason != "" || item.Truncated {
+				sessions.State = "partial"
+			}
+		}
+	}
+	return descriptor, sessions
 }
 
 func (p *Provider) runnerSummary(ctx context.Context, r contracts.PreparationRecord) (runnerSummary, error) {
@@ -414,6 +623,11 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	diagnostic.Summary, err = p.runnerSummary(ctx, r)
 	if err != nil {
 		return result, err
+	}
+	if diagnostic.Terminal != nil && (diagnostic.Terminal.ExitCode == nil || *diagnostic.Terminal.ExitCode != 0) {
+		diagnostic.ScopedDescriptor, diagnostic.Sessions = p.runnerStartupDiagnostics(ctx, r)
+	} else {
+		diagnostic.ScopedDescriptor.State, diagnostic.Sessions.State = "not_requested", "not_requested"
 	}
 	raw, err := json.Marshal(diagnostic)
 	if err != nil {

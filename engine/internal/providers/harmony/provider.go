@@ -298,6 +298,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, e
 		}
 		binding := editorBinding
+		binding["configurationPreparationId"] = r.PreparationID
 		binding["forwardPort"], binding["forwardTarget"], binding["endpoint"] = port, "tcp:37191", "http://127.0.0.1:"+strconv.Itoa(port)
 		if providers.BindingString(r, "harmonyUiTestBackend") == "extension" {
 			capturePort, err := providers.FreePort()
@@ -360,7 +361,7 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" && resource.Kind != "harmony_editor_jobs" {
+	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" && resource.Kind != "harmony_editor_jobs" && resource.Kind != "harmony_main_installation" && resource.Kind != "harmony_test_installation" && resource.Kind != "harmony_main_install_source" && resource.Kind != "harmony_test_install_source" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
 	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
@@ -368,6 +369,9 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	}
 	if resource.Kind == "harmony_editor_jobs" {
 		return p.closeEditorJobs(ctx, r, carrier)
+	}
+	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
+		return p.closePreparationInstallationOn(ctx, r, resource, carrier)
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)

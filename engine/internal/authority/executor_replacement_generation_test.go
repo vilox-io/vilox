@@ -45,7 +45,7 @@ func TestExecutorReplacementAcceptsFactsRefreshDuringPreflightAndBeforeExecute(t
 	}
 	done := make(chan result, 1)
 	go func() {
-		plan, err := a.PlanExecutorReplacement(ctx, "w", "real-owner", "replace-facts", d.DeviceID, d.PreparationID, artifact)
+		plan, err := a.PlanExecutorReplacement(ctx, "w", "real-owner", "replace-facts", d.DeviceID, d.PreparationID, artifact, "")
 		done <- result{plan, err}
 	}()
 	<-gate.entered
@@ -98,7 +98,7 @@ func TestExecutorReplacementRejectsScopeChangeWhilePreflightIsOpen(t *testing.T)
 			a.providers["android"] = gate
 			done := make(chan error, 1)
 			go func() {
-				_, err := a.PlanExecutorReplacement(ctx, "w", "real-owner", "replace-changing", d.DeviceID, d.PreparationID, artifact)
+				_, err := a.PlanExecutorReplacement(ctx, "w", "real-owner", "replace-changing", d.DeviceID, d.PreparationID, artifact, "")
 				done <- err
 			}()
 			<-gate.entered
@@ -181,7 +181,7 @@ func TestExecutorReplacementKeepsDeviceCASAtBothFullAdmissionBarriers(t *testing
 			}
 			var err error
 			if phase == "plan" {
-				_, err = a.PlanExecutorReplacement(ctx, "w", "real-owner", id, d.DeviceID, d.PreparationID, artifact)
+				_, err = a.PlanExecutorReplacement(ctx, "w", "real-owner", id, d.DeviceID, d.PreparationID, artifact, "")
 			} else {
 				_, err = a.ExecuteExecutorReplacement(ctx, "w", "real-owner", id)
 			}

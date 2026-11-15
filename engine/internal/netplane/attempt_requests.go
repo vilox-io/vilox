@@ -524,9 +524,7 @@ func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, wor
 		if err != nil {
 			return nil, err
 		}
-		attachmentGap, err := n.proxyAttachmentWindowGap(read, workspace, binding, from, coverageThrough)
-		coverage.Gap = coverage.Gap || attachmentGap
-		return nil, err
+		return nil, nil
 	})
 	return wake, coverage, hostChanged, err
 }

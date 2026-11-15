@@ -3,6 +3,7 @@ package netplane
 import (
 	"context"
 	"crypto/rand"
+	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/digest"
@@ -22,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,6 +52,7 @@ func (e *ApplyError) Unwrap() error { return e.Cause }
 type runtimeBinding struct {
 	admission       sync.Mutex
 	admissionClosed bool
+	rulesRetired    bool // request head replaced; existing leases remain live
 	cleanupMu       sync.Mutex
 	cleanupErr      error
 	Active          bindingActivity
@@ -64,6 +67,7 @@ type runtimeBinding struct {
 	ruleIDs         map[string]bool
 	Ready           chan struct{}
 	Transport       *http.Transport
+	hostProxy       atomic.Pointer[hostProxyUpstream]
 	ctx             context.Context
 	cancel          context.CancelFunc
 }
@@ -114,28 +118,41 @@ type listener struct {
 	iosLifetimeID    string
 	endpoints        map[string]*attemptEndpoint
 	materials        *captureMaterialPage
+	hostProxy        *hostProxyUpstream
 }
 type Netplane struct {
-	DB                 *store.Store
-	Evidence           *evidence.Store
-	Routes             *proxyroute.Manager
-	HostRoutes         *devicehostroute.Manager
-	IOSPreparation     *IOSPreparationService
-	AndroidCapture     *AndroidCaptureService
-	HarmonyCapture     *HarmonyCaptureService
-	CloseCaptureSource func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
-	FenceCaptureSource func(context.Context, string, string, string, string) (contracts.Device, error)
+	DB                         *store.Store
+	Evidence                   *evidence.Store
+	Routes                     *proxyroute.Manager
+	HostRoutes                 *devicehostroute.Manager
+	IOSPreparation             *IOSPreparationService
+	AndroidCapture             *AndroidCaptureService
+	HarmonyCapture             *HarmonyCaptureService
+	IOSPacketCapture           *IOSPacketCaptureService
+	HostCaptureSource          func(context.Context, contracts.Device) (providers.HostCaptureSource, error)
+	ConfirmCaptureControl      func(context.Context, contracts.Device) (contracts.Device, error)
+	CaptureControlFailure      func(context.Context, contracts.Device, error) error
+	CloseCaptureSource         func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
+	FenceCaptureSource         func(context.Context, string, string, string, string, contracts.Hold) (contracts.Device, error)
+	RunCaptureSourceRetirement func(context.Context, authz.Principal, string, string, string, contracts.NetworkCaptureSourceTerminationRequest) error
 	// Serializes source intents across route calls, which must run outside mu.
-	hostRouteMu         sync.Mutex
-	mu                  sync.Mutex
-	listeners           map[string]*listener
-	iosSimulatorBridges map[string]*iosSimulatorBridge
-	carriers            map[string]*captureCarrierRuntime
-	drain               time.Duration
-	captureMemory       *captureMemory
-	ruleMemory          *captureMemory
-	shuttingDown        bool
-	cursorKey           [32]byte
+	hostRouteMu             sync.Mutex
+	mu                      sync.Mutex
+	listeners               map[string]*listener
+	hostCaptureBridges      map[string]*hostCaptureBridge
+	hostCaptureRegistryMu   sync.Mutex
+	hostCaptureRegistryGate hostCaptureRegistryGate
+	hostCaptureLocksMu      sync.Mutex
+	hostCaptureLocks        map[string]*sync.Mutex
+	carriers                map[string]*captureCarrierRuntime
+	drain                   time.Duration
+	captureMemory           *captureMemory
+	ruleMemory              *captureMemory
+	shuttingDown            bool
+	cursorKey               [32]byte
+
+	captureObservers         map[*androidCaptureObservation]struct{}
+	captureObserversDraining bool
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
@@ -307,7 +324,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	if e != nil {
 		return s, e
 	}
-	ln, e := net.Listen("tcp", s.Address)
+	ln, e := listenHost(ctx, s.Address, nil)
 	if e != nil {
 		return s, fmt.Errorf("configured endpoint unavailable; no alternate endpoint selected: %w", e)
 	}
@@ -349,7 +366,11 @@ func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePl
 	ctx, cancel := context.WithCancel(context.Background())
 	ruleRevision := rulesHash(rules)
 	mockSet := "mockset:" + digest.Hash([]byte(scope + ":" + ruleRevision))[:16]
-	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: environment.dial(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}, ctx: ctx, cancel: cancel}
+	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: n.upstreamDial(environment, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}, ctx: ctx, cancel: cancel}
+	if l := n.listeners[session]; l != nil {
+		b.hostProxy.Store(l.hostProxy)
+	}
+	b.Transport.Proxy = b.proxyForRequest
 	for _, rule := range rules {
 		b.ruleIDs[rule.ID] = true
 	}
@@ -498,6 +519,16 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		next.Info.MockSetID = l.session.MockSetID
 		next.Info.MockRevision = l.session.MockRevision
 	}
+	if scope == "manual" && endpoint == nil && previous != nil && previous.Info.OwnerScope == "manual" && previous.Info.OwnerID == sessionID &&
+		session.Owner.Kind == "manual" && previous.Info.Revision != session.Generation && sourceGrant(sourceSession, previous.Info) == sourceGrant(session, next.Info) {
+		info, err = n.publishRulesHeadLocked(ctx, l, previous, next, sessionRevision, guard)
+		owned = err == nil
+		n.mu.Unlock()
+		if err == nil {
+			n.retireRulesBinding(l, previous)
+		}
+		return info, err
+	}
 	resource := bindingResource(next.Info)
 	if e := n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sessionRevision, ReadOnly: true}, {Kind: "binding", ID: next.Info.BindingID, Workspace: l.session.WorkspaceID, Value: next.Info}, {Kind: "closure", ID: resource.ResourceID, Workspace: l.session.WorkspaceID, Value: resource}}, "network.activation_planned", next.Info.BindingID, nil); e != nil {
 		n.mu.Unlock()
@@ -600,6 +631,18 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 			return next.Info, errors.New("ACTIVATION_UNRESOLVED")
 		case <-ctx.Done():
 			return next.Info, errors.New("ACTIVATION_UNRESOLVED")
+		}
+	}
+	for _, c := range connections {
+		select {
+		case <-c.sourceWork.done:
+		case <-closureTimer.C:
+			return next.Info, errors.New("ACTIVATION_UNRESOLVED")
+		case <-ctx.Done():
+			return next.Info, errors.New("ACTIVATION_UNRESOLVED")
+		}
+		if err := c.sourceFailure(); err != nil {
+			return next.Info, errors.Join(errors.New("ACTIVATION_UNRESOLVED"), err)
 		}
 	}
 	n.mu.Lock()
@@ -861,7 +904,7 @@ func sameSessionControl(a, b Session) bool {
 		a.Generation == b.Generation && a.State == b.State && a.BindingID == b.BindingID && a.Owner == b.Owner && a.Capture.ScopeHash == b.Capture.ScopeHash && a.Capture.GrantedRunID == b.Capture.GrantedRunID &&
 		a.RulesHash == b.RulesHash && a.MockSetID == b.MockSetID && a.MockRevision == b.MockRevision &&
 		a.RuleRevision == b.RuleRevision && slices.Equal(a.MockStates, b.MockStates) &&
-		a.RouteID == b.RouteID && a.Capture.Facts.IosSimulatorCaptureID == b.Capture.Facts.IosSimulatorCaptureID && a.Capture.Facts.NativeCaptureID == b.Capture.Facts.NativeCaptureID && a.Capture.Facts.HostRouteID == b.Capture.Facts.HostRouteID && a.Capture.Facts.HostRouteAttachmentID == b.Capture.Facts.HostRouteAttachmentID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
+		a.RouteID == b.RouteID && a.Capture.Facts.HostCaptureID == b.Capture.Facts.HostCaptureID && a.Capture.Facts.NativeCaptureID == b.Capture.Facts.NativeCaptureID && a.Capture.Facts.HostRouteID == b.Capture.Facts.HostRouteID && a.Capture.Facts.HostRouteAttachmentID == b.Capture.Facts.HostRouteAttachmentID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
 }
 
 func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (selected string, resultErr error) {
@@ -1025,12 +1068,13 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		return s, errors.New("NETWORK_BUSY")
 	}
 	if !hasListener {
+		original := s
 		if isHostRouteCapture(s) {
 			return s, errors.New("HOST_ROUTE_CAPTURE_RECONCILIATION_REQUIRED")
 		}
 		// Engine loss invalidates the listener/client lifetime. Restore original
 		// resources, but never resurrect capture under a new address/generation.
-		if e = n.closeIOSSimulatorSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
+		if e = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
 			return s, e
 		}
 		if e = n.CloseIOSPreparations(ctx, workspace, s.SessionID); e != nil {
@@ -1042,11 +1086,27 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		if e = n.closeAndroidCapture(ctx, workspace, s.SessionID, true); e != nil {
 			return s, e
 		}
+		if e = n.closeSessionAttemptCaptures(ctx, workspace, s.SessionID, true); e != nil {
+			return s, e
+		}
+		if e = n.closeIOSPacketSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
+			return s, e
+		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		rev, e = n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s)
 		if e != nil {
 			return s, e
+		}
+		original.State = s.State
+		if (s.State != "paused" && s.State != "unresolved") || !sameSessionControl(s, original) {
+			return s, store.ErrConflict
+		}
+		if isIOSPacketCapture(s) {
+			s.Capture, e = n.captureClosureFacts(ctx, s)
+			if e != nil {
+				return s, e
+			}
 		}
 		principal := sessionPrincipal(s)
 		s.State = "ended"
@@ -1164,6 +1224,7 @@ func (n *Netplane) Close() error {
 	var result error
 	for _, session := range sessions {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx = context.WithValue(ctx, androidCaptureCleanupKey{}, true)
 		closeErr := n.closeSession(ctx, session.WorkspaceID, session.SessionID, true)
 		result = errors.Join(result, closeErr)
 		cancel()
@@ -1174,7 +1235,7 @@ func (n *Netplane) Close() error {
 		}
 	}
 	local, done := context.WithTimeout(context.Background(), 10*time.Second)
-	result = errors.Join(result, n.stopCaptureCarrierHosts(local))
+	result = errors.Join(result, n.stopHostCaptureBridges(local), n.stopCaptureCarrierHosts(local), n.closeCaptureObservers(local))
 	done()
 	n.mu.Lock()
 	localErr := n.shutdownErrorLocked()
@@ -1192,6 +1253,12 @@ func (n *Netplane) Close() error {
 // any listener, connection or accepted request can still produce local work.
 // Caller holds n.mu; stopped bindings have permanently closed admission.
 func (n *Netplane) shutdownErrorLocked() error {
+	if len(n.hostCaptureBridges) != 0 {
+		return errors.New("HOST_CAPTURE_BRIDGE_CLOSE_UNCONFIRMED")
+	}
+	if len(n.captureObservers) != 0 {
+		return errors.New("NETWORK_CAPTURE_OBSERVER_STILL_ACTIVE")
+	}
 	if !n.shuttingDown {
 		return errors.New("NETWORK_ADMISSION_STILL_OPEN")
 	}

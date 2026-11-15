@@ -142,8 +142,11 @@ func (t *lifecycleTransport) verify(ctx context.Context) error {
 	}
 	if t.boot != "" {
 		raw, err := t.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
-		if err != nil || strings.ToLower(strings.TrimSpace(string(raw))) != t.boot {
-			return errors.New("ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED")
+		if err != nil {
+			return &providers.CodedCause{Code: "ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED", Cause: err}
+		}
+		if strings.ToLower(strings.TrimSpace(string(raw))) != t.boot {
+			return &providers.CodedCause{Code: "ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED", Cause: errors.New("ANDROID_LIFECYCLE_BOOT_OBSERVATION_MISMATCH")}
 		}
 	}
 	return nil

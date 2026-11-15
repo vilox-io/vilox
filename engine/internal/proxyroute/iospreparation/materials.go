@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"net"
 	"strings"
 
 	"howett.net/plist"
@@ -33,27 +32,26 @@ func (m *Manager) Materials(ctx context.Context, id string) (out Materials, err 
 	if err != nil {
 		return out, err
 	}
+	return MaterialsForRecord(r)
+}
+
+func MaterialsForRecord(r Record) (out Materials, err error) {
 	p := r.Plan
-	// Certificate identity follows the stable host CA, not a preparation window.
-	certID := "dev.vilox.capture.ca." + p.Binding.CASHA256
-	profileID := certID + ".profile"
-	content := map[string]any{
-		"PayloadType": "Configuration", "PayloadVersion": 1, "PayloadIdentifier": profileID,
-		"PayloadUUID": profileUUID(profileID), "PayloadDisplayName": "Vilox Capture CA",
-		"PayloadDescription":       fmt.Sprintf("Public root certificate for Vilox network capture. CA SHA256 %s. Installation and full trust require separate user action.", p.Binding.CASHA256),
-		"PayloadRemovalDisallowed": false,
-		"PayloadContent":           []any{map[string]any{"PayloadType": "com.apple.security.root", "PayloadVersion": 1, "PayloadIdentifier": certID, "PayloadUUID": profileUUID(certID), "PayloadDisplayName": "Vilox host capture CA", "PayloadCertificateFileName": "vilox-capture-ca.cer", "PayloadContent": p.CADER}},
+	if p.Scope != "shared-mac-host" && p.Scope != PhysicalSettingsScope {
+		return out, ErrInvalid
 	}
-	profile, e := plist.Marshal(content, plist.XMLFormat)
+	if hashBytes(p.CADER) != p.Binding.CASHA256 {
+		return out, ErrInvalid
+	}
+	profile, e := CertificateProfile(p.CADER)
 	if e != nil {
 		return out, e
 	}
 	out = Materials{CADER: append([]byte(nil), p.CADER...), Profile: profile, SHA256: map[string]string{}}
-	host, port, _ := net.SplitHostPort(p.Binding.ProxyAddress)
 	esc := html.EscapeString
 	instructions := "Simulator: review the exact shared-Mac service UUIDs and original configuration in the plan. No proxy configuration or simulator keychain installation has been performed. Installing the CA would require separately approved simctl keychain add-root-cert on the pinned simulator."
-	if p.Scope == "physical-manual" {
-		instructions = fmt.Sprintf("On the selected iPhone, record the original Wi-Fi proxy settings before changing them. Settings → Wi-Fi → current network → Configure Proxy → Manual: server %s, port %s. Download this CA profile from the approved preparation page, review its SHA-256, then install it in Settings → General → VPN & Device Management. Enable full trust under Settings → General → About → Certificate Trust Settings. These are manual device actions; this page does not verify them. On close, restore the recorded Wi-Fi proxy settings. This host CA can be reused by other workspaces and capture sessions; remove it only when explicitly retiring that CA from this device. Without independent device readback, restoration remains pending.", host, port)
+	if p.Scope == PhysicalSettingsScope {
+		instructions = "Vilox configures and restores the selected iPhone Wi-Fi HTTP proxy and reads the saved settings back from the device. If this exact host CA has not already been installed and trusted, install the reviewed CA profile and enable its full trust explicitly in Settings. Downloading these materials does not install or trust a certificate. Saved proxy settings, certificate trust and the target App accepting HTTPS are separate checks."
 	}
 	out.GuideHTML = "<!doctype html><meta charset=utf-8><title>Vilox capture preparation</title><h1>Review capture preparation</h1><p>Plan " + esc(p.ID) + " SHA-256 " + esc(p.Hash) + "</p><p>Device " + esc(p.Binding.DebugTarget) + " · App " + esc(p.Binding.AppID) + " · Session " + esc(p.Binding.SessionID) + "</p><p>CA SHA-256: " + esc(p.Binding.CASHA256) + "</p><p>The local Engine store reuses this host CA across workspaces and capture windows. If this exact CA is already installed and trusted on the selected device, reuse that trust; a new preparation does not require reinstalling it.</p><p>" + esc(instructions) + "</p><p>This unsigned profile contains only a public root CA. No private key or Wi-Fi credentials are included. Profile installation is not proof of target-App TLS acceptance. A real request from the ordinary target App through this exact listener is still required; unrelated host traffic cannot establish App identity.</p>"
 	for k, b := range map[string][]byte{"ca.cer": out.CADER, "capture.mobileconfig": out.Profile, "guide.html": []byte(out.GuideHTML)} {
@@ -62,4 +60,19 @@ func (m *Manager) Materials(ctx context.Context, id string) (out Materials, err 
 		}
 	}
 	return out, nil
+}
+
+// CertificateProfile publishes the public CA without configuring VPN or trust.
+func CertificateProfile(der []byte) ([]byte, error) {
+	// Certificate identity follows the stable host CA, not a preparation window.
+	certID := "dev.vilox.capture.ca." + hashBytes(der)
+	profileID := certID + ".profile"
+	content := map[string]any{
+		"PayloadType": "Configuration", "PayloadVersion": 1, "PayloadIdentifier": profileID,
+		"PayloadUUID": profileUUID(profileID), "PayloadDisplayName": "Vilox Capture CA",
+		"PayloadDescription":       fmt.Sprintf("Public root certificate for Vilox network capture. CA SHA256 %s. Installation and full trust require separate user action.", hashBytes(der)),
+		"PayloadRemovalDisallowed": false,
+		"PayloadContent":           []any{map[string]any{"PayloadType": "com.apple.security.root", "PayloadVersion": 1, "PayloadIdentifier": certID, "PayloadUUID": profileUUID(certID), "PayloadDisplayName": "Vilox host capture CA", "PayloadCertificateFileName": "vilox-capture-ca.cer", "PayloadContent": der}},
+	}
+	return plist.Marshal(content, plist.XMLFormat)
 }

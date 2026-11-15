@@ -159,6 +159,13 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 		lock.Unlock()
 		return zero, errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}
+	// XCTest's Runner needs the test host environment supplied by device.prepare,
+	// including when no execution connection is currently published.
+	if d.Platform == "ios" && request.AppID == "dev.vilox.automation.xctrunner" &&
+		(request.Action == "launch" || request.Action == "open-url") {
+		lock.Unlock()
+		return zero, errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")
+	}
 	native, err := a.selectNativeAppSource(ctx, workspace, d, request)
 	if err != nil {
 		lock.Unlock()
@@ -267,9 +274,9 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 		return settleErr
 	}
 	op.AppID = request.AppID
-	// An idle executor package is an ordinary installed app. Only a published
-	// preparation/binding requires the dedicated lifecycle. For installs the
-	// package identity above comes from the frozen artifact, not the caller.
+	// Idle executor packages allow installation, removal and process closure.
+	// A published preparation/binding requires the dedicated lifecycle. For
+	// installs the identity comes from the frozen artifact, not the caller.
 	// Android's Agent launcher only opens its local settings UI; it neither
 	// replaces the instrumentation executor nor closes its preparation.
 	agentForeground := source.Binding.Spec.Device.Platform == "android" && request.AppID == "dev.vilox.mobile" && request.Action == "launch"

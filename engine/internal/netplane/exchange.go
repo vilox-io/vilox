@@ -173,15 +173,18 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 	})
 }
 
-// GotConn identifies the connection actually assigned to this request, even
-// when it reused a socket or raced another dial. Before assignment (for example
-// a TLS handshake failure), ConnectDone retains the request's observed dial.
+// GotConn identifies the socket actually assigned to this request, including a
+// reused connection. ConnectDone is a separate attempted-dial fact: a failed
+// TCP connect or TLS handshake must not manufacture an assigned peer socket.
 func (trace *outgoingTrace) destination() string {
 	trace.mu.Lock()
 	defer trace.mu.Unlock()
-	if trace.connectionAddress != "" {
-		return trace.connectionAddress
-	}
+	return trace.connectionAddress
+}
+
+func (trace *outgoingTrace) dialAttemptDestination() string {
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
 	return trace.dialAddress
 }
 

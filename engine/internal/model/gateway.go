@@ -16,16 +16,17 @@ import (
 )
 
 type Config struct {
-	WorkspaceID        string `json:"workspaceId"`
-	ConnectionID       string `json:"connectionId"`
-	Provider           string `json:"provider"`
-	Protocol           string `json:"protocol"`
-	ExperimentalImages bool   `json:"experimentalImages,omitempty"`
-	ReasoningEffort    string `json:"reasoningEffort,omitempty"`
-	OutputTokenLimit   int64  `json:"outputTokenLimit,omitempty"`
-	Endpoint           string `json:"endpoint"`
-	Model              string `json:"model"`
-	APIKey             string `json:"apiKey"`
+	WorkspaceID        string            `json:"workspaceId"`
+	ConnectionID       string            `json:"connectionId"`
+	Provider           string            `json:"provider"`
+	Protocol           string            `json:"protocol"`
+	ExperimentalImages bool              `json:"experimentalImages,omitempty"`
+	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
+	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty"`
+	Endpoint           string            `json:"endpoint"`
+	Model              string            `json:"model"`
+	APIKey             string            `json:"apiKey"`
+	Headers            map[string]string `json:"headers,omitempty"`
 }
 type Gateway struct {
 	Store     *store.Store

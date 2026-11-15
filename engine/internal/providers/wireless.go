@@ -4,23 +4,17 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"errors"
-	"net"
 	"strconv"
 	"strings"
 )
 
 type WirelessRequest struct{ Address string }
 
-func addressValid(address string) bool {
-	host, port, err := net.SplitHostPort(address)
-	number, e := strconv.Atoi(port)
-	return err == nil && e == nil && net.ParseIP(host) != nil && number > 0 && number <= 65535
-}
 func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
 	if p.Name != "android" && p.Name != "harmony" {
 		return r, errors.New("WIRELESS_PLATFORM_UNSUPPORTED")
 	}
-	if !addressValid(Parameter(r, "address")) {
+	if !WirelessNetworkAddress(Parameter(r, "address")) {
 		return r, errors.New("EXPLICIT_DEVICE_NETWORK_ADDRESS_REQUIRED")
 	}
 	if r.BaseDevice.SessionID == "" {
@@ -34,12 +28,6 @@ func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.Prepara
 	if p.Name == "harmony" {
 		// HDC's public endpoint forward is owned and recorded explicitly.
 		AddStep(&r, "wireless_port")
-	} else {
-		if r.BindingProof == nil {
-			r.BindingProof = map[string]any{}
-		}
-		r.BindingProof["endpoint"] = "http://127.0.0.1:37191"
-		r.BindingProof["debugTarget"] = Parameter(r, "address")
 	}
 	if present {
 		AddStep(&r, "wireless_connect")

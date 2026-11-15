@@ -27,6 +27,8 @@ func (e *ConfigureLaunchError) Unwrap() error { return e.Cause }
 // Its descriptor is stored with the capture intent before launch. The complete
 // host process identity is stored before stdin releases any configuration.
 type ConfigureOperation struct {
+	Action            string
+	Registry          RegistryIdentity
 	ID                string
 	ReceiptPath       string
 	ConfigurationHash string
@@ -39,18 +41,28 @@ type ConfigureOperation struct {
 }
 
 type ConfigureReceipt struct {
-	OperationID       string `json:"operationID"`
-	ConfigurationHash string `json:"configurationHash"`
-	BuildIdentity     string `json:"buildIdentity"`
-	SessionID         string `json:"sessionID"`
-	CaptureID         string `json:"captureID"`
-	Generation        string `json:"generation"`
-	PID               int    `json:"pid"`
-	Stage             string `json:"stage"`
-	Terminal          bool   `json:"terminal"`
-	Outcome           string `json:"outcome"`
-	ErrorDomain       string `json:"errorDomain,omitempty"`
-	ErrorCode         int    `json:"errorCode,omitempty"`
+	OperationAction                   string  `json:"operationAction"`
+	Result                            *Status `json:"result,omitempty"`
+	OperationID                       string  `json:"operationID"`
+	ConfigurationHash                 string  `json:"configurationHash"`
+	BuildIdentity                     string  `json:"buildIdentity"`
+	SessionID                         string  `json:"sessionID"`
+	CaptureID                         string  `json:"captureID"`
+	Generation                        string  `json:"generation"`
+	PID                               int     `json:"pid"`
+	Stage                             string  `json:"stage"`
+	Terminal                          bool    `json:"terminal"`
+	Outcome                           string  `json:"outcome"`
+	ErrorDomain                       string  `json:"errorDomain,omitempty"`
+	ErrorCode                         int     `json:"errorCode,omitempty"`
+	LastStage                         string  `json:"lastStage,omitempty"`
+	ConnectionStatus                  *int    `json:"connectionStatus,omitempty"`
+	ConnectionStatuses                []int   `json:"connectionStatuses,omitempty"`
+	LastDisconnectErrorDomain         string  `json:"lastDisconnectErrorDomain,omitempty"`
+	ManagerClass                      string  `json:"managerClass,omitempty"`
+	TransparentPersistentTypeVerified bool    `json:"transparentPersistentTypeVerified,omitempty"`
+	LastDisconnectErrorDescription    string  `json:"lastDisconnectErrorDescription,omitempty"`
+	LastDisconnectErrorCode           int     `json:"lastDisconnectErrorCode,omitempty"`
 }
 
 type configureExit struct {
@@ -70,18 +82,35 @@ var configureObservers = struct {
 }{active: make(map[string]*configureObserver)}
 
 type ConfigureObservation struct {
-	Receipt         *ConfigureReceipt
-	Exited          bool
-	ExitCode        *int
-	CancelRequested bool
+	Receipt              *ConfigureReceipt
+	Exited               bool
+	ExitCode             *int
+	CancelRequested      bool
+	BeforeEffectsFailure *ConfigureBeforeEffectsError
 }
 
-func (c Component) NewConfigureOperation(root, id string, configuration Configuration) (ConfigureOperation, error) {
+// The controller's checking_preferences prefix only reads configuration and
+// extension metadata. Every save, connection start and provider IPC has a later
+// durable stage. This proof additionally requires the exact writer's joined exit.
+type ConfigureBeforeEffectsError struct {
+	Domain string
+	Code   int
+}
+
+func (e *ConfigureBeforeEffectsError) Error() string { return e.Domain }
+
+func (c Component) NewRegistryOperation(root, id string, request RegistryRequest) (ConfigureOperation, error) {
+	if err := request.validate(); err != nil {
+		return ConfigureOperation{}, err
+	}
+	if request.OperationID != id || request.Action == "status" || request.Action == "operation-status" {
+		return ConfigureOperation{}, errors.New("HOST_CAPTURE_REGISTRY_WRITER_REQUIRED")
+	}
 	boot, err := providers.ReadHostRuntimeBoot()
 	if err != nil {
 		return ConfigureOperation{}, err
 	}
-	data, err := json.Marshal(configuration)
+	data, err := json.Marshal(request)
 	if err != nil {
 		return ConfigureOperation{}, err
 	}
@@ -90,7 +119,7 @@ func (c Component) NewConfigureOperation(root, id string, configuration Configur
 	if err = os.MkdirAll(directory, 0700); err != nil {
 		return ConfigureOperation{}, err
 	}
-	return ConfigureOperation{ID: id, ReceiptPath: filepath.Join(directory, "receipt.json"), ConfigurationHash: hex.EncodeToString(hash[:]), BuildIdentity: c.Identity, SessionID: configuration.SessionID, CaptureID: configuration.CaptureID, Generation: configuration.Generation, HostBoot: boot}, nil
+	return ConfigureOperation{Action: request.Action, Registry: request.Registry, ID: id, ReceiptPath: filepath.Join(directory, "receipt.json"), ConfigurationHash: hex.EncodeToString(hash[:]), BuildIdentity: c.Identity, SessionID: request.SessionID, CaptureID: request.CaptureID, Generation: request.Generation, HostBoot: boot}, nil
 }
 
 // Same fsync/rename/directory-fsync boundary as the existing proxy-preferences
@@ -125,22 +154,22 @@ func writeConfigureReceipt(path string, value any) error {
 	return errors.Join(directory.Sync(), directory.Close())
 }
 
-// LaunchConfigure returns after dispatch. As with iospreparation transactions,
+// LaunchRegistry returns after dispatch. As with iospreparation transactions,
 // the child has no RPC timeout: human permission may outlive the requesting RPC.
 // Wait owns/reaps that exact process and publishes exit only after outputs close.
-func (c Component) LaunchConfigure(ctx context.Context, configuration Configuration, operation ConfigureOperation, admit func(ConfigureOperation) error) error {
+func (c Component) LaunchRegistry(ctx context.Context, request RegistryRequest, operation ConfigureOperation, admit func(ConfigureOperation) error) error {
 	if err := c.validate(ctx); err != nil {
 		return &ConfigureLaunchError{Cause: err}
 	}
-	data, err := json.Marshal(configuration)
+	data, err := json.Marshal(request)
 	if err != nil {
 		return &ConfigureLaunchError{Cause: err}
 	}
 	hash := sha256.Sum256(data)
-	if hex.EncodeToString(hash[:]) != operation.ConfigurationHash || operation.BuildIdentity != c.Identity {
+	if hex.EncodeToString(hash[:]) != operation.ConfigurationHash || operation.BuildIdentity != c.Identity || request.OperationID != operation.ID || request.Action != operation.Action || request.Registry != operation.Registry {
 		return &ConfigureLaunchError{Cause: errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")}
 	}
-	command := exec.Command(c.Executable, "configure-operation", operation.ReceiptPath, operation.ID, operation.ConfigurationHash)
+	command := exec.Command(c.Executable, HostMode, "registry-operation", operation.ReceiptPath, operation.ID, operation.ConfigurationHash)
 	input, err := command.StdinPipe()
 	if err != nil {
 		return &ConfigureLaunchError{Cause: err}
@@ -226,16 +255,16 @@ func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObserva
 		if err = json.Unmarshal(raw, &receipt); err != nil {
 			return observation, err
 		}
-		if receipt.OperationID != operation.ID || receipt.ConfigurationHash != operation.ConfigurationHash || receipt.BuildIdentity != operation.BuildIdentity || receipt.SessionID != operation.SessionID || receipt.CaptureID != operation.CaptureID || receipt.Generation != operation.Generation || operation.Process == nil || receipt.PID != operation.Process.PID {
+		if receipt.OperationAction != operation.Action || receipt.OperationID != operation.ID || receipt.ConfigurationHash != operation.ConfigurationHash || receipt.BuildIdentity != operation.BuildIdentity || receipt.SessionID != operation.SessionID || receipt.CaptureID != operation.CaptureID || receipt.Generation != operation.Generation || operation.Process == nil || receipt.PID != operation.Process.PID {
 			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_CHANGED")
 		}
 		switch receipt.Stage {
-		case "checking_preferences", "preparing_executable_scope", "saving_preferences", "preferences_saved", "loading_preferences", "connecting":
+		case "checking_preferences", "preparing_executable_scope", "saving_preferences", "preferences_saved", "loading_preferences", "transparent_type_and_scope_readback", "connecting", "dispatching_registry_operation", "disconnecting", "disabling_preferences", "removing_preferences":
 			if receipt.Terminal || receipt.Outcome != "pending" {
 				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
 			}
 		case "completed":
-			if !receipt.Terminal || receipt.Outcome != "configured" {
+			if !receipt.Terminal || receipt.Outcome != "completed" || receipt.Result == nil || receipt.Result.OperationID != operation.ID || receipt.Result.OperationAction != operation.Action || receipt.Result.OperationState != "completed" || receipt.Result.BuildIdentity != operation.BuildIdentity || receipt.Result.Registry.RegistryID != operation.Registry.RegistryID || receipt.Result.Registry.RegistryEpoch != operation.Registry.RegistryEpoch || operation.Registry.ProviderEpoch != "" && receipt.Result.Registry.ProviderEpoch != operation.Registry.ProviderEpoch {
 				return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_RECEIPT_INVALID")
 			}
 		case "cancelled", "failed":
@@ -289,6 +318,9 @@ func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObserva
 		}
 		observation.Exited = true
 		observation.ExitCode = &exit.ExitCode
+		if receipt := observation.Receipt; exit.ExitCode != 0 && receipt != nil && receipt.Terminal && receipt.Stage == "failed" && receipt.Outcome == "failed" && receipt.LastStage == "checking_preferences" && receipt.ErrorDomain != "" {
+			observation.BeforeEffectsFailure = &ConfigureBeforeEffectsError{Domain: receipt.ErrorDomain, Code: receipt.ErrorCode}
+		}
 		return observation, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation, err

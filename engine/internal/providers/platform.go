@@ -15,6 +15,8 @@ type PlatformProvider struct {
 	Registry    *AgentRegistry
 	DialAgent   func(context.Context, contracts.Device, string) (*Agent, error)
 	RuntimeBoot func(context.Context, contracts.Device, contracts.NativeHello) (RuntimeBootIdentity, error)
+	// HelloFailure diagnoses the first failed startup read without changing SDK or input outcomes.
+	HelloFailure func(context.Context, contracts.PreparationRecord, error) error
 }
 
 // A runtime boot is separate from the execution session and the host's Agent.
@@ -60,7 +62,7 @@ func (p *PlatformProvider) StudioInstance() string { return p.Registry.InstanceI
 func (p *PlatformProvider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
 	return errors.New("INSTALL_QUALIFICATION_UNAVAILABLE")
 }
-func (p *PlatformProvider) Discover(ctx context.Context) (Discovery, error) {
+func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.Device) (Discovery, error) {
 	args := []string{}
 	switch p.Name {
 	case "android":
@@ -159,38 +161,45 @@ var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUI
 var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
 
 func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
+	_, err := p.CurrentHello(ctx, d)
+	return err
+}
+
+// CurrentHello reads the retained prepared source. It never reconnects or opens
+// an execution session to obtain device facts.
+func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	var hello contracts.NativeHello
 	if p.Registry == nil {
-		return errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
+		return hello, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 	}
 	agent, err := p.Registry.Get(d)
 	if err != nil {
-		return err
+		return hello, err
 	}
 	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return ErrNativeControlIdentityChanged
+		return hello, ErrNativeControlIdentityChanged
 	}
-	var hello contracts.NativeHello
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
 		var protocol *ProtocolError
 		if errors.As(err, &protocol) {
-			return errors.Join(ErrNativeControlIdentityChanged, err)
+			return hello, errors.Join(ErrNativeControlIdentityChanged, err)
 		}
-		return err
+		return hello, err
 	}
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return ErrNativeControlIdentityChanged
+		return hello, ErrNativeControlIdentityChanged
 	}
 	switch hello.Session.State {
 	case "restart_required":
-		return ErrNativeExecutorRestartRequired
+		return hello, ErrNativeExecutorRestartRequired
 	case "stopping", "stopped":
-		return ErrNativeExecutionStopped
+		return hello, ErrNativeExecutionStopped
 	}
 	// Liveness is a matching response from this prepared connection. Reading
 	// and hashing the entire historical journal on every heartbeat would make
 	// control depend on test history size. Settlement/recovery validate their
 	// own journal proof; a healthy hello never settles or releases an input.
-	return nil
+	return hello, nil
 }
 func (p *PlatformProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	return p.Registry.Execute(ctx, d, command)
@@ -272,6 +281,12 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	}
 	if p.Name == "android" {
 		agent.AndroidUserID = BindingString(preparation, "androidUserId")
+	}
+	if p.Name == "android" || p.Name == "harmony" {
+		agent.ConfigurationPreparationID = BindingString(preparation, "configurationPreparationId")
+		if agent.ConfigurationPreparationID == "" {
+			return d, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")
+		}
 	}
 	if e = p.Registry.Replace(ctx, d, agent); e != nil {
 		return d, e

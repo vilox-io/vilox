@@ -1408,7 +1408,7 @@
           "description": "Producer-confirmed complete request body; a pending or incomplete response cannot stand in for this fact."
         },
         "transportFacts": {
-          "$ref": "#/$defs/NativeTransparentTransportFacts",
+          "$ref": "#/$defs/NativeStreamTransportFacts",
           "x-preserve-presence": true
         },
         "hostRouteSource": {
@@ -10901,6 +10901,17 @@
         "apiKey": {
           "type": "string"
         },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\u0000-\b\n-\u001f]*$"
+          },
+          "description": "Optional per-connection HTTP request headers. Names are case-insensitive and must be unique. Authorization, Content-Type and transport framing headers are reserved; use apiKey for bearer authentication. Header values may contain credentials."
+        },
         "connectionId": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
@@ -18782,61 +18793,6 @@
       ],
       "additionalProperties": false
     },
-    "NativeTransparentTransportFacts": {
-      "type": "object",
-      "properties": {
-        "captureSourceId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Authenticated capture source identity, populated only by an Engine-owned capture bridge; unavailable to public proxy clients."
-        },
-        "tunnelId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "nativeConnectionId": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{32}$",
-          "description": "Exact native TCP producer identity echoed by the internal CONNECT carrier. Absent for raw host-service routes. It correlates transport facts, not App identity or capture completeness."
-        },
-        "originalDestination": {
-          "type": "string",
-          "minLength": 1
-        },
-        "dialDestination": {
-          "type": "string",
-          "minLength": 1
-        },
-        "serverName": {
-          "type": "string",
-          "minLength": 1
-        },
-        "httpAuthority": {
-          "type": "string",
-          "description": "The actual received HTTP authority; may be empty for HTTP/1.0. Never filled from SNI."
-        },
-        "overrideHost": {
-          "type": "string",
-          "minLength": 1
-        },
-        "protocol": {
-          "type": "string",
-          "enum": [
-            "http",
-            "tls",
-            "opaque"
-          ]
-        }
-      },
-      "required": [
-        "tunnelId",
-        "protocol",
-        "originalDestination",
-        "dialDestination",
-        "httpAuthority"
-      ],
-      "additionalProperties": false
-    },
     "NetworkDecoderStreamSession": {
       "type": "object",
       "properties": {
@@ -19217,7 +19173,8 @@
         },
         "appId": {
           "type": "string",
-          "minLength": 1
+          "minLength": 0,
+          "description": "Empty when the shared-host plan has no App selector; this context field does not establish App-specific traffic attribution."
         },
         "runtimeKind": {
           "type": "string",
@@ -19311,8 +19268,7 @@
         "scope": {
           "type": "string",
           "enum": [
-            "shared-mac-host",
-            "physical-manual"
+            "shared-mac-host"
           ]
         },
         "original": {
@@ -19694,6 +19650,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "testArtifactHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Validated explicit Harmony companion test HAP SHA256; omitted for Android."
         }
       },
       "required": [
@@ -19947,12 +19908,13 @@
         "connectionGeneration": {
           "type": "string",
           "minLength": 1,
-          "description": "An actually observed device snapshot when available. An owned host-route source is independently bound to its exact live route and carrier, so Native preparation is not required. Other capture source kinds require this fact."
+          "description": "An actually observed device snapshot at scope preparation. Android native app capture approves the exact configured executor source through resourceKeys; this immutable approval-time snapshot does not bind subsequent control to one host carrier. Its current carrier requires independent same-source proof. Other capture kinds retain their own carrier/source admission. Host-route capture does not require Native preparation."
         },
         "requested": {
           "$ref": "#/$defs/NetworkCaptureScope"
         },
         "resourceKeys": {
+          "description": "Exact resources included in the approval hash. Android native app capture requires native-capture-source:<configurationPreparationId>:<sourceIdentityHash>, binding the original hardware, boot, user, process incarnation, listener and signed artifact. No missing-key grant is upgraded or accepted by carrier identity alone. iOS PacketTunnel connection approval requires ios-packet-source:<sourceIdentityHash> and ios-packet-policy:<authorizationPolicyHash>, binding its exact delivery/configuration/AppGroup epoch, configuration baseline, Engine/SPKI and numeric host, DNS policy, IP/route/exception settings and capture CA. Initial approval still reviews the complete exact owner-bound public plan hash. Only the same owning Engine/session/binding and frozen definition may derive a fresh owned listener port and capture nonce/owner through its original CAS while that source and policy are unchanged; attach/switch/detach/restore remain within the original approved operations. Source/policy changes require new authorization. Runner process replacement is not extension termination or grant migration.",
           "type": "array",
           "items": {
             "type": "string",
@@ -20134,9 +20096,10 @@
           "type": "string",
           "minLength": 1
         },
-        "iosSimulatorCaptureId": {
+        "hostCaptureId": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Owned macOS host-capture source for exact simulator Apps or an exact VM host process. Presence is not guest App UID or traffic-completeness proof."
         },
         "iosPlanId": {
           "type": "string",
@@ -20163,11 +20126,6 @@
           "x-preserve-presence": true,
           "description": "Present only after actual owned-source termination and exit. The old capture may still need a new prepared controller to finish its separate retirement record."
         },
-        "proxyAttachmentId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Identity of the managed standard-proxy attachment journal. Presence alone does not prove App traffic, certificate trust, or device proxy restoration."
-        },
         "hostRouteId": {
           "type": "string",
           "minLength": 1,
@@ -20182,6 +20140,39 @@
         "trafficVerified": {
           "type": "boolean",
           "description": "True only when retained flow evidence proves actual traffic entered this capture source. Listener, route or proxy configuration readiness alone is insufficient."
+        },
+        "iosConfiguration": {
+          "$ref": "#/$defs/IOSNetworkConfiguration",
+          "x-preserve-presence": true
+        },
+        "hostProxyConfiguration": {
+          "$ref": "#/$defs/IOSProxyPreparation",
+          "x-preserve-presence": true,
+          "description": "Explicit shared-Mac-host system-proxy transaction. Its exact original snapshot, desired changes and plan hash must be inspected and approved; it does not establish per-App isolation or TLS acceptance."
+        },
+        "iosPacketTunnelPlan": {
+          "$ref": "native.schema.json#/$defs/IOSPacketTunnelPlan",
+          "x-preserve-presence": true,
+          "description": "The complete non-secret frozen iPhone connection plan for human review: exact source/configuration baseline, route scope and system exceptions, DNS policy, Engine identity and pinned carrier TLS endpoint. It contains only the carrier token SHA256 fingerprint, never the secret token."
+        },
+        "iosPacketTunnel": {
+          "$ref": "native.schema.json#/$defs/IOSPacketTunnelSourceFacts",
+          "x-preserve-presence": true
+        },
+        "iosPacketTunnelPlanHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The exact canonical owner-bound complete IOSPacketTunnelPlan hash inspected for initial approval through configurationPlanHash. Each later same-policy derived plan still exposes its own full exact hash and plan; authorizationPolicyHash inside that public plan retains the independently approved stable policy, never a migrated grant."
+        },
+        "iosPacketTunnelConfigurationLease": {
+          "$ref": "native.schema.json#/$defs/IOSPacketTunnelConfigurationLeaseFacts",
+          "x-preserve-presence": true,
+          "description": "Current independent Session-owned VPN configuration lease evidence. A closed capture may retain its inactive owned profile; final configuration restoration is separately observed and journaled."
+        },
+        "iosPacketTunnelConfigurationRestore": {
+          "$ref": "native.schema.json#/$defs/NativeIOSConfigurationRestoreResult",
+          "x-preserve-presence": true,
+          "description": "The independent final Session configuration-restore receipt, without modifying a closed capture original Stop result or event watermark."
         }
       },
       "required": [
@@ -20196,7 +20187,71 @@
         "resourceIds",
         "trafficVerified"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "iosPacketTunnelPlan"
+                ]
+              },
+              {
+                "required": [
+                  "iosPacketTunnel"
+                ]
+              },
+              {
+                "required": [
+                  "iosPacketTunnelPlanHash"
+                ]
+              },
+              {
+                "required": [
+                  "iosPacketTunnelConfigurationLease"
+                ]
+              },
+              {
+                "required": [
+                  "iosPacketTunnelConfigurationRestore"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "platform": {
+                "const": "ios"
+              },
+              "sourceStrength": {
+                "const": "route-only"
+              },
+              "configuredScope": {
+                "properties": {
+                  "kind": {
+                    "const": "connection"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            },
+            "required": [
+              "configuredScope"
+            ]
+          }
+        }
+      ],
+      "dependentRequired": {
+        "iosPacketTunnelPlan": [
+          "iosPacketTunnelPlanHash"
+        ],
+        "iosPacketTunnelPlanHash": [
+          "iosPacketTunnelPlan"
+        ]
+      }
     },
     "NetworkSessionCapture": {
       "type": "object",
@@ -20337,6 +20392,11 @@
         "scopeHash": {
           "type": "string",
           "minLength": 1
+        },
+        "configurationPlanHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Required for initial approval of an inspected iOS PacketTunnel connection plan: must equal facts.iosPacketTunnelPlanHash for the complete facts.iosPacketTunnelPlan, binding its exact owner, source/configuration baseline, connection scope/exceptions, DNS policy, Engine identity, pinned carrier TLS endpoint, capture CA and stable authorizationPolicyHash. The same Engine/session/binding and original frozen definition may subsequently derive fresh owned listener ports/nonces and exact plans through CAS only under the unchanged approved source/policy and operations; changes to source/policy require new approval. Also required for an explicit shared-Mac-host system-proxy plan, authorizing its exact original configuration, desired endpoint, upstream preservation and restoration delta."
         }
       },
       "required": [
@@ -20515,7 +20575,6 @@
           "enum": [
             "app-vpn",
             "system-proxy",
-            "emulator-proxy",
             "transparent-proxy"
           ],
           "description": "The platform-supported ingress family. captureAvailable separately states whether this runtime can prepare that mode."
@@ -20523,17 +20582,6 @@
         "captureAvailable": {
           "type": "boolean",
           "description": "True only when the current runtime implements preparation for this platform and environment; an official alternative alone is not implementation evidence."
-        },
-        "proxyEndpoint": {
-          "$ref": "#/$defs/NetworkCaptureProxyEndpoint"
-        },
-        "manualSteps": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Platform-supported standard-proxy and CA setup steps. Instructions are not proof of user completion or App TLS."
         },
         "hostRouteAvailable": {
           "type": "boolean",
@@ -20691,6 +20739,19 @@
             "closed",
             "unresolved"
           ]
+        },
+        "iosPacketTunnelTLS": {
+          "$ref": "native.schema.json#/$defs/IOSPacketTunnelCarrierTLS",
+          "x-preserve-presence": true
+        },
+        "engineIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transportKind": {
+          "type": "string",
+          "const": "ios-packet-tunnel",
+          "description": "Explicit authenticated iOS packet transport, independent of kind, which retains the existing direct/reverse route topology semantics. Android/Harmony retain their original transport contract."
         }
       },
       "required": [
@@ -20709,7 +20770,43 @@
         "state"
       ],
       "additionalProperties": false,
-      "description": "Actual raw-IP carrier listener and device route facts owned by one Session/native capture generation. This transport is separate from the HTTP proxy endpoint and never proves target-App attribution by itself."
+      "description": "Actual raw-IP carrier listener and device route facts owned by one Session/native capture generation. This transport is separate from the HTTP proxy endpoint and never proves target-App attribution by itself.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "transportKind": {
+                "const": "ios-packet-tunnel"
+              }
+            },
+            "required": [
+              "transportKind"
+            ]
+          },
+          "then": {
+            "required": [
+              "iosPacketTunnelTLS",
+              "engineIdentity"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "iosPacketTunnelTLS"
+                  ]
+                },
+                {
+                  "required": [
+                    "engineIdentity"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "StudioRejectedDocument": {
       "type": "object",
@@ -20916,29 +21013,6 @@
       },
       "required": [
         "goal"
-      ],
-      "additionalProperties": false
-    },
-    "NetworkCaptureProxyEndpoint": {
-      "type": "object",
-      "properties": {
-        "hostAddress": {
-          "type": "string",
-          "minLength": 1
-        },
-        "deviceAddress": {
-          "type": "string",
-          "minLength": 1
-        },
-        "routeId": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "hostAddress",
-        "deviceAddress",
-        "routeId"
       ],
       "additionalProperties": false
     },
@@ -23487,6 +23561,189 @@
         "checkedAt"
       ],
       "additionalProperties": false
+    },
+    "IOSWiFiProxyConfiguration": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "manual",
+            "auto"
+          ]
+        },
+        "server": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "port": {
+          "type": "string",
+          "x-preserve-presence": true
+        },
+        "authentication": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "pacUrl": {
+          "type": "string",
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "description": "Observed iPhone Wi-Fi proxy values; absent fields are unread, while present empty/false values are actual observations."
+    },
+    "IOSNetworkConfiguration": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "inspecting",
+            "planned",
+            "applying",
+            "applied_unverified",
+            "ready",
+            "switching",
+            "detached",
+            "restoring",
+            "closed",
+            "rejected",
+            "unresolved"
+          ]
+        },
+        "networkName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original": {
+          "$ref": "#/$defs/IOSWiFiProxyConfiguration"
+        },
+        "desired": {
+          "$ref": "#/$defs/IOSWiFiProxyConfiguration"
+        },
+        "readbackProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restoreProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errorCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "planId",
+        "planHash",
+        "state",
+        "networkName",
+        "original",
+        "desired"
+      ],
+      "additionalProperties": false,
+      "description": "Owned physical iOS connection-scoped Settings transaction. Configuration readback does not establish certificate trust or target-App attribution."
+    },
+    "NativeStreamTransportFacts": {
+      "type": "object",
+      "properties": {
+        "captureSourceId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Authenticated capture source identity, populated only by an Engine-owned capture bridge; unavailable to public proxy clients."
+        },
+        "tunnelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeConnectionId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Exact native TCP producer identity echoed by the internal CONNECT carrier. Absent for raw host-service routes. It correlates transport facts, not App identity or capture completeness."
+        },
+        "originalDestination": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The original numeric destination supplied by the kernel capture source. Absent for an application-proxy endpoint."
+        },
+        "dialDestination": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The actual remote socket address after a successful upstream connection. Absent when no upstream dial succeeded."
+        },
+        "serverName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "httpAuthority": {
+          "type": "string",
+          "description": "The actual received HTTP authority; may be empty for HTTP/1.0. Never filled from SNI."
+        },
+        "overrideHost": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "http",
+            "tls",
+            "opaque"
+          ]
+        },
+        "applicationEndpoint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The exact host-or-IP endpoint supplied by the operating-system application proxy. It is not evidence of a kernel-selected destination address."
+        },
+        "dialAttemptDestination": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The destination passed to the most recent upstream dial attempt; it does not establish that a connection succeeded."
+        }
+      },
+      "required": [
+        "tunnelId",
+        "protocol",
+        "httpAuthority"
+      ],
+      "additionalProperties": false,
+      "description": "Facts from an Engine-owned native byte-stream carrier. The source is either a kernel numeric destination or the endpoint supplied by an application proxy; these sources are never substituted for one another.",
+      "oneOf": [
+        {
+          "required": [
+            "originalDestination"
+          ],
+          "not": {
+            "required": [
+              "applicationEndpoint"
+            ]
+          }
+        },
+        {
+          "required": [
+            "applicationEndpoint"
+          ],
+          "not": {
+            "required": [
+              "originalDestination"
+            ]
+          }
+        }
+      ]
     }
   },
   "x-methods": {
@@ -24949,12 +25206,13 @@
           },
           "route": {
             "$ref": "#/$defs/ProxyRouteRequest"
+          },
+          "automatic": {
+            "type": "boolean",
+            "const": true,
+            "description": "Resolve the selected prepared device route and addresses automatically. Mutually exclusive with explicit listener/source/route fields."
           }
         },
-        "required": [
-          "listenAddress",
-          "sourceAddress"
-        ],
         "additionalProperties": false,
         "allOf": [
           {
@@ -24969,12 +25227,50 @@
               ]
             }
           }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "automatic",
+              "deviceId"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "listenAddress"
+                  ]
+                },
+                {
+                  "required": [
+                    "sourceAddress"
+                  ]
+                },
+                {
+                  "required": [
+                    "route"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "listenAddress",
+              "sourceAddress"
+            ],
+            "not": {
+              "required": [
+                "automatic"
+              ]
+            }
+          }
         ]
       },
       "workspace": "required",
       "cli": "net capture start",
       "mcp": "vilox_net_capture",
-      "description": "Open one independent capture/Mock listener. Device association is optional; an explicit device is required for a prepared device route.",
+      "description": "Open one independent capture/Mock listener. With automatic:true, resolve the selected prepared device topology and addresses without manual IP entry; no system proxy or capture scope is changed by opening the listener. Explicit address mode also supports computer clients.",
       "mcpPolicy": "network",
       "result": {
         "$ref": "#/$defs/NetworkSession"
@@ -25031,6 +25327,7 @@
     "network.close": {
       "scope": "network.manual",
       "mutates": true,
+      "lifetime": "caller",
       "human": false,
       "params": {
         "type": "object",
@@ -28349,6 +28646,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096
+          },
+          "testArtifact": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Explicit signed Harmony test HAP paired with artifact. Required for Harmony; not applicable to Android. No companion path is inferred."
           }
         },
         "required": [
@@ -28362,7 +28665,7 @@
       "cli": "agent replacement-plan",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Freeze the exact Android executor replacement scope and validate the replacement APK without retiring it.",
+      "description": "Freeze the exact dedicated Agent replacement scope and validate the explicit Android APK or Harmony main/test HAP pair without retiring or uninstalling it.",
       "result": {
         "$ref": "#/$defs/ExecutorReplacement"
       }
@@ -28389,7 +28692,7 @@
       "cli": "agent replace",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Explicitly retire this plan's executor package, close original resources, and prepare the frozen replacement. Unknown uninstall is never replayed.",
+      "description": "Explicitly retire this plan's dedicated Agent package and discard its private data, prove source/package absence, close only covered resources, and prepare the frozen Android APK or Harmony HAP pair. Unknown stop or uninstall is never replayed.",
       "result": {
         "$ref": "#/$defs/ExecutorReplacement"
       },
@@ -28417,7 +28720,7 @@
       "cli": "agent replacement-status",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Read back only the original replacement transaction and its recorded preparation; never repeat uninstall or install.",
+      "description": "Read back only the original dedicated Agent replacement transaction, both applicable artifact identities and its recorded preparation; never repeat stop, uninstall or install.",
       "result": {
         "$ref": "#/$defs/ExecutorReplacement"
       }
@@ -28425,6 +28728,7 @@
     "network.prepare": {
       "scope": "network.manual",
       "mutates": true,
+      "lifetime": "caller",
       "human": false,
       "workspace": "required",
       "params": {
@@ -28441,6 +28745,7 @@
     "network.authorize": {
       "scope": "network.manual",
       "mutates": true,
+      "lifetime": "caller",
       "human": true,
       "workspace": "required",
       "params": {
@@ -28452,11 +28757,12 @@
       "cli": "net capture authorize",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Approve this exact Session scope once and request necessary system permission. Unknown original operations are queried, never replayed."
+      "description": "Approve this exact Session scope once and request necessary system permission. Initial iOS PacketTunnel approval requires review of the complete non-secret facts.iosPacketTunnelPlan and exact configurationPlanHash, including its stable authorization policy and capture CA. Same-policy endpoint/nonce derivation remains limited to the original owning Engine/session/binding and frozen definition CAS; source/policy changes require new approval. Shared-Mac-host system-proxy approval retains its own inspected configuration plan. Unknown original operations are queried, never replayed."
     },
     "network.verify": {
       "scope": "network.manual",
       "mutates": true,
+      "lifetime": "caller",
       "human": false,
       "workspace": "required",
       "params": {

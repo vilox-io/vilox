@@ -39,6 +39,11 @@ func parseWirelessServices(raw []byte) ([]contracts.WirelessCandidate, error) {
 		seen[key] = true
 		services = append(services, contracts.WirelessCandidate{Name: fields[0], Kind: kind, Target: fields[2], Transport: "network"})
 	}
+	sortWirelessCandidates(services)
+	return services, nil
+}
+
+func sortWirelessCandidates(services []contracts.WirelessCandidate) {
 	sort.Slice(services, func(i, j int) bool {
 		if services[i].Kind != services[j].Kind {
 			return services[i].Kind < services[j].Kind
@@ -48,16 +53,14 @@ func parseWirelessServices(raw []byte) ([]contracts.WirelessCandidate, error) {
 		}
 		return services[i].Target < services[j].Target
 	})
-	return services, nil
 }
 
 func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDiscovery, error) {
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"mdns", "services"}, Timeout: 10 * time.Second})
+	services, err := p.discoverWirelessServices(ctx)
 	if err != nil {
 		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "ANDROID_WIRELESS_DISCOVERY_UNAVAILABLE", Cause: err}
 	}
-	services, err := parseWirelessServices(raw)
-	return contracts.WirelessDiscovery{Platform: "android", Candidates: services, CheckedAt: store.Now()}, err
+	return contracts.WirelessDiscovery{Platform: "android", Candidates: services, CheckedAt: store.Now()}, nil
 }
 
 func (p *Provider) PairWireless(ctx context.Context, address, code string) (contracts.WirelessPairResult, error) {
@@ -96,36 +99,36 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, address string) (pr
 	if err := ctx.Err(); err != nil {
 		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_CONNECT_NOT_DISPATCHED", Cause: err}
 	}
-	failure := func(err error) (providers.WirelessDebugConnection, error) {
-		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_CONNECTION_UNCONFIRMED", Dispatched: true, Cause: err}
+	failure := func(code string, err error) (providers.WirelessDebugConnection, error) {
+		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: code, Dispatched: true, Cause: err}
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"connect", address}, Timeout: 20 * time.Second})
 	if err != nil {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_CONNECT_COMMAND_UNCONFIRMED", err)
 	}
 	if text := strings.TrimSpace(string(raw)); text != "connected to "+address && text != "already connected to "+address {
-		return failure(nil)
+		return failure("ANDROID_WIRELESS_CONNECT_COMMAND_UNCONFIRMED", nil)
 	}
 	inventory, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
 	if err != nil {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_TRANSPORT_UNCONFIRMED", err)
 	}
 	id, err := lifecycleTransportID(string(inventory), address)
 	if err != nil {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_TRANSPORT_UNCONFIRMED", err)
 	}
 	identity, kind, err := p.runtimeIdentity(ctx, "-t", id)
 	if err != nil {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_HARDWARE_IDENTITY_UNCONFIRMED", err)
 	}
 	if kind != "physical" {
-		return failure(errors.New("ANDROID_WIRELESS_PHYSICAL_TARGET_REQUIRED"))
+		return failure("ANDROID_WIRELESS_PHYSICAL_TARGET_REQUIRED", nil)
 	}
 	// Existing discovery is the only inventory producer. It already binds
 	// USB/Wi-Fi aliases to the same physical serial or actual AVD identity.
 	report, err := p.Discover(ctx)
 	if err != nil {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_INVENTORY_PUBLISH_UNCONFIRMED", err)
 	}
 	matched := false
 	for _, device := range report.Devices {
@@ -135,7 +138,7 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, address string) (pr
 	}
 	transport := &lifecycleTransport{provider: p, id: id, target: address, identity: identity}
 	if err = transport.verify(ctx); err != nil || !matched {
-		return failure(err)
+		return failure("ANDROID_WIRELESS_BINDING_UNCONFIRMED", err)
 	}
 	return providers.WirelessDebugConnection{Discovery: report, Identity: identity}, nil
 }

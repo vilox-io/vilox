@@ -34,6 +34,117 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String? = null,
   val `state`: String,
 )
+@Serializable data class IOSConnectionAuthorization(
+  val `scopeHash`: String,
+  val `evidenceRef`: String,
+  val `policyHash`: String,
+)
+@Serializable data class IOSForegroundHandoffFacts(
+  val `requestId`: String,
+  val `restoreBundleId`: String? = null,
+  val `activationDispatched`: Boolean? = null,
+  val `activationConfirmed`: Boolean? = null,
+  val `restoreDispatched`: Boolean? = null,
+  val `restoreConfirmed`: Boolean? = null,
+  val `returnState`: String,
+  val `observedAt`: String,
+)
+@Serializable data class IOSPacketTunnelCaptureScope(
+  val `kind`: String,
+)
+@Serializable data class IOSPacketTunnelCarrierTLS(
+  val `version`: String,
+  val `serverSPKISHA256`: String,
+  val `protocol`: String,
+)
+@Serializable data class IOSPacketTunnelConfigurationLeaseFacts(
+  val `leaseId`: String,
+  val `networkSessionId`: String,
+  val `configurationId`: String,
+  val `baselineHash`: String,
+  val `state`: String,
+  val `configurationHash`: String? = null,
+  val `observedAt`: String? = null,
+)
+@Serializable data class IOSPacketTunnelDNSPolicy(
+  val `source`: String,
+  val `primaryServiceId`: String,
+  val `networkIdentity`: String,
+  val `resolverAddress`: String,
+  val `hash`: String,
+)
+@Serializable data class IOSPacketTunnelDeliveryIdentity(
+  val `agentBundleId`: String,
+  val `providerBundleId`: String,
+  val `agentExecutableSHA256`: String,
+  val `providerExecutableSHA256`: String,
+  val `agentSignerSHA256`: String,
+  val `providerSignerSHA256`: String,
+)
+@Serializable data class IOSPacketTunnelIPv4(
+  val `address`: String,
+  val `subnetMask`: String,
+)
+@Serializable data class IOSPacketTunnelIPv6(
+  val `address`: String,
+  val `prefixLength`: Long,
+)
+@Serializable data class IOSPacketTunnelPlan(
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `configurationBaselineHash`: String,
+  val `captureScope`: IOSPacketTunnelCaptureScope,
+  val `routingMethod`: String,
+  val `engineIdentity`: String,
+  val `carrierAddress`: String,
+  val `carrierTLS`: IOSPacketTunnelCarrierTLS,
+  val `carrierTokenSHA256`: String,
+  val `ipv4`: IOSPacketTunnelIPv4,
+  val `ipv6`: IOSPacketTunnelIPv6,
+  val `dnsServers`: List<String>,
+  val `dnsPolicy`: IOSPacketTunnelDNSPolicy,
+  val `mtu`: Long,
+  val `includeAllNetworks`: Boolean,
+  val `excludeLocalNetworks`: Boolean,
+  val `excludeDeviceCommunication`: Boolean,
+  val `excludeAPNs`: Boolean,
+  val `excludeCellularServices`: Boolean,
+  val `mandatoryPlatformExceptions`: List<String>,
+  val `authorizationPolicyHash`: String,
+  val `captureCASHA256`: String,
+  val `configurationLeaseId`: String,
+)
+@Serializable data class IOSPacketTunnelRoutingFacts(
+  val `supported`: Boolean,
+  val `minimumOSVersion`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity? = null,
+  val `configurationBaselineHash`: String? = null,
+  val `systemVPNStatus`: String,
+  val `osStatusObservedAt`: String? = null,
+  val `unavailableReason`: String? = null,
+  val `configurationPresence`: String? = null,
+  val `configurationObservedAt`: String? = null,
+)
+@Serializable data class IOSPacketTunnelSourceFacts(
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `providerRunId`: String? = null,
+  val `systemVPNStatus`: String,
+  val `osStatusObservedAt`: String? = null,
+  val `journalObservedAt`: String,
+  val `packetPumpState`: String,
+  val `carrierState`: String,
+  val `stopReason`: String? = null,
+  val `configurationRestored`: Boolean,
+  val `configurationRestoredHash`: String? = null,
+  val `configurationPresence`: String,
+  val `configurationObservedAt`: String? = null,
+  val `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts,
+)
+@Serializable data class IOSPacketTunnelSourceIdentity(
+  val `delivery`: IOSPacketTunnelDeliveryIdentity,
+  val `configurationId`: String,
+  val `appGroupId`: String,
+  val `ownerEpoch`: String,
+)
 @Serializable data class NativeActAction(
   val `kind`: String,
   val `text`: String? = null,
@@ -201,10 +312,47 @@ typealias NativeActFailure = String
   val `session`: NativeExecutionStatus,
   val `capabilities`: Map<String, Capability>,
   val `bootIdentity`: String? = null,
+  val `networkInterfaces`: NativeNetworkInterfaces? = null,
 )
 @Serializable data class NativeHelloRequest(
   val `deviceId`: String,
   val `verifySDK`: Boolean? = null,
+)
+@Serializable data class NativeIOSConfigurationRestoreOperation(
+  val `requestId`: String,
+  val `kind`: String,
+  val `state`: String,
+)
+@Serializable data class NativeIOSConfigurationRestoreRequest(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `requestId`: String,
+  val `queryOnly`: Boolean,
+  val `networkSessionId`: String,
+  val `leaseId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `baselineHash`: String,
+)
+@Serializable data class NativeIOSConfigurationRestoreResult(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `requestId`: String,
+  val `networkSessionId`: String,
+  val `leaseId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `baselineHash`: String,
+  val `operation`: NativeIOSConfigurationRestoreOperation,
+  val `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts? = null,
+  val `systemVPNStatus`: String,
+  val `osStatusObservedAt`: String? = null,
+  val `configurationPresence`: String,
+  val `configurationObservedAt`: String? = null,
+  val `configurationRestored`: Boolean,
+  val `configurationRestoredHash`: String? = null,
+  val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
+  val `error`: String? = null,
 )
 @Serializable data class NativeNetworkCaptureApp(
   val `appId`: String,
@@ -233,6 +381,7 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `requestId`: String,
   val `planHash`: String,
+  val `iosConnectionAuthorization`: IOSConnectionAuthorization? = null,
 )
 @Serializable data class NativeNetworkCaptureOperation(
   val `requestId`: String,
@@ -251,14 +400,15 @@ typealias NativeActFailure = String
   val `protocolVersion`: String,
   val `owner`: NativeNetworkCaptureOwner,
   val `requestId`: String,
-  val `appIds`: List<String>,
-  val `proxyAddress`: String,
-  val `dnsAddress`: String,
+  val `appIds`: List<String>? = null,
+  val `proxyAddress`: String? = null,
+  val `dnsAddress`: String? = null,
   val `underlyingNetworkHandle`: String? = null,
   val `platform`: String,
   val `networkId`: Long? = null,
   val `carrierAddress`: String? = null,
   val `carrierToken`: String? = null,
+  val `iosPacketTunnelPlan`: IOSPacketTunnelPlan? = null,
 )
 @Serializable data class NativeNetworkCaptureResult(
   val `protocolVersion`: String,
@@ -286,20 +436,33 @@ typealias NativeActFailure = String
   val `permission`: String,
   val `admissionProof`: CaptureAdmissionProof? = null,
   val `systemConsent`: CaptureSystemConsent? = null,
+  val `iosPacketTunnel`: IOSPacketTunnelSourceFacts? = null,
+  val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
 )
 @Serializable data class NativeNetworkCaptureRoutingRequest(
   val `protocolVersion`: String,
   val `deviceId`: String,
   val `preparationId`: String,
+  val `platform`: String? = null,
+  val `iosPacketTunnelDeliveryIdentity`: IOSPacketTunnelDeliveryIdentity? = null,
+  val `observationKind`: String? = null,
+  val `owner`: NativeNetworkCaptureOwner? = null,
+  val `requestId`: String? = null,
+  val `queryOnly`: Boolean? = null,
 )
 @Serializable data class NativeNetworkCaptureRoutingResult(
   val `deviceId`: String,
   val `preparationId`: String,
   val `underlyingNetworkHandle`: String? = null,
-  val `dnsAddress`: String,
+  val `dnsAddress`: String? = null,
   val `platform`: String,
   val `networkId`: Long? = null,
   val `permission`: String,
+  val `iosPacketTunnel`: IOSPacketTunnelRoutingFacts? = null,
+  val `observationKind`: String? = null,
+  val `owner`: NativeNetworkCaptureOwner? = null,
+  val `requestId`: String? = null,
+  val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
 )
 @Serializable data class NativeNetworkCaptureSourceFenceRequest(
   val `protocolVersion`: String,
@@ -341,6 +504,16 @@ typealias NativeActFailure = String
   val `requestId`: String,
   val `planHash`: String,
   val `timeoutMs`: Long,
+)
+@Serializable data class NativeNetworkInterface(
+  val `name`: String,
+  val `address`: String,
+  val `prefixLength`: Long,
+)
+@Serializable data class NativeNetworkInterfaces(
+  val `status`: String,
+  val `interfaces`: List<NativeNetworkInterface>,
+  val `errorCode`: String? = null,
 )
 @Serializable data class NativeObservationRequest(
   val `fields`: List<String>? = null,

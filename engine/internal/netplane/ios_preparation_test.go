@@ -617,7 +617,7 @@ func TestIOSPreparationSeparateEngineStateRootsShareHostLease(t *testing.T) {
 	}
 }
 
-func TestIOSPreparationPhysicalManualPendingDoesNotClaimAppTrust(t *testing.T) {
+func TestIOSPreparationPhysicalRejectsMissingSettingsDriver(t *testing.T) {
 	addresses, e := net.InterfaceAddrs()
 	if e != nil {
 		t.Fatal(e)
@@ -635,34 +635,17 @@ func TestIOSPreparationPhysicalManualPendingDoesNotClaimAppTrust(t *testing.T) {
 	n, session, preferences := iosPreparationNetAt(t, nil, "physical", host, "", nil)
 	ctx := context.Background()
 	r, e := n.IOSPreparation.Plan(ctx, "w", session.SessionID, IOSPreparationPlanOptions{AppID: "example.ordinary.app"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	applied, e := n.IOSPreparation.Apply(ctx, "w", r.Plan.ID, iosAuth(r))
-	if e != nil || applied.State != "manual_pending" || applied.ProxyVerified || applied.TrustVerified || applied.AppTLSVerified || preferences.writeCount() != 0 {
-		t.Fatal("manual materials were promoted to App/trust proof", applied, e)
-	}
-	if _, e = n.IOSPreparation.Verify(ctx, "w", r.Plan.ID); !errors.Is(e, iospreparation.ErrManual) {
-		t.Fatal("manual settings falsely verified", e)
-	}
-	if e = n.CloseSession(ctx, "w", session.SessionID); !errors.Is(e, iospreparation.ErrManual) {
-		t.Fatal("physical preparation falsely restored", e)
+	if !errors.Is(e, iospreparation.ErrPhysicalUnavailable) || r.Plan.ID != "" || preferences.writeCount() != 0 {
+		t.Fatal("physical preparation fell back to a legacy manual plan", r, e)
 	}
 	assertIOSListener(t, n, session)
-	if iosClosure(t, n, r).Status != "unresolved" || preferences.writeCount() != 0 {
-		t.Fatal("manual closure released its original listener")
+	preparations, e := n.DB.List(ctx, "ios_capture_preparation", "w")
+	if e != nil || len(preparations) != 0 {
+		t.Fatal("rejected creation published a preparation", preparations, e)
 	}
-	// Tear down only the isolated test process transport; the persisted
-	// preparation stays unresolved, exactly as an interrupted host would.
-	n.mu.Lock()
-	l := n.listeners[session.SessionID]
-	delete(n.listeners, session.SessionID)
-	n.mu.Unlock()
-	_ = l.net.Close()
-	_ = l.server.Close()
-	l.current.stop()
-	l.current.Transport.CloseIdleConnections()
-	<-l.serveDone
+	if e = n.CloseSession(ctx, "w", session.SessionID); e != nil || preferences.writeCount() != 0 {
+		t.Fatal("rejected creation left a manual-restoration obligation", e)
+	}
 }
 
 func TestIOSPreparationComponentAndLeaseAreExplicit(t *testing.T) {

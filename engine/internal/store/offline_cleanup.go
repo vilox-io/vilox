@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"dev.vilox/engine/internal/contracts"
 )
 
 const OfflineResetScope = "discard-local-execution-history-and-device-registration-preserve-authored-assets-v1"
@@ -61,7 +63,7 @@ var offlineAssetKinds = offlineWords("case_draft case_version definition explora
 
 // Unknown kinds are shown in the plan and block apply, rather than accidentally
 // treating a newly introduced user configuration as disposable runtime state.
-var offlineHistoryKinds = offlineWords(`ai_selector_proposal android_attempt_capture android_capture android_capture_event android_capture_owner android_capture_request android_vpn_capture app app_execution_receipt app_operation app_recovery_action app_recovery_plan app_release_decision app_retirement app_sdk_reconciliation app_sdk_result app_sdk_session app_source assignment_state attempt attempt_operations attempt_source_retirement audit binding closure connection debug_checkpoint device device_execution device_stream discovery_candidate evidence evidence_capture executor_replacement executor_replacement_owner exploration failure_triage flow goal goal_decision harmony_attempt_capture harmony_capture harmony_capture_event harmony_capture_owner harmony_vpn_capture hold host_route_attempt host_route_capture host_route_handover host_route_relay host_route_relay_attachment host_route_relay_lease host_route_run host_service_route input input_act_evidence input_reconciliation ios_capture_preparation ios_proxy_configuration ios_simulator_capture ios_simulator_capture_event ios_simulator_capture_owner ios_simulator_source_cursor lifecycle_source manual_network_snapshot native_lifecycle_source native_operation native_session network_attempt_rule_head network_attempt_rule_snapshot network_capture_carrier network_decode network_decode_stream network_decode_stream_init network_decode_stream_output network_decoder_context network_endpoint network_exchange network_mock_state network_mock_generation webview_input_receipt network_mock_allocation network_native_preapplication_gap network_recording network_recording_archive network_replay_archive network_rule_application network_session network_stream_chunk network_tcp_host_retirement network_tls_preapplication_gap network_transport_bytes network_transport_chunk network_transport_retirement observation preparation principal proxy_attachment proxy_attachment_owner proxy_route recording_hold recording_operation recording_session report report_archive run run_app_receipt run_device_snapshot run_native_scope run_plan run_rejection verification_request view_lease visual_target web_native_anchor webview_capture worker_context worker_process`)
+var offlineHistoryKinds = offlineWords(`ai_selector_proposal android_attempt_capture android_capture android_capture_event android_capture_owner android_capture_request android_vpn_capture app app_execution_receipt app_operation app_recovery_action app_recovery_plan app_release_decision app_retirement app_sdk_reconciliation app_sdk_result app_sdk_session app_source assignment_state attempt attempt_operations attempt_source_retirement audit binding capture_executor_retirement closure connection debug_checkpoint device device_execution device_stream discovery_candidate evidence evidence_capture executor_replacement executor_replacement_owner exploration failure_triage flow goal goal_decision harmony_attempt_capture harmony_capture harmony_capture_event harmony_capture_owner harmony_vpn_capture hold host_route_attempt host_route_capture host_route_handover host_route_relay host_route_relay_attachment host_route_relay_lease host_route_run host_service_route input input_act_evidence input_reconciliation ios_capture_preparation ios_proxy_configuration ios_proxy_configuration_active ios_proxy_configuration_phase ios_simulator_capture ios_simulator_capture_event ios_simulator_capture_owner ios_simulator_source_cursor host_capture host_capture_event host_capture_owner host_capture_source_cursor host_capture_registry host_capture_lease lifecycle_source kernel_boot_retirement manual_network_snapshot native_lifecycle_source native_operation native_session network_attempt_rule_head network_attempt_rule_snapshot network_binding_source network_flow_source network_capture_carrier network_decode network_decode_stream network_decode_stream_init network_decode_stream_output network_decoder_context network_endpoint network_exchange network_mock_state network_mock_generation webview_input_receipt network_mock_allocation network_native_preapplication_gap network_recording network_recording_archive network_replay_archive network_rule_application network_session network_stream_chunk network_tcp_host_retirement network_tls_preapplication_gap network_transport_bytes network_transport_chunk network_transport_retirement observation preparation principal proxy_attachment proxy_attachment_owner proxy_route recording_hold recording_operation recording_session report report_archive run run_app_receipt run_device_snapshot run_native_scope run_plan run_rejection verification_request view_lease visual_target web_native_anchor webview_capture worker_context worker_process`)
 
 var offlineProducerKinds = offlineWords("app_source native_operation closure worker_process worker_context app_operation app_retirement native_lifecycle_source lifecycle_source ios_capture_preparation")
 var offlineTemporaryPrincipalKinds = offlineWords("worker cli desktop mcp mcp-device program")
@@ -184,6 +186,11 @@ func OfflineCleanupInventory(ctx context.Context, root string, probeIdentity fun
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return plan, err
 	}
+	remoteBlockers, err := offlineRemoteResourceBlockers(ctx, tx)
+	if err != nil {
+		return plan, err
+	}
+	plan.Blockers = append(plan.Blockers, remoteBlockers...)
 	if plan.StoreID == "" {
 		return plan, errors.New("STORE_IDENTITY_MISSING")
 	}
@@ -412,6 +419,73 @@ func offlineStrings(v any, visit func(string)) {
 		}
 	}
 }
+
+// Local process exit cannot retire an Agent's remote capture or executor.
+// Their canonical closures remain the owner until formal close or an explicit
+// executor reset proves retirement. Historical unknown operations are separate.
+func offlineRemoteResourceBlockers(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id,body FROM docs WHERE kind='closure' ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	var pending []contracts.ResourceClosure
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err = rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var resource contracts.ResourceClosure
+		if json.Unmarshal(raw, &resource) != nil {
+			rows.Close()
+			return nil, fmt.Errorf("invalid resource closure at %s", id)
+		}
+		switch resource.Kind {
+		case "android_vpn_capture", "harmony_vpn_capture", "android_native_process", "harmony_native_process", "harmony_uitest_process", "harmony_editor_jobs":
+			if resource.Status != "closed" || resource.ProofRef == "" {
+				pending = append(pending, resource)
+			}
+		}
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	var blockers []string
+	for _, resource := range pending {
+		if resource.Kind != "android_vpn_capture" && resource.Kind != "harmony_vpn_capture" && resource.Status != "closed" {
+			var raw []byte
+			err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind='preparation' AND id=?", resource.OwnerID).Scan(&raw)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err == nil {
+				var preparation struct {
+					Steps []contracts.PreparationStep `json:"steps"`
+				}
+				if json.Unmarshal(raw, &preparation) != nil {
+					return nil, fmt.Errorf("invalid preparation steps at %s", resource.OwnerID)
+				}
+				linked, undispatched := false, true
+				for _, step := range preparation.Steps {
+					for _, id := range step.ResourceIDs {
+						if id == resource.ResourceID {
+							linked = true
+							undispatched = undispatched && step.State == "planned"
+							break
+						}
+					}
+				}
+				if linked && undispatched {
+					continue
+				}
+			}
+		}
+		blockers = append(blockers, fmt.Sprintf("remote resource unretired: kind=%s resource=%s owner=%s device=%s; formally close the capture/preparation or explicitly retire/reset the executor before offline history cleanup", resource.Kind, resource.ResourceID, resource.OwnerID, resource.DeviceID))
+	}
+	return blockers, nil
+}
+
 func offlineCheckProducers(v any, owner string, p *OfflineCleanupPlan, probeIdentity func(map[string]any) (bool, error)) {
 	switch x := v.(type) {
 	case []any:
@@ -563,6 +637,13 @@ func ApplyOfflineCleanup(ctx context.Context, expected OfflineCleanupPlan, probe
 		return err
 	}
 	defer tx.Rollback()
+	remoteBlockers, err := offlineRemoteResourceBlockers(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if len(remoteBlockers) > 0 {
+		return errors.New("OFFLINE_PLAN_BLOCKED")
+	}
 	for _, d := range current.Delete {
 		var raw []byte
 		if err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&raw); err != nil {

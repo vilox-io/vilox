@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/payload"
 	"dev.vilox/engine/internal/proxyroute/iospreparation"
@@ -32,18 +33,26 @@ type iosProxyComponentReceipt struct {
 // Installing the pinned component performs no authorization or system writes.
 // Human apply/restore obtains exact product approval before the component asks
 // macOS for transaction-local configuration rights.
-func configureIOSPreparation(ctx context.Context, n *netplane.Netplane, c config, engineInstance string) error {
+func configureIOSPreparation(ctx context.Context, n *netplane.Netplane, a *authority.Authority, c config, engineInstance string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	path, digest, err := iosProxyComponentSelection(c)
-	if err != nil || path == "" {
+	if err != nil {
 		return err
+	}
+	var physical iospreparation.PhysicalPlatform
+	if a != nil {
+		physical = a.IOSProxyConfigurationPlatform()
+	}
+	if path == "" && physical == nil {
+		return nil
 	}
 	return n.ConfigureIOSPreparation(netplane.IOSPreparationConfig{
 		EngineInstance: engineInstance, ComponentPath: path, ComponentSHA256: digest,
 		SharedLeaseDirectory: filepath.Join(c.paths.Root, "ios-proxy"),
 		AuthorizeWriter:      iospreparation.SystemWriterPreflight,
+		Physical:             physical,
 	})
 }
 

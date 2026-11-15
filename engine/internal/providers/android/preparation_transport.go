@@ -67,11 +67,15 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 	if err != nil {
 		return d, err
 	}
+	transport.boot = providers.BindingString(r, "androidNativeBootIdentity")
+	if !bootUUID.MatchString(transport.boot) {
+		return d, errors.New("ANDROID_NATIVE_LAUNCH_BOOT_REQUIRED")
+	}
 	d.DebugTarget = transport.target
 	// Shared attachment records local readiness; closure must retain its own
 	// fenced readiness until the authority commits the actual resource proof.
 	d.Readiness = maps.Clone(d.Readiness)
-	return p.PlatformProvider.Reattach(ctx, d, r)
+	return p.nativeProviderOnTransport(transport).Reattach(ctx, d, r)
 }
 
 func transportBoot(ctx context.Context, transport *lifecycleTransport) (string, error) {

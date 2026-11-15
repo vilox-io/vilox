@@ -39,7 +39,7 @@ func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 // Keep the retiring session registered until its producers and exact route
 // have been reconciled. Other sessions retain their independent listeners.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
-	if err := n.closeIOSSimulatorSessionCapture(ctx, workspace, id, shutdown); err != nil {
+	if err := n.closeHostCaptureSessionCapture(ctx, workspace, id, shutdown); err != nil {
 		return err
 	}
 	if err := n.closeHostRouteSessionCapture(ctx, workspace, id, shutdown); err != nil {
@@ -52,6 +52,9 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		return err
 	}
 	if err := n.closeSessionAttemptCaptures(ctx, workspace, id, shutdown); err != nil {
+		return err
+	}
+	if err := n.closeIOSPacketSessionCapture(ctx, workspace, id, shutdown); err != nil {
 		return err
 	}
 	n.mu.Lock()
@@ -210,10 +213,34 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	}
 	n.mu.Unlock()
 	if listener == nil {
+		var session Session
+		if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+			return contracts.Binding{}, err
+		}
+		if session.DeviceID != device || session.Owner.Kind != "run" || session.Owner.RunID != owner {
+			return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		}
+		// The retired listener cannot detach its source. Close that original
+		// source before consuming endpoint/route receipts and releasing its hold.
+		if isHostCapture(session) {
+			if err := n.closeHostCaptureSessionCapture(ctx, workspace, sessionID, true); err != nil {
+				return contracts.Binding{}, err
+			}
+		} else if session.Capture.Facts.Platform == "ios" && !isExplicitProxyCapture(session) {
+			if err := n.CloseIOSPreparations(ctx, workspace, sessionID); err != nil {
+				return contracts.Binding{}, err
+			}
+		}
 		if err := n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, owner, ""); err != nil {
 			return contracts.Binding{}, err
 		}
-		return contracts.Binding{}, n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner)
+		if err := n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner); err != nil {
+			return contracts.Binding{}, err
+		}
+		if isHostRouteCapture(session) {
+			return contracts.Binding{}, nil // resumeHostRouteRun owns its source return.
+		}
+		return contracts.Binding{}, n.closeRetiredSessionRoute(ctx, session)
 	}
 	n.mu.Lock()
 	endpoints := []contracts.NetworkAttemptEndpoint{}
@@ -243,6 +270,48 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 		closeErr = n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner)
 	}
 	return b, closeErr
+}
+
+// With no original listener, Resume ends the manual environment instead of
+// activating it again. Its original binding/source must therefore close before
+// its route; leaving this until after Resume would strand an ended Session.
+func (n *Netplane) closeRetiredSessionRoute(ctx context.Context, expected Session) error {
+	if expected.RouteID == "" {
+		return nil
+	}
+	n.mu.Lock()
+	var session Session
+	_, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &session)
+	if err == nil && (!sameSessionControl(session, expected) || n.listeners[session.SessionID] != nil) {
+		err = errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	if err == nil {
+		_, err = n.captureProofLocked(ctx, session)
+	}
+	if err == nil {
+		var binding contracts.Binding
+		_, err = n.DB.GetInWorkspace(ctx, "binding", session.BindingID, session.WorkspaceID, &binding)
+		if err == nil && (binding.BindingID != session.BindingID || binding.SessionID != session.SessionID || binding.DeviceID != session.DeviceID || binding.OwnerScope != "manual" || binding.OwnerID != session.SessionID || binding.State != "sealed" || binding.Ready || binding.ClosedAt == "") {
+			err = errors.New("NETWORK_SESSION_BINDING_RETIREMENT_UNCONFIRMED")
+		}
+		if err == nil {
+			var closure contracts.ResourceClosure
+			_, err = n.DB.GetInWorkspace(ctx, "closure", binding.BindingID, session.WorkspaceID, &closure)
+			want := bindingResource(binding)
+			if err == nil && (closure.ResourceID != want.ResourceID || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || closure.Status != "closed" || closure.ProofRef == "") {
+				err = errors.New("NETWORK_SESSION_BINDING_RETIREMENT_UNCONFIRMED")
+			}
+		}
+	}
+	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if n.Routes == nil {
+		return errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
+	}
+	_, err = n.Routes.Close(ctx, session.WorkspaceID, session.RouteID)
+	return err
 }
 
 func (n *Netplane) closeBindings(ctx context.Context, l *listener, owner string) (contracts.Binding, error) {
@@ -311,6 +380,11 @@ wait:
 		for _, b := range bindings {
 			active += b.Active.Load()
 		}
+		for _, c := range connections {
+			if !c.sourceJoined() {
+				active++
+			}
+		}
 		if active == 0 {
 			break
 		}
@@ -328,6 +402,9 @@ wait:
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	closureErr = errors.Join(closureErr, bindingCleanupResult(bindings))
+	for _, c := range connections {
+		closureErr = errors.Join(closureErr, c.sourceFailure())
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	docs := []store.Doc{}

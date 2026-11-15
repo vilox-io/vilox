@@ -131,10 +131,6 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		if err != nil {
 			return nil, err
 		}
-		attachmentGap, err := n.proxyAttachmentWindowGap(read, workspace, binding, recording.AfterSeq, *recording.ThroughSeq)
-		if err != nil {
-			return nil, err
-		}
 		refs := map[string]bool{}
 		for _, ref := range append(result.Window.EvidenceRefs, coverage.EvidenceRefs...) {
 			refs[ref] = true
@@ -149,7 +145,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 			result.Window.EvidenceRefs = append(result.Window.EvidenceRefs, ref)
 		}
 		sort.Strings(result.Window.EvidenceRefs)
-		result.Count, result.Complete = int64(len(result.Requests)), !pending && !coverage.Gap && !attachmentGap
+		result.Count, result.Complete = int64(len(result.Requests)), !pending && !coverage.Gap
 		return nil, nil
 	})
 	if err == nil {

@@ -74,11 +74,12 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("admission", err)
 		return
 	}
-	d, err := o.executionDevice(deviceCtx, device)
+	d, admittedHold, err := o.Authority.AdmitRunExecution(deviceCtx, run.WorkspaceID, run.RunID, hold)
 	if err != nil {
 		fail("control", err)
 		return
 	}
+	hold = admittedHold
 	targetMatches := false
 	for _, cell := range plan.Cells {
 		if cell.Platform == d.Platform && cell.RuntimeKind == d.Kind {

@@ -14,7 +14,7 @@ test.afterEach(async context => {
   await context.app.terminate({});
 });
 
-test("AI规划 · case_d5264039 · Login & Forms：Unicode Nickname 替换、回显与长度", {"requires":{"home-login-visible":"ui","nickname-echo":"ui","nickname-length":"ui","nickname-visible":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator"],"retry":0}, async context => {
+test("AI规划 · case_d5264039 · Login & Forms：Unicode Nickname 替换、回显与长度", {"requires":{"home-login-visible":"ui","nickname-echo":"ui","nickname-length":"ui","nickname-visible":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator","physical"],"retry":0}, async context => {
   await op("check.ui", {"expected":true,"matcher":"visible","obligationId":"home-login-visible","selector":{"id":"lab-nav-login"}});
   await context.ui.locator({"id":"lab-nav-login"}).click({"app":"dev.vilox.lab"});
   await op("check.ui", {"expected":true,"matcher":"visible","obligationId":"nickname-visible","selector":{"id":"lab-login-nickname"}});

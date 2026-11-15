@@ -113,6 +113,26 @@ CREATE TRIGGER IF NOT EXISTS evidence_index_delete AFTER DELETE ON evidence_inde
  UPDATE evidence_object_refs SET refs=refs-1 WHERE hash=OLD.hash;
 END;
 CREATE TRIGGER IF NOT EXISTS evidence_doc_delete AFTER DELETE ON docs WHEN OLD.kind='evidence' BEGIN DELETE FROM evidence_index WHERE id=OLD.id; END;
+-- Separate trigger names install this new root on existing databases too.
+CREATE TRIGGER IF NOT EXISTS capture_source_evidence_insert AFTER INSERT ON docs WHEN NEW.kind IN ('android_capture','network_session') AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS capture_source_evidence_update AFTER UPDATE ON docs WHEN NEW.kind IN ('android_capture','network_session') AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+ INSERT INTO evidence_reference_revision SELECT OLD.workspace,1 WHERE OLD.workspace!='' AND OLD.workspace!=NEW.workspace ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS capture_source_evidence_delete AFTER DELETE ON docs WHEN OLD.kind IN ('android_capture','network_session') AND OLD.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS capture_source_preparation_insert AFTER INSERT ON docs WHEN NEW.kind='preparation' BEGIN
+ INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=NEW.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS capture_source_preparation_update AFTER UPDATE ON docs WHEN NEW.kind='preparation' BEGIN
+ INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId') IN (NEW.id,OLD.id) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS capture_source_preparation_delete AFTER DELETE ON docs WHEN OLD.kind='preparation' BEGIN
+ INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=OLD.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
@@ -131,7 +151,7 @@ func (s *Store) installEvidenceIndex(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, evidenceIndexSchema+actEvidenceRefsSchema); err != nil {
+	if _, err = tx.ExecContext(ctx, evidenceIndexSchema+actEvidenceRefsSchema+networkBindingSourcesSchema); err != nil {
 		return err
 	}
 	return tx.Commit()

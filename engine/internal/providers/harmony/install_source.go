@@ -71,6 +71,10 @@ func (p *Provider) sourceCommand(ctx context.Context, b installSourceBinding, mo
 	return p.sourceCommandVia(ctx, b, mode, providers.Run, args...)
 }
 func (p *Provider) sourceCommandVia(ctx context.Context, b installSourceBinding, mode string, run installationMutator, args ...string) ([]byte, error) {
+	return p.sourceCommandViaOn(ctx, b, b.Plan.Device, mode, run, args...)
+}
+
+func (p *Provider) sourceCommandViaOn(ctx context.Context, b installSourceBinding, carrier contracts.Device, mode string, run installationMutator, args ...string) ([]byte, error) {
 	if !sourceHex(b.ScriptHash) {
 		return nil, errors.New("HARMONY_INSTALL_SOURCE_SCRIPT_UNCONFIRMED")
 	}
@@ -83,7 +87,7 @@ func (p *Provider) sourceCommandVia(ctx context.Context, b installSourceBinding,
 	if b.RootIdentity != "" {
 		body = "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; " + body
 	}
-	return p.installationShellVia(ctx, b.Plan.Device, body, run)
+	return p.installationShellVia(ctx, carrier, body, run)
 }
 
 func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePlan, run installationMutator) (installSourceBinding, error) {
@@ -402,11 +406,18 @@ func incompleteInstallation(err error) bool {
 }
 
 func (p *Provider) inspectInstallation(ctx context.Context, b installSourceBinding) (installSourceSnapshot, error) {
+	return p.inspectInstallationOn(ctx, b, b.Plan.Device)
+}
+
+func (p *Provider) inspectInstallationOn(ctx context.Context, b installSourceBinding, carrier contracts.Device) (installSourceSnapshot, error) {
 	s := installSourceSnapshot{Binding: b, Outcome: "unknown"}
+	if b.Plan.Device.DeviceID != carrier.DeviceID || b.Plan.Device.Platform != carrier.Platform || b.Plan.Device.PlatformIdentityRef != carrier.PlatformIdentityRef {
+		return s, errors.New("HARMONY_INSTALL_SOURCE_CARRIER_MISMATCH")
+	}
 	if b.Root != sourceRoot(b.Plan) {
 		return s, sourceRecordMismatch("root")
 	}
-	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
+	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return installationFailureSnapshot(b, err), err
 	}
 	// Read absence explicitly only under the original deterministic root. An
@@ -440,7 +451,7 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 [ -f "$root/job" ] && [ ! -L "$root/job" ]
 [ "$(/bin/toybox wc -c < "$root/job")" -le 4096 ]
 /bin/toybox cat "$root/job"`
-		raw, err := p.installationShell(ctx, b.Plan.Device, body)
+		raw, err := p.installationShell(ctx, carrier, body)
 		if err != nil {
 			return s, err
 		}
@@ -477,7 +488,7 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		b.ScriptHash = fields[8]
 		s.Binding = b
 	}
-	raw, err := p.sourceCommand(ctx, b, "inspect")
+	raw, err := p.sourceCommandViaOn(ctx, b, carrier, "inspect", providers.Run)
 	if err != nil {
 		return s, err
 	}
@@ -491,18 +502,18 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	}
 	if s.DoneHash == "" && s.Decision != "retire" {
 		if s.Decision == "dispatch" && s.Binding.Stage == "ready" {
-			return p.reconcileInstallationCaptures(ctx, s, records)
+			return p.reconcileInstallationCapturesOn(ctx, s, records, carrier)
 		}
 		return s, nil
 	}
 	if s.Binding.Stage != "ready" {
-		return p.inspectRetiredBeforeReady(ctx, s, records)
+		return p.inspectRetiredBeforeReadyOn(ctx, s, records, carrier)
 	}
 	// A closed retirement gate admits no package command. Its original worker
 	// may have exited before writing done; actual process closure can finish
 	// that source without inventing an installation result. A dispatched source
 	// still requires its original terminal command evidence.
-	raw, s.ProducerClosed, err = p.inspectInstallationProducer(ctx, s.Binding)
+	raw, s.ProducerClosed, err = p.inspectInstallationProducerOn(ctx, s.Binding, carrier)
 	if err != nil {
 		return s, err
 	}
@@ -518,8 +529,8 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	return s, nil
 }
 
-func (p *Provider) inspectInstallationProducer(ctx context.Context, b installSourceBinding) ([]byte, bool, error) {
-	raw, err := p.installationShell(ctx, b.Plan.Device, "set -eu; if [ -d /proc/"+b.PID+" ]; then /bin/toybox cat /proc/"+b.PID+"/stat; else printf 'absent\\n'; fi")
+func (p *Provider) inspectInstallationProducerOn(ctx context.Context, b installSourceBinding, carrier contracts.Device) ([]byte, bool, error) {
+	raw, err := p.installationShell(ctx, carrier, "set -eu; if [ -d /proc/"+b.PID+" ]; then /bin/toybox cat /proc/"+b.PID+"/stat; else printf 'absent\\n'; fi")
 	if err != nil {
 		return nil, false, err
 	}
@@ -594,24 +605,28 @@ func (p *Provider) awaitInstallation(ctx context.Context, b installSourceBinding
 	}
 }
 func (p *Provider) retireInstallation(ctx context.Context, b installSourceBinding, run installationMutator) (installSourceSnapshot, error) {
-	s, err := p.inspectInstallation(ctx, b)
+	return p.retireInstallationOn(ctx, b, b.Plan.Device, run)
+}
+
+func (p *Provider) retireInstallationOn(ctx context.Context, b installSourceBinding, carrier contracts.Device, run installationMutator) (installSourceSnapshot, error) {
+	s, err := p.inspectInstallationOn(ctx, b, carrier)
 	if err != nil && !incompleteInstallation(err) {
 		return s, err
 	}
 	if incompleteInstallation(err) && s.Binding.Stage != "prepared" {
 		// No terminal claim is made: this only closes the same mkdir decision
 		// gate, including a crash before job/source files were published.
-		if identityErr := p.verifyDeviceIdentity(ctx, b.Plan.Device); identityErr != nil {
+		if identityErr := p.verifyDeviceIdentity(ctx, carrier); identityErr != nil {
 			return s, identityErr
 		}
-		if sealErr := p.sealPartialInstallation(ctx, s.Binding, run); sealErr != nil {
+		if sealErr := p.sealPartialInstallationOn(ctx, s.Binding, carrier, run); sealErr != nil {
 			return s, errors.Join(err, sealErr)
 		}
-		return p.inspectInstallation(ctx, s.Binding)
+		return p.inspectInstallationOn(ctx, s.Binding, carrier)
 	}
 	b = s.Binding
 	if s.Decision == "unclaimed" {
-		if _, err = p.sourceCommandVia(ctx, b, "claim", run, "retire"); err != nil {
+		if _, err = p.sourceCommandViaOn(ctx, b, carrier, "claim", run, "retire"); err != nil {
 			return s, err
 		}
 		// A newly closed gate is not yet an observed/persisted terminal result.
@@ -621,6 +636,10 @@ func (p *Provider) retireInstallation(ctx context.Context, b installSourceBindin
 	return s, err
 }
 func (p *Provider) closeInstallationMaterial(ctx context.Context, s installSourceSnapshot, run installationMutator) (installSourceSnapshot, error) {
+	return p.closeInstallationMaterialOn(ctx, s, s.Binding.Plan.Device, run)
+}
+
+func (p *Provider) closeInstallationMaterialOn(ctx context.Context, s installSourceSnapshot, carrier contracts.Device, run installationMutator) (installSourceSnapshot, error) {
 	if !s.ProducerClosed || s.Proof == "" {
 		return s, errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
 	}
@@ -645,7 +664,7 @@ func (p *Provider) closeInstallationMaterial(ctx context.Context, s installSourc
 		return s, errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	body := "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/"+terminal) + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(terminalHash) + " ]; if [ -e " + word(b.Root+"/artifact.hap") + " ] || [ -L " + word(b.Root+"/artifact.hap") + " ]; then [ -f " + word(b.Root+"/artifact.hap") + " ]; [ ! -L " + word(b.Root+"/artifact.hap") + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(b.Plan.ArtifactHash) + " ]; /bin/toybox rm " + word(b.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(b.Root)
-	_, err := p.installationShellVia(ctx, b.Plan.Device, body, run)
+	_, err := p.installationShellVia(ctx, carrier, body, run)
 	if err == nil {
 		s.MaterialClosed = true
 	}
@@ -679,7 +698,7 @@ func decodeInstallation(raw string) (installSourceBinding, error) {
 
 // The same claim directory is the sole arbiter. A loser writes nothing, and a
 // claim without its complete immutable record can never be adopted.
-func (p *Provider) sealPartialInstallation(ctx context.Context, b installSourceBinding, run installationMutator) error {
+func (p *Provider) sealPartialInstallationOn(ctx context.Context, b installSourceBinding, carrier contracts.Device, run installationMutator) error {
 	if b.Root != sourceRoot(b.Plan) || !sourceHex(sourceNonce(b)) {
 		return sourceRecordMismatch("root")
 	}
@@ -707,6 +726,6 @@ printf 'retired-v1\n%s\n%s\n%s\n%s\n' ` + word(sourceNonce(b)) + ` ` + word(sour
 [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")" = "$metadata" ]
 [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/claim")" = "$claim" ]
 /bin/toybox fsync "$root/claim/retired" "$root/claim" "$root"`
-	_, err := p.installationShellVia(ctx, b.Plan.Device, body, run)
+	_, err := p.installationShellVia(ctx, carrier, body, run)
 	return err
 }

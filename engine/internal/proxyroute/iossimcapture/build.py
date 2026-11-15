@@ -16,8 +16,9 @@ import shutil
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent
-HOST_ID = 'dev.vilox.simulatorcapture'
-PROVIDER_ID = HOST_ID + '.provider'
+HOST_ID = 'dev.vilox.studio'
+PROVIDER_ID = 'dev.vilox.simulatorcapture.provider'
+GROUP_ID = 'dev.vilox.simulatorcapture'
 NE_KEY = 'com.apple.developer.networking.networkextension'
 INSTALL_KEY = 'com.apple.developer.system-extension.install'
 GROUP_KEY = 'com.apple.security.application-groups'
@@ -66,10 +67,10 @@ def preflight():
             'cachedXcodeTeams': teams, 'profiles': profiles,
             'macOSNetworkExtensionProfileAvailable': bool(usable_profiles),
             'localDevelopmentSupported': True,
-            'requiredDevelopmentCapabilities': {HOST_ID: {NE_KEY: ['app-proxy-provider'], INSTALL_KEY: True, GROUP_KEY: ['TEAMID.' + HOST_ID]},
-                                                PROVIDER_ID: {NE_KEY: ['app-proxy-provider'], GROUP_KEY: ['TEAMID.' + HOST_ID]}},
-            'requiredDistributionCapabilities': {HOST_ID: {NE_KEY: ['app-proxy-provider-systemextension'], INSTALL_KEY: True, GROUP_KEY: ['TEAMID.' + HOST_ID]},
-                                                 PROVIDER_ID: {NE_KEY: ['app-proxy-provider-systemextension'], GROUP_KEY: ['TEAMID.' + HOST_ID]}},
+            'requiredDevelopmentCapabilities': {HOST_ID: {NE_KEY: ['app-proxy-provider'], INSTALL_KEY: True, GROUP_KEY: ['TEAMID.' + GROUP_ID]},
+                                                PROVIDER_ID: {NE_KEY: ['app-proxy-provider'], GROUP_KEY: ['TEAMID.' + GROUP_ID]}},
+            'requiredDistributionCapabilities': {HOST_ID: {NE_KEY: ['app-proxy-provider-systemextension'], INSTALL_KEY: True, GROUP_KEY: ['TEAMID.' + GROUP_ID]},
+                                                 PROVIDER_ID: {NE_KEY: ['app-proxy-provider-systemextension'], GROUP_KEY: ['TEAMID.' + GROUP_ID]}},
             'accountContacted': False, 'systemMutationPerformed': False,
             'remaining': ['Obtain matching explicit macOS development profiles for both bundle IDs on one existing paid team, with Network Extensions, host System Extension install and shared TEAMID.dev.vilox.simulatorcapture App Group; no new Developer ID certificate is required for local development.',
                           'Sign both bundles with one Apple Development identity present in both profiles.',
@@ -96,7 +97,7 @@ def check_profile(path, bundle_id, identity, host):
     allowed = [v for v in values if v in ('app-proxy-provider', 'app-proxy-provider-systemextension')]
     if not allowed or host and not e.get(INSTALL_KEY):
         raise ValueError('Profile lacks required Network/System Extension capabilities')
-    group = p['TeamIdentifier'][0] + '.' + HOST_ID
+    group = p['TeamIdentifier'][0] + '.' + GROUP_ID
     if not any(fnmatch.fnmatchcase(group, pattern) for pattern in e.get(GROUP_KEY, [])):
         raise ValueError('Profile lacks shared app group for NE Mach service')
     entitlements = {NE_KEY: [allowed[0]], GROUP_KEY: [group], 'com.apple.developer.team-identifier': p['TeamIdentifier'][0],
@@ -110,69 +111,66 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=pathlib.Path)
     parser.add_argument('--preflight-only', '--preflight', action='store_true')
-    parser.add_argument('--identity', help='Existing codesigning SHA-1 (no identity creation)')
-    parser.add_argument('--host-profile', type=pathlib.Path)
+    parser.add_argument('--identity', help='Existing codesigning SHA-1; no identity creation')
+    parser.add_argument('--host-profile', type=pathlib.Path, help='Exact dev.vilox.studio profile; optional signing prerequisite')
     parser.add_argument('--provider-profile', type=pathlib.Path)
+    parser.add_argument('--bundle-version', required=False, help='Explicit monotonically increasing provider version')
     args = parser.parse_args()
-    if args.output is None and not args.preflight_only: parser.error('--output is required for a build')
-    prerequisites = preflight()
-    if args.output is not None:
-        args.output.mkdir(parents=True, exist_ok=True)
-        (args.output / 'prerequisites.json').write_text(json.dumps(prerequisites, indent=2) + '\n')
     if args.preflight_only:
-        print(json.dumps(prerequisites, indent=2)); return
-    signed = args.identity is not None
-    if signed != bool(args.host_profile and args.provider_profile):
-        raise ValueError('Signing requires --identity and both exact existing profiles')
-    app = args.output / 'Vilox Simulator Capture.app'
-    if not signed and list(app.glob('**/embedded.provisionprofile')):
-        raise ValueError('Refusing unsigned rebuild over an existing provisioned bundle')
-    provider = app / 'Contents/Library/SystemExtensions' / (PROVIDER_ID + '.systemextension')
-    source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [ROOT / 'build.py', *sorted((ROOT / 'Sources').glob('*.swift'))]}
+        print(json.dumps(preflight(), indent=2)); return
+    if args.output is None or not args.bundle_version or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', args.bundle_version):
+        parser.error('--output and an explicit --bundle-version are required')
+    if bool(args.identity) != bool(args.provider_profile) or args.host_profile and not args.identity:
+        parser.error('Signing requires --identity and exact --provider-profile; host profile must match Studio')
+    args.output.mkdir(parents=True, exist_ok=False)
+    provider = args.output / (PROVIDER_ID + '.systemextension')
+    source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in [ROOT / 'build.py', *sorted((ROOT / 'Sources').glob('*.swift'))]}
     build_identity = hashlib.sha256(''.join(k + ':' + v + '\n' for k, v in sorted(source_hashes.items())).encode()).hexdigest()
-    # Version changes advertise an update to SystemExtensions; full signed
-    # identity and executable hashes, rather than this bounded display version,
-    # are the configure admission proof.
-    version_number = int(build_identity[:8], 16) % 99990000 + 10000
-    bundle_version = f'{version_number // 10000}.{version_number // 100 % 100}.{version_number % 100}'
-    common = {'CFBundleVersion': bundle_version, 'CFBundleShortVersionString': '0.1.0', 'LSMinimumSystemVersion': '15.0', 'ViloxBuildIdentity': build_identity}
-    write_plist(app / 'Contents/Info.plist', common | {'CFBundleIdentifier': HOST_ID, 'CFBundleName': 'Vilox Simulator Capture', 'CFBundleExecutable': 'ViloxSimulatorCapture', 'CFBundlePackageType': 'APPL', 'NSSystemExtensionUsageDescription': 'Capture only explicitly selected iOS simulator app TCP flows for this Vilox session.'})
-    write_plist(provider / 'Contents/Info.plist', common | {'CFBundleIdentifier': PROVIDER_ID, 'CFBundleName': 'Vilox Simulator Capture Provider', 'CFBundleExecutable': 'ViloxSimulatorCaptureProvider', 'CFBundlePackageType': 'SYSX', 'NSSystemExtensionUsageDescription': 'Capture only explicitly selected iOS simulator app TCP flows for this Vilox session.', 'NetworkExtension': {'NEMachServiceName': 'UNSIGNED.' + HOST_ID + '.service', 'NEProviderClasses': {'com.apple.networkextension.app-proxy': 'ViloxSimulatorCaptureProvider.SimulatorCaptureProvider'}}})
     identity_source = args.output / 'BuildIdentity.swift'
     identity_source.write_text('let buildIdentity = ' + json.dumps(build_identity) + '\n')
-    for bundle, executable, source, frameworks in [(app, 'ViloxSimulatorCapture', 'Controller.swift', ['NetworkExtension', 'SystemExtensions']), (provider, 'ViloxSimulatorCaptureProvider', 'Provider.swift', ['NetworkExtension', 'Network', 'Security'])]:
-        destination = bundle / 'Contents/MacOS' / executable
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        command = ['xcrun', 'swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-macos15.0', '-module-name', executable]
-        for framework in frameworks: command += ['-framework', framework]
-        command += [str(ROOT / 'Sources/Configuration.swift'), str(ROOT / 'Sources' / source), str(identity_source), '-o', str(destination)]
-        subprocess.run(command, check=True)
-    # Prepared entitlement manifests are reviewable even when no usable profile
-    # exists. They are never claimed to confer OS capability by themselves.
-    for name, host in [('host', True), ('provider', False)]:
-        entitlements = {NE_KEY: ['app-proxy-provider'], GROUP_KEY: ['TEAMID.' + HOST_ID]}
-        if host: entitlements[INSTALL_KEY] = True
-        write_plist(args.output / (name + '.development.entitlements'), entitlements)
-    manifest = {'format': 'vilox-ios-simulator-capture-build/v1', 'app': str(app.resolve()), 'architecture': 'arm64', 'minimumMacOS': '15.0', 'signedWithProvisioningProfiles': signed,
-                'activated': False, 'installed': False, 'captureVerified': False,
-                'buildIdentity': build_identity, 'bundleVersion': bundle_version, 'sourceSHA256': source_hashes}
-    (args.output / 'build.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    write_plist(app / 'Contents/Resources/build.plist', manifest)
-    (app / 'Contents/Resources/build.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    info = {'CFBundleVersion': args.bundle_version, 'CFBundleShortVersionString': '0.1.0',
+            'LSMinimumSystemVersion': '15.0', 'ViloxBuildIdentity': build_identity,
+            'CFBundleIdentifier': PROVIDER_ID, 'CFBundleName': 'Vilox Capture Provider',
+            'CFBundleExecutable': 'ViloxSimulatorCaptureProvider', 'CFBundlePackageType': 'SYSX',
+            'NSSystemExtensionUsageDescription': 'Capture explicitly selected iOS simulator app TCP flows.',
+            'NetworkExtension': {'NEMachServiceName': 'UNSIGNED.' + GROUP_ID + '.service',
+                                'NEProviderClasses': {'com.apple.networkextension.app-proxy': 'ViloxSimulatorCaptureProvider.SimulatorCaptureProvider'}}}
+    write_plist(provider / 'Contents/Info.plist', info)
+    executable = provider / 'Contents/MacOS/ViloxSimulatorCaptureProvider'
+    executable.parent.mkdir(parents=True)
+    subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-macos15.0',
+                    '-module-name', 'ViloxSimulatorCaptureProvider', '-framework', 'NetworkExtension',
+                    '-framework', 'Network', '-framework', 'Security', str(ROOT / 'Sources/Configuration.swift'),
+                    str(ROOT / 'Sources/Provider.swift'),
+                    str(identity_source), '-o', str(executable)], check=True)
+    library = args.output / 'libViloxCaptureController.dylib'
+    subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-emit-library', '-O', '-target', 'arm64-apple-macos15.0',
+                    '-module-name', 'ViloxCaptureController', '-framework', 'NetworkExtension',
+                    '-framework', 'SystemExtensions', '-framework', 'Security',
+                    '-Xlinker', '-install_name', '-Xlinker', '@rpath/libViloxCaptureController.dylib',
+                    str(ROOT / 'Sources/Configuration.swift'), str(ROOT / 'Sources/Controller.swift'),
+                    str(identity_source), '-o', str(library)], check=True)
+    signed = bool(args.identity)
     if signed:
-        host_team, host_e = check_profile(args.host_profile, HOST_ID, args.identity, True)
-        provider_team, provider_e = check_profile(args.provider_profile, PROVIDER_ID, args.identity, False)
-        if host_team != provider_team: raise ValueError('Host and provider must have the same Team ID')
-        info_path = provider / 'Contents/Info.plist'
-        info = plistlib.loads(info_path.read_bytes())
-        info['NetworkExtension']['NEMachServiceName'] = provider_team + '.' + HOST_ID + '.service'
-        write_plist(info_path, info)
-        for bundle, source, name, entitlements in [(provider, args.provider_profile, 'provider', provider_e), (app, args.host_profile, 'host', host_e)]:
-            shutil.copyfile(source, bundle / 'Contents/embedded.provisionprofile')
-            path = args.output / (name + '.signing.entitlements')
-            write_plist(path, entitlements)
-            subprocess.run(['codesign', '--force', '--sign', args.identity, '--entitlements', str(path), str(bundle)], check=True)
-        subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+        team, entitlements = check_profile(args.provider_profile, PROVIDER_ID, args.identity, False)
+        info['NetworkExtension']['NEMachServiceName'] = team + '.' + GROUP_ID + '.service'
+        write_plist(provider / 'Contents/Info.plist', info)
+        shutil.copyfile(args.provider_profile, provider / 'Contents/embedded.provisionprofile')
+        path = args.output / 'provider.signing.entitlements'; write_plist(path, entitlements)
+        subprocess.run(['codesign', '--force', '--sign', args.identity, '--entitlements', str(path), str(provider)], check=True)
+        subprocess.run(['codesign', '--force', '--sign', args.identity, str(library)], check=True)
+        if args.host_profile:
+            host_team, _ = check_profile(args.host_profile, HOST_ID, args.identity, True)
+            if host_team != team: raise ValueError('Studio and provider must have the same Team ID')
+    manifest = {'format': 'vilox-ios-simulator-capture-component/v2', 'hostBundleID': HOST_ID,
+                'providerBundleID': PROVIDER_ID, 'groupID': GROUP_ID, 'controllerLibrary': library.name,
+                'captureMechanism': 'transparent-source-audit-token',
+                'providerPath': provider.name, 'architecture': 'arm64', 'minimumMacOS': '15.0',
+                'signedWithProvisioningProfiles': signed, 'hostProfileValidated': bool(args.host_profile),
+                'installed': False, 'activated': False, 'captureVerified': False,
+                'buildIdentity': build_identity, 'bundleVersion': args.bundle_version, 'sourceSHA256': source_hashes}
+    (args.output / 'build.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps(manifest, indent=2))
 
 

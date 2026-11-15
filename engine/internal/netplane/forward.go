@@ -22,6 +22,7 @@ type flowCapture struct {
 	n                                                *Netplane
 	l                                                *listener
 	binding                                          *runtimeBinding
+	source                                           store.NetworkFlowSource
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	flow                                             contracts.Flow
@@ -197,7 +198,7 @@ func (record *flowCapture) start(allocation *store.MockAllocation) error {
 	} else {
 		view.Error = "exchange_memory_budget_exhausted"
 	}
-	flow, release, err := record.n.Evidence.PutNetworkFlowStartPinned(record.ctx, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation}, exchange)
+	flow, release, err := record.n.Evidence.PutNetworkFlowStartPinned(record.ctx, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
 	if err != nil {
 		return err
 	}
@@ -461,17 +462,17 @@ func clearBodyHeaders(headers http.Header) {
 }
 
 func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
-	if !c.binding.enter() {
+	binding, releaseBinding, err := n.acquireRequestBinding(c)
+	if err != nil {
 		http.Error(w, "binding sealed", 503)
 		return
 	}
-	defer c.binding.Active.Add(-1)
+	defer releaseBinding()
 	if !c.enterRequest() {
 		http.Error(w, "binding draining", 503)
 		return
 	}
 	defer c.leaveRequest()
-	binding := c.binding
 	select {
 	case <-binding.Ready:
 	case <-r.Context().Done():
@@ -484,7 +485,6 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	defer cancel()
 	stop := context.AfterFunc(r.Context(), cancel)
 	defer stop()
-	var err error
 	rules, releaseRules, err := binding.acquireRules()
 	if err != nil {
 		http.Error(w, "binding sealed", 503)
@@ -494,6 +494,20 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
 	r.Header.Del("X-VILOX-Attempt")
 	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
+	ctx, err = n.upstreamRouteContext(ctx, c, binding, flow.FlowID)
+	if err != nil {
+		http.Error(w, "capture upstream ownership unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	if request, ok := r.Context().Value(httpConnectSourceKey{}).(httpConnectRequest); ok {
+		request.source.mu.Lock()
+		if request.source.flowErr == nil {
+			request.source.flowIDs = append(request.source.flowIDs, flow.FlowID)
+			_, _ = request.source.acknowledgments.Write(request.metadata)
+		}
+		request.source.mu.Unlock()
+	}
 	if source := c.capture; source != nil {
 		// Only the authenticated in-process carrier can attach this owner.
 		// The policy and transport origin do not invent per-flow App identity.
@@ -516,7 +530,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	if hasAttempt {
 		flow.AppIdentity = "unverified_token"
 	}
-	capture := &flowCapture{n: n, l: l, binding: binding, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
+	capture := &flowCapture{n: n, l: l, binding: binding, source: c.requestSource(binding.Info, flow.FlowID), ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
 	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
 	capture.requestBody.expected = r.ContentLength
 	if r.ContentLength != 0 {
@@ -668,6 +682,11 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		if rule.Action == "mock" {
 			if rule.Grpc && *rule.GrpcTrailersOnly && r.ProtoMajor != 2 {
 				capture.fail(w, 400, "grpc_trailers_only_requires_http2", "Vilox trailers-only gRPC Mock requires HTTP/2")
+				return
+			}
+			if err := retireUnusedGateway(r); err != nil {
+				capture.flow.Incomplete = true
+				capture.fail(w, 503, "gateway_transport_unconfirmed", "Vilox could not confirm unused gateway transport retirement")
 				return
 			}
 			if _, err := io.Copy(io.Discard, capture.requestBody); err != nil {
@@ -843,9 +862,8 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	response, err := transparentRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
 	if facts := capture.flow.TransportFacts; facts != nil {
-		if destination := capture.trace.destination(); destination != "" {
-			facts.DialDestination = destination
-		}
+		facts.DialDestination = capture.trace.destination()
+		facts.DialAttemptDestination = capture.trace.dialAttemptDestination()
 	}
 	if err != nil {
 		capture.upstreamFailed(err)
@@ -888,7 +906,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	if websocket && response.StatusCode == 101 {
 		capture.websocket = &websocketCapture{pool: n.captureMemory, workspace: l.workspaceID, stream: ensureStream()}
-		complete, err := n.websocket(l, c, w, r, response, capture.flow.FlowID, capture.websocket, func() {
+		complete, err := n.websocket(l, c, binding, w, r, response, capture.flow.FlowID, capture.websocket, func() {
 			capture.deliveredStatus = 101
 			capture.deliveredHeaders = response.Header
 		})

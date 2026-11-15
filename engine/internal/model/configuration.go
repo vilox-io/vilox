@@ -122,6 +122,9 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 		if connection.ExperimentalImages && connection.Protocol != "typesafe-systemone" {
 			return Settings{}, errors.New("MODEL_EXPERIMENTAL_IMAGES_UNSUPPORTED")
 		}
+		if err := validateHeaders(connection.Headers); err != nil {
+			return Settings{}, err
+		}
 		u, local, err := validateEndpoint(*connection, false)
 		if err != nil {
 			return Settings{}, err

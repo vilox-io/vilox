@@ -8,8 +8,8 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-// A lost listener cannot be resumed. Return only the original, independently
-// closed environment; never allocate a new address, relay or capture lifetime.
+// A retired route cannot resume capture, even if its local listener remains.
+// Return only the original, independently closed environment.
 func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Session, expectedLease hostRouteRun) (Session, error) {
 	n.hostRouteMu.Lock()
 	defer n.hostRouteMu.Unlock()
@@ -110,17 +110,34 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	}
 	docs = append(docs, leaseDocs...)
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.listeners[expected.SessionID] != nil {
-		return expected, errors.New("HOST_ROUTE_CAPTURE_RECOVERY_REQUIRES_RETIRED_HOST")
-	}
 	var next Session
 	sr, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, w, &next)
 	if err != nil {
+		n.mu.Unlock()
 		return expected, err
 	}
 	if !sameSessionControl(next, expected) {
+		n.mu.Unlock()
 		return next, store.ErrConflict
+	}
+	l := n.listeners[expected.SessionID]
+	if l != nil {
+		if !sameSessionControl(l.session, expected) {
+			n.mu.Unlock()
+			return next, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		}
+		l.retiring = true
+	}
+	n.mu.Unlock()
+	if l != nil {
+		if err = n.stopCapturedSessionHost(ctx, l); err != nil {
+			return expected, err
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.listeners[expected.SessionID] != l {
+		return expected, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
 	next.State = "ended"
 	next.Owner = contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: sessionPrincipal(next)}
@@ -131,6 +148,9 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	lease.State = "returned"
 	docs = append(docs, store.Doc{Kind: "host_route_run", ID: lease.ID, Workspace: w, Value: lease, Expected: &lr}, store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &sr})
 	err = n.DB.Batch(ctx, docs, "network.original_environment_restored", next.SessionID, map[string]any{"hostRouteId": lease.Selection.Route.RouteID, "hostRouteLeaseId": lease.ID, "captureResumed": false})
+	if err == nil && l != nil {
+		delete(n.listeners, expected.SessionID)
+	}
 	return next, err
 }
 

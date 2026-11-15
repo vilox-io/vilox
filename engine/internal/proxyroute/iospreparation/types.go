@@ -70,16 +70,17 @@ type Change struct {
 }
 
 type Plan struct {
-	ID          string   `json:"id"`
-	Hash        string   `json:"hash"`
-	CreatedAt   string   `json:"createdAt"`
-	Binding     Binding  `json:"binding"`
-	BindingHash string   `json:"bindingHash"`
-	Scope       string   `json:"scope"` // shared-mac-host or physical-manual
-	Original    Snapshot `json:"original"`
-	Changes     []Change `json:"changes"`
-	CADER       []byte   `json:"caDer"`
-	Limitations []string `json:"limitations"`
+	ID          string        `json:"id"`
+	Hash        string        `json:"hash"`
+	CreatedAt   string        `json:"createdAt"`
+	Binding     Binding       `json:"binding"`
+	BindingHash string        `json:"bindingHash"`
+	Scope       string        `json:"scope"` // shared-mac-host or physical-wifi-settings
+	Original    Snapshot      `json:"original"`
+	Changes     []Change      `json:"changes"`
+	CADER       []byte        `json:"caDer"`
+	Limitations []string      `json:"limitations"`
+	Physical    *PhysicalPlan `json:"physical,omitempty"`
 }
 
 type Request struct {
@@ -96,18 +97,20 @@ type Authorization struct {
 }
 
 type Record struct {
-	Plan            Plan      `json:"plan"`
-	State           string    `json:"state"`
-	UpdatedAt       string    `json:"updatedAt"`
-	ErrorCode       string    `json:"errorCode,omitempty"`
-	Operation       string    `json:"operation,omitempty"`
-	Readback        *Snapshot `json:"readback,omitempty"`
-	ProxyVerified   bool      `json:"proxyVerified"`
-	TrustVerified   bool      `json:"trustVerified"`
-	AppTLSVerified  bool      `json:"appTlsVerified"`
-	RestoreVerified bool      `json:"restoreVerified"`
-	EndpointAddress string    `json:"endpointAddress,omitempty"`
-	Detached        bool      `json:"detached,omitempty"`
+	Plan             Plan                  `json:"plan"`
+	State            string                `json:"state"`
+	UpdatedAt        string                `json:"updatedAt"`
+	ErrorCode        string                `json:"errorCode,omitempty"`
+	Operation        string                `json:"operation,omitempty"`
+	Readback         *Snapshot             `json:"readback,omitempty"`
+	ProxyVerified    bool                  `json:"proxyVerified"`
+	TrustVerified    bool                  `json:"trustVerified"`
+	AppTLSVerified   bool                  `json:"appTlsVerified"`
+	RestoreVerified  bool                  `json:"restoreVerified"`
+	EndpointAddress  string                `json:"endpointAddress,omitempty"`
+	Detached         bool                  `json:"detached,omitempty"`
+	PhysicalReadback *PhysicalWiFiSnapshot `json:"physicalReadback,omitempty"`
+	PhysicalPhase    *PhysicalPhaseState   `json:"physicalPhase,omitempty"`
 }
 
 type SessionPlatform interface {
@@ -156,5 +159,4 @@ var (
 	ErrLease         = errors.New("IOS_HOST_PROXY_LEASE_OCCUPIED")
 	ErrUnknown       = errors.New("IOS_PREPARATION_UNCONFIRMED")
 	ErrAuthorization = errors.New("IOS_PREPARATION_EXACT_AUTHORIZATION_REQUIRED")
-	ErrManual        = errors.New("IOS_PREPARATION_MANUAL_ACTION_REQUIRED")
 )

@@ -18,6 +18,11 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
+// One pure binding plan over this sample's final canonical frozen nodes.
+// All structure/identities remain; only selected unique AX bindings are built.
++ (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
+                                     bindingIndices:(NSIndexSet * _Nullable (^)(NSDictionary *, NSError **))bindingIndices
+                                            current:(BOOL (^)(NSError **))current error:(NSError **)error;
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // One synchronous read: each pure query plan has matches/certain index sets
 // over this capture's frozen nodes. Unknown matches remain in matches.
@@ -30,9 +35,14 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
-// Independent daemon hit test for a selector's actual activation point. Nil
-// means the AX result cannot establish target ownership; NO proves another target.
+// Independent daemon routing at the SDK activation point. YES proves target
+// ownership; NO proves another target; nil is unknown, not an obstruction.
+// A proven target/context change uses ViloxNativeErrorCodeCaptureChanged.
 + (nullable NSNumber *)targetHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
+// A scroll container need not itself be an AX activation target. The actual
+// gesture start must hit this same native region or one unique real descendant.
++ (nullable NSNumber *)scrollHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point
+                            expectedIdentity:(NSString *)expectedIdentity expectedFrame:(CGRect)expectedFrame error:(NSError **)error;
 + (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue latestValue:(BOOL)latestValue error:(NSError **)error;
 // Converts user-oriented capture points to the same snapshot display's native

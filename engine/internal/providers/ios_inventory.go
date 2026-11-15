@@ -267,6 +267,17 @@ func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 	return response.Result.Devices, nil
 }
 
+func iosCarrierKind(transport string) string {
+	switch transport {
+	case "wired":
+		return "usb"
+	case "localNetwork":
+		return "wifi"
+	default:
+		return "platform"
+	}
+}
+
 func physicalIOSDevices(devices []coreDevice, usb map[string]bool) []contracts.Device {
 	result := []contracts.Device{}
 	for _, device := range devices {
@@ -279,26 +290,30 @@ func physicalIOSDevices(devices []coreDevice, usb map[string]bool) []contracts.D
 			continue
 		}
 		state := "needs_setup"
-		if value.Connection.PairingState == "paired" {
+		if value.Connection.PairingState == "paired" && value.Connection.State == "connected" {
 			state = "unknown"
 		}
 		kind := "platform"
-		switch value.Connection.TransportType {
-		case "wired":
-			kind = "usb"
-		case "wireless":
-			kind = "wifi"
+		basis := "Apple 执行连接当前未连接。"
+		if value.Connection.State == "connected" {
+			kind = iosCarrierKind(value.Connection.TransportType)
+			switch kind {
+			case "usb":
+				basis = "Apple 当前执行连接：USB。"
+			case "wifi":
+				basis = "Apple 当前执行连接：无线。"
+			default:
+				basis = "Apple 当前执行载体类型待确认。"
+			}
 		}
-		basis := "current CoreDevice physical connection observed; execution requires native preparation"
 		if usb[id] {
-			kind = "usb"
-			basis = "current USB carrier observed; CoreDevice execution connection and native preparation are separate"
+			basis += " 已检测到 USB 硬件；这不表示 Apple 正通过 USB 执行。"
 		}
 		carrierState := "available"
 		if state == "needs_setup" {
 			carrierState = "needs_setup"
 		}
-		result = append(result, contracts.Device{Platform: "ios", Kind: "physical", Architectures: coreArchitectures(device), PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: basis}}, Capabilities: map[string]contracts.Capability{}})
+		result = append(result, contracts.Device{Platform: "ios", Kind: "physical", Architectures: coreArchitectures(device), PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Basis: basis, Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: basis}}, Capabilities: map[string]contracts.Capability{}})
 	}
 	return result
 }
@@ -306,20 +321,26 @@ func physicalIOSDevices(devices []coreDevice, usb map[string]bool) []contracts.D
 // CoreDevice reports the actual per-device tunnel. No guessed LAN endpoint,
 // DNS fallback or search across another device is used for native setup.
 func IOSControlEndpoint(ctx context.Context, tool, udid string) (string, error) {
+	endpoint, _, err := IOSControlRoute(ctx, tool, udid)
+	return endpoint, err
+}
+
+// Endpoint and carrier come from the same exact CoreDevice observation.
+func IOSControlRoute(ctx context.Context, tool, udid string) (string, contracts.DeviceCarrier, error) {
 	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"devicectl", "device", "info", "details", "--device", udid, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 5 * time.Second})
 	if err != nil {
-		return "", err
+		return "", contracts.DeviceCarrier{}, err
 	}
 	var response struct {
 		Result coreDevice `json:"result"`
 	}
 	if json.Unmarshal(raw, &response) != nil {
-		return "", errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
+		return "", contracts.DeviceCarrier{}, errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
 	}
 	d := response.Result.Properties
 	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
 	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
-		return "", errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
+		return "", contracts.DeviceCarrier{}, errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
 	}
-	return "http://" + net.JoinHostPort(ip.String(), "37191"), nil
+	return "http://" + net.JoinHostPort(ip.String(), "37191"), contracts.DeviceCarrier{DebugTarget: udid, Kind: iosCarrierKind(d.Connection.TransportType), State: "available"}, nil
 }

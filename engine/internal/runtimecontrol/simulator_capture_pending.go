@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 )
 
-// The Engine runtime and its optional capture companion have independent
-// installation lifetimes. This receipt describes an unchanged owned companion;
-// it does not claim replacement, platform approval or capture readiness.
+// Engine/CLI installation is independent of the optional product host. This
+// receipt makes missing host/profile/build facts visible without blocking other
+// platforms; it never claims activation or capture readiness.
 type SimulatorCapturePending struct {
 	State                 string `json:"state"`
 	Reason                string `json:"reason"`
@@ -30,9 +30,8 @@ func deferredSimulatorCapture(reason, expected, current, path string) error {
 	return &simulatorCaptureDeferred{Pending: SimulatorCapturePending{State: "deferred", Reason: reason, ExpectedBuildIdentity: expected, CurrentBuildIdentity: current, Path: path}}
 }
 
-// Repeated Install/EnsureInstalled of this exact candidate rechecks the owned
-// companion. Successful replacement clears the pending receipt atomically with
-// the selected Engine installation; no force/replay flag is involved.
+// Repeated installation observes the same single host. A successful product
+// installation clears pending with the selected runtime; no App is copied here.
 func (p Paths) publishInstalled(ctx context.Context, installed Installed) (Installed, error) {
 	err := p.installSimulatorCapture(ctx, filepath.Dir(installed.Manifest), installed.InstallationID)
 	var deferred *simulatorCaptureDeferred

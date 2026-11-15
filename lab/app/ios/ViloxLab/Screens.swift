@@ -76,7 +76,7 @@ struct LoginScreen: View {
             case 401: error = "用户名或密码错误"
             default: error = "HTTP \(code)"
             }
-        } catch { self.error = "网络错误" }
+        } catch { self.error = "网络错误\n" + Net.failureDescription(error) }
     }
 }
 

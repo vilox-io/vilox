@@ -1,4 +1,4 @@
-import type { Device, HostServiceRoute, NetworkCaptureScope, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureSourceTerminationRequest, NetworkSession } from "./generated/protocol";
+import type { Device, HostServiceRoute, NetworkCaptureScope, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureSourceTerminationRequest, NetworkSession, PreparationRecord } from "./generated/protocol";
 
 export function capturePreparationScopes(environment: NetworkCaptureEnvironment | null): NetworkCaptureScope["kind"][] {
   if (!environment) return [];
@@ -18,16 +18,27 @@ export function captureHostRoutes(routes: HostServiceRoute[], workspace: string,
     route.connectionGeneration === device.connectionGeneration);
 }
 
-export function captureSourceTerminationSelection(session: NetworkSession, device?: Device): NetworkCaptureSourceTerminationRequest | undefined {
+export function captureSourceTerminationSelection(session: NetworkSession, device?: Device, preparation?: PreparationRecord): NetworkCaptureSourceTerminationRequest | undefined {
   const capture = session.capture;
   if (!capture || (capture.scope.requested.kind === "host-route" || capture.scope.requested.kind === "explicit-proxy") || capture.facts.platform !== "harmony") return;
   const terminated = capture.facts.sourceTermination;
   // A continuation always targets the retired source, even after a new device preparation.
   if (terminated) return { preparationId: terminated.preparationId, connectionGeneration: terminated.connectionGeneration };
+  if (capture.scope.workspaceId !== session.workspaceId || capture.scope.sessionId !== session.sessionId || capture.scope.deviceId !== session.deviceId)
+    throw new Error("采集范围与当前项目或网络会话不一致，不能终止采集源。");
   if (!device || device.deviceId !== session.deviceId || device.platform !== "harmony" ||
     !device.preparationId || !device.connectionGeneration || !device.bootIdentity ||
-    device.platformIdentityRef !== capture.scope.deviceIdentity || device.bootIdentity !== capture.scope.bootIdentity) return;
-  return { preparationId: device.preparationId, connectionGeneration: device.connectionGeneration };
+    device.platformIdentityRef !== capture.scope.deviceIdentity || device.bootIdentity !== capture.scope.bootIdentity)
+    throw new Error("当前设备、控制连接或启动批次与原采集不一致，不能终止采集源。");
+  if (!preparation || preparation.preparationId !== device.preparationId || preparation.workspaceId !== session.workspaceId ||
+    preparation.deviceId !== device.deviceId || preparation.baseDevice.deviceId !== device.deviceId ||
+    preparation.baseDevice.platform !== device.platform || preparation.baseDevice.kind !== device.kind ||
+    preparation.baseDevice.platformIdentityRef !== device.platformIdentityRef || preparation.candidateDevice?.bootIdentity !== device.bootIdentity)
+    throw new Error("当前接入记录的项目、设备、硬件或启动批次不匹配，不能确定原采集源。");
+  const configurationSource = preparation.bindingProof?.configurationPreparationId;
+  if (typeof configurationSource !== "string" || !configurationSource.trim())
+    throw new Error("当前接入记录缺少已冻结的配置来源，不能推断或终止采集源。");
+  return { preparationId: configurationSource, connectionGeneration: device.connectionGeneration };
 }
 
 export function captureAuthorityMatches(session: NetworkSession, authority: NetworkCaptureAuthority) {

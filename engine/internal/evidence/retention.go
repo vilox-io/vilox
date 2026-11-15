@@ -134,6 +134,9 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 			findRefs(attempt, protected)
 		}
 	}
+	if err := s.protectAndroidSourceRetirement(ctx, workspace, protected); err != nil {
+		return nil, err
+	}
 	if err := s.protectTransportEvidence(ctx, workspace, activeRuns, protected); err != nil {
 		return nil, err
 	}
@@ -254,21 +257,45 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 }
 
 // Immutable transport events bridge publication to the existing attempt/report
-// owner. History is not a perpetual retention root: only an unsealed run or a
-// still-owned manual binding protects its exact event prefix. Afterwards the
-// ordinary evidence expiry/quota and explicit report-view leases apply.
+// owner. Active source associations retain their original binding receipts,
+// including after rules rotation. Once retired, ordinary run/manual ownership,
+// evidence expiry/quota and explicit report-view leases apply.
 func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, activeRuns, protected map[string]bool) error {
 	bindings, err := s.DB.List(ctx, "binding", workspace)
 	if err != nil {
 		return err
+	}
+	// An active source can outlive its sealed birth rules binding. Protect
+	// the original receipts and every explicitly associated rules binding;
+	// never relabel those receipts with the current request's owner.
+	sources, err := s.DB.ActiveNetworkBindingSources(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	sourceBindings := map[string]bool{}
+	for _, source := range sources {
+		for _, identity := range []struct{ id, revision string }{
+			{source.BindingID, source.RulesGeneration},
+			{source.SourceBindingID, source.SourceRulesGeneration},
+		} {
+			var binding contracts.Binding
+			if _, err := s.DB.GetInWorkspace(ctx, "binding", identity.id, workspace, &binding); err != nil {
+				return err
+			}
+			if binding.BindingID != identity.id || binding.Revision != identity.revision || binding.SessionID != source.SessionID ||
+				binding.DeviceID != source.DeviceID || binding.OwnerScope != source.OwnerScope || binding.OwnerID != source.OwnerID || binding.AttemptID != source.AttemptID {
+				return errors.New("NETWORK_BINDING_SOURCE_OWNER_CHANGED")
+			}
+			sourceBindings[binding.BindingID] = true
+		}
 	}
 	for _, raw := range bindings {
 		var binding contracts.Binding
 		if err := contracts.DecodeJSON(raw, &binding); err != nil {
 			return err
 		}
-		active := binding.OwnerScope == "run" && activeRuns[binding.OwnerID]
-		manual := binding.OwnerScope == "manual" && binding.State != "sealed"
+		active := sourceBindings[binding.BindingID] || binding.OwnerScope == "run" && activeRuns[binding.OwnerID]
+		manual := !sourceBindings[binding.BindingID] && binding.OwnerScope == "manual" && binding.State != "sealed"
 		if !active && !manual {
 			continue
 		}
@@ -299,8 +326,11 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 		var after int64
 		for {
 			for _, event := range page {
+				// The same original-binding root retains successful native terminal
+				// receipts as well as host receipts/chunks. Their reference revision is
+				// published with the journal cursor; no gap or later read creates a root.
 				if !event.Record.MatchesBinding(workspace, binding) {
-					return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+					return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: retention.protectTransportEvidence.1")
 				}
 				for _, ref := range event.Record.EvidenceRefs {
 					protected[ref] = true
@@ -357,7 +387,7 @@ func (s *Store) captureGapEvidenceRefs(ctx context.Context, workspace string, bi
 			}
 			if gap.SessionID != binding.SessionID || gap.BindingID != binding.BindingID || gap.DeviceID != binding.DeviceID ||
 				gap.EvidenceRef != "" && gap.Generation != binding.Revision || gap.NativeEvidenceRef != "" && gap.BindingRevision != binding.Revision {
-				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: retention.captureGapEvidenceRefs.1")
 			}
 			if gap.EvidenceRef != "" {
 				refs = append(refs, gap.EvidenceRef)
@@ -462,6 +492,94 @@ func (s *Store) makeRoom(ctx context.Context, workspace, incomingHash string, ne
 	}
 	if needed > 0 && over {
 		return store.ErrEvidenceQuota
+	}
+	return nil
+}
+
+// A sealed run can still own a live source-closure transaction. Keep only its
+// exact acknowledgement/proof reachable until both preparation and owner have
+// closed; history is not a permanent evidence root.
+func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace string, protected map[string]bool) error {
+	rows, err := s.DB.List(ctx, "android_capture", workspace)
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var record struct {
+			Capture contracts.AndroidNetworkCapture `json:"capture"`
+			Source  *struct {
+				RequestID  string                                           `json:"requestId"`
+				Input      contracts.NetworkCaptureSourceTerminationRequest `json:"input"`
+				ResourceID string                                           `json:"sourceResourceId"`
+				ProofRef   string                                           `json:"proofRef"`
+				Hold       contracts.Hold                                   `json:"hold"`
+			} `json:"sourceRetirement"`
+		}
+		if err = contracts.DecodeJSON(raw, &record); err != nil {
+			return err
+		}
+		q := record.Source
+		if q == nil {
+			continue
+		}
+		if q.RequestID == "" || q.ResourceID == "" || q.Input.PreparationID != record.Capture.Owner.PreparationID || record.Capture.WorkspaceID != workspace {
+			return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
+		}
+		var prep contracts.PreparationRecord
+		if _, err = s.DB.Get(ctx, "preparation", q.Input.PreparationID, &prep); err != nil {
+			return err
+		}
+		if prep.DeviceID != record.Capture.Owner.DeviceID {
+			return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
+		}
+		ownerClosed := false
+		if q.Hold.HoldID != "" {
+			var hold contracts.Hold
+			if _, err = s.DB.GetInWorkspace(ctx, "hold", q.Hold.HoldID, workspace, &hold); err != nil {
+				return err
+			}
+			if hold.OwnerKind != "run" || hold.OwnerID != q.Hold.OwnerID || hold.DeviceID != prep.DeviceID || hold.HoldID != q.Hold.HoldID {
+				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			ownerClosed = hold.State == "released"
+		} else {
+			var session contracts.NetworkSession
+			if _, err = s.DB.GetInWorkspace(ctx, "network_session", record.Capture.SessionID, workspace, &session); err != nil {
+				return err
+			}
+			if session.DeviceID != prep.DeviceID {
+				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			ownerClosed = session.State == "ended"
+		}
+		if record.Capture.State == "closed" && prep.State == "resources_closed" && ownerClosed {
+			continue
+		}
+		found := false
+		for _, resource := range prep.Resources {
+			if resource.ResourceID != q.ResourceID {
+				continue
+			}
+			if resource.Kind != "android_native_process" || resource.OwnerID != prep.PreparationID || resource.DeviceID != prep.DeviceID {
+				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			encoded, err := json.Marshal(resource)
+			if err != nil {
+				return err
+			}
+			var value any
+			if err = json.Unmarshal(encoded, &value); err != nil {
+				return err
+			}
+			findRefs(value, protected)
+			found = true
+		}
+		if !found {
+			return errors.New("CAPTURE_SOURCE_RETENTION_RESOURCE_MISSING")
+		}
+		if q.ProofRef != "" {
+			protected[q.ProofRef] = true
+		}
 	}
 	return nil
 }

@@ -185,7 +185,7 @@ func TestPreparationOriginalHostCaptureRecoversAfterPostCommandIdentityFailureWi
 	f.touch(t, "recover")
 	f.touch(t, "live")
 	resource := original.Resources[0]
-	inspected, err := f.p.InspectPreparationInstallation(ctx, original, resource)
+	inspected, err := f.p.InspectPreparationInstallation(ctx, original, resource, original.BaseDevice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestPreparationOriginalHostCaptureRecoversAfterPostCommandIdentityFailureWi
 	if err = os.Remove(f.flag("live")); err != nil {
 		t.Fatal(err)
 	}
-	inspected, err = f.p.InspectPreparationInstallation(ctx, original, resource)
+	inspected, err = f.p.InspectPreparationInstallation(ctx, original, resource, original.BaseDevice)
 	if err != nil {
 		t.Fatal(err)
 	}

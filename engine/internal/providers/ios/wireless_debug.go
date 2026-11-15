@@ -81,7 +81,7 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 		switch properties.Connection.TransportType {
 		case "wired":
 			candidate.Transport = "usb"
-		case "wireless":
+		case "localNetwork":
 			candidate.Transport = "network"
 		}
 		switch properties.Connection.PairingState {
@@ -145,7 +145,7 @@ func (p *Provider) PairWireless(ctx context.Context, target, code string) (contr
 
 func requireWirelessCoreDevice(device wirelessCoreDevice) error {
 	properties := device.Properties
-	if properties.Connection.State != "connected" || properties.Connection.TransportType != "wireless" {
+	if properties.Connection.State != "connected" || properties.Connection.TransportType != "localNetwork" {
 		return errors.New("IOS_WIRELESS_NOT_CONNECTED")
 	}
 	if properties.Connection.PairingState != "paired" || properties.Hardware.UDID == "" || strings.ContainsAny(properties.Hardware.UDID, " ,\t\r\n\x00") {

@@ -8,6 +8,7 @@ import (
 	"dev.vilox/engine/internal/proxyroute"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -62,11 +63,32 @@ func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyro
 	return proxyroute.HDCInventory(raw)
 }
 
-func (p *Provider) verifyProxyRoute(ctx context.Context, route devicehostroute.Binding) (string, string, error) {
+// A complete host-wide inventory can establish an exact mapping's absence
+// even when its original daemon is gone. It cannot authorize any mutation.
+func (p *Provider) proxyGlobalInventory(ctx context.Context) ([]proxyroute.Mapping, error) {
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"fport", "ls"}, Timeout: 5 * time.Second, RequireEmptyStderr: true})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' && strings.TrimSpace(string(raw)) != "[Empty]" {
+		return nil, errors.New("HARMONY_PROXY_REVERSE_INVENTORY_INCOMPLETE")
+	}
+	return proxyroute.HDCInventory(raw)
+}
+
+func proxyRouteEndpoints(route devicehostroute.Binding) (string, string, error) {
 	host, err := proxyroute.TCPPort(route.HostAddress)
 	device, deviceErr := proxyroute.TCPPort(route.DeviceAddress)
-	if err != nil || deviceErr != nil || route.Metadata["hostNode"] != host || route.Metadata["deviceNode"] != device || route.Metadata["direction"] != "reverse" || route.Metadata["target"] != route.DebugTarget {
+	if err != nil || deviceErr != nil || route.Platform != "harmony" || route.Kind != "reverse" || route.DebugTarget == "" || route.Metadata["hostNode"] != host || route.Metadata["deviceNode"] != device || route.Metadata["direction"] != "reverse" || route.Metadata["target"] != route.DebugTarget {
 		return "", "", errors.New("HARMONY_PROXY_REVERSE_OWNER_INVALID")
+	}
+	return device, host, nil
+}
+
+func (p *Provider) verifyProxyRoute(ctx context.Context, route devicehostroute.Binding) (string, string, error) {
+	device, host, err := proxyRouteEndpoints(route)
+	if err != nil {
+		return "", "", err
 	}
 	target := devicehostroute.Device(route)
 	if err := p.verifyDeviceIdentity(ctx, target); err != nil {
@@ -121,11 +143,11 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	if route.Kind == "direct" {
 		return devicehostroute.Proof("direct-route-descriptor-retired", route), nil
 	}
-	device, host, err := p.verifyProxyRoute(ctx, route)
+	device, host, err := proxyRouteEndpoints(route)
 	if err != nil {
 		return "", err
 	}
-	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
+	mappings, err := p.proxyGlobalInventory(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -133,30 +155,34 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	if err != nil {
 		return "", err
 	}
-	if found {
-		if err := proxyroute.HDCUnambiguous(mappings, route.DebugTarget, device, host); err != nil {
+	if !found {
+		return devicehostroute.Proof("hdc-reverse-absent-readonly", route), nil
+	}
+	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
+		return "", err
+	}
+	if err := proxyroute.HDCUnambiguous(mappings, route.DebugTarget, device, host); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if beforeDispatch != nil {
+		if err := beforeDispatch(); err != nil {
 			return "", err
 		}
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		if beforeDispatch != nil {
-			if err := beforeDispatch(); err != nil {
-				return "", err
-			}
-		}
-		dispatched = true
-		_, removalErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "fport", "rm", device, host}, Timeout: 10 * time.Second})
-		if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-			return "", errors.Join(removalErr, err)
-		}
-		mappings, err = p.proxyInventory(ctx, route.DebugTarget)
-		if err != nil {
-			return "", errors.Join(removalErr, err)
-		}
-		if remains, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || remains {
-			return "", errors.Join(removalErr, err, errors.New("HARMONY_PROXY_REVERSE_REMOVAL_UNCONFIRMED"))
-		}
+	}
+	dispatched = true
+	_, removalErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "fport", "rm", device, host}, Timeout: 10 * time.Second})
+	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
+		return "", errors.Join(removalErr, err)
+	}
+	mappings, err = p.proxyInventory(ctx, route.DebugTarget)
+	if err != nil {
+		return "", errors.Join(removalErr, err)
+	}
+	if remains, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || remains {
+		return "", errors.Join(removalErr, err, errors.New("HARMONY_PROXY_REVERSE_REMOVAL_UNCONFIRMED"))
 	}
 	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
 		return "", err
@@ -168,11 +194,11 @@ func (p *Provider) ConfirmHostRouteAbsent(ctx context.Context, route devicehostr
 	if route.Kind == "direct" {
 		return devicehostroute.Proof("direct-route-descriptor-retired", route), nil
 	}
-	device, host, err := p.verifyProxyRoute(ctx, route)
+	device, host, err := proxyRouteEndpoints(route)
 	if err != nil {
 		return "", err
 	}
-	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
+	mappings, err := p.proxyGlobalInventory(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -180,9 +206,6 @@ func (p *Provider) ConfirmHostRouteAbsent(ctx context.Context, route devicehostr
 		return "", err
 	} else if found {
 		return "", errors.New("HARMONY_PROXY_REVERSE_STILL_PRESENT")
-	}
-	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-		return "", err
 	}
 	return devicehostroute.Proof("hdc-reverse-absent-readonly", route), nil
 }

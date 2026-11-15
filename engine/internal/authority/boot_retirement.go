@@ -85,13 +85,18 @@ func (a *Authority) retireChangedKernelBoot(ctx context.Context, workspace strin
 	}
 	var actual contracts.Hold
 	hr, err := a.Store.GetInWorkspace(ctx, "hold", hold.HoldID, workspace, &actual)
-	if err != nil || actual.OwnerKind != "run" || actual.OwnerID != hold.OwnerID || actual.DeviceID != expected.DeviceID || actual.SessionID != expected.SessionID || actual.State == "released" {
+	if err != nil || actual.HoldID != hold.HoldID || actual.WorkspaceID != workspace || actual.OwnerKind != hold.OwnerKind || actual.OwnerID != hold.OwnerID ||
+		actual.DeviceID != expected.DeviceID || actual.SessionID != expected.SessionID || actual.Epoch != hold.Epoch || actual.PrincipalID != hold.PrincipalID || actual.State == "released" {
 		return false, errors.Join(errors.New("KERNEL_BOOT_RETIREMENT_OWNER_CHANGED"), err)
 	}
 	resource := contracts.ResourceClosure{ResourceID: sessionResourceID(expected.DeviceID, expected.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: expected.DeviceID, DeviceID: expected.DeviceID, Status: "closed", ProofRef: proof.ProofRef}
 	var original contracts.ResourceClosure
 	sr, err := a.Store.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &original)
-	if err != nil || original.Kind != resource.Kind || original.OwnerScope != resource.OwnerScope || original.OwnerID != resource.OwnerID || original.DeviceID != resource.DeviceID {
+	// A read drain records the session under its current holder; an ordinary
+	// session closure belongs to the device. Both retain their original owner.
+	ownerMatches := original.OwnerScope == "device" && original.OwnerID == expected.DeviceID ||
+		original.OwnerScope == actual.OwnerKind && original.OwnerID == actual.OwnerID
+	if err != nil || original.ResourceID != resource.ResourceID || original.Kind != resource.Kind || !ownerMatches || original.DeviceID != resource.DeviceID {
 		return false, errors.Join(errors.New("KERNEL_BOOT_RETIREMENT_CLOSURE_REQUIRED"), err)
 	}
 	if current.ActiveInputID != "" {

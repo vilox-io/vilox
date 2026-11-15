@@ -27,14 +27,15 @@ type AndroidCaptureService struct {
 // Native plans and operation admissions are private durable state. The public
 // receipt never attributes proxy payloads or a connection to a proven App UID.
 type androidCaptureRecord struct {
-	Capture       contracts.AndroidNetworkCapture `json:"capture"`
-	Ownership     androidCaptureOwnership         `json:"ownership"`
-	Device        contracts.Device                `json:"device"`
-	Route         contracts.ProxyRoute            `json:"route"`
-	Plan          providers.NetworkCapturePlan    `json:"plan"`
-	LastRequestID string                          `json:"lastRequestId"`
-	LastKind      string                          `json:"lastKind"`
-	Pending       bool                            `json:"pending"`
+	Capture          contracts.AndroidNetworkCapture `json:"capture"`
+	Ownership        androidCaptureOwnership         `json:"ownership"`
+	Device           contracts.Device                `json:"device"`
+	Route            contracts.ProxyRoute            `json:"route"`
+	Plan             providers.NetworkCapturePlan    `json:"plan"`
+	LastRequestID    string                          `json:"lastRequestId"`
+	LastKind         string                          `json:"lastKind"`
+	Pending          bool                            `json:"pending"`
+	SourceRetirement *androidSourceRetirement        `json:"sourceRetirement,omitempty"`
 }
 
 // Ownership is admitted, never inferred from a listener's current binding.
@@ -112,7 +113,7 @@ func captureResource(r androidCaptureRecord) contracts.ResourceClosure {
 
 func (s *AndroidCaptureService) record(ctx context.Context, workspace, id string) (r androidCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "android_capture", id, workspace, &r)
-	if err == nil && (r.Capture.CaptureID != id || r.Capture.WorkspaceID != workspace || r.Capture.Owner != r.Plan.Owner || r.Capture.Owner.CaptureID != id || r.Capture.Owner.DeviceID != r.Device.DeviceID || r.Capture.Owner.PreparationID != r.Device.PreparationID || r.Capture.Owner.NetworkSessionID != r.Capture.SessionID || !slices.Equal(r.Capture.AppIDs, r.Plan.AppIDs)) {
+	if err == nil && (r.Capture.CaptureID != id || r.Capture.WorkspaceID != workspace || r.Capture.Owner != r.Plan.Owner || r.Capture.Owner.CaptureID != id || r.Capture.Owner.DeviceID != r.Device.DeviceID || r.Capture.Owner.PreparationID == "" || r.Capture.Owner.NetworkSessionID != r.Capture.SessionID || !slices.Equal(r.Capture.AppIDs, r.Plan.AppIDs)) {
 		err = errors.New("ANDROID_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	if err == nil && !validCaptureOwnership(r) {
@@ -194,6 +195,10 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	if err != nil {
 		return contracts.AndroidNetworkCapture{}, err
 	}
+	ctx, _, err = s.n.proveAndroidCaptureCarrier(ctx, session)
+	if err != nil {
+		return contracts.AndroidNetworkCapture{}, err
+	}
 	s.n.mu.Lock()
 	prior, exists, err = s.request(ctx, p.ID, workspace, requestID, "prepare", hash)
 	if err != nil || exists {
@@ -250,6 +255,10 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 		s.n.mu.Unlock()
 		return r.Capture, err
 	}
+	if r.SourceRetirement != nil {
+		s.n.mu.Unlock()
+		return r.Capture, errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_ADMISSION_CLOSED")
+	}
 	prior, exists, err := s.request(ctx, r.Capture.PrincipalID, workspace, requestID, kind, hash)
 	if err != nil || exists {
 		s.n.mu.Unlock()
@@ -280,6 +289,11 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 		s.n.mu.Unlock()
 		return r.Capture, err
 	}
+	carrier, carrierErr := s.n.captureControlDevice(ctx, r.Device)
+	if carrierErr != nil {
+		s.n.mu.Unlock()
+		return r.Capture, carrierErr
+	}
 	r.LastRequestID, r.LastKind, r.Pending = requestID, kind, true
 	r.Capture.UpdatedAt, r.Capture.ErrorCode = store.Now(), ""
 	if kind == "stop" {
@@ -296,11 +310,11 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 	q := contracts.NativeNetworkCaptureMutationRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, PlanHash: r.Plan.PlanHash}
 	var result contracts.NativeNetworkCaptureResult
 	if kind == "stop" {
-		result, err = s.config.Adapter.NetworkCaptureStop(ctx, r.Device, r.Plan, contracts.NativeNetworkCaptureStopRequest{ProtocolVersion: q.ProtocolVersion, Owner: q.Owner, RequestID: requestID, PlanHash: q.PlanHash, TimeoutMs: timeout})
+		result, err = s.config.Adapter.NetworkCaptureStop(ctx, carrier, r.Plan, contracts.NativeNetworkCaptureStopRequest{ProtocolVersion: q.ProtocolVersion, Owner: q.Owner, RequestID: requestID, PlanHash: q.PlanHash, TimeoutMs: timeout})
 	} else if kind == "start" {
-		result, err = s.config.Adapter.NetworkCaptureStart(ctx, r.Device, r.Plan, q)
+		result, err = s.config.Adapter.NetworkCaptureStart(ctx, carrier, r.Plan, q)
 	} else {
-		result, err = s.config.Adapter.NetworkCaptureConsent(ctx, r.Device, r.Plan, q)
+		result, err = s.config.Adapter.NetworkCaptureConsent(ctx, carrier, r.Plan, q)
 	}
 	c, err := s.receive(ctx, r, rev+1, result, err)
 	if err == nil && (kind == "start" && c.State == "starting" || kind == "stop" && c.State == "stopping") {

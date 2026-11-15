@@ -233,7 +233,7 @@ func TestConfigureIOSPreparationInstallsReadOnlyCapabilityWithoutComponentExecut
 	})
 	paths := runtimecontrol.Paths{Root: filepath.Join(t.TempDir(), "runtime")}
 	c := config{paths: paths, root: db.Root}
-	if err := configureIOSPreparation(ctx, n, c, "engine-fixture"); err != nil || n.IOSPreparation != nil {
+	if err := configureIOSPreparation(ctx, n, nil, c, "engine-fixture"); err != nil || n.IOSPreparation != nil {
 		t.Fatal("undeclared component became a capability", err)
 	}
 	marker := filepath.Join(t.TempDir(), "unexpected-execution")
@@ -245,10 +245,10 @@ func TestConfigureIOSPreparationInstallsReadOnlyCapabilityWithoutComponentExecut
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := configureIOSPreparation(cancelled, n, c, "engine-fixture"); !errors.Is(err, context.Canceled) || n.IOSPreparation != nil {
+	if err := configureIOSPreparation(cancelled, n, nil, c, "engine-fixture"); !errors.Is(err, context.Canceled) || n.IOSPreparation != nil {
 		t.Fatal("cancelled startup installed a component", err)
 	}
-	if err := configureIOSPreparation(ctx, n, c, "engine-fixture"); err != nil || n.IOSPreparation == nil {
+	if err := configureIOSPreparation(ctx, n, nil, c, "engine-fixture"); err != nil || n.IOSPreparation == nil {
 		t.Fatal("pinned component unavailable", err)
 	}
 	if _, err := n.IOSPreparation.RecoverReadOnly(ctx); err != nil {
@@ -269,13 +269,13 @@ func TestConfigureIOSPreparationRejectsChangedOrMissingExplicitComponent(t *test
 	n := netplane.New(&store.Store{Root: filepath.Join(t.TempDir(), "state")}, nil)
 	path := filepath.Join(t.TempDir(), "component")
 	c := config{paths: runtimecontrol.Paths{Root: filepath.Join(t.TempDir(), "runtime")}, iosProxyComponent: path, iosProxyComponentSHA256: strings.Repeat("a", 64)}
-	if err := configureIOSPreparation(context.Background(), n, c, "engine-fixture"); err == nil || n.IOSPreparation != nil {
+	if err := configureIOSPreparation(context.Background(), n, nil, c, "engine-fixture"); err == nil || n.IOSPreparation != nil {
 		t.Fatal("missing explicit component accepted", err)
 	}
 	if err := os.WriteFile(path, []byte("changed"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := configureIOSPreparation(context.Background(), n, c, "engine-fixture"); err == nil || err.Error() != "IOS_PREPARATION_COMPONENT_CHANGED" || n.IOSPreparation != nil {
+	if err := configureIOSPreparation(context.Background(), n, nil, c, "engine-fixture"); err == nil || err.Error() != "IOS_PREPARATION_COMPONENT_CHANGED" || n.IOSPreparation != nil {
 		t.Fatal("changed explicit component accepted", err)
 	}
 }

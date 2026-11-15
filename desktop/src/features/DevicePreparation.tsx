@@ -72,7 +72,7 @@ export function DevicePreparation({
       <ol>
         {preparation.steps.map((step) => (
           <li key={step.stepId}>
-            {steps[step.kind] ?? "设备接入步骤"} · {outcomes[step.state]}
+            {device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行连接" : steps[step.kind] ?? "设备接入步骤"} · {outcomes[step.state]}
           </li>
         ))}
       </ol>

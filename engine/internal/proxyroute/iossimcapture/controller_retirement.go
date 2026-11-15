@@ -17,16 +17,18 @@ import (
 // This is an independent source-retirement observation. It never supplies a
 // missing original configure PID or changes that operation's unknown outcome.
 type ControllerRetirementProof struct {
-	HostBoot         string
-	UID              int
-	Executable       string
-	BuildIdentity    string
-	ObservedAt       string
-	Scanned          int
-	NoController     bool
-	ExecutableSHA256 string
-	ExecutableUUIDs  []string
-	UUIDExclusions   []ControllerExecutableExclusion
+	OriginalOperationID string
+	OriginalProcess     *providers.RuntimeProcessIdentity
+	HostBoot            string
+	UID                 int
+	Executable          string
+	BuildIdentity       string
+	ObservedAt          string
+	Scanned             int
+	NoController        bool
+	ExecutableSHA256    string
+	ExecutableUUIDs     []string
+	UUIDExclusions      []ControllerExecutableExclusion
 }
 
 // These are exclusion facts, not reconstructed identities for deleted files.
@@ -41,17 +43,31 @@ type ControllerExecutableExclusion struct {
 	PathErrno         int
 }
 
-// Caller holds the singleton capture operation mutex and durable provider owner
-// throughout retirement. No new managed writer can be admitted during this
-// exact-executable process-set observation and the following stop/remove steps.
-func (c Component) ObserveControllerRetired(ctx context.Context) (ControllerRetirementProof, error) {
+// Caller holds the operation mutex and durable provider owner. A host executable
+// also runs the ordinary GUI: executable-wide absence is no longer writer proof.
+// Only the original admitted child may establish retirement. An unknown original
+// PID/operation remains unresolved; another GUI process cannot fill that gap.
+func (c Component) ObserveControllerRetired(ctx context.Context, operation *ConfigureOperation) (ControllerRetirementProof, error) {
 	var proof ControllerRetirementProof
+	if operation == nil || operation.Process == nil {
+		return proof, errors.New("IOS_SIMULATOR_CAPTURE_ORIGINAL_WRITER_UNCONFIRMED")
+	}
 	if err := c.validate(ctx); err != nil {
 		return proof, err
+	}
+	observation, err := c.ReadConfigure(*operation)
+	if err != nil {
+		return proof, err
+	}
+	if !observation.Exited {
+		return proof, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_PRODUCER_STILL_ACTIVE")
 	}
 	executable, err := filepath.EvalSymlinks(c.Executable)
 	if err != nil {
 		return proof, err
+	}
+	if operation.Process.Executable != executable || operation.Process.UID != os.Getuid() {
+		return proof, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")
 	}
 	image, err := os.ReadFile(executable)
 	if err != nil {
@@ -66,40 +82,14 @@ func (c Component) ObserveControllerRetired(ctx context.Context) (ControllerReti
 	if err != nil {
 		return proof, err
 	}
-	pids, err := controllerUIDProcesses()
-	if err != nil {
-		return proof, err
-	}
-	exclusions := make([]ControllerExecutableExclusion, 0)
-	for _, pid := range pids {
-		path, exclusion, readErr := observeControllerProcess(pid, uuids)
-		if readErr != nil {
-			return proof, readErr
-		}
-		if path == executable {
-			return proof, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURE_PRODUCER_STILL_ACTIVE")
-		}
-		if exclusion != nil {
-			exclusions = append(exclusions, *exclusion)
-		}
-	}
-	// Bind the UUID set to the same unchanged, valid signed artifact throughout
-	// the observation. The caller's operation mutex prevents managed launches.
-	if err := c.validate(ctx); err != nil {
-		return proof, err
-	}
-	finalImage, err := os.ReadFile(executable)
-	if err != nil {
-		return proof, err
-	}
-	if sha256.Sum256(finalImage) != imageHash {
-		return proof, errors.New("IOS_SIMULATOR_CAPTURE_CONTROLLER_EXECUTABLE_CHANGED")
-	}
 	uuidStrings := make([]string, len(uuids))
 	for i, uuid := range uuids {
 		uuidStrings[i] = hex.EncodeToString(uuid[:])
 	}
-	return ControllerRetirementProof{HostBoot: boot, UID: os.Getuid(), Executable: executable, BuildIdentity: c.Identity, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Scanned: len(pids), NoController: true, ExecutableSHA256: hex.EncodeToString(imageHash[:]), ExecutableUUIDs: uuidStrings, UUIDExclusions: exclusions}, nil
+	return ControllerRetirementProof{HostBoot: boot, UID: os.Getuid(), Executable: executable,
+		BuildIdentity: c.Identity, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Scanned: 1, NoController: true, ExecutableSHA256: hex.EncodeToString(imageHash[:]),
+		ExecutableUUIDs: uuidStrings, OriginalOperationID: operation.ID, OriginalProcess: operation.Process}, nil
 }
 
 func controllerImageUUIDs(image []byte) ([][16]byte, error) {

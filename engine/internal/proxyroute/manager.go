@@ -100,9 +100,8 @@ func checkedRouteAddress(session contracts.NetworkSession, device contracts.Devi
 			return "", Reject("IOS_PROXY_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 		}
 	} else if advertised.IsLoopback() && !(device.Platform == "harmony" && device.Kind == "simulator") {
-		// The official Harmony emulator proxy is a host-side setting: its
-		// loopback endpoint belongs to this Mac. Device-side loopback still
-		// requires an explicit reverse route.
+		// Harmony simulator host capture reaches this Mac's loopback endpoint.
+		// Device-side loopback still requires an explicit reverse route.
 		return "", Reject("PROXY_ROUTE_REVERSE_REQUIRED_FOR_DEVICE_LOOPBACK")
 	}
 	return net.JoinHostPort(advertised.String(), rawPort), nil

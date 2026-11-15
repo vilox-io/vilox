@@ -58,6 +58,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     // The execution session admits one UI operation. Collect only this Act's
     // tap events; logging between contacts would change gesture timing.
     private var pointerTiming: MutableList<PointerTiming>? = null
+    private var pressCadence: MutableList<PressCadenceFact>? = null
     private var activeAct: NativeActRequest? = null
     @Suppress("DEPRECATION")
     private val capture = NativeCapture(ui, session, displayRotation = { inputDisplay.rotation }) {
@@ -99,19 +100,30 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                         if (root?.packageName?.toString() != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
                     }
                 }
-                // Body construction has no input side effects. The first
-                // send/verify/perform and every later step check scopedCurrent.
+                // Press and scrollUntil contacts validate scope at each DOWN
+                // boundary. Other operations retain per-step scoped checks.
                 current()
                 return actDriver.inputWithControlCheck(action, target, destination, scopedCurrent, current)
             }
         }
         val timing = if (request.action.kind in setOf("tap", "doubleTap", "setChecked")) mutableListOf<PointerTiming>() else null
         pointerTiming = timing
+        val cadence = mutableListOf<PressCadenceFact>()
+        pressCadence = cadence
         activeAct = request
         return try { NativeAct(scoped).run(request, check) }
         finally {
             pointerTiming = null
+            pressCadence = null
             activeAct = null
+            cadence.forEach { fact ->
+                android.util.Log.i("ViloxTiming", JSONObject().put("event", "act_press_cadence")
+                    .put("actionId", request.actionId).put("sessionId", request.sessionId)
+                    .put("sequence", request.sequence).put("kind", request.action.kind)
+                    .put("phase", fact.phase).put("timeMs", fact.time)
+                    .put("firstUpEventTimeMs", fact.firstUp ?: JSONObject.NULL)
+                    .put("maximumGapMs", fact.maximumGap).put("failure", fact.failure ?: JSONObject.NULL).toString())
+            }
             timing?.forEachIndexed { index, event ->
                 android.util.Log.i("ViloxTiming", JSONObject().put("event", "act_pointer_injection")
                     .put("actionId", request.actionId).put("sessionId", request.sessionId).put("index", index)
@@ -180,15 +192,16 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
         fun inputWithControlCheck(action: NativeActAction, target: ActTarget?, destination: ActTarget?,
                                   current: () -> Unit, checkpoint: () -> Unit): InputCompletion {
-            // send/verify retain the scoped app + session check. A short wait
-            // inside the admitted gesture only needs cancellation/owner checks,
-            // not repeated AX roundtrips that alter its contact cadence.
+            // Waiting inside the admitted gesture needs cancellation/owner
+            // checks. Press and scrollUntil DOWN boundaries validate the live
+            // target; closing UP does not reselect an open contact's receiver.
             fun wait(duration: Long) = waitInputUntil(SystemClock.uptimeMillis() + duration, checkpoint)
             val body: (InputSequence) -> Boolean = when (action.kind) {
                 "tap", "longPress", "doubleTap", "setChecked" -> {
                     val point = requireNotNull(target?.point)
                     val execute: (InputSequence) -> Boolean = { sequence -> pointerPress(sequence, point.first, point.second, action.kind == "doubleTap",
-                        if (action.kind == "longPress") action.durationMs!! else 0, SystemClock::uptimeMillis, ::wait) }
+                        if (action.kind == "longPress") action.durationMs!! else 0, SystemClock::uptimeMillis,
+                        cadence = { pressCadence?.add(it) }, wait = ::wait) }
                     execute
                 }
                 "key" -> {
@@ -277,8 +290,17 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     val duration = action.durationMs ?: NativeIdentity.gestureDurationMs
                     val locating = action.kind == "scrollUntil"
                     val execute: (InputSequence) -> Boolean = { sequence ->
-                        val down = SystemClock.uptimeMillis()
-                        var success = sequence.send(NativeEvent("touch", "down", x = from.first, y = from.second, down = down))
+                        var down = 0L
+                        val first = NativeEvent("touch", "down", x = from.first, y = from.second)
+                        var success = if (locating) sequence.sendPrepared(first) {
+                            // Admission may query AX. Start the real contact only
+                            // after it succeeds; never backdate its event clock.
+                            down = SystemClock.uptimeMillis()
+                            first.copy(down = down, time = down)
+                        } else {
+                            down = SystemClock.uptimeMillis()
+                            sequence.send(first.copy(down = down))
+                        }
                         if (success && action.kind == "drag") wait(ViewConfiguration.getLongPressTimeout().toLong())
                         val movementStart = if (action.kind == "drag") SystemClock.uptimeMillis() else down
                         if (locating) {
@@ -362,10 +384,15 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("retainedTargetHandleHash", target.ref?.let { target.frame.identities[it]?.hashCode() } ?: JSONObject.NULL)
                 .put("targetBounds", target.bounds?.let { org.json.JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
                 .put("destinationRef", destination?.ref ?: JSONObject.NULL)
-            return runPointerInput(expected, evidence, current, {
-                check(target, current)
-                destination?.let { check(it, current) }
-            }, body)
+            val contactAdmission = action.kind in setOf("tap", "longPress", "doubleTap", "scrollUntil")
+            // A scrollUntil swipe has one touch-focus lease. Revalidate its
+            // target/window/hit before DOWN; MOVE/UP retain owner/deadline and
+            // per-event display guards without another AX-root roundtrip.
+            val contactCurrent = if (contactAdmission) checkpoint else current
+            return runPointerInput(expected, evidence, contactCurrent, {
+                check(target, contactCurrent)
+                destination?.let { check(it, contactCurrent) }
+            }, body, checkFirstContact = contactAdmission)
         }
     }
 
@@ -373,7 +400,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
     private fun runPointerInput(expected: InputDisplayGeometry, evidence: JSONObject, current: () -> Unit,
         checkNextContact: () -> Unit,
-        body: (InputSequence) -> Boolean): InputCompletion {
+        body: (InputSequence) -> Boolean, checkFirstContact: Boolean = false): InputCompletion {
         // Keep the admitted frame/target throughout this sequence. These
         // public display reads do not query AX or infer an app receiver.
         val facts = mutableListOf<InputGeometryFact>()
@@ -397,9 +424,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         val guarded = object : InputSink {
             override fun beforeInject(event: NativeEvent) {
-                // A double tap retains its original target, but a completed
-                // first contact does not authorize a stale second contact.
-                if (event.kind == "touch" && event.action == "down" && sequence.completedTouchContacts > 0) {
+                // Each guarded contact has live target/window/hit admission.
+                // UP closes its existing touch focus and needs only the owner,
+                // deadline and display checks, not another AX-root roundtrip.
+                if (event.kind == "touch" && event.action == "down" && (checkFirstContact || sequence.completedTouchContacts > 0)) {
                     try { checkNextContact() }
                     catch (error: NativePreflight.Rejected) {
                         android.util.Log.i("ViloxTiming", JSONObject(evidence.toString())
@@ -538,7 +566,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             val points = event.pointers.ifEmpty { listOf(TouchPoint(0, event.x, event.y)) }
             val properties = points.map { point -> MotionEvent.PointerProperties().apply { id = point.id; toolType = MotionEvent.TOOL_TYPE_FINGER } }.toTypedArray()
             val coordinates = points.map { point -> MotionEvent.PointerCoords().apply { x = point.x; y = point.y; pressure = 1f; size = 1f } }.toTypedArray()
-            val motion = MotionEvent.obtain(event.down, SystemClock.uptimeMillis(), action, points.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            val motion = MotionEvent.obtain(event.down, if (event.time > 0) event.time else SystemClock.uptimeMillis(), action, points.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             motion.source = InputDevice.SOURCE_TOUCHSCREEN
             val timing = pointerTiming
             val started = if (timing != null) SystemClock.uptimeMillis() else 0
@@ -630,7 +658,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     val hold = if (operation == "longPress") params.getLong("durationMs") else 0L
                     val execute: (InputSequence) -> Boolean = { sequence ->
                         pointerPress(sequence, point.first, point.second, operation == "doubleTap", hold,
-                            SystemClock::uptimeMillis) { duration ->
+                            SystemClock::uptimeMillis, cadence = { pressCadence?.add(it) }) { duration ->
                             waitInputUntil(SystemClock.uptimeMillis() + duration) { session.checkCurrent(admitted) }
                         }
                     }
@@ -767,7 +795,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         } catch (error: Exception) { return session.finish(admitted, "rejected", NativePreflight.terminalBasis(error)) }
         val current = { session.checkCurrent(admitted) }
         val completion = pointerGeometry?.let { runPointerInput(it, requireNotNull(pointerEvidence), current,
-            { capture.validate(command, allowed, current) }, body) }
+            { capture.validate(command, allowed, current) }, body,
+            checkFirstContact = operation in setOf("tap", "longPress", "doubleTap")) }
             ?: InputSequence(sink, current).run(body)
         return session.finish(admitted, completion.status, completion.code, completion.partial)
     }

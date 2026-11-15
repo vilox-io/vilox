@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import LabNetworking
+import OSLog
 
 /// Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
 ///
@@ -8,28 +9,15 @@ import LabNetworking
 /// Prepared fixture TLS changes only this App's anchor for its exact HTTPS
 /// origin. Certificate chain, validity and hostname checks remain mandatory.
 enum Net {
+    private static let logger = Logger(subsystem: "dev.vilox.lab", category: "network")
     private static let fixtureTLS = Result { try LabFixtureTLS.launchArgument(
         LabConfig.value("labFixtureTLS"), instance: LabConfig.serverInstance) }
-    private enum ConfigurationError: LocalizedError {
-        case invalidHTTPProxy
-        var errorDescription: String? { "LAB_HTTP_PROXY_INVALID" }
-    }
     static let session: Result<URLSession, Error> = Result {
         let fixture = try fixtureTLS.get()
         let c = URLSessionConfiguration.ephemeral
         c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
                                   "X-Lab-Server-Instance": LabConfig.serverInstance]
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        if let raw = LabConfig.value("labHTTPProxy") {
-            guard let parts = URLComponents(string: raw), parts.scheme == "http",
-                  let host = parts.url?.host, !host.isEmpty,
-                  let port = parts.port, port > 0, port < 65536,
-                  parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-                  parts.path.isEmpty || parts.path == "/" else { throw ConfigurationError.invalidHTTPProxy }
-            // Explicit App-cooperative HTTP capture. The original request URL,
-            // method, headers and body stay unchanged; loopback origins may bypass it.
-            c.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": host, "HTTPPort": port]
-        }
         return fixture?.session(configuration: c) ?? URLSession(configuration: c)
     }
     static var serverDescription: String {
@@ -49,8 +37,7 @@ enum Net {
     static func get(_ path: String, token: String = "") async throws -> (Int, Data) {
         var req = URLRequest(url: try url(path))
         if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        let (data, res) = try await session.get().data(for: req)
-        return ((res as? HTTPURLResponse)?.statusCode ?? 0, data)
+        return try await execute(req)
     }
 
     static func post(_ path: String, json: [String: Any], token: String = "") async throws -> (Int, Data) {
@@ -59,8 +46,67 @@ enum Net {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: json)
-        let (data, res) = try await session.get().data(for: req)
-        return ((res as? HTTPURLResponse)?.statusCode ?? 0, data)
+        return try await execute(req)
+    }
+
+    private static func execute(_ request: URLRequest) async throws -> (Int, Data) {
+        let id = UUID().uuidString
+        var endpoint = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+        endpoint.user = nil; endpoint.password = nil; endpoint.query = nil; endpoint.fragment = nil
+        let context = "run=\(LabConfig.run) instance=\(LabConfig.serverInstance) request=\(id) method=\(request.httpMethod ?? "GET") url=\(endpoint.string!)"
+        logger.notice("start \(context, privacy: .public)")
+        do {
+            let (data, response) = try await session.get().data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            logger.notice("response \(context, privacy: .public) status=\(status)")
+            return (status, data)
+        } catch {
+            logger.error("failure \(context, privacy: .public) \(failureDescription(error), privacy: .public)")
+            throw error
+        }
+    }
+
+    /// Keep the original error chain visible without logging requests or the
+    /// unrestricted userInfo dictionary, which may contain sensitive values.
+    static func failureDescription(_ error: Error) -> String {
+        describe(error as NSError, visited: [])
+    }
+
+    private static func describe(_ error: NSError, visited: Set<ObjectIdentifier>) -> String {
+        let identity = ObjectIdentifier(error)
+        guard !visited.contains(identity) else { return "\(error.domain)(\(error.code)) [already recorded]" }
+        let visited = visited.union([identity])
+        var fields = ["\(error.domain)(\(error.code)): \(diagnosticText(error.localizedDescription))"]
+        // CFNetwork supplies path/stream facts in these opaque diagnostic
+        // fields. Preserve them as text; never infer permission from a code.
+        for key in [NSDebugDescriptionErrorKey, "_NSURLErrorNWPathKey", "_kCFStreamErrorDomainKey", "_kCFStreamErrorCodeKey"] {
+            if let value = error.userInfo[key] {
+                fields.append("\(key)=\(diagnosticText(String(describing: value)))")
+            }
+        }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            fields.append("underlying={\(describe(underlying, visited: visited))}")
+        }
+        if let underlying = error.userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
+            fields.append("underlying=[\(underlying.map { describe($0, visited: visited) }.joined(separator: "; "))]")
+        }
+        return fields.joined(separator: "; ")
+    }
+
+    private static let diagnosticURLs = try! NSRegularExpression(pattern: "https?://[^\\s<>\\\"']+", options: .caseInsensitive)
+
+    private static func diagnosticText(_ text: String) -> String {
+        var result = text
+        for match in diagnosticURLs.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            let range = Range(match.range, in: result)!
+            guard var url = URLComponents(string: String(result[range])) else {
+                result.replaceSubrange(range, with: "[URL]")
+                continue
+            }
+            url.user = nil; url.password = nil; url.query = nil; url.fragment = nil
+            result.replaceSubrange(range, with: url.string ?? "[URL]")
+        }
+        return result
     }
 
     static func object(_ data: Data) -> [String: Any] {

@@ -136,5 +136,11 @@ func (s *IOSPreparationService) document(ctx context.Context, workspace, id stri
 	if e == nil && (d.Record.Plan.ID != id || d.Record.Plan.Binding.WorkspaceID != workspace || d.Record.Plan.Hash != iospreparation.PlanHash(d.Record.Plan) || d.Record.Plan.BindingHash != iospreparation.BindingHash(d.Record.Plan.Binding)) {
 		e = errors.New("IOS_PREPARATION_RECORD_OWNER_CHANGED")
 	}
+	if e == nil && d.Record.Plan.Scope != "shared-mac-host" && d.Record.Plan.Scope != iospreparation.PhysicalSettingsScope {
+		e = iospreparation.ErrInvalid
+	}
+	if e == nil && d.Record.Plan.Scope == iospreparation.PhysicalSettingsScope && d.Record.Plan.Physical == nil {
+		e = errors.New("IOS_PHYSICAL_CONFIGURATION_PLAN_REQUIRED")
+	}
 	return
 }

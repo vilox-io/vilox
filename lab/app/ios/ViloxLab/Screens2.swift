@@ -366,6 +366,7 @@ final class ShopStore: ObservableObject {
     func load() async -> String? {
         do {
             let (code, data) = try await Net.get("/api/products")
+            try Task.checkCancellation()
             guard code == 200 else { return "Failed: \(code)" }
             let rows = Net.object(data)["products"] as? [[String: Any]] ?? []
             products = rows.compactMap { r in
@@ -373,7 +374,7 @@ final class ShopStore: ObservableObject {
                 return Product(id: id, name: name, priceCents: cents)
             }
             return nil
-        } catch { return "Failed: network error" }
+        } catch { return "Failed: network error\n" + Net.failureDescription(error) }
     }
 
     func checkout() async -> String? {
@@ -384,7 +385,7 @@ final class ShopStore: ObservableObject {
             lastOrder = id
             cart = []
             return nil
-        } catch { return "Failed: network error" }
+        } catch { return "Failed: network error\n" + Net.failureDescription(error) }
     }
 }
 
@@ -406,10 +407,12 @@ struct ShopScreen: View {
     @EnvironmentObject var state: LabState
     @EnvironmentObject var shop: ShopStore
     @State private var error: String?
+    @State private var ready = false
 
     var body: some View {
         VStack(spacing: 0) {
             CartBar()
+            if ready { Text("Products ready").accessibilityIdentifier("lab-shop-ready") }
             if let error { Text(error).foregroundStyle(.red).padding() }
             List(shop.products) { p in
                 Button("\(p.name) · \(price(p.priceCents))") { state.push("detail/\(p.id)") }
@@ -418,7 +421,15 @@ struct ShopScreen: View {
             .listStyle(.plain)
             .accessibilityIdentifier("lab-shop-list")
         }
-        .task { error = await shop.load() }
+        .task {
+            ready = false
+            error = nil
+            let failure = await shop.load()
+            guard !Task.isCancelled else { return }
+            error = failure
+            ready = failure == nil
+        }
+        .onDisappear { ready = false }
     }
 }
 

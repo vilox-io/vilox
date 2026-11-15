@@ -51,14 +51,23 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 	props, _ := schema["properties"].(map[string]any)
 	for index := count; index < len(args); index++ {
 		flag := args[index]
-		if flag == "--params" {
+		if flag == "--params" || flag == "--params-file" {
 			if index != count || index+2 != len(args) {
-				return method, nil, errors.New("--params JSON cannot be mixed with named flags")
+				return method, nil, errors.New("--params and --params-file cannot be mixed with each other or named flags")
 			}
-			decoder := json.NewDecoder(strings.NewReader(args[index+1]))
+			var input io.Reader = strings.NewReader(args[index+1])
+			if flag == "--params-file" {
+				file, err := os.Open(args[index+1])
+				if err != nil {
+					return method, nil, errors.New("--params-file could not open input")
+				}
+				defer file.Close()
+				input = file
+			}
+			decoder := json.NewDecoder(input)
 			decoder.UseNumber()
 			if decoder.Decode(&params) != nil || decoder.Decode(new(any)) != io.EOF || params == nil {
-				return method, nil, errors.New("--params requires one JSON object")
+				return method, nil, fmt.Errorf("%s requires one JSON object", flag)
 			}
 			break
 		}
@@ -202,10 +211,11 @@ func catalogHelp(output io.Writer, args []string) int {
 			}
 		}
 		if method == "device.wireless.pair" {
-			fmt.Fprintln(output, "  For Android, pairing code is read without echo from interactive stdin, never command arguments. --params accepts platform/target only. iOS pairing uses the discovered CoreDevice target without a code.")
+			fmt.Fprintln(output, "  For Android, pairing code is read without echo from interactive stdin, never command arguments. --params and --params-file accept platform/target only. iOS pairing uses the discovered CoreDevice target without a code.")
 		} else {
 			fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
 		}
+		fmt.Fprintln(output, "  --params-file <path> reads one canonical JSON object from a file or /dev/fd/N, keeping values out of command arguments. It cannot be mixed with --params or named flags; interactive confirmation still uses stdin.")
 		if method == "network.recording.export" {
 			fmt.Fprintln(output, "  --output <new file> (required): preserve the exact complete replay archive; existing files are never overwritten.")
 		}

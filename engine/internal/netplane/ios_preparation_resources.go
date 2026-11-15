@@ -31,6 +31,20 @@ func (s *IOSPreparationService) claim(ctx context.Context, r iospreparation.Reco
 	}
 	d.Claimed = true
 	resource := iosPreparationResource(r)
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		leaseID := digest.Hash([]byte(b.PlatformIdentity))
+		var lease struct {
+			PlanID string `json:"planId"`
+		}
+		_, leaseErr := s.n.DB.Get(ctx, "ios_physical_proxy_lease", leaseID, &lease)
+		if leaseErr == nil {
+			return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_OCCUPIED")
+		}
+		if !errors.Is(leaseErr, store.ErrNotFound) {
+			return leaseErr
+		}
+		docs = append(docs, store.Doc{Kind: "ios_physical_proxy_lease", ID: leaseID, Workspace: b.WorkspaceID, Value: map[string]string{"planId": r.Plan.ID, "planHash": r.Plan.Hash, "sessionId": b.SessionID, "deviceId": b.DeviceID, "platformIdentity": b.PlatformIdentity}, CreateOnly: true})
+	}
 	docs = append(docs, store.Doc{Kind: "ios_capture_preparation", ID: r.Plan.ID, Workspace: b.WorkspaceID, Value: d, Expected: &revision}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: b.WorkspaceID, Value: resource, CreateOnly: true})
 	return s.n.DB.Batch(ctx, docs, "network.ios_preparation_claimed", r.Plan.ID, nil)
 }
@@ -100,16 +114,23 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 	if r.TrustVerified || r.AppTLSVerified {
 		return errors.New("IOS_PREPARATION_ACCEPTANCE_PROOF_NOT_IMPLEMENTED")
 	}
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.State == "closed" && resource.Status == "closed" && resource.ProofRef != "" {
+		// A closed historical owner must not inspect or remove a replacement
+		// configuration lease acquired later by another NetworkSession.
+		return nil
+	}
 	previous := d.Record
 	d.Record = r
 	docs := []store.Doc{{Kind: "ios_capture_preparation", ID: r.Plan.ID, Workspace: r.Plan.Binding.WorkspaceID, Value: d, Expected: &revision}}
 	if d.Claimed {
+		previousClosureClosed := resource.Status == "closed" && resource.ProofRef != ""
 		resource.Status = "pending"
 		resource.Reason = ""
 		resource.ProofRef = ""
 		switch r.State {
 		case "closed":
-			if r.RestoreVerified && r.Readback != nil {
+			physicalRestored := r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.Plan.Physical != nil && r.PhysicalPhase != nil && r.PhysicalPhase.Result != nil && r.PhysicalPhase.Result.State == "completed" && r.PhysicalPhase.Result.ProofRef != "" && iospreparation.PhysicalSnapshotMatches(r.PhysicalReadback, r.Plan.Physical.Original)
+			if r.RestoreVerified && (r.Readback != nil || physicalRestored) {
 				resource.Status = "closed"
 				resource.ProofRef = iosReceiptProof("restored", r)
 			} else if previous.State == "rejected" || previous.State == "planned" && r.Operation == "" {
@@ -128,11 +149,30 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 		case "rejected":
 			resource.Status = "closed"
 			resource.ProofRef = iosReceiptProof("not-dispatched", r)
-		case "unresolved", "restoring", "restore_pending", "restore_rejected":
+		case "unresolved", "restoring", "restore_rejected":
 			resource.Status = "unresolved"
 			resource.Reason = r.ErrorCode
 		}
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: r.Plan.Binding.WorkspaceID, Value: resource, Expected: &cr})
+		if r.Plan.Scope == iospreparation.PhysicalSettingsScope && resource.Status == "closed" {
+			leaseID := digest.Hash([]byte(r.Plan.Binding.PlatformIdentity))
+			var lease struct {
+				PlanID    string `json:"planId"`
+				PlanHash  string `json:"planHash"`
+				SessionID string `json:"sessionId"`
+			}
+			leaseRevision, leaseErr := s.n.DB.Get(ctx, "ios_physical_proxy_lease", leaseID, &lease)
+			if leaseErr == nil {
+				if lease.PlanID != r.Plan.ID || lease.PlanHash != r.Plan.Hash || lease.SessionID != r.Plan.Binding.SessionID {
+					return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_CHANGED")
+				}
+				docs = append(docs, store.Doc{Kind: "ios_physical_proxy_lease", ID: leaseID, Workspace: r.Plan.Binding.WorkspaceID, Delete: true, Expected: &leaseRevision})
+			} else if !errors.Is(leaseErr, store.ErrNotFound) {
+				return leaseErr
+			} else if !previousClosureClosed {
+				return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_REQUIRED")
+			}
+		}
 	}
 	return s.n.DB.Batch(ctx, docs, "network.ios_preparation_updated", r.Plan.ID, map[string]any{"state": r.State, "restoreVerified": r.RestoreVerified})
 }
@@ -192,6 +232,9 @@ func (n *Netplane) iosPreparationCleanupPending(ctx context.Context, workspace, 
 		return false, e
 	}
 	for _, d := range rows {
+		if d.Record.Plan.Scope == iospreparation.PhysicalSettingsScope && (physicalPhasePending(d.Record) || !d.Claimed && physicalInspectionClosurePending(d.Record)) {
+			return true, nil
+		}
 		if !d.Claimed {
 			continue
 		}
@@ -214,6 +257,18 @@ func (n *Netplane) CloseIOSPreparations(ctx context.Context, workspace, sessionI
 		return e
 	}
 	for _, d := range rows {
+		if d.Record.Plan.Scope == iospreparation.PhysicalSettingsScope && !d.Claimed && (physicalPhasePending(d.Record) || physicalInspectionClosurePending(d.Record)) {
+			if n.IOSPreparation == nil {
+				return iospreparation.ErrPhysicalUnavailable
+			}
+			r, err := n.IOSPreparation.Close(ctx, workspace, d.Record.Plan.ID)
+			if err != nil {
+				return err
+			}
+			if r.State != "closed" {
+				return errors.New("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED")
+			}
+		}
 		if !d.Claimed {
 			continue
 		}

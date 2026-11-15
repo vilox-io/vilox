@@ -18,6 +18,14 @@ import (
 	"time"
 )
 
+// Produced only by the HTTP/1 server's idle reader, after StateIdle and its
+// successful deadline installation, with no intervening application octets.
+type http1IdleReadFacts struct {
+	Producer      string `json:"producer"`
+	ProtocolBytes int64  `json:"protocolBytes"`
+	Error         string `json:"error"`
+}
+
 type tunnelHTTPRetirement struct {
 	drainErr, actualCloseErr        error
 	sourceIOFenced                  bool
@@ -33,6 +41,8 @@ type tunnelHTTPRetirement struct {
 	httpHijackCompleted             bool
 	http1ReadInterruptCount         int64
 	http1ReadInterruptErr           error
+	http1IdleRead                   *http1IdleReadFacts
+	http1IdleReadErr                error
 	httpConnectRetirement           map[string]any
 	applicationReadBytes            int64
 	applicationReadEOF              bool
@@ -88,6 +98,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 		if err != nil {
 			facts[key] = err.Error()
 		}
+	}
+	if r.http1IdleRead != nil {
+		facts["http1IdleRead"] = r.http1IdleRead
 	}
 	if r.h2cUpgrade != nil {
 		facts["h2cUpgrade"] = r.h2cUpgrade
@@ -151,9 +164,13 @@ type retiringTunnelHTTPConn struct {
 	http1HandlerEnded bool
 	http1ReadAbort    bool
 	http1ReadAbortErr error
+	http1Idle         bool
+	http1IdleDeadline bool
+	http1IdleBytes    int64
 	result            tunnelHTTPRetirement
 	applicationTail   hash.Hash
 	http2             *http2Retirement
+	http2Gate         *http2IngressGate
 	http1             *http1Retirement
 	http1Upgraded     bool
 	http2Replay       *captureBuffer
@@ -206,6 +223,9 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	}
 	if c.http2 != nil {
 		b = b[:c.http2.readLimit(len(b))]
+		if c.http2Gate != nil {
+			return c.readGatedHTTP2(b)
+		}
 		if c.http2Replay != nil && c.http2ReplayOffset < c.http2Replay.Len() {
 			n := copy(b, c.http2Replay.Bytes()[c.http2ReplayOffset:])
 			c.http2ReplayOffset += n
@@ -255,6 +275,13 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 			c.httpHijackAbort = false
 			c.result.httpHijackReadInterrupted = true
 		} else {
+			if c.http1 != nil && !c.http1Upgraded && c.http2 == nil && c.http1Idle && c.http1IdleDeadline &&
+				n == 0 && c.result.protocolReadBytes == c.http1IdleBytes && c.result.applicationReadErr == nil &&
+				!c.httpHijacking && c.ctx.Err() == nil && !c.readDeadline.IsZero() && !time.Now().Before(c.readDeadline) &&
+				errors.As(err, &timeout) && timeout.Timeout() && timeout.Temporary() && errors.Is(err, os.ErrDeadlineExceeded) {
+				c.result.http1IdleRead = &http1IdleReadFacts{Producer: "go_http1_idle_reader_v1", ProtocolBytes: c.http1IdleBytes, Error: err.Error()}
+				c.result.http1IdleReadErr = err
+			}
 			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
 		}
 	}
@@ -333,6 +360,15 @@ func (c *retiringTunnelHTTPConn) SetDeadline(deadline time.Time) error {
 // Hijack or HTTP/1 response owner joins its background reader.
 func (c *retiringTunnelHTTPConn) observeReadDeadline(deadline time.Time) {
 	now := time.Now()
+	if c.http1Idle {
+		// StateIdle precedes exactly the idle deadline. A later deadline is
+		// the header/body reader's and cannot inherit this qualification.
+		if c.http1IdleDeadline || deadline.IsZero() || !deadline.After(now) {
+			c.http1Idle, c.http1IdleDeadline = false, false
+		} else {
+			c.http1IdleDeadline = true
+		}
+	}
 	if c.httpHijacking && !deadline.IsZero() && deadline.Before(now) && c.readDeadline.IsZero() {
 		c.httpHijackAbort = true
 	}
@@ -365,10 +401,26 @@ func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
 	c.http1HandlerEnded = false
 }
 
+// net/http publishes StateIdle only after finishRequest has joined the
+// background reader and flushed the response. Header parsing has a separate
+// deadline even before the next handler is admitted.
+func (c *retiringTunnelHTTPConn) http1ConnectionState(state http.ConnState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state == http.StateIdle && c.http1 != nil && !c.http1Upgraded && !c.closing && c.ctx.Err() == nil {
+		c.http1Idle = true
+		c.http1IdleDeadline = false
+		c.http1IdleBytes = c.result.protocolReadBytes
+	} else if state == http.StateActive {
+		c.http1Idle, c.http1IdleDeadline = false, false
+	}
+}
+
 func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) {
 	c.mu.Lock()
 	c.settleHTTP1ReadAbortLocked(false)
 	c.http1HandlerEnded = false
+	c.http1Idle, c.http1IdleDeadline = false, false
 	if c.http1 != nil {
 		c.http1.admittedRequest(request)
 	}
@@ -535,6 +587,8 @@ func tunnelHTTPWriteCloser(conn net.Conn) (interface{ CloseWrite() error }, erro
 			conn = typed.Conn
 		case *tlsRecordBoundaryConn:
 			conn = typed.Conn
+		case *httpConnectSourceConn:
+			conn = typed.Conn
 		default:
 			writer, ok := conn.(interface{ CloseWrite() error })
 			if !ok {
@@ -612,6 +666,22 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			c.http2Replay.close()
 			c.http2Replay = nil
 		}
+		if c.http2Gate != nil {
+			gate := c.http2Gate
+			pending := gate.raw.Bytes()[gate.offset:]
+			if len(pending) != 0 {
+				c.result.applicationTailBytes += int64(len(pending))
+				_, _ = c.applicationTail.Write(pending)
+				err = errors.Join(err, errors.New("HTTP2_INGRESS_HEADERS_UNCONSUMED"))
+				stage = "http2_ingress_gate"
+			}
+			if gate.failure != nil && !errors.Is(gate.failure, io.EOF) {
+				err = errors.Join(err, gate.failure)
+				stage = "http2_ingress_gate"
+			}
+			gate.raw.close()
+			c.http2Gate = nil
+		}
 		if c.http2 != nil {
 			terminal, facts, protocolErr := c.http2.terminal()
 			err = errors.Join(err, protocolErr)
@@ -622,6 +692,9 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		}
 		terminal := c.result.protocolTerminalBasis != ""
 		readErr, handoffErr := c.result.applicationReadErr, c.result.applicationHandoffErr
+		idle := c.result.http1IdleRead
+		idleSourceErr := c.result.http1IdleReadErr
+		protocolBytes, hijacked := c.result.protocolReadBytes, c.result.httpHijackCompleted
 		ownedReadInterrupt := c.result.readInterruptDeadlineSet && c.result.readDeadlineWasClear && c.result.applicationHandoffBytes == 0
 		c.mu.Unlock()
 		var carrierErr error
@@ -634,7 +707,30 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		}
 		// Protocol termination can explain a later carrier reset, never a
 		// parser/TLS failure or cancellation. Preserve both original reads.
-		err = errors.Join(err, separateCarrier(readErr))
+		// Preserve a real idle timeout in the receipt. Its original server
+		// owner may still retire this same source after clearing the deadline;
+		// it is neither a request replay nor evidence of EOF or an empty tail.
+		var idleReadErr error
+		idleReadOnly := readErr
+		for idleReadOnly != nil {
+			joined, ok := idleReadOnly.(interface{ Unwrap() []error })
+			if !ok {
+				break
+			}
+			causes := joined.Unwrap()
+			if len(causes) != 1 {
+				idleReadOnly = nil
+				break
+			}
+			idleReadOnly = causes[0]
+		}
+		if idle != nil && idleSourceErr != nil && errors.Is(idleReadOnly, idleSourceErr) &&
+			idle.ProtocolBytes == protocolBytes &&
+			c.ctx.Err() == nil && !hijacked {
+			idleReadErr = readErr
+		} else {
+			err = errors.Join(err, separateCarrier(readErr))
+		}
 		// Only this successful deadline handoff from a cleared deadline can
 		// explain the joined reader's OS deadline error. Preserve the raw error
 		// in applicationHandoffError; other timeouts remain capture failures.
@@ -679,7 +775,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		}
 		c.result.closeContextErr = c.ctx.Err()
 		c.result.carrierRetirementErr = carrierErr
-		c.result.drainErr = errors.Join(c.result.drainErr, err, c.result.closeContextErr)
+		c.result.drainErr = errors.Join(c.result.drainErr, idleReadErr, err, c.result.closeContextErr)
 		c.result.applicationReadBytes += applicationTail
 		c.result.applicationReadEOF = c.result.applicationReadEOF || applicationEOF
 		c.result.applicationTailBytes += applicationTail

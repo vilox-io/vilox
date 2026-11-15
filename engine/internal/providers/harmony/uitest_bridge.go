@@ -374,43 +374,64 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 					return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
 				}
 			}
-			_, err = uiTestBridgeRequest(ctx, r, "hello", process.PID)
-			if err != nil {
-				if restore := p.restoreUiTestBridgeForward(ctx, r, carrier); restore != nil {
-					return "", restore
-				}
-				_, err = uiTestBridgeRequest(ctx, r, "hello", process.PID)
+			remote := "/data/local/tmp/" + name
+			output, err := p.shell(ctx, carrier, []string{"sha256sum", remote})
+			fields := strings.Fields(string(output))
+			if err != nil || len(fields) != 2 || fields[0] != providers.BindingString(r, "harmonyUiTestArtifactHash") || fields[1] != remote {
+				return "", errors.New("HARMONY_UITEST_BRIDGE_SOURCE_MISMATCH")
 			}
-			if err == nil {
-				current, currentErr := p.uiTestBridgeProcess(ctx, r, carrier)
-				if currentErr != nil {
-					err = currentErr
-				} else if current != process {
-					err = errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-				}
+			port := providers.BindingInt(r, "harmonyUiTestForwardPort")
+			if port < 1024 || port > 65535 {
+				return "", errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 			}
-			if err == nil {
-				_, err = uiTestBridgeRequest(ctx, r, "close", process.PID)
-			}
+			forward, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "fport", "ls"}})
 			if err != nil {
 				return "", err
 			}
+			present, err := nativeForwardPresent(forward, r.BaseDevice.DebugTarget, "tcp:"+strconv.Itoa(port), "tcp:37192")
+			if err != nil {
+				return "", err
+			}
+			if !present {
+				return "", errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
+			}
+			if _, err := uiTestBridgeRequest(ctx, r, "hello", process.PID); err != nil {
+				return "", err
+			}
+			current, err := p.uiTestBridgeProcess(ctx, r, carrier)
+			if err != nil {
+				return "", err
+			}
+			if current != process {
+				return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+			}
+			// Returning from the extension's OnRun closes its listener and lets
+			// the official singleness daemon exit. A lost reply may still mean
+			// close was dispatched; never resend it or replace it with a signal.
+			_, closeErr := uiTestBridgeRequest(ctx, r, "close", process.PID)
 			ended, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			for {
 				current, err := p.uiTestBridgeProcess(ended, r, carrier)
 				if err != nil {
-					return "", err
+					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, err)
 				}
 				if current.PID == 0 {
+					rows, err := p.nativeSourceProcessTable(ended, carrier)
+					if err != nil {
+						return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, err)
+					}
+					if _, present := rows[process.PID]; present {
+						return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED"), closeErr)
+					}
 					break
 				}
 				if current != process {
-					return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED"), closeErr)
 				}
 				select {
 				case <-ended.Done():
-					return "", errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED")
+					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, ended.Err())
 				case <-time.After(50 * time.Millisecond):
 				}
 			}
@@ -435,33 +456,4 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 		return "", err
 	}
 	return "owned-uitest-bridge-closed:" + resource.Kind + ":" + r.PreparationID, nil
-}
-
-// Restore only the forward declared before this preparation started its
-// extension. A new carrier is still the same hardware and preparation owner;
-// it does not require a phone boot or grant permission to signal other daemons.
-func (p *Provider) restoreUiTestBridgeForward(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) error {
-	var owned bool
-	for _, resource := range r.Resources {
-		if resource.Kind != "harmony_uitest_forward" {
-			continue
-		}
-		if owned || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status != "pending" {
-			return errors.New("HARMONY_UITEST_FORWARD_OWNER_INVALID")
-		}
-		for _, step := range r.Steps {
-			if step.Kind != "uitest_forward" || step.State != "completed" {
-				continue
-			}
-			for _, id := range step.ResourceIDs {
-				if id == resource.ResourceID {
-					owned = true
-				}
-			}
-		}
-	}
-	if !owned {
-		return errors.New("HARMONY_UITEST_FORWARD_OWNER_INVALID")
-	}
-	return p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "harmonyUiTestForwardPort"), "tcp:37192")
 }

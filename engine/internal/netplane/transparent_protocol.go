@@ -104,8 +104,13 @@ func (t *transparentIngress) inspectTLSHello(source net.Conn, prefix *captureBuf
 		return source, false
 	}
 	replay := &protocolReplayConn{Conn: source, prefix: prefix}
-	if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return replay, false
+	// A gateway leaves unknown streams owned until real bytes/EOF/cancel;
+	// a sniff deadline must not silently change them into opaque relay.
+	boundedInspection := t.c.capture == nil || !t.c.capture.GatewayTCP
+	if boundedInspection {
+		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return replay, false
+		}
 	}
 	observed := errors.New("TRANSPARENT_CLIENT_HELLO_OBSERVED")
 	var protocols []string
@@ -116,7 +121,12 @@ func (t *transparentIngress) inspectTLSHello(source net.Conn, prefix *captureBuf
 		},
 	})
 	err := probe.HandshakeContext(t.ctx)
-	if resetErr := source.SetReadDeadline(time.Time{}); resetErr != nil || !errors.Is(err, observed) {
+	if boundedInspection {
+		if resetErr := source.SetReadDeadline(time.Time{}); resetErr != nil {
+			return replay, false
+		}
+	}
+	if !errors.Is(err, observed) {
 		return replay, false
 	}
 	if len(protocols) == 0 {
@@ -169,12 +179,17 @@ func (t *transparentIngress) inspectTLSApplication(source *tls.Conn, prefix *cap
 		return source, false, false
 	}
 	replay := &protocolReplayConn{Conn: source, prefix: prefix}
-	if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return replay, false, false
+	boundedInspection := t.c.capture == nil || !t.c.capture.GatewayTCP
+	if boundedInspection {
+		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return replay, false, false
+		}
 	}
 	httpProtocol, useH2, err := inspectApplicationHTTP(bufio.NewReader(&protocolPrefixReader{reader: source, prefix: prefix}))
-	if resetErr := source.SetReadDeadline(time.Time{}); resetErr != nil {
-		return replay, false, false
+	if boundedInspection {
+		if resetErr := source.SetReadDeadline(time.Time{}); resetErr != nil {
+			return replay, false, false
+		}
 	}
 	// A clean TLS close_notify with no application octets still uses the
 	// existing retirement owner to prove an actually empty connection.
@@ -203,7 +218,7 @@ func (t *transparentIngress) relayOpaque(source net.Conn, layer string, secure *
 }
 
 func (t *transparentIngress) opaqueUpstream() (net.Conn, error) {
-	upstream, err := t.dial(t.ctx, "tcp", t.original.String())
+	upstream, err := t.dial(t.ctx, "tcp", t.endpoint())
 	if err != nil || t.opaqueLayer != transportLayerTLSApplication {
 		return upstream, err
 	}

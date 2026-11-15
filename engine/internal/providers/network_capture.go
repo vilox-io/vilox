@@ -9,7 +9,9 @@ import (
 // NetworkCapturePlan is the Engine's frozen native observation. Before a lost
 // prepare is reconciled, PlanHash and ActualApps are absent; the requested AppIDs
 // and endpoints still fix the only plan that status may discover. Native owns
-// UID resolution and the opaque PlanHash. UI execution sessions are unrelated.
+// UID resolution and the opaque PlanHash. iOS instead freezes an explicit
+// connection plan and has no AppIDs or App-scope application. UI execution
+// sessions are unrelated to either capture source.
 type NetworkCapturePlan struct {
 	Platform                string
 	Owner                   contracts.NativeNetworkCaptureOwner
@@ -22,6 +24,26 @@ type NetworkCapturePlan struct {
 	NetworkID               int64
 	CarrierAddress          string
 	CarrierToken            string
+	IOSPacketTunnelPlan     *contracts.IOSPacketTunnelPlan
+}
+
+// NativeCaptureSourceIdentity names the configured executor incarnation. UI
+// sessions, host carriers, rule bindings and capture generations are not source
+// identity. Android's provider validates every field against its preparation.
+type NativeCaptureSourceIdentity struct {
+	PreparationID, DeviceID, Platform, RuntimeKind, Hardware, Boot   string
+	UserID, UID, PID, StartTicks, Endpoint, ArtifactHash, SignerHash string
+	// iOS records the independently installed Agent/extension and actual
+	// configuration epoch. The generic process fields still describe control;
+	// they cannot stand in for a PacketTunnel extension incarnation.
+	IOSPacketTunnel *contracts.IOSPacketTunnelSourceIdentity `json:"iosPacketTunnel,omitempty"`
+}
+
+// Identity is a pure read of the original source receipt. Verification also
+// proves the current carrier reaches that same process; neither opens a session.
+type NetworkCaptureSourceProvider interface {
+	NetworkCaptureSourceIdentity(contracts.PreparationRecord) (NativeCaptureSourceIdentity, error)
+	VerifyNetworkCaptureSource(context.Context, contracts.Device, contracts.PreparationRecord, contracts.PreparationRecord) (NativeCaptureSourceIdentity, error)
 }
 
 // NetworkCaptureAdapter is optional. Calls use an already prepared native
@@ -37,10 +59,37 @@ type NetworkCaptureAdapter interface {
 	NetworkCaptureEvents(context.Context, contracts.Device, contracts.NativeNetworkCaptureEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
 }
 
-// NetworkCaptureRoutingAdapter reads current native routing without creating a
-// capture. It is independent so manual capture adapters need not discover routes.
+// NetworkCaptureReader cannot dispatch a capture mutation. A source observer
+// owns only its temporary host carrier, never a preparation/Registry binding.
+type NetworkCaptureReader interface {
+	NetworkCaptureStatus(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureStatusRequest) (contracts.NativeNetworkCaptureResult, error)
+	NetworkCaptureEvents(context.Context, contracts.Device, contracts.NativeNetworkCaptureEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
+}
+type NetworkCaptureSourceObserver interface {
+	NetworkCaptureReader
+	Close() error
+}
+
+// On error, a nil observer may be returned only after every acquired host
+// carrier has been closed and joined. If joining cannot finish, Open must not
+// return and its caller's registered scope continues to fence host shutdown.
+type NetworkCaptureSourceObserverProvider interface {
+	OpenNetworkCaptureSourceObserver(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan) (NetworkCaptureSourceObserver, error)
+}
+
+// NetworkCaptureRoutingAdapter is independent so manual capture adapters need
+// not discover routes. iOS source-identity is a pure shared-source read, while
+// vpn-configuration admits the exact owner's separately journaled foreground
+// observation; queryOnly never repeats that effect.
 type NetworkCaptureRoutingAdapter interface {
 	NetworkCaptureRouting(context.Context, contracts.Device, contracts.NativeNetworkCaptureRoutingRequest) (contracts.NativeNetworkCaptureRoutingResult, error)
+}
+
+// IOSConfigurationLeaseAdapter restores the Session-owned VPN configuration
+// only after its capture runtimes have closed. Its request journal and receipt
+// are independent of any capture Stop result or event watermark.
+type IOSConfigurationLeaseAdapter interface {
+	NetworkCaptureConfigurationRestore(context.Context, contracts.Device, contracts.NativeIOSConfigurationRestoreRequest) (contracts.NativeIOSConfigurationRestoreResult, error)
 }
 
 // SourceRetirementAuthorization is an internal, persisted closure intent. It
@@ -57,6 +106,21 @@ type SourceRetirementAuthorization struct {
 	ConnectionGeneration string
 	SourceResourceID     string
 	FenceProofRef        string
+	HoldID               string
+	RunID                string
+}
+
+type sourceAuthorizationKey struct{}
+
+// The preparation owner supplies this internal capability to its platform
+// closer; it is never decoded from a native request or a device response.
+func WithSourceRetirementAuthorization(ctx context.Context, authorization SourceRetirementAuthorization) context.Context {
+	return context.WithValue(ctx, sourceAuthorizationKey{}, authorization)
+}
+
+func SourceRetirementAuthorizationFrom(ctx context.Context) (SourceRetirementAuthorization, bool) {
+	value, ok := ctx.Value(sourceAuthorizationKey{}).(SourceRetirementAuthorization)
+	return value, ok
 }
 
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens
@@ -72,18 +136,41 @@ type PreparationSourceLifecycle interface {
 // SourceTerminationReceipt separates the formal stop acknowledgement, actual
 // process exit and system observation. Unknown OS state is not disconnection.
 type SourceTerminationReceipt struct {
-	PreparationID       string `json:"preparationId"`
-	SourceResourceID    string `json:"sourceResourceId"`
-	DeviceID            string `json:"deviceId"`
-	PlatformIdentityRef string `json:"platformIdentityRef"`
-	BootIdentity        string `json:"bootIdentity"`
-	BundleID            string `json:"bundleId"`
-	StopOutput          string `json:"stopOutput"`
-	ProcessInventory    string `json:"processInventory"`
-	ProcessExited       bool   `json:"processExited"`
-	PlatformState       string `json:"platformState"`
-	PlatformOutput      string `json:"platformOutput"`
-	ObservedAt          string `json:"observedAt"`
+	PreparationID       string                                `json:"preparationId"`
+	SourceResourceID    string                                `json:"sourceResourceId"`
+	DeviceID            string                                `json:"deviceId"`
+	PlatformIdentityRef string                                `json:"platformIdentityRef"`
+	BootIdentity        string                                `json:"bootIdentity"`
+	BundleID            string                                `json:"bundleId"`
+	StopOutput          string                                `json:"stopOutput"`
+	ProcessInventory    string                                `json:"processInventory"`
+	ProcessExited       bool                                  `json:"processExited"`
+	PlatformState       string                                `json:"platformState"`
+	PlatformOutput      string                                `json:"platformOutput"`
+	ObservedAt          string                                `json:"observedAt"`
+	Android             *AndroidCaptureSourceFacts            `json:"android,omitempty"`
+	IOSPacketTunnel     *contracts.IOSPacketTunnelSourceFacts `json:"iosPacketTunnel,omitempty"`
+}
+
+// Android source closure is an independent platform fact. It does not certify
+// a native Stop, a final event watermark, or a graceful Go producer drain.
+type AndroidCaptureSourceFacts struct {
+	Basis             string            `json:"basis"`
+	KernelTUNAbsent   bool              `json:"kernelTunAbsent"`
+	NetworkSessionID  string            `json:"networkSessionId"`
+	UserID            string            `json:"userId"`
+	UID               string            `json:"uid"`
+	PID               string            `json:"pid"`
+	ProcessStartTicks string            `json:"processStartTicks"`
+	ArtifactHash      string            `json:"artifactHash"`
+	SignerSHA256      string            `json:"signerSha256"`
+	VPNNetworkID      string            `json:"vpnNetworkId"`
+	VPNInterface      string            `json:"vpnInterface"`
+	StopAcknowledged  bool              `json:"stopAcknowledged"`
+	VPNDisconnected   bool              `json:"vpnDisconnected"`
+	NetworkAbsent     bool              `json:"networkAbsent"`
+	InterfaceAbsent   bool              `json:"interfaceAbsent"`
+	InventoryHashes   map[string]string `json:"inventoryHashes"`
 }
 
 type PreparationCaptureSourceCloser interface {

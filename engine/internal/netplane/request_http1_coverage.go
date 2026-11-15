@@ -6,18 +6,57 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/vpntunnel"
 )
 
 // The HTTP/1 owner parses only its retained original reader bytes, then compares
 // that complete framing and metadata sequence with the actual handler receipts.
 // A Flow count or an empty post-close drain alone cannot provide this proof.
 func (r *tcpHostReceipt) http1RequestPrefix() *http1RequestPrefixFacts {
-	if r == nil || r.Cancelled || r.CloseError != "" || r.Terminal != "" ||
-		(r.Protocol != "http" && r.Protocol != "tls") || !r.Wire.ReadEOF || r.Wire.ReadError != "" ||
+	return r.http1RequestPrefixBounded(nil, false)
+}
+
+// A cancelled response owner cannot prove transport success. A separate
+// natural native terminal may, however, bound every original plaintext client
+// byte. The caller additionally requires every parsed request to be a known
+// nonmatch; this proof never excuses a missing matching request or response.
+func (r *tcpHostReceipt) http1RequestPrefixWithNative(native *vpntunnel.Event) *http1RequestPrefixFacts {
+	return r.http1RequestPrefixBounded(native, native != nil)
+}
+
+// A Mac host terminal can bound the request direction while the response owner
+// was cancelled. It supplies no native event and only relaxes the response
+// cancellation gate after hostWireMatches has proved the complete send frontier.
+func (r *tcpHostReceipt) http1RequestPrefixForHostTerminal() *http1RequestPrefixFacts {
+	return r.http1RequestPrefixBounded(nil, true)
+}
+
+func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requestBounded bool) *http1RequestPrefixFacts {
+	nativeBound := native != nil
+	if nativeBound && (r == nil || r.Connect != nil || r.Protocol != "http" || !r.Cancelled || r.Terminal != "tunnel_cancelled" ||
+		!nativeNaturalTCPRetirement(*native) || !r.nativeClientPrefixDelivered(*native)) {
+		return nil
+	}
+	if r == nil || native == nil && requestBounded && r.Connect != nil ||
+		!requestBounded && (r.Cancelled || r.Terminal != "") ||
+		requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled") || r.CloseError != "" ||
+		(r.Protocol != "http" && r.Protocol != "tls") || !r.Wire.ReadEOF ||
+		!requestBounded && r.Connect == nil && r.Wire.ReadError != "" ||
+		requestBounded && native == nil && r.Wire.ReadError != "" ||
 		r.Protocol == "tls" && (!r.TLSHandshakeComplete || !r.TLSRecordBoundaries) {
 		return nil
 	}
+	if connect := r.Connect; connect != nil && (connect.Error != "" || !r.Wire.ReadEOFBeforeLocalClose ||
+		connect.WireReadErrors < 0 || connect.WireReadErrors != connect.OwnedWireReadErrors ||
+		(r.Wire.ReadError == "") != (connect.WireReadErrors == 0)) {
+		return nil
+	}
 	var http struct {
+		SourceIOFenced            bool            `json:"sourceIOFenced"`
+		SourceCloseAttempted      bool            `json:"sourceCloseAttempted"`
+		SourceCloseCompleted      bool            `json:"sourceCloseCompleted"`
+		SourceCancellationRetired bool            `json:"sourceCancellationRetired"`
+		SourceHandlersRetired     bool            `json:"sourceHandlersRetired"`
 		ApplicationReadBytes      int64           `json:"applicationReadBytes"`
 		ApplicationReadEOF        bool            `json:"applicationReadEOF"`
 		ApplicationReadError      string          `json:"applicationReadError"`
@@ -34,15 +73,65 @@ func (r *tcpHostReceipt) http1RequestPrefix() *http1RequestPrefixFacts {
 		ActualCloseError          string          `json:"actualCloseError"`
 		CloseContextError         string          `json:"closeContextError"`
 		CarrierRetirementError    string          `json:"carrierRetirementError"`
+		HTTP1ReadInterruptCount   int64           `json:"http1ReadInterruptCount"`
+		HTTP1ReadInterruptError   string          `json:"http1ReadInterruptError"`
+		HTTP1IdleRead             json.RawMessage `json:"http1IdleRead"`
 		RequestPrefix             json.RawMessage `json:"http1RequestPrefix"`
 		ProtocolTerminalFacts     struct {
 			RequestPrefix json.RawMessage `json:"requestPrefix"`
 		} `json:"protocolTerminalFacts"`
 	}
-	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil || !http.ApplicationReadEOF || !http.ApplicationDrainAttempted || !http.ApplicationDrainEOF ||
+	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil {
+		return nil
+	}
+	if (r.Connect != nil || requestBounded) && (!http.SourceIOFenced || !http.SourceCloseAttempted || !http.SourceCloseCompleted ||
+		!http.SourceCancellationRetired || !http.SourceHandlersRetired) {
+		return nil
+	}
+	if requestBounded {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(r.HTTPRetirement, &fields) != nil {
+			return nil
+		}
+		for _, name := range []string{"sourceIOFenced", "sourceCloseAttempted", "sourceCloseCompleted", "sourceCancellationRetired", "sourceHandlersRetired", "http1ReadInterruptCount"} {
+			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
+				return nil
+			}
+		}
+		// Only the exact net/http-owned abort diagnostic may accompany the native
+		// natural frontier. A timeout itself never supplies that frontier.
+		if http.HTTP1ReadInterruptCount < 0 ||
+			r.Wire.ReadError != "" && (http.HTTP1ReadInterruptCount == 0 || r.Wire.ReadError != http.HTTP1ReadInterruptError) ||
+			r.Wire.ReadError == "" && (http.HTTP1ReadInterruptCount != 0 || http.HTTP1ReadInterruptError != "") {
+			return nil
+		}
+	}
+	// An idle timeout remains a real transport diagnostic. Only its exact
+	// server-owned proof plus a subsequently drained original source may
+	// explain that error for request-domain coverage; other errors stay gaps.
+	idleOwned := false
+	if r.Connect != nil && len(http.HTTP1IdleRead) != 0 {
+		var idle http1IdleReadFacts
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(http.HTTP1IdleRead, &fields) != nil {
+			return nil
+		}
+		for _, name := range []string{"producer", "protocolBytes", "error"} {
+			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
+				return nil
+			}
+		}
+		idleOwned = contracts.DecodeJSON(http.HTTP1IdleRead, &idle) == nil && idle.Producer == "go_http1_idle_reader_v1" &&
+			idle.ProtocolBytes == http.ProtocolReadBytes && idle.Error != "" &&
+			http.ApplicationReadError == idle.Error && http.DrainError == idle.Error
+		if !idleOwned {
+			return nil
+		}
+	}
+	if !http.ApplicationReadEOF || !http.ApplicationDrainAttempted || !http.ApplicationDrainEOF ||
 		r.Protocol == "tls" && (!http.RawDrainAttempted || !http.RawDrainEOF) ||
-		http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
-		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || http.DrainError != "" || http.ActualCloseError != "" ||
+		!idleOwned && http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
+		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || !idleOwned && http.DrainError != "" || http.ActualCloseError != "" ||
 		http.CloseContextError != "" || http.CarrierRetirementError != "" || len(http.ProtocolTerminalFacts.RequestPrefix) != 0 {
 		return nil
 	}
@@ -55,16 +144,29 @@ func (r *tcpHostReceipt) http1RequestPrefix() *http1RequestPrefixFacts {
 			return nil
 		}
 	}
+	if r.Connect != nil || requestBounded {
+		for _, name := range []string{"abortedRequests", "upgradedRequests"} {
+			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
+				return nil
+			}
+		}
+	}
 	var prefix http1RequestPrefixFacts
 	if contracts.DecodeJSON(http.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http1_client_request_prefix_v1" ||
 		!prefix.RetainedComplete || prefix.Error != "" || !prefix.RequestBoundary || !prefix.ParserAcknowledged ||
+		r.Connect != nil && (prefix.AbortedRequests != 0 || prefix.UpgradedRequests != 0) ||
 		prefix.ClientBytes <= 0 || prefix.ClientBytes != prefix.ParserConsumedBytes ||
 		prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
 		len(prefix.ClientSHA256) != 64 || strings.Trim(prefix.ClientSHA256, "0123456789abcdef") != "" ||
-		prefix.AdmittedRequests <= 0 || prefix.AdmittedRequests != prefix.ReturnedRequests ||
+		prefix.AdmittedRequests <= 0 || !requestBounded && prefix.AdmittedRequests != prefix.ReturnedRequests ||
 		prefix.AdmittedRequests != prefix.ParsedRequests || prefix.AdmittedRequests != r.DecodedRequests ||
 		len(prefix.AcknowledgedSHA256) != 64 || strings.Trim(prefix.AcknowledgedSHA256, "0123456789abcdef") != "" ||
 		prefix.AcknowledgedSHA256 != prefix.ParsedSHA256 {
+		return nil
+	}
+	if requestBounded && (prefix.ReturnedRequests < 0 || prefix.AbortedRequests < 0 || prefix.UpgradedRequests != 0 ||
+		prefix.ReturnedRequests > prefix.AdmittedRequests || prefix.AbortedRequests != prefix.AdmittedRequests-prefix.ReturnedRequests ||
+		prefix.ClientBytes != r.Wire.ReadBytes || prefix.ClientSHA256 != r.Wire.ReadSHA256) {
 		return nil
 	}
 	return &prefix

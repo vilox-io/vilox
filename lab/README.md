@@ -62,13 +62,12 @@ also require a capture session. The route owner consumer must collect with the
 prepared route configuration, then use public `network.open`, `network.prepare`
 and human `network.authorize` for that exact definition before `run.start`.
 Pass the explicit device-to-session map in `networkSessions` and close every
-borrowed session before retiring the service routes. Android/Harmony capture the
-exact prepared `host-route`; iOS uses an `explicit-proxy` route passed to Lab's
-cooperative HTTP client. A physical iOS proxy advertises the current Mac interface
-and filters the observed phone source IP. These are fixture HTTP checks, not proof
-of an independent App's TLS capture. Opening an unused proxy on Android/Harmony
-does not capture their reverse service traffic. The preparation helper deliberately
-does not grant capture authority or change system network settings.
+borrowed session before retiring the service routes. Lab uses the selected
+system capture adapter and the prepared service route. The iOS client uses its
+ordinary URLSession; it does not inject an App-specific HTTP proxy alongside
+system capture. These fixture HTTP checks do not prove an independent App's TLS
+trust. The preparation helper deliberately does not grant capture authority or
+change system network settings.
 
 The preparation uses real `case.collect` and `run.start` RPCs with exactly the
 selected devices and their explicit platform/runtime coverage. It does not publish
@@ -93,9 +92,12 @@ with `LAB_RUN_UNSETTLED`, retains its request/run locator and every route closur
 and reports the unfinished resource ownership in the receipt. It does not turn
 observer process exit into proof that the Engine run stopped.
 
-Android/Harmony use the existing pinned reverse carrier. The device port is the
+Android/Harmony default to the existing pinned reverse carrier. The device port is the
 host service's explicit port unless `--device-port DEVICE_ID=PORT` selects another
-port; occupied ports fail without trying another address. iOS simulator uses the
+port; occupied ports fail without trying another address. An explicit
+`--lan-origin DEVICE_ID=ORIGIN` selects a direct route instead, using a non-loopback
+Mac interface address for the same Lab server instance; it cannot be combined with
+`--device-port` for that device. iOS simulator uses the
 explicit host origin as a direct descriptor; physical iOS requires `--lan-origin`.
 The Engine checks
 the actual host socket and normal HTTPS certificate trust. A direct receipt declares

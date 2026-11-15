@@ -14,9 +14,6 @@ import (
 // one public Extension entry; App input still waits for this plan's real TUN,
 // App policy and authenticated host carrier. Unknown never becomes granted.
 func capturePermissionAdmissible(c contracts.NetworkSessionCapture) bool {
-	if c.Facts.ProxyAttachmentID != "" {
-		return c.Facts.Permission == "granted"
-	}
 	return c.Facts.Permission == "granted" || c.Facts.Platform == "harmony" && c.Facts.Permission == "unknown"
 }
 

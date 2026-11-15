@@ -20,6 +20,13 @@ func connectionIdentity(d contracts.Device) controlConnection {
 func sameControlConnection(a, b contracts.Device) bool {
 	return connectionIdentity(a) == connectionIdentity(b)
 }
+
+// Capture admission pins the carrier as well as the native execution session.
+// It cannot adopt the replacement allowed by ordinary control recovery.
+func samePinnedControlConnection(a, b contracts.Device) bool {
+	return sameControlConnection(a, b) && a.Kind == b.Kind && a.DebugTarget == b.DebugTarget &&
+		a.BootIdentity == b.BootIdentity && a.ConnectionGeneration == b.ConnectionGeneration
+}
 func observationOrigin(d contracts.Device, hold string) contracts.ObservationOrigin {
 	raw, _ := json.Marshal(connectionIdentity(d))
 	return contracts.ObservationOrigin{HoldID: hold, ConnectionHash: digest.Hash(raw)}

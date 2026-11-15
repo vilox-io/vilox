@@ -248,6 +248,63 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 	return current, err
 }
 
+// ConfirmPinnedControl qualifies the exact capture carrier once. Unlike run
+// admission, it never reconnects or restores an executor behind an approved source.
+func (a *Authority) ConfirmPinnedControl(ctx context.Context, observed contracts.Device) (contracts.Device, error) {
+	if err := ctx.Err(); err != nil {
+		return observed, err
+	}
+	if observed.Fenced {
+		return observed, &Error{Code: "INPUT_FENCED", NotAdmitted: true, Settlement: "not_sent"}
+	}
+	probe, err := a.probeControlWithRecovery(ctx, observed, true, nil)
+	if err != nil {
+		return observed, err
+	}
+	current, err := a.Device(ctx, observed.DeviceID)
+	if err != nil {
+		return current, err
+	}
+	if !samePinnedControlConnection(observed, current) {
+		return current, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
+	}
+	if current.Fenced {
+		return current, &Error{Code: "INPUT_FENCED", NotAdmitted: true, Settlement: "not_sent"}
+	}
+	err = RequireControl(current)
+	if current.Control == probe.control {
+		var unavailable *Error
+		if errors.As(err, &unavailable) {
+			unavailable.Cause = probe.cause
+		}
+	}
+	return current, err
+}
+
+// A later capture read can fail after its preflight succeeded. Publish only
+// that exact carrier's transport failure; a newer native response wins.
+func (a *Authority) RecordPinnedControlFailure(ctx context.Context, observed contracts.Device, cause error) error {
+	var transport *providers.TransportError
+	if ctx.Err() != nil || observed.Control.Status != "connected" || !errors.As(cause, &transport) {
+		return nil
+	}
+	lock := a.lane(observed.DeviceID)
+	if err := lock.LockContext(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	var current contracts.Device
+	revision, err := a.Store.Get(ctx, "device", observed.DeviceID, &current)
+	if err != nil {
+		return err
+	}
+	if !samePinnedControlConnection(observed, current) || current.Control != observed.Control {
+		return nil
+	}
+	current.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "the pinned capture carrier failed to return a native response; its source remains unresolved", SessionID: observed.SessionID}
+	return a.saveDeviceFacts(ctx, current, &revision, "device.control_changed")
+}
+
 func (a *Authority) ProbeControls(ctx context.Context) error {
 	devices, err := a.List(ctx, false)
 	if err != nil {
@@ -274,17 +331,40 @@ func (a *Authority) probeControls(ctx context.Context, devices []contracts.Devic
 type controlProbeResult struct {
 	control contracts.DeviceControl
 	cause   error
+	// Present only after this call completes the exact owned recovery.
+	recovered *contracts.Device
 }
 
 // A disconnected control response is a published device fact. Keep its cause
 // separate from an inability to publish facts; demand admission can expose the
 // original failure without making background inventory fail as a whole.
 func (a *Authority) probeControl(ctx context.Context, observed contracts.Device, wait bool) (controlProbeResult, error) {
+	return a.probeControlWithRecovery(ctx, observed, wait, a.restoreIdleExecutor)
+}
+
+// Run admission already owns the native lane; ordinary probes acquire it only
+// for recovery. A nil restore policy permits only the original pinned carrier.
+func (a *Authority) probeControlWithRecovery(ctx context.Context, observed contracts.Device, wait bool,
+	restore func(context.Context, string, contracts.Device) (contracts.Device, error)) (controlProbeResult, error) {
 	var result controlProbeResult
 	var probeFailure error
 	started := store.Now()
 	next := contracts.DeviceControl{Status: "needs_attention", CheckedAt: started, Basis: "native executor has not been prepared"}
-	if observed.SessionID != "" && observed.Readiness["program"].Status == "ready" {
+	prepared := observed.SessionID != "" && observed.Readiness["program"].Status == "ready"
+	closed := false
+	if prepared {
+		resource, err := a.nativeSessionClosure(ctx, observed)
+		if err != nil {
+			return result, err
+		}
+		closed = nativeSessionClosed(resource, observed.DeviceID, observed.SessionID)
+	}
+	if closed {
+		// The UI session has ended, but the same prepared carrier may still
+		// own capture cleanup. It no longer needs execution liveness probes.
+		probeFailure = providers.ErrNativeExecutionStopped
+		next = contracts.DeviceControl{Status: "needs_attention", CheckedAt: started, Basis: "native execution is stopped; unresolved work is preserved", SessionID: observed.SessionID}
+	} else if prepared {
 		bounded, cancel := context.WithTimeout(ctx, controlProbeTimeout)
 		provider := a.providers[observed.Platform]
 		var err error
@@ -299,6 +379,17 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 		}
 		if err == nil {
 			next = readyControl(observed, "matching native executor responded on its pinned control connection")
+		} else if errors.Is(err, providers.ErrNativeExecutionStopped) {
+			// A matching stopped reply proves the carrier responded. Replacing
+			// it would cancel other calls still closing this prepared source.
+			probeFailure = err
+			next = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), Basis: "native execution is stopped; unresolved work is preserved", SessionID: observed.SessionID}
+		} else if restore == nil {
+			probeFailure = err
+			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
+			if errors.Is(err, ErrExecutorRestartRequired) {
+				next.Status, next.Basis = "needs_attention", "the pinned native executor requires explicit recovery; capture was not prepared"
+			}
 		} else {
 			workspace := ""
 			if observed.HoldID != "" {
@@ -310,8 +401,10 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 			}
 			attached, reconnectErr := a.Reattach(ctx, workspace, observed)
 			if reconnectErr == nil {
-				reconnectErr = a.restoreIdleExecutor(ctx, workspace, attached)
+				var recovered contracts.Device
+				recovered, reconnectErr = restore(ctx, workspace, attached)
 				if reconnectErr == nil {
+					result.recovered = &recovered
 					return result, nil
 				}
 				observed = attached
@@ -337,7 +430,7 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 	if err != nil {
 		return result, err
 	}
-	if !sameControlConnection(observed, current) || current.Readiness["program"].Status != observed.Readiness["program"].Status {
+	if !sameControlConnection(observed, current) || restore == nil && !samePinnedControlConnection(observed, current) || current.Readiness["program"].Status != observed.Readiness["program"].Status {
 		return result, nil
 	}
 	boundary := next.CheckedAt

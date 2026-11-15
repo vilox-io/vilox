@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 )
 
@@ -154,7 +155,7 @@ func installationFailureSnapshot(b installSourceBinding, cause error) installSou
 // Inspection never re-reserves, uploads, completes, or repeats a command. It
 // joins the original host capture to the original immutable device intent and
 // single-command gate, then requires the actual producer birth to have ended.
-func (p *Provider) reconcileInstallationCaptures(ctx context.Context, s installSourceSnapshot, records map[string][]byte) (installSourceSnapshot, error) {
+func (p *Provider) reconcileInstallationCapturesOn(ctx context.Context, s installSourceSnapshot, records map[string][]byte, carrier contracts.Device) (installSourceSnapshot, error) {
 	captures, err := readInstallationHostCaptures(s.Binding)
 	if err != nil || len(captures) == 0 {
 		return s, err
@@ -194,7 +195,7 @@ func (p *Provider) reconcileInstallationCaptures(ctx context.Context, s installS
 				return s, sourceRecordMismatch("host_capture_output")
 			}
 		}
-		reservation, err := p.inspectInstallationReservation(ctx, s, records, number, capture.IntentHash)
+		reservation, err := p.inspectInstallationReservationOn(ctx, s, records, number, capture.IntentHash, carrier)
 		if err != nil {
 			return s, err
 		}
@@ -218,11 +219,11 @@ func (p *Provider) reconcileInstallationCaptures(ctx context.Context, s installS
 		return s, err
 	}
 	s.Phases = phases
-	raw, closed, err := p.inspectInstallationProducer(ctx, b)
+	raw, closed, err := p.inspectInstallationProducerOn(ctx, b, carrier)
 	if err != nil || !closed {
 		return s, err
 	}
-	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
+	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		s.FailureStage, s.FailureCauses = "reconcile_identity", providers.FailureCauses(err)
 		return s, err
 	}
@@ -263,6 +264,10 @@ func installationHostProof(s installSourceSnapshot) string {
 }
 
 func (p *Provider) inspectInstallationReservation(ctx context.Context, s installSourceSnapshot, records map[string][]byte, number int, intent string) ([]byte, error) {
+	return p.inspectInstallationReservationOn(ctx, s, records, number, intent, s.Binding.Plan.Device)
+}
+
+func (p *Provider) inspectInstallationReservationOn(ctx context.Context, s installSourceSnapshot, records map[string][]byte, number int, intent string, carrier contracts.Device) ([]byte, error) {
 	b := s.Binding
 	prefix := "phase" + strconv.Itoa(number)
 	claim, ok := linesRecord(records["claim/owner"], 8)
@@ -290,7 +295,7 @@ owner=$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/` + prefix + `.command-owner
 [ ! -L "$root/` + prefix + `.not-dispatched" ]
 [ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")" = ` + word(b.RootIdentity) + ` ]
 printf 'command-owner-v1\n%s\n%s\n%s\n' ` + word(sourceNonce(b)) + ` ` + word(intent) + ` "$owner"`
-	raw, err := p.installationShell(ctx, b.Plan.Device, body)
+	raw, err := p.installationShell(ctx, carrier, body)
 	if err != nil {
 		return nil, err
 	}

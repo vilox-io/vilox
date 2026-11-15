@@ -140,6 +140,10 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 		}
 	}
 	docs := append(guards, store.Doc{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Value: r, CreateOnly: true}, store.Doc{Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Value: hostRouteResource(r), CreateOnly: true}, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: &revision})
+	if l.current == nil {
+		return s, errors.New("HOST_ROUTE_CAPTURE_BINDING_UNAVAILABLE")
+	}
+	docs = append(docs, captureRootSourceDoc(s, l.current.Info, r.ID, r.PreparedGeneration, store.NetworkSourceHostRoute))
 	if err = n.DB.Batch(ctx, docs, "network.host_route_capture_prepared", r.ID, map[string]any{"routeId": selected.Route.RouteID, "ownerHash": selected.OwnerHash, "attached": false}); err == nil {
 		l.session = s
 	}
@@ -370,15 +374,23 @@ func (n *Netplane) acceptHostRouteCapture(owner hostRouteCapture, in devicehostr
 	if err = n.DB.Batch(ctx, guards, "network.host_route_connection_admitted", in.ConnectionID, map[string]any{"routeId": in.Route.RouteID, "attachmentId": owner.ID, "connectionId": in.ConnectionID, "bindingId": binding.BindingID, "sessionId": s.SessionID, "generation": binding.Revision, "sourceStrength": "route-only"}); err != nil {
 		return devicehostroute.CaptureStream{}, err
 	}
-	c := &boundConn{Conn: in.Conn, owner: n, listener: l, binding: b, hostRoute: &contracts.HostRouteFlowSource{RouteID: in.Route.RouteID, AttachmentID: owner.ID, ConnectionID: in.ConnectionID, SourceStrength: "route-only"}}
+	c := n.newBoundConnLocked(l, in.Conn, b)
+	c.sourceHTTP = false
+	c.sourceWork.Add(-1)
+	c.hostRoute = &contracts.HostRouteFlowSource{RouteID: in.Route.RouteID, AttachmentID: owner.ID, ConnectionID: in.ConnectionID, SourceStrength: "route-only"}
+	if err = n.registerSourceLocked(c); err != nil {
+		return devicehostroute.CaptureStream{}, err
+	}
+	c.enterSource()
+	b.Active.Add(-1)
 	l.conns[c] = true
 	done := make(chan struct{})
 	return devicehostroute.CaptureStream{Serve: func() error {
 		defer close(done)
-		defer b.Active.Add(-1)
+		defer c.leaveSource()
 		n.serveHostRouteHTTP(l, c, owner.Selection.Route)
 		c.closeOwnedResource()
-		return b.cleanupResult()
+		return c.sourceFailure()
 	}, Drain: func(ctx context.Context) error { return n.drainHostRouteConnection(ctx, c, done) }}, nil
 }
 
@@ -422,7 +434,7 @@ func (n *Netplane) rejectHostRouteCapture(owner hostRouteCapture, in devicehostr
 func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts.HostServiceRoute) {
 	target, err := netip.ParseAddrPort(route.DeviceAddress)
 	if err != nil {
-		c.binding.recordCleanupFailure(err)
+		c.recordSourceFailure(err)
 		return
 	}
 	var material *contracts.HostServiceTLS
@@ -431,7 +443,7 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 	}
 	tlsConfig, err := devicehostroute.UpstreamTLSConfig(route.HostOrigin, material)
 	if err != nil {
-		c.binding.recordCleanupFailure(err)
+		c.recordSourceFailure(err)
 		return
 	}
 	protocol := "http"
@@ -439,6 +451,10 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 		protocol = "tls"
 	}
 	t := newTransparentIngress(n, l, c, protocol, target)
+	if err = n.identifySource(c, t.id, ""); err != nil {
+		c.recordSourceFailure(err)
+		return
+	}
 	t.upstreamAddress = route.HostAddress
 	if tlsConfig != nil {
 		config := t.transport.TLSClientConfig.Clone()
@@ -449,7 +465,7 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 	terminal := "host_route_not_established"
 	defer func() { cancelled := t.ctx.Err() != nil; stop(); t.retire(c, terminal, cancelled) }()
 	if err = t.event("network.tunnel_opened", "open", ""); err != nil {
-		c.binding.recordCleanupFailure(err)
+		c.recordSourceFailure(err)
 		return
 	}
 	// A raw h2/h1 carrier starts with the client's bytes. It has no CONNECT ack.
@@ -528,7 +544,12 @@ func (n *Netplane) closeHostRouteCapture(ctx context.Context, s Session) error {
 	}
 	closure.Status = "closed"
 	closure.ProofRef = r.ProofRef
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Value: r, Expected: &revision}, {Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Value: closure, Expected: &cr}}, "network.host_route_capture_detached", r.ID, map[string]any{"routeId": r.Selection.Route.RouteID, "sourceStrength": "route-only", "producersRetired": true, "wasAttached": previous != "planned"})
+	rootDocs, e := n.retireCaptureRootDocs(ctx, s.WorkspaceID, r.ID, r.PreparedGeneration)
+	if e != nil {
+		return e
+	}
+	docs := append(rootDocs, store.Doc{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Value: r, Expected: &revision}, store.Doc{Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Value: closure, Expected: &cr})
+	return n.DB.Batch(ctx, docs, "network.host_route_capture_detached", r.ID, map[string]any{"routeId": r.Selection.Route.RouteID, "sourceStrength": "route-only", "producersRetired": true, "wasAttached": previous != "planned"})
 }
 func (n *Netplane) closeHostRouteSessionCapture(ctx context.Context, workspace, id string, shutdown bool) error {
 	var s Session

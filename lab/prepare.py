@@ -225,12 +225,20 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
             request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
             if platform in ('android', 'harmony'):
                 if device_id in lan_origins:
-                    raise ValueError('Android/Harmony use the owned reverse carrier, not a LAN override')
-                request['kind'] = 'reverse'
-                request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
-                                                       (443 if host_origin.startswith('https:') else 80))
-                if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
-                    raise ValueError('reverse device port must be explicitly selected in 1025..65535')
+                    if device_id in device_ports:
+                        raise ValueError('direct LAN routes do not take a reverse port')
+                    request['kind'] = 'direct'
+                    selected_origin = origin(lan_origins[device_id])
+                    if ipaddress.ip_address(urlsplit(selected_origin).hostname).is_loopback:
+                        raise ValueError('Android/Harmony direct LAN origin cannot be loopback')
+                    if read_instance(selected_origin) != instance:
+                        raise ValueError('the explicit LAN origin is a different Lab server process')
+                else:
+                    request['kind'] = 'reverse'
+                    request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
+                                                           (443 if host_origin.startswith('https:') else 80))
+                    if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
+                        raise ValueError('reverse device port must be explicitly selected in 1025..65535')
             elif platform == 'ios' and kind in ('simulator', 'physical'):
                 if device_id in device_ports:
                     raise ValueError('iOS direct routes do not take a reverse port')

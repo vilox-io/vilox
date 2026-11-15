@@ -20,8 +20,8 @@ import (
 
 type traceDeviceProvider struct{ *testdevice.Multi }
 
-func (p *traceDeviceProvider) Discover(ctx context.Context) (providers.Discovery, error) {
-	result, err := p.Multi.Discover(ctx)
+func (p *traceDeviceProvider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
+	result, err := p.Multi.Discover(ctx, selected...)
 	for index := range result.Devices {
 		result.Devices[index].DebugTarget = "trace-fixture"
 	}

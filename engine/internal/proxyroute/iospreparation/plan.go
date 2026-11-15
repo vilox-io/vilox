@@ -45,7 +45,7 @@ func newPlan(req Request, snap Snapshot) (Plan, error) {
 			return Plan{}, ErrInvalid
 		}
 	}
-	if snap.HostID == "" || snap.SetID == "" || b.RuntimeKind == "simulator" && !primaryRoutesValid(snap) {
+	if snap.HostID == "" || snap.SetID == "" || !primaryRoutesValid(snap) {
 		return Plan{}, ErrInvalid
 	}
 	host, rawPort, err := net.SplitHostPort(b.ProxyAddress)
@@ -54,7 +54,7 @@ func newPlan(req Request, snap Snapshot) (Plan, error) {
 	if err != nil || pe != nil || ip == nil || ip.IsUnspecified() || ip.IsMulticast() || port < 1 || port > 65535 {
 		return Plan{}, ErrInvalid
 	}
-	if b.RuntimeKind != "simulator" && b.RuntimeKind != "physical" || b.RuntimeKind == "simulator" && !ip.IsLoopback() || b.RuntimeKind == "physical" && ip.IsLoopback() {
+	if b.RuntimeKind != "simulator" || !ip.IsLoopback() {
 		return Plan{}, ErrInvalid
 	}
 	cert, err := x509.ParseCertificate(req.CADER)
@@ -66,45 +66,36 @@ func newPlan(req Request, snap Snapshot) (Plan, error) {
 		"A shared proxy listener does not attribute unrelated traffic to the selected App.",
 		"CA installation and trust are not performed by this module.",
 	}}
-	if b.RuntimeKind == "physical" {
-		if len(req.ServiceIDs) != 0 {
+	p.Scope = "shared-mac-host"
+	p.Limitations = append(p.Limitations, "Every selected Mac network service affects other processes and simulators. This is not per-App or per-simulator isolation.", "Apply replaces only HTTP/HTTPS endpoints. The original HTTP/HTTPS upstreams remain the Engine's outbound route; SOCKS, PAC, discovery and bypass settings remain unchanged. Active PAC/discovery or ambiguous upstreams are rejected before a system write.", "The Mac must already trust this exact capture CA for TLS server authentication. This transaction never installs or trusts a CA.")
+	ids := append([]string(nil), req.ServiceIDs...)
+	sort.Strings(ids)
+	if !reflect.DeepEqual(ids, snap.PrimaryServices) {
+		return Plan{}, fmt.Errorf("%w: select exactly the live primary service UUIDs", ErrInvalid)
+	}
+	for _, id := range ids {
+		var s *Service
+		for i := range snap.Services {
+			if snap.Services[i].ID == id {
+				s = &snap.Services[i]
+				break
+			}
+		}
+		if s == nil || !s.Enabled {
 			return Plan{}, ErrInvalid
 		}
-		p.Scope = "physical-manual"
-		p.Limitations = append(p.Limitations, "Wi-Fi proxy, profile installation and full certificate trust require user action. No public device configuration readback is provided; close remains manual pending.")
-	} else {
-		p.Scope = "shared-mac-host"
-		p.Limitations = append(p.Limitations, "Every selected Mac network service affects other processes and simulators. This is not per-App or per-simulator isolation.", "Apply replaces HTTP/HTTPS endpoints, disables PAC/discovery/SOCKS/FTP and clears bypass rules on selected services; original values remain in this plan.")
-		ids := append([]string(nil), req.ServiceIDs...)
-		sort.Strings(ids)
-		if !reflect.DeepEqual(ids, snap.PrimaryServices) {
-			return Plan{}, fmt.Errorf("%w: select exactly the live primary service UUIDs", ErrInvalid)
+		var props map[string]json.RawMessage
+		if json.Unmarshal(s.Proxies, &props) != nil {
+			return Plan{}, ErrInvalid
 		}
-		for _, id := range ids {
-			var s *Service
-			for i := range snap.Services {
-				if snap.Services[i].ID == id {
-					s = &snap.Services[i]
-					break
-				}
-			}
-			if s == nil || !s.Enabled {
-				return Plan{}, ErrInvalid
-			}
-			var props map[string]json.RawMessage
-			if json.Unmarshal(s.Proxies, &props) != nil {
-				return Plan{}, ErrInvalid
-			}
-			if props == nil {
-				props = map[string]json.RawMessage{}
-			}
-			for k, v := range map[string]any{"HTTPEnable": 1, "HTTPProxy": host, "HTTPPort": port, "HTTPSEnable": 1, "HTTPSProxy": host, "HTTPSPort": port, "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0, "SOCKSEnable": 0, "FTPEnable": 0, "ExceptionsList": []string{}, "ExcludeSimpleHostnames": 0} {
-				props[k], _ = json.Marshal(v)
-			}
-			after, _ := json.Marshal(props)
-			p.Changes = append(p.Changes, Change{ServiceID: id, BeforeEnabled: s.ProxiesEnabled, Before: append(json.RawMessage(nil), s.Proxies...), AfterEnabled: true, After: after})
+		if props == nil {
+			props = map[string]json.RawMessage{}
 		}
-
+		for k, v := range map[string]any{"HTTPEnable": 1, "HTTPProxy": host, "HTTPPort": port, "HTTPSEnable": 1, "HTTPSProxy": host, "HTTPSPort": port} {
+			props[k], _ = json.Marshal(v)
+		}
+		after, _ := json.Marshal(props)
+		p.Changes = append(p.Changes, Change{ServiceID: id, BeforeEnabled: s.ProxiesEnabled, Before: append(json.RawMessage(nil), s.Proxies...), AfterEnabled: true, After: after})
 	}
 	p.Hash = PlanHash(p)
 	if p.Hash == "" {
@@ -265,13 +256,12 @@ func proxyPolicyMatches(v map[string]json.RawMessage, address string) bool {
 			return false
 		}
 	}
-	for _, k := range []string{"ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable", "SOCKSEnable", "FTPEnable", "ExcludeSimpleHostnames"} {
+	// SOCKS, FTP and bypass rules are preserved, not disabled to manufacture
+	// complete capture. appliedEqual separately verifies their full dictionary.
+	for _, k := range []string{"ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"} {
 		if b, ok := v[k]; ok && !equalJSON(b, json.RawMessage(`0`)) {
 			return false
 		}
-	}
-	if b, ok := v["ExceptionsList"]; ok && !equalJSON(b, json.RawMessage(`[]`)) {
-		return false
 	}
 	// Without a target URL/App routing fact, domain or App-specific policies
 	// cannot be resolved into this selected service's capture proof.

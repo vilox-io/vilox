@@ -30,7 +30,8 @@ type tcpHostReceipt struct {
 	store.NetworkTransportIdentity
 	Version              int                       `json:"version"`
 	Protocol             string                    `json:"protocol"`
-	OriginalDestination  string                    `json:"originalDestination"`
+	ApplicationEndpoint  string                    `json:"applicationEndpoint,omitempty"`
+	OriginalDestination  string                    `json:"originalDestination,omitempty"`
 	Wire                 *vpntunnel.TCPStreamFacts `json:"wire"`
 	TLSHandshakeComplete bool                      `json:"tlsHandshakeComplete"`
 	TLSRecordBoundaries  bool                      `json:"tlsRecordBoundaries"`
@@ -39,12 +40,13 @@ type tcpHostReceipt struct {
 	Cancelled            bool                      `json:"cancelled"`
 	Terminal             string                    `json:"terminal,omitempty"`
 	CloseError           string                    `json:"closeError,omitempty"`
+	Connect              *httpConnectRequestFacts  `json:"connect,omitempty"`
 }
 
 func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bool, closeErr error) error {
 	publisher := newOpaqueCapture(t)
 	receipt := tcpHostReceipt{NetworkTransportIdentity: publisher.identity, Version: 1, Protocol: t.protocol,
-		OriginalDestination: t.original.String(), Wire: t.wire.Snapshot(), DecodedRequests: t.requests.Load(),
+		OriginalDestination: t.originalDestination(), ApplicationEndpoint: t.applicationEndpoint, Wire: t.wire.Snapshot(), DecodedRequests: t.requests.Load(),
 		Cancelled: cancelled, Terminal: terminal}
 	t.mu.Lock()
 	receipt.TLSHandshakeComplete, receipt.TLSRecordBoundaries = t.tlsHandshakeComplete, t.tlsRecordBoundaries
@@ -59,13 +61,41 @@ func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bo
 	if closeErr != nil {
 		receipt.CloseError = closeErr.Error()
 	}
+	return t.n.publishTCPHostReceipt(t.c.binding.Info, receipt)
+}
+
+// Both source owners publish through the same immutable/indexed host receipt
+// chain. Ordinary CONNECT carries its own authority and Flow references, never
+// a fabricated native destination or application-proxy endpoint.
+func (n *Netplane) publishTCPHostReceipt(binding contracts.Binding, receipt tcpHostReceipt) error {
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return err
 	}
-	return publisher.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: publisher.identity,
-		Kind: "tcp_host_retirement", StreamLayer: transportLayerTCP, MetadataHash: digest.Hash(raw)},
-		store.NetworkTCPHostRetiredEvent, []evidence.StageWrite{{Kind: "network_tcp_host_retirement", Body: raw}})
+	if !receipt.NetworkTransportIdentity.MatchesBinding(receipt.WorkspaceID, binding) {
+		return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.publishTCPHostReceipt.1")
+	}
+	record := store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: receipt.NetworkTransportIdentity,
+		Kind: "tcp_host_retirement", StreamLayer: transportLayerTCP, MetadataHash: digest.Hash(raw)}
+	_, release, err := n.Evidence.PutStagePinned(context.Background(), receipt.WorkspaceID,
+		[]evidence.StageWrite{{Kind: "network_tcp_host_retirement", Body: raw}},
+		func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+			record.EvidenceRefs, record.ExpiresAt = []string{items[0].EvidenceID}, items[0].ExpiresAt
+			guard := store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: receipt.WorkspaceID, ReadOnly: true,
+				Check: func(raw json.RawMessage) error {
+					var current contracts.Binding
+					if contracts.DecodeJSON(raw, &current) != nil || !record.MatchesBinding(receipt.WorkspaceID, current) ||
+						current.State != "active" && current.State != "draining" && current.State != "unresolved" {
+						return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.publishTCPHostReceipt.2")
+					}
+					return nil
+				}}
+			return []store.Doc{guard}, []store.EventData{{Workspace: receipt.WorkspaceID, Kind: store.NetworkTCPHostRetiredEvent, Subject: binding.BindingID, Data: record}}, nil
+		})
+	if err == nil {
+		release()
+	}
+	return err
 }
 
 func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, record store.NetworkTransportEvidenceRecord) (*tcpHostReceipt, error) {
@@ -75,12 +105,117 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 	}
 	defer release()
 	var receipt tcpHostReceipt
+	if contracts.DecodeJSON(body, &receipt) != nil {
+		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+	}
+	wireProducer := tcpHostStreamProducer
+	endpointValid := validStreamEndpoint(receipt.OriginalDestination, receipt.ApplicationEndpoint)
+	if connect := receipt.Connect; connect != nil {
+		var envelope struct {
+			Connect map[string]json.RawMessage `json:"connect"`
+		}
+		if json.Unmarshal(body, &envelope) != nil {
+			return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+		}
+		for _, name := range []string{"producer", "authority", "requestFlowIds", "acknowledgedSha256", "error", "wireReadErrors", "ownedWireReadErrors"} {
+			if len(envelope.Connect[name]) == 0 || bytes.Equal(envelope.Connect[name], []byte("null")) {
+				return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+			}
+		}
+		wireProducer = httpConnectWireProducer
+		host, port, err := net.SplitHostPort(connect.Authority)
+		endpointValid = err == nil && host != "" && port != "" && connect.Producer == "go_http_connect_requests_v1" &&
+			receipt.NativeConnectionID == "" && receipt.OriginalDestination == "" && receipt.ApplicationEndpoint == ""
+	}
 	if item.Kind != "network_tcp_host_retirement" || item.Hash != record.MetadataHash || digest.Hash(body) != item.Hash ||
-		contracts.DecodeJSON(body, &receipt) != nil || receipt.Version != 1 || receipt.NetworkTransportIdentity != record.NetworkTransportIdentity ||
-		!receipt.Wire.Valid(tcpHostStreamProducer) {
+		receipt.Version != 1 || receipt.NetworkTransportIdentity != record.NetworkTransportIdentity ||
+		!receipt.Wire.Valid(wireProducer) || !endpointValid {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
 	return &receipt, nil
+}
+
+// Ordinary CONNECT's source owns the ordered association, because no kernel
+// destination/native ID exists to put in public NativeStreamTransportFacts.
+func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, prefix *http1RequestPrefixFacts, plan *rulePlan) (bool, []string, error) {
+	if plan == nil {
+		var err error
+		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
+		if err != nil {
+			return false, nil, err
+		}
+		defer plan.close()
+	}
+	connect := receipt.Connect
+	if connect == nil || connect.Error != "" || len(connect.RequestFlowIDs) == 0 ||
+		int64(len(connect.RequestFlowIDs)) != prefix.AdmittedRequests || connect.AcknowledgedSHA256 != prefix.AcknowledgedSHA256 {
+		return false, nil, nil
+	}
+	positions := map[string]int{}
+	for index, id := range connect.RequestFlowIDs {
+		if id == "" {
+			return false, nil, nil
+		}
+		if _, duplicate := positions[id]; duplicate {
+			return false, nil, nil
+		}
+		positions[id] = index
+	}
+	sequences := make([]int64, len(connect.RequestFlowIDs))
+	refs := []string{}
+	bindings, err := n.receiptRuleBindings(ctx, workspace, binding, receipt.TunnelID, "")
+	if err != nil {
+		return false, nil, err
+	}
+	if len(bindings) == 0 {
+		return false, nil, nil
+	}
+	birth := binding
+	count := 0
+	for _, binding := range bindings {
+		var cursor int64
+		for {
+			changes, next, more, err := n.DB.NetworkFlowChanges(ctx, workspace, binding.BindingID, cursor, 100)
+			if err != nil {
+				return false, nil, err
+			}
+			for _, change := range changes {
+				var flow contracts.Flow
+				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+					return false, nil, err
+				}
+				position, linked := positions[flow.FlowID]
+				if !linked {
+					continue
+				}
+				if flow.SessionID != binding.SessionID || flow.BindingID != binding.BindingID || flow.DeviceID != binding.DeviceID ||
+					flow.Generation != binding.Revision || flow.TransportFacts != nil || sequences[position] != 0 || change.StartedSequence <= 0 {
+					return false, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.verifyConnectRequestDomain.1")
+				}
+				linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, receipt.TunnelID, "")
+				if err != nil || !linked {
+					return false, nil, err
+				}
+				value, err := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+				if err != nil || value.pending {
+					return false, nil, err
+				}
+				sequences[position] = change.StartedSequence
+				count++
+				refs = append(refs, value.request.EvidenceRefs...)
+			}
+			cursor = next
+			if !more {
+				break
+			}
+		}
+	}
+	for index, sequence := range sequences {
+		if sequence == 0 || index > 0 && sequence <= sequences[index-1] {
+			return false, nil, nil
+		}
+	}
+	return count == len(connect.RequestFlowIDs), refs, nil
 }
 
 // Every byte observed in this finite native prefix must have reached the same
@@ -88,7 +223,7 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 // a different carrier-copy error or unequal source/host bytes remains unknown.
 func (r *tcpHostReceipt) nativeClientPrefixDelivered(native vpntunnel.Event) bool {
 	s, relay := native.ClientStream, native.Relay
-	return r != nil && native.RetainableClientStream() && relay != nil &&
+	return r != nil && r.ApplicationEndpoint == "" && r.OriginalDestination != "" && native.RetainableClientStream() && relay != nil &&
 		(native.Kind == "tcp_retired" || native.Kind == "tcp_failed") &&
 		r.NativeConnectionID == native.Destination.NativeConnectionID && r.OriginalDestination == native.Destination.OriginalDestination &&
 		r.Protocol == native.Destination.Protocol && !relay.Cancelled && relay.RetirementReason == "none" &&
@@ -128,6 +263,115 @@ func (r *tcpHostReceipt) excludes(native vpntunnel.Event) bool {
 		http.ApplicationTailBytes == 0 && http.ApplicationHandoffBytes == 0 &&
 		http.ApplicationDrainAttempted && http.ApplicationDrainEOF && http.RawDrainAttempted && http.RawDrainEOF && http.RawTailBytes == 0 &&
 		http.DrainError == "" && http.ActualCloseError == "" && http.CloseContextError == "" && http.CarrierRetirementError == ""
+}
+
+// Resolve only explicit capture-root associations of this source's original
+// binding. Native journal generation is independent of an HTTP rules revision.
+func (n *Netplane) nativeTCPRetirementForHost(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, knowledge int64) (*vpntunnel.Event, []string, error) {
+	if n.AndroidCapture == nil || host == nil || !nativeCaptureConnectionIDValid(host.NativeConnectionID) {
+		return nil, nil, nil
+	}
+	roots, err := n.DB.NetworkBindingSources(ctx, workspace, binding.BindingID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var result *vpntunnel.Event
+	refs := []string{}
+	for _, root := range roots {
+		if root.SourceKind != store.NetworkSourceAndroidNative || root.CaptureID == "" || root.TunnelID != "" || root.NativeConnectionID != "" {
+			continue
+		}
+		if root.SessionID != binding.SessionID || root.DeviceID != binding.DeviceID || root.RulesGeneration != binding.Revision ||
+			root.OwnerScope != binding.OwnerScope || root.OwnerID != binding.OwnerID || root.AttemptID != binding.AttemptID ||
+			root.SourceID != captureRootSourceID(root.CaptureID, root.SourceGeneration) {
+			return nil, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.nativeTCPRetirementForHost.1")
+		}
+		record, err := n.DB.NetworkTCPNativeReceipt(ctx, workspace, root.SourceBindingID, root.CaptureID, host.NativeConnectionID, knowledge)
+		if err != nil {
+			return nil, nil, err
+		}
+		if record == nil {
+			continue
+		}
+		if result != nil {
+			return nil, nil, errors.New("NETWORK_NATIVE_TCP_REFERENCE_CONFLICT")
+		}
+		var birth contracts.Binding
+		if _, err := n.DB.GetInWorkspace(ctx, "binding", root.SourceBindingID, workspace, &birth); err != nil {
+			return nil, nil, err
+		}
+		if !record.MatchesBinding(workspace, birth) || birth.Revision != root.SourceRulesGeneration ||
+			birth.SessionID != binding.SessionID || birth.DeviceID != binding.DeviceID || birth.OwnerScope != binding.OwnerScope || birth.OwnerID != binding.OwnerID || birth.AttemptID != binding.AttemptID ||
+			record.CaptureGeneration != root.SourceGeneration {
+			return nil, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.nativeTCPRetirementForHost.2")
+		}
+		native, err := n.verifyNativeTCPRetirement(ctx, workspace, birth, *record)
+		if err != nil {
+			return nil, nil, err
+		}
+		result = &native
+		refs = append(refs, record.EvidenceRefs...)
+	}
+	return result, refs, nil
+}
+
+func (n *Netplane) verifyNativeTCPRetirement(ctx context.Context, workspace string, binding contracts.Binding, record store.NetworkTransportEvidenceRecord) (vpntunnel.Event, error) {
+	invalid := errors.New("NETWORK_NATIVE_TCP_REFERENCE_INVALID")
+	capture, _, err := n.AndroidCapture.record(ctx, workspace, record.CaptureID)
+	if err != nil {
+		return vpntunnel.Event{}, err
+	}
+	c, o := capture.Capture, capture.Ownership
+	if c.BindingID != binding.BindingID || c.SessionID != binding.SessionID || c.Owner.Generation != record.CaptureGeneration || c.Owner.DeviceID != binding.DeviceID ||
+		binding.OwnerScope == "run" && (o.Kind != "attempt" || o.RunID != binding.OwnerID || o.AttemptID != binding.AttemptID) ||
+		binding.OwnerScope == "manual" && o.Kind != "manual" {
+		return vpntunnel.Event{}, invalid
+	}
+	body, item, release, err := n.Evidence.ReadOwned(ctx, record.EvidenceRefs[0], workspace)
+	if err != nil {
+		return vpntunnel.Event{}, err
+	}
+	defer release()
+	var original nativeTCPRetirementEvidence
+	if item.Kind != "network_native_tcp_retirement" || item.Hash != record.MetadataHash || digest.Hash(body) != item.Hash ||
+		contracts.DecodeJSON(body, &original) != nil || !original.MatchesBinding(workspace, binding) || original.TunnelID != "" || original.NativeConnectionID != "" ||
+		original.Owner != c.Owner || !reflect.DeepEqual(original.Ownership, capture.Ownership) || original.PlanHash == "" || original.PlanHash != capture.Plan.PlanHash {
+		return vpntunnel.Event{}, invalid
+	}
+	seen, connections := map[string]bool{}, map[string]bool{}
+	var result vpntunnel.Event
+	found := false
+	after, err := captureSequence(c.EventAfter)
+	if err != nil {
+		return result, err
+	}
+	for _, raw := range original.NativeEvents {
+		sequence, err := captureSequence(raw.Sequence)
+		var native vpntunnel.Event
+		if err != nil || sequence <= 0 || sequence > after || seen[raw.Sequence] || digest.Hash([]byte(raw.EventJson)) != raw.Sha256 ||
+			contracts.DecodeJSON([]byte(raw.EventJson), &native) != nil || !nativeNaturalTCPRetirement(native) || connections[native.Destination.NativeConnectionID] {
+			return result, invalid
+		}
+		seen[raw.Sequence], connections[native.Destination.NativeConnectionID] = true, true
+		if raw.Sequence != record.NativeEventSequence {
+			continue
+		}
+		if native.Destination.NativeConnectionID != record.NativeConnectionID {
+			return result, invalid
+		}
+		var stored contracts.NativeNetworkCaptureEvent
+		if _, err := n.DB.GetInWorkspace(ctx, "android_capture_event", record.CaptureID+":"+raw.Sequence, workspace, &stored); err != nil {
+			return result, err
+		}
+		if stored != raw {
+			return result, invalid
+		}
+		result, found = native, true
+	}
+	if !found {
+		return result, invalid
+	}
+	return result, nil
 }
 
 func preapplicationBindingGuard(workspace string, binding contracts.Binding) store.Doc {
@@ -286,6 +530,7 @@ type requestSourceGap struct {
 	Transport                       *vpntunnel.Event          `json:"transport,omitempty"`
 	NativeEventGaps                 []requestNativeGap        `json:"nativeEventGaps"`
 	Protocol                        string                    `json:"protocol"`
+	ConnectAuthority                string                    `json:"connectAuthority"`
 	TLSPreapplication               *tlsPreapplicationFailure `json:"tlsPreapplication,omitempty"`
 	TLSPreapplicationEvidenceRef    string                    `json:"tlsPreapplicationEvidenceRef,omitempty"`
 	TLSPreapplicationSha256         string                    `json:"tlsPreapplicationSha256,omitempty"`
@@ -311,6 +556,13 @@ func (n *Netplane) requestCaptureCoverage(ctx context.Context, workspace, bindin
 // from a later finite native prefix to this window. Unbounded stream and loss
 // facts remain effective until their own request-domain proof resolves them.
 func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, bindingID string, after, through, knowledgeThrough int64, plan *rulePlan) (requestCoverage, error) {
+	var target contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &target); err != nil {
+		return requestCoverage{}, err
+	}
+	return n.requestSourceCoverage(ctx, workspace, target, after, through, knowledgeThrough, plan)
+}
+func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, workspace, bindingID string, after, through, knowledgeThrough int64, plan *rulePlan, association []store.NetworkBindingSource) (requestCoverage, error) {
 	result := requestCoverage{}
 	gap, err := n.DB.NetworkCaptureGap(ctx, workspace, bindingID, after, knowledgeThrough)
 	if err != nil || !gap {
@@ -332,13 +584,17 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 		if known {
 			return receipt, nil
 		}
-		r, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, bindingID, connection, knowledgeThrough)
+		owner, err := n.transportSourceBinding(ctx, workspace, binding, connection, "")
+		if err != nil {
+			return nil, err
+		}
+		r, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, owner.BindingID, connection, knowledgeThrough)
 		if err != nil {
 			return nil, err
 		}
 		if r != nil {
-			if !r.MatchesBinding(workspace, binding) {
-				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+			if !r.MatchesBinding(workspace, owner) {
+				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.1")
 			}
 			receipt, err = n.verifyTCPHostReceipt(ctx, workspace, *r)
 			if err != nil {
@@ -348,6 +604,20 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 		}
 		hostReceipts[connection] = receipt
 		return receipt, nil
+	}
+	hostCaptureTerminal := func(receipt *tcpHostReceipt) (*hostCaptureTCPTerminal, bool, error) {
+		if receipt == nil {
+			return nil, false, nil
+		}
+		captureID, hostSource, err := n.hostCaptureSourceForTransport(ctx, workspace, binding, association, receipt.TunnelID, receipt.NativeConnectionID)
+		if err != nil || !hostSource {
+			return nil, hostSource, err
+		}
+		terminal, err := n.hostCaptureTCPTerminalForBinding(ctx, workspace, binding, captureID, receipt.NativeConnectionID)
+		if err != nil || terminal == nil || !terminal.hostWireMatches(receipt) {
+			return nil, true, err
+		}
+		return terminal, true, nil
 	}
 	emptyTLS := func(native vpntunnel.Event) (bool, error) {
 		if !native.RetainableClientStream() || native.Relay == nil {
@@ -376,6 +646,13 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 			native != nil && !receipt.nativeClientPrefixDelivered(*native) {
 			return false, nil
 		}
+		terminal, hostSource, err := hostCaptureTerminal(receipt)
+		if err != nil {
+			return false, err
+		}
+		if hostSource && terminal == nil {
+			return false, nil
+		}
 		if valid, known := httpRequests[connection]; known {
 			return valid, nil
 		}
@@ -390,13 +667,20 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 			httpRequests[connection] = false
 			return false, nil
 		}
-		valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, binding, receipt, admitted, plan)
+		var receiptBinding contracts.Binding
+		if _, err = n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &receiptBinding); err != nil {
+			return false, err
+		}
+		valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, admitted, plan, false)
 		if err != nil {
 			return false, err
 		}
 		httpRequests[connection] = valid
 		if valid {
 			for _, ref := range append(requestRefs, hostRecords[connection].EvidenceRefs...) {
+				refs[ref] = true
+			}
+			for _, ref := range hostCaptureTCPTerminalEvidenceRefs(terminal) {
 				refs[ref] = true
 			}
 		}
@@ -409,13 +693,17 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 		if r, ok := proofs[connection]; ok {
 			return r, nil
 		}
-		r, err := n.DB.NetworkTransportInitialChunk(ctx, workspace, bindingID, connection, knowledgeThrough)
+		owner, err := n.transportSourceBinding(ctx, workspace, binding, connection, "")
+		if err != nil {
+			return nil, err
+		}
+		r, err := n.DB.NetworkTransportInitialChunk(ctx, workspace, owner.BindingID, connection, knowledgeThrough)
 		if err != nil {
 			return nil, err
 		}
 		if r != nil {
-			if !r.MatchesBinding(workspace, binding) {
-				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+			if !r.MatchesBinding(workspace, owner) {
+				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.2")
 			}
 			valid, err := n.verifyRequestDomainExclusion(ctx, workspace, *r)
 			if err != nil {
@@ -445,6 +733,9 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 			if err := contracts.DecodeJSON(event.Body, &source); err != nil {
 				return result, err
 			}
+			if association != nil && !sourceGapAssociated(source, association) {
+				continue
+			}
 			if source.SessionID != binding.SessionID || source.BindingID != bindingID || source.DeviceID != binding.DeviceID {
 				result.Gap = true
 				return result, nil
@@ -465,6 +756,105 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 				}
 			}
 			switch source.Reason {
+			case "http_tunnel_drain_failed":
+				if source.Generation != binding.Revision || source.CaptureSourceID == "" || source.TunnelID != source.CaptureSourceID || source.NativeConnectionID != "" {
+					result.Gap = true
+					return result, nil
+				}
+				record, err := n.DB.NetworkTCPHostTunnelReceipt(ctx, workspace, bindingID, source.TunnelID, knowledgeThrough)
+				if err != nil {
+					return result, err
+				}
+				if record == nil {
+					result.Gap = true
+					return result, nil
+				}
+				if !record.MatchesBinding(workspace, binding) {
+					return result, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.3")
+				}
+				receipt, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+				if err != nil {
+					return result, err
+				}
+				if receipt.Connect == nil || receipt.Protocol != source.Protocol || receipt.Connect.Authority != source.ConnectAuthority {
+					result.Gap = true
+					return result, nil
+				}
+				prefix := receipt.http1RequestPrefix()
+				if prefix == nil {
+					result.Gap = true
+					return result, nil
+				}
+				valid, requestRefs, err := n.verifyConnectRequestDomain(ctx, workspace, binding, receipt, prefix, plan)
+				if err != nil {
+					return result, err
+				}
+				if !valid {
+					result.Gap = true
+					return result, nil
+				}
+				for _, ref := range append(requestRefs, record.EvidenceRefs...) {
+					refs[ref] = true
+				}
+			case "transparent_tunnel_cancelled":
+				receipt, err := hostReceipt(source.NativeConnectionID)
+				if err != nil {
+					return result, err
+				}
+				if receipt == nil || source.Generation != binding.Revision || source.CaptureSourceID != receipt.TunnelID || source.TunnelID != receipt.TunnelID || source.Protocol != receipt.Protocol {
+					result.Gap = true
+					return result, nil
+				}
+				terminal, hostSource, err := hostCaptureTerminal(receipt)
+				if err != nil {
+					return result, err
+				}
+				if hostSource {
+					if terminal == nil {
+						result.Gap = true
+						return result, nil
+					}
+					valid, requestRefs, err := n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)
+					if err != nil {
+						return result, err
+					}
+					if !valid {
+						result.Gap = true
+						return result, nil
+					}
+					for _, ref := range append(append(requestRefs, hostCaptureTCPTerminalEvidenceRefs(terminal)...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
+						refs[ref] = true
+					}
+					continue
+				}
+				native, nativeRefs, err := n.nativeTCPRetirementForHost(ctx, workspace, binding, receipt, knowledgeThrough)
+				if err != nil {
+					return result, err
+				}
+				if native == nil {
+					result.Gap = true
+					return result, nil
+				}
+				prefix := receipt.http1RequestPrefixWithNative(native)
+				if prefix == nil {
+					result.Gap = true
+					return result, nil
+				}
+				var receiptBinding contracts.Binding
+				if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &receiptBinding); err != nil {
+					return result, err
+				}
+				valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, prefix.AdmittedRequests, plan, true)
+				if err != nil {
+					return result, err
+				}
+				if !valid {
+					result.Gap = true
+					return result, nil
+				}
+				for _, ref := range append(append(requestRefs, nativeRefs...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
+					refs[ref] = true
+				}
 			case "http_tunnel_tls_handshake_failed", "transparent_http_capture_incomplete":
 				if source.Reason == "transparent_http_capture_incomplete" {
 					valid, err := httpRequestPrefix(source.NativeConnectionID, &source, nil)
@@ -498,20 +888,38 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 					result.Gap = true
 					return result, nil
 				}
-			case "harmony_transport_undecoded":
-				if n.HarmonyCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil {
+			case "harmony_transport_undecoded", "ios_packet_transport_undecoded":
+				if source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil {
 					result.Gap = true
 					return result, nil
 				}
-				r, _, err := n.HarmonyCapture.record(ctx, workspace, source.CaptureID)
-				if err != nil {
-					return result, err
+				var owner contracts.NativeNetworkCaptureOwner
+				var carrierID, sourceBindingID, runID, attemptID string
+				if source.Reason == "harmony_transport_undecoded" {
+					if n.HarmonyCapture == nil {
+						result.Gap = true
+						return result, nil
+					}
+					r, _, err := n.HarmonyCapture.record(ctx, workspace, source.CaptureID)
+					if err != nil {
+						return result, err
+					}
+					owner, carrierID, sourceBindingID, runID, attemptID = r.Plan.Owner, r.CarrierID, r.BindingID, r.RunID, r.AttemptID
+				} else {
+					if n.IOSPacketCapture == nil {
+						result.Gap = true
+						return result, nil
+					}
+					r, _, err := n.IOSPacketCapture.record(ctx, workspace, source.CaptureID)
+					if err != nil {
+						return result, err
+					}
+					owner, carrierID, sourceBindingID, runID, attemptID = r.Plan.Owner, r.CarrierID, r.BindingID, r.RunID, r.AttemptID
 				}
-				o := r.Plan.Owner
-				if o.NetworkSessionID != binding.SessionID || o.DeviceID != binding.DeviceID || o.Generation != source.Generation || r.CarrierID != source.CarrierID ||
-					binding.OwnerScope == "run" && (r.BindingID != bindingID || r.RunID != binding.OwnerID || r.AttemptID != binding.AttemptID) ||
-					binding.OwnerScope == "manual" && r.AttemptID != "" {
-					return result, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+				if owner.NetworkSessionID != binding.SessionID || owner.DeviceID != binding.DeviceID || owner.Generation != source.Generation || carrierID != source.CarrierID ||
+					binding.OwnerScope == "run" && (sourceBindingID != bindingID || runID != binding.OwnerID || attemptID != binding.AttemptID) ||
+					binding.OwnerScope == "manual" && attemptID != "" {
+					return result, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.4")
 				}
 				valid, _, err := n.verifyNativePreapplicationGap(ctx, workspace, binding, source)
 				if err != nil {
@@ -535,7 +943,7 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 				if c.BindingID != bindingID || c.SessionID != binding.SessionID || c.Owner.DeviceID != binding.DeviceID || c.Owner.Generation != source.Generation ||
 					binding.OwnerScope == "run" && (o.Kind != "attempt" || o.RunID != binding.OwnerID || o.AttemptID != binding.AttemptID) ||
 					binding.OwnerScope == "manual" && o.Kind != "manual" {
-					return result, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+					return result, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.requestCaptureSourceWindowCoverage.5")
 				}
 				if retirement := source.NativeSourceRetirement; retirement != nil {
 					// Validate the immutable receipt against this exact capture owner. The
@@ -638,6 +1046,22 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 	return result, nil
 }
 
+func (n *Netplane) verifyHostCaptureCancelledRequestDomain(ctx context.Context, workspace string, receipt *tcpHostReceipt, plan *rulePlan) (bool, []string, error) {
+	var admitted int64
+	if prefix := receipt.http2RequestPrefixForHostTerminal(); prefix != nil {
+		admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
+	} else if prefix := receipt.http1RequestPrefixForHostTerminal(); prefix != nil {
+		admitted = prefix.AdmittedRequests
+	} else {
+		return false, nil, nil
+	}
+	var receiptBinding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &receiptBinding); err != nil {
+		return false, nil, err
+	}
+	return n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, admitted, plan, true)
+}
+
 // The existing attempt finalizer hands these immutable producer facts to its
 // report manifest, including observations that did not create a recording.
 func (n *Netplane) preapplicationGapEvidenceRefs(ctx context.Context, workspace string, binding contracts.Binding) ([]string, error) {
@@ -666,7 +1090,7 @@ func (n *Netplane) preapplicationGapEvidenceRefs(ctx context.Context, workspace 
 				continue
 			}
 			if source.SessionID != binding.SessionID || source.BindingID != binding.BindingID || source.DeviceID != binding.DeviceID {
-				return refs, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+				return refs, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_coverage.preapplicationGapEvidenceRefs.1")
 			}
 			if source.TLSPreapplicationEvidenceRef != "" {
 				if source.Generation != binding.Revision || !source.TLSPreapplication.matches(source) {

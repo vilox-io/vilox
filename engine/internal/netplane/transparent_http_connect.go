@@ -186,6 +186,7 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	}
 	child := newTransparentIngress(t.n, t.l, t.c, "http", t.original)
 	child.nativeConnectionID = t.nativeConnectionID
+	child.applicationEndpoint = t.applicationEndpoint
 	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname()}
 	child.transport.MaxConnsPerHost = 1
 	source = &transparentSourceConn{Conn: source, owner: child}

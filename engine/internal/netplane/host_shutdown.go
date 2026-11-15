@@ -16,6 +16,15 @@ func (n *Netplane) stopSessionHost(ctx context.Context, id string) error {
 		n.mu.Unlock()
 		return nil
 	}
+	n.mu.Unlock()
+	return n.stopCapturedSessionHost(ctx, l)
+}
+
+// The caller captures the original listener under mu. Closing its producers
+// must not select a replacement listener by session ID after that check.
+func (n *Netplane) stopCapturedSessionHost(ctx context.Context, l *listener) error {
+	n.mu.Lock()
+	id := l.session.SessionID
 	l.retiring = true
 	endpoints := []*attemptEndpoint{}
 	connections := []*boundConn{}
@@ -81,6 +90,31 @@ func (n *Netplane) stopCaptureCarrierHosts(ctx context.Context) error {
 		persist, cancel := capturePersistence(ctx)
 		result = errors.Join(result, n.DB.Append(persist, r.info.WorkspaceID, "network.capture_host_producers_stopped", r.info.CarrierID, map[string]any{"carrierId": r.info.CarrierID, "captureSourceId": r.info.Owner.CaptureID, "facts": facts, "remoteCaptureSettled": false}))
 		cancel()
+	}
+	return result
+}
+
+// Remote SDK uncertainty does not own the lifetime of these Engine sockets.
+// Snapshot actual owned bridges; a missing map entry is never an exit proof.
+func (n *Netplane) stopHostCaptureBridges(ctx context.Context) error {
+	n.mu.Lock()
+	ids := make([]string, 0, len(n.hostCaptureBridges))
+	for id := range n.hostCaptureBridges {
+		ids = append(ids, id)
+	}
+	n.mu.Unlock()
+	var result error
+	for _, id := range ids {
+		unlock := n.lockHostCapture(id)
+		n.mu.Lock()
+		present := n.hostCaptureBridges[id] != nil
+		n.mu.Unlock()
+		// A normal close may have already joined and durably removed this exact
+		// map entry while shutdown was waiting for its entry lock.
+		if present {
+			result = errors.Join(result, n.closeHostCaptureBridge(ctx, id))
+		}
+		unlock()
 	}
 	return result
 }

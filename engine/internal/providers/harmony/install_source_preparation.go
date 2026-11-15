@@ -99,6 +99,10 @@ func (p *Provider) executeInstallationStep(ctx context.Context, r contracts.Prep
 	return result, nil
 }
 func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
+	return p.closePreparationInstallationOn(ctx, r, resource, r.BaseDevice)
+}
+
+func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
 	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
 	b, err := preparationInstallationBinding(r, test)
 	if err != nil {
@@ -113,7 +117,7 @@ func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts
 			return "", errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_NOT_CHECKPOINTED")
 		}
 		b = persisted.Binding
-		s, err = p.retireInstallation(ctx, b, providers.Run)
+		s, err = p.retireInstallationOn(ctx, b, carrier, providers.Run)
 		if err == nil && s.ProducerClosed && s.Proof != "" {
 			_, key, _, _, _ := preparationInstallationNames(test)
 			encoded, encodeErr := json.Marshal(r.BindingProof[key+"Evidence"])
@@ -121,13 +125,13 @@ func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts
 			if encodeErr != nil || json.Unmarshal(encoded, &checkpoint) != nil || checkpoint.DoneHash != s.DoneHash || !reflect.DeepEqual(checkpoint.Evidence, s.Evidence) {
 				return "", errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_NOT_CHECKPOINTED")
 			}
-			s, err = p.closeInstallationMaterial(ctx, s, providers.Run)
+			s, err = p.closeInstallationMaterialOn(ctx, s, carrier, providers.Run)
 		}
 		if err == nil && (!s.ProducerClosed || !s.MaterialClosed) {
 			err = errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
 		}
 	} else {
-		s, err = p.inspectInstallation(ctx, b)
+		s, err = p.inspectInstallationOn(ctx, b, carrier)
 		if err == nil && s.Outcome != "settled_ok" && s.Outcome != "settled_error" && s.Outcome != "retired_before_effect" {
 			err = errors.New("HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED")
 		}
@@ -138,7 +142,7 @@ func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts
 	return s.Proof, nil
 }
 
-func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (providers.PreparationResult, error) {
+func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (providers.PreparationResult, error) {
 	switch resource.Kind {
 	case "harmony_main_install_source", "harmony_test_install_source":
 	default:
@@ -153,7 +157,7 @@ func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contrac
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	s, err := p.inspectInstallation(ctx, b)
+	s, err := p.inspectInstallationOn(ctx, b, carrier)
 	if err != nil {
 		if !incompleteInstallation(err) || !sourceDirectoryIdentity(s.Binding.RootIdentity) || s.Binding.Root != sourceRoot(b.Plan) || sourceBaseHash(s.Binding.Plan) != sourceBaseHash(b.Plan) {
 			return providers.PreparationResult{}, err

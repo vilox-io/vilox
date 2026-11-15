@@ -16,7 +16,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endpoint string) (*providers.Agent, error) {
+func nativeServiceURL(endpoint string) (*url.URL, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, errors.New("ANDROID_NATIVE_SERVICE_ENDPOINT_INVALID")
@@ -25,12 +25,42 @@ func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endp
 	if err != nil || port == 0 || endpoint != "http://127.0.0.1:"+strconv.FormatUint(port, 10) {
 		return nil, errors.New("ANDROID_NATIVE_SERVICE_ENDPOINT_INVALID")
 	}
+	return u, nil
+}
+
+func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endpoint string) (*providers.Agent, error) {
+	u, err := nativeServiceURL(endpoint)
+	if err != nil {
+		return nil, err
+	}
 	// The carrier is replaceable. Hardware identity is checked on attachment;
 	// the subsequent hello verifies the actual execution session.
 	transport, err := p.pinTransport(ctx, d, "")
 	if err != nil {
 		return nil, err
 	}
+	return openNativeAgentOnTransport(endpoint, u, transport)
+}
+
+// Attachment must open the carrier it just verified, rather than resolving an
+// address again and potentially selecting a different USB or network alias.
+func (p *Provider) nativeProviderOnTransport(transport *lifecycleTransport) *providers.PlatformProvider {
+	scoped := *p.PlatformProvider
+	scoped.DialAgent = func(ctx context.Context, _ contracts.Device, endpoint string) (*providers.Agent, error) {
+		u, err := nativeServiceURL(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if err := transport.verify(ctx); err != nil {
+			return nil, err
+		}
+		return openNativeAgentOnTransport(endpoint, u, transport)
+	}
+	return &scoped
+}
+
+// The source observer has already qualified this exact carrier and boot.
+func openNativeAgentOnTransport(endpoint string, u *url.URL, transport *lifecycleTransport) (*providers.Agent, error) {
 	network, server, err := adbServerAddress()
 	if err != nil {
 		return nil, err

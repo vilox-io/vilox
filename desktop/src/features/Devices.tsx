@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useStudio } from "../StudioContext";
-import { call, requestReference, requestResultUnconfirmed, StudioError } from "../bridge";
+import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -15,6 +15,7 @@ import type {
   EvidenceItem,
   CaseDraftBase,
   NativeInput,
+  WirelessConnectResult,
 } from "../generated/protocol";
 import {
   Badge,
@@ -56,6 +57,7 @@ export function DeviceCard({
   attention,
   onDraft,
   workspaceView = "control",
+  wirelessConnection,
 }: {
   device: Device;
   preparation?: PreparationSummary;
@@ -66,6 +68,7 @@ export function DeviceCard({
   attention: () => void;
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
   workspaceView?: "control" | "inspector" | "recording";
+  wirelessConnection?: WirelessConnectResult;
 }) {
   const { deviceOccupancies, workspaces } = useStudio();
   const [preview, setPreview] = useState<"h264" | "screenshots" | null>(null);
@@ -114,6 +117,69 @@ export function DeviceCard({
   // selected node or control session starts a new local text draft.
   const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
   const [setup, setSetup] = useState(false);
+  const setupSection = useRef<HTMLDivElement>(null);
+  const [wirelessAddress, setWirelessAddress] = useState("");
+  const switchStorageKey = `vilox:wireless-switch:${workspace}:${d.deviceId}`;
+  type SwitchRequest = { reference: StudioRequestReference; address: string; preparationId: string; sessionId: string };
+  const [switchRequest, setSwitchRequest] = useState<SwitchRequest | null>(() => {
+    try {
+      const value = JSON.parse(window.localStorage.getItem(switchStorageKey) ?? "null") as SwitchRequest | null;
+      return value?.reference?.method === "device.connection.switchWireless" && value.reference.workspaceId === workspace &&
+        typeof value.reference.requestId === "string" && typeof value.address === "string" && typeof value.preparationId === "string" && typeof value.sessionId === "string" ? value : null;
+    } catch { return null; }
+  });
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const switchActive = useRef(false);
+  const [switchNotice, setSwitchNotice] = useState("");
+  useEffect(() => { if (switchRequest) setSetup(true); }, [switchRequest]);
+  useEffect(() => {
+    if (!wirelessConnection) return;
+    setSetup(true);
+    if (wirelessConnection.platform !== "ios") setWirelessAddress(wirelessConnection.target);
+  }, [wirelessConnection]);
+  useEffect(() => {
+    if (setup && wirelessConnection) {
+      setupSection.current?.scrollIntoView({ block: "start" });
+      setupSection.current?.focus({ preventScroll: true });
+    }
+  }, [setup, wirelessConnection]);
+  async function switchWireless(readOriginal = false) {
+    if (switchActive.current || !online || !readOriginal && (switchRequest || d.holdId || d.fenced || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessAddress.trim())) return;
+    const original = readOriginal ? switchRequest : { reference: requestReference("device.connection.switchWireless", workspace),
+      address: wirelessAddress.trim(), preparationId: d.preparationId ?? "", sessionId: d.control?.sessionId ?? "" };
+    if (!original) return;
+    try {
+      window.localStorage.setItem(switchStorageKey, JSON.stringify(original));
+    } catch { setSwitchNotice("无法保存原切换请求定位符，尚未发起操作。"); return; }
+    setSwitchRequest(original);
+    switchActive.current = true;
+    setSwitchBusy(true);
+    setSwitchNotice("");
+    await perform(async () => {
+      try {
+        const response = readOriginal ? await readOriginalRequest(original.reference) : null;
+        if (response?.error?.code) throw new StudioError(response.error.code, response.error.message, response.error.data, original.reference);
+        const result = response ? response.result as Device : await call("device.connection.switchWireless", workspace,
+          { deviceId: d.deviceId, address: original.address }, original.reference.requestId);
+        if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== original.sessionId)
+          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "原切换回执尚未核对到同一设备与原生会话。", { settlement: "effects_unknown" }, original.reference);
+        window.localStorage.removeItem(switchStorageKey);
+        setSwitchRequest(null);
+        setSwitchNotice("原切换请求已确认。请核对下方接入进度与当前原生控制状态；拔线后的实际操作仍须另行验证。");
+        return result;
+      } catch (reason) {
+        const effectUnknown = reason instanceof StudioError && reason.data && typeof reason.data === "object" && "settlement" in reason.data && reason.data.settlement === "effects_unknown";
+        if (!requestResultUnconfirmed(reason) && !effectUnknown && !(reason instanceof StudioError && reason.code === "WIRELESS_SWITCH_RECEIPT_UNCONFIRMED")) {
+          window.localStorage.removeItem(switchStorageKey);
+          setSwitchRequest(null);
+        }
+        setSwitchNotice(reason instanceof Error ? reason.message : "切换结果未确认；请读取原请求。");
+        throw reason;
+      }
+    });
+    switchActive.current = false;
+    setSwitchBusy(false);
+  }
   const preparationClosed=preparation?.state==="resources_closed";
   const canvasFrame = useRef<HTMLDivElement>(null);
   const acting = pendingKey === ownerKey || readingOwner === ownerKey || recordingState?.busy === true || !!recordingState?.pending;
@@ -792,9 +858,11 @@ export function DeviceCard({
         </details>
       )}
       {setup && (
-        <div className="preparation">
+        <div className="preparation" ref={setupSection} tabIndex={-1}>
           <h3>接入 {d.platform}</h3>
+          {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络载体，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
           <DevicePreparation device={d} preparation={preparation} workspace={workspace} online={online} perform={perform} />
+          {d.platform === "ios" && <p className="muted">iOS Agent 由本机 Vilox 准备执行连接时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
           <ol>
             {(d.kind === "simulator"
               ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行连接，使用 Vilox Lab 验证操作"]
@@ -803,7 +871,7 @@ export function DeviceCard({
                   "开启开发者模式并信任这台电脑",
                   "选择自己的 Apple Team，构建并安装 Vilox Agent",
                   "验证设备程序和原生操作",
-                  "需要无线使用时启用 Xcode 网络连接",
+                  "需要无线使用时在 Device Hub 完成 Apple 设置，再核对 CoreDevice 网络载体和原生通道",
                 ]
               : d.platform === "harmony"
                 ? [
@@ -834,15 +902,17 @@ export function DeviceCard({
                     artifact: String(f.get("artifact") ?? "").trim(),
                     ...(d.platform === "harmony" ? {testArtifact: String(f.get("testArtifact") ?? "")} : {}),
                     ...(teamId ? {teamId} : {}),
-                    transport: "usb",
+                    ...(d.platform === "ios"
+                      ? d.kind === "physical" ? { transport: String(f.get("transport") ?? "") } : {}
+                      : { transport: "usb" }),
                   }),
                 "准备结果已登记。",
               );
             }}
           >
             <label>
-              设备程序产物
-              <input name="artifact" required placeholder="选择已构建的本机产物路径" />
+              {d.platform === "ios" ? "Vilox Agent 安装清单" : "设备程序产物"}
+              <input name="artifact" required placeholder={d.platform === "ios" ? "选择匹配当前设备的 vilox-ios-agent-delivery.json" : "选择已构建的本机产物路径"} />
             </label>
             {d.platform === "harmony" && <label>签名测试 HAP 产物<input name="testArtifact" required placeholder="entry-ohosTest-signed.hap" /></label>}
             {d.platform === "ios" && (
@@ -851,32 +921,35 @@ export function DeviceCard({
                 <input name="teamId" />
               </label>
             )}
+            {d.platform === "ios" && d.kind === "physical" && <>
+              <label>
+                准备时要求的 Apple 连接
+                <select name="transport" required defaultValue="">
+                  <option value="" disabled>选择 USB 或无线</option>
+                  <option value="usb">USB</option>
+                  <option value="network">无线</option>
+                </select>
+              </label>
+              <p className="muted">当前 Apple 连接：{deviceCarriers(d)}。{d.presence?.basis}
+                准备前会核对所选连接；实际载体由 Apple 管理，Vilox 不会自动切换。</p>
+            </>}
             <button disabled={!online || !!d.holdId || (!!d.preparationId && !preparationClosed) || (d.fenced && !preparationClosed)}>
               准备此设备
             </button>
           </form>
 
-          <details>
+          <details open={!!wirelessConnection || !!switchRequest}>
             <summary>切换已准备的执行连接到无线载体</summary>
             <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已有 Agent 执行连接。首次接入成功不代表当前执行连接已切换。</p>
             {d.platform === "ios" ? (
               <p className="muted">
-                在 Xcode 中启用此设备的网络连接，再拔线验证 Runner
-                和原生通道。
+                Apple 管理此设备的 CoreDevice 网络连接，无需 Android/Harmony 的载体切换。请完成 Device Hub 设置，核对当前接入与原生控制；经明确授权拔线后，再验证 Runner 和实际原生操作。
               </p>
             ) : (
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  void perform(
-                    () =>
-                      call("device.connection.switchWireless", workspace, {
-                        deviceId: d.deviceId,
-                        address: String(form.get("address") ?? ""),
-                      }),
-                    "已核对网络调试与原生身份；拔线验证仍须另行完成。",
-                  );
+                  void switchWireless();
                 }}
               >
                 <label>
@@ -885,14 +958,21 @@ export function DeviceCard({
                     name="address"
                     required
                     placeholder="手机 IP:调试端口"
+                    value={wirelessAddress}
+                    disabled={switchBusy || !!switchRequest}
+                    onChange={event => setWirelessAddress(event.target.value)}
                   />
                 </label>
-                <button disabled={!online || !!d.holdId || d.fenced}>
+                <p className="muted">原接入：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并归还占用，再明确切换。</p>
+                <button disabled={!online || !!d.holdId || d.fenced || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !!switchRequest || !wirelessAddress.trim()}>
                   切换并核对原执行身份
                 </button>
               </form>
             )}
           </details>
+          {switchRequest && <div role="status"><p>原无线切换请求：<code>{switchRequest.reference.requestId}</code> · <code>{switchRequest.address}</code> · 原接入 <code>{switchRequest.preparationId}</code>。当前结果待核对；不会再次派发。</p>
+            <button type="button" disabled={!online || switchBusy} onClick={() => void switchWireless(true)}>读取原切换请求回执</button></div>}
+          {switchNotice && <p role="status">{switchNotice}</p>}
           <p className="muted">
             连接后即可观察与运行任务；抓包和 Mock 按需启用。
             重启和账号变更不会隐式执行。

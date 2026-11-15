@@ -159,6 +159,11 @@ export class NativeExecutor implements ActPort {
       readAPI = 'UiWindow.getBundleName(global focused)';
       timing.start('globalBundle');
       globalFocusedApp = await globalWindow.getBundleName(); current();
+      // Before any input, a focused window without an owner is an unready
+      // sample. The original action waits for change without admitting it.
+      if (initial && globalFocusedApp === '' && task.completedEffects === 0 && !task.inFlight) {
+        throw new NativeTargetChanged('focused window owner unavailable');
+      }
       if (typeof globalFocusedApp !== 'string' || globalFocusedApp.length === 0) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
       if (globalFocusedApp !== app) { throw new ActFailure('APP_NOT_FOREGROUND'); }
       throw new NativeTargetChanged('focused window changed between samples');

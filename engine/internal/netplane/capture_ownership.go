@@ -12,11 +12,14 @@ func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) 
 	if isExplicitProxyCapture(session) {
 		return n.explicitProxyGuardsLocked(ctx, session)
 	}
-	if isIOSSimulatorCapture(session) {
-		return n.iosSimulatorCaptureAdmissionLocked(ctx, session)
+	if isHostCapture(session) {
+		return n.hostCaptureAdmissionLocked(ctx, session)
 	}
 	if isHostRouteCapture(session) {
 		return n.hostRouteProofLocked(ctx, session)
+	}
+	if isIOSPacketCapture(session) {
+		return n.iosPacketCaptureAdmissionLocked(ctx, session)
 	}
 	var d contracts.Device
 	if _, err := n.DB.Get(ctx, "device", session.DeviceID, &d); err != nil {
@@ -46,11 +49,14 @@ func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.D
 	if isExplicitProxyCapture(s) {
 		return nil, nil
 	} // Ordinary route/endpoint closure owns these sockets.
-	if isIOSSimulatorCapture(s) {
-		return n.iosSimulatorCaptureProofLocked(ctx, s)
+	if isHostCapture(s) {
+		return n.hostCaptureProofLocked(ctx, s)
 	}
 	if isHostRouteCapture(s) {
 		return n.hostRouteProofLocked(ctx, s)
+	}
+	if isIOSPacketCapture(s) {
+		return n.iosPacketCaptureProofLocked(ctx, s)
 	}
 	if s.Capture.Facts.Platform != "harmony" {
 		return n.androidCaptureProofLocked(ctx, s)

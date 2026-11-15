@@ -129,7 +129,7 @@ func replacementSetup(t *testing.T) (*Authority, *replacementFixture, contracts.
 }
 func planReplacement(t *testing.T, a *Authority, d contracts.Device, artifact, id string) contracts.ExecutorReplacement {
 	t.Helper()
-	r, err := a.PlanExecutorReplacement(context.Background(), "w", "real-owner", id, d.DeviceID, d.PreparationID, artifact)
+	r, err := a.PlanExecutorReplacement(context.Background(), "w", "real-owner", id, d.DeviceID, d.PreparationID, artifact, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestExecutorReplacementCancelledChildReceiptRetainsOwnerAndOriginalResult(t
 func TestExecutorReplacementIDConflictAndCancelledAdmissionNeverDispatch(t *testing.T) {
 	a, p, d, artifact := replacementSetup(t)
 	frozen := planReplacement(t, a, d, artifact, "replace-fixed")
-	if _, err := a.PlanExecutorReplacement(t.Context(), "w", "real-owner", frozen.ReplacementID, d.DeviceID, "other-preparation", artifact); err == nil {
+	if _, err := a.PlanExecutorReplacement(t.Context(), "w", "real-owner", frozen.ReplacementID, d.DeviceID, "other-preparation", artifact, ""); err == nil {
 		t.Fatal("same ID accepted different scope")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
