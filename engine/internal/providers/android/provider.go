@@ -249,6 +249,9 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
+	if resource.Kind == "native_transport" && resource.ResourceID == r.PreparationID+":native_transport" && resource.OwnerScope == "studio" {
+		p.recordNativePrecloseDiagnostic(ctx, r)
+	}
 	if resource.Kind == "android_app_command" {
 		return p.closeAppCommand(ctx, r)
 	}
