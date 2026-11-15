@@ -114,43 +114,8 @@ func nativeProcessDiagnosisUnavailable(ctx context.Context, r contracts.Preparat
 }
 
 func (p *Provider) diagnoseNativeProcess(ctx context.Context, r contracts.PreparationRecord, transport *lifecycleTransport, process nativeProcessIdentity, cause error) error {
-	if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
-		return nativeProcessDiagnosisUnavailable(ctx, r, err)
-	}
-	cgroups, err := transport.shell(ctx, []string{"cat", "/proc/" + process.PID + "/cgroup"})
+	frozen, err := p.observeNativeProcessFrozen(ctx, r, transport, process)
 	if err != nil {
-		return nativeProcessDiagnosisUnavailable(ctx, r, err)
-	}
-	mounts, err := transport.shell(ctx, []string{"cat", "/proc/self/mountinfo"})
-	if err != nil {
-		return nativeProcessDiagnosisUnavailable(ctx, r, err)
-	}
-	eventsPath, err := nativeCgroupEventsPath(cgroups, mounts)
-	if err != nil {
-		return nativeProcessDiagnosisUnavailable(ctx, r, err)
-	}
-	events, err := transport.shell(ctx, []string{"cat", eventsPath})
-	if err != nil {
-		return nativeProcessDiagnosisUnavailable(ctx, r, err)
-	}
-	frozen, seen := false, false
-	for _, line := range strings.Split(strings.TrimSpace(string(events)), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "frozen" {
-			if seen || fields[1] != "0" && fields[1] != "1" {
-				return nativeProcessDiagnosisUnavailable(ctx, r, errors.New("ANDROID_NATIVE_PROCESS_FREEZER_STATE_INVALID"))
-			}
-			frozen, seen = fields[1] == "1", true
-		}
-	}
-	if !seen {
-		return nativeProcessDiagnosisUnavailable(ctx, r, errors.New("ANDROID_NATIVE_PROCESS_FREEZER_STATE_UNAVAILABLE"))
-	}
-	currentGroups, err := transport.shell(ctx, []string{"cat", "/proc/" + process.PID + "/cgroup"})
-	if err != nil || string(currentGroups) != string(cgroups) {
-		return nativeProcessDiagnosisUnavailable(ctx, r, errors.Join(errors.New("ANDROID_NATIVE_PROCESS_CGROUP_CHANGED_OR_UNCONFIRMED"), err))
-	}
-	if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
 		return nativeProcessDiagnosisUnavailable(ctx, r, err)
 	}
 	if !frozen {
@@ -159,6 +124,50 @@ func (p *Provider) diagnoseNativeProcess(ctx context.Context, r contracts.Prepar
 	slog.WarnContext(ctx, "Native preparation process is frozen", "deviceId", r.DeviceID, "preparationId", r.PreparationID,
 		"sourcePreparationId", process.PreparationID, "sessionId", process.SessionID, "pid", process.PID, "uid", process.UID, "startTicks", process.StartTicks)
 	return &providers.PrepareError{Code: errNativeProcessFrozen.Error(), Cause: errors.Join(cause, errNativeProcessFrozen)}
+}
+
+// Both identity checks must succeed before the sampled freezer state is usable.
+func (p *Provider) observeNativeProcessFrozen(ctx context.Context, r contracts.PreparationRecord, transport *lifecycleTransport, process nativeProcessIdentity) (bool, error) {
+	if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
+		return false, err
+	}
+	cgroups, err := transport.shell(ctx, []string{"cat", "/proc/" + process.PID + "/cgroup"})
+	if err != nil {
+		return false, err
+	}
+	mounts, err := transport.shell(ctx, []string{"cat", "/proc/self/mountinfo"})
+	if err != nil {
+		return false, err
+	}
+	eventsPath, err := nativeCgroupEventsPath(cgroups, mounts)
+	if err != nil {
+		return false, err
+	}
+	events, err := transport.shell(ctx, []string{"cat", eventsPath})
+	if err != nil {
+		return false, err
+	}
+	frozen, seen := false, false
+	for _, line := range strings.Split(strings.TrimSpace(string(events)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "frozen" {
+			if seen || fields[1] != "0" && fields[1] != "1" {
+				return false, errors.New("ANDROID_NATIVE_PROCESS_FREEZER_STATE_INVALID")
+			}
+			frozen, seen = fields[1] == "1", true
+		}
+	}
+	if !seen {
+		return false, errors.New("ANDROID_NATIVE_PROCESS_FREEZER_STATE_UNAVAILABLE")
+	}
+	currentGroups, err := transport.shell(ctx, []string{"cat", "/proc/" + process.PID + "/cgroup"})
+	if err != nil || string(currentGroups) != string(cgroups) {
+		return false, errors.Join(errors.New("ANDROID_NATIVE_PROCESS_CGROUP_CHANGED_OR_UNCONFIRMED"), err)
+	}
+	if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
+		return false, err
+	}
+	return frozen, nil
 }
 
 // Resolve the unified cgroup through its actual filesystem mount. Cgroup v1,
