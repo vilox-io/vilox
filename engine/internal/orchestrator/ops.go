@@ -759,7 +759,8 @@ func captureExecutedAssertion(check contracts.CheckResult, requests ...executedC
 	}
 	params, authored := map[string]any{}, map[string]any{}
 	for key, value := range r.params {
-		if branch != "visual" || key != "evidenceId" && key != "hash" {
+		derived := branch == "visual" && (key == "evidenceId" || key == "hash") || branch == "agent" && key == "evidenceRoles"
+		if !derived {
 			authored[key] = value
 		}
 		if key != "obligationId" && key != "actual" {

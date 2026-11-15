@@ -29,6 +29,29 @@ test('自绘：原生画布嵌入声明式 UI，点击与重置保留画面证�
   await expect(id(context, 'lab-render-taps'), 'reset').toHaveText('Custom taps: 0');
 });
 
+test('自绘：双图审查使用同次运行的点击前后观察', {
+  requires: {
+    before: 'ui', after: 'ui',
+    comparison: { source: 'visual', sourceStrength: 'model-review' },
+  },
+}, async context => {
+  await open(context, 'render');
+  await expect(id(context, 'lab-render-taps'), 'before').toHaveText('Custom taps: 0');
+  const reference = await context.ui.observe({ projection: 'combined' }) as { obsId: string };
+  await id(context, 'lab-render-surface').click();
+  await expect(id(context, 'lab-render-taps'), 'after').toHaveText('Custom taps: 1');
+  const current = await context.ui.observe({ projection: 'combined' }) as { obsId: string };
+  await context.agent.check(
+    'Compare the supplied REFERENCE and CURRENT screenshots. Both must show the Vilox Lab custom rendering page. ' +
+    'The visible Custom taps counter must change from 0 in REFERENCE to 1 in CURRENT. ' +
+    'Cite both screenshots. If either counter cannot be read, keep the comparison unverified.',
+    'comparison', { observations: {
+      current: { observationId: current.obsId },
+      reference: { observationId: reference.obsId },
+    } },
+  );
+});
+
 test('组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态', {
   requires: { tab: 'ui', banner: 'ui', sheet: 'ui', tabPreserved: 'ui', bannerPreserved: 'ui' },
 }, async context => {
