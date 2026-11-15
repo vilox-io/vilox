@@ -25,7 +25,7 @@ func (r *tcpHostReceipt) http2RequestPrefixForHostTerminal() *http2RequestPrefix
 }
 
 func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2RequestPrefixFacts {
-	if r == nil || !requestBounded && r.Cancelled || requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled") ||
+	if r == nil || !requestBounded && r.Cancelled || requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled" && r.Terminal != "transparent_http_drain_failed") ||
 		requestBounded && r.Connect != nil || r.CloseError != "" || !requestBounded && r.Terminal != "transparent_http_drain_failed" ||
 		(r.Protocol != "http" && r.Protocol != "tls") || !r.Wire.ReadEOF || r.Wire.ReadError != "" ||
 		r.Protocol == "tls" && (!r.TLSHandshakeComplete || !r.TLSRecordBoundaries) {
@@ -46,7 +46,6 @@ func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2
 		ApplicationHandoffBytes         int64           `json:"applicationHandoffBytes"`
 		ApplicationHandoffError         string          `json:"applicationHandoffError"`
 		RawTailBytes                    int64           `json:"rawTailBytes"`
-		DrainError                      string          `json:"drainError"`
 		ActualCloseError                string          `json:"actualCloseError"`
 		CloseContextError               string          `json:"closeContextError"`
 		CarrierRetirementError          string          `json:"carrierRetirementError"`
@@ -59,32 +58,43 @@ func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2
 	if contracts.DecodeJSON(scope.HTTPRetirement, &http) != nil || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || !http.ApplicationReadEOF ||
 		http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
 		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || http.ActualCloseError != "" ||
-		http.CloseContextError != "" || http.CarrierRetirementError != "" ||
-		// Only the framing owner's merged response-stream condition may differ
-		// from request completeness. A joined IO/deadline/parser error cannot.
-		http.DrainError != "HTTP2_STREAM_TERMINATION_UNCONFIRMED" {
+		http.CloseContextError != "" || http.CarrierRetirementError != "" {
 		return nil
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(http.ProtocolTerminalFacts.RequestPrefix, &fields) != nil {
 		return nil
 	}
-	for _, name := range []string{"producer", "clientBytes", "clientSha256", "clientPrefaceBytes", "incomingFrames", "clientFrameBoundary", "lastFrameAcknowledged", "admittedRequestStreams", "completedRequestStreams", "unfinishedRequestStreams", "unfinishedResponseStreams", "lastAdmittedStreamId", "streamFactsComplete", "protocolError", "protocolErrors", "unfinishedStreams"} {
+	for _, name := range []string{"producer", "clientBytes", "clientSha256", "clientPrefaceBytes", "incomingFrames", "clientFrameBoundary", "lastFrameAcknowledged", "admittedRequestStreams", "completedRequestStreams", "unfinishedRequestStreams", "unfinishedResponseStreams", "lastAdmittedStreamId", "streamFactsComplete", "protocolError", "protocolErrors", "requestProtocolErrors", "responseProtocolErrors", "requestSourceError", "unfinishedStreams"} {
 		if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
 			return nil
 		}
 	}
 	var prefix http2RequestPrefixFacts
-	if contracts.DecodeJSON(http.ProtocolTerminalFacts.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http2_client_request_prefix_v1" ||
+	if contracts.DecodeJSON(http.ProtocolTerminalFacts.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http2_client_request_prefix_v2" ||
+		prefix.RequestSourceError == nil || *prefix.RequestSourceError != "" || len(prefix.RequestProtocolErrors) != 0 ||
 		prefix.ClientBytes <= 24 ||
 		len(prefix.ClientSHA256) != 64 || strings.Trim(prefix.ClientSHA256, "0123456789abcdef") != "" ||
 		prefix.ClientPrefaceBytes != 24 || prefix.IncomingFrames <= 0 || !prefix.ClientFrameBoundary || !prefix.LastFrameAcknowledged ||
-		!prefix.StreamFactsComplete || prefix.ProtocolError || len(prefix.ProtocolErrors) != 0 ||
+		!prefix.StreamFactsComplete || prefix.ProtocolError != (len(prefix.ResponseProtocolErrors) != 0) ||
 		prefix.AdmittedRequestStreams < 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
 		prefix.UnfinishedRequestStreams < 0 || requestBounded && prefix.UnfinishedRequestStreams != 0 ||
 		prefix.AdmittedRequestStreams-prefix.CompletedRequestStreams != int64(prefix.UnfinishedRequestStreams) ||
 		prefix.UnfinishedResponseStreams < 0 || len(prefix.UnfinishedStreams) == 0 {
 		return nil
+	}
+	// The merged failure is retained. Every reported protocol error must have
+	// positive response-direction provenance; unknown CountError stays on the
+	// request side. The source owner separately proves no joined IO error.
+	for kind, count := range prefix.ProtocolErrors {
+		if count <= 0 || prefix.ResponseProtocolErrors[kind] != count {
+			return nil
+		}
+	}
+	for _, count := range prefix.ResponseProtocolErrors {
+		if count <= 0 {
+			return nil
+		}
 	}
 	if len(http.HTTP1RequestPrefix) == 0 {
 		// Keep the pure-H2 domain strict: no synthetic Upgrade stream or H1

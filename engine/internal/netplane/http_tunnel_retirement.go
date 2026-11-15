@@ -509,7 +509,7 @@ func (c *retiringTunnelHTTPConn) Write(b []byte) (int, error) {
 	if c.http2 != nil {
 		c.http2.observe(b[:n], false)
 		if err != nil || n != len(b) {
-			c.http2.countError("write_failed")
+			c.http2.responseWriteError()
 		}
 	}
 	return n, err
@@ -691,6 +691,10 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			gate.raw.close()
 			c.http2Gate = nil
 		}
+		// Keep source/deadline/parser errors separate before merging the H2
+		// owner's original bidirectional protocol verdict. A request-domain
+		// consumer must never classify errors by splitting drainErr's text.
+		requestSourceErr := errors.Join(c.result.drainErr, err)
 		if c.http2 != nil {
 			terminal, facts, protocolErr := c.http2.terminal()
 			err = errors.Join(err, protocolErr)
@@ -738,18 +742,23 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			c.ctx.Err() == nil && !hijacked {
 			idleReadErr = readErr
 		} else {
-			err = errors.Join(err, separateCarrier(readErr))
+			failure := separateCarrier(readErr)
+			err = errors.Join(err, failure)
+			requestSourceErr = errors.Join(requestSourceErr, failure)
 		}
 		// Only this successful deadline handoff from a cleared deadline can
 		// explain the joined reader's OS deadline error. Preserve the raw error
 		// in applicationHandoffError; other timeouts remain capture failures.
 		if handoffErr != nil && !errors.Is(handoffErr, io.EOF) && !(ownedReadInterrupt && errors.Is(handoffErr, os.ErrDeadlineExceeded)) {
-			err = errors.Join(err, separateCarrier(handoffErr))
+			failure := separateCarrier(handoffErr)
+			err = errors.Join(err, failure)
+			requestSourceErr = errors.Join(requestSourceErr, failure)
 		}
 		if err == nil {
 			if secure := tunnelHTTPUnderlyingTLS(c.Conn); secure != nil {
 				stage = "tls_close_write"
 				err = separateCarrier(secure.CloseWrite())
+				requestSourceErr = errors.Join(requestSourceErr, err)
 			}
 		}
 		if err == nil {
@@ -759,6 +768,7 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			if err == nil {
 				err = separateCarrier(writer.CloseWrite())
 			}
+			requestSourceErr = errors.Join(requestSourceErr, err)
 		}
 		var applicationTail, rawTail int64
 		applicationEOF, rawEOF := false, false
@@ -774,12 +784,14 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			applicationTail, err = io.Copy(applicationWriter, c.Conn)
 			applicationEOF = err == nil
 			err = separateCarrier(err)
+			requestSourceErr = errors.Join(requestSourceErr, err)
 			if err == nil && c.physical != c.Conn {
 				stage = "raw_drain"
 				rawAttempted = true
 				rawTail, err = io.Copy(rawDigest, c.physical)
 				rawEOF = err == nil
 				err = separateCarrier(err)
+				requestSourceErr = errors.Join(requestSourceErr, err)
 			}
 		}
 		c.mu.Lock()
@@ -806,6 +818,15 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		}
 		if c.result.applicationTailBytes != 0 || c.result.rawTailBytes != 0 {
 			c.result.drainErr = errors.Join(c.result.drainErr, errors.New("HTTP_TUNNEL_UNPARSED_TAIL"))
+		}
+		if c.http2 != nil {
+			prefix := c.result.protocolTerminalFacts["requestPrefix"].(http2RequestPrefixFacts)
+			message := ""
+			if failure := errors.Join(requestSourceErr, idleReadErr, c.result.closeContextErr); failure != nil {
+				message = failure.Error()
+			}
+			prefix.RequestSourceError = &message
+			c.result.protocolTerminalFacts["requestPrefix"] = prefix
 		}
 		c.mu.Unlock()
 		c.closeSocket()
