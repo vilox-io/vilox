@@ -43,7 +43,7 @@ type tunnelHTTPRetirement struct {
 	http1ReadInterruptErr           error
 	http1IdleRead                   *http1IdleReadFacts
 	http1IdleReadErr                error
-	httpConnectRetirement           map[string]any
+	httpConnectRetirement           *connectProtocolRetirement
 	applicationReadBytes            int64
 	applicationReadEOF              bool
 	applicationReadErr              error
@@ -65,6 +65,7 @@ type tunnelHTTPRetirement struct {
 	closeContextErr                 error
 	applicationTailSHA256           string
 	rawTailSHA256                   string
+	http1ApplicationReadSHA256      string
 	http1RequestPrefix              *http1RequestPrefixFacts
 	h2cUpgrade                      *httpH2CUpgradeFacts
 }
@@ -104,6 +105,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	}
 	if r.h2cUpgrade != nil {
 		facts["h2cUpgrade"] = r.h2cUpgrade
+	}
+	if r.http1ApplicationReadSHA256 != "" {
+		facts["http1ApplicationReadSha256"] = r.http1ApplicationReadSHA256
 	}
 	if r.http1RequestPrefix != nil {
 		facts["http1RequestPrefix"] = r.http1RequestPrefix
@@ -180,6 +184,8 @@ type retiringTunnelHTTPConn struct {
 	closeOnce         sync.Once
 	stopCancellation  func() bool
 	cancelled         chan struct{}
+
+	http1ApplicationDigest hash.Hash
 }
 
 func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunnelHTTPConn {
@@ -187,7 +193,7 @@ func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunn
 	if secure := tunnelHTTPUnderlyingTLS(conn); secure != nil {
 		physical = secure.NetConn()
 	}
-	c := &retiringTunnelHTTPConn{Conn: conn, ctx: ctx, physical: physical, cancelled: make(chan struct{}), applicationTail: sha256.New()}
+	c := &retiringTunnelHTTPConn{Conn: conn, ctx: ctx, physical: physical, cancelled: make(chan struct{}), applicationTail: sha256.New(), http1ApplicationDigest: sha256.New()}
 	c.stopCancellation = context.AfterFunc(ctx, func() {
 		defer close(c.cancelled)
 		c.closeSocket()
@@ -286,6 +292,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 		}
 	}
 	if c.http1 != nil && !c.http1Upgraded {
+		_, _ = c.http1ApplicationDigest.Write(b[:n])
 		c.http1.observe(b[:n])
 	}
 	c.result.protocolReadBytes += int64(n)
@@ -450,42 +457,41 @@ func (c *retiringTunnelHTTPConn) http1HandlerAborted() {
 }
 
 type tunnelHTTPConnectRetirement struct {
-	tunnelID, authority, terminal string
-	protocolErr                   error
-	nested                        *tunnelHTTPRetirement
+	protocol    *connectProtocolRetirement
+	terminal    string
+	protocolErr error
+	nested      *tunnelHTTPRetirement
 }
 
 // CONNECT ends this HTTP parser's ownership, not the socket. Hijack has joined
 // its background reader; detach only its actual buffered bytes, then let the
 // nested protocol own all later reads, close and drain receipts.
-func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader) (net.Conn, func(tunnelHTTPConnectRetirement), error) {
+func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader, parent, child *transparentIngress, protocol *connectProtocolRetirement) (*connectProtocolInputConn, func(tunnelHTTPConnectRetirement), error) {
 	prefix := make([]byte, reader.Buffered())
 	if _, err := io.ReadFull(reader, prefix); err != nil {
 		return nil, nil, err
 	}
+	var header []byte
+	protocol.Handoff, header = c.connectHandoff(prefix, protocol.Authority, parent)
 	c.mu.Lock()
 	c.httpConnectDone = make(chan struct{})
 	done := c.httpConnectDone
 	c.mu.Unlock()
-	source := &bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}
+	source := newConnectProtocolInput(&bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}, child.ctx, header)
 	return source, func(receipt tunnelHTTPConnectRetirement) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		facts := map[string]any{"ownerTransferred": true, "handoffBytes": len(prefix), "tunnelId": receipt.tunnelID, "connectAuthority": receipt.authority}
 		if receipt.nested != nil {
-			facts["httpRetirement"] = receipt.nested.facts()
 			c.result.drainErr = errors.Join(c.result.drainErr, receipt.nested.drainErr)
 			c.result.actualCloseErr = errors.Join(c.result.actualCloseErr, receipt.nested.actualCloseErr)
 		}
 		if receipt.protocolErr != nil {
-			facts["protocolReadError"] = receipt.protocolErr.Error()
 			c.result.drainErr = errors.Join(c.result.drainErr, receipt.protocolErr)
 		}
 		if receipt.terminal != "" {
-			facts["terminalError"] = receipt.terminal
 			c.result.drainErr = errors.Join(c.result.drainErr, errors.New(receipt.terminal))
 		}
-		c.result.httpConnectRetirement = facts
+		c.result.httpConnectRetirement = receipt.protocol
 		close(done)
 	}, nil
 }
@@ -605,6 +611,9 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			c.mu.Lock()
 			if c.http1 != nil {
 				c.result.http1RequestPrefix = c.http1.finish(c.result.httpHijackCompleted && !c.http1Upgraded)
+				if !c.http1Upgraded {
+					c.result.http1ApplicationReadSHA256 = hex.EncodeToString(c.http1ApplicationDigest.Sum(nil))
+				}
 			}
 			c.mu.Unlock()
 		}()
@@ -758,7 +767,11 @@ func (c *retiringTunnelHTTPConn) Close() error {
 		if err == nil {
 			stage = "application_drain"
 			applicationAttempted = true
-			applicationTail, err = io.Copy(c.applicationTail, c.Conn)
+			var applicationWriter io.Writer = c.applicationTail
+			if c.http1 != nil && !c.http1Upgraded {
+				applicationWriter = io.MultiWriter(c.applicationTail, c.http1ApplicationDigest)
+			}
+			applicationTail, err = io.Copy(applicationWriter, c.Conn)
 			applicationEOF = err == nil
 			err = separateCarrier(err)
 			if err == nil && c.physical != c.Conn {

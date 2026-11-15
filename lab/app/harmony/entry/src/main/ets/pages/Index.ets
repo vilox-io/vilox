@@ -1,6 +1,7 @@
 import notificationManager from '@ohos.notificationManager';
 import common from '@ohos.app.ability.common';
 import { BusinessError } from '@ohos.base';
+import connection from '@ohos.net.connection';
 import { KeyboardAvoidMode } from '@ohos.arkui.UIContext';
 import { labGet, labPost, labServer, labWsEcho, labSse, labGrpcEcho, labGrpcFacts, NetResult, LabRequestCancellation, LabBodyFixture, labBodyFixture, labBodyLabel } from './LabNet';
 import {
@@ -18,6 +19,42 @@ import { ReadinessScreen } from './ReadinessScreen';
 interface ScreenDef {
   id: string;
   title: string;
+}
+
+interface LoginDiagnosticError {
+  code: number;
+  message: string;
+}
+
+interface LoginProxyDiagnostic {
+  status: string;
+  host?: string;
+  port?: number;
+  exclusionList?: string[];
+  error?: LoginDiagnosticError;
+}
+
+interface LoginDefaultNetDiagnostic {
+  status: string;
+  netId?: number;
+  error?: LoginDiagnosticError;
+}
+
+interface LoginConnectionDiagnostic {
+  status: string;
+  interfaceName?: string;
+  linkAddresses?: connection.LinkAddress[];
+  error?: LoginDiagnosticError;
+  reason?: string;
+}
+
+interface LoginNetworkDiagnostic {
+  code: number;
+  message: string;
+  scope: string;
+  httpProxy: LoginProxyDiagnostic;
+  defaultNet: LoginDefaultNetDiagnostic;
+  connectionProperties: LoginConnectionDiagnostic;
 }
 
 const SCREENS: ScreenDef[] = [
@@ -242,6 +279,7 @@ struct LoginScreen {
   @State bio: string = '';
   @State error: string = '';
   @State welcome: string = '';
+  @State loginNetworkDiagnostic: string = '';
   private previousKeyboardAvoidMode?: KeyboardAvoidMode;
 
   aboutToAppear(): void {
@@ -261,6 +299,7 @@ struct LoginScreen {
   async submit(): Promise<void> {
     this.error = '';
     this.welcome = '';
+    this.loginNetworkDiagnostic = '';
     const prior = LabAccount.token;
     LabAccount.clear();
     if (this.username.length === 0) { this.error = '请输入用户名'; return; }
@@ -272,8 +311,57 @@ struct LoginScreen {
       else if (res.code === 401) { this.error = '用户名或密码错误'; }
       else { this.error = 'HTTP ' + res.code; }
     } catch (e) {
+      const failure = e as BusinessError;
       this.error = '网络错误';
+      await this.collectLoginNetworkDiagnostic(failure);
     }
+  }
+
+  async collectLoginNetworkDiagnostic(failure: BusinessError): Promise<void> {
+    // These are post-failure process defaults, not evidence of the request's connection.
+    const diagnostic: LoginNetworkDiagnostic = {
+      code: failure.code,
+      message: failure.message,
+      scope: 'lab_process_defaults_after_failure_not_request_connection',
+      httpProxy: { status: 'pending' },
+      defaultNet: { status: 'pending' },
+      connectionProperties: { status: 'not_queried', reason: 'awaiting_default_net' },
+    };
+    this.loginNetworkDiagnostic = JSON.stringify(diagnostic);
+    try {
+      const proxy = await connection.getDefaultHttpProxy();
+      // Select non-credential fields; HttpProxy can also contain username/password.
+      diagnostic.httpProxy = {
+        status: 'succeeded', host: proxy.host, port: proxy.port, exclusionList: proxy.exclusionList,
+      };
+    } catch (e) {
+      const error = e as BusinessError;
+      diagnostic.httpProxy = { status: 'failed', error: { code: error.code, message: error.message } };
+    }
+    this.loginNetworkDiagnostic = JSON.stringify(diagnostic);
+    let network: connection.NetHandle;
+    try {
+      network = await connection.getDefaultNet();
+      diagnostic.defaultNet = { status: 'succeeded', netId: network.netId };
+    } catch (e) {
+      const error = e as BusinessError;
+      diagnostic.defaultNet = { status: 'failed', error: { code: error.code, message: error.message } };
+      diagnostic.connectionProperties = { status: 'not_queried', reason: 'getDefaultNet_failed' };
+      this.loginNetworkDiagnostic = JSON.stringify(diagnostic);
+      return;
+    }
+    diagnostic.connectionProperties = { status: 'pending' };
+    this.loginNetworkDiagnostic = JSON.stringify(diagnostic);
+    try {
+      const properties = await connection.getConnectionProperties(network);
+      diagnostic.connectionProperties = {
+        status: 'succeeded', interfaceName: properties.interfaceName, linkAddresses: properties.linkAddresses,
+      };
+    } catch (e) {
+      const error = e as BusinessError;
+      diagnostic.connectionProperties = { status: 'failed', error: { code: error.code, message: error.message } };
+    }
+    this.loginNetworkDiagnostic = JSON.stringify(diagnostic);
   }
 
   build() {
@@ -301,6 +389,9 @@ struct LoginScreen {
         Text('Bio: ' + this.bio.length + '/2000').id('lab-login-bio-count')
         Button('登录').id('lab-login-submit').onClick(() => { this.submit(); })
         if (this.error.length > 0) { Text(this.error).fontColor(Color.Red).id('lab-login-error') }
+        if (this.loginNetworkDiagnostic.length > 0) {
+          Text(this.loginNetworkDiagnostic).id('lab-login-network-diagnostic')
+        }
         if (this.welcome.length > 0) { Text('Welcome, ' + this.welcome).id('lab-login-result') }
         if (this.welcome.length > 0) {
           Button('My account').id('lab-account-open').onClick(() => { this.onPush('account'); })

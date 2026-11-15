@@ -1,0 +1,315 @@
+package netplane
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"hash"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/store"
+)
+
+const connectProtocolContract = "go_connect_protocol_retirement_v1"
+const connectProtocolLayer = "http_connect_tunnel"
+
+// This is a protocol scope inside the original TCP source. PhysicalSource's
+// wire and native journal remain owned by the outer ingress; Input never
+// claims to be another TCP stream or another offset-zero native observation.
+type connectProtocolRetirement struct {
+	Contract             string                         `json:"contract"`
+	PhysicalSource       store.NetworkTransportIdentity `json:"physicalSource"`
+	ParentTunnelID       string                         `json:"parentTunnelId"`
+	TunnelID             string                         `json:"tunnelId"`
+	Layer                string                         `json:"layer"`
+	Protocol             string                         `json:"protocol"`
+	Authority            string                         `json:"authority"`
+	Handoff              connectProtocolHandoff         `json:"handoff"`
+	Input                connectProtocolInputFacts      `json:"input"`
+	TLSHandshakeComplete bool                           `json:"tlsHandshakeComplete"`
+	TLSRecordBoundaries  bool                           `json:"tlsRecordBoundaries"`
+	HTTPRetirement       json.RawMessage                `json:"httpRetirement"`
+	DecodedRequests      int64                          `json:"decodedRequests"`
+	Cancelled            bool                           `json:"cancelled"`
+	Terminal             string                         `json:"terminal"`
+	UpstreamCloseError   string                         `json:"upstreamCloseError"`
+	ProtocolReadError    string                         `json:"protocolReadError"`
+}
+
+type connectProtocolHandoff struct {
+	OwnerTransferred   bool   `json:"ownerTransferred"`
+	ParentReadBytes    int64  `json:"parentReadBytes"`
+	HeaderBytes        int64  `json:"headerBytes"`
+	HeaderSHA256       string `json:"headerSha256"`
+	ReadAheadBytes     int64  `json:"readAheadBytes"`
+	ReadAheadSHA256    string `json:"readAheadSha256"`
+	ParsedRequests     int64  `json:"parsedRequests"`
+	AcknowledgedSHA256 string `json:"acknowledgedSha256"`
+	ParsedSHA256       string `json:"parsedSha256"`
+	Error              string `json:"error"`
+}
+
+type connectProtocolInputFacts struct {
+	Producer                string `json:"producer"`
+	ReadBytes               int64  `json:"readBytes"`
+	ReadSHA256              string `json:"readSha256"`
+	CombinedBytes           int64  `json:"combinedBytes"`
+	CombinedSHA256          string `json:"combinedSha256"`
+	ReadEOF                 bool   `json:"readEOF"`
+	ReadEOFBeforeLocalClose bool   `json:"readEOFBeforeLocalClose"`
+	ReadError               string `json:"readError"`
+	LocalCloseStarted       bool   `json:"localCloseStarted"`
+	SourceClosed            bool   `json:"sourceClosed"`
+	SourceCloseError        string `json:"sourceCloseError"`
+}
+
+// The existing request-prefix owner retains the exact bytes read by net/http.
+// Hijack has joined its background reader. Parse only the header side of the
+// actual handoff, leaving every buffered tunnel byte for the child reader.
+func (c *retiringTunnelHTTPConn) connectHandoff(prefix []byte, authority string, parent *transparentIngress) (connectProtocolHandoff, []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := connectProtocolHandoff{OwnerTransferred: true, ReadAheadBytes: int64(len(prefix)), ReadAheadSHA256: digest.Hash(prefix)}
+	h := c.http1
+	if h == nil || h.failure != "" || h.prefix.Len() < len(prefix) || !bytes.Equal(h.prefix.Bytes()[h.prefix.Len()-len(prefix):], prefix) || parent.wire == nil {
+		f.Error = "CONNECT_HEADER_BOUNDARY_UNCONFIRMED"
+		return f, nil
+	}
+	header := bytes.Clone(h.prefix.Bytes()[:h.prefix.Len()-len(prefix)])
+	f.ParentReadBytes = parent.wire.Snapshot().ReadBytes
+	f.HeaderBytes, f.HeaderSHA256 = int64(len(header)), digest.Hash(header)
+	f.AcknowledgedSHA256 = hex.EncodeToString(h.acknowledgments.Sum(nil))
+	parsed := sha256.New()
+	reader := bufio.NewReader(bytes.NewReader(header))
+	var last *http.Request
+	for {
+		if _, err := reader.Peek(1); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			f.Error = err.Error()
+			break
+		}
+		request, err := http.ReadRequest(reader)
+		if err != nil {
+			f.Error = err.Error()
+			break
+		}
+		_, readErr := io.Copy(io.Discard, request.Body)
+		closeErr := request.Body.Close()
+		if err = errors.Join(readErr, closeErr, http1RequestAcknowledgment(request, parsed)); err != nil {
+			f.Error = err.Error()
+			break
+		}
+		f.ParsedRequests++
+		last = request
+	}
+	f.ParsedSHA256 = hex.EncodeToString(parsed.Sum(nil))
+	if f.Error == "" && (last == nil || last.Method != http.MethodConnect || last.Host != authority || f.ParsedRequests != h.admitted || f.ParsedSHA256 != f.AcknowledgedSHA256 || h.bytes != f.ParentReadBytes || f.ParentReadBytes != f.HeaderBytes+f.ReadAheadBytes) {
+		f.Error = "CONNECT_HEADER_ACK_UNCONFIRMED"
+	}
+	return f, header
+}
+
+// Input observes the CONNECT tunnel exactly once, after replaying Hijack's
+// read-ahead. Seeding Combined with the actual parent headers permits a final
+// digest comparison with the one original TCP wire, without concatenating
+// hashes or retaining the whole connection.
+type connectProtocolInputConn struct {
+	net.Conn
+	ctx             context.Context
+	mu              sync.Mutex
+	facts           connectProtocolInputFacts
+	input, combined hash.Hash
+	headerBytes     int64
+}
+
+func newConnectProtocolInput(conn net.Conn, ctx context.Context, header []byte) *connectProtocolInputConn {
+	c := &connectProtocolInputConn{Conn: conn, ctx: ctx, input: sha256.New(), combined: sha256.New(), headerBytes: int64(len(header))}
+	c.facts.Producer = "go_connect_tunnel_input_v1"
+	_, _ = c.combined.Write(header)
+	return c
+}
+func (c *connectProtocolInputConn) Read(raw []byte) (int, error) {
+	n, err := c.Conn.Read(raw)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.facts.ReadBytes += int64(n)
+	_, _ = c.input.Write(raw[:n])
+	_, _ = c.combined.Write(raw[:n])
+	if errors.Is(err, io.EOF) {
+		c.facts.ReadEOF = true
+		c.facts.ReadEOFBeforeLocalClose = c.facts.ReadEOFBeforeLocalClose || !c.facts.LocalCloseStarted && c.ctx.Err() == nil
+	} else if err != nil {
+		c.facts.ReadError = errors.Join(stringError(c.facts.ReadError), err).Error()
+	}
+	return n, err
+}
+func (c *connectProtocolInputConn) Close() error {
+	c.mu.Lock()
+	c.facts.LocalCloseStarted = true
+	c.mu.Unlock()
+	err := c.Conn.Close()
+	c.mu.Lock()
+	c.facts.SourceClosed = true
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		c.facts.SourceCloseError = errors.Join(stringError(c.facts.SourceCloseError), err).Error()
+	}
+	c.mu.Unlock()
+	return err
+}
+func (c *connectProtocolInputConn) CloseWrite() error {
+	w, err := tunnelHTTPWriteCloser(c.Conn)
+	if err != nil {
+		return err
+	}
+	return w.CloseWrite()
+}
+func (c *connectProtocolInputConn) snapshot() connectProtocolInputFacts {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.facts
+	f.ReadSHA256 = hex.EncodeToString(c.input.Sum(nil))
+	f.CombinedSHA256 = hex.EncodeToString(c.combined.Sum(nil))
+	f.CombinedBytes = c.headerBytes + f.ReadBytes
+	return f
+}
+func stringError(s string) error {
+	if s == "" {
+		return nil
+	}
+	return errors.New(s)
+}
+
+// Framing consumes protocol input, while Flow source attribution consumes the
+// physical source. Keeping these separate prevents a child tunnel ID from
+// being substituted into a real TCP receipt.
+type requestInputFrontier struct {
+	ReadBytes             int64
+	ReadSHA256, ReadError string
+}
+type requestProtocolScope struct {
+	TunnelID, Protocol, OriginalDestination, ApplicationEndpoint string
+	HTTPRetirement                                               json.RawMessage
+	DecodedRequests                                              int64
+	Input                                                        requestInputFrontier
+}
+
+func (r *tcpHostReceipt) requestScope() requestProtocolScope {
+	return requestProtocolScope{TunnelID: r.TunnelID, Protocol: r.Protocol, OriginalDestination: r.OriginalDestination, ApplicationEndpoint: r.ApplicationEndpoint, HTTPRetirement: r.HTTPRetirement, DecodedRequests: r.DecodedRequests, Input: requestInputFrontier{r.Wire.ReadBytes, r.Wire.ReadSHA256, r.Wire.ReadError}}
+}
+
+func requiredJSONFields(raw json.RawMessage, names ...string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for _, name := range names {
+		if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
+			return false
+		}
+	}
+	return true
+}
+
+// Absence of the current contract is unproven. No old nested-map reader or
+// manufactured EOF/frontier is used to promote retained historical gaps.
+func (r *tcpHostReceipt) connectProtocol() *connectProtocolRetirement {
+	var envelope struct {
+		Connect json.RawMessage `json:"httpConnectRetirement"`
+	}
+	if json.Unmarshal(r.HTTPRetirement, &envelope) != nil {
+		return nil
+	}
+	raw := envelope.Connect
+	if !requiredJSONFields(raw, "contract", "physicalSource", "parentTunnelId", "tunnelId", "layer", "protocol", "authority", "handoff", "input", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal", "upstreamCloseError", "protocolReadError") {
+		return nil
+	}
+	var f connectProtocolRetirement
+	if contracts.DecodeJSON(raw, &f) != nil || f.Contract != connectProtocolContract {
+		return nil
+	}
+	var nested map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &nested)
+	if !requiredJSONFields(nested["handoff"], "ownerTransferred", "parentReadBytes", "headerBytes", "headerSha256", "readAheadBytes", "readAheadSha256", "parsedRequests", "acknowledgedSha256", "parsedSha256", "error") || !requiredJSONFields(nested["input"], "producer", "readBytes", "readSha256", "combinedBytes", "combinedSha256", "readEOF", "readEOFBeforeLocalClose", "readError", "localCloseStarted", "sourceClosed", "sourceCloseError") {
+		return nil
+	}
+	if f.PhysicalSource != r.NetworkTransportIdentity || f.ParentTunnelID != r.TunnelID || f.TunnelID == "" || f.TunnelID == r.TunnelID || f.Layer != connectProtocolLayer || f.Authority == "" || (f.Protocol != "http" && f.Protocol != "tls") || r.Protocol != "http" || r.Connect != nil {
+		return nil
+	}
+	return &f
+}
+
+func (f *connectProtocolRetirement) requestScope(r *tcpHostReceipt) (requestProtocolScope, bool) {
+	h, i := f.Handoff, f.Input
+	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || h.ParsedRequests != r.DecodedRequests || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.AcknowledgedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 ||
+		i.Producer != "go_connect_tunnel_input_v1" || i.ReadBytes <= 0 || !validLowerSHA256(i.ReadSHA256) || i.CombinedBytes != h.HeaderBytes+i.ReadBytes || i.CombinedBytes != r.Wire.ReadBytes || i.CombinedSHA256 != r.Wire.ReadSHA256 || !i.ReadEOF || !i.ReadEOFBeforeLocalClose || i.ReadError != "" || !i.LocalCloseStarted || !i.SourceClosed || i.SourceCloseError != "" || f.UpstreamCloseError != "" || f.ProtocolReadError != "" || f.Protocol == "tls" && (!f.TLSHandshakeComplete || !f.TLSRecordBoundaries) {
+		return requestProtocolScope{}, false
+	}
+	var application struct {
+		SourceIOFenced            bool   `json:"sourceIOFenced"`
+		SourceCloseAttempted      bool   `json:"sourceCloseAttempted"`
+		SourceCloseCompleted      bool   `json:"sourceCloseCompleted"`
+		SourceCancellationRetired bool   `json:"sourceCancellationRetired"`
+		SourceHandlersRetired     bool   `json:"sourceHandlersRetired"`
+		ProtocolEOF               bool   `json:"protocolReadEOF"`
+		NaturalEOF                bool   `json:"protocolReadEOFBeforeLocalClose"`
+		Bytes                     int64  `json:"applicationReadBytes"`
+		SHA256                    string `json:"http1ApplicationReadSha256"`
+	}
+	if contracts.DecodeJSON(f.HTTPRetirement, &application) != nil || !application.ProtocolEOF || !application.NaturalEOF || !application.SourceIOFenced || !application.SourceCloseAttempted || !application.SourceCloseCompleted || !application.SourceCancellationRetired || !application.SourceHandlersRetired {
+		return requestProtocolScope{}, false
+	}
+	return requestProtocolScope{TunnelID: f.TunnelID, Protocol: f.Protocol, OriginalDestination: r.OriginalDestination, ApplicationEndpoint: r.ApplicationEndpoint, HTTPRetirement: f.HTTPRetirement, DecodedRequests: f.DecodedRequests, Input: requestInputFrontier{ReadBytes: application.Bytes, ReadSHA256: application.SHA256}}, true
+}
+
+// Both the parent CONNECT requests and all child requests must be proved
+// nonmatches. A missing child, incomplete source frontier, cancellation EOF or
+// unconsumed protocol prefix remains a gap even when one selected Flow closed.
+func (n *Netplane) verifyConnectProtocolRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, parent *tcpHostReceipt, source requestSourceGap, protocol *connectProtocolRetirement, plan *rulePlan) (bool, []string, error) {
+	if protocol == nil || source.Generation != parent.Generation || source.NativeConnectionID != parent.NativeConnectionID || source.CaptureSourceID != source.TunnelID {
+		return false, nil, nil
+	}
+	parentGap := source.TunnelID == parent.TunnelID && source.Protocol == parent.Protocol && source.ParentTunnelID == "" && source.ProtocolLayer == ""
+	childGap := source.TunnelID == protocol.TunnelID && source.Protocol == protocol.Protocol && source.ParentTunnelID == parent.TunnelID && source.ProtocolLayer == protocol.Layer
+	if !parentGap && !childGap {
+		return false, nil, nil
+	}
+	scope, complete := protocol.requestScope(parent)
+	if !complete || parent.CloseError != "" || !parent.Wire.ReadEOF || parent.Wire.ReadError != "" {
+		return false, nil, nil
+	}
+	// Preserve the child owner's original terminal; only known response-side
+	// termination may be separated from its independently proved request EOF.
+	if protocol.Cancelled && protocol.Terminal != "tunnel_cancelled" || !protocol.Cancelled && protocol.Terminal != "" && protocol.Terminal != "transparent_http_drain_failed" {
+		return false, nil, nil
+	}
+	var admitted int64
+	if prefix := scope.http2RequestPrefix(protocol.Cancelled); prefix != nil {
+		admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
+	} else if prefix := scope.http1RequestPrefix(protocol.Cancelled, nil); prefix != nil {
+		if prefix.ClientBytes != scope.Input.ReadBytes || prefix.ClientSHA256 != scope.Input.ReadSHA256 {
+			return false, nil, nil
+		}
+		admitted = prefix.AdmittedRequests
+	} else {
+		return false, nil, nil
+	}
+	valid, parentRefs, err := n.verifyPublishedProtocolRequestDomain(ctx, workspace, binding, parent.NetworkTransportIdentity, parent.requestScope(), protocol.Handoff.ParsedRequests, plan, true)
+	if err != nil || !valid {
+		return false, nil, err
+	}
+	valid, childRefs, err := n.verifyPublishedProtocolRequestDomain(ctx, workspace, binding, parent.NetworkTransportIdentity, scope, admitted, plan, true)
+	if err != nil || !valid {
+		return false, nil, err
+	}
+	return true, append(parentRefs, childRefs...), nil
+}

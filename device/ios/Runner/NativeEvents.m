@@ -1172,7 +1172,7 @@ static BOOL ViloxStandardButtonOwnsPresentationHit(id<XCUIElementSnapshot> targe
 }
 
 static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *target, NSString *hit,
-                                  NSMutableArray<NSString *> *path, NSMutableArray *nativePath, NSMutableArray *targetPath,
+                                  NSMutableArray<NSString *> *path, NSMutableArray *nativePath, NSMutableArray *targetPath, NSMutableArray *hitPath,
                                   NSMutableDictionary<NSString *, NSNumber *> *occurrences, NSMutableSet<NSString *> *targetSubtree,
                                   NSHashTable *ancestors, ViloxHitTestOwnershipFacts *facts, NSError **error) {
     if (path.count >= 100 || facts->count >= 10000 || [ancestors containsObject:snapshot])
@@ -1190,6 +1190,8 @@ static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *ta
     }
     if ([identity isEqualToString:hit]) {
         facts->hitCount += 1;
+        [hitPath setArray:nativePath];
+        [hitPath addObject:snapshot];
         NSUInteger owner = [path indexOfObject:target];
         if (owner != NSNotFound) {
             facts->targetIsAncestor = YES;
@@ -1205,7 +1207,7 @@ static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *ta
     [path addObject:identity];
     [nativePath addObject:snapshot];
     for (id<XCUIElementSnapshot> child in children) {
-        if (!ViloxHitTestOwnership(child, target, hit, path, nativePath, targetPath, occurrences, targetSubtree, ancestors, facts, error)) return NO;
+        if (!ViloxHitTestOwnership(child, target, hit, path, nativePath, targetPath, hitPath, occurrences, targetSubtree, ancestors, facts, error)) return NO;
     }
     [nativePath removeLastObject];
     [path removeLastObject];
@@ -1568,9 +1570,50 @@ static BOOL ViloxControlOwnsRelatedHit(id<XCUIElementSnapshot> target, id<XCUIEl
     return ViloxCaptureReject(error, @"XCTest orphan hit parent hierarchy exceeds budget");
 }
 
-// Gesture routing admits descendants of the selected unique scroll region.
-// AX parentage proves that route even when ordinary snapshot children omit a
-// hit. Materialized nodes must agree with the same fresh tree, never override it.
+// A represented daemon hit uses the complete fresh snapshot's actual path.
+// Bind both endpoints to their native AX objects before consuming ancestry;
+// identity summaries alone cannot establish that this hit belongs to the tree.
+static NSNumber *ViloxSnapshotScrollHitOwnsRegion(id target, id hit, id source,
+                                                NSArray *targetPath, NSArray *hitPath,
+                                                NSDictionary<NSString *, NSNumber *> *occurrences, NSError **error) {
+    NSNumber *(^unavailable)(NSString *) = ^NSNumber *(NSString *stage) {
+        ViloxCaptureReject(error, stage);
+        return nil;
+    };
+    NSString *targetIdentity = ViloxAXIdentity(target), *hitIdentity = ViloxAXIdentity(hit);
+    if (!targetIdentity || !hitIdentity || targetPath.count == 0 || hitPath.count == 0)
+        return unavailable(@"XCTest scroll snapshot path unavailable");
+    for (NSArray *path in @[targetPath, hitPath]) {
+        NSString *endpointIdentity = path == targetPath ? targetIdentity : hitIdentity;
+        NSMutableSet<NSString *> *visited = [NSMutableSet new];
+        for (NSUInteger index = 0; index < path.count; index++) {
+            id element = [(id)path[index] accessibilityElement];
+            NSString *identity = ViloxAXIdentity(element);
+            if (!identity || [visited containsObject:identity] || [occurrences[identity] unsignedIntegerValue] != 1 ||
+                [element processIdentifier] != [source processID] || [element originPlatform] != [target originPlatform])
+                return unavailable(@"XCTest scroll snapshot path identity unavailable, aliased, cross-process or cycles");
+            BOOL targetIdentityEqual = [identity isEqualToString:targetIdentity];
+            BOOL hitIdentityEqual = [identity isEqualToString:hitIdentity];
+            if (targetIdentityEqual != [element isEqual:target] || hitIdentityEqual != [element isEqual:hit])
+                return unavailable(@"XCTest scroll snapshot path native equality differs");
+            if (index + 1 == path.count && ![identity isEqualToString:endpointIdentity])
+                return unavailable(@"XCTest scroll snapshot path endpoint differs");
+            [visited addObject:identity];
+        }
+    }
+    NSUInteger targetIndex = [hitPath indexOfObjectIdenticalTo:targetPath.lastObject];
+    if (targetIndex == NSNotFound) return @NO;
+    if (targetIndex + 1 != targetPath.count)
+        return unavailable(@"XCTest scroll snapshot target path differs");
+    for (NSUInteger index = 0; index < targetPath.count; index++) {
+        if (targetPath[index] != hitPath[index])
+            return unavailable(@"XCTest scroll snapshot target path differs");
+    }
+    return @YES;
+}
+
+// Only a hit omitted from the complete fresh snapshot needs an AX parent
+// query. Materialized nodes must agree with that tree, never override it.
 // A unique outside hit is known-other; contradictory or missing facts stay nil.
 static NSNumber *ViloxScrollHitOwnsRegion(id target, id hit, id source, id client,
                                      NSDictionary<NSString *, NSNumber *> *occurrences,
@@ -2842,7 +2885,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             NSMutableArray *targetPath = [NSMutableArray new];
             NSMutableDictionary *occurrences = [NSMutableDictionary new];
             NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new], targetPath, occurrences, nil, ancestors,
+            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new], targetPath, nil, occurrences, nil, ancestors,
                                                &ownership, error)) return ViloxActivationHitTestReject(error, ViloxActivationOwnershipTree, nativeError);
             if (ownership.targetCount == 0) return ViloxActivationHitTestReject(error, ViloxActivationTargetMissing, nativeError);
             if (ownership.targetCount != 1) return ViloxActivationHitTestReject(error, ViloxActivationTargetAlias, nativeError);
@@ -2921,10 +2964,11 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         if ([hit processIdentifier] == [nativeElement processIdentifier]) {
             id<XCUIElementSnapshot> root = [app snapshotWithError:error];
             ViloxHitTestOwnershipFacts ownership = {0};
+            NSMutableArray *targetPath = [NSMutableArray new], *hitPath = [NSMutableArray new];
             NSMutableDictionary *occurrences = [NSMutableDictionary new];
             NSMutableSet *targetSubtree = [NSMutableSet new];
             if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new],
-                    [NSMutableArray new], occurrences, targetSubtree,
+                    targetPath, hitPath, occurrences, targetSubtree,
                     [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality], &ownership, error))
                 return unavailable(@"XCTest scroll hit-test hierarchy unavailable");
             NSLog(@"Vilox native diagnostic: event=scroll_hit_ownership requestId=%@ node_count=%lu target_count=%lu hit_count=%lu same_identity=%d target_is_ancestor=%d hit_is_ancestor=%d",
@@ -2933,7 +2977,9 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 [hitIdentity isEqualToString:expectedIdentity], ownership.targetIsAncestor, ownership.hitIsAncestor);
             if (ownership.targetCount != 1 || ownership.hitCount > 1)
                 return unavailable(@"XCTest scroll hit-test identity ambiguous");
-            reaches = ViloxScrollHitOwnsRegion(nativeElement, hit, source, client, occurrences, targetSubtree, error);
+            reaches = ownership.hitCount == 1 ?
+                ViloxSnapshotScrollHitOwnsRegion(nativeElement, hit, source, targetPath, hitPath, occurrences, error) :
+                ViloxScrollHitOwnsRegion(nativeElement, hit, source, client, occurrences, targetSubtree, error);
             if (!reaches) return nil;
         }
         nativeError = nil;

@@ -3,6 +3,7 @@ package netplane
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -178,18 +179,21 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	record.deliveredHeaders = record.response.Header
 	record.deliveredKnown = true
 	retiring := record.request.Context().Value(tunnelHTTPRetirementKey{}).(*retiringTunnelHTTPConn)
-	source, finish, err := retiring.transferHTTPConnect(buffered.Reader)
+	child := newTransparentIngress(t.n, t.l, t.c, "http", t.original)
+	child.parentTunnelID = t.id
+	child.nativeConnectionID = t.nativeConnectionID
+	child.applicationEndpoint = t.applicationEndpoint
+	protocol := &connectProtocolRetirement{Contract: connectProtocolContract, PhysicalSource: newOpaqueCapture(t).identity, ParentTunnelID: t.id, TunnelID: child.id, Layer: connectProtocolLayer, Authority: record.request.Host}
+	input, finish, err := retiring.transferHTTPConnect(buffered.Reader, t, child, protocol)
 	if err != nil {
+		_ = child.close()
 		record.flow.Incomplete = true
 		record.flow.Error = "transparent_connect_owner_transfer_failed"
 		return true
 	}
-	child := newTransparentIngress(t.n, t.l, t.c, "http", t.original)
-	child.nativeConnectionID = t.nativeConnectionID
-	child.applicationEndpoint = t.applicationEndpoint
 	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname()}
 	child.transport.MaxConnsPerHost = 1
-	source = &transparentSourceConn{Conn: source, owner: child}
+	source := net.Conn(&transparentSourceConn{Conn: input, owner: child})
 	terminal := "transparent_connect_protocol_read_failed"
 	defer func() {
 		cancelled := child.ctx.Err() != nil
@@ -199,8 +203,25 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 		child.retire(source, terminal, cancelled)
 		child.mu.Lock()
 		retirement := child.httpRetirement
+		protocol.TLSHandshakeComplete, protocol.TLSRecordBoundaries = child.tlsHandshakeComplete, child.tlsRecordBoundaries
 		child.mu.Unlock()
-		finish(tunnelHTTPConnectRetirement{tunnelID: child.id, authority: record.request.Host, terminal: terminal, protocolErr: err, nested: retirement})
+		protocol.Protocol, protocol.Input = child.protocol, input.snapshot()
+		protocol.DecodedRequests, protocol.Cancelled, protocol.Terminal = child.requests.Load(), cancelled, terminal
+		if child.closeErr != nil {
+			protocol.UpstreamCloseError = child.closeErr.Error()
+		}
+		if err != nil {
+			protocol.ProtocolReadError = err.Error()
+		}
+		if retirement != nil {
+			var marshalErr error
+			protocol.HTTPRetirement, marshalErr = json.Marshal(retirement.facts())
+			err = errors.Join(err, marshalErr)
+		}
+		if err != nil && protocol.ProtocolReadError == "" {
+			protocol.ProtocolReadError = err.Error()
+		}
+		finish(tunnelHTTPConnectRetirement{protocol: protocol, terminal: terminal, protocolErr: err, nested: retirement})
 		if terminal != "" || cancelled || child.closeErr != nil {
 			record.flow.Incomplete = true
 			record.flow.Error = "transparent_connect_tunnel_incomplete"
@@ -230,7 +251,14 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	if child.protocol == "opaque" {
 		terminal = child.relayOpaque(bufferedSource, transportLayerTCP, nil)
 	} else {
-		terminal = child.serveHTTP(bufferedSource)
+		var protocolSource net.Conn = bufferedSource
+		if child.protocol == "tls" {
+			protocolSource = &tlsRecordBoundaryConn{Conn: bufferedSource}
+			child.mu.Lock()
+			child.tlsRecordBoundaries = true
+			child.mu.Unlock()
+		}
+		terminal = child.serveHTTP(protocolSource)
 	}
 	return true
 }

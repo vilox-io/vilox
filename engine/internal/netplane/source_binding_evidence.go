@@ -86,6 +86,12 @@ func sourceGapAssociated(source requestSourceGap, rows []store.NetworkBindingSou
 		return true
 	}
 	for _, row := range rows {
+		// Child protocol scopes inherit the physical source across rule heads.
+		// Missing parent/layer fields still leave a possibly related native source
+		// applicable; the strict receipt verifier must retain it as unknown.
+		if row.TunnelID != "" && source.NativeConnectionID != "" && source.NativeConnectionID == row.NativeConnectionID {
+			return true
+		}
 		if row.TunnelID != "" && source.CaptureSourceID == row.TunnelID {
 			return true
 		}

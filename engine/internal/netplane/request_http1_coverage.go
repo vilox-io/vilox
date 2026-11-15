@@ -51,6 +51,12 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		(r.Wire.ReadError == "") != (connect.WireReadErrors == 0)) {
 		return nil
 	}
+	return r.requestScope().http1RequestPrefix(requestBounded, r.Connect)
+}
+
+// The physical-source gate above is unchanged. A CONNECT child supplies its
+// independently observed application input frontier to this same framing check.
+func (scope requestProtocolScope) http1RequestPrefix(requestBounded bool, connect *httpConnectRequestFacts) *http1RequestPrefixFacts {
 	var http struct {
 		SourceIOFenced            bool            `json:"sourceIOFenced"`
 		SourceCloseAttempted      bool            `json:"sourceCloseAttempted"`
@@ -81,16 +87,16 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 			RequestPrefix json.RawMessage `json:"requestPrefix"`
 		} `json:"protocolTerminalFacts"`
 	}
-	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil {
+	if contracts.DecodeJSON(scope.HTTPRetirement, &http) != nil {
 		return nil
 	}
-	if (r.Connect != nil || requestBounded) && (!http.SourceIOFenced || !http.SourceCloseAttempted || !http.SourceCloseCompleted ||
+	if (connect != nil || requestBounded) && (!http.SourceIOFenced || !http.SourceCloseAttempted || !http.SourceCloseCompleted ||
 		!http.SourceCancellationRetired || !http.SourceHandlersRetired) {
 		return nil
 	}
 	if requestBounded {
 		var fields map[string]json.RawMessage
-		if json.Unmarshal(r.HTTPRetirement, &fields) != nil {
+		if json.Unmarshal(scope.HTTPRetirement, &fields) != nil {
 			return nil
 		}
 		for _, name := range []string{"sourceIOFenced", "sourceCloseAttempted", "sourceCloseCompleted", "sourceCancellationRetired", "sourceHandlersRetired", "http1ReadInterruptCount"} {
@@ -101,8 +107,8 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		// Only the exact net/http-owned abort diagnostic may accompany the native
 		// natural frontier. A timeout itself never supplies that frontier.
 		if http.HTTP1ReadInterruptCount < 0 ||
-			r.Wire.ReadError != "" && (http.HTTP1ReadInterruptCount == 0 || r.Wire.ReadError != http.HTTP1ReadInterruptError) ||
-			r.Wire.ReadError == "" && (http.HTTP1ReadInterruptCount != 0 || http.HTTP1ReadInterruptError != "") {
+			scope.Input.ReadError != "" && (http.HTTP1ReadInterruptCount == 0 || scope.Input.ReadError != http.HTTP1ReadInterruptError) ||
+			scope.Input.ReadError == "" && (http.HTTP1ReadInterruptCount != 0 || http.HTTP1ReadInterruptError != "") {
 			return nil
 		}
 	}
@@ -110,7 +116,7 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 	// server-owned proof plus a subsequently drained original source may
 	// explain that error for request-domain coverage; other errors stay gaps.
 	idleOwned := false
-	if r.Connect != nil && len(http.HTTP1IdleRead) != 0 {
+	if connect != nil && len(http.HTTP1IdleRead) != 0 {
 		var idle http1IdleReadFacts
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(http.HTTP1IdleRead, &fields) != nil {
@@ -129,7 +135,7 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		}
 	}
 	if !http.ApplicationReadEOF || !http.ApplicationDrainAttempted || !http.ApplicationDrainEOF ||
-		r.Protocol == "tls" && (!http.RawDrainAttempted || !http.RawDrainEOF) ||
+		scope.Protocol == "tls" && (!http.RawDrainAttempted || !http.RawDrainEOF) ||
 		!idleOwned && http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
 		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || !idleOwned && http.DrainError != "" || http.ActualCloseError != "" ||
 		http.CloseContextError != "" || http.CarrierRetirementError != "" || len(http.ProtocolTerminalFacts.RequestPrefix) != 0 {
@@ -144,7 +150,7 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 			return nil
 		}
 	}
-	if r.Connect != nil || requestBounded {
+	if connect != nil || requestBounded {
 		for _, name := range []string{"abortedRequests", "upgradedRequests"} {
 			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
 				return nil
@@ -154,19 +160,19 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 	var prefix http1RequestPrefixFacts
 	if contracts.DecodeJSON(http.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http1_client_request_prefix_v1" ||
 		!prefix.RetainedComplete || prefix.Error != "" || !prefix.RequestBoundary || !prefix.ParserAcknowledged ||
-		r.Connect != nil && (prefix.AbortedRequests != 0 || prefix.UpgradedRequests != 0) ||
+		connect != nil && (prefix.AbortedRequests != 0 || prefix.UpgradedRequests != 0) ||
 		prefix.ClientBytes <= 0 || prefix.ClientBytes != prefix.ParserConsumedBytes ||
 		prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
 		len(prefix.ClientSHA256) != 64 || strings.Trim(prefix.ClientSHA256, "0123456789abcdef") != "" ||
 		prefix.AdmittedRequests <= 0 || !requestBounded && prefix.AdmittedRequests != prefix.ReturnedRequests ||
-		prefix.AdmittedRequests != prefix.ParsedRequests || prefix.AdmittedRequests != r.DecodedRequests ||
+		prefix.AdmittedRequests != prefix.ParsedRequests || prefix.AdmittedRequests != scope.DecodedRequests ||
 		len(prefix.AcknowledgedSHA256) != 64 || strings.Trim(prefix.AcknowledgedSHA256, "0123456789abcdef") != "" ||
 		prefix.AcknowledgedSHA256 != prefix.ParsedSHA256 {
 		return nil
 	}
 	if requestBounded && (prefix.ReturnedRequests < 0 || prefix.AbortedRequests < 0 || prefix.UpgradedRequests != 0 ||
 		prefix.ReturnedRequests > prefix.AdmittedRequests || prefix.AbortedRequests != prefix.AdmittedRequests-prefix.ReturnedRequests ||
-		prefix.ClientBytes != r.Wire.ReadBytes || prefix.ClientSHA256 != r.Wire.ReadSHA256) {
+		prefix.ClientBytes != scope.Input.ReadBytes || prefix.ClientSHA256 != scope.Input.ReadSHA256) {
 		return nil
 	}
 	return &prefix
